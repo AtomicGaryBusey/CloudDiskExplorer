@@ -270,7 +270,7 @@ def test_the_tree_of_pointers_is_authenticated_from_the_key_down(tank2, monkeypa
         assert not crypt.objset_macs_hold(key, bytes(bent)), at
     real = blkptr.read
 
-    def bend_objset(read_at_, bp, problems=None, key_=None):
+    def bend_objset(read_at_, bp, problems=None, key_=None, salt=None):
         data = real(read_at_, bp, problems, key_)
         return data[:720] + bytes([data[720] ^ 1]) + data[721:] if bp.type == 11 else data
     monkeypatch.setattr(blkptr, "read", bend_objset)
@@ -283,7 +283,7 @@ def test_the_tree_of_pointers_is_authenticated_from_the_key_down(tank2, monkeypa
     indirect = blkptr.read(read_at, top, None, key)
     assert hmac.compare_digest(crypt.indirect_mac(indirect), top.raw[112:128])
 
-    def bend_indirect(read_at_, bp, problems=None, key_=None):
+    def bend_indirect(read_at_, bp, problems=None, key_=None, salt=None):
         data = real(read_at_, bp, problems, key_)
         return data[:48] + bytes([data[48] ^ 1]) + data[49:] if bp.level > 0 else data   # a child's blk_prop
     monkeypatch.setattr(blkptr, "read", bend_indirect)
@@ -328,7 +328,7 @@ def test_a_hole_is_one_thing_to_the_mac_tree_and_to_the_reader(tank2, monkeypatc
     os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
     real = blkptr.read
 
-    def hollow(read_at_, bp_, problems=None, key_=None):
+    def hollow(read_at_, bp_, problems=None, key_=None, salt=None):
         data = real(read_at_, bp_, problems, key_)
         if bp_.level == 1:                          # the first child's DVA 0 zeroed: a hole to the reader now too
             data = bytes(16) + data[16:]

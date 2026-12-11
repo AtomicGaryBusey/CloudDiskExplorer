@@ -73,10 +73,13 @@ def parse_dnode(raw: bytes, order: str = "little") -> Dnode:
 class ObjectSet:
     """An object set from its root block pointer: its meta-dnode and the objects it holds."""
 
-    def __init__(self, read_at, bp: blkptr.BlockPointer, problems: list | None = None, key=None):
-        """`key`: an encrypted dataset's crypt.DatasetKey, for its encrypted blocks."""
+    def __init__(self, read_at, bp: blkptr.BlockPointer, problems: list | None = None, key=None,
+                 salt: bytes | None = None):
+        """`key`: an encrypted dataset's crypt.DatasetKey, for its encrypted blocks. `salt`: the pool's checksum salt,
+        for blocks checksummed by BLAKE3 (blkptr.verify)."""
         self.read_at, self.problems, self.key = read_at, problems if problems is not None else [], key
-        block = blkptr.read(read_at, bp, self.problems, key)
+        self.salt = salt
+        block = blkptr.read(read_at, bp, self.problems, key, salt=salt)
         self.order = "little" if bp.little else "big"
         if key is not None:     # the root of the encrypted tree: its MACs before any pointer in it is followed
             from . import crypt
@@ -106,7 +109,8 @@ class ObjectSet:
             key = bytes(bp.raw)
             ind = self._cache.get(key)
             if ind is None:
-                ind = blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None))
+                ind = blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None),
+                                  salt=getattr(self, "salt", None))
                 if getattr(self, "key", None) is not None:      # its children's MACs, before one is followed
                     import hmac
 
@@ -122,7 +126,7 @@ class ObjectSet:
         if bp.hole:
             return bytes(dnode.datablksz)
         self._placed(dnode, bp, 0)
-        return blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None))
+        return blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None), salt=getattr(self, "salt", None))
 
     def _placed(self, dnode: Dnode, bp: blkptr.BlockPointer, level: int) -> None:
         """A pointer must say the level of the place it is read from and its object's type, as OpenZFS writes every

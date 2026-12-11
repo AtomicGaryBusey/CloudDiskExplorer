@@ -176,6 +176,8 @@ class Pool:
         try:
             self.mos = dmu.ObjectSet(self.read_at, blkptr.parse(self.ub.rootbp, self.ub.byteorder), self.problems)
             self.datasets = dsl.datasets(self.mos, self.name, self.problems)
+            salt = self.mos.zap(self.mos.dnode(1)).get("org.illumos:checksum_salt")
+            self.checksum_salt = salt if isinstance(salt, bytes) and len(salt) == 32 else None
         except ERRORS as exc:
             raise ZfsError(f"the pool's datasets not read: {exc}") from None
 
@@ -335,8 +337,8 @@ class ZfsFS:
                 raise ZfsLocked("native encryption: its passphrase opens it (cdexp unlock, or Unlock… in the GUI)")
             self.key = self._key(password)
         try:
-            self.fs = zpl.FileSystem(dmu.ObjectSet(self.pool.read_at, self.dataset.bp, self.problems, self.key),
-                                     self.problems)
+            self.fs = zpl.FileSystem(dmu.ObjectSet(self.pool.read_at, self.dataset.bp, self.problems, self.key,
+                                                   getattr(self.pool, "checksum_salt", None)), self.problems)
             root = self.fs.inode(self.fs.root)
         except ERRORS as exc:
             raise ZfsError(f"{self.dataset.name!r}: not read: {exc}") from None

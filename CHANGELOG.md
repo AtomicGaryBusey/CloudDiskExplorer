@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: BLAKE3 block checksums checked (2026-12-11)
+- A dataset with `checksum=blake3` had its blocks read unverified, and said so; they are now checked. ZFS keys BLAKE3
+  with the pool's checksum salt (`org.illumos:checksum_salt`), read from the pool's object directory. BLAKE3 is
+  written in Python (`cdexp/zfs/blake3.py`, the owner's choice of no new dependency), checked against BLAKE3's
+  published values and tank11's real blocks. Skein and Edon-R remain (feature `zfs-blake3`).
+
 ### MD5 and SHA-1 marked as identifiers, not security (2026-12-11)
 - Every MD5 and SHA-1 cdexp computes to identify data (export rows, hash sets, check-image, check-archive, carving,
   Git blob ids) is made with `usedforsecurity=False`: a FIPS-enforcing Python computes them, and the code says they

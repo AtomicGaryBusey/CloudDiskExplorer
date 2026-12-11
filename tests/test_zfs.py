@@ -294,7 +294,7 @@ def test_blocks_are_found_through_several_indirect_levels(monkeypatch):
         blocks[level1] = b"".join(bp(1000 + top * 2 + k, 1) for k in range(2)) + bytes(256)
         for k in range(2):
             blocks[1000 + top * 2 + k] = b"".join(bp(5000 + (top * 2 + k) * 2 + j, 0) for j in range(2)) + bytes(256)
-    monkeypatch.setattr(blkptr, "read", lambda read_at, p, problems=None, key=None: blocks.get(
+    monkeypatch.setattr(blkptr, "read", lambda read_at, p, problems=None, key=None, salt=None: blocks.get(
         p.dvas[0].offset >> 9, f"leaf {(p.dvas[0].offset >> 9) - 5000}".encode().ljust(512, b"\0")))
     os = dmu.ObjectSet.__new__(dmu.ObjectSet)
     os.read_at, os.problems, os.order, os._cache = None, [], "little", {}
@@ -535,7 +535,7 @@ def test_a_spill_block_adds_attributes_and_a_conflict_is_said(monkeypatch):
     node = dmu.Dnode(19, 17, 1, [], 512, 0, zpl.DMU_OT_SA, bonus, bytes(raw))
     fs.os = types.SimpleNamespace(order="little", read_at=None, dnode=lambda n: node)
     spill = sa(4, [struct.pack("<Q", 1000), struct.pack("<Q", 26)])
-    monkeypatch.setattr(zpl.blkptr, "read", lambda read_at, bp, problems=None, key=None: spill)
+    monkeypatch.setattr(zpl.blkptr, "read", lambda read_at, bp, problems=None, key=None, salt=None: spill)
     ino = fs.inode(7)
     assert (ino.mode, ino.uid, ino.size) == (0o100644, 1000, 26) and fs.problems == []
     raw[7] = 0
@@ -1397,3 +1397,36 @@ def test_a_dataset_checksummed_by_sha512_is_verified(zfs_image):
     bp = types.SimpleNamespace(checksum=11, encrypted=False, type=19, little=True,
                                cksum=blkptr._sha512_words(b"block data", True))
     assert blkptr.verify(bp, b"block data") is True and blkptr.verify(bp, b"block dat4") is False
+
+
+def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_image):
+    """tank11's blake3 dataset: ZFS's blake3 checksum is BLAKE3 keyed by the pool's checksum salt (the MOS directory's
+    org.illumos:checksum_salt, as zdb printed it). Its blocks (128 KiB: many 1 KiB chunks, so the tree is exercised)
+    are now checked, not read unverified; another salt fails them. BLAKE3 itself against its published values."""
+    import hashlib
+    import struct
+    import types
+
+    from cdexp import disk
+    from cdexp.zfs import blake3, blkptr
+
+    assert blake3.hash(b"").hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    assert blake3.hash(b"abc").hex() == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    d = disk.open_source(str(zfs_image("tank11-sdd")))
+    try:
+        vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
+        fs = vols["blake3"].fs
+        assert fs.pool.checksum_salt.hex() == "4b958c9af56f3bc3580b8ca90e98971814b152e67027e47b8d9fb74c5144ad0d"
+        for name in ("hello.txt", "text.txt", "random.bin"):
+            entry = next(e for e in fs.entries() if e.path == "/" + name)
+            assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./blake3/{name}"]
+        assert not any("not computed here" in p for p in fs.problems), fs.problems
+    finally:
+        d.close()
+    salt = bytes(range(32))
+    data = bytes(range(256)) * 600            # 150 KiB: more than one chunk
+    words = struct.unpack("<4Q", blake3.keyed_hash(salt, data))
+    bp = types.SimpleNamespace(checksum=14, encrypted=False, type=19, little=True, cksum=words)
+    assert blkptr.verify(bp, data, salt) is True and blkptr.verify(bp, data, bytes(32)) is False
+    assert blkptr.verify(bp, data) is None                   # no salt: not checked, said by the caller

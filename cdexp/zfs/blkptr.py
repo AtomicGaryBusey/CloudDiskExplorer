@@ -5,9 +5,9 @@ first 4 MiB of labels and boot area, and an allocated size), a property word (lo
 checksum, type, level, byte order, embedded, encrypted, dedup), the births and the fill count, and a 256-bit
 checksum. An embedded pointer holds the block's (compressed) data itself in its other words, up to 112 bytes.
 
-The checksum of each copy read is checked before it is decompressed: fletcher4 (the default), SHA-256 and SHA-512
-(ZFS's name for SHA-512/256); a checksum this reader does not compute (Skein, Edon-R, BLAKE3) is said, not passed
-over silently. A copy
+The checksum of each copy read is checked before it is decompressed: fletcher4 (the default), SHA-256, SHA-512
+(ZFS's name for SHA-512/256) and BLAKE3 (keyed by the pool's checksum salt: blake3.py); a checksum this reader does
+not compute (Skein, Edon-R) is said, not passed over silently. A copy
 whose checksum does not hold is passed over for the next DVA (a ditto copy); when none holds, BlockError.
 
 Decompression: LZ4 (ZFS writes a 4-byte big-endian length before the LZ4 block), zstd (a 4-byte big-endian length
@@ -132,8 +132,10 @@ def _sha512_words(data: bytes, little: bool) -> tuple:
     return struct.unpack("<4Q" if little else ">4Q", hashlib.new("sha512_256", data).digest())
 
 
-def verify(bp: BlockPointer, data: bytes) -> bool | None:
-    """True or False for a checksum this reader computes; None for one it does not (said by the caller)."""
+def verify(bp: BlockPointer, data: bytes, salt: bytes | None = None) -> bool | None:
+    """True or False for a checksum this reader computes; None for one it does not (said by the caller). `salt`: the
+    pool's checksum salt (org.illumos:checksum_salt), which keys BLAKE3 (and Skein and Edon-R): without it a block
+    checksummed by one is not checked."""
     # with the crypt bit (but not on an object set, which keeps its MACs inside itself), checksum words 2 and 3 are a
     # MAC: a cryptographic checksum keeps its first two words, a fletcher one folds its last two into them (XOR)
     crypt = bp.encrypted and bp.type != 11
@@ -142,6 +144,12 @@ def verify(bp: BlockPointer, data: bytes) -> bool | None:
         return (a ^ c, b ^ d) == bp.cksum[:2] if crypt else (a, b, c, d) == bp.cksum
     if bp.checksum in (8, 11):
         words = _sha256_words(data) if bp.checksum == 8 else _sha512_words(data, bp.little)
+        return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
+    if bp.checksum == 14 and salt is not None and len(salt) == 32:
+        # BLAKE3 keyed by the salt; ZFS keeps its 32 bytes as they are, words in the pool's byte order (as SHA-512)
+        from .blake3 import keyed_hash
+
+        words = struct.unpack("<4Q" if bp.little else ">4Q", keyed_hash(salt, data))
         return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
     if bp.checksum == 2:
         return True
@@ -324,7 +332,7 @@ def _gang(read_at, bp: BlockPointer, dva, problems, key, depth: int, budget: dic
 
 
 def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _depth: int = 0,
-         _budget: dict | None = None) -> bytes:
+         _budget: dict | None = None, salt: bytes | None = None) -> bytes:
     """The block's logical bytes: an embedded pointer's own data, or the first DVA whose copy's checksum holds,
     decompressed. `read_at(offset, length)` reads the vdev (one vdev here: Z-4 adds the rest).
 
@@ -352,7 +360,7 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _dep
             if data is None or len(data) < bp.psize:
                 continue
             data = data[:bp.psize]
-            ok = verify(bp, data)
+            ok = verify(bp, data, salt)
             if ok:
                 return decompress(bp, _plain(bp, data, key))
             if ok is None and unverified is None:
@@ -367,7 +375,7 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _dep
         data = reader(VDEV_DATA_START + dva.offset, bp.psize)
         if len(data) < bp.psize:
             continue
-        ok = verify(bp, data)
+        ok = verify(bp, data, salt)
         if ok:
             return decompress(bp, _plain(bp, data, key))
         if ok is None and unverified is None:
