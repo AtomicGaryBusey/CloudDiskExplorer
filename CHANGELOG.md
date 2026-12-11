@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### crypto-inventory (2026-12-11)
+- `crypto-inventory` lists the certificates, private keys (their type only), SSH keys and SSH algorithm settings of a
+  Linux or macOS root, each classed by a fixed, dated table as broken now, quantum-vulnerable, post-quantum hybrid,
+  post-quantum or symmetric (the owner's decisions of 2026-12-11; feature `crypto-inventory`). The Windows
+  certificate stores, TLS server settings and disk encryption follow.
+
 ### ZFS: Edon-R block checksums checked; every ZFS checksum now is (2026-12-11)
 - A dataset with `checksum=edonr` is now checked: Edon-R-512 over ZFS's salt block and the data, its first 256 bits,
   written in Python (`cdexp/zfs/edonr.py`) and matching all 362 of tank11's real Edon-R blocks. With SHA-512, BLAKE3

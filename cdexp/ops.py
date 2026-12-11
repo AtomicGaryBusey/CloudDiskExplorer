@@ -7921,6 +7921,25 @@ def run_zfs_history(session, opts, log) -> Result:
     return result
 
 
+def run_crypto_inventory(session, opts, log) -> Result:
+    """The cryptography the volume holds or uses (cryptoinv.py; docs/design/pqc-audit.md): certificates, private keys
+    (their type only), SSH keys and algorithm settings, each classified by what breaks it."""
+    from collections import Counter
+
+    from . import cryptoinv
+
+    log("reading certificates, keys and SSH settings")
+    rows, notes = cryptoinv.find(session.volume, session.disk, session.index)
+    result = _simple_result("crypto-inventory", cryptoinv.COLUMNS, lambda result: iter(rows))
+    counts = Counter(r["class"] for r in rows)
+    result.summary.update(rows=len(rows), **{c.replace(" ", "_").replace("-", "_"): n for c, n in counts.items()})
+    result.notes.extend(notes)
+    result.notes.append(f"{len(rows)} item(s): " + (", ".join(f"{n} {c}" for c, n in sorted(counts.items())) or "none")
+                        + f". The classes are a fixed table of {cryptoinv.TABLE_DATE} (cdexp/cryptoinv.py): what "
+                          f"breaks each item, not a judgement of the system. Private keys give their type only")
+    return result
+
+
 def run_webapps(session, opts, log) -> Result:
     """The web applications a Linux server serves (webapps.py): each document root and alias its Apache or nginx
     configuration names, and the usual roots; under them each known application with its version from its own file,

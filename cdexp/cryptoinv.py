@@ -1,0 +1,275 @@
+"""crypto-inventory: the cryptography an examined system holds or uses, each item classified by what breaks it
+(docs/design/pqc-audit.md; the owner's decisions of 2026-12-11: this name, all five sources, every row shown).
+
+This first part reads certificates and private keys in the usual places, and SSH: host and users' public keys,
+authorized_keys, and sshd_config and ssh_config's algorithm lines. Private key material is never printed: a private
+key file gives its type (from its PEM label or its PKCS#8 algorithm) and nothing else.
+
+Each row's class comes from one fixed table (CLASSES, dated in TABLE_DATE), never from a score:
+  broken now            known classical attacks break it (MD5 or SHA-1 signatures, RSA or DSA under 2048 bits)
+  quantum-vulnerable    sound today; a large quantum computer would break it (RSA, ECDSA, EdDSA, (EC)DH)
+  post-quantum hybrid   a classical and a post-quantum algorithm together (X25519MLKEM768, mlkem768x25519-sha256)
+  post-quantum          NIST's post-quantum algorithms alone (ML-KEM, ML-DSA, SLH-DSA)
+  symmetric             a quantum computer at most halves its strength (AES, ChaCha20, HMAC)
+  unknown               not one this table names: said, with what was found
+"""
+
+import base64
+import re
+import struct
+
+TABLE_DATE = "2026-12-11"
+MAX_FILE = 4 << 20                 # bytes of one certificate or key file read
+MAX_CERTS = 2000                   # certificates of one file (a CA bundle has a few hundred)
+MAX_ROWS = 50_000
+CERT_FOLDERS = ("/etc/ssl", "/etc/pki", "/usr/local/share/ca-certificates", "/usr/share/ca-certificates",
+                "/etc/ca-certificates", "/private/etc/ssl")
+CERT_SUFFIXES = (".pem", ".crt", ".cer", ".der", ".key")
+MAX_DEPTH = 4
+COLUMNS = ["source", "kind", "algorithm", "size", "class", "detail", "note"]
+
+# OIDs of the post-quantum signature algorithms (FIPS 204 ML-DSA, FIPS 205 SLH-DSA) and KEMs (FIPS 203 ML-KEM)
+PQ_OIDS = {"2.16.840.1.101.3.4.3.17": "ML-DSA-44", "2.16.840.1.101.3.4.3.18": "ML-DSA-65",
+           "2.16.840.1.101.3.4.3.19": "ML-DSA-87", "2.16.840.1.101.3.4.4.1": "ML-KEM-512",
+           "2.16.840.1.101.3.4.4.2": "ML-KEM-768", "2.16.840.1.101.3.4.4.3": "ML-KEM-1024"}
+PQ_OIDS.update({f"2.16.840.1.101.3.4.3.{n}": f"SLH-DSA ({n})" for n in range(20, 32)})
+KEY_OIDS = {"1.2.840.113549.1.1.1": "RSA", "1.2.840.10045.2.1": "EC", "1.3.101.112": "Ed25519", "1.3.101.113": "Ed448",
+            "1.3.101.110": "X25519", "1.3.101.111": "X448", "1.2.840.10040.4.1": "DSA", **PQ_OIDS}
+
+SSH_KEX = {"mlkem768x25519-sha256": "post-quantum hybrid", "sntrup761x25519-sha512": "post-quantum hybrid",
+           "sntrup761x25519-sha512@openssh.com": "post-quantum hybrid"}
+
+
+def classify(algorithm: str, size: int | None = None, signature_hash: str | None = None) -> str:
+    """The class of a key or algorithm by the fixed table (see the module's docstring)."""
+    a = algorithm.lower()
+    if signature_hash and signature_hash.lower() in ("md5", "sha1"):
+        return "broken now"
+    if a in SSH_KEX:
+        return SSH_KEX[a]
+    if any(p in a for p in ("mlkem", "ml-kem", "ml-dsa", "slh-dsa")):
+        return "post-quantum hybrid" if any(c in a for c in ("x25519", "secp", "p256", "p384")) else "post-quantum"
+    if a.startswith(("3des", "des-", "arcfour", "rc4")) or a in ("des", "3des-cbc", "blowfish-cbc", "cast128-cbc"):
+        return "broken now"
+    if a.startswith(("aes", "chacha20", "hmac-", "umac-")) or a in ("aes128-gcm@openssh.com", "aes256-gcm@openssh.com"):
+        return "symmetric"
+    if a in ("rsa", "ssh-rsa", "dsa", "ssh-dss") or a.startswith(("rsa-", "ssh-rsa-")):
+        if a.startswith(("dsa", "ssh-dss")) or (size is not None and size < 2048):
+            return "broken now"
+        return "quantum-vulnerable"
+    if any(p in a for p in ("ec", "ecdsa", "ed25519", "ed448", "x25519", "x448", "curve25519", "diffie-hellman",
+                            "ecdh", "sk-")):
+        return "quantum-vulnerable"
+    return "unknown"
+
+
+class Inventory:
+    def __init__(self, reader):
+        self.reader = reader
+        self.rows: list = []
+        self.notes: list = []
+
+    def add(self, source: str, kind: str, algorithm: str, size: int | None = None, detail: str | None = None,
+            note: str | None = None, cls: str | None = None) -> None:
+        if len(self.rows) >= MAX_ROWS:
+            if not any("more than" in n and "rows" in n for n in self.notes):
+                self.notes.append(f"more than {MAX_ROWS} rows: the rest not listed")
+            return
+        self.rows.append({"source": source, "kind": kind, "algorithm": algorithm, "size": size,
+                          "class": cls or classify(algorithm, size), "detail": detail, "note": note})
+
+    def data(self, row) -> bytes | None:
+        from . import files
+
+        if (row["size"] or 0) > MAX_FILE:
+            self.notes.append(f"{row['path']}: larger than {MAX_FILE} bytes: not read")
+            return None
+        try:
+            return b"".join(files.stream(self.reader.volume, self.reader.disk, row))[:MAX_FILE]
+        except Exception as exc:                        # noqa: BLE001 (one unreadable file is said, not fatal)
+            self.notes.append(f"{row['path']}: not read: {type(exc).__name__}")
+            return None
+
+    def walk(self, folder: str, depth: int = 0):
+        for row in self.reader.children(folder):
+            if row["kind"] == "dir" and depth < MAX_DEPTH:
+                yield from self.walk(row["path"], depth + 1)
+            elif row["kind"] == "file":
+                yield row
+
+
+# -- certificates and private keys ---------------------------------------------------------------------------------
+
+PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----\s*(.*?)-----END \1-----", re.S)
+
+
+def certificates(inv: Inventory) -> None:
+    seen: set = set()
+    for folder in CERT_FOLDERS:
+        if inv.reader.live(folder) is None:
+            continue
+        for row in inv.walk(folder):
+            if row["path"] in seen or not row["path"].lower().endswith(CERT_SUFFIXES):
+                continue
+            seen.add(row["path"])
+            data = inv.data(row)
+            if data:
+                _certificate_file(inv, row["path"], data)
+
+
+def _certificate_file(inv: Inventory, path: str, data: bytes) -> None:
+    blocks = [(m.group(1).decode(), m.group(2)) for m in PEM.finditer(data)]
+    if not blocks and path.lower().endswith((".der", ".cer", ".crt")):
+        blocks = [("CERTIFICATE (DER)", None)]
+    for n, (label, body) in enumerate(blocks[:MAX_CERTS]):
+        if "PRIVATE KEY" in label:
+            _private_key(inv, path, label, body)
+            continue
+        if "CERTIFICATE" not in label or "REQUEST" in label:
+            continue
+        try:
+            der = data if body is None else base64.b64decode(b"".join(body.split()))
+            _certificate(inv, path, der)
+        except Exception as exc:                        # noqa: BLE001
+            inv.add(path, "certificate", "?", note=f"certificate {n + 1} not read: {type(exc).__name__}",
+                    cls="unknown")
+    if len(blocks) > MAX_CERTS:
+        inv.notes.append(f"{path}: more than {MAX_CERTS} certificates: the first {MAX_CERTS} listed")
+
+
+def _certificate(inv: Inventory, path: str, der: bytes) -> None:
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
+
+    cert = x509.load_der_x509_certificate(der)
+    try:
+        key = cert.public_key()
+    except Exception:                                   # noqa: BLE001 (an algorithm this library does not load)
+        key = None
+    oid = cert.public_key_algorithm_oid.dotted_string
+    if isinstance(key, rsa.RSAPublicKey):
+        algorithm, size = "RSA", key.key_size
+    elif isinstance(key, ec.EllipticCurvePublicKey):
+        algorithm, size = f"EC {key.curve.name}", key.curve.key_size
+    elif isinstance(key, ed25519.Ed25519PublicKey):
+        algorithm, size = "Ed25519", 256
+    elif isinstance(key, ed448.Ed448PublicKey):
+        algorithm, size = "Ed448", 456
+    elif isinstance(key, dsa.DSAPublicKey):
+        algorithm, size = "DSA", key.key_size
+    else:
+        algorithm, size = KEY_OIDS.get(oid, oid), None
+    hash_name = cert.signature_hash_algorithm.name if cert.signature_hash_algorithm else None
+    sig = cert.signature_algorithm_oid._name if hasattr(cert.signature_algorithm_oid, "_name") else \
+        cert.signature_algorithm_oid.dotted_string
+    detail = (f"subject {cert.subject.rfc4514_string()[:200]}; issuer {cert.issuer.rfc4514_string()[:200]}; "
+              f"valid {cert.not_valid_before_utc:%Y-%m-%d} to {cert.not_valid_after_utc:%Y-%m-%d}; signed {sig}")
+    note = f"signed with {hash_name.upper()}: broken now" if hash_name in ("md5", "sha1") else None
+    inv.add(path, "certificate", algorithm, size, detail[:600], note,
+            cls=classify(algorithm, size, signature_hash=hash_name))
+
+
+def _private_key(inv: Inventory, path: str, label: str, body: bytes) -> None:
+    """A private key file: its type only. The key is not printed or kept; an encrypted one is said to be so."""
+    if label.startswith("ENCRYPTED"):
+        inv.add(path, "private-key", "encrypted PKCS#8", note="a private key, encrypted: its type is inside",
+                cls="unknown")
+        return
+    algorithm = {"RSA PRIVATE KEY": "RSA", "EC PRIVATE KEY": "EC", "DSA PRIVATE KEY": "DSA",
+                 "OPENSSH PRIVATE KEY": "OpenSSH"}.get(label)
+    if label == "PRIVATE KEY":                          # PKCS#8: its algorithm OID, the key itself never parsed
+        algorithm = _pkcs8_algorithm(body) or "PKCS#8 (algorithm not read)"
+    inv.add(path, "private-key", algorithm or label, note="a private key (only its type is given here)")
+
+
+def _pkcs8_algorithm(body: bytes) -> str | None:
+    from .tsp import TspError, _children, _oid, _tlv
+
+    try:
+        der = base64.b64decode(b"".join(body.split()))
+        _, cs, ce, _ = _tlv(der)
+        parts = _children(der, cs, ce)
+        alg = _children(der, parts[1][1], parts[1][2])
+        return KEY_OIDS.get(_oid(der[alg[0][1]:alg[0][2]]))
+    except (TspError, ValueError, IndexError):
+        return None
+
+
+# -- SSH -----------------------------------------------------------------------------------------------------------
+
+SSH_LISTS = ("kexalgorithms", "hostkeyalgorithms", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "ciphers",
+             "macs", "casignaturealgorithms", "hostbasedacceptedalgorithms")
+
+
+def ssh(inv: Inventory, homes: list) -> None:
+    from .linuxpersist import key_line
+
+    for row in inv.reader.children("/etc/ssh"):
+        name = row["path"].rsplit("/", 1)[-1]
+        if row["kind"] == "file" and name.startswith("ssh_host_") and name.endswith("_key.pub"):
+            _ssh_public(inv, row["path"], (inv.reader.text(row) or "").strip(), "ssh-host-key")
+        elif row["kind"] == "file" and name in ("sshd_config", "ssh_config"):
+            _ssh_config(inv, row["path"], inv.reader.text(row) or "")
+        elif row["kind"] == "dir" and name in ("sshd_config.d", "ssh_config.d"):
+            for inner in inv.reader.children(row["path"]):
+                if inner["kind"] == "file" and inner["path"].endswith(".conf"):
+                    _ssh_config(inv, inner["path"], inv.reader.text(inner) or "")
+    for home, user in homes:
+        for row in inv.reader.children(f"{home}/.ssh"):
+            name = row["path"].rsplit("/", 1)[-1]
+            if row["kind"] != "file":
+                continue
+            if name.endswith(".pub"):
+                _ssh_public(inv, row["path"], (inv.reader.text(row) or "").strip(), "ssh-user-key", user)
+            elif name in ("authorized_keys", "authorized_keys2"):
+                for number, line in enumerate((inv.reader.text(row) or "").splitlines(), 1):
+                    found = key_line(line.strip()) if line.strip() and not line.startswith("#") else None
+                    if found:
+                        _ssh_public(inv, f"{row['path']}:{number}", f"{found[1]} {found[2]}", "ssh-authorized-key",
+                                    user)
+            elif name in ("config",):
+                _ssh_config(inv, row["path"], inv.reader.text(row) or "")
+
+
+def _ssh_public(inv: Inventory, source: str, line: str, kind: str, user: str | None = None) -> None:
+    words = line.split()
+    if len(words) < 2:
+        return
+    algorithm, blob = words[0], words[1]
+    size = _ssh_rsa_bits(blob) if algorithm.startswith("ssh-rsa") else {"ssh-dss": 1024}.get(algorithm)
+    inv.add(source, kind, algorithm, size, f"user {user}" if user else None)
+
+
+def _ssh_rsa_bits(blob: str) -> int | None:
+    """An ssh-rsa key's modulus size: its body is the type, then e, then n, each with a 4-byte length."""
+    try:
+        raw = base64.b64decode(blob, validate=True)
+        at = 0
+        for _ in range(2):
+            (n,) = struct.unpack_from(">I", raw, at)
+            at += 4 + n
+        (n,) = struct.unpack_from(">I", raw, at)
+        modulus = raw[at + 4:at + 4 + n].lstrip(b"\0")
+        return len(modulus) * 8 - (8 - modulus[0].bit_length()) if modulus else None
+    except (ValueError, struct.error, IndexError):
+        return None
+
+
+def _ssh_config(inv: Inventory, path: str, text: str) -> None:
+    for number, line in enumerate(text.splitlines(), 1):
+        words = line.split(None, 1)
+        if len(words) == 2 and words[0].lower() in SSH_LISTS and not line.lstrip().startswith("#"):
+            for algorithm in words[1].lstrip("+-^").split(","):
+                if algorithm.strip():
+                    inv.add(f"{path}:{number}", f"ssh-config {words[0]}", algorithm.strip())
+
+
+def find(volume, disk, index) -> tuple[list, list]:
+    """(rows, notes) of the volume's inventory."""
+    from .linuxpersist import Reader, _homes
+
+    reader = Reader(volume, disk, index)
+    inv = Inventory(reader)
+    certificates(inv)
+    ssh(inv, _homes(reader))
+    return inv.rows, inv.notes + reader.notes

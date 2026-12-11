@@ -1,0 +1,124 @@
+"""crypto-inventory (cdexp/cryptoinv.py; docs/design/pqc-audit.md, the owner's decisions of 2026-12-11) on a Linux
+volume built here: certificates made by the cryptography library (RSA 2048, RSA 1024, an SHA-1 signature, ECDSA
+P-384) in a bundle and alone, an Ed25519 private key (only its type given), SSH host and user keys, authorized_keys,
+and sshd_config's algorithm lines, post-quantum key exchange among them. Each row's class is the fixed table's."""
+
+import base64
+import datetime as dt
+import struct
+import types
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.x509.oid import NameOID
+
+from cdexp import cryptoinv, files, ops
+from cdexp.index import Index
+
+WHEN = 1_570_274_000 * 1_000_000_000
+
+
+def _cert(key, name: str, digest=hashes.SHA256()) -> bytes:
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now).not_valid_after(now + dt.timedelta(days=365))
+            .sign(key, digest))
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+def _ssh_rsa(bits: int) -> str:
+    n = (1 << (bits - 1)) | 1
+    body = b"".join(struct.pack(">I", len(x)) + x for x in (b"ssh-rsa", b"\x01\x00\x01",
+                                                             b"\0" + n.to_bytes(bits // 8, "big")))
+    return base64.b64encode(body).decode()
+
+
+@pytest.fixture(scope="module")
+def contents():
+    rsa2048 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rsa1024 = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    p384 = ec.generate_private_key(ec.SECP384R1())
+    edkey = ed25519.Ed25519PrivateKey.generate()
+    ed_pub = edkey.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+    return {
+        "/etc/ssl/certs/bundle.pem": _cert(rsa2048, "good root") + _cert(p384, "ec root"),
+        "/etc/ssl/certs/old.crt": _cert(rsa1024, "short key"),
+        # cryptography no longer signs with SHA-1: OpenSSL made this one (openssl req -x509 -sha1), its key thrown away
+        "/etc/pki/tls/certs/sha1.pem": (Path(__file__).parent / "fixtures" / "crypto" / "sha1-signed.pem").read_bytes(),
+        "/etc/ssl/private/server.key": edkey.private_bytes(serialization.Encoding.PEM,
+                                                           serialization.PrivateFormat.PKCS8,
+                                                           serialization.NoEncryption()),
+        "/etc/ssh/ssh_host_rsa_key.pub": f"ssh-rsa {_ssh_rsa(3072)} root@host\n".encode(),
+        "/etc/ssh/ssh_host_ed25519_key.pub": ed_pub + b" root@host\n",
+        "/etc/ssh/sshd_config": b"# comment\nKexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,"
+                                b"curve25519-sha256\nCiphers aes256-gcm@openssh.com,3des-cbc\n",
+        "/etc/passwd": b"root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n",
+        "/home/alice/.ssh/id_rsa.pub": f"ssh-rsa {_ssh_rsa(1024)} alice@laptop\n".encode(),
+        "/home/alice/.ssh/authorized_keys": ed_pub + b" alice@phone\n",
+    }
+
+
+def _volume(tmp_path, monkeypatch, contents):
+    dirs = {"/"}
+    for path in contents:
+        parts = path.split("/")
+        dirs.update("/".join(parts[:n]) for n in range(2, len(parts)))
+    rows = []
+    for d in sorted(dirs):
+        parent = None if d == "/" else d.rsplit("/", 1)[0] or "/"
+        rows.append((d, parent, d.rsplit("/", 1)[-1], "dir", 0, len(rows) + 2, 0, WHEN, WHEN, WHEN, WHEN, None, None,
+                     None))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[-1], "file", len(data), len(rows) + 2, 0,
+                     WHEN, WHEN, WHEN, WHEN, None, None, None))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    ix.db.row_factory = __import__("sqlite3").Row
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return ix
+
+
+def test_every_item_is_found_and_classed_by_the_table(tmp_path, monkeypatch, contents):
+    ix = _volume(tmp_path, monkeypatch, contents)
+    rows, notes = cryptoinv.find(None, None, ix)
+    by = {(r["source"].split(":")[0], r["algorithm"]): r for r in rows}
+    assert by[("/etc/ssl/certs/bundle.pem", "RSA")]["class"] == "quantum-vulnerable"
+    assert by[("/etc/ssl/certs/bundle.pem", "EC secp384r1")]["size"] == 384
+    assert by[("/etc/ssl/certs/old.crt", "RSA")]["class"] == "broken now"           # 1024 bits
+    sha1 = by[("/etc/pki/tls/certs/sha1.pem", "RSA")]
+    assert sha1["class"] == "broken now" and "SHA1: broken now" in sha1["note"]
+    key = by[("/etc/ssl/private/server.key", "Ed25519")]
+    assert key["kind"] == "private-key" and "only its type" in key["note"]
+    assert all(b"PRIVATE" not in str(r).encode() and "BEGIN" not in str(r) for r in rows)   # never the key
+    assert by[("/etc/ssh/ssh_host_rsa_key.pub", "ssh-rsa")]["size"] == 3072
+    assert by[("/home/alice/.ssh/id_rsa.pub", "ssh-rsa")]["class"] == "broken now"   # 1024 bits
+    assert by[("/home/alice/.ssh/authorized_keys", "ssh-ed25519")]["kind"] == "ssh-authorized-key"
+    kex = {r["algorithm"]: r["class"] for r in rows if r["kind"].startswith("ssh-config")}
+    assert kex == {"mlkem768x25519-sha256": "post-quantum hybrid",
+                   "sntrup761x25519-sha512@openssh.com": "post-quantum hybrid",
+                   "curve25519-sha256": "quantum-vulnerable", "aes256-gcm@openssh.com": "symmetric",
+                   "3des-cbc": "broken now"}
+
+
+def test_the_table_itself():
+    c = cryptoinv.classify
+    assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"
+    assert c("ML-DSA-87") == "post-quantum" and c("X25519MLKEM768") == "post-quantum hybrid"
+    assert c("RSA", 4096, signature_hash="sha1") == "broken now" and c("Ed25519") == "quantum-vulnerable"
+    assert c("hmac-sha2-256") == "symmetric" and c("something new") == "unknown"
+
+
+def test_the_analysis_counts_by_class(tmp_path, monkeypatch, contents):
+    ix = _volume(tmp_path, monkeypatch, contents)
+    session = types.SimpleNamespace(index=ix, volume=None, disk=None)
+    result = ops.run_crypto_inventory(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert result.summary["rows"] == len(rows) and result.summary["broken_now"] >= 4
+    assert result.summary["post_quantum_hybrid"] == 2
+    assert any("fixed table of 2026-12-11" in n for n in result.notes)

@@ -3108,6 +3108,41 @@ event's name and text), `dataset`, `hostname`, `uid` and `zone`. The records of 
 good; later ones are a ring, and records the ring overwrote are counted in the notes. Checked on the fixture pools:
 the commands the script that made them ran, in order, with the VM's host name.
 
+### crypto-inventory
+
+List the cryptography a volume holds or uses, each item classed by what breaks it.
+
+```
+cdexp crypto-inventory [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+It reads, on a Linux or macOS root:
+
+- certificates in `/etc/ssl`, `/etc/pki` and the CA certificate folders (a bundle gives one row per certificate):
+  the key's algorithm and size, the subject, the issuer, the validity, and the signature algorithm;
+- private key files there: their type only (from the PEM label, or the PKCS#8 algorithm). The key is never printed;
+  an encrypted one is said to be so;
+- SSH: the host keys (`/etc/ssh/ssh_host_*_key.pub`), each account's `.pub` keys and `authorized_keys` lines, and the
+  algorithm lines of `sshd_config`, `ssh_config`, their `.d` folders and each account's `~/.ssh/config`
+  (`KexAlgorithms`, `HostKeyAlgorithms`, `Ciphers`, `MACs` and the like), one row per algorithm named.
+
+Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`, `size` (bits), `class`, `detail`,
+`note`. The class comes from one fixed table, dated in the notes, never from a score:
+
+| Class | What it means | Examples |
+|---|---|---|
+| `broken now` | known classical attacks break it | an MD5 or SHA-1 signature; RSA or DSA under 2048 bits; 3DES, RC4 |
+| `quantum-vulnerable` | sound today; a large quantum computer would break it | RSA, ECDSA, Ed25519, (EC)DH and X25519 key exchange |
+| `post-quantum hybrid` | a classical and a post-quantum algorithm together | `mlkem768x25519-sha256`, X25519MLKEM768 |
+| `post-quantum` | NIST's post-quantum algorithms alone | ML-KEM, ML-DSA, SLH-DSA |
+| `symmetric` | a quantum computer at most halves its strength | AES, ChaCha20, HMAC |
+| `unknown` | not one the table names | said, with what was found |
+
+Every row is shown (the owner's decision, 2026-12-11), so a 2026 system lists many `quantum-vulnerable` items; the
+summary counts each class. It is an inventory, not a judgement of the system. Still to come (docs/design/pqc-audit.md):
+the Windows certificate stores, the web servers' TLS settings, the disk encryption each volume uses, and captured TLS
+(`pcap` gives that already).
+
 ### webapps
 
 List the web applications a Linux server serves, each with its version, read from the application's own files.

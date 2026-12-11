@@ -4488,6 +4488,15 @@ def cmd_zfs_history(args):
     session.close()
 
 
+def cmd_crypto_inventory(args):
+    """The cryptography a volume holds or uses (see ops.run_crypto_inventory)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_crypto_inventory(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_webapps(args):
     """Web applications and their versions (see ops.run_webapps)."""
     from . import ops
@@ -7578,6 +7587,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("zfs-history", cmd_zfs_history, "a ZFS pool's history, as zpool history -il shows it: every zpool "
                                                      "and zfs command run on it with its time, host and uid, and "
                                                      "ZFS's own events (give a dataset's volume, PART:zfsID)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("crypto-inventory", cmd_crypto_inventory,
+                     "the cryptography a volume holds or uses: certificates, private keys (their type only), SSH keys "
+                     "and SSH algorithm settings, each classed by what breaks it (broken now, quantum-vulnerable, "
+                     "post-quantum hybrid, post-quantum, symmetric)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
