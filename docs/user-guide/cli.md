@@ -102,6 +102,7 @@ through unchanged (checked on Windows 11, 2026-10-30).
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
 | [`case`](#case) | Open a case: until it is closed, each command is logged to its examination record, each line chained to the one before by its SHA-256; set the authority; verify | no |
+| [`seal`](#seal) | Make your seal key; seal an export manifest, a custody record or the case record (ML-DSA-87 and Ed25519 signatures); verify a seal offline | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
 | [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page, and the stored hashes | no |
@@ -6853,6 +6854,42 @@ saved keys, URLs, tokens and custody records are created with it, and are **not 
 exFAT drive): keep `CDEXP_CONFIG` and `CDEXP_CACHE` on NTFS. Exported files get it too; the folder exported into keeps
 its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](../platforms.md).
 
+### seal
+
+```
+cdexp seal key [--passphrase-stdin]
+cdexp seal fingerprints
+cdexp seal file PATH [--passphrase-stdin]
+cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--json]
+```
+
+A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
+custody record (`azure`, `aws` or `gcp preserve`), or the case record (`examination-record.jsonl`) at a checkpoint.
+It says what was observed, never a conclusion: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's
+rows and rows NOT EXPORTED; the record's lines and last hash), the build that sealed it, and the time by this
+computer's clock, marked as not attested. The design is docs/design/evidence-seal-keys.md and
+evidence-seal-statement.md.
+
+- **The key:** `seal key` makes one pair once: ML-DSA-87 (FIPS 204, a post-quantum signature) and Ed25519. It is
+  saved in the configuration folder (`seal-key.json`, readable by your account only), encrypted under a passphrase
+  of at least 12 characters (scrypt, then AES-256-GCM). It is never replaced: move it away to make another. It
+  prints the two fingerprints; `seal fingerprints` prints them again, with no passphrase. Give them to whoever will
+  verify your seals by a route other than the seals: they are what a verifier trusts.
+- **Sealing:** `seal file PATH` asks for the passphrase each time (none is kept), signs, and writes
+  `PATH.seal.json` beside the file, never over one there. Both signatures are over the same canonical statement:
+  ML-DSA-87 with the context string `cdexp-seal-v1`, Ed25519 over that string, a NUL and the statement.
+- **Verifying:** `seal verify` needs no key and no network. Each check is one line, `ok` or `NOT`:
+  - the seal parses and its statement is canonical;
+  - its signers are the keys it carries, and both are among the fingerprints given with `--trust`;
+  - the ML-DSA-87 signature holds, and the Ed25519 signature holds (both are needed: one alone fails the seal);
+  - the file beside it, of the name it seals, has the size, SHA-256 and SHA-384 sealed.
+
+  It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
+  signature or a changed statement.
+
+Not yet: a trusted timestamp (RFC 3161) and `--seal` on `cp`, `preserve` and `case close` (the owner's decisions
+of 2026-12-11; next).
+
 ### Configuration (`$CDEXP_CONFIG`)
 
 | Path | Mode | Written by | Content |
@@ -6865,6 +6902,7 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}` |
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
+| `seal-key.json` | 0600 | `seal key` | Your seal key pair (ML-DSA-87 and Ed25519), encrypted under your passphrase (scrypt, AES-256-GCM); its public keys in clear. Never replaced |
 | `placements.json` | 0600 | `azure open`, `aws open`, `gcp open`, `locate`, `place` | Where each saved name lives, for `sources --tree` and the Explorer tree |
 | `azure-accounts.json` | 0600 | `azure` subcommands, `locate`, `place` | Tenant and subscription names, refreshed whenever `az account list` runs |
 | `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "binding": HASH, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |

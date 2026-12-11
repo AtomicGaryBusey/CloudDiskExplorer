@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Evidence seals (2026-12-11)
+- `cdexp seal`: a seal key of ML-DSA-87 (post-quantum) and Ed25519, encrypted under a passphrase asked for at each
+  use; `seal file` signs a canonical statement about an export manifest, a custody record or the case record
+  (name, size, SHA-256, SHA-384, counts, build, unattested time) into `NAME.seal.json`; `seal verify` checks both
+  signatures against fingerprints given apart from the seal, offline, and the file beside it. The owner's decisions
+  of 2026-12-11 (docs/design/evidence-seal-*.md); a trusted timestamp and `--seal` on the export commands follow.
+
 ### ZFS: BLAKE3 block checksums checked (2026-12-11)
 - A dataset with `checksum=blake3` had its blocks read unverified, and said so; they are now checked. ZFS keys BLAKE3
   with the pool's checksum salt (`org.illumos:checksum_salt`), read from the pool's object directory. BLAKE3 is

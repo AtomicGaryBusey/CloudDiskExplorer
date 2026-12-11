@@ -4234,6 +4234,55 @@ def _bookmark_item(args) -> dict:
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256)
 
 
+def _seal_passphrase(args, twice: bool = False) -> str:
+    """The seal key's passphrase: standard input with --passphrase-stdin, else a prompt; never an argument."""
+    if getattr(args, "passphrase_stdin", False):
+        line = sys.stdin.readline().rstrip("\r\n")
+    elif not sys.stdin.isatty():
+        raise SystemExit("give the seal key's passphrase with --passphrase-stdin, or run this in a terminal")
+    else:
+        import getpass
+
+        line = getpass.getpass("seal key passphrase: ")
+        if twice and getpass.getpass("again: ") != line:
+            raise SystemExit("the two passphrases differ")
+    if not line:
+        raise SystemExit("no passphrase given")
+    return line
+
+
+def cmd_seal(args):
+    from . import seal
+
+    try:
+        if args.seal_command == "key":
+            made = seal.make_key(CONFIG, _seal_passphrase(args, twice=True))
+            print(f"seal key made: {made['path']}")
+            for f in made["fingerprints"]:
+                print(f)
+            log("give both fingerprints to whoever will verify your seals, by a route other than the seals")
+        elif args.seal_command == "fingerprints":
+            for f in seal.read_public(CONFIG)["fingerprints"]:
+                print(f)
+        elif args.seal_command == "file":
+            print(seal.seal(CONFIG, Path(args.path), _seal_passphrase(args)))
+        else:
+            trusted = [t.strip() for t in args.trust.split(",") if t.strip()]
+            result = seal.verify(Path(args.path), trusted)
+            if args.json:
+                print(json.dumps({"ok": result["ok"], "checks": [{"check": w, "held": h, "detail": d}
+                                                                  for w, h, d in result["checks"]],
+                                  "statement": result.get("statement")}, indent=1))
+            else:
+                for what, held, detail in result["checks"]:
+                    print(f"{'ok ' if held else 'NOT'} {what}" + (f": {_printable(detail)}" if detail else ""))
+                print("the seal holds" if result["ok"] else "the seal does NOT hold")
+            if not result["ok"]:
+                raise SystemExit(1)
+    except seal.SealError as exc:
+        raise SystemExit(f"seal: {_printable(str(exc))}")
+
+
 def cmd_case(args):
     """The examination record (cdexp/case.py): open, show, set the authority, close and verify a case."""
     from . import case
@@ -7378,6 +7427,26 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     q.add_argument("dir", nargs="?", help="the case folder (default: the open case's)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_case)
+
+    p = sub.add_parser("seal", help="evidence seals: an export manifest, custody record or the case record signed by "
+                                    "your key (ML-DSA-87 and Ed25519), and seals verified offline")
+    seal_sub = p.add_subparsers(dest="seal_command", required=True)
+    q = seal_sub.add_parser("key", help="make your seal key (once): saved encrypted under a passphrase in the "
+                                        "configuration folder; prints its two fingerprints to give whoever verifies")
+    q.add_argument("--passphrase-stdin", action="store_true", help="read the passphrase from standard input")
+    q.set_defaults(func=cmd_seal)
+    q = seal_sub.add_parser("fingerprints", help="your seal key's two fingerprints (no passphrase needed)")
+    q.set_defaults(func=cmd_seal)
+    q = seal_sub.add_parser("file", help="seal FILE: writes FILE.seal.json beside it (asks for the passphrase)")
+    q.add_argument("path", help="an export manifest (cdexp-manifest.csv), a custody record, or the case record")
+    q.add_argument("--passphrase-stdin", action="store_true", help="read the passphrase from standard input")
+    q.set_defaults(func=cmd_seal)
+    q = seal_sub.add_parser("verify", help="check a seal offline: its signatures by trusted keys, and its file")
+    q.add_argument("path", help="the seal (NAME.seal.json)")
+    q.add_argument("--trust", required=True, help="the signer's fingerprints, comma-separated, obtained apart from "
+                                                  "the seal (from `cdexp seal fingerprints` on the signer's machine)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_seal)
 
     p = sub.add_parser("hashsets", help="register, list and remove named hash sets (NSRL RDS v3 SQLite, NSRL RDS 2.x "
                                         "or hashdeep CSV, md5sum-style lists) for `hashset` and the API")
