@@ -56,8 +56,8 @@ def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary, record_prope
     validation.record(record_property, "files matched against files placed in a set",
                       {"/ea.txt", "/owned.txt", "/objid.txt"}, set(matches))
     assert set(matches) == {"/ea.txt", "/owned.txt", "/objid.txt"}
-    assert matches["/ea.txt"]["verdict"] == "known-good" and matches["/ea.txt"]["sets"] == \
-        "good (known-good, by md5: ea.txt)"
+    assert matches["/ea.txt"]["verdict"] == "md5-only" and matches["/ea.txt"]["sets"] == \
+        "good (known-good, by md5 alone: a lead, not set aside: ea.txt)"
     assert matches["/owned.txt"]["verdict"] == "known-bad" and matches["/owned.txt"]["sets"] == \
         "bad (known-bad, by sha256: C:\\bad\\owned.txt)"
     assert matches["/objid.txt"]["sets"] == "rds (known-good, by sha1: objid.txt)"
@@ -65,7 +65,7 @@ def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary, record_prope
     assert [r["path"] for r in _run(capsysbinary, *common, "--show", "known-bad")] == ["/owned.txt"]
     left = {r["path"] for r in _run(capsysbinary, *common, "--show", "not-known-good")}
     every = {r["path"] for r in _run(capsysbinary, *common, "--show", "all")}
-    assert "/owned.txt" in left and not left & {"/ea.txt", "/objid.txt"} and every == left | {"/ea.txt", "/objid.txt"}
+    assert {"/owned.txt", "/ea.txt"} <= left and "/objid.txt" not in left and every == left | {"/objid.txt"}
     only = _run(capsysbinary, *common, "/ea.txt", "/owned.txt", "--show", "all")
     assert [r["path"] for r in only] == ["/ea.txt", "/owned.txt"]
 
@@ -253,3 +253,35 @@ def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatc
     finally:
         if old is not None:
             os.umask(old)
+
+
+def test_a_weak_hash_that_its_row_pairs_with_another_sha256_is_a_conflict_not_known_good(volume, tmp_path,
+                                                                                         capsysbinary):
+    """The post-quantum review (2026-12-11; the owner chose the rule): a set's rows are matched whole. A row whose MD5
+    equals a file's while its SHA-256 does not is another file's (a planted collision looks so): a conflict, shown,
+    never set aside, in text and SQLite sets alike. A row with SHA-1 and MD5 both equal (NSRL RDS 2.x) is still
+    known-good; one row of several under an MD5 that agrees whole wins over one that conflicts."""
+    image, contents = volume
+    data = contents["ea.txt"]
+    md5, sha1, sha256 = (hashlib.new(a, data).hexdigest() for a in ("md5", "sha1", "sha256"))
+    other = hashlib.sha256(b"another file").hexdigest()
+    planted = tmp_path / "planted.csv"
+    planted.write_text('"SHA-1","MD5","SHA256","FileName"\n' f'"","{md5.upper()}","{other.upper()}","known.bin"\n')
+    db = tmp_path / "planted.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE FILE (sha256 TEXT, sha1 TEXT, md5 TEXT, file_name TEXT)")
+    con.execute("INSERT INTO FILE VALUES (?, NULL, ?, 'known.bin')", (other.upper(), md5.upper()))
+    con.commit()
+    con.close()
+    for form in (planted, db):
+        rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", form, "--show", "not-known-good")}
+        assert rows["/ea.txt"]["verdict"] == "conflict"
+        assert "conflict: md5 equal, sha256 differ: known.bin" in rows["/ea.txt"]["sets"]
+    rds2 = tmp_path / "NSRLFile.txt"
+    rds2.write_text('"SHA-1","MD5","FileName"\n' f'"{sha1.upper()}","{md5.upper()}","ea.txt"\n')
+    rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", rds2)}
+    assert rows["/ea.txt"]["verdict"] == "known-good" and "by sha1: ea.txt" in rows["/ea.txt"]["sets"]
+    both = tmp_path / "both.csv"
+    both.write_text('"MD5","SHA256","FileName"\n' f'"{md5}","{other}","known.bin"\n' f'"{md5}","{sha256}","ea.txt"\n')
+    rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", both)}
+    assert rows["/ea.txt"]["verdict"] == "known-good"

@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Hash sets: rows matched whole (2026-12-11)
+- A file was set aside as known-good when any of its hashes was in a known-good set, even where that set's row paired
+  the MD5 with a SHA-256 the file does not have: a planted MD5 collision would have been hidden. Now each row is
+  matched whole: known-good needs every hash of the row to agree and the row to have a SHA-256 or SHA-1. A row whose
+  weak hash agrees while another differs is verdict `conflict`, shown; an MD5-only row (an md5sum list) is `md5-only`,
+  a lead, never set aside (the owner's rule). Text, SQLite and Postgres sets alike (feature `hashset-rows`). Found by
+  the post-quantum evidence review.
+
 ### ZFS extended attributes (2026-12-11)
 - A ZFS file's or folder's extended attributes are its streams (`ls -l`'s `[+N streams]`, `cat PATH:NAME`, feature
   `zfs-xattrs`), from both places ZFS keeps them: the packed list in its system attributes (`xattr=sa`) and the

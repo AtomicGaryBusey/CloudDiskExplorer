@@ -14,6 +14,10 @@ A set is a file on this computer, in one of these forms:
 The algorithm of each hash is told by its length: 32 hex digits MD5, 40 SHA-1, 64 SHA-256. A text set is loaded into
 memory, up to MAX_TEXT_HASHES hashes; past that the rest is not loaded, and a note says so.
 
+A set's rows are kept whole: a lookup gives, for each hash found, every hash of the row (or rows) holding it, so a
+file is matched against a reference file and not against loose digests (rows_for). An MD5 that a row pairs with a
+SHA-256 the file does not have is another file's: a conflict, as a planted collision would look, never a match.
+
 Sets are registered by name (`cdexp hashsets add`), kept in CONFIG/hashsets.json, so the API and its clients name a
 set and never a path on this computer."""
 
@@ -35,6 +39,7 @@ KINDS = ("known-good", "known-bad")
 SET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 MAX_TEXT_HASHES = 20_000_000    # hashes a text set loads (about 2 GB of memory); a larger one wants RDS v3's SQLite
 MAX_LINE = 64 * 1024            # a longer line is skipped, not parsed
+MAX_ROWS_PER_HASH = 64         # rows a lookup gives for one hash (one set may list a file under many names)
 REGISTRY = "hashsets.json"
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
@@ -48,7 +53,8 @@ class HashSet:
     name: str
     kind: str                   # known-good or known-bad
     path: str
-    hashes: dict = field(default_factory=dict)     # text sets: algorithm -> {lower-case hex: name in the set or None}
+    hashes: dict = field(default_factory=dict)     # text sets: algorithm -> {lower-case hex: row (index, or a list)}
+    rows: list = field(default_factory=list)       # text sets: each row's (name or None, {algorithm: lower-case hex})
     table: str | None = None    # SQLite sets: the table, its hash columns by algorithm, its name column
     columns: dict = field(default_factory=dict)
     name_column: str | None = None
@@ -71,17 +77,24 @@ class HashSet:
     def lookup(self, wanted: dict) -> dict:
         """{(algorithm, lower-case hex): the file's name in the set, or ""} for each of `wanted` ({algorithm: set of
         lower-case hex}) the set holds."""
-        found = {}
+        return {key: rows[0][0] for key, rows in self.rows_for(wanted).items()}
+
+    def rows_for(self, wanted: dict) -> dict:
+        """{(algorithm, lower-case hex): [(name in the set or "", {algorithm: lower-case hex of that row})]} for each
+        of `wanted` ({algorithm: set of lower-case hex}) the set holds: the whole rows, at most MAX_ROWS_PER_HASH."""
         if self.path.startswith(("postgresql://", "postgres://")):
             from . import hashset_pg
 
-            return hashset_pg.lookup(self, wanted)
+            return hashset_pg.rows_for(self, wanted)
+        found: dict = {}
         if self.table is None:
             for algorithm, digests in wanted.items():
                 held = self.hashes.get(algorithm) or {}
                 for digest in digests:
                     if digest in held:
-                        found[(algorithm, digest)] = held[digest] or ""
+                        at = held[digest]
+                        found[(algorithm, digest)] = [(self.rows[i][0] or "", dict(self.rows[i][1]))
+                                                      for i in (at if isinstance(at, list) else [at])]
             return found
         connection = _open_sqlite(self.path)
         # NIST's RDS v3 indexes sha256 only (FILE's primary key starts with it): an MD5 or SHA-1 lookup there reads the
@@ -95,6 +108,8 @@ class HashSet:
                 self.notes.append(f"hash set {self.name}: {', '.join(sorted(skip))} not looked up: the set indexes "
                                   f"sha256 only, each of its rows has all its hashes, and a match on "
                                   f"{' or '.join(sorted(skip))} alone would be another file's (a collision)")
+        algorithms = sorted(self.columns)
+        picks = ", ".join(f"f.{_quote(self.columns[a])}" for a in algorithms)
         try:
             connection.execute("CREATE TEMP TABLE wanted (h TEXT PRIMARY KEY, lower TEXT)")
             for algorithm, column in self.columns.items():
@@ -109,15 +124,28 @@ class HashSet:
                 # on the temporary table, scanned the 35 GB table instead: 91 s, not 1 ms); with no index, one scan of
                 # the table probing the wanted hashes
                 join = "CROSS JOIN" if algorithm in self.indexed else "JOIN"
-                for lower, held_name in connection.execute(
-                        f"SELECT w.lower, {name} FROM temp.wanted w {join} {_quote(self.table)} f "
+                for lower, held_name, *values in connection.execute(
+                        f"SELECT w.lower, {name}, {picks} FROM temp.wanted w {join} {_quote(self.table)} f "
                         f"ON f.{_quote(column)} = w.h"):
-                    found.setdefault((algorithm, lower), str(held_name) if held_name is not None else "")
+                    rows = found.setdefault((algorithm, lower), [])
+                    if len(rows) < MAX_ROWS_PER_HASH:
+                        rows.append((str(held_name) if held_name is not None else "", _row_hashes(algorithms, values)))
         except sqlite3.Error as exc:
             raise HashSetError(f"hash set {self.name}: {exc}") from None
         finally:
             connection.close()
         return found
+
+
+def _row_hashes(algorithms: list, values) -> dict:
+    """{algorithm: lower-case hex} of a row's hash columns that hold a hash of that algorithm (text or bytes)."""
+    out = {}
+    for algorithm, value in zip(algorithms, values):
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            value = bytes(value).hex()
+        if isinstance(value, str) and _algorithm(value.strip()) == algorithm:
+            out[algorithm] = value.strip().lower()
+    return out
 
 
 def _quote(identifier: str) -> str:
@@ -219,13 +247,23 @@ def text_entries(path: str):
 def _load_text(hash_set: HashSet) -> None:
     counted = 0
     for entries in text_entries(hash_set.path):
-        for algorithm, digest, held_name in entries:
-            if counted >= MAX_TEXT_HASHES:
-                hash_set.notes.append(f"{hash_set.name}: only the first {MAX_TEXT_HASHES} hashes loaded "
-                                      f"(the file holds more; NSRL RDS v3's SQLite is looked up in place, and "
-                                      f"`hashsets import` puts a set in Postgres)")
-                return
-            hash_set.hashes.setdefault(algorithm, {}).setdefault(digest, held_name)
+        if counted + len(entries) > MAX_TEXT_HASHES:
+            hash_set.notes.append(f"{hash_set.name}: only the first {counted} hashes loaded "
+                                  f"(the file holds more; NSRL RDS v3's SQLite is looked up in place, and "
+                                  f"`hashsets import` puts a set in Postgres)")
+            return
+        index = len(hash_set.rows)
+        hash_set.rows.append((entries[0][2], {algorithm: digest for algorithm, digest, _ in entries}))
+        for algorithm, digest, _held in entries:
+            held = hash_set.hashes.setdefault(algorithm, {})
+            at = held.get(digest)
+            if at is None:
+                held[digest] = index
+            elif isinstance(at, list):
+                if len(at) < MAX_ROWS_PER_HASH:
+                    at.append(index)
+            elif at != index:
+                held[digest] = [at, index]
             counted += 1
 
 

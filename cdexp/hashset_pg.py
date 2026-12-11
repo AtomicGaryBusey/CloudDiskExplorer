@@ -91,9 +91,12 @@ def load(hash_set: HashSet) -> None:
         connection.close()
 
 
-def lookup(hash_set: HashSet, wanted: dict) -> dict:
-    """As HashSet.lookup: {(algorithm, lower-case hex): the name the set gives, or ""}. Where every row has a SHA-256,
-    the other hashes are not looked up when SHA-256 is (a match on them alone would be a collision)."""
+def rows_for(hash_set: HashSet, wanted: dict) -> dict:
+    """As HashSet.rows_for: {(algorithm, lower-case hex): [(the name the set gives or "", {algorithm: hex of the
+    row})]}. Where every row has a SHA-256, the other hashes are not looked up when SHA-256 is (a match on them alone
+    would be a collision)."""
+    from .hashset import MAX_ROWS_PER_HASH, _row_hashes
+
     import psycopg
     from psycopg import sql
 
@@ -112,11 +115,15 @@ def lookup(hash_set: HashSet, wanted: dict) -> dict:
             if not digests or algorithm in skip:
                 continue
             name = sql.Identifier("file_name") if hash_set.name_column else sql.Literal("")
-            query = sql.SQL("SELECT {col}, {name} FROM {table} WHERE {col} = ANY(%s)").format(
-                col=sql.Identifier(algorithm), name=name, table=sql.Identifier(table))
+            every = sorted(hash_set.columns)
+            query = sql.SQL("SELECT {col}, {name}, {every} FROM {table} WHERE {col} = ANY(%s)").format(
+                col=sql.Identifier(algorithm), name=name, table=sql.Identifier(table),
+                every=sql.SQL(", ").join(sql.Identifier(a) for a in every))
             for start in range(0, len(digests), 10_000):
-                for digest, held in connection.execute(query, (digests[start:start + 10_000],)):
-                    found.setdefault((algorithm, bytes(digest).hex()), "" if held is None else str(held))
+                for digest, held, *values in connection.execute(query, (digests[start:start + 10_000],)):
+                    rows = found.setdefault((algorithm, bytes(digest).hex()), [])
+                    if len(rows) < MAX_ROWS_PER_HASH:
+                        rows.append(("" if held is None else str(held), _row_hashes(every, values)))
     except psycopg.Error as exc:
         raise HashSetError(f"hash set {hash_set.name}: {_said(exc)}") from None
     finally:

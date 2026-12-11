@@ -95,6 +95,21 @@ def test_a_list_with_md5s_only_is_looked_up_by_md5(tmp_path, pg_url):
 
 
 @needs_server
+def test_a_postgres_lookup_gives_each_rows_other_hashes(tmp_path, pg_url):
+    """The post-quantum review (2026-12-11): a set's rows are matched whole. Where an MD5 is looked up (not every row
+    has a SHA-256), the row's SHA-256 comes with it, so a file with that MD5 and another SHA-256 is a conflict."""
+    source = tmp_path / "mixed.csv"
+    source.write_text('"MD5","SHA256","FileName"\n' f'"{"cc" * 16}","{"ab" * 32}","known.bin"\n'
+                      f'"{"dd" * 16}","","weak.bin"\n', encoding="utf-8")
+    hashset_pg.import_set(str(source), pg_url)
+    found = hashset.load("mixed", "known-good", pg_url)
+    assert not found.every_sha256
+    rows = found.rows_for({"sha256": {GOOD}, "md5": {"cc" * 16, "dd" * 16}})
+    assert rows[("md5", "cc" * 16)] == [("known.bin", {"md5": "cc" * 16, "sha256": "ab" * 32})]
+    assert rows[("md5", "dd" * 16)] == [("weak.bin", {"md5": "dd" * 16})]
+
+
+@needs_server
 def test_the_hashset_analysis_reads_a_postgres_set(tmp_path, pg_url, capsys):
     import gzip
     from pathlib import Path

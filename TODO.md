@@ -7,6 +7,35 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## Post-quantum evidence review (owner's decisions, 2026-12-11)
+
+Five independent model reviews and a consensus report (kept privately by the owner) on cdexp's cryptography and a
+post-quantum evidence profile. Their probes, run on main, confirmed the first three defects below.
+
+**Fix now, one commit each, before other backlog:**
+- [x] Hash sets (done 2026-12-11: rows matched whole; the owner chose "strongest hash in the row"): a file is known-good only when its SHA-256 agrees with a reference row. An MD5 or SHA-1 match must
+  not hide a file when that row's SHA-256 disagrees; that is a conflict, shown. Rows with only weak hashes stay leads.
+  Text sets always; SQLite and PostgreSQL where the guarded layouts do not apply.
+- [ ] Preservation sampling (`preserve.compare`): draw windows from inside written extents, not only their first MiB;
+  record the sampling frame beside the seed and offsets.
+- [ ] Case report (`casereport._check_export`): no silent 100,000-row cap. Count every row (or say how many were not
+  checked), make the certification sentence from the counts, and justify SHA-256 by second-preimage resistance of a
+  separately kept hash, not by the absence of collisions.
+- [ ] EBS (`ebs._fetch_run`): an allocated block enters the cache only with a SHA-256 checksum that matches and a
+  length that agrees.
+
+**Planned (each gets a design and the owner's decisions before code):**
+- [ ] SHA-384 beside SHA-256 (never replacing it): export manifests, custody and case records; E01/L01/AD1 media at
+  check time. MD5 and SHA-1 labelled legacy, correlation only. Hash sets take 96- and 128-hex digests only where
+  the algorithm is named.
+- [ ] A signed evidence seal: ML-DSA with Ed25519 (both or neither) over case checkpoints, manifests and custody
+  records, saying exactly which bytes were read; an offline verifier. Signing keys outside the case folder.
+- [ ] A post-quantum release signature beside the Ed25519 release key (the owner makes and distributes the key).
+- [ ] Post-quantum-aware analysis: an inventory of the cryptography an examined system uses; TLS `key_share` and
+  `supported_groups` in pcap; post-quantum SSH key types; ZFS SHA-512, Skein, Edon-R and BLAKE3 checksums.
+
+Not to claim: "the first post-quantum forensics tool" (prior art exists).
+
 ## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
 
 "Windows 11 must be a first class platform supported by Cloud Disk Explorer." Worked with Cloud Disk Explorer

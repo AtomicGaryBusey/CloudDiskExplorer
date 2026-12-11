@@ -12439,6 +12439,24 @@ HASHSET_SHOW = ("matches", "known-bad", "not-known-good", "all")
 HASHSET_LOG_EVERY = 1000        # files hashed between progress lines
 
 
+HASHSET_RANK = {"none": 0, "conflict": 1, "md5-only": 2, "match": 3}
+HASHSET_SAID = {"match": "by {by}", "md5-only": "by md5 alone: a lead, not set aside",
+                "conflict": "conflict: {by}"}
+
+
+def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
+    """How a set's row (its {algorithm: hex}) stands to a hashed file: ("match", its strongest algorithm) when every
+    hash the row has equals the file's and it has a SHA-256 or SHA-1; ("md5-only", "md5") when it has an MD5 alone and
+    that equals; ("conflict", what differs) when one hash equals and another does not: another file's row."""
+    equal = [a for a in ("sha256", "sha1", "md5") if a in row and item.get(a) == row[a]]
+    differ = [a for a in ("sha256", "sha1", "md5") if a in row and item.get(a) and item.get(a) != row[a]]
+    if differ:
+        return "conflict", f"{' and '.join(equal)} equal, {' and '.join(differ)} differ"
+    if any(a in equal for a in ("sha256", "sha1")):
+        return "match", equal[0]
+    return ("md5-only", "md5") if equal else ("none", "")
+
+
 def run_hashset(session, opts, log) -> Result:
     """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256) and looked up in hash sets
     (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
@@ -12495,40 +12513,54 @@ def run_hashset(session, opts, log) -> Result:
         if n % HASHSET_LOG_EVERY == 0:
             log(f"hashed {n} of {len(entries)} file(s), {done} of {total} bytes")
     wanted = {a: {h[a] for h in hashed if h[a]} for a in ("md5", "sha1", "sha256")}
-    matched: dict = {}                   # (algorithm, digest) -> [(set, name in it)]
+    matched: dict = {}                   # (algorithm, digest) -> [(set, [(name in it, {algorithm: hex of its row})])]
     notes = []
     for hash_set in sets:
         try:
-            for key, name in hash_set.lookup(wanted).items():
-                matched.setdefault(key, []).append((hash_set, name))
+            for key, held in hash_set.rows_for(wanted).items():
+                matched.setdefault(key, []).append((hash_set, held))
         except hashset.HashSetError as exc:
             raise SystemExit(str(exc))
         notes += hash_set.notes
     counts = {"files": len(hashed), "hashed": sum(1 for h in hashed if h["md5"]), "known_good": 0, "known_bad": 0,
-              "unmatched": 0}
+              "conflicts": 0, "md5_only": 0, "unmatched": 0}
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():
         for item in hashed:
-            hits = {}
+            hits = {}                    # set name -> (set, how, algorithm, name): the set's best row for this file
             for algorithm in ("sha256", "sha1", "md5"):
-                for hash_set, name in matched.get((algorithm, item[algorithm]), ()) if item[algorithm] else ():
-                    hits.setdefault(hash_set.name, (hash_set, algorithm, name))
-            bad = any(s.kind == "known-bad" for s, _, _ in hits.values())
-            good = any(s.kind == "known-good" for s, _, _ in hits.values())
-            verdict = "known-bad" if bad else "known-good" if good else None
-            counts["known_bad" if bad else "known_good" if good else "unmatched"] += 1
+                for hash_set, held in matched.get((algorithm, item[algorithm]), ()) if item[algorithm] else ():
+                    for name, row in held:
+                        how, by = _hashset_row(row, item)
+                        if HASHSET_RANK[how] > HASHSET_RANK[hits.get(hash_set.name, (None, "none"))[1]]:
+                            hits[hash_set.name] = (hash_set, how, by, name)
+            bad = any(s.kind == "known-bad" and how in ("match", "md5-only") for s, how, _, _ in hits.values())
+            good = any(s.kind == "known-good" and how == "match" for s, how, _, _ in hits.values())
+            conflict = any(how == "conflict" for _, how, _, _ in hits.values())
+            weak = any(how == "md5-only" for _, how, _, _ in hits.values())
+            verdict = "known-bad" if bad else "known-good" if good else "conflict" if conflict else \
+                "md5-only" if weak else None
+            counts[{"known-bad": "known_bad", "known-good": "known_good", "conflict": "conflicts",
+                    "md5-only": "md5_only"}.get(verdict, "unmatched")] += 1
             if show == "matches" and not hits or show == "known-bad" and not bad or \
                     show == "not-known-good" and good and not bad:
                 continue
-            said = "; ".join(f"{s.name} ({s.kind}, by {a}" + (f": {_cli._printable(n)}" if n else "") + ")"
-                             for s, a, n in hits.values())
+            said = "; ".join(f"{s.name} ({s.kind}, {HASHSET_SAID[how].format(by=by)}"
+                             + (f": {_cli._printable(n)}" if n else "") + ")" for s, how, by, n in hits.values())
             yield dict(item, verdict=verdict, sets=said or None)
         result.notes.append(f"{counts['files']} file(s), {counts['hashed']} hashed: {counts['known_bad']} known-bad, "
-                            f"{counts['known_good']} known-good, {counts['unmatched']} in no set; shown: {show}. "
-                            f"Sets: " + "; ".join(s.describe() for s in sets) + ". A match means equal hashes, "
-                            f"by the strongest algorithm both have (SHA-256, then SHA-1, then MD5); a file a "
-                            f"known-bad set holds is known-bad even if a known-good set holds it too")
+                            f"{counts['known_good']} known-good, {counts['conflicts']} conflict(s), "
+                            f"{counts['md5_only']} matched by MD5 alone, {counts['unmatched']} in no set; "
+                            f"shown: {show}. Sets: " + "; ".join(s.describe() for s in sets) + ". A file matches a "
+                            f"set's row when every hash the row has equals the file's; known-good (set aside) needs "
+                            f"the row to have a SHA-256 or SHA-1. A row whose MD5 or SHA-1 equals the file's while "
+                            f"another of its hashes does not is another file's: a conflict, shown (a planted "
+                            f"collision looks like this). A row with an MD5 alone is a lead, never set aside. A file "
+                            f"a known-bad set holds is known-bad even if a known-good set holds it too")
+        if counts["conflicts"]:
+            result.notes.append(f"{counts['conflicts']} file(s) share a weak hash (MD5 or SHA-1) with a set's row whose "
+                                f"other hashes differ: not the file the set names; look at them (verdict conflict)")
         result.notes.extend(notes)
 
     result.rows = rows()
