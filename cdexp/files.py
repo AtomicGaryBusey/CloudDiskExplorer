@@ -985,7 +985,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     The free space where `out` is written is checked every SPACE_CHECK bytes written: a copy that would leave less than
     FREE_RESERVE stops with ENOSPC (callers delete the partial copy). A file that expands to far more than it seemed
     (a decompression bomb inside an archive) cannot fill the disk this way; sparse runs written as holes don't count."""
-    md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
+    md5, sha1, sha256, sha384 = hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()
     total = 0
     holes = _seekable(out)
     marked = False        # the output is marked sparse at its first hole only: a file with none stays ordinary
@@ -1029,6 +1029,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                 md5.update(data)
                 sha1.update(data)
                 sha256.update(data)
+                sha384.update(data)
                 total += len(data)
                 if len(head) < keep:
                     head += data[:keep - len(head)]
@@ -1040,7 +1041,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
 
     def result(notes: str) -> dict:
         return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-                "notes": notes}
+                "sha384": sha384.hexdigest(), "notes": notes}
 
     if ads == DIR_DATA_TARGET:
         copy(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
@@ -1070,7 +1071,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         tail = efs_tail(volume, entry) if volume is not None else b""
         if tail:
             out.write(tail)
-            for h in (md5, sha1, sha256):
+            for h in (md5, sha1, sha256, sha384):
                 h.update(tail)
             total += len(tail)
         notes.append(f"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt); "
@@ -1098,7 +1099,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "notes": "; ".join(notes)}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes)}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
@@ -1298,7 +1299,11 @@ HELD_OUTPUT = "output is relative to the output folder held open"
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
-                    "tool_version"]
+                    "tool_version", "sha384"]
+# The columns a caller's row gives, in order (write_row fills tool_version itself, and sha384 from its keyword): new
+# columns go last, so a manifest an older build began keeps its own header and every row in it the same width.
+# SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): never in place of it.
+ROW_COLUMNS = MANIFEST_COLUMNS[:-2]
 
 
 def open_manifest(path, anchor=None, sources=None):
@@ -1336,17 +1341,16 @@ def open_manifest(path, anchor=None, sources=None):
     writer = csv.writer(handle)
     if new:
         writer.writerow(columns)
-    width = len(columns)
     from . import build
-
-    stamp = [build.version()] if "tool_version" in columns else []   # the build that wrote each row (build.py)
 
     key = str(Path(shown).resolve())
 
-    def write_row(row):
+    def write_row(row, sha384=None):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
-        values = list(row)[:width - len(stamp)]
-        values += [""] * (width - len(stamp) - len(values))
+        values = list(row)[:len(ROW_COLUMNS)]
+        values += [""] * (len(ROW_COLUMNS) - len(values))
+        cells = dict(zip(ROW_COLUMNS, values), tool_version=build.version(),   # the build that wrote each row
+                     sha384=sha384 or "")
         if "notes" in columns:
             from .blob import not_pinned_lines
 
@@ -1355,10 +1359,9 @@ def open_manifest(path, anchor=None, sources=None):
             # disk's; the commit review of F2 noted every opened source in every manifest), else of what this
             # process opened (a command opens the disks it names)
             said = "; ".join("source " + line for line in (sources() if sources is not None else not_pinned_lines()))
-            at = columns.index("notes")
-            if said and at < len(values):
-                values[at] = f"{values[at]}; {said}" if values[at] else said
-        writer.writerow([_cell(value) for value in values + stamp])
+            if said:
+                cells["notes"] = f"{cells['notes']}; {said}" if cells["notes"] else said
+        writer.writerow([_cell(cells.get(column, "")) for column in columns])
     return handle, write_row
 
 
@@ -1381,7 +1384,7 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set, anchor=None)
         io_path(destination.parent).mkdir(parents=True, exist_ok=True)
         with private.create(io_path(destination)) as out:     # never overwrite; the umask's 0600, on Windows too
             out.write(data)
-    return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
+    return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256", "sha384")}
 
 
 def allocated_bytes(volume, entry) -> int | None:

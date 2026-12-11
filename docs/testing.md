@@ -525,7 +525,7 @@ Tests for bugs found in a documentation review.
 | `test_head_without_size_is_a_clean_error` | A `HEAD` response with no size raises `RemoteError` (`did not report a size`) |
 | `test_windows_safe_export_names[...]` | Export names Windows would refuse (`CON`, `nul.txt`, `COM1.log`, trailing dot or space, `:`, `\|`) get a `_`; ordinary names are unchanged |
 | `test_undecodable_names_are_indexed` | A name that is not valid UTF-8 is indexed, shown as `\xNN` text |
-| `test_manifest_keeps_an_older_header` | Appending to a manifest written before the `notes` column keeps its 16 columns, before `tool_version` its 17; a new one has 18, the last the exact build |
+| `test_manifest_keeps_an_older_header` | Appending to a manifest written before the `notes` column keeps its 16 columns, before `tool_version` its 17, before `sha384` its 18; a new one has 19, the last two the exact build and SHA-384 |
 | `test_efs_files_are_flagged` | An EFS-encrypted file's export gets a note in `notes`; its other streams and plain files do not |
 | `test_efs_tail_keeps_the_whole_last_block` | `files.efs_tail` returns the bytes after the file's end up to the next 512-byte boundary |
 

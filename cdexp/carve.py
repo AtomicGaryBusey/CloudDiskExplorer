@@ -126,13 +126,13 @@ def report(folder: Path) -> list[Carved]:
 
 
 def hash_file(path: Path) -> dict:
-    md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
+    md5, sha1, sha256, sha384 = hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()
     with open(path, "rb") as fh:
         while block := fh.read(PIECE):
-            md5.update(block)
-            sha1.update(block)
-            sha256.update(block)
-    return {"md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest()}
+            for digest in (md5, sha1, sha256, sha384):
+                digest.update(block)
+    return {"md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
+            "sha384": sha384.hexdigest()}
 
 
 def write_raw(fh, size: int, target: Path, log) -> None:
@@ -229,7 +229,7 @@ def run(session, opts, log, out_dir: Path):
             write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
                        c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
                        dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(c.path), "", "carve",
-                       note])
+                       note], sha384=c.hashes["sha384"])
             rows.append({"file": c.name, "type": c.name.rsplit(".", 1)[-1].lower(), "size": size_on_disk,
                          "sha256": c.hashes["sha256"], "md5": c.hashes["md5"], "sha1": c.hashes["sha1"],
                          "disk_runs": disk_runs, "volume_runs": volume_runs, "thumbnail": thumbnail,

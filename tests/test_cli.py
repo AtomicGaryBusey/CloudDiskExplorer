@@ -371,3 +371,42 @@ def test_a_rename_with_two_reasons_names_the_output_once_after_both(tmp_path, ca
     assert "written as" not in first
     assert first.split(": ")[1] == second.split(": ")[1]          # both of the same file
     assert "written as a_b" in second and second.index("same output name") < second.index("written as")
+
+
+def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_columns(env, capsys, fat_image):
+    """SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): each copied file's
+    SHA-384 is computed in the same pass and written in a last column, sha384, so a manifest an older build began
+    keeps its own header and every row in it the same width. The case report checks a copy by both."""
+    from cdexp import casereport
+
+    run(capsys, "add", "t", str(fat_image))
+    out_dir = env / "case"
+    run(capsys, "cp", "t", "/", "-r", "-o", str(out_dir))
+    manifest = out_dir / "cdexp-manifest.csv"
+    with open(manifest, encoding="utf-8") as f:
+        header = next(csv.reader(f))
+        f.seek(0)
+        rows = list(csv.DictReader(f))
+    assert header == files.MANIFEST_COLUMNS and header[-2:] == ["tool_version", "sha384"]
+    for row in rows:
+        with open(row["output"], "rb") as f:
+            data = f.read()
+        assert row["sha384"] == hashlib.sha384(data).hexdigest() and row["sha256"] == hashlib.sha256(data).hexdigest()
+    checked = casereport._check_export({"manifest": str(manifest)}, env)
+    assert checked["copies_sha384_checked"] == checked["copies_matching"] == len(rows)
+    # a copy whose SHA-256 is left alone but whose SHA-384 in its row is not its own: the report says it differs
+    lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+    rows[0]["sha384"] = "0" * 96
+    with open(manifest, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=header)
+        writer.writeheader()
+        writer.writerows(rows)
+    assert casereport._check_export({"manifest": str(manifest)}, env)["copies_differing"] == 1
+    manifest.write_text("".join(lines), encoding="utf-8")
+    old = env / "old"
+    old.mkdir()
+    (old / "cdexp-manifest.csv").write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8")
+    run(capsys, "cp", "t", "/", "-r", "-o", str(old))
+    with open(old / "cdexp-manifest.csv", encoding="utf-8") as f:
+        widths = {len(r) for r in csv.reader(f)}
+    assert widths == {len(files.MANIFEST_COLUMNS) - 1}                   # its own columns, no sha384, no ragged row

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### SHA-384 beside SHA-256 in export manifests (2026-12-11)
+- Each exported or carved file's SHA-384 is computed in the same pass as its MD5, SHA-1 and SHA-256 and written in a
+  new last manifest column, `sha384` (feature `manifest-sha384`); `case report` re-hashes a copy by both where its
+  row has one. SHA-256 stays: SHA-384 is added beside it, keeping 128-bit collision resistance even against quantum
+  collision search. A manifest an older build began keeps its columns. From the post-quantum evidence review.
+
 ### EBS: a written block read only whole and checked (2026-12-11)
 - A `GetSnapshotBlock` reply with no checksum, or another algorithm, was cached unchecked, and a short or long one
   padded with zeros or cut, silently. Now a block must come with AWS's SHA-256, equal, its declared length the bytes

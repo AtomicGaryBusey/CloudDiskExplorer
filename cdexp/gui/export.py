@@ -191,7 +191,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                              result["sha256"], entry["deleted"], *times,
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
                              entry["ref"], command,
-                             "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))])
+                             "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))],
+                      sha384=result.get("sha384"))
             if stream:
                 manifest.flush()
                 continue
@@ -207,7 +208,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                            hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], *times,
                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(efs_path),
                            entry["ref"], command, "; ".join(filter(None, [
-                               "EFS metadata: the file's encrypted key blobs (DDF/DRF)", held]))])
+                               "EFS metadata: the file's encrypted key blobs (DDF/DRF)", held]))],
+                          sha384=hashes["sha384"])
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"

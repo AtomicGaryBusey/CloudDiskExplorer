@@ -349,30 +349,24 @@ def test_manifest_keeps_an_older_header(tmp_path):
 
     from cdexp import files
 
-    path = tmp_path / "cdexp-manifest.csv"
-    path.write_text(",".join(files.MANIFEST_COLUMNS[:-2]) + "\r\n", encoding="utf-8", newline="")  # written before `notes` existed
-    handle, write_row = files.open_manifest(path)
-    with handle:
-        write_row([str(i) for i in range(len(files.MANIFEST_COLUMNS))])
-    rows = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
-    assert [len(r) for r in rows] == [16, 16]
-
-    before_version = tmp_path / "notes.csv"     # written before `tool_version`: no build column added to it
-    before_version.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8", newline="")
-    handle, write_row = files.open_manifest(before_version)
-    with handle:
-        write_row(["x"] * 17)
-    assert [len(r) for r in csv.reader(before_version.read_text(encoding="utf-8").splitlines())] == [17, 17]
+    for name, kept in (("notes", 16), ("tool_version", 17), ("sha384", 18)):    # written before that column
+        path = tmp_path / f"before-{name}.csv"
+        assert files.MANIFEST_COLUMNS[kept] == name
+        path.write_text(",".join(files.MANIFEST_COLUMNS[:kept]) + "\r\n", encoding="utf-8", newline="")
+        handle, write_row = files.open_manifest(path)
+        with handle:
+            write_row([str(i) for i in range(len(files.ROW_COLUMNS))], sha384="ab" * 48)
+        assert [len(r) for r in csv.reader(path.read_text(encoding="utf-8").splitlines())] == [kept, kept]
 
     fresh = tmp_path / "new.csv"
     handle, write_row = files.open_manifest(fresh)
     with handle:
-        write_row(["x"] * 17)                  # the callers' 17 values; tool_version is filled by open_manifest
+        write_row(["x"] * 17, sha384="ab" * 48)   # the callers' 17 values; tool_version and sha384 filled here
     rows = list(csv.reader(fresh.read_text(encoding="utf-8").splitlines()))
-    assert [len(r) for r in rows] == [18, 18]
+    assert [len(r) for r in rows] == [19, 19]
     from cdexp import build
 
-    assert rows[0][-1] == "tool_version" and rows[1][-1] == build.version()
+    assert rows[0][-2:] == ["tool_version", "sha384"] and rows[1][-2:] == [build.version(), "ab" * 48]
 
 
 def test_efs_files_are_flagged(monkeypatch):

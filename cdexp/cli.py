@@ -4988,7 +4988,8 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
                          result["sha256"], entry["deleted"], *times,
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
-                         note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))])
+                         note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))],
+                  sha384=result.get("sha384"))
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
         try:
@@ -5012,7 +5013,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                 write_row([source, session.volume.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
                            hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], *times,
                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path), entry["ref"],
-                           note, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
+                           note, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"], sha384=hashes["sha384"])
         log(f"  [{n}/{len(targets)}] {_printable(shown)} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
     manifest.close()
     seconds = time.perf_counter() - start

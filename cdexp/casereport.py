@@ -55,6 +55,21 @@ def _sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+def _digests(path: Path) -> tuple[str, str] | None:
+    """(SHA-256, SHA-384) of a file, read once; None if it cannot be read."""
+    sha256, sha384 = hashlib.sha256(), hashlib.sha384()
+    try:
+        from .files import io_path
+
+        with open(io_path(path), "rb") as fh:          # a long path on Windows (files.io_path)
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                sha256.update(block)
+                sha384.update(block)
+    except OSError:
+        return None
+    return sha256.hexdigest(), sha384.hexdigest()
+
+
 def read_record(directory: Path) -> list[dict]:
     entries = []
     with open(directory / case.RECORD, "rb") as fh:
@@ -126,7 +141,8 @@ def _check_export(export: dict, record_dir: Path) -> dict:
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
            "rows": [], "rows_total": 0, "rows_unlisted": 0, "copies_checked": 0, "copies_matching": 0,
-           "copies_missing": 0, "copies_differing": 0, "not_exported": 0, "complete": False, "problem": None}
+           "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "not_exported": 0, "complete": False,
+           "problem": None}
     current = _sha256(manifest)
     out["current_sha256"] = current
     if current is None:
@@ -181,8 +197,13 @@ def _check_row(row: dict, manifest: Path, out: dict) -> None:
 
     where = (_copy_path(row["output"], manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
              if row.get("output") else None)
-    found = _sha256(where) if where is not None else None
-    state = "missing" if found is None else "matches" if found == row.get("sha256") else "differs"
+    found = _digests(where) if where is not None else None
+    # a row with a SHA-384 (manifests from 2026-12-11) is checked by both: equal by each, or it differs
+    kept384 = (row.get("sha384") or "").strip().lower()
+    state = "missing" if found is None else "matches" if found[0] == row.get("sha256") and (
+        not kept384 or found[1] == kept384) else "differs"
+    if kept384 and found is not None:
+        out["copies_sha384_checked"] += 1
     out["copies_checked"] += 1
     out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1
     listed({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
@@ -485,6 +506,8 @@ def markdown(data: dict) -> str:
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
                   + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + "."
+                  + (f" {x['copies_sha384_checked']} of them checked by SHA-384 too (rows that have one)."
+                     if x.get("copies_sha384_checked") else "")
                   + ("" if x.get("complete") else f" **Not checked in full: {_md(x.get('problem') or 'not read')}; "
                                                     f"its copies are not certified by this draft.**")
                   + (f" **{x['not_exported']} file(s) the export could not copy** (manifest rows marked NOT EXPORTED)."

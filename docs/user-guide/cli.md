@@ -4441,7 +4441,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `volume` | Volume label |
 | `path` | Path in the volume; `PATH:STREAM` for an alternate data stream |
 | `size` | Bytes written to the output file |
-| `md5`, `sha1`, `sha256` | Hashes of the bytes written |
+| `md5`, `sha1`, `sha256` | Hashes of the bytes written. MD5 and SHA-1 are kept for matching older hash sets and tools: they are collision-broken, and no copy is authenticated by them alone |
 | `deleted` | `1` if the entry was deleted, else `0` |
 | `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps in UTC (ending in `Z`, with every fractional digit the file system keeps), or `-` where none is recorded. FAT (and exFAT entries with no UTC offset) records its writer's local clock and no zone: with no [zone of record](#zone) that clock is written as it is, with no `Z`, as `ls -l` shows it; with one, it is converted to UTC |
 | `extracted_at` | UTC time the row was written |
@@ -4450,9 +4450,12 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
+| `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack). Last, so older manifests keep their columns |
 
-Manifests written by earlier versions have no `notes` or `tool_version` column; Cloud Disk Explorer appends rows
-without them to such files rather than mixing column sets.
+Manifests written by earlier versions have no `notes`, `tool_version` or `sha384` column; Cloud Disk Explorer
+appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
+older build began records no SHA-384: export into a new folder for it). `case report` re-hashes each copy by SHA-256,
+and by SHA-384 too where its row has one.
 
 Every file asked for has a row, so the manifest alone shows whether an export is complete: one that could not be
 copied (a read error, a destination that refused it) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
