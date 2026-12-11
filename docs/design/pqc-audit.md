@@ -1,6 +1,7 @@
 # pqc-audit: the cryptography an examined system uses, and what a quantum computer would break
 
-Status: a design for the owner's decision (2026-12-11). Nothing here is built yet. From the post-quantum evidence
+Status: decided by the owner (2026-12-11): the command is `crypto-inventory`; v1 reads all five sources; every row,
+`quantum-vulnerable` ones included, is shown by default. Nothing here is built yet. From the post-quantum evidence
 review: the owner OK'd its reader parts (TLS hellos in pcap, SSH certificates and key types, ZFS checksums), all
 done; this analysis needs a design first.
 
