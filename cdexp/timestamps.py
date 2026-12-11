@@ -18,17 +18,21 @@ NEAR_NS = 2_000_000  # the paper's 2 ms tolerance for "about equal"
 
 
 def precision(ns: int | None) -> str | None:
-    """'whole second' or 'whole millisecond' when the 100 ns digits below that are all zero.
+    """'whole second' or 'whole millisecond' when every digit below that is zero.
 
     Timestamp forgery tools that go through SetFileTime often write whole seconds or milliseconds,
     but so do extractors of ZIP, CAB and MSI packages, which store coarser times.
+
+    Judged on the nanoseconds themselves: NTFS's times are whole 100 ns ticks, so nothing changes there, but ext4,
+    XFS, Btrfs, APFS and ZFS keep nanoseconds, and a time 16 ns past a millisecond was called a whole millisecond
+    while the 100 ns ticks were counted (to 2026-12-10).
     """
     if ns is None:
         return None
-    ticks = (ns // 100) % 10_000_000  # 100 ns units within the second
-    if ticks == 0:
+    within = ns % 1_000_000_000
+    if within == 0:
         return "whole second"
-    if ticks % 10_000 == 0:
+    if within % 1_000_000 == 0:
         return "whole millisecond"
     return None
 

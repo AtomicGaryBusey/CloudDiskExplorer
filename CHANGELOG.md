@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### "Whole millisecond" judged on nanoseconds (2026-12-10)
+- `stat`'s note that a time is a whole second or millisecond (as SetFileTime forgeries often are) counted NTFS's
+  100 ns ticks, so on ext4, XFS, Btrfs, APFS and ZFS, which keep nanoseconds, a time a few nanoseconds past a
+  millisecond was called a whole one. It is now judged on the nanoseconds; NTFS's times judge as before.
+
 ### GPT partitions read to their last sector (2026-12-10)
 - Every partition on a GPT disk was one sector short: dissect.volume takes the entry's last LBA as exclusive, where
   the UEFI specification makes it inclusive (fox-it/dissect.volume#79, open, not ours). The last sector of each

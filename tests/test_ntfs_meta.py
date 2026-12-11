@@ -313,3 +313,16 @@ def test_one_extended_attribute_is_read_by_name(env, image, capfdbinary):
         cli.main(["cat", str(image), "/ea.txt", "--ea", "PAYLOAD.BIN", "--tail", "4"])
     with pytest.raises(SystemExit, match="no extended attribute"):
         cli.main(["cat", str(image), "/objid.txt", "--ea", "PAYLOAD.BIN"])
+
+
+def test_a_nanosecond_time_past_a_millisecond_is_not_a_whole_one():
+    """ext4, XFS, Btrfs, APFS and ZFS keep nanoseconds: 16 ns past a millisecond (a ZFS file's time) is not a whole
+    millisecond, which counting NTFS's 100 ns ticks called it. NTFS's own times judge as before."""
+    from cdexp import timestamps
+
+    second = 1_765_021_768 * 1_000_000_000
+    assert timestamps.precision(second + 150_000_016) is None
+    assert timestamps.precision(second + 15) is None
+    assert timestamps.precision(second + 150_000_000) == "whole millisecond"
+    assert timestamps.precision(second) == "whole second"
+    assert timestamps.precision(second + 1_234_500) is None             # an NTFS time: whole 100 ns ticks
