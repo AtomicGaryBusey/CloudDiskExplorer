@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: SHA-512 block checksums checked (2026-12-11)
+- A dataset with `checksum=sha512` (SHA-512/256 in ZFS) had its blocks read unverified, and said so; they are now
+  checked like SHA-256 ones, a copy that fails passed over for the next. Checked on tank11, a new fixture with a
+  dataset per checksum. Skein, Edon-R and BLAKE3 are still read unverified and said (feature `zfs-sha512`).
+
 ### check-archive on L01 and AD1: each file's SHA-256 and SHA-384 (2026-12-11)
 - L01 and AD1 record only MD5 and SHA-1 for each file. `check-archive` now reads each file once for all four, and its
   detail gives the SHA-256 and SHA-384 computed then, so legacy logical evidence gains modern hashes when first

@@ -12,6 +12,8 @@
 #   xattr:  tank10, one disk (sdc): datasets xattr=sa and xattr=dir, files with user. and trusted. extended attributes
 #           (an empty one, a binary one with NULs, a 40 KB one), and a folder's; every value recorded in the VM as hex
 #           (tank10.xattrs.json, from os.listxattr and os.getxattr)
+#   checksums: tank11, one disk (sdd): datasets with checksum=sha512 (SHA-512/256), skein, edonr and blake3 (the last
+#           three salted by the pool's checksum salt), each holding the same files
 #   raidz2wide: tank8, RAID-Z2 over five 64 MB files (/root/z/d1..d5): rows of three data columns, so Q's weights
 #           and the two-column solve are exercised (a three-disk RAID-Z2 has one data column a row)
 # /root/src is the set of files make-pools.sh wrote (seed 2026). Each pool's files are hashed, and zdb -C and
@@ -29,6 +31,7 @@ case $phase in
   clone)  pool=tank7; vdev="/dev/sdd"; disks="sdd" ;;
   extras) pool=tank9; vdev="/dev/sdb"; disks="sdb" ;;
   xattr)  pool=tank10; vdev="/dev/sdc"; disks="sdc" ;;
+  checksums) pool=tank11; vdev="/dev/sdd"; disks="sdd" ;;
   raidz2wide) pool=tank8; mkdir -p /root/z; for i in 1 2 3 4 5; do rm -f /root/z/d$i; truncate -s 64M /root/z/d$i; done
           vdev="raidz2 /root/z/d1 /root/z/d2 /root/z/d3 /root/z/d4 /root/z/d5"; disks="" ;;
   *) echo "phase: raidz, mirror, stripe, raidz2 or clone"; exit 2 ;;
@@ -80,6 +83,13 @@ for ds in ("xsa", "xdir"):
         dump[f"{ds}/{path}"] = {n: os.getxattr(full, n).hex() for n in sorted(os.listxattr(full))}
 json.dump(dump, open(f"/root/out2/{pool}.xattrs.json", "w"), indent=1, sort_keys=True)
 XPY
+  sync
+fi
+if [ $phase = checksums ]; then
+  for c in sha512 skein edonr blake3; do
+    zfs create -o checksum=$c $pool/$c
+    cp /root/src/hello.txt /root/src/text.txt /root/src/random.bin /$pool/$c/
+  done
   sync
 fi
 if [ $phase = clone ]; then

@@ -1367,3 +1367,33 @@ def test_one_unreadable_attribute_hides_none_and_a_failed_listing_is_charged_onc
     reads = fs.__dict__.get("_xattr_reads", 0)
     assert fs.xattrs(broken) == [] and fs.xattrs(broken) == []
     assert calls.count(10) == 1 and fs.__dict__.get("_xattr_reads", 0) == reads     # listed once, charged nothing
+
+
+def test_a_dataset_checksummed_by_sha512_is_verified(zfs_image):
+    import types
+
+    """tank11 (make-pools-2.sh checksums): ZFS's "sha512" checksum is SHA-512/256. Its blocks are now checked, not
+    read unverified; a changed byte in one is caught. Skein, Edon-R and BLAKE3 are still said as not computed."""
+    import hashlib
+    import types
+
+    from cdexp import disk
+    from cdexp.zfs import blkptr
+
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    d = disk.open_source(str(zfs_image("tank11-sdd")))
+    try:
+        vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
+        fs = vols["sha512"].fs
+        for name in ("hello.txt", "text.txt", "random.bin"):
+            entry = next(e for e in fs.entries() if e.path == "/" + name)
+            assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./sha512/{name}"]
+        assert not any("not computed here" in p for p in fs.problems), fs.problems
+        skein = vols["skein"].fs
+        skein.open(next(e for e in skein.entries() if e.path == "/random.bin")).read()
+        assert any("skein checksum is not computed here" in p for p in skein.problems)
+    finally:
+        d.close()
+    bp = types.SimpleNamespace(checksum=11, encrypted=False, type=19, little=True,
+                               cksum=blkptr._sha512_words(b"block data", True))
+    assert blkptr.verify(bp, b"block data") is True and blkptr.verify(bp, b"block dat4") is False

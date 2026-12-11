@@ -5,8 +5,9 @@ first 4 MiB of labels and boot area, and an allocated size), a property word (lo
 checksum, type, level, byte order, embedded, encrypted, dedup), the births and the fill count, and a 256-bit
 checksum. An embedded pointer holds the block's (compressed) data itself in its other words, up to 112 bytes.
 
-The checksum of each copy read is checked before it is decompressed: fletcher4 (the default) and SHA-256; a
-checksum this reader does not compute (SHA-512, Skein, Edon-R, BLAKE3) is said, not passed over silently. A copy
+The checksum of each copy read is checked before it is decompressed: fletcher4 (the default), SHA-256 and SHA-512
+(ZFS's name for SHA-512/256); a checksum this reader does not compute (Skein, Edon-R, BLAKE3) is said, not passed
+over silently. A copy
 whose checksum does not hold is passed over for the next DVA (a ditto copy); when none holds, BlockError.
 
 Decompression: LZ4 (ZFS writes a 4-byte big-endian length before the LZ4 block), zstd (a 4-byte big-endian length
@@ -124,6 +125,13 @@ def _sha256_words(data: bytes) -> tuple:
     return struct.unpack(">4Q", hashlib.sha256(data).digest())
 
 
+def _sha512_words(data: bytes, little: bool) -> tuple:
+    """ZFS's "sha512" checksum is SHA-512/256 (FIPS 180-4's truncation, with its own initial values). Its digest bytes
+    are kept as they are, read as words in the pool's byte order: unlike SHA-256, which ZFS writes as big-endian
+    words whatever the order (an older implementation's, kept for compatibility)."""
+    return struct.unpack("<4Q" if little else ">4Q", hashlib.new("sha512_256", data).digest())
+
+
 def verify(bp: BlockPointer, data: bytes) -> bool | None:
     """True or False for a checksum this reader computes; None for one it does not (said by the caller)."""
     # with the crypt bit (but not on an object set, which keeps its MACs inside itself), checksum words 2 and 3 are a
@@ -132,8 +140,9 @@ def verify(bp: BlockPointer, data: bytes) -> bool | None:
     if bp.checksum == 7 or bp.checksum == 1:
         a, b, c, d = fletcher4(data, bp.little)
         return (a ^ c, b ^ d) == bp.cksum[:2] if crypt else (a, b, c, d) == bp.cksum
-    if bp.checksum == 8:
-        return _sha256_words(data)[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
+    if bp.checksum in (8, 11):
+        words = _sha256_words(data) if bp.checksum == 8 else _sha512_words(data, bp.little)
+        return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
     if bp.checksum == 2:
         return True
     return None

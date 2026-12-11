@@ -1,0 +1,86 @@
+NAME    PROPERTY                       VALUE                          SOURCE
+tank11  size                           240M                           -
+tank11  capacity                       1%                             -
+tank11  altroot                        -                              default
+tank11  health                         ONLINE                         -
+tank11  guid                           1469543496681726444            -
+tank11  version                        -                              default
+tank11  bootfs                         -                              default
+tank11  delegation                     on                             default
+tank11  autoreplace                    off                            default
+tank11  cachefile                      -                              default
+tank11  failmode                       wait                           default
+tank11  listsnapshots                  off                            default
+tank11  autoexpand                     off                            default
+tank11  dedupratio                     1.00x                          -
+tank11  free                           236M                           -
+tank11  allocated                      4.02M                          -
+tank11  readonly                       off                            -
+tank11  ashift                         12                             local
+tank11  comment                        -                              default
+tank11  expandsize                     -                              -
+tank11  freeing                        0                              -
+tank11  fragmentation                  3%                             -
+tank11  leaked                         0                              -
+tank11  multihost                      off                            default
+tank11  checkpoint                     -                              -
+tank11  load_guid                      11113333631138241853           -
+tank11  autotrim                       off                            default
+tank11  compatibility                  off                            default
+tank11  bcloneused                     0                              -
+tank11  bclonesaved                    0                              -
+tank11  bcloneratio                    1.00x                          -
+tank11  feature@async_destroy          enabled                        local
+tank11  feature@empty_bpobj            active                         local
+tank11  feature@lz4_compress           active                         local
+tank11  feature@multi_vdev_crash_dump  enabled                        local
+tank11  feature@spacemap_histogram     active                         local
+tank11  feature@enabled_txg            active                         local
+tank11  feature@hole_birth             active                         local
+tank11  feature@extensible_dataset     active                         local
+tank11  feature@embedded_data          active                         local
+tank11  feature@bookmarks              enabled                        local
+tank11  feature@filesystem_limits      enabled                        local
+tank11  feature@large_blocks           enabled                        local
+tank11  feature@large_dnode            enabled                        local
+tank11  feature@sha512                 active                         local
+tank11  feature@skein                  active                         local
+tank11  feature@edonr                  active                         local
+tank11  feature@userobj_accounting     active                         local
+tank11  feature@encryption             enabled                        local
+tank11  feature@project_quota          active                         local
+tank11  feature@device_removal         enabled                        local
+tank11  feature@obsolete_counts        enabled                        local
+tank11  feature@zpool_checkpoint       enabled                        local
+tank11  feature@spacemap_v2            active                         local
+tank11  feature@allocation_classes     enabled                        local
+tank11  feature@resilver_defer         enabled                        local
+tank11  feature@bookmark_v2            enabled                        local
+tank11  feature@redaction_bookmarks    enabled                        local
+tank11  feature@redacted_datasets      enabled                        local
+tank11  feature@bookmark_written       enabled                        local
+tank11  feature@log_spacemap           active                         local
+tank11  feature@livelist               enabled                        local
+tank11  feature@device_rebuild         enabled                        local
+tank11  feature@zstd_compress          enabled                        local
+tank11  feature@draid                  enabled                        local
+tank11  feature@zilsaxattr             active                         local
+tank11  feature@head_errlog            active                         local
+tank11  feature@blake3                 active                         local
+tank11  feature@block_cloning          enabled                        local
+tank11  feature@vdev_zaps_v2           active                         local
+NAME            USED  REFER  COMPRESS        RECSIZE  COPIES
+tank11         3.56M  1.04M  lz4                128K  1
+tank11/blake3   524K   524K  lz4                128K  1
+tank11/edonr    524K   524K  lz4                128K  1
+tank11/sha512   524K   524K  lz4                128K  1
+tank11/skein    524K   524K  lz4                128K  1
+  pool: tank11
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank11      ONLINE       0     0     0
+	  sdd       ONLINE       0     0     0
+
+errors: No known data errors
