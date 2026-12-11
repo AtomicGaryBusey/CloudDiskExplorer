@@ -25,7 +25,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
   length that agrees.
 
 **Planned (each gets a design and the owner's decisions before code):**
-- [ ] SHA-384 beside SHA-256 (never replacing it; owner's go-ahead 2026-12-11; export manifests, custody records, E01/AFF check-image and the case record done; left: hash sets naming SHA-384, L01/AD1 verify): export manifests, custody and case records; E01/L01/AD1 media at
+- [ ] SHA-384 beside SHA-256 (never replacing it; owner's go-ahead 2026-12-11; export manifests, custody records, E01/AFF check-image and the case record done; hash sets naming SHA-384; left: L01/AD1 verify): export manifests, custody and case records; E01/L01/AD1 media at
   check time. MD5 and SHA-1 labelled legacy, correlation only. Hash sets take 96- and 128-hex digests only where
   the algorithm is named.
 - [ ] A signed evidence seal: ML-DSA with Ed25519 (both or neither) over case checkpoints, manifests and custody

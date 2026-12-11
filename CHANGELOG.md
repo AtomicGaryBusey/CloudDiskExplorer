@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Hash sets by SHA-384 (2026-12-11)
+- `hashset` hashes each file by SHA-384 too (a new `sha384` column) and reads a set's SHA-384s from a column named for
+  it (a CSV header or SQLite column, as in a cdexp export manifest), never by length: SHA3-384 is as long. A row's
+  SHA-384 counts in matching it whole: equal sets a file aside like SHA-256, different makes a conflict (feature
+  `hashset-sha384`).
+
 ### The case record's SHA-384 (2026-12-11)
 - `case close`, `case verify` (`record_sha384` in `--json`) and `case report` give the whole record file's SHA-384
   beside the last line's SHA-256, from the same read: a second anchor for your notes. The chain stays SHA-256; no

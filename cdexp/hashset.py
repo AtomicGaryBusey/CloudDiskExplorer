@@ -11,7 +11,8 @@ A set is a file on this computer, in one of these forms:
 - A plain list: a hash per line, with anything after it taken as the file's name there (md5sum, sha256sum and
   md5deep output). Lines starting with # are comments.
 
-The algorithm of each hash is told by its length: 32 hex digits MD5, 40 SHA-1, 64 SHA-256. A text set is loaded into
+The algorithm of each hash is told by its length: 32 hex digits MD5, 40 SHA-1, 64 SHA-256. SHA-384 (96) is read only
+from a column named for it (a CSV header, a SQLite column, as a cdexp manifest has): SHA3-384 is as long. A text set is loaded into
 memory, up to MAX_TEXT_HASHES hashes; past that the rest is not loaded, and a note says so.
 
 A set's rows are kept whole: a lookup gives, for each hash found, every hash of the row (or rows) holding it, so a
@@ -32,8 +33,11 @@ from pathlib import Path
 from .winpath import sqlite_uri
 
 ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
+# Taken only from a column that names it, never told by length: 96 hex digits are SHA-384 or SHA3-384 alike
+NAMED_ONLY = {96: "sha384"}
 HEX = re.compile(r"[0-9A-Fa-f]+")
-COLUMN_NAMES = {"md5": "md5", "sha1": "sha1", "sha-1": "sha1", "sha256": "sha256", "sha-256": "sha256"}
+COLUMN_NAMES = {"md5": "md5", "sha1": "sha1", "sha-1": "sha1", "sha256": "sha256", "sha-256": "sha256",
+                "sha384": "sha384", "sha-384": "sha384"}
 NAME_COLUMNS = ("file_name", "filename", "name")
 KINDS = ("known-good", "known-bad")
 SET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -143,7 +147,7 @@ def _row_hashes(algorithms: list, values) -> dict:
     for algorithm, value in zip(algorithms, values):
         if isinstance(value, (bytes, bytearray, memoryview)):
             value = bytes(value).hex()
-        if isinstance(value, str) and _algorithm(value.strip()) == algorithm:
+        if isinstance(value, str) and _named(value.strip(), algorithm):
             out[algorithm] = value.strip().lower()
     return out
 
@@ -271,6 +275,11 @@ def _algorithm(value: str) -> str | None:
     return ALGORITHMS.get(len(value)) if HEX.fullmatch(value) else None
 
 
+def _named(value: str, algorithm: str) -> bool:
+    """Whether `value` is a hash of `algorithm`, taken from a column that names it (SHA-384 only so)."""
+    return bool(HEX.fullmatch(value)) and algorithm in (ALGORITHMS.get(len(value)), NAMED_ONLY.get(len(value)))
+
+
 def _csv_entries(line: str, header: list) -> list:
     try:
         values = next(csv.reader([line]))
@@ -281,7 +290,7 @@ def _csv_entries(line: str, header: list) -> list:
     found = []
     for column, value in row.items():
         algorithm = COLUMN_NAMES.get(column)
-        if algorithm and _algorithm(value) == algorithm:
+        if algorithm and _named(value, algorithm):
             found.append((algorithm, value.lower(), held_name))
     return found
 

@@ -285,3 +285,31 @@ def test_a_weak_hash_that_its_row_pairs_with_another_sha256_is_a_conflict_not_kn
     both.write_text('"MD5","SHA256","FileName"\n' f'"{md5}","{other}","known.bin"\n' f'"{md5}","{sha256}","ea.txt"\n')
     rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", both)}
     assert rows["/ea.txt"]["verdict"] == "known-good"
+
+
+def test_a_set_naming_sha384_is_looked_up_by_it_and_96_hex_digits_are_never_guessed(volume, tmp_path, capsysbinary):
+    """SHA-384 beside SHA-256 (the owner's go-ahead, 2026-12-11): a CSV or SQLite set with a column named sha384
+    (as a cdexp manifest has) is looked up by it; a plain list of 96-hex-digit lines is not read as SHA-384, since
+    SHA3-384 has the same length."""
+    image, contents = volume
+    data = contents["ea.txt"]
+    sha384 = hashlib.sha384(data).hexdigest()
+    named = tmp_path / "named.csv"
+    named.write_text('"SHA384","FileName"\n' f'"{sha384.upper()}","ea.txt"\n')
+    rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", named, "--show", "all")}
+    assert rows["/ea.txt"]["verdict"] == "known-good" and "by sha384: ea.txt" in rows["/ea.txt"]["sets"]
+    assert rows["/ea.txt"]["sha384"] == sha384
+    other = tmp_path / "other.csv"
+    other.write_text('"SHA384","FileName"\n' f'"{hashlib.sha384(b"x").hexdigest()}","x"\n')
+    db = tmp_path / "s.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE t (sha384 TEXT, sha256 TEXT, file_name TEXT)")
+    con.execute("INSERT INTO t VALUES (?, ?, 'ea.txt')", ("ab" * 48, hashlib.sha256(data).hexdigest()))
+    con.commit()
+    con.close()
+    rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", db)}
+    assert rows["/ea.txt"]["verdict"] == "conflict" and "sha256 equal, sha384 differ" in rows["/ea.txt"]["sets"]
+    plain = tmp_path / "plain.txt"
+    plain.write_text(sha384 + "  ea.txt\n")
+    with pytest.raises(hashset.HashSetError, match="no MD5, SHA-1 or SHA-256 hashes found"):
+        hashset.load("plain", "known-good", str(plain))

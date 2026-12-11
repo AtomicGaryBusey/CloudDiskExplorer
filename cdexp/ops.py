@@ -12440,7 +12440,7 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
 
 # -- hashset ---------------------------------------------------------------------------------------------
 
-HASHSET_COLUMNS = ["path", "deleted", "size", "md5", "sha1", "sha256", "verdict", "sets", "note"]
+HASHSET_COLUMNS = ["path", "deleted", "size", "md5", "sha1", "sha256", "sha384", "verdict", "sets", "note"]
 HASHSET_SHOW = ("matches", "known-bad", "not-known-good", "all")
 HASHSET_LOG_EVERY = 1000        # files hashed between progress lines
 
@@ -12452,19 +12452,20 @@ HASHSET_SAID = {"match": "by {by}", "md5-only": "by md5 alone: a lead, not set a
 
 def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
     """How a set's row (its {algorithm: hex}) stands to a hashed file: ("match", its strongest algorithm) when every
-    hash the row has equals the file's and it has a SHA-256 or SHA-1; ("md5-only", "md5") when it has an MD5 alone and
+    hash the row has equals the file's and it has a SHA-384, SHA-256 or SHA-1; ("md5-only", "md5") when it has an MD5 alone and
     that equals; ("conflict", what differs) when one hash equals and another does not: another file's row."""
-    equal = [a for a in ("sha256", "sha1", "md5") if a in row and item.get(a) == row[a]]
-    differ = [a for a in ("sha256", "sha1", "md5") if a in row and item.get(a) and item.get(a) != row[a]]
+    order = ("sha384", "sha256", "sha1", "md5")
+    equal = [a for a in order if a in row and item.get(a) == row[a]]
+    differ = [a for a in order if a in row and item.get(a) and item.get(a) != row[a]]
     if differ:
         return "conflict", f"{' and '.join(equal)} equal, {' and '.join(differ)} differ"
-    if any(a in equal for a in ("sha256", "sha1")):
+    if any(a in equal for a in ("sha384", "sha256", "sha1")):
         return "match", equal[0]
     return ("md5-only", "md5") if equal else ("none", "")
 
 
 def run_hashset(session, opts, log) -> Result:
-    """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256) and looked up in hash sets
+    """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets
     (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
     (kind, path)). Rows by opts.show: matches (in any set, the default), known-bad, not-known-good (every file no
     known-good set holds: what is left to look at once known software is set aside) or all. Deleted files only with
@@ -12500,17 +12501,17 @@ def run_hashset(session, opts, log) -> Result:
     done = 0
     for n, row in enumerate(entries, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
-                "sha1": None, "sha256": None, "note": None}
+                "sha1": None, "sha256": None, "sha384": None, "note": None}
         if max_size is not None and (row["size"] or 0) > max_size:
             item["note"] = f"not hashed: {row['size']} bytes, over --max-size {max_size}"
         else:
-            digests = (hashlib.md5(), hashlib.sha1(), hashlib.sha256())
+            digests = (hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384())
             try:
                 for chunk in files.stream(session.volume, session.disk, row):
                     for digest in digests:
                         digest.update(chunk)
                     done += len(chunk)
-                item["md5"], item["sha1"], item["sha256"] = (d.hexdigest() for d in digests)
+                item["md5"], item["sha1"], item["sha256"], item["sha384"] = (d.hexdigest() for d in digests)
                 if row["deleted"]:
                     item["note"] = "deleted: its clusters may have been reused, so this may not be the file's hash"
             except Exception as exc:
@@ -12518,7 +12519,7 @@ def run_hashset(session, opts, log) -> Result:
         hashed.append(item)
         if n % HASHSET_LOG_EVERY == 0:
             log(f"hashed {n} of {len(entries)} file(s), {done} of {total} bytes")
-    wanted = {a: {h[a] for h in hashed if h[a]} for a in ("md5", "sha1", "sha256")}
+    wanted = {a: {h[a] for h in hashed if h[a]} for a in ("md5", "sha1", "sha256", "sha384")}
     matched: dict = {}                   # (algorithm, digest) -> [(set, [(name in it, {algorithm: hex of its row})])]
     notes = []
     for hash_set in sets:
@@ -12535,7 +12536,7 @@ def run_hashset(session, opts, log) -> Result:
     def rows():
         for item in hashed:
             hits = {}                    # set name -> (set, how, algorithm, name): the set's best row for this file
-            for algorithm in ("sha256", "sha1", "md5"):
+            for algorithm in ("sha384", "sha256", "sha1", "md5"):
                 for hash_set, held in matched.get((algorithm, item[algorithm]), ()) if item[algorithm] else ():
                     for name, row in held:
                         how, by = _hashset_row(row, item)
@@ -12560,7 +12561,7 @@ def run_hashset(session, opts, log) -> Result:
                             f"{counts['md5_only']} matched by MD5 alone, {counts['unmatched']} in no set; "
                             f"shown: {show}. Sets: " + "; ".join(s.describe() for s in sets) + ". A file matches a "
                             f"set's row when every hash the row has equals the file's; known-good (set aside) needs "
-                            f"the row to have a SHA-256 or SHA-1. A row whose MD5 or SHA-1 equals the file's while "
+                            f"the row to have a SHA-384, SHA-256 or SHA-1. A row whose MD5 or SHA-1 equals the file's while "
                             f"another of its hashes does not is another file's: a conflict, shown (a planted "
                             f"collision looks like this). A row with an MD5 alone is a lead, never set aside. A file "
                             f"a known-bad set holds is known-bad even if a known-good set holds it too")

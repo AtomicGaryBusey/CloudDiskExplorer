@@ -2975,18 +2975,20 @@ With PATHs, only those files and the files under those folders are hashed; witho
 | `--deleted` | Deleted files too, best effort: their clusters may have been reused, so the hash may not be the file's (each row says so) |
 | `--max-size BYTES` | Files larger than this are listed with no hashes and a note, not read |
 
-One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `verdict` (`known-bad`, `known-good`,
+One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, `verdict` (`known-bad`, `known-good`,
 `conflict`, `md5-only`, or empty), `sets` (each set that holds it, its kind, how its row stands to the file and the
 file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`) and `note`.
 
 A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
-file's; it is set aside as known-good only when that row has a SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
+file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
 needs both to agree). A row whose MD5 or SHA-1 equals the file's while another of its hashes differs is another
 file's: verdict `conflict`, shown in every view (a planted MD5 or SHA-1 collision looks like this). A row with an MD5
 alone (an md5sum list) gives `md5-only`: a lead, never set aside. A file a known-bad set holds is known-bad, whether
 by a whole row or an MD5 alone, even if a known-good set holds it too. Where every row of a SQLite or Postgres set has
 a SHA-256 (NIST's RDS v3), MD5 and SHA-1 are not looked up when SHA-256 is, so a conflict there is not seen: no row
-of that set holds the file.
+of that set holds the file. A set's SHA-384s are read only from a column named `sha384` (or `SHA-384`), as in a cdexp
+export manifest, never told by length (SHA3-384 is as long); a Postgres set holds MD5, SHA-1 and SHA-256 only
+(feature `hashset-sha384`).
 Every file is read whole, so on a cloud disk this reads the volume's data: name folders, or use `--max-size`, to read
 less. The API's `hashset` analysis takes `sets` (the names of registered sets, required; never a path), `path`,
 `show`, `deleted` and `max_size` (feature `hashset`).
