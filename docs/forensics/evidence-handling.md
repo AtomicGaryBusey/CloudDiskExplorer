@@ -12,7 +12,7 @@ evidence with Cloud Disk Explorer.
 | `cdexp azure open`, `renew` | Grants read access on a snapshot (its state becomes `ActiveSAS`) |
 | `cdexp azure preserve` | Reads the source (Azure copies it server-side with Copy Blob; the checks read it with `GET`). Writes only to the destination container you name: the copy, its custody record, and an optional legal hold or retention policy |
 | `cdexp azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
-| Reading an EBS snapshot (`ebs://`) | `ListSnapshotBlocks` and `GetSnapshotBlock` only; each block's SHA-256 from AWS is checked |
+| Reading an EBS snapshot (`ebs://`) | `ListSnapshotBlocks` and `GetSnapshotBlock` only; each block's SHA-256 from AWS is checked, and a block with none, or not whole, is refused, never cached |
 | `cdexp aws open VOLUME --snapshot` | Creates a snapshot of the volume, tagged `CreatedBy=CloudDiskExplorer`. The volume isn't modified |
 | `cdexp aws preserve` | Reads the source (EBS copies it with CopySnapshot; the checks read it through the EBS direct APIs). Writes a copy in the same account, tagged `CreatedBy=CloudDiskExplorer-preserve`, and with `--lock-days` a governance-mode lock on it. The custody record stays on this computer |
 | `cdexp aws close --delete-snapshot` | Deletes a snapshot Cloud Disk Explorer created (recorded and tagged), and nothing else |

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### EBS: a written block read only whole and checked (2026-12-11)
+- A `GetSnapshotBlock` reply with no checksum, or another algorithm, was cached unchecked, and a short or long one
+  padded with zeros or cut, silently. Now a block must come with AWS's SHA-256, equal, its declared length the bytes
+  received and a whole block; otherwise the read fails and nothing is cached. Found by the post-quantum evidence
+  review.
+
 ### Case report: every manifest row checked; the certification sentence from the counts (2026-12-11)
 - The certification draft re-hashed the first 100,000 rows of an export's manifest and silently not the rest, while
   saying each copy was hashed again. Every row is now checked and counted (past 100,000 counted, not listed). The

@@ -130,6 +130,42 @@ def test_checksum_mismatch_is_an_error(image, tmp_path):
         disk.read(512)
 
 
+@pytest.mark.parametrize("change, said", [
+    (lambda r: r.pop("Checksum"), "no SHA-256 to check it by"),
+    (lambda r: r.pop("ChecksumAlgorithm"), "no SHA-256 to check it by"),
+    (lambda r: r.update(ChecksumAlgorithm="CRC32"), "no SHA-256 to check it by"),
+    (lambda r: r.update(DataLength=BLOCK - 1), "declared"),
+])
+def test_a_block_with_no_sha256_or_a_wrong_length_is_not_cached(image, tmp_path, change, said):
+    """The post-quantum evidence review (2026-12-11): a reply with no checksum, or another algorithm, was cached
+    unchecked, and a short or long one padded or cut. A written block is now read only whole and checked."""
+    stub = StubEbs(image)
+    get = stub.get_snapshot_block
+
+    def changed(**kwargs):
+        reply = get(**kwargs)
+        change(reply)
+        return reply
+    stub.get_snapshot_block = changed
+    disk = _disk(stub, tmp_path)
+    with pytest.raises(RemoteError, match=said):
+        disk.read(512)
+
+
+def test_a_short_block_is_not_padded(image, tmp_path):
+    stub = StubEbs(image)
+    get = stub.get_snapshot_block
+
+    def short(**kwargs):
+        reply = get(**kwargs)
+        data = reply["BlockData"].read()[:BLOCK // 2]
+        return dict(reply, BlockData=io.BytesIO(data), DataLength=len(data),
+                    Checksum=base64.b64encode(hashlib.sha256(data).digest()).decode())
+    stub.get_snapshot_block = short
+    with pytest.raises(RemoteError, match="not a whole block"):
+        _disk(stub, tmp_path).read(512)
+
+
 def test_expired_tokens_are_renewed(image, tmp_path):
     stub = StubEbs(image, expires_in=60)  # inside the five-minute margin: renewed before every use
     disk = _disk(stub, tmp_path)

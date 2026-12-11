@@ -6361,7 +6361,7 @@ snapshot snap-0a1b2c3d4e5f60718   app01-root-case42               30G completed 
 Save an EBS snapshot under a name. It is read through the
 [EBS direct APIs](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-accessing-snapshot.html):
 `ListSnapshotBlocks` names the 512 KiB blocks that hold data (blocks never written are not fetched) and
-`GetSnapshotBlock` reads one, with its SHA-256 checked.
+`GetSnapshotBlock` reads one, with its SHA-256 checked: a block that comes with no SHA-256, a declared length that is not the bytes received, or less than a whole block is refused (an error), never padded or cached.
 
 ```
 cdexp aws open --name NAME [--snapshot] [--profile PROFILE] [--region REGION] TARGET

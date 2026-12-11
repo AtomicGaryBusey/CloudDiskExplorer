@@ -178,18 +178,30 @@ class EbsSnapshotDisk(RemoteDisk):
             raise RemoteError(f"block {index} of {self.snapshot} has no token")
         return token
 
+    def _check_block(self, index: int, reply: dict, data: bytes) -> None:
+        """A listed (written) block enters the cache only whole and checked: AWS's SHA-256 of it present and equal,
+        its declared length the bytes received and a whole block. Before (the post-quantum evidence review,
+        2026-12-11) a reply with no checksum, or another algorithm, was cached unchecked, and a short or long one
+        padded with zeros or cut, silently. Unlisted blocks are not fetched: they read as zeros, as EBS says."""
+        algorithm, checksum = reply.get("ChecksumAlgorithm"), reply.get("Checksum")
+        if algorithm != "SHA256" or not checksum:
+            raise RemoteError(f"block {index} of {self.snapshot} came with no SHA-256 to check it by "
+                              f"(checksum algorithm {algorithm!r}): not read")
+        if base64.b64encode(hashlib.sha256(data).digest()).decode() != checksum:
+            raise RemoteError(f"block {index} of {self.snapshot} failed its SHA-256 check")
+        declared = reply.get("DataLength")
+        if declared is not None and declared != len(data):
+            raise RemoteError(f"block {index} of {self.snapshot}: {len(data)} bytes received, {declared} declared")
+        if len(data) not in (self.page, self._page_length(index)):
+            raise RemoteError(f"block {index} of {self.snapshot}: {len(data)} bytes, not a whole block of "
+                              f"{self.page}")
+
     def _fetch_run(self, first: int, count: int) -> None:
         for index in range(first, first + count):
             reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=self._token(index))
             data = reply["BlockData"].read()
-            checksum = reply.get("Checksum")
-            if checksum and reply.get("ChecksumAlgorithm", "SHA256") == "SHA256":
-                if base64.b64encode(hashlib.sha256(data).digest()).decode() != checksum:
-                    raise RemoteError(f"block {index} of {self.snapshot} failed its SHA-256 check")
-            length = self._page_length(index)
-            if len(data) < length:
-                data += bytes(length - len(data))
-            data = data[:length]
+            self._check_block(index, reply, data)
+            data = data[:self._page_length(index)]       # a last block past the disk's end (EBS sizes are whole GiB)
             with self.stats.lock:
                 self.stats.requests += 1
                 self.stats.bytes += len(data)

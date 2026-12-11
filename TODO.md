@@ -21,7 +21,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
 - [x] Case report (done 2026-12-11) (`casereport._check_export`): no silent 100,000-row cap. Count every row (or say how many were not
   checked), make the certification sentence from the counts, and justify SHA-256 by second-preimage resistance of a
   separately kept hash, not by the absence of collisions.
-- [ ] EBS (`ebs._fetch_run`): an allocated block enters the cache only with a SHA-256 checksum that matches and a
+- [x] EBS (done 2026-12-11) (`ebs._fetch_run`): an allocated block enters the cache only with a SHA-256 checksum that matches and a
   length that agrees.
 
 **Planned (each gets a design and the owner's decisions before code):**
