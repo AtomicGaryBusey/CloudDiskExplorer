@@ -7882,6 +7882,43 @@ def run_clock_changes(session, opts, log) -> Result:
 
 
 WEBAPP_COLUMNS = ["application", "version", "folder", "root", "named_by", "marker", "marker_modified", "note"]
+ZFS_HISTORY_COLUMNS = ["time", "txg", "kind", "command", "event", "detail", "dataset", "hostname", "uid", "zone"]
+
+
+def run_zfs_history(session, opts, log) -> Result:
+    """A ZFS pool's history (zfs/history.py), as `zpool history -il` shows it: every zpool and zfs command run on the
+    pool, with its time (UTC), host and uid, and ZFS's own internal events (the dataset, txg and detail of each)."""
+    from datetime import datetime, timezone
+
+    from .zfs import history
+
+    fs = getattr(session.volume, "fs", None)
+    if session.volume.fs_type != "zfs" or getattr(fs, "pool", None) is None:
+        raise SystemExit("zfs-history reads a ZFS dataset's volume (PART:zfsID): its pool's history")
+    log(f"reading the history of {fs.pool.describe()}")
+    problems: list[str] = []
+    found = history.records(fs.pool.mos, problems)
+
+    def when(seconds):
+        return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") \
+            if isinstance(seconds, int) and 0 <= seconds < 1 << 40 else None
+
+    rows = []
+    for r in found:
+        command = r.get("history command")
+        rows.append({"time": when(r.get("history time")), "txg": r.get("history txg"),
+                     "kind": "command" if command is not None else "internal", "command": command,
+                     "event": r.get("internal_name") or r.get("history internal name"),
+                     "detail": r.get("history internal str"), "dataset": r.get("dsname") or r.get("history dsname"),
+                     "hostname": r.get("history hostname"), "uid": r.get("history who"), "zone": r.get("history zone")})
+    result = _simple_result("zfs-history", ZFS_HISTORY_COLUMNS, lambda result: iter(rows))
+    commands = sum(1 for row in rows if row["kind"] == "command")
+    result.summary.update(records=len(rows), commands=commands, internal=len(rows) - commands,
+                          hosts=sorted({row["hostname"] for row in rows if row["hostname"]}))
+    result.notes.extend(problems)
+    result.notes.append(f"{len(rows)} record(s) of pool {fs.pool.name!r}: {commands} command(s) as typed, the rest "
+                        f"ZFS's own events; times are UTC (the pool records seconds since 1970)")
+    return result
 
 
 def run_webapps(session, opts, log) -> Result:

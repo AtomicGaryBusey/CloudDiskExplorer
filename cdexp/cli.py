@@ -4406,6 +4406,15 @@ def cmd_clock_changes(args):
     session.close()
 
 
+def cmd_zfs_history(args):
+    """A ZFS pool's history (see ops.run_zfs_history)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_zfs_history(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_webapps(args):
     """Web applications and their versions (see ops.run_webapps)."""
     from . import ops
@@ -7416,6 +7425,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("packages", cmd_packages, "Linux packages: what is installed (dpkg's status, rpmdb.sqlite) and "
                                                "when each was installed, upgraded or removed (dpkg.log, apt's "
                                                "history, with the command and who asked)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("zfs-history", cmd_zfs_history, "a ZFS pool's history, as zpool history -il shows it: every zpool "
+                                                     "and zfs command run on it with its time, host and uid, and "
+                                                     "ZFS's own events (give a dataset's volume, PART:zfsID)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

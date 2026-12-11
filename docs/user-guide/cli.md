@@ -3076,6 +3076,19 @@ counts them). On the webserver image the last three, 31 days after the installer
 `apt-get install tcl tcl-tclreadline` and `apt-get install eggdrop`, within a minute of each other on 2016-05-04: an
 IRC server and an IRC bot, among 2,066 rows.
 
+### zfs-history
+
+```
+cdexp zfs-history DISK -v PART:zfsID [--format csv|json] [-o FILE]
+```
+
+A ZFS pool's history, as `zpool history -il` shows it, read from the pool itself (any dataset's volume of the pool
+names it): one row per record, `time` (UTC: the pool records seconds since 1970), `txg`, `kind` (`command`, a
+`zpool` or `zfs` command as typed, or `internal`, ZFS's own event), `command`, `event` and `detail` (an internal
+event's name and text), `dataset`, `hostname`, `uid` and `zone`. The records of the pool's creation are kept for
+good; later ones are a ring, and records the ring overwrote are counted in the notes. Checked on the fixture pools:
+the commands the script that made them ran, in order, with the VM's host name.
+
 ### webapps
 
 List the web applications a Linux server serves, each with its version, read from the application's own files.

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### zfs-history: a ZFS pool's history (2026-12-11)
+- `cdexp zfs-history DISK -v PART:zfsID` (API analysis `zfs-history`): every `zpool` and `zfs` command run on the
+  pool, with its time (UTC), host and uid, and ZFS's own events, as `zpool history -il` shows them, read from the
+  pool's history object (its native-encoded records parsed here, the ring that follows the creation records read in
+  order). Checked on the fixture pools: the commands that made them, in order, with the VM's host name.
+
 ### GitHub's dependency graph gets the pinned Python tree (2026-12-11)
 - A workflow (`.github/workflows/dependency-submission.yml`, run when a lock or `pyproject.toml` changes on main, and
   by hand) submits `requirements.lock` and `requirements-test.lock` to GitHub's dependency graph through its

@@ -1152,3 +1152,85 @@ def test_a_dataset_as_it_stood_at_an_earlier_txg_gives_back_deleted_files(tank_f
             Pool(part.fh, 7)
     finally:
         d.close()
+
+
+def test_the_pool_history_is_every_command_run_with_its_host_and_time():
+    """tank1's and tank2's history: the commands make-pools.sh ran, in order, each with host cdexp-zfs and uid 0,
+    times in the run's second; ZFS's own events beside them."""
+    from cdexp.zfs import history
+
+    want = {"tank1": ["zpool create -f -o ashift=12 -O compression=off -O atime=off tank1 /dev/sdb",
+                      "zfs create -o compression=off tank1/plain", "zfs create -o compression=lz4 tank1/lz4",
+                      "zfs create -o compression=zstd tank1/zstd", "zfs create -o compression=gzip-6 tank1/gzip",
+                      "zfs snapshot tank1/lz4@snap1", "zpool export tank1"],
+            "tank2": None}
+    for name in ("tank1", "tank2"):
+        data = bytearray(lzma.decompress((FIXTURES / f"{name}.img.xz").read_bytes()))
+        problems = []
+        found = history.records(_mos(data), problems)
+        commands = [r["history command"] for r in found if "history command" in r]
+        assert problems == [] and len(found) > len(commands) > 2
+        assert all(r.get("history hostname") == "cdexp-zfs" and r.get("history who") == 0
+                   for r in found if "history command" in r)
+        if want[name]:
+            assert commands == want[name]
+        else:
+            assert commands[0].startswith("zpool create") and commands[-1] == "zpool export tank2"
+            assert any("encryption=aes-256-gcm" in c and "tank2/enc" in c for c in commands)
+
+
+def _nvpair(name: str, kind: int, value: bytes) -> bytes:
+    import struct
+
+    name_b = name.encode() + b"\0"
+    padded = name_b.ljust((len(name_b) + 7) & ~7, b"\0")
+    body = padded + value.ljust((len(value) + 7) & ~7, b"\0")
+    return struct.pack("<ihhii", 16 + len(body), len(name_b), 0, 1, kind) + body
+
+
+def _nvlist(*pairs) -> bytes:
+    import struct
+
+    return bytes([0, 1, 0, 0]) + struct.pack("<ii", 0, 1) + b"".join(pairs) + bytes(4)
+
+
+def test_history_records_are_bounded_and_a_ring_that_wraps_reads_in_order():
+    """Crafted: a native name-value list that is cut short, has a pair running past it, a name longer than its pair,
+    or is not native at all is refused by name. A history ring whose records wrap past its end is read in logical
+    order (the creation records first, then the ring from its first byte), and a record whose length runs past the
+    ring is said."""
+    import struct
+    import types
+
+    from cdexp.zfs import history
+
+    good = _nvlist(_nvpair("history command", history.STRING, b"zfs destroy tank/x"),
+                   _nvpair("history time", history.UINT64, struct.pack("<Q", 1_765_000_000)))
+    assert history.native_nvlist(good) == {"history command": "zfs destroy tank/x", "history time": 1_765_000_000}
+    for bad, words in [(b"\x01" + good[1:], "not a native"), (good[:13], "cut short"),
+                       (good[:12] + struct.pack("<i", 9999) + good[16:], "a pair of 9999 bytes"),
+                       (good[:12] + good[12:16] + struct.pack("<h", 999) + good[18:], "a name of 999 bytes")]:
+        with pytest.raises(history.HistoryError, match=words):
+            history.native_nvlist(bad)
+
+    def record(command: str) -> bytes:
+        body = _nvlist(_nvpair("history command", history.STRING, command.encode()))
+        return len(body).to_bytes(8, "little") + body
+    create = record("zpool create tank")
+    first, second = record("zfs create tank/a"), record("zfs destroy tank/a")
+    ring = 160                                                   # smaller than the two ring records: they wrap
+    raw = bytearray(len(create) + ring)
+    raw[:len(create)] = create
+    stream = first + second
+    bof = len(create) + ring - 40                                 # the ring's first byte, 40 bytes before its end
+    for i, byte in enumerate(stream):
+        off = bof + i
+        raw[len(create) + (off - len(create)) % ring] = byte
+    bonus = struct.pack("<5Q", len(create), len(create) + ring, bof, bof + len(stream), 2)
+    node = dmu_node = types.SimpleNamespace(bonus=bonus)
+    mos = types.SimpleNamespace(order="little", dnode=lambda n: node if n == 7 else dmu_node,
+                                zap=lambda d: {"history": 7}, data=lambda d, limit: bytes(raw[:limit]))
+    problems = []
+    got = [r["history command"] for r in history.records(mos, problems)]
+    assert got == ["zpool create tank", "zfs create tank/a", "zfs destroy tank/a"]
+    assert problems == ["2 history records were lost to the ring (overwritten by later ones)"]
