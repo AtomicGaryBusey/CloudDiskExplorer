@@ -342,3 +342,39 @@ def test_the_datasets_and_snapshots_are_the_ones_zdb_names(pool):
             assert ds.name == "tank2/enc"           # native encryption: Z-6
             continue
         assert dmu.ObjectSet(_vdev(data)[0], ds.bp).os_type == 2, ds.name
+
+
+def test_hostile_dataset_names_are_listed_and_said_not_hidden_or_spliced():
+    """The commit review of 6f5012a6: a child named "$anything" was hidden like the pool's own $MOS; a name holding
+    "/" or "@" could pass for another dataset's; the snapshot loop ignored the cap. Now only $MOS, $FREE and $ORIGIN
+    directly under the root are left out; anything else is listed, flagged; separators are shown escaped."""
+    import struct
+    import types
+
+    from cdexp.zfs import dmu, dsl
+
+    dirs = {10: {"head": 20, "children": 11}, 30: {"head": 40, "children": 0}, 31: {"head": 41, "children": 0},
+            32: {"head": 42, "children": 0}, 33: {"head": 43, "children": 0}}
+    zaps = {1: {"root_dataset": 10}, 11: {"$MOS": 33, "$hidden": 30, "a/b": 31, "ok": 32}, 50: {"s@t": 44}}
+
+    def dnode(obj):
+        if obj in dirs:
+            bonus = struct.pack("<QQQQQ", 0, dirs[obj]["head"], 0, 0, dirs[obj]["children"]) + bytes(200)
+        else:
+            bonus = bytearray(256)
+            struct.pack_into("<Q", bonus, 32, 50 if obj == 42 else 0)
+            struct.pack_into("<Q", bonus, 56, obj)
+        return dmu.Dnode(0, 0, 1, [], 512, 0, 0, bytes(bonus), b"")
+    which = {}                      # a dnode's id -> its object number, so zap() knows which ZAP it was given
+
+    def tracked(obj):
+        node = dnode(obj)
+        which[id(node)] = obj
+        return node
+    mos = types.SimpleNamespace(order="little", dnode=tracked, zap=lambda node: zaps.get(which.get(id(node)), {}))
+    problems = []
+    names = {d.name for d in dsl.datasets(mos, "tank", problems)}
+    # $MOS directly under the root is the pool's own: left out; everything else listed, separators escaped
+    assert names == {"tank", "tank/$hidden", "tank/a\\x2fb", "tank/ok", "tank/ok@s\\x40t"}
+    assert any("$hidden: a dataset name beginning with $" in p for p in problems)
+    assert any("'a\\\\x2fb'" in p for p in problems) and any("'s\\\\x40t'" in p for p in problems)

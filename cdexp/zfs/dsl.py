@@ -6,8 +6,10 @@ A dataset's bonus (dsl_dataset_phys_t) gives its snapshot-names ZAP (ds_snapname
 and txg (48, 56), its GUID (112), its flags (120) and its root block pointer (ds_bp, at 128), which is the dataset's
 own object set. A head dataset's snapshots are datasets of their own, named DATASET@SNAPSHOT.
 
-Directories whose names begin with "$" ($MOS, $FREE, $ORIGIN) are the pool's own bookkeeping (structural: ZFS
-creates them by those names, and a user cannot name a dataset so), and are not listed as datasets. At most
+The pool's own bookkeeping directories, exactly $MOS, $FREE and $ORIGIN, are not listed as datasets; any other
+name beginning with "$" is listed and flagged (a name in a ZAP is the image's to write: the commit review of 6f5012a6).
+A name part holding "/", "@", NUL or a control character, which no ZFS tool lets a dataset be named, is shown with
+those escaped (\\xNN) and said, so one name cannot pass for another; a full name met twice is said too. At most
 MAX_DATASETS datasets and snapshots, and MAX_DEPTH levels of children, are walked.
 """
 
@@ -20,6 +22,17 @@ from . import blkptr, dmu
 
 MAX_DATASETS = 100_000
 MAX_DEPTH = 64
+BOOKKEEPING = frozenset({"$MOS", "$FREE", "$ORIGIN"})
+
+
+def _part(text: str, problems: list, where: str) -> str:
+    """A dataset or snapshot name part as shown: "/", "@", NUL and control characters escaped, and said."""
+    if text and not any(c in "/@" or ord(c) < 32 or ord(c) == 127 for c in text):
+        return text
+    shown = "".join(f"\\x{ord(c):02x}" if c in "/@" or ord(c) < 32 or ord(c) == 127 else c for c in text) or "(empty)"
+    problems.append(f"{where}: a name part {shown!r} that no ZFS tool writes (a separator, NUL or control character, "
+                    f"or empty): shown escaped")
+    return shown
 
 
 @dataclass
@@ -74,14 +87,25 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
                 snapnames = _u64(mos.dnode(head).bonus, 32, mos.order)
                 if snapnames:
                     for snap, obj in sorted(mos.zap(mos.dnode(snapnames)).items()):
+                        if len(out) >= MAX_DATASETS:
+                            problems.append(f"{name}: more than {MAX_DATASETS} datasets and snapshots: the rest are "
+                                            f"not read")
+                            break
                         if isinstance(obj, int):
-                            out.append(_dataset(mos, obj, f"{name}@{snap}", True))
+                            out.append(_dataset(mos, obj, f"{name}@{_part(snap, problems, name)}", True))
             children = mos.zap(mos.dnode(children_zap)) if children_zap else {}
         except (dmu.DmuError, blkptr.BlockError) as exc:
             problems.append(f"{name}: not read: {exc}")
             continue
         for child, obj in sorted(children.items(), reverse=True):
-            if child.startswith("$") or not isinstance(obj, int):
-                continue        # $MOS, $FREE, $ORIGIN: the pool's own bookkeeping
-            stack.append((obj, f"{name}/{child}", depth + 1))
+            if not isinstance(obj, int) or (depth == 0 and child in BOOKKEEPING):
+                continue        # $MOS, $FREE, $ORIGIN under the root: the pool's own bookkeeping
+            if child.startswith("$"):
+                problems.append(f"{name}/{child}: a dataset name beginning with $, which ZFS keeps for its own "
+                                f"bookkeeping: listed")
+            stack.append((obj, f"{name}/{_part(child, problems, name)}", depth + 1))
+    names: dict = {}
+    for ds in out:
+        names[ds.name] = names.get(ds.name, 0) + 1
+    problems.extend(f"{n}: named by {c} datasets" for n, c in names.items() if c > 1)
     return out
