@@ -239,6 +239,12 @@ def _embedded_payload(bp: BlockPointer) -> bytes:
 
 
 def _plain(bp: BlockPointer, data: bytes, key) -> bytes:
+    if key is not None and bp.encrypted and bp.level == 0 and not bp.ciphertext and bp.type != 11:
+        import hmac
+
+        from .crypt import block_hmac       # an authenticated block (the ZPL master node): its HMAC, then as stored
+        if not hmac.compare_digest(block_hmac(key, data), bp.raw[112:128]):
+            raise BlockError("an authenticated block's MAC does not hold (damaged, or not this dataset's)")
     if not bp.ciphertext:
         return data
     from .crypt import decrypt

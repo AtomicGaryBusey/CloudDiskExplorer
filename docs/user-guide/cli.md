@@ -353,9 +353,11 @@ Unlock… in the GUI) checks it and saves it, and the dataset then reads as any 
 unwrapped as OpenZFS does (PBKDF2-HMAC-SHA1, then AES-GCM), each block decrypted with its own key (HKDF-SHA512 of
 the master key and the block's salt) and its GCM tag checked, a dnode block's over its encrypted bonus areas and
 the authenticated rest of its dnodes, rebuilt as OpenZFS builds them: a block whose tag fails is refused, and so is
-a block of an encrypted type stored unencrypted, which OpenZFS never writes. Not checked yet, and said on each
-encrypted dataset: the object set's HMACs and the MACs indirect blocks keep of the blocks below them, so the tree of
-pointers rests on the blocks' checksums alone. A key asking for more than 10,000,000 PBKDF2 iterations (OpenZFS
+a block of an encrypted type stored unencrypted, which OpenZFS never writes. The tree of pointers is authenticated
+from the key down, as OpenZFS does it: the object set's two HMACs (with the dataset's HMAC key) before any pointer in
+it is followed, each indirect block's MAC of the blocks below it before any of them is, and each authenticated block's
+HMAC, so nothing is read that the key does not vouch for. Keys of version 0 (OpenZFS's first encryption releases) and
+big-endian encrypted pools are refused by name. A key asking for more than 10,000,000 PBKDF2 iterations (OpenZFS
 writes 350,000) is not tried. AES-GCM with a passphrase is
 read (OpenZFS's default); CCM suites and raw or hex key files are refused by name. Checked on an AES-256-GCM dataset
 OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every

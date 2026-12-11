@@ -78,6 +78,13 @@ class ObjectSet:
         self.read_at, self.problems, self.key = read_at, problems if problems is not None else [], key
         block = blkptr.read(read_at, bp, self.problems, key)
         self.order = "little" if bp.little else "big"
+        if key is not None:     # the root of the encrypted tree: its MACs before any pointer in it is followed
+            from . import crypt
+
+            if not bp.little:
+                raise DmuError("a big-endian object set with native encryption: not read yet")
+            if not crypt.objset_macs_hold(key, block):
+                raise DmuError("the object set's MACs do not hold (damaged, or not this dataset's key): refused")
         self.meta = parse_dnode(block[:DNODE_SLOT], self.order)
         self.os_type, = struct.unpack_from("<Q" if bp.little else ">Q", block, 512 + 192)
         self._cache: dict = {}
@@ -100,6 +107,12 @@ class ObjectSet:
             ind = self._cache.get(key)
             if ind is None:
                 ind = blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None))
+                if getattr(self, "key", None) is not None:      # its children's MACs, before one is followed
+                    import hmac
+
+                    from .crypt import indirect_mac
+                    if not bp.encrypted or not hmac.compare_digest(indirect_mac(ind), bp.raw[112:128]):
+                        raise DmuError("an indirect block's MAC of the blocks below it does not hold: refused")
                 if len(self._cache) > 256:
                     self._cache.clear()
                 self._cache[key] = ind

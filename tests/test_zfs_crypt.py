@@ -94,7 +94,7 @@ def test_an_encrypted_dataset_is_locked_then_read_with_its_passphrase(tank2):
         if e.kind == "file":
             got[e.path[1:]] = hashlib.sha256(fs.open(e).read()).hexdigest()
             modes.add(e.attributes)
-    assert got == _want() and modes == {0o100644} and len(fs.problems) == 1
+    assert got == _want() and modes == {0o100644} and fs.problems == []
     d.close()
 
 
@@ -189,8 +189,7 @@ def test_a_dnode_block_is_authenticated_whole(tank2):
 
 def test_plaintext_in_place_of_an_encrypted_block_is_refused(tank2):
     """The commit review of 2d0155af: a file block whose crypt bit is cleared (or made embedded) was read as plaintext
-    in an encrypted dataset. With the dataset's key in use it is refused; the dataset says which MACs are not yet
-    checked."""
+    in an encrypted dataset. With the dataset's key in use it is refused."""
     read_at, _mos_, enc, entries = _key_entries(tank2)
     key = crypt.unwrap(entries, PASSPHRASE.encode())
     os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
@@ -209,7 +208,7 @@ def test_plaintext_in_place_of_an_encrypted_block_is_refused(tank2):
     try:
         vol = next(v for v in volumes(d) if v.label == ENC)
         fs = ZfsFS(vol.fh, 68, password=PASSPHRASE)
-        assert any("not yet the object set's HMACs" in p for p in fs.problems)
+        assert fs.problems == []            # the whole tree authenticated (Z-6b): nothing left unchecked to say
     finally:
         d.close()
 
@@ -251,3 +250,52 @@ def test_a_pointer_claiming_another_type_or_level_is_refused(tank2):
         node.blkptrs[0] = blkptr.parse(bytes(raw))
         with pytest.raises(dmu.DmuError, match="refused"):
             os_.block(node, 0)
+
+
+def test_the_tree_of_pointers_is_authenticated_from_the_key_down(tank2, monkeypatch):
+    """Z-6b: the object set's portable and local MACs (HMAC-SHA512 with the dataset's HMAC key), every indirect
+    block's MAC of the blocks below it (SHA-512 over their authenticated forms) and each authenticated block's HMAC
+    are checked, so no pointer is followed that the key does not vouch for. Each is bent in turn and refused; a key
+    of version 0 is refused by name."""
+    import hmac
+
+    read_at, _mos_, enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    good = blkptr.read(read_at, enc.bp)
+    assert crypt.objset_macs_hold(key, good)
+    for at in (704, 712 + 7, 720, 752, 64 + 48, 3):        # type, flags, either MAC, a meta pointer's prop, nblkptr
+        bent = bytearray(good)
+        bent[at] ^= 1
+        assert not crypt.objset_macs_hold(key, bytes(bent)), at
+    real = blkptr.read
+
+    def bend_objset(read_at_, bp, problems=None, key_=None):
+        data = real(read_at_, bp, problems, key_)
+        return data[:720] + bytes([data[720] ^ 1]) + data[721:] if bp.type == 11 else data
+    monkeypatch.setattr(blkptr, "read", bend_objset)
+    with pytest.raises(dmu.DmuError, match="object set's MACs do not hold"):
+        dmu.ObjectSet(read_at, enc.bp, key=key)
+    monkeypatch.setattr(blkptr, "read", real)
+
+    os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
+    top = os_.meta.blkptrs[0]
+    indirect = blkptr.read(read_at, top, None, key)
+    assert hmac.compare_digest(crypt.indirect_mac(indirect), top.raw[112:128])
+
+    def bend_indirect(read_at_, bp, problems=None, key_=None):
+        data = real(read_at_, bp, problems, key_)
+        return data[:48] + bytes([data[48] ^ 1]) + data[49:] if bp.level > 0 else data   # a child's blk_prop
+    monkeypatch.setattr(blkptr, "read", bend_indirect)
+    os_._cache.clear()
+    with pytest.raises(dmu.DmuError, match="indirect block's MAC of the blocks below it does not hold"):
+        os_.dnode(1)
+    monkeypatch.setattr(blkptr, "read", real)
+
+    master = os_.dnode(1).blkptrs[0]                        # the ZPL master node: authenticated, not encrypted
+    assert master.encrypted and not master.ciphertext
+    stored = read_at(blkptr.VDEV_DATA_START + master.dvas[0].offset, master.psize)
+    assert hmac.compare_digest(crypt.block_hmac(key, stored), master.raw[112:128])
+    with pytest.raises(blkptr.BlockError, match="authenticated block's MAC does not hold"):
+        blkptr._plain(master, stored[:-1] + bytes([stored[-1] ^ 1]), key)
+    with pytest.raises(crypt.KeyError_, match="version 0"):
+        crypt.unwrap({**entries, "DSL_CRYPTO_VERSION": 0}, PASSPHRASE.encode())

@@ -62,6 +62,7 @@ class DatasetKey:
     hmac: bytes
     guid: int
     suite: int
+    version: int = 1
 
     def block_key(self, salt: bytes) -> bytes:
         """HKDF-SHA512 (RFC 5869) of the master key, no salt, the block's salt as info: the block's AES key."""
@@ -104,6 +105,8 @@ def unwrap(key_zap: dict, passphrase: bytes) -> DatasetKey:
     master = _bytes(key_zap.get("DSL_CRYPTO_MASTER_KEY_1"), "master key")
     hmac_key = _bytes(key_zap.get("DSL_CRYPTO_HMAC_KEY_1"), "HMAC key")
     iv, mac = _bytes(key_zap.get("DSL_CRYPTO_IV"), "IV"), _bytes(key_zap.get("DSL_CRYPTO_MAC"), "MAC")
+    if version != 1:
+        raise KeyError_(f"a key of version {version} (OpenZFS's earliest encryption): not read yet")
     if len(master) != length or len(hmac_key) != 64 or len(iv) != 12 or len(mac) != 16:
         raise KeyError_("the wrapped key's parts are not the sizes the suite gives")
     memo = hashlib.sha256(repr(sorted((k, v) for k, v in key_zap.items() if isinstance(v, (int, bytes)))).encode()
@@ -116,11 +119,62 @@ def unwrap(key_zap: dict, passphrase: bytes) -> DatasetKey:
         plain = AESGCM(wrapping).decrypt(iv, master + hmac_key + mac, aad)
     except InvalidTag:
         raise KeyError_("the passphrase does not open this dataset's key") from None
-    key = DatasetKey(plain[:length], plain[length:], guid, suite)
+    key = DatasetKey(plain[:length], plain[length:], guid, suite, version)
     if len(_UNWRAPPED) >= _UNWRAPPED_MAX:
         _UNWRAPPED.clear()
     _UNWRAPPED[memo] = key
     return key
+
+
+# The tree of pointers, authenticated (zio_crypt.c's scheme, each rule checked on tank2/enc): the object set by two
+# HMAC-SHA512s with the dataset's HMAC key (the portable one over its type, as a big-endian word, an empty set of
+# portable flags and the meta-dnode; the local one over its flags and the accounting dnodes); each indirect block by a
+# SHA-512 over its children as they are authenticated (holes as zeros), whose first 16 bytes are the MAC in the
+# pointer above it; each authenticated level-0 block by an HMAC-SHA512 of what is stored. A dnode, for these, is its
+# core with non-portable fields cleared, then its block pointers and spill pointer as _bp_auth gives them.
+OBJSET_SIZES = (1024, 2048, 4096)
+
+
+def _dnode_auth(raw: bytes) -> bytes:
+    core = bytearray(raw[:64])
+    core[7] &= 4
+    core[24:32] = bytes(8)
+    nblkptr, flags = raw[3], raw[7]
+    out = bytes(core) + b"".join(_bp_auth(raw[64 + 128 * j:192 + 128 * j], True) for j in range(min(nblkptr, 3)))
+    if flags & 4:
+        out += _bp_auth(raw[384:512], True)
+    return out
+
+
+def objset_macs_hold(key: DatasetKey, block: bytes) -> bool:
+    """Whether an object set's portable MAC, and its local MAC where one is kept, are its own (little-endian)."""
+    import hmac as hm
+
+    if len(block) < 1024:
+        return False
+    os_type, flags = struct.unpack_from("<QQ", block, 704)
+    portable, local = block[720:752], block[752:784]
+    body = struct.pack(">Q", os_type) + bytes(8) + _dnode_auth(block[:512])
+    if not hm.compare_digest(hm.new(key.hmac, body, hashlib.sha512).digest()[:32], portable):
+        return False
+    accounting = [block[at:at + 512] for at in (1024, 1536, 2048) if len(block) >= at + 512]
+    if not flags & 1 or not any(d[0] for d in accounting):
+        return local == bytes(32)
+    body = struct.pack("<Q", flags) + b"".join(_dnode_auth(d) for d in accounting if d[0])
+    return hm.compare_digest(hm.new(key.hmac, body, hashlib.sha512).digest()[:32], local)
+
+
+def indirect_mac(block: bytes) -> bytes:
+    """The MAC an indirect block's pointer keeps of it: SHA-512 over its children as authenticated, first 16 bytes."""
+    return hashlib.sha512(b"".join(_bp_auth(block[i:i + 128], True)
+                                   for i in range(0, len(block) - 127, 128))).digest()[:16]
+
+
+def block_hmac(key: DatasetKey, stored: bytes) -> bytes:
+    """An authenticated (not encrypted) level-0 block's MAC: HMAC-SHA512 of its stored bytes, first 16."""
+    import hmac as hm
+
+    return hm.new(key.hmac, stored, hashlib.sha512).digest()[:16]
 
 
 def params(raw: bytes, little: bool) -> tuple[bytes, bytes, bytes]:

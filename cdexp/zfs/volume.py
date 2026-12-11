@@ -307,9 +307,6 @@ class ZfsFS:
             if password is None:
                 raise ZfsLocked("native encryption: its passphrase opens it (cdexp unlock, or Unlock… in the GUI)")
             self.key = self._key(password)
-            self.problems.append("native encryption: every encrypted block's tag is checked, but not yet the object "
-                                 "set's HMACs or the MACs indirect blocks keep of the blocks below them, so the tree "
-                                 "of pointers rests on the blocks' checksums alone")
         try:
             self.fs = zpl.FileSystem(dmu.ObjectSet(self.pool.read_at, self.dataset.bp, self.problems, self.key),
                                      self.problems)

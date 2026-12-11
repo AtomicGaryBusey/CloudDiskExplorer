@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS encryption: the tree of pointers authenticated from the key down (2026-12-10)
+- In a dataset with native encryption, the object set's two HMACs, every indirect block's MAC of the blocks below it
+  and each authenticated block's HMAC are now checked as OpenZFS checks them, each before any pointer it vouches for
+  is followed; before, the tree of pointers rested on checksums (and each encrypted dataset said so). Every rule
+  checked on tank2/enc; a bent MAC, flag, type or pointer is refused.
+
 ### ZFS native encryption: a dataset opened with its passphrase (2026-12-10)
 - A ZFS dataset with native encryption is listed locked (`encryption` `zfs`) until its passphrase is given:
   `cdexp unlock DISK -v PART:zfsID --password-file FILE`, or Unlock… in the GUI (`password` or `passphrase`). The key
