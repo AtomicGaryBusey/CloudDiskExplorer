@@ -3603,7 +3603,12 @@ its first packet, usually the one that opened it; `first`, `last`, `packets`, `b
 | `dns query` | the name asked for (UDP 53, and mDNS on 5353) | the name and its query type |
 | `dns answer` | the name answered | the A and AAAA addresses, `no address`, or the error code |
 | `http request` | the request's `Host` header | method and path |
-| `tls server name` | the server name (SNI) in a TLS ClientHello | |
+| `tls server name` | the server name (SNI) in a TLS ClientHello (empty if it names none) | what the client offered: TLS versions, how many cipher suites, its key shares and groups, and `post-quantum: offered` or `not offered` (a post-quantum group such as X25519MLKEM768, a hybrid, or MLKEM768) |
+| `tls server hello` | | what the server chose: the TLS version and its key exchange group, and `post-quantum: yes` or `no` (a session recorded with a classical exchange could be decrypted by a future quantum computer: "harvest now, decrypt later") |
+
+A hello is read from its first segment. A ClientHello with a post-quantum key share runs past a 1,500-byte packet: it is
+read as far as the segment goes, and its detail says so. TLS 1.2 and older ServerHellos carry no key share; their
+key exchange is chosen later in the handshake and is not read.
 
 **Which end is this machine.** Every row's `local_side` says which of its ends (`source`, `destination` or `both`) is
 the capturing machine's, and `local_from` why: the capture's own record of its interface (a pcapng interface block's

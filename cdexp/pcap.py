@@ -350,31 +350,113 @@ def http(payload: bytes) -> tuple[str, str, str | None] | None:
     return header(b"host") or "", " ".join(request.split(" ")[:2]), header(b"user-agent")
 
 
-def sni(payload: bytes) -> str | None:
-    """The server name in a TLS ClientHello's first segment."""
-    if len(payload) < 43 or payload[0] != 0x16 or payload[5] != 0x01:
+# TLS named groups (IANA), with the post-quantum ones marked: a hybrid joins ML-KEM to a classical exchange, so it
+# holds if either holds; ML-KEM alone holds if ML-KEM does. A capture shows which a client offered and which the
+# server chose: whether recorded traffic could be decrypted later by a quantum computer ("harvest now, decrypt later")
+GROUPS = {0x0017: "secp256r1", 0x0018: "secp384r1", 0x0019: "secp521r1", 0x001D: "x25519", 0x001E: "x448",
+          0x0100: "ffdhe2048", 0x0101: "ffdhe3072", 0x0102: "ffdhe4096", 0x0103: "ffdhe6144", 0x0104: "ffdhe8192",
+          0x0200: "MLKEM512", 0x0201: "MLKEM768", 0x0202: "MLKEM1024", 0x11EB: "SecP256r1MLKEM768",
+          0x11EC: "X25519MLKEM768", 0x11ED: "SecP384r1MLKEM1024", 0x6399: "X25519Kyber768Draft00"}
+POST_QUANTUM = {0x0200: "post-quantum", 0x0201: "post-quantum", 0x0202: "post-quantum",
+                0x11EB: "post-quantum hybrid", 0x11EC: "post-quantum hybrid", 0x11ED: "post-quantum hybrid",
+                0x6399: "post-quantum hybrid, a pre-standard draft"}
+VERSIONS = {0x0304: "TLS 1.3", 0x0303: "TLS 1.2", 0x0302: "TLS 1.1", 0x0301: "TLS 1.0", 0x0300: "SSL 3.0"}
+
+
+def _group(code: int) -> str:
+    name = GROUPS.get(code, f"0x{code:04x}")
+    return f"{name} ({POST_QUANTUM[code]})" if code in POST_QUANTUM else name
+
+
+def _grease(code: int) -> bool:
+    return code & 0x0F0F == 0x0A0A and code >> 8 == code & 0xFF          # RFC 8701 values: ignored, not listed
+
+
+def hello(payload: bytes) -> dict | None:
+    """A TLS ClientHello's or ServerHello's first segment read: {"kind": "client" or "server", "server_name",
+    "versions", "groups", "key_shares", "cipher_suites", "cut"}: for a ServerHello, "versions" and "key_shares" hold
+    what it chose. A hello longer than the segment (a post-quantum key share is over a kilobyte) is read as far as
+    the segment goes, and "cut" says so. None for anything else."""
+    if len(payload) < 43 or payload[0] != 0x16 or payload[5] not in (0x01, 0x02):
         return None
-    at = 43                                                     # record (5), handshake (4), version (2), random (32)
-    if at >= len(payload):
-        return None
-    at += 1 + payload[at]                                       # session ID
+    client = payload[5] == 0x01
+    out = {"kind": "client" if client else "server", "server_name": None, "versions": [], "groups": [],
+           "key_shares": [], "cipher_suites": 0, "cut": False}
+    record_end = 5 + struct.unpack_from(">H", payload, 3)[0]
+    if record_end > len(payload):
+        out["cut"] = True
+    legacy = struct.unpack_from(">H", payload, 9)[0]
+    at = 43 + 1 + payload[43] if len(payload) > 43 else len(payload)             # past the session ID
+    if client:
+        if at + 2 > len(payload):
+            out["cut"] = True
+            return out
+        suites = struct.unpack_from(">H", payload, at)[0]
+        out["cipher_suites"] = sum(1 for i in range(at + 2, min(at + 2 + suites, len(payload) - 1), 2)
+                                   if not _grease(struct.unpack_from(">H", payload, i)[0]))
+        at += 2 + suites
+        if at >= len(payload):
+            out["cut"] = True
+            return out
+        at += 1 + payload[at]                                                       # compression methods
+    else:
+        at += 3                                                                     # the chosen suite, compression
     if at + 2 > len(payload):
-        return None
-    at += 2 + struct.unpack_from(">H", payload, at)[0]          # cipher suites
-    if at >= len(payload):
-        return None
-    at += 1 + payload[at]                                       # compression methods
-    if at + 2 > len(payload):
-        return None
-    end = min(len(payload), at + 2 + struct.unpack_from(">H", payload, at)[0])
+        out["versions"] = [VERSIONS.get(legacy, f"0x{legacy:04x}")]
+        out["cut"] = at < record_end
+        return out
+    end = at + 2 + struct.unpack_from(">H", payload, at)[0]
+    if end > len(payload):
+        out["cut"] = True
     at += 2
-    while at + 4 <= end:
+    while at + 4 <= min(end, len(payload)):
         kind, length = struct.unpack_from(">HH", payload, at)
-        if kind == 0 and at + 9 <= end:                         # server_name: list length, type, name length, name
-            n = struct.unpack_from(">H", payload, at + 7)[0]
-            return payload[at + 9:at + 9 + n].decode("ascii", "replace")
+        body = payload[at + 4:at + 4 + length]
+        whole = at + 4 + length <= len(payload)
+        if kind == 0 and client and len(body) >= 5:                                 # server_name
+            n = struct.unpack_from(">H", body, 3)[0]
+            out["server_name"] = body[5:5 + n].decode("ascii", "replace")
+        elif kind == 0x2B:                                                          # supported_versions
+            codes = [struct.unpack_from(">H", body, i)[0] for i in range(1, len(body) - 1, 2)] if client else \
+                [struct.unpack_from(">H", body, 0)[0]] if len(body) >= 2 else []
+            out["versions"] = [VERSIONS.get(c, f"0x{c:04x}") for c in codes if not _grease(c)]
+        elif kind == 0x0A and client:                                               # supported_groups
+            out["groups"] = [_group(c) for c in (struct.unpack_from(">H", body, i)[0]
+                                                 for i in range(2, len(body) - 1, 2)) if not _grease(c)]
+        elif kind == 0x33:                                                          # key_share
+            if client:
+                i = 2
+                while i + 4 <= len(body):
+                    code, size = struct.unpack_from(">HH", body, i)
+                    if not _grease(code):
+                        out["key_shares"].append(_group(code))
+                    i += 4 + size
+                if not whole and len(body) >= 4:                    # the entry the segment cuts still names its group
+                    out["cut"] = True
+            elif len(body) >= 2:
+                out["key_shares"] = [_group(struct.unpack_from(">H", body, 0)[0])]
         at += 4 + length
-    return None
+    if not out["versions"]:
+        out["versions"] = [VERSIONS.get(legacy, f"0x{legacy:04x}")]
+    return out
+
+
+def describe_hello(found: dict) -> str:
+    """One line for a hello's row: what was offered or chosen, and whether the key exchange is post-quantum."""
+    if found["kind"] == "server":
+        chosen = found["key_shares"][0] if found["key_shares"] else None
+        line = f"TLS ServerHello: {', '.join(found['versions'])}" + (f", key exchange {chosen}" if chosen else
+                                                                     ", no key share (not TLS 1.3)")
+        pq = bool(chosen and "post-quantum" in chosen)
+        line += "; post-quantum: " + ("yes" if pq else "no: recorded traffic could be decrypted by a future "
+                                                         "quantum computer" if chosen else "no")
+    else:
+        line = (f"TLS ClientHello: offers {', '.join(found['versions'])}; {found['cipher_suites']} cipher suites"
+                + (f"; key shares {', '.join(found['key_shares'])}" if found["key_shares"] else "")
+                + (f"; groups {', '.join(found['groups'])}" if found["groups"] else ""))
+        offered = any("post-quantum" in g for g in found["key_shares"] + found["groups"])
+        line += "; post-quantum: " + ("offered" if offered else "not offered")
+    return line + ("; the hello runs past this segment: read as far as it goes" if found["cut"] else "")
 
 
 def read(chunks) -> tuple[Capture, list]:
@@ -447,9 +529,12 @@ def read(chunks) -> tuple[Capture, list]:
                         len(flow.user_agents) < MAX_AGENTS:
                     flow.user_agents.append(agent)
                 continue
-            name = sni(payload)
-            if name is not None:
-                capture.names.append((when, "tls server name", *ends_text, name[:MAX_TEXT], "TLS ClientHello", None))
+            found = hello(payload)
+            if found is not None and found["kind"] == "client":
+                capture.names.append((when, "tls server name", *ends_text, (found["server_name"] or "")[:MAX_TEXT],
+                                      describe_hello(found)[:MAX_TEXT], None))
+            elif found is not None:
+                capture.names.append((when, "tls server hello", *ends_text, "", describe_hello(found)[:MAX_TEXT], None))
     return capture, capture.names
 
 

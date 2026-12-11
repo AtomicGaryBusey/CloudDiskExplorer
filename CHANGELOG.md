@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### pcap: TLS hellos read whole, post-quantum key exchange said (2026-12-11)
+- A ClientHello's row now gives the TLS versions, cipher suite count, key shares and groups it offered, and whether
+  any is post-quantum (X25519MLKEM768 and the other ML-KEM hybrids, or ML-KEM alone); a new `tls server hello` row
+  gives the version and key exchange the server chose, and whether that session was protected against later
+  decryption by a quantum computer. Checked on real OpenSSL 3.5 handshakes (tests/fixtures/make-tls-hellos.py) and,
+  for the loopback capture, against tshark (feature `pcap-tls-hellos`).
+
 ### ZFS: SHA-512 block checksums checked (2026-12-11)
 - A dataset with `checksum=sha512` (SHA-512/256 in ZFS) had its blocks read unverified, and said so; they are now
   checked like SHA-256 ones, a copy that fails passed over for the next. Checked on tank11, a new fixture with a

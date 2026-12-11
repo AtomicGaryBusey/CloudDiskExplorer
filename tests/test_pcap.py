@@ -92,17 +92,23 @@ def test_the_command_finds_every_capture(env, disk, capsys):
     assert {(r["kind"], r["name"]) for r in one if r["kind"] != "flow"} == {
         ("dns query", "web.example.test"), ("dns answer", "web.example.test"), ("dns query", "missing.example.test"),
         ("dns answer", "missing.example.test"),
-        ("tls server name", "tls.example.test"), ("http exchange", "web.example.test")}
+        ("tls server name", "tls.example.test"), ("tls server hello", ""), ("http exchange", "web.example.test")}
+    # the hellos read whole (2026-12-11), as tshark reads them: versions, key share, groups; post-quantum or not
+    hellos = {r["kind"]: r["detail"] for r in one if r["kind"].startswith("tls")}
+    assert hellos["tls server name"].startswith("TLS ClientHello: offers TLS 1.3, TLS 1.2, TLS 1.1, TLS 1.0; ")
+    assert "key shares x25519; groups x25519, secp256r1, x448, secp521r1, secp384r1, ffdhe2048" in \
+        hellos["tls server name"] and hellos["tls server name"].endswith("post-quantum: not offered")
+    assert hellos["tls server hello"].startswith("TLS ServerHello: TLS 1.3, key exchange x25519; post-quantum: no")
     # its request's own row is left out: the exchange row carries it (the cdexp MCP server's round 32)
     assert "HTTP request row(s) left out" in captured.err
-    assert "3 capture(s), 102 packets, 12 conversation(s), 18 name(s), 3 HTTP exchange(s)" in captured.err
-    # r1205, item 13: the rows by kind, so the names counted can be found among them (18 names: every kind but flow
+    assert "3 capture(s), 102 packets, 12 conversation(s), 21 name(s), 3 HTTP exchange(s)" in captured.err
+    # r1205, item 13: the rows by kind, so the names counted can be found among them (21 names: every kind but flow
     # and http exchange, plus the http requests kept in their exchange rows)
     kinds = __import__("collections").Counter(r["kind"] for r in rows)
     said = captured.err.split("rows by kind: ")[1].split("\n")[0]
     assert said.startswith(", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) + "; the names are the rows")
     inside = int(captured.err.split(" HTTP request row(s) left out")[0].rsplit("\n", 1)[-1])
-    assert sum(n for k, n in kinds.items() if k not in ("flow", "http exchange")) + inside == 18
+    assert sum(n for k, n in kinds.items() if k not in ("flow", "http exchange")) + inside == 21
     assert kinds["flow"] == 12
     assert "found by their contents, with no extension: /interception" in captured.err and "README" not in \
         captured.err.split("found by their contents")[1].split("\n")[0]
@@ -349,3 +355,42 @@ def test_more_captures_than_are_read_is_said(env, disk, capsys, monkeypatch):
     captured = capsys.readouterr()
     assert len({json.loads(line)["file"] for line in captured.out.splitlines()}) == 1
     assert "more than 1 capture files: the first 1 by path read" in captured.err
+
+
+def test_post_quantum_key_exchange_is_read_from_real_openssl_hellos():
+    """tests/fixtures/tls-hellos.json (make-tls-hellos.py): OpenSSL 3.5's s_client and s_server, their first flights
+    kept by a relay. Each case's ServerHello names the group OpenSSL itself reported negotiating, and says whether it
+    is post-quantum (a recorded session's exposure to "harvest now, decrypt later"); a ClientHello cut at a 1448-byte
+    segment, as a large post-quantum key share is on the wire, says it was read only that far."""
+    data = json.loads((Path(__file__).parent / "fixtures" / "tls-hellos.json").read_text())
+    assert data["openssl"].startswith("OpenSSL 3.5")
+    expect = {"default": ("X25519MLKEM768 (post-quantum hybrid)", "yes"), "classical": ("x25519", "no"),
+              "mlkem-p384": ("SecP384r1MLKEM1024 (post-quantum hybrid)", "yes"),
+              "pure-mlkem": ("MLKEM768 (post-quantum)", "yes")}
+    for case, (group, pq) in expect.items():
+        sample = data["cases"][case]
+        client = pcap.hello(bytes.fromhex(sample["client_hello"]))
+        server = pcap.hello(bytes.fromhex(sample["server_flight"]))
+        assert client["kind"] == "client" and client["server_name"] == f"{case}.example" and not client["cut"]
+        assert group in client["key_shares"] and server["key_shares"] == [group], case
+        assert sample["openssl_said"].split(",")[0].lower() == group.split(" ")[0].lower(), case
+        assert pcap.describe_hello(server).endswith(f"post-quantum: {pq}" + (
+            ": recorded traffic could be decrypted by a future quantum computer" if pq == "no" else "")), case
+        assert pcap.describe_hello(client).split("post-quantum: ")[1].startswith("offered" if pq == "yes" else "not")
+    cut = pcap.hello(bytes.fromhex(data["cases"]["default"]["client_hello"])[:1448])
+    assert cut["cut"] and cut["server_name"] == "default.example" and cut["key_shares"][0].startswith("X25519MLKEM768")
+    assert pcap.hello(b"\x16\x03\x01\x00\x05\x01" + bytes(37)) is not None and pcap.hello(b"GET / HTTP/1.1") is None
+
+
+def test_grease_values_in_a_hello_are_not_listed():
+    """RFC 8701's GREASE values (0x0a0a, 0x1a1a, ... 0xfafa), which browsers put among their groups and key shares to
+    keep servers tolerant, are not groups: they are left out of what a hello is said to offer."""
+    import json as _json
+
+    data = _json.loads((Path(__file__).parent / "fixtures" / "tls-hellos.json").read_text())
+    hello = bytearray.fromhex(data["cases"]["classical"]["client_hello"])
+    share = hello.find(bytes.fromhex("0033"))           # the key_share extension: type, length, list length, group
+    assert hello[share + 6:share + 8] == bytes.fromhex("001d")
+    hello[share + 6:share + 8] = bytes.fromhex("3a3a")  # its x25519 share now a GREASE one
+    assert pcap.hello(bytes(hello))["key_shares"] == []
+    assert [pcap._grease(c) for c in (0x0A0A, 0xFAFA, 0x0A1A, 0x001D)] == [True, True, False, False]
