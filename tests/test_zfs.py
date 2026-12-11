@@ -281,24 +281,34 @@ def test_blocks_are_found_through_several_indirect_levels(monkeypatch):
 
     from cdexp.zfs import blkptr, dmu
 
-    def bp(tag: int) -> bytes:                  # a pointer whose first DVA's offset names it (a 512-byte block)
+    def bp(tag: int, level: int, kind: int = 19) -> bytes:     # a pointer whose first DVA's offset names it
         raw = bytearray(128)
         struct.pack_into("<QQ", raw, 0, 1, tag)                 # asize 1 sector, offset `tag` sectors
-        struct.pack_into("<Q", raw, 48, (1 << 63) | (2 << 32))  # little-endian, no compression, lsize/psize 512
+        # little-endian, no compression, lsize/psize 512, the object's type and the pointer's level, as OpenZFS writes
+        struct.pack_into("<Q", raw, 48, (1 << 63) | (level << 56) | (kind << 48) | (2 << 32))
         return bytes(raw)
 
     blocks = {}
     for top in range(2):                        # level 2 (in the dnode): 2 pointers; each to a level-1 block of 2
         level1 = 100 + top
-        blocks[level1] = b"".join(bp(1000 + top * 2 + k) for k in range(2)) + bytes(256)
+        blocks[level1] = b"".join(bp(1000 + top * 2 + k, 1) for k in range(2)) + bytes(256)
         for k in range(2):
-            blocks[1000 + top * 2 + k] = b"".join(bp(5000 + (top * 2 + k) * 2 + j) for j in range(2)) + bytes(256)
+            blocks[1000 + top * 2 + k] = b"".join(bp(5000 + (top * 2 + k) * 2 + j, 0) for j in range(2)) + bytes(256)
     monkeypatch.setattr(blkptr, "read", lambda read_at, p, problems=None, key=None: blocks.get(
         p.dvas[0].offset >> 9, f"leaf {(p.dvas[0].offset >> 9) - 5000}".encode().ljust(512, b"\0")))
     os = dmu.ObjectSet.__new__(dmu.ObjectSet)
     os.read_at, os.problems, os.order, os._cache = None, [], "little", {}
-    node = dmu.Dnode(19, 8, 3, [blkptr.parse(bp(100)), blkptr.parse(bp(101))], 512, 7, 0, b"", b"")
+    node = dmu.Dnode(19, 8, 3, [blkptr.parse(bp(100, 2)), blkptr.parse(bp(101, 2))], 512, 7, 0, b"", b"")
     assert [os.block(node, i).rstrip(b"\0") for i in range(8)] == [f"leaf {i}".encode() for i in range(8)]
+    # the commit review of 69386a6a: a pointer whose level or type is not its place's is refused, whatever it claims
+    blocks[1000] = bp(5000, 1) + bp(5001, 0) + bytes(256)          # a leaf pointer claiming to be an indirect one
+    os._cache.clear()
+    with pytest.raises(dmu.DmuError, match="type 19 at level 1 where its object .type 19. has level 0"):
+        os.block(node, 0)
+    blocks[1000] = bp(5000, 0, 25) + bp(5001, 0) + bytes(256)      # a leaf claiming a type that is not encrypted
+    os._cache.clear()
+    with pytest.raises(dmu.DmuError, match="type 25 at level 0"):
+        os.block(node, 0)
 
 
 def test_object_and_zap_sizes_from_the_image_are_bounded():

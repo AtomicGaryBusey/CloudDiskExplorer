@@ -231,3 +231,23 @@ def test_an_unwrapped_key_is_kept_and_a_costly_one_not_tried(tank2):
     with pytest.raises(crypt.KeyError_, match="not tried"):
         crypt.unwrap({**entries, "pbkdf2iters": crypt.WRAPPING_ITERATIONS_MAX + 1}, PASSPHRASE.encode())
     assert time.perf_counter() - began < 0.05
+
+
+def test_a_pointer_claiming_another_type_or_level_is_refused(tank2):
+    """The commit review of 69386a6a: the refusal of plaintext judged the pointer's own type, so one claiming a type
+    that is not encrypted passed. Now a pointer must carry its object's type and its place's level, and with a key a
+    level-0 block of an encrypted object must be ciphertext, judged by the dnode."""
+    read_at, _mos_, enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
+    obj = next(o for o in range(1, 200) if os_.dnode(o).type == 19 and os_.dnode(o).maxblkid == 0)
+    node = os_.dnode(obj)
+    for kind, crypt_bit in ((25, False), (19, False)):          # claims "other uint8[]"; or keeps 19, crypt cleared
+        raw = bytearray(node.blkptrs[0].raw)
+        prop = int.from_bytes(raw[48:56], "little")
+        prop = (prop & ~(0xFF << 48)) | (kind << 48)
+        prop = prop & ~(1 << 61) if not crypt_bit else prop
+        raw[48:56] = prop.to_bytes(8, "little")
+        node.blkptrs[0] = blkptr.parse(bytes(raw))
+        with pytest.raises(dmu.DmuError, match="refused"):
+            os_.block(node, 0)

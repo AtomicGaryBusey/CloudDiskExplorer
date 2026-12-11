@@ -95,6 +95,7 @@ class ObjectSet:
         for level in range(top, 0, -1):
             if bp.hole:
                 return bytes(dnode.datablksz)
+            self._placed(dnode, bp, level)
             key = bytes(bp.raw)
             ind = self._cache.get(key)
             if ind is None:
@@ -107,7 +108,24 @@ class ObjectSet:
             bp = blkptr.parse(ind[slot * 128:slot * 128 + 128], self.order)
         if bp.hole:
             return bytes(dnode.datablksz)
+        self._placed(dnode, bp, 0)
         return blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None))
+
+    def _placed(self, dnode: Dnode, bp: blkptr.BlockPointer, level: int) -> None:
+        """A pointer must say the level of the place it is read from and its object's type, as OpenZFS writes every
+        one; what the pointer says is the image's, so a pointer that claims another (to pass as a type that is not
+        encrypted, or as an indirect block) is refused (the commit review of 69386a6a). With a dataset key, a level-0
+        block of an encrypted object type must be ciphertext, judged by the dnode's type, not the pointer's."""
+        if bp.embedded:
+            if level:
+                raise DmuError("an embedded block pointer above level 0")
+        elif bp.level != level or bp.type != dnode.type:
+            raise DmuError(f"a block pointer of type {bp.type} at level {bp.level} where its object (type "
+                           f"{dnode.type}) has level {level}: refused")
+        if level == 0 and getattr(self, "key", None) is not None and blkptr._encrypted_type(dnode.type) and \
+                not bp.ciphertext:
+            raise DmuError("a block of an encrypted object that is not encrypted, in a dataset with native "
+                           "encryption: refused")
 
     def dnode(self, number: int) -> Dnode:
         size = self.meta.datablksz or 16384
