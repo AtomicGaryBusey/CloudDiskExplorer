@@ -4,8 +4,9 @@
 zdb's "ID"); `ZfsFS(fh, obj)` is one of them as a file system, with the interface cdexp's own readers share
 (entries(), entry(), open(), describe(), problems, unreadable, root_entry).
 
-What is read: a pool of one top-level vdev that is a disk or a file (research backlog Z-1). A mirror, RAID-Z or a pool of
-several top-level vdevs is listed, said, and not read yet (Z-4); a dataset with native encryption is listed, said and
+What is read: a pool of one top-level vdev that is a disk or a file (research backlog Z-1), or one side of a mirror
+(Z-4: each side holds every block at the same offsets, so one disk is read alone, and the description says which
+side). RAID-Z or a pool of several top-level vdevs is listed, said, and not read yet (Z-4); a dataset with native encryption is listed, said and
 not read yet (Z-6). Nothing is hidden for being one of these: each is a volume of its own whose description says why it
 is not readable.
 
@@ -77,9 +78,18 @@ class Pool:
         self.host = config.get("hostname") if isinstance(config.get("hostname"), str) else None
         tree = config.get("vdev_tree") if isinstance(config.get("vdev_tree"), dict) else {}
         kind, tops = tree.get("type"), config.get("vdev_children", 1)
-        self.not_read = None
+        self.not_read = self.side = None
         if tops != 1:
             self.not_read = f"a pool of {tops} top-level vdevs (several disks): not read yet"
+        elif kind == "mirror":
+            sides = [c for c in tree.get("children", []) if isinstance(c, dict)] if \
+                isinstance(tree.get("children"), list) else []
+            mine = [i for i, c in enumerate(sides) if c.get("guid") == config.get("guid")]
+            if not sides or any(c.get("type") not in LEAF_TYPES for c in sides):
+                self.not_read = "a mirror whose sides are not disks or files: not read yet"
+            else:       # every side holds every block at the same offsets: this disk alone gives the pool
+                which = f"side {mine[0] + 1}" if mine else "one side (its label does not say which)"
+                self.side = f"{which} of a {len(sides)}-way mirror, read alone: each side holds every block"
         elif kind not in LEAF_TYPES:
             self.not_read = f"a {kind!r} vdev (several disks): not read yet"
         self.ub = self.labels.active
@@ -97,7 +107,8 @@ class Pool:
     def describe(self) -> str:
         when = datetime.fromtimestamp(self.ub.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         host = f", last imported by host {self.host!r}" if self.host else ""
-        return f"ZFS pool {self.name!r}, txg {self.ub.txg}, last written {when}{host}"
+        side = f", {self.side}" if self.side else ""
+        return f"ZFS pool {self.name!r}{side}, txg {self.ub.txg}, last written {when}{host}"
 
 
 def pool_volumes(fh) -> tuple[str, list] | None:

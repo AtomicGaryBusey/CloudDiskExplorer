@@ -1,0 +1,84 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank3  size                           240M                           -
+tank3  capacity                       0%                             -
+tank3  altroot                        -                              default
+tank3  health                         ONLINE                         -
+tank3  guid                           17622490875756882246           -
+tank3  version                        -                              default
+tank3  bootfs                         -                              default
+tank3  delegation                     on                             default
+tank3  autoreplace                    off                            default
+tank3  cachefile                      -                              default
+tank3  failmode                       wait                           default
+tank3  listsnapshots                  off                            default
+tank3  autoexpand                     off                            default
+tank3  dedupratio                     1.00x                          -
+tank3  free                           239M                           -
+tank3  allocated                      1.29M                          -
+tank3  readonly                       off                            -
+tank3  ashift                         12                             local
+tank3  comment                        -                              default
+tank3  expandsize                     -                              -
+tank3  freeing                        0                              -
+tank3  fragmentation                  3%                             -
+tank3  leaked                         0                              -
+tank3  multihost                      off                            default
+tank3  checkpoint                     -                              -
+tank3  load_guid                      8256390663638692106            -
+tank3  autotrim                       off                            default
+tank3  compatibility                  off                            default
+tank3  bcloneused                     0                              -
+tank3  bclonesaved                    0                              -
+tank3  bcloneratio                    1.00x                          -
+tank3  feature@async_destroy          enabled                        local
+tank3  feature@empty_bpobj            enabled                        local
+tank3  feature@lz4_compress           active                         local
+tank3  feature@multi_vdev_crash_dump  enabled                        local
+tank3  feature@spacemap_histogram     active                         local
+tank3  feature@enabled_txg            active                         local
+tank3  feature@hole_birth             active                         local
+tank3  feature@extensible_dataset     active                         local
+tank3  feature@embedded_data          active                         local
+tank3  feature@bookmarks              enabled                        local
+tank3  feature@filesystem_limits      enabled                        local
+tank3  feature@large_blocks           enabled                        local
+tank3  feature@large_dnode            enabled                        local
+tank3  feature@sha512                 enabled                        local
+tank3  feature@skein                  enabled                        local
+tank3  feature@edonr                  enabled                        local
+tank3  feature@userobj_accounting     active                         local
+tank3  feature@encryption             enabled                        local
+tank3  feature@project_quota          active                         local
+tank3  feature@device_removal         enabled                        local
+tank3  feature@obsolete_counts        enabled                        local
+tank3  feature@zpool_checkpoint       enabled                        local
+tank3  feature@spacemap_v2            active                         local
+tank3  feature@allocation_classes     enabled                        local
+tank3  feature@resilver_defer         enabled                        local
+tank3  feature@bookmark_v2            enabled                        local
+tank3  feature@redaction_bookmarks    enabled                        local
+tank3  feature@redacted_datasets      enabled                        local
+tank3  feature@bookmark_written       enabled                        local
+tank3  feature@log_spacemap           active                         local
+tank3  feature@livelist               enabled                        local
+tank3  feature@device_rebuild         enabled                        local
+tank3  feature@zstd_compress          enabled                        local
+tank3  feature@draid                  enabled                        local
+tank3  feature@zilsaxattr             active                         local
+tank3  feature@head_errlog            active                         local
+tank3  feature@blake3                 enabled                        local
+tank3  feature@block_cloning          enabled                        local
+tank3  feature@vdev_zaps_v2           active                         local
+NAME    USED  REFER  COMPRESS        RECSIZE  COPIES
+tank3   992K   644K  lz4                128K  1
+  pool: tank3
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank3       ONLINE       0     0     0
+	  mirror-0  ONLINE       0     0     0
+	    sdc     ONLINE       0     0     0
+	    sdd     ONLINE       0     0     0
+
+errors: No known data errors

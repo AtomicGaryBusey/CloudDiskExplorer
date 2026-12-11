@@ -1,0 +1,85 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank4  size                           704M                           -
+tank4  capacity                       0%                             -
+tank4  altroot                        -                              default
+tank4  health                         ONLINE                         -
+tank4  guid                           1142128848483934778            -
+tank4  version                        -                              default
+tank4  bootfs                         -                              default
+tank4  delegation                     on                             default
+tank4  autoreplace                    off                            default
+tank4  cachefile                      -                              default
+tank4  failmode                       wait                           default
+tank4  listsnapshots                  off                            default
+tank4  autoexpand                     off                            default
+tank4  dedupratio                     1.00x                          -
+tank4  free                           702M                           -
+tank4  allocated                      2.37M                          -
+tank4  readonly                       off                            -
+tank4  ashift                         12                             local
+tank4  comment                        -                              default
+tank4  expandsize                     -                              -
+tank4  freeing                        0                              -
+tank4  fragmentation                  0%                             -
+tank4  leaked                         0                              -
+tank4  multihost                      off                            default
+tank4  checkpoint                     -                              -
+tank4  load_guid                      2016689003299346029            -
+tank4  autotrim                       off                            default
+tank4  compatibility                  off                            default
+tank4  bcloneused                     0                              -
+tank4  bclonesaved                    0                              -
+tank4  bcloneratio                    1.00x                          -
+tank4  feature@async_destroy          enabled                        local
+tank4  feature@empty_bpobj            enabled                        local
+tank4  feature@lz4_compress           active                         local
+tank4  feature@multi_vdev_crash_dump  enabled                        local
+tank4  feature@spacemap_histogram     active                         local
+tank4  feature@enabled_txg            active                         local
+tank4  feature@hole_birth             active                         local
+tank4  feature@extensible_dataset     active                         local
+tank4  feature@embedded_data          active                         local
+tank4  feature@bookmarks              enabled                        local
+tank4  feature@filesystem_limits      enabled                        local
+tank4  feature@large_blocks           enabled                        local
+tank4  feature@large_dnode            enabled                        local
+tank4  feature@sha512                 enabled                        local
+tank4  feature@skein                  enabled                        local
+tank4  feature@edonr                  enabled                        local
+tank4  feature@userobj_accounting     active                         local
+tank4  feature@encryption             enabled                        local
+tank4  feature@project_quota          active                         local
+tank4  feature@device_removal         enabled                        local
+tank4  feature@obsolete_counts        enabled                        local
+tank4  feature@zpool_checkpoint       enabled                        local
+tank4  feature@spacemap_v2            active                         local
+tank4  feature@allocation_classes     enabled                        local
+tank4  feature@resilver_defer         enabled                        local
+tank4  feature@bookmark_v2            enabled                        local
+tank4  feature@redaction_bookmarks    enabled                        local
+tank4  feature@redacted_datasets      enabled                        local
+tank4  feature@bookmark_written       enabled                        local
+tank4  feature@log_spacemap           active                         local
+tank4  feature@livelist               enabled                        local
+tank4  feature@device_rebuild         enabled                        local
+tank4  feature@zstd_compress          enabled                        local
+tank4  feature@draid                  enabled                        local
+tank4  feature@zilsaxattr             active                         local
+tank4  feature@head_errlog            active                         local
+tank4  feature@blake3                 enabled                        local
+tank4  feature@block_cloning          enabled                        local
+tank4  feature@vdev_zaps_v2           active                         local
+NAME    USED  REFER  COMPRESS        RECSIZE  COPIES
+tank4  1.09M   735K  lz4                128K  1
+  pool: tank4
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank4       ONLINE       0     0     0
+	  raidz1-0  ONLINE       0     0     0
+	    sdb     ONLINE       0     0     0
+	    sdc     ONLINE       0     0     0
+	    sdd     ONLINE       0     0     0
+
+errors: No known data errors

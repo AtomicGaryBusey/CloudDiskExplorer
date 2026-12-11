@@ -716,3 +716,62 @@ def test_a_symlink_target_in_the_files_data_is_read_only_to_path_max():
     link = fs.inode(3)
     assert link.symlink == b"y" * zpl.MAX_SYMLINK and len(reads) == zpl.MAX_SYMLINK // 512
     assert any("a symlink target of 10000000 bytes" in p for p in fs.problems)
+
+
+def _volumes_of(name: str):
+    import io
+
+    from cdexp import disk
+
+    class Image(io.BytesIO):
+        @property
+        def size(self):
+            return len(self.getvalue())
+    return disk.volumes(Image(lzma.decompress((FIXTURES / name).read_bytes())))
+
+
+@pytest.mark.parametrize("side", ["sdc", "sdd"])
+def test_each_side_of_a_mirror_reads_the_whole_pool_alone(side):
+    """tank3, a two-way mirror OpenZFS made (make-pools-2.sh): either disk alone lists the pool, says which side it
+    is, and every file reads to the SHA-256 the VM recorded."""
+    import hashlib
+
+    vols = _volumes_of(f"tank3-{side}.img.xz")
+    part = next(v for v in vols if v.label == "0")
+    number = {"sdc": 1, "sdd": 2}[side]
+    assert f"ZFS pool 'tank3', side {number} of a 2-way mirror, read alone" in part.description
+    ds = next(v for v in vols if v.label == "0:zfs54")
+    assert ds.fs_type == "zfs" and ds.fs.problems == []
+    got = {e.path[1:]: hashlib.sha256(ds.fs.open(e).read()).hexdigest() for e in ds.fs.entries() if e.kind == "file"}
+    assert got == _hashes("tank3.sha256") and len(got) == 5
+
+
+@pytest.mark.parametrize("disk_name", ["sdb", "sdc", "sdd"])
+def test_a_raidz_disk_names_its_pool_and_says_it_is_not_read(disk_name):
+    """tank4, RAID-Z1 over three disks: each disk names the pool and says why it is not read alone; no dataset
+    volume is listed from it (Z-4's assembly of the disks is still to come)."""
+    vols = _volumes_of(f"tank4-{disk_name}.img.xz")
+    part = next(v for v in vols if v.label == "0")
+    assert "ZFS pool 'tank4'" in part.description and "a 'raidz' vdev (several disks): not read yet" in part.description
+    assert not [v for v in vols if ":zfs" in v.label]
+
+
+def test_a_mirror_side_its_label_does_not_place_says_so(monkeypatch):
+    """A label whose own GUID is none of the mirror's sides (crafted, or a side since replaced) is still read, and
+    says it cannot tell which side it is; a mirror of non-leaf sides is not read."""
+    from cdexp.zfs import label, volume
+
+    data = lzma.decompress((FIXTURES / "tank3-sdc.img.xz").read_bytes())
+    at, size = _gpt_first(data)
+    import io
+    real = label.read
+    for change, words in [({"guid": 1}, "one side (its label does not say which) of a 2-way mirror"),
+                          ({"vdev_tree": {"type": "mirror", "children": [{"type": "raidz"}]}},
+                           "a mirror whose sides are not disks or files")]:
+        def fake(read_at, n, change=change):
+            labels = real(read_at, n)
+            labels.config = {**labels.config, **change}
+            return labels
+        monkeypatch.setattr(label, "read", fake)
+        described, _datasets = volume.pool_volumes(io.BytesIO(data[at:at + size]))
+        assert words in described

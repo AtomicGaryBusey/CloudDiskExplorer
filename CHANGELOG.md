@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: one side of a mirror read alone (2026-12-10)
+- A disk of a ZFS mirror lists and reads the pool by itself (each side holds every block at the same offsets), its
+  partition saying which side of how many it is. Checked on both sides of a two-way mirror OpenZFS 2.2.2 made, and a
+  RAID-Z1 pool's three disks each name the pool and say they are not read alone (`tests/fixtures/zfs`,
+  `make-pools-2.sh`).
+
 ### ZFS: each dataset and snapshot of a pool, read (2026-12-10)
 - A ZFS pool on a partition or a whole disk lists each dataset and snapshot as a volume `PART:zfsID`; the partition
   names the pool, its last txg and write time, and its last host. Read by cdexp's own reader (labels, block pointers

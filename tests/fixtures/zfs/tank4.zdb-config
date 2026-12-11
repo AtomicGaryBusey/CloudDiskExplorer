@@ -1,0 +1,64 @@
+
+MOS Configuration:
+        version: 5000
+        name: 'tank4'
+        state: 0
+        txg: 4
+        pool_guid: 1142128848483934778
+        errata: 0
+        hostid: 1009543752
+        hostname: 'cdexp-zfs'
+        com.delphix:has_per_vdev_zaps
+        vdev_children: 1
+        vdev_tree:
+            type: 'root'
+            id: 0
+            guid: 1142128848483934778
+            create_txg: 4
+            com.klarasystems:vdev_zap_root: 66
+            children[0]:
+                type: 'raidz'
+                id: 0
+                guid: 11281243519545493526
+                nparity: 1
+                metaslab_array: 128
+                metaslab_shift: 26
+                ashift: 12
+                asize: 759693312
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_top: 67
+                children[0]:
+                    type: 'disk'
+                    id: 0
+                    guid: 3065566109728876178
+                    path: '/dev/sdb1'
+                    devid: 'ata-harddisk1_SSD_9HZ906CJCGY4H8QDMVJF-part1'
+                    phys_path: 'platform-PRL4010:00-ata-3.0'
+                    whole_disk: 1
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 68
+                children[1]:
+                    type: 'disk'
+                    id: 1
+                    guid: 16864514073054122306
+                    path: '/dev/sdc1'
+                    devid: 'ata-harddisk2_SSD_0XTCYEJB0W24SD0CX9WP-part1'
+                    phys_path: 'platform-PRL4010:00-ata-4.0'
+                    whole_disk: 1
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 69
+                children[2]:
+                    type: 'disk'
+                    id: 2
+                    guid: 3641220663575883014
+                    path: '/dev/sdd1'
+                    devid: 'ata-harddisk3_SSD_B2YJP6Y2HMK4BDP34ENC-part1'
+                    phys_path: 'platform-PRL4010:00-ata-5.0'
+                    whole_disk: 1
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 70
+        features_for_read:
+            com.delphix:hole_birth
+            com.delphix:embedded_data
+            com.klarasystems:vdev_zaps_v2
