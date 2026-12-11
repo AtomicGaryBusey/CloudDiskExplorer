@@ -745,6 +745,18 @@ class App:
         label = label.partition("@snap")[0]   # an APFS snapshot's key is its volume's
         body, save = _save_flag(body)
         info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
+        if set(body) == {"keyfile_base64"} and info and info.get("encryption") == "zfs":   # a raw or hex key file
+            value = body["keyfile_base64"]
+            if not isinstance(value, str) or not value or len(value) > (MAX_KEY_FILE // 3 + 1) * 4 + 4:
+                raise ApiError(400, f"keyfile_base64 must be base64 of a file of at most {MAX_KEY_FILE // 1024} KiB",
+                               "bad_request")
+            try:
+                data = base64.b64decode(value, validate=True)
+            except (binascii.Error, ValueError):
+                raise ApiError(400, "keyfile_base64 is not valid base64", "bad_request") from None
+            if not data or len(data) > MAX_KEY_FILE:
+                raise ApiError(400, "the file must be 1 byte to 64 KiB", "bad_request")
+            return self.library.disk(name).unlock_archive(label, data, save)
         if set(body) == {"passphrase"} and info and info.get("encryption") in ("apfs", "zfs"):
             body = {"password": body["passphrase"]}   # an APFS password or ZFS passphrase (as the MCP server sends it)
         if "password" in body:   # an archive's or APFS volume's password, as `cdexp unlock --password-file`

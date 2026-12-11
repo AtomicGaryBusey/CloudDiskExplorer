@@ -41,7 +41,7 @@ class ZfsLocked(ZfsError):
 
 
 class ZfsWrongPassword(ZfsError):
-    """A passphrase that does not open the dataset's key."""
+    """A passphrase or key file that does not open the dataset's key."""
 
 
 def _reader(fh):
@@ -340,13 +340,19 @@ class ZfsFS:
                             entries.setdefault(name, value)
         except ERRORS as exc:
             raise ZfsError(f"its key object not read: {exc}") from None
+        said = f"the {'passphrase' if crypt.keyformat_of(entries) == 'passphrase' else 'key'} does not open this " \
+               f"dataset's key"
         for one in password if isinstance(password, list) else [password]:
             try:
                 return crypt.unwrap(entries, one.encode("utf-8") if isinstance(one, str) else one)
             except crypt.KeyError_ as exc:
-                if "does not open" not in str(exc):
-                    raise ZfsError(str(exc)) from None
-        raise ZfsWrongPassword("the passphrase does not open this dataset's key")
+                if "does not open" in str(exc):
+                    continue
+                if crypt.keyformat_of(entries) != "passphrase" and str(exc).startswith(("a raw key", "a hex key")):
+                    said = f"{exc}: not this dataset's {crypt.keyformat_of(entries)} key file"
+                    continue
+                raise ZfsError(str(exc)) from None
+        raise ZfsWrongPassword(said)
 
     def describe(self) -> str:
         what = "snapshot" if self.dataset.snapshot else "dataset"

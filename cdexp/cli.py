@@ -5074,20 +5074,26 @@ def _unlock_zfs(args, disk, vol) -> None:
     """Check and save the passphrase of a ZFS dataset with native encryption."""
     from .zfs.volume import ZfsError, ZfsFS, ZfsWrongPassword
 
-    passwords = [args.passphrase] if args.passphrase else _read_password(args, "ZFS dataset")
+    if getattr(args, "keyfile", None):          # keyformat=raw or hex: the key file's bytes
+        passwords = [Path(args.keyfile).expanduser().read_bytes()]
+    else:
+        passwords = [args.passphrase] if args.passphrase else _read_password(args, "ZFS dataset")
+    said = "the passphrase does not open this ZFS dataset"
     for password in passwords:
         try:
             fs = ZfsFS(vol.fh, int(vol.tree[4:]), password=password)
-        except ZfsWrongPassword:
+        except ZfsWrongPassword as exc:
+            said = str(exc).replace("this dataset's key", "this ZFS dataset")
             continue
         except ZfsError as exc:     # the dataset's own reason (a key format not read yet); never the passphrase
             raise SystemExit(f"volume {args.volume}: {exc}") from None
-        path = save_key(args.disk, args.volume, {"password": password})
+        path = save_key(args.disk, args.volume, {"keyfile": password} if isinstance(password, bytes)
+                        else {"password": password})
         log(f"unlocked: {fs.describe()}")
         log(f"passphrase saved to {path} ({private.SAID})")
         disk.close()
         return
-    raise SystemExit(f"volume {args.volume}: the passphrase does not open this ZFS dataset")
+    raise SystemExit(f"volume {args.volume}: {said}")
 
 
 def _unlock_image(args, source: str) -> None:

@@ -68,7 +68,8 @@ def test_the_passphrase_unwraps_the_key_and_a_wrong_one_is_said(tank2):
     assert len(key.master) == 32 and len(key.hmac) == 64 and key.suite == 8
     with pytest.raises(crypt.KeyError_, match="the passphrase does not open"):
         crypt.unwrap(entries, b"cdexp-zfs-tesT")
-    for change, words in [({"keyformat": 1}, "not a passphrase"), ({"DSL_CRYPTO_SUITE": 5}, "CCM keys"),
+    for change, words in [({"keyformat": 1}, "a raw key is 32 bytes"), ({"keyformat": 9}, "key format 9"),
+                          ({"DSL_CRYPTO_SUITE": 5}, "does not open"),     # a CCM suite: the GCM-wrapped key fails
                           ({"DSL_CRYPTO_SUITE": 99}, "suite 99"), ({"pbkdf2iters": 0}, "0 PBKDF2 iterations"),
                           ({"pbkdf2iters": 10**9}, "more than this runs"),
                           ({"DSL_CRYPTO_MASTER_KEY_1": b"short"}, "not the sizes")]:
@@ -337,3 +338,93 @@ def test_a_hole_is_one_thing_to_the_mac_tree_and_to_the_reader(tank2, monkeypatc
     with pytest.raises(dmu.DmuError, match="indirect block's MAC of the blocks below it does not hold"):
         for obj in range(0, 64):
             os_.dnode(obj)
+
+
+@pytest.fixture(scope="module")
+def tank9(tmp_path_factory):
+    path = tmp_path_factory.mktemp("zfsenc9") / "tank9.img"
+    path.write_bytes(lzma.decompress((FIXTURES / "tank9-sdb.img.xz").read_bytes()))
+    yield path
+    path.unlink()
+
+
+def _tank9_want(name: str) -> dict:
+    out = {}
+    for line in (FIXTURES / "tank9.sha256").read_text().splitlines():
+        digest, path = line.split(None, 1)
+        if path.startswith(f"./{name}/"):
+            out[path[len(f"./{name}/"):]] = digest
+    return out
+
+
+def test_ccm_and_raw_and_hex_keys_open_their_datasets(tank9):
+    """tank9 (make-pools-2.sh extras): AES-256-CCM with a passphrase, and AES-256-GCM with keyformat=raw and
+    keyformat=hex key files. Each opens with its own secret, every file the VM's and the tree authenticated; a wrong
+    one is said in the dataset's own terms (passphrase, or key); a key file of the wrong shape is said so."""
+    from cdexp import disk
+
+    secrets = {"ccm": PASSPHRASE, "raw": (FIXTURES / "tank9-raw.key").read_bytes(),
+               "hex": (FIXTURES / "tank9-hex.key").read_bytes()}
+    d = disk.open_source(str(tank9))
+    try:
+        vols = {v.description.split("'")[1].split("/")[-1]: v for v in volumes(d) if ":zfs" in v.label}
+        for name, secret in secrets.items():
+            vol = vols[name]
+            obj = int(vol.label.split("zfs")[1])
+            assert vol.fs is None and vol.fh.cdexp_encrypted == "zfs"
+            fs = ZfsFS(vol.fh, obj, password=secret)
+            got = {e.path[1:]: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"}
+            assert got == _tank9_want(name) and fs.problems == [], name
+            wrong = {"ccm": "wrong", "raw": bytes(32), "hex": b"00" * 32}[name]
+            words = "the passphrase does not open" if name == "ccm" else "the key does not open"
+            with pytest.raises(ZfsWrongPassword, match=words):
+                ZfsFS(vol.fh, obj, password=wrong)
+        with pytest.raises(ZfsWrongPassword, match="a raw key is 32 bytes: not this dataset's raw key file"):
+            ZfsFS(vols["raw"].fh, int(vols["raw"].label.split("zfs")[1]), password=b"short")
+        with pytest.raises(ZfsWrongPassword, match="a hex key is 64 hexadecimal characters"):
+            ZfsFS(vols["hex"].fh, int(vols["hex"].label.split("zfs")[1]), password=b"zz" * 32)
+    finally:
+        d.close()
+
+
+def test_the_cli_and_gui_open_a_dataset_with_its_key_file(tank9, env, server, capsys, tmp_path):  # noqa: F811
+    """`cdexp unlock --keyfile` and the GUI's keyfile_base64 open a keyformat=raw dataset and save the key as a key
+    file (base64 in the private keys file), as LUKS key files are; a CCM dataset opens with its passphrase."""
+    import base64
+
+    from cdexp import disk
+
+    d = disk.open_source(str(tank9))
+    labels = {v.description.split("'")[1].split("/")[-1]: v.label for v in volumes(d) if ":zfs" in v.label}
+    d.close()
+    cli.main(["add", "nine", str(tank9)])
+    with pytest.raises(SystemExit, match="a raw key is 32 bytes: not this dataset's raw key file"):
+        cli.main(["unlock", "nine", "-v", labels["raw"], "--keyfile", str(FIXTURES / "tank9-hex.key")])
+    wrong_hex = tmp_path / "wrong-hex.key"
+    wrong_hex.write_text("00" * 32 + "\n")               # the right shape, not this dataset's key
+    with pytest.raises(SystemExit, match="the key does not open this ZFS dataset"):
+        cli.main(["unlock", "nine", "-v", labels["hex"], "--keyfile", str(wrong_hex)])
+    cli.main(["unlock", "nine", "-v", labels["raw"], "--keyfile", str(FIXTURES / "tank9-raw.key")])
+    cli.main(["unlock", "nine", "-v", labels["ccm"], "--passphrase", PASSPHRASE])
+    keys = cli.load_keys("nine")
+    assert keys[labels["raw"]] == {"keyfile": (FIXTURES / "tank9-raw.key").read_bytes()}
+    reopened = cli.open_any(str(tank9))                  # the saved key file opens the dataset again
+    try:
+        vol = get_volume(reopened, labels["raw"], keys=keys)
+        assert (vol.encryption, vol.unlocked, vol.fs_type) == ("zfs", True, "zfs")
+    finally:
+        reopened.close()
+    capsys.readouterr()
+    cli.main(["info", "nine"])
+    out = capsys.readouterr().out
+    assert out.count("zfs (key saved)") == 2
+
+    server.json("POST", "/api/disks", {"name": "gui-nine", "url": str(tank9)}, expect=201)
+    base = f"/api/disks/gui-nine/volumes/{labels['hex']}"
+    hexkey = base64.b64encode((FIXTURES / "tank9-hex.key").read_bytes()).decode()
+    wrong = base64.b64encode(b"00" * 32).decode()
+    assert server.json("POST", f"{base}/unlock", {"keyfile_base64": wrong}, expect=422)["code"] == "bad_key"
+    assert server.json("POST", f"{base}/unlock", {"keyfile_base64": hexkey})["encryption"] == "zfs"
+    vols = {v["label"]: v for v in server.json("GET", "/api/disks/gui-nine")["volumes"]}
+    assert not vols[labels["hex"]]["locked"] and vols[labels["hex"]]["fs_type"] == "zfs"
+    assert server.json("POST", f"{base}/unlock", {"keyfile_base64": "%%%"}, expect=400)["code"] == "bad_request"

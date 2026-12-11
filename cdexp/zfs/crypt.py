@@ -52,6 +52,13 @@ class KeyError_(ValueError):
     """The passphrase does not open the key (its tag fails), or the key object is not one this reads."""
 
 
+def _aead(suite: int, key: bytes):
+    """The AEAD a suite names, its 12-byte IV and 16-byte tag as ZFS uses them: AES-GCM, or AES-CCM."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESCCM, AESGCM
+
+    return AESGCM(key) if SUITES[suite][0].endswith("gcm") else AESCCM(key, tag_length=16)
+
+
 def is_encrypted_type(kind: int) -> bool:
     return bool(kind & NEWTYPE_ENCRYPTED) if kind & NEWTYPE else kind in LEGACY_ENCRYPTED
 
@@ -87,20 +94,20 @@ def _bytes(value, name: str) -> bytes:
 def unwrap(key_zap: dict, passphrase: bytes) -> DatasetKey:
     """The master and HMAC keys, from the DSL Crypto Key object's entries and the passphrase."""
     from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     suite = _u64(key_zap.get("DSL_CRYPTO_SUITE"))
     if suite not in SUITES:
         raise KeyError_(f"encryption suite {suite} is not one this reads")
     name, length = SUITES[suite]
-    if not name.endswith("gcm"):
-        raise KeyError_(f"{name}: CCM keys are not read yet")
-    if _u64(key_zap.get("keyformat", 0)) != 3:
-        raise KeyError_("a key that is not a passphrase (a raw or hex key file) is not read yet")
-    iterations = _u64(key_zap.get("pbkdf2iters"))
-    if not 1 <= iterations <= WRAPPING_ITERATIONS_MAX:
-        raise KeyError_(f"{iterations} PBKDF2 iterations: more than this runs ({WRAPPING_ITERATIONS_MAX:,}), not tried")
-    salt = struct.pack("<Q", _u64(key_zap.get("pbkdf2salt")))
+    keyformat = _u64(key_zap.get("keyformat", 0))
+    if keyformat not in KEYFORMATS:
+        raise KeyError_(f"key format {keyformat} is not one ZFS writes")
+    if keyformat == 3:
+        iterations = _u64(key_zap.get("pbkdf2iters"))
+        if not 1 <= iterations <= WRAPPING_ITERATIONS_MAX:
+            raise KeyError_(f"{iterations} PBKDF2 iterations: more than this runs ({WRAPPING_ITERATIONS_MAX:,}), "
+                            f"not tried")
+        salt = struct.pack("<Q", _u64(key_zap.get("pbkdf2salt")))
     guid, version = _u64(key_zap.get("DSL_CRYPTO_GUID")), _u64(key_zap.get("DSL_CRYPTO_VERSION", 0))
     master = _bytes(key_zap.get("DSL_CRYPTO_MASTER_KEY_1"), "master key")
     hmac_key = _bytes(key_zap.get("DSL_CRYPTO_HMAC_KEY_1"), "HMAC key")
@@ -113,12 +120,16 @@ def unwrap(key_zap: dict, passphrase: bytes) -> DatasetKey:
                           + b"\0" + passphrase).digest()
     if memo in _UNWRAPPED:
         return _UNWRAPPED[memo]
-    wrapping = hashlib.pbkdf2_hmac("sha1", passphrase, salt, iterations, 32)[:length]
+    if keyformat == 3:
+        wrapping = hashlib.pbkdf2_hmac("sha1", passphrase, salt, iterations, 32)[:length]
+    else:
+        wrapping = _key_file(keyformat, passphrase)[:length]
     aad = struct.pack("<Q", guid) if version == 0 else struct.pack("<QQQ", guid, suite, version)
     try:
-        plain = AESGCM(wrapping).decrypt(iv, master + hmac_key + mac, aad)
+        plain = _aead(suite, wrapping).decrypt(iv, master + hmac_key + mac, aad)
     except InvalidTag:
-        raise KeyError_("the passphrase does not open this dataset's key") from None
+        what = "passphrase" if keyformat == 3 else "key"
+        raise KeyError_(f"the {what} does not open this dataset's key") from None
     key = DatasetKey(plain[:length], plain[length:], guid, suite, version)
     if len(_UNWRAPPED) >= _UNWRAPPED_MAX:
         _UNWRAPPED.clear()
@@ -177,6 +188,30 @@ def block_hmac(key: DatasetKey, stored: bytes) -> bytes:
     return hm.new(key.hmac, stored, hashlib.sha512).digest()[:16]
 
 
+KEYFORMATS = {1: "raw", 2: "hex", 3: "passphrase"}
+
+
+def keyformat_of(key_zap: dict) -> str:
+    value = key_zap.get("keyformat", 0)
+    return KEYFORMATS.get(value, f"format {value}") if isinstance(value, int) else "unknown"
+
+
+def _key_file(keyformat: int, secret: bytes) -> bytes:
+    """A raw key file's 32 bytes, or a hex key file's 64 hexadecimal characters (a line end allowed), as ZFS reads
+    keylocation=file:// for keyformat=raw and keyformat=hex."""
+    if keyformat == 2:
+        text = secret.decode("ascii", "replace").strip()
+        if len(text) != 64:
+            raise KeyError_("a hex key is 64 hexadecimal characters")
+        try:
+            return bytes.fromhex(text)
+        except ValueError:
+            raise KeyError_("a hex key is 64 hexadecimal characters") from None
+    if len(secret) != 32:
+        raise KeyError_("a raw key is 32 bytes")
+    return secret
+
+
 def params(raw: bytes, little: bool) -> tuple[bytes, bytes, bytes]:
     """(salt, IV, tag) of an encrypted block pointer, as stored (its raw 128 bytes)."""
     fill = int.from_bytes(raw[88:96], "little" if little else "big")
@@ -187,14 +222,13 @@ def params(raw: bytes, little: bool) -> tuple[bytes, bytes, bytes]:
 def decrypt(key: DatasetKey, raw_bp: bytes, little: bool, kind: int, data: bytes) -> bytes:
     """A level-0 block of an encrypted type, decrypted (its tag checked; a dnode block's bonus areas only)."""
     from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     salt, iv, tag = params(raw_bp, little)
     block_key = key.block_key(salt)
     if kind == DNODE_TYPE:
-        return _dnode_block(block_key, iv, tag, data, little)
+        return _dnode_block(block_key, iv, tag, data, little, key.suite)
     try:
-        return AESGCM(block_key).decrypt(iv, data + tag, None)
+        return _aead(key.suite, block_key).decrypt(iv, data + tag, None)
     except InvalidTag:
         raise BlockError("an encrypted block's tag does not hold (damaged, or not this dataset's key)") from None
 
@@ -218,13 +252,12 @@ def _bp_auth(raw: bytes, little: bool) -> bytes:
     return struct.pack("<Q", prop) + mac + bytes(8)
 
 
-def _dnode_block(block_key: bytes, iv: bytes, tag: bytes, data: bytes, little: bool) -> bytes:
+def _dnode_block(block_key: bytes, iv: bytes, tag: bytes, data: bytes, little: bool, suite: int = 8) -> bytes:
     """The dnodes with their encrypted bonus areas decrypted, the block's GCM tag checked over them and the
     authenticated data OpenZFS builds from the rest (zio_crypt_init_uios_dnode): each dnode's core with only its spill
     flag kept and dn_used zeroed, its block pointers and spill pointer as _bp_auth gives them, and each bonus area that
     is not encrypted."""
     from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     e = "<" if little else ">"
     out = bytearray(data)
@@ -256,7 +289,7 @@ def _dnode_block(block_key: bytes, iv: bytes, tag: bytes, data: bytes, little: b
         i += slots
     cipher = b"".join(bytes(data[a:a + n]) for a, n in spans)
     try:
-        plain = AESGCM(block_key).decrypt(iv, cipher + tag, bytes(aad))
+        plain = _aead(suite, block_key).decrypt(iv, cipher + tag, bytes(aad))
     except InvalidTag:
         raise BlockError("a dnode block's tag does not hold (damaged, or not this dataset's key)") from None
     k = 0

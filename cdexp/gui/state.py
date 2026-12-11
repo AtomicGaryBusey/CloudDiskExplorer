@@ -910,11 +910,13 @@ class DiskState:
             ZfsFS(vol.fh, int(vol.tree[4:]), password=password)
         except ZfsWrongPassword:
             self._failures.setdefault(label, []).append(time.monotonic())
-            raise ApiError(422, "the passphrase does not open this ZFS dataset", "bad_key") from None
+            what = "key file" if isinstance(password, bytes) else "passphrase"
+            raise ApiError(422, f"the {what} does not open this ZFS dataset", "bad_key") from None
         except ZfsError as exc:     # the dataset's own reason; never holds the passphrase
             raise ApiError(422, f"this ZFS dataset cannot be unlocked: {exc}", "unsupported") from None
         self._failures.pop(label, None)
-        saved = self.store_key(label, {"password": password}, save)
+        saved = self.store_key(label, {"keyfile": password} if isinstance(password, bytes) else {"password": password},
+                               save)
         self.invalidate(label)
         return {"unlocked": True, "encryption": "zfs", "fs_type": "zfs", "saved": saved}
 
@@ -925,7 +927,8 @@ class DiskState:
             return None, False, vol.fs_type, vol.description
         from ..zfs.volume import ZfsError, ZfsFS
 
-        password = keys.get(vol.label, {}).get("password")
+        saved = keys.get(vol.label, {})
+        password = saved.get("password") if saved.get("password") is not None else saved.get("keyfile")
         if password is not None:
             try:
                 ZfsFS(vol.fh, int(vol.tree[4:]), password=password)

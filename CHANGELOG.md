@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS encryption: AES-CCM, and raw and hex key files (2026-12-10)
+- A ZFS dataset encrypted with AES-CCM opens as an AES-GCM one does, and a dataset whose key is a raw or hex key file
+  (keyformat=raw, hex) opens with that file: `cdexp unlock DISK -v PART:zfsID --keyfile FILE`, or `keyfile_base64` in
+  the GUI's Unlock; the file is saved as a LUKS key file is. A wrong key is said as a key, a wrong passphrase as a
+  passphrase, and a file of the wrong shape as such. Checked on tank9 (AES-256-CCM with a passphrase, AES-256-GCM with
+  raw and hex key files, made by OpenZFS 2.2.2): every file identical, the tree authenticated.
+
 ### ZFS gang blocks read (2026-12-10)
 - A gang block (a block ZFS split into pieces when free space was fragmented) is read through its header and its
   pieces, nested gangs included, and checked by its own checksum over the joined pieces. The header's own embedded

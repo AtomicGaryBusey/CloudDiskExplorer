@@ -359,7 +359,9 @@ it is followed, each indirect block's MAC of the blocks below it before any of t
 HMAC, so nothing is read that the key does not vouch for. Keys of version 0 (OpenZFS's first encryption releases) and
 big-endian encrypted pools are refused by name. A key asking for more than 10,000,000 PBKDF2 iterations (OpenZFS
 writes 350,000) is not tried. AES-GCM with a passphrase is
-read (OpenZFS's default); CCM suites and raw or hex key files are refused by name. Checked on an AES-256-GCM dataset
+read (OpenZFS's default), and so is AES-CCM; a dataset whose key is a raw or hex key file (keyformat=raw or hex)
+opens with that file: `cdexp unlock DISK -v PART:zfsID --keyfile FILE` (or `keyfile_base64` in the GUI's Unlock),
+the file saved as a LUKS key file is. Checked on an AES-256-GCM dataset
 OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every
 block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
 identical. Gang blocks (a block ZFS split into pieces when free space was fragmented, their pieces perhaps gangs

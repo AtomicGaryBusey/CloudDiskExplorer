@@ -923,6 +923,8 @@ def apply_saved_password(vol: Volume, saved: dict | None) -> None:
     """Reopen a volume encrypted at the file system's level with the password(s) `cdexp unlock` saved: an archive (an
     encrypted file list, or encrypted members), an encrypted APFS volume, or a ZFS dataset with native encryption."""
     password = (saved or {}).get("passwords") or (saved or {}).get("password")
+    if password is None and (vol.tree or "").startswith("zfs:"):
+        password = (saved or {}).get("keyfile")     # a ZFS raw or hex key file's bytes
     if password is None:
         return
     if (vol.tree or "").startswith("archive:"):

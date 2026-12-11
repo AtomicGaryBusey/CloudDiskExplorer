@@ -622,6 +622,7 @@ when the key file was written, `false` when the key is in memory only (always so
 | `header` | LUKS | `LABEL:/PATH` of a detached LUKS header on another volume of the disk (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault` |
 | `recovery_password` | BitLocker | The recovery password: a non-empty string of at most 1024 characters |
 | `bek_base64` | BitLocker | A BEK file, base64-encoded. Decoded size 1 byte to 64 KiB. |
+| `keyfile_base64` (ZFS) | ZFS native encryption with keyformat=raw or hex | The dataset's key file (32 bytes raw, or 64 hexadecimal characters), base64-encoded, given alone: decoded size 1 byte to 64 KiB |
 | `passphrase` | LUKS, encrypted APFS, ZFS native encryption | A non-empty string of at most 1024 characters. On an APFS volume or a ZFS dataset, given alone, it is taken as `password` |
 | `keyfile_base64` | LUKS | A LUKS key file, base64-encoded. Decoded size 1 byte to 64 KiB. |
 | `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `cdexp unlock --keyvault` |
