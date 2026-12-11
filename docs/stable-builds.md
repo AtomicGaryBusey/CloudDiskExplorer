@@ -155,8 +155,10 @@ but the GUI's file-system names had no ZFS, so refusing it on another file syste
 - MD5 and SHA-1 that identify data are made with `usedforsecurity=False`.
 - GPT partitions to their inclusive last LBA; whole-millisecond times judged on nanoseconds.
 
-**Its pair:** none yet. The MCP server's SHA-384 export work (`0e801c2`, a stable candidate in the Codex lead's
-review of 2026-12-11) needs a cdexp at or after `2eb00603`; this build is that. The MCP principal names the pair.
+**Its pair** is the MCP server's `mcp-stable-20261211b` (`be80dcf`; its source and tests are `0e801c2`'s, the
+Codex lead's SHA-384 export candidate), signed with the same release key. **Deployed:** on the Windows ARM64 laptop,
+with the owner's confirmation there (2026-12-11): both tags verified, the GUI's build `2f96828c`, not dirty; an export
+there gave a manifest with its `sha384` column and the MCP record's SHA-384.
 
 **Open at this build:**
 
