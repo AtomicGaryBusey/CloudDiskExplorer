@@ -28,7 +28,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
 - [x] SHA-384 beside SHA-256 (never replacing it; owner's go-ahead 2026-12-11; done the same day; Postgres sets still MD5/SHA-1/SHA-256 only; export manifests, custody records, E01/AFF check-image and the case record done; hash sets naming SHA-384, L01/AD1 check-archive): export manifests, custody and case records; E01/L01/AD1 media at
   check time. MD5 and SHA-1 labelled legacy, correlation only. Hash sets take 96- and 128-hex digests only where
   the algorithm is named.
-- [ ] A signed evidence seal (owner 2026-12-11: ML-DSA-87; keys in a passphrase file only, asked each time; docs/design/evidence-seal-keys.md): ML-DSA with Ed25519 (both or neither) over case checkpoints, manifests and custody
+- [ ] A signed evidence seal (owner 2026-12-11: ML-DSA-87; keys in a passphrase file only, asked each time; plain canonical JSON; only when asked; RFC 3161 timestamp option in the first version; docs/design/evidence-seal-keys.md, evidence-seal-statement.md): ML-DSA with Ed25519 (both or neither) over case checkpoints, manifests and custody
   records, saying exactly which bytes were read; an offline verifier. Signing keys outside the case folder.
 - [ ] A post-quantum release signature beside the Ed25519 release key (the owner makes and distributes the key).
 - [ ] Post-quantum-aware analysis: an inventory of the cryptography an examined system uses; TLS `key_share` and

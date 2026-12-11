@@ -1,6 +1,9 @@
 # Evidence seal: the sealed statement and its verifier
 
-Status: a design for the owner's decision (2026-12-11). Nothing here is built yet. Decided already
+Status: decided by the owner (2026-12-11): plain canonical JSON; seals made only when asked (`cdexp seal FILE`,
+`--seal` on export, preserve and `case close`); a trusted timestamp (RFC 3161) built now, as an option of the first
+version, with the seal saying plainly that today's authorities sign with classical keys. Nothing here is built yet.
+Decided already
 (docs/design/evidence-seal-keys.md): ML-DSA-87 with Ed25519, both or neither; the keys in a passphrase file, the
 passphrase asked for by every sealing command.
 
