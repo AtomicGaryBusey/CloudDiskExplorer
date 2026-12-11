@@ -1,0 +1,83 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank5  size                           480M                           -
+tank5  capacity                       0%                             -
+tank5  altroot                        -                              default
+tank5  health                         ONLINE                         -
+tank5  guid                           3463484629688842114            -
+tank5  version                        -                              default
+tank5  bootfs                         -                              default
+tank5  delegation                     on                             default
+tank5  autoreplace                    off                            default
+tank5  cachefile                      -                              default
+tank5  failmode                       wait                           default
+tank5  listsnapshots                  off                            default
+tank5  autoexpand                     off                            default
+tank5  dedupratio                     1.00x                          -
+tank5  free                           479M                           -
+tank5  allocated                      1.33M                          -
+tank5  readonly                       off                            -
+tank5  ashift                         12                             local
+tank5  comment                        -                              default
+tank5  expandsize                     -                              -
+tank5  freeing                        0                              -
+tank5  fragmentation                  2%                             -
+tank5  leaked                         0                              -
+tank5  multihost                      off                            default
+tank5  checkpoint                     -                              -
+tank5  load_guid                      4445405910649793805            -
+tank5  autotrim                       off                            default
+tank5  compatibility                  off                            default
+tank5  bcloneused                     0                              -
+tank5  bclonesaved                    0                              -
+tank5  bcloneratio                    1.00x                          -
+tank5  feature@async_destroy          enabled                        local
+tank5  feature@empty_bpobj            enabled                        local
+tank5  feature@lz4_compress           active                         local
+tank5  feature@multi_vdev_crash_dump  enabled                        local
+tank5  feature@spacemap_histogram     active                         local
+tank5  feature@enabled_txg            active                         local
+tank5  feature@hole_birth             active                         local
+tank5  feature@extensible_dataset     active                         local
+tank5  feature@embedded_data          active                         local
+tank5  feature@bookmarks              enabled                        local
+tank5  feature@filesystem_limits      enabled                        local
+tank5  feature@large_blocks           enabled                        local
+tank5  feature@large_dnode            enabled                        local
+tank5  feature@sha512                 enabled                        local
+tank5  feature@skein                  enabled                        local
+tank5  feature@edonr                  enabled                        local
+tank5  feature@userobj_accounting     active                         local
+tank5  feature@encryption             enabled                        local
+tank5  feature@project_quota          active                         local
+tank5  feature@device_removal         enabled                        local
+tank5  feature@obsolete_counts        enabled                        local
+tank5  feature@zpool_checkpoint       enabled                        local
+tank5  feature@spacemap_v2            active                         local
+tank5  feature@allocation_classes     enabled                        local
+tank5  feature@resilver_defer         enabled                        local
+tank5  feature@bookmark_v2            enabled                        local
+tank5  feature@redaction_bookmarks    enabled                        local
+tank5  feature@redacted_datasets      enabled                        local
+tank5  feature@bookmark_written       enabled                        local
+tank5  feature@log_spacemap           active                         local
+tank5  feature@livelist               enabled                        local
+tank5  feature@device_rebuild         enabled                        local
+tank5  feature@zstd_compress          enabled                        local
+tank5  feature@draid                  enabled                        local
+tank5  feature@zilsaxattr             active                         local
+tank5  feature@head_errlog            active                         local
+tank5  feature@blake3                 enabled                        local
+tank5  feature@block_cloning          enabled                        local
+tank5  feature@vdev_zaps_v2           active                         local
+NAME    USED  REFER  COMPRESS        RECSIZE  COPIES
+tank5   992K   644K  lz4                128K  1
+  pool: tank5
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank5       ONLINE       0     0     0
+	  sdb       ONLINE       0     0     0
+	  sdc       ONLINE       0     0     0
+
+errors: No known data errors

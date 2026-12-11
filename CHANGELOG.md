@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: RAID-Z2, stripes and clones (2026-12-10)
+- RAID-Z2 (and RAID-Z3) with two disks missing: the lost columns rebuilt from P and Q (OpenZFS's Reed-Solomon Q
+  over GF(2^8)), checked on a RAID-Z2 of five files with every pair left out, and one of three disks from any one.
+- A pool of several top-level vdevs (`zpool:A+B`): each block read from the vdev its pointer names. With one not
+  given, the tree still lists (metadata's copies are on different vdevs) and each file that needs the missing vdev
+  fails saying so. Checked on a two-disk stripe whole and by halves.
+- A clone's volume says whose clone it is (`a clone of 'tank7@before'`); its files are its own.
+
 ### ZFS RAID-Z: a pool's disks read together (2026-12-10)
 - `zpool:DISK1+DISK2+DISK3` names a RAID-Z pool's disks as one source (any order: each disk's place comes from its
   label's GUID; a disk of another pool is not taken). Blocks are laid over the disks as OpenZFS lays them

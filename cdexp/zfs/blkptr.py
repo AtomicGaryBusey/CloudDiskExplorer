@@ -232,12 +232,17 @@ def read(read_at, bp: BlockPointer, problems: list | None = None) -> bytes:
     if bp.psize > MAX_BLOCK:
         raise BlockError(f"a physical size of {bp.psize} bytes")
     unverified = None
+    away = []
     for dva in bp.dvas:
         if dva.gang:
             raise BlockError("a gang block (Z-7)")
-        if dva.vdev != 0:
-            raise BlockError(f"a block on vdev {dva.vdev}: only single-disk pools are read (Z-4)")
-        data = read_at(VDEV_DATA_START + dva.offset, bp.psize)
+        # a pool of several top-level vdevs: read_at.for_vdev(N) reads vdev N, or is None for one not given (a ditto
+        # copy on another vdev may still hold the block); a single vdev's read_at reads vdev 0 only
+        reader = read_at.for_vdev(dva.vdev) if hasattr(read_at, "for_vdev") else read_at if dva.vdev == 0 else None
+        if reader is None:
+            away.append(dva.vdev)
+            continue
+        data = reader(VDEV_DATA_START + dva.offset, bp.psize)
         if len(data) < bp.psize:
             continue
         ok = verify(bp, data)
@@ -250,4 +255,7 @@ def read(read_at, bp: BlockPointer, problems: list | None = None) -> bytes:
             problems.append(f"a block's {CHECKSUMS.get(bp.checksum, bp.checksum)} checksum is not computed here: "
                             f"read unverified")
         return decompress(bp, unverified)
-    raise BlockError(f"no copy of the block (of {len(bp.dvas)}) has a checksum that holds")
+    if away and len(away) == len(bp.dvas):
+        raise BlockError(f"every copy of the block is on a vdev not given ({', '.join(map(str, sorted(set(away))))})")
+    raise BlockError(f"no copy of the block (of {len(bp.dvas)}) has a checksum that holds"
+                     + (f"; {len(away)} on vdevs not given" if away else ""))

@@ -57,6 +57,7 @@ class Dataset:
     guid: int
     bp: blkptr.BlockPointer
     referenced: int
+    origin: str | None = None     # a clone's: the snapshot it was made from (its name, or its object when not listed)
 
 
 def _u64(bonus: bytes, at: int, order: str) -> int:
@@ -74,6 +75,17 @@ def _dataset(mos: dmu.ObjectSet, obj: int, name: str, snapshot: bool) -> Dataset
                    blkptr.parse(bonus[128:256], o), _u64(bonus, 72, o))
 
 
+def _origin_snapshots(mos: dmu.ObjectSet, origin_dir: int) -> set:
+    """The objects of $ORIGIN's snapshots ($ORIGIN@$ORIGIN), which a dataset that is no clone names as its origin."""
+    try:
+        head = _u64(mos.dnode(origin_dir).bonus, 8, mos.order)
+        snapnames = _u64(mos.dnode(head).bonus, 32, mos.order) if head else 0
+        found = mos.zap(mos.dnode(snapnames)) if snapnames else {}
+    except (dmu.DmuError, blkptr.BlockError):
+        return set()
+    return {obj for obj in found.values() if isinstance(obj, int)}
+
+
 def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -> list[Dataset]:
     """Every dataset and snapshot of the pool, the root first, then each directory's children by name."""
     problems = problems if problems is not None else []
@@ -84,6 +96,8 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
     out: list[Dataset] = []
     stack = [(root, pool_name, 0)]
     seen: set = set()
+    origins: dict = {}          # head dataset object -> its directory's dd_origin_obj
+    ordinary: set = set()       # $ORIGIN's snapshots: every dataset not cloned points at one (dsl_dataset_create_sync)
     while stack:
         dir_obj, name, depth = stack.pop()
         if dir_obj in seen or depth > MAX_DEPTH or len(out) > MAX_DATASETS:
@@ -96,6 +110,7 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
             if head:
                 ds = _dataset(mos, head, name, False)
                 out.append(ds)
+                origins[head] = _u64(bonus, 24, mos.order)
                 snapnames = _u64(mos.dnode(head).bonus, 32, mos.order)
                 if snapnames:
                     for snap, obj in sorted(mos.zap(mos.dnode(snapnames)).items()):
@@ -109,6 +124,8 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
         except (dmu.DmuError, blkptr.BlockError) as exc:
             problems.append(f"{name}: not read: {exc}")
             continue
+        if depth == 0 and isinstance(children.get("$ORIGIN"), int):
+            ordinary |= _origin_snapshots(mos, children["$ORIGIN"])
         for child, obj in sorted(children.items(), reverse=True):
             if not isinstance(obj, int) or (depth == 0 and child in BOOKKEEPING):
                 continue        # $MOS, $FREE, $ORIGIN under the root: the pool's own bookkeeping
@@ -117,6 +134,11 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
                 problems.append(f"{name}/{shown}: a dataset name beginning with $, which ZFS keeps for its own "
                                 f"bookkeeping: listed")
             stack.append((obj, f"{name}/{shown}", depth + 1))
+    by_obj = {ds.obj: ds.name for ds in out}
+    for ds in out:
+        origin = origins.get(ds.obj, 0)
+        if origin and origin not in ordinary:
+            ds.origin = by_obj.get(origin, f"dataset object {origin} (not listed)")
     names: dict = {}
     for ds in out:
         names[ds.name] = names.get(ds.name, 0) + 1

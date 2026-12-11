@@ -1,0 +1,38 @@
+
+MOS Configuration:
+        version: 5000
+        name: 'tank7'
+        state: 0
+        txg: 4
+        pool_guid: 5021929387520473961
+        errata: 0
+        hostid: 1009543752
+        hostname: 'cdexp-zfs'
+        com.delphix:has_per_vdev_zaps
+        vdev_children: 1
+        vdev_tree:
+            type: 'root'
+            id: 0
+            guid: 5021929387520473961
+            create_txg: 4
+            com.klarasystems:vdev_zap_root: 66
+            children[0]:
+                type: 'disk'
+                id: 0
+                guid: 18304135149307961591
+                path: '/dev/sdd1'
+                devid: 'ata-harddisk3_SSD_B2YJP6Y2HMK4BDP34ENC-part1'
+                phys_path: 'platform-PRL4010:00-ata-5.0'
+                whole_disk: 1
+                metaslab_array: 69
+                metaslab_shift: 24
+                ashift: 12
+                asize: 253231104
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_leaf: 67
+                com.delphix:vdev_zap_top: 68
+        features_for_read:
+            com.delphix:hole_birth
+            com.delphix:embedded_data
+            com.klarasystems:vdev_zaps_v2

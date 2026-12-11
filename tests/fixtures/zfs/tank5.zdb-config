@@ -1,0 +1,54 @@
+
+MOS Configuration:
+        version: 5000
+        name: 'tank5'
+        state: 0
+        txg: 4
+        pool_guid: 3463484629688842114
+        errata: 0
+        hostid: 1009543752
+        hostname: 'cdexp-zfs'
+        com.delphix:has_per_vdev_zaps
+        vdev_children: 2
+        vdev_tree:
+            type: 'root'
+            id: 0
+            guid: 3463484629688842114
+            create_txg: 4
+            com.klarasystems:vdev_zap_root: 129
+            children[0]:
+                type: 'disk'
+                id: 0
+                guid: 11979663655765427076
+                path: '/dev/sdb1'
+                devid: 'ata-harddisk1_SSD_9HZ906CJCGY4H8QDMVJF-part1'
+                phys_path: 'platform-PRL4010:00-ata-3.0'
+                whole_disk: 1
+                metaslab_array: 266
+                metaslab_shift: 24
+                ashift: 12
+                asize: 253231104
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_leaf: 130
+                com.delphix:vdev_zap_top: 131
+            children[1]:
+                type: 'disk'
+                id: 1
+                guid: 5891436071689342241
+                path: '/dev/sdc1'
+                devid: 'ata-harddisk2_SSD_0XTCYEJB0W24SD0CX9WP-part1'
+                phys_path: 'platform-PRL4010:00-ata-4.0'
+                whole_disk: 1
+                metaslab_array: 256
+                metaslab_shift: 24
+                ashift: 12
+                asize: 253231104
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_leaf: 132
+                com.delphix:vdev_zap_top: 133
+        features_for_read:
+            com.delphix:hole_birth
+            com.delphix:embedded_data
+            com.klarasystems:vdev_zaps_v2

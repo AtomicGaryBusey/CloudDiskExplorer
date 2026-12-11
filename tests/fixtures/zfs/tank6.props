@@ -1,0 +1,85 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank6  size                           704M                           -
+tank6  capacity                       0%                             -
+tank6  altroot                        -                              default
+tank6  health                         ONLINE                         -
+tank6  guid                           11793798525208033407           -
+tank6  version                        -                              default
+tank6  bootfs                         -                              default
+tank6  delegation                     on                             default
+tank6  autoreplace                    off                            default
+tank6  cachefile                      -                              default
+tank6  failmode                       wait                           default
+tank6  listsnapshots                  off                            default
+tank6  autoexpand                     off                            default
+tank6  dedupratio                     1.00x                          -
+tank6  free                           700M                           -
+tank6  allocated                      3.77M                          -
+tank6  readonly                       off                            -
+tank6  ashift                         12                             local
+tank6  comment                        -                              default
+tank6  expandsize                     -                              -
+tank6  freeing                        0                              -
+tank6  fragmentation                  0%                             -
+tank6  leaked                         0                              -
+tank6  multihost                      off                            default
+tank6  checkpoint                     -                              -
+tank6  load_guid                      8294203449262005566            -
+tank6  autotrim                       off                            default
+tank6  compatibility                  off                            default
+tank6  bcloneused                     0                              -
+tank6  bclonesaved                    0                              -
+tank6  bcloneratio                    1.00x                          -
+tank6  feature@async_destroy          enabled                        local
+tank6  feature@empty_bpobj            enabled                        local
+tank6  feature@lz4_compress           active                         local
+tank6  feature@multi_vdev_crash_dump  enabled                        local
+tank6  feature@spacemap_histogram     active                         local
+tank6  feature@enabled_txg            active                         local
+tank6  feature@hole_birth             active                         local
+tank6  feature@extensible_dataset     active                         local
+tank6  feature@embedded_data          active                         local
+tank6  feature@bookmarks              enabled                        local
+tank6  feature@filesystem_limits      enabled                        local
+tank6  feature@large_blocks           enabled                        local
+tank6  feature@large_dnode            enabled                        local
+tank6  feature@sha512                 enabled                        local
+tank6  feature@skein                  enabled                        local
+tank6  feature@edonr                  enabled                        local
+tank6  feature@userobj_accounting     active                         local
+tank6  feature@encryption             enabled                        local
+tank6  feature@project_quota          active                         local
+tank6  feature@device_removal         enabled                        local
+tank6  feature@obsolete_counts        enabled                        local
+tank6  feature@zpool_checkpoint       enabled                        local
+tank6  feature@spacemap_v2            active                         local
+tank6  feature@allocation_classes     enabled                        local
+tank6  feature@resilver_defer         enabled                        local
+tank6  feature@bookmark_v2            enabled                        local
+tank6  feature@redaction_bookmarks    enabled                        local
+tank6  feature@redacted_datasets      enabled                        local
+tank6  feature@bookmark_written       enabled                        local
+tank6  feature@log_spacemap           active                         local
+tank6  feature@livelist               enabled                        local
+tank6  feature@device_rebuild         enabled                        local
+tank6  feature@zstd_compress          enabled                        local
+tank6  feature@draid                  enabled                        local
+tank6  feature@zilsaxattr             active                         local
+tank6  feature@head_errlog            active                         local
+tank6  feature@blake3                 enabled                        local
+tank6  feature@block_cloning          enabled                        local
+tank6  feature@vdev_zaps_v2           active                         local
+NAME    USED  REFER  COMPRESS        RECSIZE  COPIES
+tank6   964K   641K  lz4                128K  1
+  pool: tank6
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank6       ONLINE       0     0     0
+	  raidz2-0  ONLINE       0     0     0
+	    sdb     ONLINE       0     0     0
+	    sdc     ONLINE       0     0     0
+	    sdd     ONLINE       0     0     0
+
+errors: No known data errors

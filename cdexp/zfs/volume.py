@@ -29,6 +29,7 @@ ERRORS = (label.LabelError, blkptr.BlockError, dmu.DmuError, nvlist.NvlistError,
 MAX_ENTRIES = 5_000_000
 READ_CHUNK = 8 << 20
 LEAF_TYPES = ("disk", "file")
+MAX_TOP_VDEVS = 256
 
 
 class ZfsError(ValueError):
@@ -110,6 +111,20 @@ def open_pool(spec: str, resolve, open_disk, cache_dir=None):
     return first
 
 
+class VdevSet:
+    """The top-level vdevs of a pool of several (a stripe): blkptr.read sends each DVA to its own, by number; one not
+    given is None, and a block with a ditto copy on another vdev is still read."""
+
+    def __init__(self, readers: list):
+        self.readers = readers
+
+    def for_vdev(self, number: int):
+        return self.readers[number] if 0 <= number < len(self.readers) else None
+
+    def __call__(self, offset: int, length: int) -> bytes:
+        raise blkptr.BlockError("a pool of several vdevs is read by vdev")
+
+
 class Pool:
     """A vdev's labels, the pool they describe, its MOS and its datasets."""
 
@@ -124,27 +139,11 @@ class Pool:
         config = self.labels.config
         self.name = config.get("name") if isinstance(config.get("name"), str) else "(no name)"
         self.host = config.get("hostname") if isinstance(config.get("hostname"), str) else None
-        tree = config.get("vdev_tree") if isinstance(config.get("vdev_tree"), dict) else {}
-        kind, tops = tree.get("type"), config.get("vdev_children", 1)
         self.not_read = self.side = None
-        if tops != 1:
-            self.not_read = f"a pool of {tops} top-level vdevs (several disks): not read yet"
-        elif kind == "mirror":
-            sides = [c for c in tree.get("children", []) if isinstance(c, dict)] if \
-                isinstance(tree.get("children"), list) else []
-            mine = [i for i, c in enumerate(sides) if c.get("guid") == config.get("guid")]
-            if not sides or any(c.get("type") not in LEAF_TYPES for c in sides):
-                self.not_read = "a mirror whose sides are not disks or files: not read yet"
-            else:       # every side holds every block at the same offsets: this disk alone gives the pool
-                which = f"side {mine[0] + 1}" if mine else "one side (its label does not say which)"
-                self.side = f"{which} of a {len(sides)}-way mirror, read alone: each side holds every block"
-        elif kind == "raidz":
-            self._raidz(fh, tree, config)
-        elif kind not in LEAF_TYPES:
-            self.not_read = f"a {kind!r} vdev (several disks): not read yet"
         self.ub = self.labels.active
         if self.ub is None:
             raise ZfsError("no uberblock verifies")
+        self._topology(fh, config)
         self.datasets: list = []
         if self.not_read:
             return
@@ -154,37 +153,97 @@ class Pool:
         except ERRORS as exc:
             raise ZfsError(f"the pool's datasets not read: {exc}") from None
 
-    def _raidz(self, fh, tree: dict, config: dict) -> None:
+    def _topology(self, fh, config: dict) -> None:
+        """The pool's top-level vdevs, each from the labels of the disks given: this one, and with zpool:A+B+... the
+        others (a disk of another pool is not taken)."""
+        tree = config.get("vdev_tree") if isinstance(config.get("vdev_tree"), dict) else {}
+        tops = config.get("vdev_children", 1)
+        if not isinstance(tops, int) or not 1 <= tops <= MAX_TOP_VDEVS:
+            self.not_read = f"a pool of {tops!r} top-level vdevs: not read"
+            return
+        own = self.read_at
+        trees = {tree.get("id", 0) if isinstance(tree.get("id", 0), int) else 0: tree}
+        leaves = {config.get("guid"): own}
+        if tops > 1 or tree.get("type") not in LEAF_TYPES:
+            for member in _members(fh):
+                try:
+                    theirs = label.read(_reader(member), _size(member)).config
+                except ERRORS:
+                    continue
+                if theirs.get("pool_guid") != config.get("pool_guid"):
+                    continue                    # another pool's disk is no member, whatever GUIDs it claims
+                leaves.setdefault(theirs.get("guid"), _reader(member))
+                top = theirs.get("vdev_tree")
+                if isinstance(top, dict) and isinstance(top.get("id", 0), int):
+                    trees.setdefault(top.get("id", 0), top)
+        readers, notes = [], []
+        for number in range(tops):
+            top = trees.get(number)
+            if top is None:
+                readers.append(None)
+                notes.append(f"top-level vdev {number + 1} of {tops}: no disk of it given")
+                continue
+            reader, note, refused = self._top(top, config, leaves, own if top is tree else None)
+            if refused and tops == 1:
+                self.not_read = refused
+                return
+            readers.append(None if refused else reader)
+            if refused or note:
+                notes.append(f"top-level vdev {number + 1}: {refused}" if refused and tops > 1 else note)
+        if tops == 1:
+            self.read_at, self.side = readers[0], notes[0] if notes else None
+            return
+        given = sum(1 for r in readers if r is not None)
+        if not given:
+            self.not_read = f"a pool of {tops} top-level vdevs, none readable from the disks given"
+            return
+        self.read_at = VdevSet(readers)
+        self.side = f"{tops} top-level vdevs (striped), {given} read" + ("; " + "; ".join(notes) if notes else "") + \
+            ("" if given == tops else ": a block whose every copy is on a vdev not read is not read, and said")
+
+    def _top(self, top: dict, config: dict, leaves: dict, own) -> tuple:
+        """(read_at, note, None) for one top-level vdev, or (None, None, why it is not read)."""
         from .raidz import RaidzVdev
 
-        children = tree.get("children") if isinstance(tree.get("children"), list) else []
-        nparity, ashift = tree.get("nparity"), tree.get("ashift")
-        if not children or not isinstance(nparity, int) or not isinstance(ashift, int):
-            self.not_read = "a RAID-Z vdev whose label gives no children, parity or sector size: not read"
-            return
-        guids = [c.get("guid") if isinstance(c, dict) else None for c in children]
-        readers = {config.get("guid"): self.read_at}
-        for member in _members(fh):
+        kind = top.get("type")
+        if kind in LEAF_TYPES:
+            reader = leaves.get(top.get("guid")) or own
+            return (reader, None, None) if reader else (None, None, "its disk not given")
+        children = top.get("children") if isinstance(top.get("children"), list) else []
+        children = [c for c in children if isinstance(c, dict)]
+        if kind == "mirror":
+            if not children or any(c.get("type") not in LEAF_TYPES for c in children):
+                return None, None, "a mirror whose sides are not disks or files: not read yet"
+            mine = [i for i, c in enumerate(children) if c.get("guid") == config.get("guid")]
+            sides = [leaves.get(c.get("guid")) for c in children]
+            given = [i for i, r in enumerate(sides) if r is not None]
+            if own is not None and len(given) <= 1:     # read through this disk alone
+                which = f"side {mine[0] + 1}" if mine else "one side (its label does not say which)"
+                return own, f"{which} of a {len(children)}-way mirror, read alone: each side holds every block", None
+            if not given:
+                return None, None, f"a {len(children)}-way mirror, no side of it given"
+            return sides[given[0]], f"a {len(children)}-way mirror, read from side {given[0] + 1}", None
+        if kind == "raidz":
+            nparity, ashift = top.get("nparity"), top.get("ashift")
+            if not children or not isinstance(nparity, int) or not isinstance(ashift, int):
+                return None, None, "a RAID-Z vdev whose label gives no children, parity or sector size: not read"
+            disks = [leaves.get(c.get("guid")) for c in children]
+            missing = [i + 1 for i, d in enumerate(disks) if d is None]
+            what = f"RAID-Z{nparity} of {len(disks)} disks"
+            can = min(nparity, 2)
+            if len(missing) > can:
+                return None, None, (f"{what}, {len(disks) - len(missing)} given: give them all as one source, "
+                                    f"zpool:DISK+DISK+... (up to {can} missing can be rebuilt here)")
             try:
-                theirs = label.read(_reader(member), _size(member)).config
-            except ERRORS:
-                continue
-            if theirs.get("pool_guid") == config.get("pool_guid") and theirs.get("guid") in guids:
-                readers.setdefault(theirs.get("guid"), _reader(member))
-        disks = [readers.get(g) for g in guids]
-        missing = [i + 1 for i, d in enumerate(disks) if d is None]
-        what = f"RAID-Z{nparity} of {len(disks)} disks"
-        if len(missing) > 1 or len(missing) > nparity:
-            given = len(disks) - len(missing)
-            self.not_read = (f"{what}, {given} given: give them all as one source, zpool:DISK+DISK+... "
-                             f"(one missing disk can be rebuilt here)")
-            return
-        try:
-            self.read_at = RaidzVdev(disks, ashift, nparity, self.problems).read_at
-        except ERRORS as exc:
-            self.not_read = f"{what}: {exc}"
-            return
-        self.side = what + (f", disk {missing[0]} not given: its columns rebuilt from parity" if missing else "")
+                reader = RaidzVdev(disks, ashift, nparity, self.problems).read_at
+            except ERRORS as exc:
+                return None, None, f"{what}: {exc}"
+            rebuilt = ""
+            if missing:
+                which = " and ".join(str(m) for m in missing)
+                rebuilt = f", disk{'s' if len(missing) > 1 else ''} {which} not given: {'their' if len(missing) > 1 else 'its'} columns rebuilt from parity"
+            return reader, what + rebuilt, None
+        return None, None, f"a {kind!r} vdev (several disks): not read yet"
 
     def describe(self) -> str:
         when = datetime.fromtimestamp(self.ub.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -207,7 +266,8 @@ def pool_volumes(fh) -> tuple[str, list] | None:
     out = []
     for ds in pool.datasets:
         what = "snapshot" if ds.snapshot else "dataset"
-        out.append((ds.obj, ds.name, f"ZFS {what} {ds.name!r}"))     # why one is not readable: detect says
+        clone = f", a clone of {ds.origin!r}" if ds.origin else ""
+        out.append((ds.obj, ds.name, f"ZFS {what} {ds.name!r}{clone}"))     # why one is not readable: detect says
     count = len(pool.problems)
     note = f"; {count} problem{'s' if count != 1 else ''} reading it" if count else ""
     return pool.describe() + note, out

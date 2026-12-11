@@ -3,6 +3,11 @@
 # one phase at a time, each pool's disks copied out (dd | xz) before the next phase reuses them:
 #   raidz:  tank4, RAID-Z1 over three disks (sdb, sdc, sdd)
 #   mirror: tank3, a two-way mirror (sdc, sdd)
+#   stripe: tank5, two top-level disks, blocks spread over both (sdb, sdc)
+#   raidz2: tank6, RAID-Z2 over three disks (sdb, sdc, sdd)
+#   clone:  tank7, one disk (sdd): a snapshot, a clone of it, and the clone then changed
+#   raidz2wide: tank8, RAID-Z2 over five 64 MB files (/root/z/d1..d5): rows of three data columns, so Q's weights
+#           and the two-column solve are exercised (a three-disk RAID-Z2 has one data column a row)
 # /root/src is the set of files make-pools.sh wrote (seed 2026). Each pool's files are hashed, and zdb -C and
 # zdb -dddd taken, before export; then each disk's SHA-256.
 set -eux
@@ -13,16 +18,32 @@ mkdir -p /root/out2
 case $phase in
   raidz)  pool=tank4; vdev="raidz1 /dev/sdb /dev/sdc /dev/sdd"; disks="sdb sdc sdd" ;;
   mirror) pool=tank3; vdev="mirror /dev/sdc /dev/sdd"; disks="sdc sdd" ;;
-  *) echo "phase: raidz or mirror"; exit 2 ;;
+  stripe) pool=tank5; vdev="/dev/sdb /dev/sdc"; disks="sdb sdc" ;;
+  raidz2) pool=tank6; vdev="raidz2 /dev/sdb /dev/sdc /dev/sdd"; disks="sdb sdc sdd" ;;
+  clone)  pool=tank7; vdev="/dev/sdd"; disks="sdd" ;;
+  raidz2wide) pool=tank8; mkdir -p /root/z; for i in 1 2 3 4 5; do rm -f /root/z/d$i; truncate -s 64M /root/z/d$i; done
+          vdev="raidz2 /root/z/d1 /root/z/d2 /root/z/d3 /root/z/d4 /root/z/d5"; disks="" ;;
+  *) echo "phase: raidz, mirror, stripe, raidz2 or clone"; exit 2 ;;
 esac
 zpool create -f -o ashift=12 -O compression=lz4 -O atime=off $pool $vdev
 mkdir -p /$pool/dir/sub
 cp /root/src/* /$pool/
 cp /root/src/hello.txt /$pool/dir/sub/deep.txt
 sync
+if [ $phase = clone ]; then
+  zfs snapshot $pool@before
+  zfs clone $pool@before $pool/copy
+  echo "written in the clone only" > /$pool/copy/clone-only.txt
+  rm /$pool/copy/random.bin
+  sync
+fi
 { zpool get all $pool; zfs list -t all -r -o name,used,refer,compression,recordsize,copies $pool; zpool status $pool; } > /root/out2/$pool.props
 (cd /$pool && find . -type f -exec sha256sum {} + | sort -k2) > /root/out2/$pool.sha256
+if [ $phase = clone ]; then (cd /$pool/copy && find . -type f -exec sha256sum {} + | sort -k2) > /root/out2/$pool-copy.sha256; fi
 zdb -C $pool > /root/out2/$pool.zdb-config
 zdb -dddd $pool > /root/out2/$pool.zdb-objects 2>&1 || true
 zpool export $pool
 for d in $disks; do echo "$(sha256sum < /dev/$d | cut -d' ' -f1)  $pool-$d.img"; done > /root/out2/$pool.disks.sha256
+if [ $phase = raidz2wide ]; then
+  for i in 1 2 3 4 5; do echo "$(sha256sum < /root/z/d$i | cut -d' ' -f1)  $pool-d$i.img"; done > /root/out2/$pool.disks.sha256
+fi

@@ -1,0 +1,87 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank8  size                           288M                           -
+tank8  capacity                       1%                             -
+tank8  altroot                        -                              default
+tank8  health                         ONLINE                         -
+tank8  guid                           5413720176435842683            -
+tank8  version                        -                              default
+tank8  bootfs                         -                              default
+tank8  delegation                     on                             default
+tank8  autoreplace                    off                            default
+tank8  cachefile                      -                              default
+tank8  failmode                       wait                           default
+tank8  listsnapshots                  off                            default
+tank8  autoexpand                     off                            default
+tank8  dedupratio                     1.00x                          -
+tank8  free                           285M                           -
+tank8  allocated                      2.89M                          -
+tank8  readonly                       off                            -
+tank8  ashift                         12                             local
+tank8  comment                        -                              default
+tank8  expandsize                     -                              -
+tank8  freeing                        0                              -
+tank8  fragmentation                  0%                             -
+tank8  leaked                         0                              -
+tank8  multihost                      off                            default
+tank8  checkpoint                     -                              -
+tank8  load_guid                      15645705150083293376           -
+tank8  autotrim                       off                            default
+tank8  compatibility                  off                            default
+tank8  bcloneused                     0                              -
+tank8  bclonesaved                    0                              -
+tank8  bcloneratio                    1.00x                          -
+tank8  feature@async_destroy          enabled                        local
+tank8  feature@empty_bpobj            enabled                        local
+tank8  feature@lz4_compress           active                         local
+tank8  feature@multi_vdev_crash_dump  enabled                        local
+tank8  feature@spacemap_histogram     active                         local
+tank8  feature@enabled_txg            active                         local
+tank8  feature@hole_birth             active                         local
+tank8  feature@extensible_dataset     active                         local
+tank8  feature@embedded_data          active                         local
+tank8  feature@bookmarks              enabled                        local
+tank8  feature@filesystem_limits      enabled                        local
+tank8  feature@large_blocks           enabled                        local
+tank8  feature@large_dnode            enabled                        local
+tank8  feature@sha512                 enabled                        local
+tank8  feature@skein                  enabled                        local
+tank8  feature@edonr                  enabled                        local
+tank8  feature@userobj_accounting     active                         local
+tank8  feature@encryption             enabled                        local
+tank8  feature@project_quota          active                         local
+tank8  feature@device_removal         enabled                        local
+tank8  feature@obsolete_counts        enabled                        local
+tank8  feature@zpool_checkpoint       enabled                        local
+tank8  feature@spacemap_v2            active                         local
+tank8  feature@allocation_classes     enabled                        local
+tank8  feature@resilver_defer         enabled                        local
+tank8  feature@bookmark_v2            enabled                        local
+tank8  feature@redaction_bookmarks    enabled                        local
+tank8  feature@redacted_datasets      enabled                        local
+tank8  feature@bookmark_written       enabled                        local
+tank8  feature@log_spacemap           active                         local
+tank8  feature@livelist               enabled                        local
+tank8  feature@device_rebuild         enabled                        local
+tank8  feature@zstd_compress          enabled                        local
+tank8  feature@draid                  enabled                        local
+tank8  feature@zilsaxattr             active                         local
+tank8  feature@head_errlog            active                         local
+tank8  feature@blake3                 enabled                        local
+tank8  feature@block_cloning          enabled                        local
+tank8  feature@vdev_zaps_v2           active                         local
+NAME    USED  REFER  COMPRESS        RECSIZE  COPIES
+tank8  1.36M   859K  lz4                128K  1
+  pool: tank8
+ state: ONLINE
+config:
+
+	NAME            STATE     READ WRITE CKSUM
+	tank8           ONLINE       0     0     0
+	  raidz2-0      ONLINE       0     0     0
+	    /root/z/d1  ONLINE       0     0     0
+	    /root/z/d2  ONLINE       0     0     0
+	    /root/z/d3  ONLINE       0     0     0
+	    /root/z/d4  ONLINE       0     0     0
+	    /root/z/d5  ONLINE       0     0     0
+
+errors: No known data errors

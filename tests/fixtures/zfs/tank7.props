@@ -1,0 +1,84 @@
+NAME   PROPERTY                       VALUE                          SOURCE
+tank7  size                           240M                           -
+tank7  capacity                       0%                             -
+tank7  altroot                        -                              default
+tank7  health                         ONLINE                         -
+tank7  guid                           5021929387520473961            -
+tank7  version                        -                              default
+tank7  bootfs                         -                              default
+tank7  delegation                     on                             default
+tank7  autoreplace                    off                            default
+tank7  cachefile                      -                              default
+tank7  failmode                       wait                           default
+tank7  listsnapshots                  off                            default
+tank7  autoexpand                     off                            default
+tank7  dedupratio                     1.00x                          -
+tank7  free                           238M                           -
+tank7  allocated                      1.53M                          -
+tank7  readonly                       off                            -
+tank7  ashift                         12                             local
+tank7  comment                        -                              default
+tank7  expandsize                     -                              -
+tank7  freeing                        0                              -
+tank7  fragmentation                  3%                             -
+tank7  leaked                         0                              -
+tank7  multihost                      off                            default
+tank7  checkpoint                     -                              -
+tank7  load_guid                      12937317225556636354           -
+tank7  autotrim                       off                            default
+tank7  compatibility                  off                            default
+tank7  bcloneused                     0                              -
+tank7  bclonesaved                    0                              -
+tank7  bcloneratio                    1.00x                          -
+tank7  feature@async_destroy          enabled                        local
+tank7  feature@empty_bpobj            active                         local
+tank7  feature@lz4_compress           active                         local
+tank7  feature@multi_vdev_crash_dump  enabled                        local
+tank7  feature@spacemap_histogram     active                         local
+tank7  feature@enabled_txg            active                         local
+tank7  feature@hole_birth             active                         local
+tank7  feature@extensible_dataset     active                         local
+tank7  feature@embedded_data          active                         local
+tank7  feature@bookmarks              enabled                        local
+tank7  feature@filesystem_limits      enabled                        local
+tank7  feature@large_blocks           enabled                        local
+tank7  feature@large_dnode            enabled                        local
+tank7  feature@sha512                 enabled                        local
+tank7  feature@skein                  enabled                        local
+tank7  feature@edonr                  enabled                        local
+tank7  feature@userobj_accounting     active                         local
+tank7  feature@encryption             enabled                        local
+tank7  feature@project_quota          active                         local
+tank7  feature@device_removal         enabled                        local
+tank7  feature@obsolete_counts        enabled                        local
+tank7  feature@zpool_checkpoint       enabled                        local
+tank7  feature@spacemap_v2            active                         local
+tank7  feature@allocation_classes     enabled                        local
+tank7  feature@resilver_defer         enabled                        local
+tank7  feature@bookmark_v2            enabled                        local
+tank7  feature@redaction_bookmarks    enabled                        local
+tank7  feature@redacted_datasets      enabled                        local
+tank7  feature@bookmark_written       enabled                        local
+tank7  feature@log_spacemap           active                         local
+tank7  feature@livelist               active                         local
+tank7  feature@device_rebuild         enabled                        local
+tank7  feature@zstd_compress          enabled                        local
+tank7  feature@draid                  enabled                        local
+tank7  feature@zilsaxattr             active                         local
+tank7  feature@head_errlog            active                         local
+tank7  feature@blake3                 enabled                        local
+tank7  feature@block_cloning          enabled                        local
+tank7  feature@vdev_zaps_v2           active                         local
+NAME           USED  REFER  COMPRESS        RECSIZE  COPIES
+tank7         1.29M   644K  lz4                128K  1
+tank7@before    72K   644K  -                     -  -
+tank7/copy      72K   340K  lz4                128K  1
+  pool: tank7
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank7       ONLINE       0     0     0
+	  sdd       ONLINE       0     0     0
+
+errors: No known data errors

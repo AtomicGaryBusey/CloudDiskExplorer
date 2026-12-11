@@ -635,8 +635,9 @@ def test_a_volume_that_is_not_zfs_costs_two_small_reads():
 
 
 def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
-    """A RAID-Z vdev, or a pool of two top-level vdevs, is named on its partition with the reason and gives no
-    dataset volumes (Z-4); a pool whose listing fails says so on the partition and the disk's other volumes stay."""
+    """A RAID-Z vdev its label cannot describe, or a dRAID, is named on its partition with the reason and gives no
+    dataset volumes; a label claiming a second top-level vdev no disk gives lists the pool and names the missing
+    vdev; a pool whose listing fails says so on the partition and the disk's other volumes stay."""
     import io
 
     from cdexp import disk
@@ -648,7 +649,7 @@ def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
     real = label.read
     for change, words in [({"vdev_tree": {"type": "raidz"}}, "a RAID-Z vdev whose label gives no children"),
                           ({"vdev_tree": {"type": "draid"}}, "a 'draid' vdev (several disks): not read yet"),
-                          ({"vdev_children": 2}, "a pool of 2 top-level vdevs")]:
+                          ({"vdev_children": 0}, "a pool of 0 top-level vdevs: not read")]:
         def fake(read_at, n, change=change):
             labels = real(read_at, n)
             labels.config = {**labels.config, **change}
@@ -656,6 +657,15 @@ def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
         monkeypatch.setattr(label, "read", fake)
         described, datasets = volume.pool_volumes(part)
         assert words in described and datasets == []
+
+    def two(read_at, n):
+        labels = real(read_at, n)
+        labels.config = {**labels.config, "vdev_children": 2}
+        return labels
+    monkeypatch.setattr(label, "read", two)
+    described, datasets = volume.pool_volumes(part)         # every block is on vdev 0 here: all is read
+    assert "2 top-level vdevs (striped), 1 read; top-level vdev 2 of 2: no disk of it given" in described
+    assert len(datasets) == 6
     monkeypatch.setattr(label, "read", real)
 
     def broken(fh):
@@ -891,3 +901,103 @@ def test_a_disk_claiming_a_members_guid_from_another_pool_is_not_taken(tank4_fil
         assert "RAID-Z1 of 3 disks, disk 3 not given: its columns rebuilt from parity" in part.description
     finally:
         d.close()
+
+
+@pytest.fixture(scope="module")
+def zfs_image(tmp_path_factory):
+    """An image file of a fixture disk, decompressed once into this module's folder when first asked for."""
+    folder = tmp_path_factory.mktemp("zfsimg")
+    made: dict = {}
+
+    def get(name: str):
+        if name not in made:
+            made[name] = folder / f"{name}.img"
+            made[name].write_bytes(lzma.decompress((FIXTURES / f"{name}.img.xz").read_bytes()))
+        return made[name]
+    yield get
+    for path in made.values():
+        path.unlink()
+
+
+def _read_all(names, image):
+    """(the pool partition's description, {path: sha256} of dataset 54's files, {path: error}) from zpool:NAMES."""
+    import hashlib
+
+    d, vols = _pool_files([image(n) for n in names])
+    try:
+        part = next(v for v in vols if v.label == "0")
+        got, failed = {}, {}
+        ds = next((v for v in vols if v.label == "0:zfs54" and v.fs), None)
+        for e in ds.fs.entries() if ds else ():
+            if e.kind == "file":
+                try:
+                    got[e.path[1:]] = hashlib.sha256(ds.fs.open(e).read()).hexdigest()
+                except Exception as exc:            # a block only on a vdev not given
+                    failed[e.path[1:]] = str(exc)
+        return part.description, got, failed
+    finally:
+        d.close()
+
+
+def test_a_striped_pool_reads_whole_and_half_says_which_files_it_cannot(zfs_image):
+    """tank5, two top-level disks: both give every file. One alone still lists the tree (ZFS keeps metadata's ditto
+    copies on different vdevs); a file whose blocks are all on the given disk reads right, and each other file fails
+    naming the vdev not given, never giving wrong bytes."""
+    want = _hashes("tank5.sha256")
+    described, got, failed = _read_all(["tank5-sdb", "tank5-sdc"], zfs_image)
+    assert "2 top-level vdevs (striped), 2 read" in described and got == want and not failed
+    for alone, other in (("sdb", 1), ("sdc", 0)):
+        described, got, failed = _read_all([f"tank5-{alone}"], zfs_image)
+        assert f"top-level vdev {other + 1} of 2: no disk of it given" in described
+        assert got and failed and set(got) | set(failed) == set(want)
+        assert all(want[k] == v for k, v in got.items())
+        assert all(f"every copy of the block is on a vdev not given ({other})" in v for v in failed.values())
+
+
+@pytest.mark.parametrize("given", [("sdb", "sdc", "sdd"), ("sdb", "sdc"), ("sdb", "sdd"), ("sdc", "sdd"),
+                                   ("sdb",), ("sdc",), ("sdd",)])
+def test_raidz2_of_three_disks_reads_from_any_one(zfs_image, given):
+    """tank6, RAID-Z2 over three disks: every file reads to the VM's hashes from all three, any two, or any one (each
+    row is one data column with P and Q, so one disk holds it all: a lone data column, or P, or Q alone)."""
+    described, got, failed = _read_all([f"tank6-{g}" for g in given], zfs_image)
+    assert got == _hashes("tank6.sha256") and not failed
+    if len(given) < 3:
+        assert "not given:" in described and "rebuilt from parity" in described
+
+
+@pytest.mark.parametrize("given", [(1, 2, 3, 4, 5), (1, 2, 3, 4), (2, 3, 4, 5), (1, 3, 5), (1, 2, 3), (3, 4, 5),
+                                   (1, 4, 5), (2, 3, 5), (2, 4, 5)])
+def test_raidz2_of_five_rebuilds_two_columns_with_q(zfs_image, given):
+    """tank8, RAID-Z2 over five files (rows of three data columns): with any two left out, the lost data columns are
+    solved from P and Q (OpenZFS's GF(2^8) Q, each column weighted 2^(n-1-i)), or one from Q alone where P's disk is
+    the other lost; every file reads to the VM's hashes."""
+    described, got, failed = _read_all([f"tank8-d{g}" for g in given], zfs_image)
+    assert got == _hashes("tank8.sha256") and not failed
+    missing = sorted(set(range(1, 6)) - set(given))
+    if len(missing) == 2:
+        assert f"disks {missing[0]} and {missing[1]} not given: their columns rebuilt from parity" in described
+
+
+def test_raidz2_three_disks_short_is_said(zfs_image):
+    described, got, _failed = _read_all(["tank8-d1", "tank8-d2"], zfs_image)
+    assert "RAID-Z2 of 5 disks, 2 given: give them all as one source" in described and not got
+
+
+def test_a_clone_names_its_origin_and_reads_its_own_files(monkeypatch):
+    """tank7: a snapshot, a clone of it, and files then added to and removed from the clone. The clone's volume says
+    whose clone it is; its files are its own (the VM's hashes of the clone); the dataset it came from is no clone.
+    An origin that is no listed dataset is said by its object number, not dropped."""
+    import hashlib
+
+    from cdexp.zfs import dsl
+
+    vols = {v.label: v for v in _volumes_of("tank7-sdd.img.xz")}
+    assert vols["0:zfs94"].description == "ZFS dataset 'tank7/copy', a clone of 'tank7@before'"
+    assert vols["0:zfs54"].description == "ZFS dataset 'tank7'"
+    assert vols["0:zfs87"].description == "ZFS snapshot 'tank7@before'"
+    fs = vols["0:zfs94"].fs
+    got = {e.path[1:]: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"}
+    assert got == _hashes("tank7-copy.sha256") and "random.bin" not in got and "clone-only.txt" in got
+    monkeypatch.setattr(dsl, "_origin_snapshots", lambda mos, obj: set())
+    vols = {v.label: v for v in _volumes_of("tank7-sdd.img.xz")}
+    assert vols["0:zfs54"].description == "ZFS dataset 'tank7', a clone of 'dataset object 48 (not listed)'"

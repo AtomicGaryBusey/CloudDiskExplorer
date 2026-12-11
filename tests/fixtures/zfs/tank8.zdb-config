@@ -1,0 +1,69 @@
+
+MOS Configuration:
+        version: 5000
+        name: 'tank8'
+        state: 0
+        txg: 4
+        pool_guid: 5413720176435842683
+        errata: 0
+        hostid: 1009543752
+        hostname: 'cdexp-zfs'
+        com.delphix:has_per_vdev_zaps
+        vdev_children: 1
+        vdev_tree:
+            type: 'root'
+            id: 0
+            guid: 5413720176435842683
+            create_txg: 4
+            com.klarasystems:vdev_zap_root: 66
+            children[0]:
+                type: 'raidz'
+                id: 0
+                guid: 8884293298722245755
+                nparity: 2
+                metaslab_array: 73
+                metaslab_shift: 25
+                ashift: 12
+                asize: 311951360
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_top: 67
+                children[0]:
+                    type: 'file'
+                    id: 0
+                    guid: 15716447456484126689
+                    path: '/root/z/d1'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 68
+                children[1]:
+                    type: 'file'
+                    id: 1
+                    guid: 13809455947699223104
+                    path: '/root/z/d2'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 69
+                children[2]:
+                    type: 'file'
+                    id: 2
+                    guid: 11320481259962391947
+                    path: '/root/z/d3'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 70
+                children[3]:
+                    type: 'file'
+                    id: 3
+                    guid: 15723826474560356745
+                    path: '/root/z/d4'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 71
+                children[4]:
+                    type: 'file'
+                    id: 4
+                    guid: 4052551316405709873
+                    path: '/root/z/d5'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 72
+        features_for_read:
+            com.delphix:hole_birth
+            com.delphix:embedded_data
+            com.klarasystems:vdev_zaps_v2
