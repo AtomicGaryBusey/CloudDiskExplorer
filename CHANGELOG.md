@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: SSH certificates, certificate authorities and unlisted key types (2026-12-11)
+- An `authorized_keys` line with an OpenSSH certificate, or with a key type this reader does not list (a newer or
+  post-quantum one) whose key body names that same type, was `not in a known form`; it is now read with its
+  fingerprint and said for what it is. A `cert-authority` line is said to let in every certificate that authority
+  signed for the account (feature `persistence-ssh-certs`).
+
 ### pcap: TLS hellos read whole, post-quantum key exchange said (2026-12-11)
 - A ClientHello's row now gives the TLS versions, cipher suite count, key shares and groups it offered, and whether
   any is post-quantum (X25519MLKEM768 and the other ML-KEM hybrids, or ML-KEM alone); a new `tls server hello` row

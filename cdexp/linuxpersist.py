@@ -58,6 +58,12 @@ CRON_ENV_USUAL = ("PATH", "MAILTO", "MAILFROM", "HOME", "LOGNAME", "CRON_TZ", "T
                   "START_HOURS_RANGE", "CONTENT_TYPE", "CONTENT_TRANSFER_ENCODING")
 KEY_TYPES = ("ssh-rsa", "ssh-dss", "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
              "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com")
+# OpenSSH certificates of those keys (PROTOCOL.certkeys): a line may hold one, signed by a certificate authority
+CERT_TYPES = ("ssh-rsa-cert-v01@openssh.com", "ssh-dss-cert-v01@openssh.com", "ssh-ed25519-cert-v01@openssh.com",
+              "ecdsa-sha2-nistp256-cert-v01@openssh.com", "ecdsa-sha2-nistp384-cert-v01@openssh.com",
+              "ecdsa-sha2-nistp521-cert-v01@openssh.com", "sk-ssh-ed25519-cert-v01@openssh.com",
+              "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com")
+MAX_KEY_TYPE = 64               # a key type named by its own key body: longer is not taken as one
 NOT_READ = ("not read here: udev rules, kernel modules (/etc/modules), systemd generators and timers' "
             "own schedules, and anything a package's own scripts start; of PAM, only the lines that run a program, "
             "load a module by its full path or let every authentication through; of shell start files, the lines "
@@ -655,11 +661,34 @@ def key_line(line: str) -> tuple[str | None, str, str | None, str | None] | None
     if word:
         words.append(word)
     for n, w in enumerate(words[:2]):           # options are one word (commas join them): the type is first or second
-        if w in KEY_TYPES:
+        if w in KEY_TYPES or w in CERT_TYPES or n + 1 < len(words) and _names_itself(w, words[n + 1]):
             if n + 1 >= len(words):
                 return None
             return " ".join(words[:n]) or None, w, words[n + 1], " ".join(words[n + 2:]) or None
     return None
+
+
+def _names_itself(word: str, blob: str) -> bool:
+    """Whether `blob` is a public key whose own type string is `word`: SSH's key format begins with its type, so a key
+    type this reader does not list (a newer or a post-quantum one) is still known for a key, without guessing names."""
+    if not 0 < len(word) <= MAX_KEY_TYPE or not word.isascii() or not word.isprintable():
+        return False
+    try:
+        raw = base64.b64decode(blob[:-(-(len(word) + 8) // 3) * 4], validate=False)    # whole 4-character groups
+    except Exception:
+        return False
+    return len(raw) >= 4 + len(word) and int.from_bytes(raw[:4], "big") == len(word) and \
+        raw[4:4 + len(word)] == word.encode()
+
+
+def _outside_quotes(options: str) -> str:
+    """The options with every double-quoted value blanked: a word inside command="..." is not an option."""
+    out, quoted = [], False
+    for c in options:
+        if c == '"':
+            quoted = not quoted
+        out.append(" " if quoted and c != '"' else c)
+    return "".join(out)
 
 
 def _keys(reader: Reader, home: str, user: str) -> None:
@@ -675,12 +704,20 @@ def _keys(reader: Reader, home: str, user: str) -> None:
                            note="not in a known form (no key type this reader knows where sshd looks for one)")
                 continue
             options, kind, blob, comment = found
+            authority = bool(options) and "cert-authority" in [o.strip().lower() for o in
+                                                               _outside_quotes(options).split(",")]
+            note = ("a certificate authority: any OpenSSH certificate it signed for this user's names may log in as "
+                    "this user without its password" if authority else "may log in as this user without its password")
+            if kind in CERT_TYPES:
+                note += "; an OpenSSH certificate, not a bare key"
+            elif kind not in KEY_TYPES:
+                note += (f"; key type {kind!r} is not one this reader lists (its key names the same type): a newer "
+                         f"or post-quantum type, or one a modified sshd accepts")
             reader.add(row, "authorized key", scope="user", user=user, line=number,
                        label=comment[:200] if comment else None,
                        program=f"{kind} {key_fingerprint(blob) or '(key not base64)'}",
                        schedule=options[:500] if options else None,   # command="...", from="...", no-pty
-                       note="may log in as this user without its password" + (
-                           "; restricted by its options" if options else ""))
+                       note=note + ("; restricted by its options" if options and not authority else ""))
 
 
 def _homes(reader: Reader) -> list[tuple[str, str]]:

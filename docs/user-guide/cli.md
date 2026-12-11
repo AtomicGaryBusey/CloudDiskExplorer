@@ -2650,7 +2650,11 @@ may log in without a password, in the same columns:
   and every `/etc/passwd` account whose home is elsewhere (a service account's `/var/www`): `program` is its type
   and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its options
   (`command="..."`, `from="..."`). The key is the first key type outside double quotes, as sshd reads the line: an
-  option's value can hold another key's text.
+  option's value can hold another key's text. An OpenSSH certificate (`ssh-ed25519-cert-v01@openssh.com` and the
+  others) is said to be one; a `cert-authority` line is said to let in any certificate that authority signed for the
+  account's names. A key type this reader does not list is still read when the key's own body names the same type
+  (SSH keys begin with their type), and said to be one it does not list: a newer or post-quantum type, or one a
+  modified sshd accepts; a line whose body names another type stays `not in a known form`.
 - **shell start file**: each of `/etc/profile`, `/etc/profile.d/*`, `/etc/bash.bashrc`, `/etc/bashrc`,
   `/etc/environment`, `/etc/zshrc` and each account's `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.profile`,
   `~/.bash_logout`, `~/.zshrc`, `~/.zprofile`: one row for the file, whose times are what to look at.
