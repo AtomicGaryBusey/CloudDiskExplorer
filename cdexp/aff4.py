@@ -1137,7 +1137,7 @@ class Aff4LogicalImage(_Streams):
         checks, failed = [], []
         wanted = {k: v for k, v in item["hashes"].items() if k in HASHES}
         if wanted:
-            digests = {k: hashlib.new(HASHES[k]) for k in wanted}
+            digests = {k: hashlib.new(HASHES[k], usedforsecurity=False) for k in wanted}
             for at in range(0, found.size, 1 << 20):
                 block = found.read(at, min(1 << 20, found.size - at))
                 for d in digests.values():

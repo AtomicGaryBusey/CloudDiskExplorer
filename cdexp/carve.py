@@ -126,7 +126,7 @@ def report(folder: Path) -> list[Carved]:
 
 
 def hash_file(path: Path) -> dict:
-    md5, sha1, sha256, sha384 = hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
     with open(path, "rb") as fh:
         while block := fh.read(PIECE):
             for digest in (md5, sha1, sha256, sha384):

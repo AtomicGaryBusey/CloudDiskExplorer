@@ -236,7 +236,7 @@ def extract_clusters(volume, runs: list[tuple[int, int]], out_dir, prefix: str) 
         if limit is not None:
             count = max(0, min(count, limit - lcn))  # a run is never read past the volume's end
         path = out / f"{prefix}-{lcn}-{count}.bin"
-        md5, sha256 = hashlib.md5(), hashlib.sha256()
+        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
         with open(path, "xb") as fh:
             position, end = lcn * cs, (lcn + count) * cs
             while position < end:  # in chunks: a run of unowned clusters can be as large as the volume

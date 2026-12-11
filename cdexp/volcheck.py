@@ -85,7 +85,7 @@ def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> lis
         # stops at the first short read.
         count = max(0, min(count, volume.size // cluster - lcn))
         path = out_dir / f"badclus-{lcn}-{count}.bin"
-        md5, sha256 = hashlib.md5(), hashlib.sha256()
+        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
         with open(path, "xb") as out:
             for _, data in _chunks(volume.fh, lcn * cluster, (lcn + count) * cluster):
                 out.write(data)
@@ -144,7 +144,7 @@ def extract_slack(volume, regions: list[dict], out_dir: Path) -> list[dict]:
         if not r["length"]:
             continue
         path = out_dir / f"{r['kind'].replace(' ', '-')}-{r['offset']}-{r['length']}.bin"
-        md5, sha256 = hashlib.md5(), hashlib.sha256()
+        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
         with open(path, "xb") as out:
             for _, data in _chunks(volume.fh, r["offset"], r["offset"] + r["length"]):
                 out.write(data)

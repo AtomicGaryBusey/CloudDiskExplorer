@@ -1,0 +1,32 @@
+"""MD5 and SHA-1 in cdexp identify data (export rows, hash sets, the hashes an image recorded): they are passed
+usedforsecurity=False, so a FIPS-enforcing Python still computes them and a reader sees they are not relied on for
+security (the post-quantum evidence review, 2026-12-11). The only ones left are a format's own key derivation, which
+is listed here: a new MD5 or SHA-1 elsewhere must say which it is."""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent / "cdexp"
+CALL = re.compile(r"hashlib\.(?:md5|sha1)\(|hashlib\.new\(")
+# a format's key derivation or its key check: the format chose the algorithm (WinZip and PKWARE archives, Apple
+# disk images' key check, AD1's password hash), and a FIPS host refuses it, as it should
+FORMAT_CRYPTO = {("archive/crypto.py", 4), ("applecrypt.py", 1), ("ad1.py", 1)}
+OTHER = {("zfs/blkptr.py", 1)}          # hashlib.new("sha512_256"): not MD5 or SHA-1
+
+
+def test_every_md5_and_sha1_that_identifies_data_says_it_is_not_for_security():
+    unmarked: dict = {}
+    for path in ROOT.rglob("*.py"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            missing = len(CALL.findall(line)) - line.count("usedforsecurity=False")    # per call, not per line
+            if missing > 0:
+                key = path.relative_to(ROOT).as_posix()
+                unmarked[key] = unmarked.get(key, 0) + missing
+    assert set(unmarked.items()) == FORMAT_CRYPTO | OTHER, unmarked
+
+
+def test_the_marked_constructions_compute_as_before():
+    import hashlib
+
+    assert hashlib.new("md5", b"abc", usedforsecurity=False).hexdigest() == "900150983cd24fb0d6963f7d28e17f72"
+    assert hashlib.sha1(b"abc", usedforsecurity=False).hexdigest() == "a9993e364706816aba3e25717850c26c9cd0d89d"

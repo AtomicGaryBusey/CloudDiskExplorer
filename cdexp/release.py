@@ -1103,7 +1103,7 @@ def _blobs_at(repo: Path, commit: str) -> dict[str, str]:
 
 def _blob_id(data: bytes) -> str:
     """git's own name for a file's bytes (SHA-1 over "blob LENGTH\\0" and the bytes): compared with ls-tree's."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def _version_problems(repo: Path, commit: str, version: str) -> list[str]:

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### MD5 and SHA-1 marked as identifiers, not security (2026-12-11)
+- Every MD5 and SHA-1 cdexp computes to identify data (export rows, hash sets, check-image, check-archive, carving,
+  Git blob ids) is made with `usedforsecurity=False`: a FIPS-enforcing Python computes them, and the code says they
+  are not relied on for security. A format's own key derivation (WinZip, PKWARE, Apple disk images, AD1) is left as
+  is; a test lists those few. From the post-quantum evidence review.
+
 ### persistence: SSH certificates, certificate authorities and unlisted key types (2026-12-11)
 - An `authorized_keys` line with an OpenSSH certificate, or with a key type this reader does not list (a newer or
   post-quantum one) whose key body names that same type, was `not in a known form`; it is now read with its

@@ -11952,7 +11952,7 @@ def _check_aff(image, log, volumes=None) -> Result:
 
     from .aff import AffReadError
 
-    hashes = {"md5": hashlib.md5(), "sha1": hashlib.sha1(), "sha256": hashlib.sha256(), "sha384": hashlib.sha384()}
+    hashes = {"md5": hashlib.md5(usedforsecurity=False), "sha1": hashlib.sha1(usedforsecurity=False), "sha256": hashlib.sha256(), "sha384": hashlib.sha384()}
     rows, damaged = [], 0
     total = -(-image.size // image.page_size)
     step = max(1, total // 20)
@@ -12037,7 +12037,7 @@ def _check_aff4(image, log, volumes) -> Result:
     bad_blocks: dict = {}               # stream URN -> chunks whose stored block hash differs
     began = last_said = time.monotonic()
     for stream in [s for s in image._all_streams() if isinstance(s, _ImageStream)]:
-        hashes = {k: hashlib.new(names[k]) for k in stream.hashes if k in names}
+        hashes = {k: hashlib.new(names[k], usedforsecurity=False) for k in stream.hashes if k in names}
         algos = stream.block_hash_algos()
         stream_node = image.graph.get(stream.urn, {})
         outer = {}
@@ -12046,7 +12046,7 @@ def _check_aff4(image, log, volumes) -> Result:
             stored = stored_values(node, "hash") or [v for v in stored_values(stream_node, "blockHashesHash")
                                                      if kind(v) == algo]
             if stored:
-                outer[algo] = (hashlib.new(names[kind(stored[0])]), str(stored[0]).lower())
+                outer[algo] = (hashlib.new(names[kind(stored[0])], usedforsecurity=False), str(stored[0]).lower())
         block_hashes_hash[stream.urn] = outer
         total = -(-stream.size // stream.chunk)
         for n in range(total):
@@ -12064,7 +12064,7 @@ def _check_aff4(image, log, volumes) -> Result:
             for h in hashes.values():
                 h.update(data)
             for algo, pattern in algos.items():
-                digest = hashlib.new(names[algo], data).digest()
+                digest = hashlib.new(names[algo], data, usedforsecurity=False).digest()
                 if algo in outer:
                     outer[algo][0].update(digest)
                 stored = stream.stored_block_hash(n, algo, pattern)
@@ -12114,7 +12114,7 @@ def _check_aff4(image, log, volumes) -> Result:
                 if any(members[w] is None for w in which if w != "mapPath") or \
                         (predicate == "mapPathHash" and members["mapPath"] is None):
                     continue
-                h = hashlib.new(names[kind(value)])
+                h = hashlib.new(names[kind(value)], usedforsecurity=False)
                 try:
                     for w in which:
                         if members[w] is not None:
@@ -12131,7 +12131,7 @@ def _check_aff4(image, log, volumes) -> Result:
         if local is None:
             verdicts[f"{urn} block-map hash"] = "not checked (no image stream of its own with block hashes)"
             continue
-        h = hashlib.new(names[kind(wanted[0])])
+        h = hashlib.new(names[kind(wanted[0])], usedforsecurity=False)
         for algo in BLOCK_HASH_ORDER:
             if algo in block_hashes_hash[local]:
                 h.update(block_hashes_hash[local][algo][0].digest())
@@ -12148,7 +12148,7 @@ def _check_aff4(image, log, volumes) -> Result:
         if len(block_maps) == 1:
             got = next(iter(block_maps.values())).hexdigest()
         else:                           # a striped set: over each container's, ordered by map URN (as pyaff4)
-            top = hashlib.new(names[kind(value)])
+            top = hashlib.new(names[kind(value)], usedforsecurity=False)
             for urn in sorted(block_maps):
                 top.update(block_maps[urn].digest())
             got = top.hexdigest()
@@ -12218,7 +12218,7 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
 
     # SHA-256 and SHA-384 of the media too, from the same read: E01 stores only MD5 and SHA-1 (collision-broken), so
     # a legacy image gains modern hashes the first time it is checked (the post-quantum evidence review, 2026-12-11)
-    md5, sha1, sha256, sha384 = hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
     rows, damaged = [], 0
     total = len(image.chunks)
     step = max(1, total // 20)
@@ -12505,7 +12505,7 @@ def run_hashset(session, opts, log) -> Result:
         if max_size is not None and (row["size"] or 0) > max_size:
             item["note"] = f"not hashed: {row['size']} bytes, over --max-size {max_size}"
         else:
-            digests = (hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384())
+            digests = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384())
             try:
                 for chunk in files.stream(session.volume, session.disk, row):
                     for digest in digests:

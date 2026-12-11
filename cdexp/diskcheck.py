@@ -553,7 +553,7 @@ def extract(disk, regions: list[Region], out_dir: Path) -> list[dict]:
     written = []
     for r in regions:
         path = out_dir / f"outside-{r.start}-{r.end - r.start}.bin"
-        md5, sha256 = hashlib.md5(), hashlib.sha256()
+        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
         with private.create(path) as out:          # the umask's 0600, on Windows too
             position = r.start
             while position < r.end:

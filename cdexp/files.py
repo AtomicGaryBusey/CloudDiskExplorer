@@ -985,7 +985,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     The free space where `out` is written is checked every SPACE_CHECK bytes written: a copy that would leave less than
     FREE_RESERVE stops with ENOSPC (callers delete the partial copy). A file that expands to far more than it seemed
     (a decompression bomb inside an archive) cannot fill the disk this way; sparse runs written as holes don't count."""
-    md5, sha1, sha256, sha384 = hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
     total = 0
     holes = _seekable(out)
     marked = False        # the output is marked sparse at its first hole only: a file with none stays ordinary
@@ -1384,7 +1384,7 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set, anchor=None)
         io_path(destination.parent).mkdir(parents=True, exist_ok=True)
         with private.create(io_path(destination)) as out:     # never overwrite; the umask's 0600, on Windows too
             out.write(data)
-    return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256", "sha384")}
+    return destination, len(data), {name: hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256", "sha384")}
 
 
 def allocated_bytes(volume, entry) -> int | None:

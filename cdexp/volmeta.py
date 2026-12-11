@@ -632,7 +632,7 @@ def _hfs_uuid(volume_id: bytes) -> str:
     import hashlib
     import uuid
 
-    return str(uuid.UUID(bytes=hashlib.md5(HFS_UUID_NAMESPACE + volume_id).digest(), version=3)).upper()
+    return str(uuid.UUID(bytes=hashlib.md5(HFS_UUID_NAMESPACE + volume_id, usedforsecurity=False).digest(), version=3)).upper()
 
 
 def _hfs(volume, fields: dict, notes: list) -> None:
