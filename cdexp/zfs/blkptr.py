@@ -70,7 +70,10 @@ class BlockPointer:
 
     @property
     def hole(self) -> bool:
-        return not self.embedded and all(d.asize == 0 and d.offset == 0 for d in self.dvas)
+        """OpenZFS's BP_IS_HOLE: not embedded, and DVA 0's two words zero (whatever the others hold, which are then
+        never read). The one definition here and in crypt._bp_auth, so a pointer cannot be a hole to the MAC tree and
+        data to the reader (the commit review of e2d015f8)."""
+        return not self.embedded and self.raw[0:16] == bytes(16)
 
 
 def parse(raw: bytes, order: str = "little") -> BlockPointer:
@@ -93,6 +96,8 @@ def parse(raw: bytes, order: str = "little") -> BlockPointer:
     kind, level, crypt = prop >> 48 & 0xFF, prop >> 56 & 0x1F, bool(prop >> 61 & 1)
     if crypt and level == 0 and _encrypted_type(kind):
         dvas = dvas[:2]         # the third DVA's words are the block's salt and IV (crypt.params)
+    if raw[0:16] == bytes(16):
+        dvas = []               # a hole: no copy of it is read (BlockPointer.hole)
     return BlockPointer(raw, [d for d in dvas if d.asize], ((prop & 0xFFFF) + 1) << 9, ((prop >> 16 & 0xFFFF) + 1) << 9,
                         prop >> 32 & 0x7F, prop >> 40 & 0xFF, kind, level, little, False,
                         crypt, bool(prop >> 62 & 1), words[10], words[11], tuple(words[12:16]))

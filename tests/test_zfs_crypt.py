@@ -299,3 +299,41 @@ def test_the_tree_of_pointers_is_authenticated_from_the_key_down(tank2, monkeypa
         blkptr._plain(master, stored[:-1] + bytes([stored[-1] ^ 1]), key)
     with pytest.raises(crypt.KeyError_, match="version 0"):
         crypt.unwrap({**entries, "DSL_CRYPTO_VERSION": 0}, PASSPHRASE.encode())
+
+
+def test_a_hole_is_one_thing_to_the_mac_tree_and_to_the_reader(tank2, monkeypatch):
+    """The commit review of e2d015f8: the MAC tree took a pointer whose DVA 0 is zero for a hole (as OpenZFS does)
+    while the reader still read its other DVAs. Now a hole is that everywhere, no copy of it is read, and a real
+    pointer turned into one (DVA 0 zeroed, DVA 1 kept) changes its authenticated form, so its parent's MAC fails."""
+    raw = bytearray(128)
+    raw[16:32] = (1).to_bytes(8, "little") + (8).to_bytes(8, "little")        # DVA 1 set, DVA 0 zero
+    raw[48:56] = ((1 << 63) | (2 << 32)).to_bytes(8, "little")
+    bp = blkptr.parse(bytes(raw))
+    assert bp.hole and bp.dvas == []
+    assert blkptr.read(lambda o, n: pytest.fail("a hole's copy was read"), bp) == bytes(bp.lsize)
+    assert crypt._bp_auth(bytes(raw), True) == bytes(32)
+    # DVA 0 with an offset but no size: no hole to OpenZFS or to the MAC tree, so none to the reader either (it was
+    # read as zeros, a hole by its sizes); it has no copy to read, and is refused
+    odd = bytearray(128)
+    odd[8:16] = (8).to_bytes(8, "little")
+    odd[48:56] = ((1 << 63) | (2 << 32)).to_bytes(8, "little")
+    odd_bp = blkptr.parse(bytes(odd))
+    assert not odd_bp.hole and crypt._bp_auth(bytes(odd), True) != bytes(32)
+    with pytest.raises(blkptr.BlockError, match="no copy of the block"):
+        blkptr.read(lambda o, n: bytes(n), odd_bp)
+
+    read_at, _mos_, enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
+    real = blkptr.read
+
+    def hollow(read_at_, bp_, problems=None, key_=None):
+        data = real(read_at_, bp_, problems, key_)
+        if bp_.level == 1:                          # the first child's DVA 0 zeroed: a hole to the reader now too
+            data = bytes(16) + data[16:]
+        return data
+    monkeypatch.setattr(blkptr, "read", hollow)
+    os_._cache.clear()
+    with pytest.raises(dmu.DmuError, match="indirect block's MAC of the blocks below it does not hold"):
+        for obj in range(0, 64):
+            os_.dnode(obj)
