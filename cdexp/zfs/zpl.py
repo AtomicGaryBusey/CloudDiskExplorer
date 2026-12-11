@@ -231,9 +231,19 @@ class FileSystem:
                         self.problems.append(f"object {ino.obj}: its attribute directory {obj} not read: more than "
                                              f"{MAX_XATTR_READS} attribute-directory entries read in this file system")
                         return [(name, size, where) for name, (size, where) in sorted(out.items())]
+                    listed[obj] = (ino.obj, [])          # kept whatever follows: never listed or charged twice
                     entries = self.listdir(obj)[:MAX_XATTRS + 1]
                     self.__dict__["_xattr_reads"] = spent + len(entries)
-                    listed[obj] = (ino.obj, [(name, child, self.inode(child).size) for name, child, _k in entries])
+                    kept = []
+                    for name, child, _k in entries:     # one unreadable attribute hides none of the others
+                        try:
+                            size = self.inode(child).size
+                        except (dmu.DmuError, blkptr.BlockError) as exc:
+                            size = None
+                            self.problems.append(f"object {ino.obj}: extended attribute {name!r} (object {child}): "
+                                                 f"its size not read: {exc}")
+                        kept.append((name, child, size))
+                    listed[obj] = (ino.obj, kept)
                 owner, listing = listed[obj]
                 if owner != ino.obj:
                     self.problems.append(f"object {ino.obj}: its attribute directory {obj} is object {owner}'s: not "

@@ -1336,3 +1336,34 @@ def test_an_attribute_directory_shared_or_foreign_is_not_read(monkeypatch):
     late = zpl.Inode(6, attrs={"ZPL_XATTR": struct.pack("<Q", 12)})
     assert fs.xattrs(late) == [] and any("object 6: its attribute directory 12 not read: more than 4" in p
                                          for p in fs.problems)
+
+
+def test_one_unreadable_attribute_hides_none_and_a_failed_listing_is_charged_once():
+    """The commit review of 38c9a3f8: one attribute file whose inode does not read dropped every attribute of the
+    directory, and a directory whose listing failed was charged to the budget again on each look. Now the others are
+    listed (the bad one with no size, said), and a directory's outcome, read or not, is kept."""
+    from cdexp.zfs import dmu, zpl
+
+    fs, _sa, struct = _sa_fs()
+    calls = []
+
+    def inode(obj):
+        if obj == 101:
+            raise dmu.DmuError("a damaged dnode")
+        return zpl.Inode(obj, size=4, parent=1 if obj in (9, 10) else 0)
+    fs.inode = inode
+
+    def listdir(obj):
+        calls.append(obj)
+        if obj == 10:
+            raise dmu.DmuError("a damaged directory")
+        return [(f"user.{k}", 100 + k, zpl.DT_REG) for k in range(3)]
+    fs.listdir = listdir
+    owner = zpl.Inode(1, attrs={"ZPL_XATTR": struct.pack("<Q", 9)})
+    found = {name: size for name, size, _w in fs.xattrs(owner)}
+    assert found == {"user.0": 4, "user.1": None, "user.2": 4}
+    assert any("'user.1' (object 101): its size not read" in p for p in fs.problems)
+    broken = zpl.Inode(1, attrs={"ZPL_XATTR": struct.pack("<Q", 10)})
+    reads = fs.__dict__.get("_xattr_reads", 0)
+    assert fs.xattrs(broken) == [] and fs.xattrs(broken) == []
+    assert calls.count(10) == 1 and fs.__dict__.get("_xattr_reads", 0) == reads     # listed once, charged nothing
