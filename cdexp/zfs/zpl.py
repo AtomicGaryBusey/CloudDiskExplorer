@@ -161,7 +161,10 @@ class FileSystem:
         return out
 
     def read(self, ino: Inode, offset: int, length: int) -> bytes:
-        """`length` bytes of a file from `offset`, up to its size; a hole reads as zeros."""
+        """`length` bytes of a file from `offset`, up to its size; a hole reads as zeros. Every block is taken at the
+        dnode's block size: one that decompresses to another size (the image's to say) is cut or padded, and said."""
+        if offset < 0:
+            raise dmu.DmuError(f"a read at offset {offset}")
         length = max(0, min(length, ino.size - offset))
         if length > MAX_READ:
             raise dmu.DmuError(f"a read of {length} bytes at once (at most {MAX_READ})")
@@ -170,31 +173,47 @@ class FileSystem:
         node = self.os.dnode(ino.obj)
         bs = node.datablksz or 512
         out = bytearray()
-        blkid = offset // bs
-        skip = offset - blkid * bs
-        while len(out) < length + skip:
-            out += self.os.block(node, blkid) if blkid <= node.maxblkid else bytes(bs)
-            blkid += 1
+        first, last = offset // bs, (offset + length - 1) // bs
+        skip = offset - first * bs
+        for blkid in range(first, last + 1):            # bounded by count, not by bytes a block gives
+            block = self.os.block(node, blkid) if blkid <= node.maxblkid else bytes(bs)
+            if len(block) != bs:
+                self.problems.append(f"object {ino.obj}: block {blkid} is {len(block)} bytes, not the dnode's {bs}: "
+                                     f"taken at {bs}")
+                block = block[:bs].ljust(bs, b"\0")
+            out += block
         return bytes(out[skip:skip + length])
 
     def walk(self, start: int | None = None):
         """Every entry below a directory, depth first: (path as a tuple of names, object, DT_ type). A directory
-        reached a second time (a loop or a second link, which ZFS does not make) is said and not entered again."""
+        reached a second time (a loop or a second link, which ZFS does not make) is said and not entered again.
+        An entry is entered when its DT_ type OR its object's mode says directory (both are the image's to write: a
+        directory marked a file in its entry must not hide what it holds), and a disagreement is said. Paths in
+        `problems` are shown with repr(), which escapes every character str.isprintable() refuses."""
         seen = set()
         stack = [((), self.root if start is None else start, 0)]
         while stack:
             path, obj, depth = stack.pop()
             if obj in seen or depth > MAX_DEPTH:
-                self.problems.append(f"{'/'.join(path) or '/'}: directory {obj} reached again, or too deep: "
-                                     f"not entered")
+                self.problems.append(f"{path!r}: directory {obj} reached again, or too deep: not entered")
                 continue
             seen.add(obj)
             try:
                 entries = self.listdir(obj)
             except (dmu.DmuError, blkptr.BlockError) as exc:
-                self.problems.append(f"{'/'.join(path) or '/'}: not read: {exc}")
+                self.problems.append(f"{path!r}: not read: {exc}")
                 continue
             for name, child, kind in reversed(entries):
-                yield path + (name,), child, kind
-                if kind == DT_DIR:
-                    stack.append((path + (name,), child, depth + 1))
+                here = path + (name,)
+                try:
+                    mode_dir = self.inode(child).is_dir
+                except (dmu.DmuError, blkptr.BlockError) as exc:
+                    mode_dir = None
+                    self.problems.append(f"{here!r}: object {child} not read: {exc}")
+                if mode_dir is not None and mode_dir != (kind == DT_DIR):
+                    self.problems.append(f"{here!r}: its entry says type {kind}, its object's mode says "
+                                         f"{'a directory' if mode_dir else 'not a directory'}: "
+                                         f"{'entered' if mode_dir else 'not entered as a directory'}")
+                yield here, child, kind
+                if kind == DT_DIR or mode_dir:
+                    stack.append((here, child, depth + 1))

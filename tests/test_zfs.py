@@ -490,6 +490,23 @@ def test_system_attributes_that_lie_are_refused_not_read_past():
             fs._sa(buf, "t")
     with pytest.raises(dmu.DmuError, match="at most"):
         fs.read(zpl.Inode(5, size=zpl.MAX_READ + 1), 0, zpl.MAX_READ + 1)
+    with pytest.raises(dmu.DmuError, match="offset -1"):
+        fs.read(zpl.Inode(5, size=10), -1, 5)
+
+
+def test_a_block_of_the_wrong_size_is_taken_at_the_dnodes_and_said():
+    """A block that decompresses to fewer bytes than the dnode's block size (even none) cannot shift the file's
+    later bytes or stall the read: it is padded to the block size, and said; a longer one is cut."""
+    import types
+
+    from cdexp.zfs import dmu, zpl
+
+    fs, _sa, _s = _sa_fs()
+    node = dmu.Dnode(19, 17, 1, [], 4, 2, zpl.DMU_OT_SA, b"", b"")
+    blocks = {0: b"", 1: b"ab", 2: b"cdefgh"}
+    fs.os = types.SimpleNamespace(dnode=lambda n: node, block=lambda dn, blkid: blocks[blkid])
+    assert fs.read(zpl.Inode(9, size=12), 0, 12) == bytes(4) + b"ab" + bytes(2) + b"cdef"
+    assert sum("taken at 4" in p for p in fs.problems) == 3
 
 
 def test_a_spill_block_adds_attributes_and_a_conflict_is_said(monkeypatch):
@@ -528,10 +545,18 @@ def test_a_directory_loop_and_a_slash_in_a_name_are_said_and_kept_apart():
 
     fs, _sa, _s = _sa_fs()
     dirent = lambda kind, obj: kind << 60 | obj        # noqa: E731
-    zaps = {34: {"loop": dirent(zpl.DT_DIR, 34), "x/y": dirent(zpl.DT_REG, 40), ".": dirent(zpl.DT_REG, 41)}}
+    zaps = {34: {"loop": dirent(zpl.DT_DIR, 34), "x/y": dirent(zpl.DT_REG, 40), ".": dirent(zpl.DT_REG, 41),
+                 "hidden": dirent(zpl.DT_REG, 50)}, 50: {"inside\n": dirent(zpl.DT_DIR, 50)}}
+    dirs = {34, 50}
     fs.os = types.SimpleNamespace(dnode=lambda n: n, zap=lambda n: zaps[n])
+    fs.inode = lambda obj: zpl.Inode(obj, mode=zpl.S_IFDIR if obj in dirs else zpl.S_IFREG)
     paths = [p for p, _o, _k in fs.walk()]
-    assert sorted(paths) == [(".",), ("loop",), ("x/y",)]         # "loop" listed, not entered a second time
+    # "loop" listed, not entered a second time; "hidden", a directory whose entry says file, entered all the same
+    assert sorted(paths) == [(".",), ("hidden",), ("hidden", "inside\n"), ("loop",), ("x/y",)]
+    assert any("('hidden',): its entry says type 8, its object's mode says a directory: entered" in p
+               for p in fs.problems)
+    assert not any("\n" in p for p in fs.problems)              # the looping name is shown escaped
+    assert any("('hidden', 'inside\\n'): directory 50 reached again" in p for p in fs.problems)
     assert any("reached again" in p for p in fs.problems)
     assert any("'x/y', which ZFS does not write" in p for p in fs.problems)
     assert any("'.', which ZFS does not write" in p for p in fs.problems)
