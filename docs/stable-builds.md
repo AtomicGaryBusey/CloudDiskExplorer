@@ -116,6 +116,57 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261211: 2f96828c (named 2026-12-11)
+
+The fourth named build: the post-quantum evidence review's fixes, SHA-384 beside SHA-256, and ZFS read whole
+(datasets, RAID-Z, mirrors, stripes, clones, native encryption, earlier pool states, history, extended attributes).
+Commit `2f96828c3a7c5e182abf3f524c139cec81c4dd83`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,405 passed, 0 failed, 0 errors, 37 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, as the 46a7f579 run | 536 of 536 | 38.6 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,409 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15 met | 536 of 536 | 34.3 min |
+| Windows 11 ARM64 | 2 | (pending) | | | | |
+| Linux ARM64 | 2 | (pending) | | | | |
+
+Windows x64's 33 skips are the same set as at `stable-20261204c` (compared by a script there); one reason is worded
+differently. Its run had memory pressure from another agent's WSL VM on that machine during the sweep and docs, after
+the suite and validation had finished: no result was affected. Its validation comparison line named an earlier
+stopped attempt with no reports, so it compared nothing; the last real comparison there is `stable-20261204c`'s run.
+
+**The candidate before it:** `46a7f579`, not named. Its Mac run found one failure: `zfs-history` takes ZFS volumes,
+but the GUI's file-system names had no ZFS, so refusing it on another file system would have been a 500. Fixed in
+`2f96828c` (one line), which became the candidate. Windows ARM64 (per-commit set) passed both.
+
+**What it carries since `stable-20261204c`:**
+
+- **ZFS**: datasets and snapshots as volumes; mirrors, RAID-Z1/Z2 and stripes across disks (`zpool:A+B+C`); clones;
+  native encryption (AES-GCM and CCM, passphrase, raw and hex keys, the authenticated tree checked); gang blocks;
+  earlier pool states (`LABEL@txgN`); the pool's history (`zfs-history`); extended attributes as streams; SHA-512
+  and BLAKE3 block checksums checked (Skein and Edon-R still read unverified, and said).
+- **The post-quantum evidence review's fixes**: hash-set rows matched whole (a weak hash its row pairs with another
+  SHA-256 is a conflict, never set aside); preservation samples drawn from inside written ranges; the case report
+  checks every manifest row; EBS blocks only whole and checked.
+- **SHA-384 beside SHA-256** (never replacing it): export manifests' last column, custody records, `check-image`,
+  `check-archive` on L01 and AD1, the case record's whole-file SHA-384, hash sets naming a `sha384` column. A blank
+  SHA-384 in a manifest that has the column is a difference.
+- **pcap**: TLS hellos read whole, with whether the key exchange is post-quantum; **persistence**: SSH certificates,
+  `cert-authority` lines and key types this reader does not list.
+- MD5 and SHA-1 that identify data are made with `usedforsecurity=False`.
+- GPT partitions to their inclusive last LBA; whole-millisecond times judged on nanoseconds.
+
+**Its pair:** none yet. The MCP server's SHA-384 export work (`0e801c2`, a stable candidate in the Codex lead's
+review of 2026-12-11) needs a cdexp at or after `2eb00603`; this build is that. The MCP principal names the pair.
+
+**Open at this build:**
+
+- The signed evidence seal is designed in part (docs/design/evidence-seal-keys.md), not built.
+- Skein and Edon-R ZFS checksums are not computed; RAID-Z3, dRAID and dedup are not read.
+
+Not verified by any run: the cloud commands against live accounts; ZFS pools other than the eleven made on Ubuntu's
+OpenZFS 2.2.2 for the tests; a signed or packaged build.
+
+
 ### stable-20261204c: 17a5eb9a (named 2026-12-04)
 
 The third named build: the first in which an export can be tied to the folder a caller checked. Commit
