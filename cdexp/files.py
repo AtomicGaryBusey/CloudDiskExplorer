@@ -1185,10 +1185,10 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         parts = ["_"]
     if len(parts) > 1 and SEAL_NAME.fullmatch(parts[0]):
         # a folder at the top with a seal's name would stop the manifest's seal (the commit review of eb7c9769)
+        fitted = _fit(parts[0] + " (folder)", windows)        # still a name the examiner's file system takes
         if why is not None:
-            why.append(f"renamed: folder {parts[0]!r} written as {parts[0] + ' (folder)'!r} (the name of the "
-                       f"manifest's seal)")
-        parts = [parts[0] + " (folder)", *parts[1:]]
+            why.append(f"renamed: folder {parts[0]!r} written as {fitted!r} (the name of the manifest's seal)")
+        parts = [fitted, *parts[1:]]
     placed = _directory_parts(root, parts, anchor)
     if why is not None:
         why.extend(f"renamed: folder {before!r} written as {after!r} (a file in the output folder has its name)"

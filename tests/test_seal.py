@@ -182,3 +182,7 @@ def test_a_file_in_the_seals_place_stops_sealing_and_an_export_never_takes_a_sea
     under = files.safe_destination(out, {"path": "/cdexp-manifest.csv.seal.json/x.txt", "deleted": 0, "ref": 9}, set(),
                                    why=why)
     assert under.parent.name == "cdexp-manifest.csv.seal.json (folder)" and under.name == "x.txt"   # a folder too
+    long = "cdexp-manifest.csv.seal-" + "a" * (255 - len("cdexp-manifest.csv.seal-.json")) + ".json"
+    assert len(long) == 255 and files.SEAL_NAME.fullmatch(long)
+    fitted = files.safe_destination(out, {"path": f"/{long}/y.txt", "deleted": 0, "ref": 10}, set()).parent.name
+    assert len(fitted.encode()) <= 255 and not files.SEAL_NAME.fullmatch(fitted) and fitted.endswith(" (folder)")
