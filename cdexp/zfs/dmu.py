@@ -73,9 +73,10 @@ def parse_dnode(raw: bytes, order: str = "little") -> Dnode:
 class ObjectSet:
     """An object set from its root block pointer: its meta-dnode and the objects it holds."""
 
-    def __init__(self, read_at, bp: blkptr.BlockPointer, problems: list | None = None):
-        self.read_at, self.problems = read_at, problems if problems is not None else []
-        block = blkptr.read(read_at, bp, self.problems)
+    def __init__(self, read_at, bp: blkptr.BlockPointer, problems: list | None = None, key=None):
+        """`key`: an encrypted dataset's crypt.DatasetKey, for its encrypted blocks."""
+        self.read_at, self.problems, self.key = read_at, problems if problems is not None else [], key
+        block = blkptr.read(read_at, bp, self.problems, key)
         self.order = "little" if bp.little else "big"
         self.meta = parse_dnode(block[:DNODE_SLOT], self.order)
         self.os_type, = struct.unpack_from("<Q" if bp.little else ">Q", block, 512 + 192)
@@ -97,7 +98,7 @@ class ObjectSet:
             key = bytes(bp.raw)
             ind = self._cache.get(key)
             if ind is None:
-                ind = blkptr.read(self.read_at, bp, self.problems)
+                ind = blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None))
                 if len(self._cache) > 256:
                     self._cache.clear()
                 self._cache[key] = ind
@@ -106,7 +107,7 @@ class ObjectSet:
             bp = blkptr.parse(ind[slot * 128:slot * 128 + 128], self.order)
         if bp.hole:
             return bytes(dnode.datablksz)
-        return blkptr.read(self.read_at, bp, self.problems)
+        return blkptr.read(self.read_at, bp, self.problems, getattr(self, "key", None))
 
     def dnode(self, number: int) -> Dnode:
         size = self.meta.datablksz or 16384

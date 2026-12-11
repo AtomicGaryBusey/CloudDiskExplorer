@@ -125,7 +125,8 @@ class FileSystem:
         attrs = self._sa(node.bonus, where)
         if node.raw[7] & SPILL_FLAG:
             spill = blkptr.parse(node.raw[len(node.raw) - 128:], self.os.order)
-            for name, value in self._sa(blkptr.read(self.os.read_at, spill, self.problems), where + " spill").items():
+            spilled = blkptr.read(self.os.read_at, spill, self.problems, getattr(self.os, "key", None))
+            for name, value in self._sa(spilled, where + " spill").items():
                 if name in attrs and attrs[name] != value:      # ZFS keeps an attribute in one place: said, not chosen
                     self.problems.append(f"{where}: {name} in both the bonus and the spill block, with different "
                                          f"values: the bonus's is used")

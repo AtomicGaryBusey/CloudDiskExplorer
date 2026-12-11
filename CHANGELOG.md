@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS native encryption: a dataset opened with its passphrase (2026-12-10)
+- A ZFS dataset with native encryption is listed locked (`encryption` `zfs`) until its passphrase is given:
+  `cdexp unlock DISK -v PART:zfsID --password-file FILE`, or Unlock… in the GUI (`password` or `passphrase`). The key
+  is unwrapped as OpenZFS does, each block decrypted with its own derived key and its GCM tag checked, and the
+  passphrase saved as an APFS password is (0600). A wrong passphrase is said as such. Checked on an AES-256-GCM
+  dataset OpenZFS 2.2.2 made: every file identical. CCM suites and key files are refused by name. Feature
+  `zfs-encryption`. Also: a checksum on a block with the crypt bit is checked as OpenZFS stores it (two words, a
+  fletcher one with its last two folded in).
+
 ### ZFS: RAID-Z2, stripes and clones (2026-12-10)
 - RAID-Z2 (and RAID-Z3) with two disks missing: the lost columns rebuilt from P and Q (OpenZFS's Reed-Solomon Q
   over GF(2^8)), checked on a RAID-Z2 of five files with every pair left out, and one of three disks from any one.

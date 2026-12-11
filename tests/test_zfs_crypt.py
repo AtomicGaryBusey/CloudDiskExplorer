@@ -1,0 +1,187 @@
+"""ZFS native encryption (cdexp/zfs/crypt.py): tank2/enc, AES-256-GCM with a passphrase, made by OpenZFS 2.2.2
+(tests/fixtures/zfs/make-pools.sh, whose passphrase is the fixture's own, `cdexp-zfs-test`)."""
+
+import hashlib
+import io
+import lzma
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from cdexp import cli  # noqa: E402
+from cdexp.disk import get_volume, volumes  # noqa: E402
+from cdexp.zfs import blkptr, crypt, dmu, dsl, label  # noqa: E402
+from cdexp.zfs.volume import ZfsFS, ZfsLocked, ZfsWrongPassword  # noqa: E402
+from test_gui import env, server  # noqa: E402,F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "zfs"
+PASSPHRASE = "cdexp-zfs-test"
+ENC = "0:zfs68"
+
+
+def _want() -> dict:
+    out = {}
+    for line in (FIXTURES / "tank2.sha256").read_text().splitlines():
+        digest, path = line.split(None, 1)
+        if path.startswith("./enc/"):
+            out[path[len("./enc/"):]] = digest
+    return out
+
+
+@pytest.fixture(scope="module")
+def tank2(tmp_path_factory):
+    path = tmp_path_factory.mktemp("zfsenc") / "tank2.img"
+    path.write_bytes(lzma.decompress((FIXTURES / "tank2.img.xz").read_bytes()))
+    yield path
+    path.unlink()
+
+
+def _mos(path):
+    data = path.read_bytes()
+    entries, = struct.unpack_from("<Q", data, 512 + 72)
+    first, last = struct.unpack_from("<QQ", data, entries * 512 + 32)
+    part = data[first * 512:(last + 1) * 512]
+
+    def read_at(offset, length):
+        return part[offset:offset + length]
+    ub = label.read(read_at, len(part)).active
+    return read_at, dmu.ObjectSet(read_at, blkptr.parse(ub.rootbp, ub.byteorder))
+
+
+def _key_entries(path):
+    read_at, mos = _mos(path)
+    enc = next(d for d in dsl.datasets(mos, "tank2") if d.name == "tank2/enc")
+    key_obj = mos.zap(mos.dnode(enc.dir_obj))["com.datto:crypto_key_obj"]
+    return read_at, mos, enc, dict(mos.zap(mos.dnode(key_obj)))
+
+
+def test_the_passphrase_unwraps_the_key_and_a_wrong_one_is_said(tank2):
+    """PBKDF2-HMAC-SHA1 over the key object's salt gives the wrapping key, and AES-GCM with the GUID, suite and
+    version as authenticated data gives a 32-byte master key and a 64-byte HMAC key. A wrong passphrase fails the
+    tag and says so; a key format, suite or cost this does not read is refused by name, not tried."""
+    _read_at, _mos_, _enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    assert len(key.master) == 32 and len(key.hmac) == 64 and key.suite == 8
+    with pytest.raises(crypt.KeyError_, match="the passphrase does not open"):
+        crypt.unwrap(entries, b"cdexp-zfs-tesT")
+    for change, words in [({"keyformat": 1}, "not a passphrase"), ({"DSL_CRYPTO_SUITE": 5}, "CCM keys"),
+                          ({"DSL_CRYPTO_SUITE": 99}, "suite 99"), ({"pbkdf2iters": 0}, "0 PBKDF2 iterations"),
+                          ({"pbkdf2iters": 10**9}, "PBKDF2 iterations"),
+                          ({"DSL_CRYPTO_MASTER_KEY_1": b"short"}, "not the sizes")]:
+        with pytest.raises(crypt.KeyError_, match=words):
+            crypt.unwrap({**entries, **change}, PASSPHRASE.encode())
+
+
+def test_an_encrypted_dataset_is_locked_then_read_with_its_passphrase(tank2):
+    """Listed and locked without its passphrase (cdexp_encrypted "zfs"); a wrong one is said; with the right one every
+    file reads to the hash the VM recorded, its attributes from the encrypted system attributes."""
+    from cdexp import disk
+
+    d = disk.open_source(str(tank2))
+    vol = next(v for v in volumes(d) if v.label == ENC)
+    assert vol.fs is None and vol.fh.cdexp_encrypted == "zfs"
+    with pytest.raises(ZfsLocked):
+        ZfsFS(vol.fh, 68)
+    with pytest.raises(ZfsWrongPassword):
+        ZfsFS(vol.fh, 68, password="wrong")
+    fs = ZfsFS(vol.fh, 68, password=["wrong", PASSPHRASE])          # several, tried in turn
+    got, modes = {}, set()
+    for e in fs.entries():
+        if e.kind == "file":
+            got[e.path[1:]] = hashlib.sha256(fs.open(e).read()).hexdigest()
+            modes.add(e.attributes)
+    assert got == _want() and modes == {0o100644} and fs.problems == []
+    d.close()
+
+
+def test_a_block_whose_tag_does_not_hold_is_refused(tank2):
+    """A real encrypted block decrypts with its own tag; the same block with one bit of its stored tag changed (the
+    checksum, over the ciphertext, still holds) is refused, never given as data."""
+    read_at, _mos_, enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
+    bp = next(b for obj in range(1, 200) for b in (os_.dnode(obj).blkptrs if os_.dnode(obj).type == 19 else [])
+              if b.ciphertext and not b.hole)
+    stored = read_at(blkptr.VDEV_DATA_START + bp.dvas[0].offset, bp.psize)
+    assert blkptr.verify(bp, stored)
+    crypt.decrypt(key, bp.raw, bp.little, bp.type, stored)
+    bent = bytearray(bp.raw)
+    bent[127] ^= 1
+    with pytest.raises(blkptr.BlockError, match="tag does not hold"):
+        crypt.decrypt(key, bytes(bent), bp.little, bp.type, stored)
+    with pytest.raises(blkptr.BlockError, match="its dataset's key is not given"):
+        blkptr.read(read_at, bp)
+
+
+def test_the_cli_unlocks_an_encrypted_dataset(tank2, env, monkeypatch, capsys):  # noqa: F811
+    cli.main(["add", "pool", str(tank2)])
+    with pytest.raises(SystemExit, match=rf"zfs-encrypted; unlock it first with `cdexp unlock pool -v {ENC}"):
+        cli.main(["ls", "pool", "-v", ENC, "/"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("wrong\n"))
+    with pytest.raises(SystemExit, match="the passphrase does not open this ZFS dataset"):
+        cli.main(["unlock", "pool", "-v", ENC, "--password-stdin"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"wrong\n{PASSPHRASE}\n"))       # tried in order
+    cli.main(["unlock", "pool", "-v", ENC, "--password-stdin"])
+    with pytest.raises(SystemExit, match="is a ZFS dataset without native encryption"):
+        cli.main(["unlock", "pool", "-v", "0:zfs54", "--passphrase", "x"])
+    disk = cli.open_any(str(tank2))
+    unlocked = get_volume(disk, ENC, keys=cli.load_keys("pool"))
+    assert (unlocked.encryption, unlocked.unlocked, unlocked.fs_type) == ("zfs", True, "zfs")
+    capsys.readouterr()
+    cli.main(["info", "pool"])
+    assert "zfs (key saved)" in capsys.readouterr().out
+    disk.close()
+
+
+def test_the_gui_unlocks_an_encrypted_dataset(tank2, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "gui-pool", "url": str(tank2)}, expect=201)
+    vols = {v["label"]: v for v in server.json("GET", "/api/disks/gui-pool")["volumes"]}
+    assert vols[ENC]["encryption"] == "zfs" and vols[ENC]["locked"]
+    base = f"/api/disks/gui-pool/volumes/{ENC}"
+    assert server.json("GET", f"{base}/ls?path=/", expect=423)["code"] == "locked"
+    assert server.json("POST", f"{base}/unlock", {"passphrase": "wrong-guess"}, expect=422)["code"] == "bad_key"
+    assert server.json("POST", f"{base}/unlock", {"passphrase": PASSPHRASE})["encryption"] == "zfs"
+    vols = {v["label"]: v for v in server.json("GET", "/api/disks/gui-pool")["volumes"]}
+    assert vols[ENC]["fs_type"] == "zfs" and not vols[ENC]["locked"]
+    assert "unlocked with the saved passphrase" in vols[ENC]["description"]
+    job = server.json("POST", f"{base}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    names = {e["name"] for e in server.json("GET", f"{base}/ls?path=/")}
+    assert names >= {"hello.txt", "text.txt"}
+    bodies = b"".join(server.bodies)
+    assert PASSPHRASE.encode() not in bodies and b"wrong-guess" not in bodies
+    server.json("POST", "/api/disks/gui-pool/volumes/0:zfs54/unlock", {"password": "x"}, expect=409)
+
+
+def test_a_dnode_block_is_authenticated_whole(tank2):
+    """The commit review of d1a48120: a dnode block's encrypted bonus areas (each file's attributes) were decrypted
+    without their tag. Now the tag is checked over them and over the authenticated rest, rebuilt as OpenZFS builds
+    it: a real dnode block passes, and one changed bit in an encrypted bonus, in a dnode's core or in a block
+    pointer's properties is refused."""
+    read_at, _mos_, enc, entries = _key_entries(tank2)
+    key = crypt.unwrap(entries, PASSPHRASE.encode())
+    os_ = dmu.ObjectSet(read_at, enc.bp, key=key)
+    meta = os_.meta
+    bp = meta.blkptrs[0]
+    for _level in range(meta.nlevels - 1):              # down to the first level-0 dnode block
+        child = blkptr.read(read_at, bp, None, key)
+        bp = blkptr.parse(child[:128])
+    assert bp.type == crypt.DNODE_TYPE and bp.level == 0 and bp.ciphertext
+    stored = read_at(blkptr.VDEV_DATA_START + bp.dvas[0].offset, bp.psize)
+    from cdexp.zfs.blkptr import decompress
+
+    plain = decompress(bp, crypt.decrypt(key, bp.raw, bp.little, bp.type, stored))
+    assert plain[:1] != b"\0" or any(plain[512 * i] for i in range(len(plain) // 512))
+    if bp.compression not in (0, 2):
+        pytest.skip("the dnode block is compressed: its stored bytes are not dnodes to bend in place")
+    sa_dnode = next(i for i in range(len(stored) // 512) if stored[512 * i] and stored[512 * i + 4] == 44)
+    at = 512 * sa_dnode
+    for where in (at + 64 + 128 + 5, at + 10, at + 64 + 48):    # encrypted bonus, bonuslen, a pointer's blk_prop
+        bent = bytearray(stored)
+        bent[where] ^= 1
+        with pytest.raises(blkptr.BlockError, match="tag does not hold"):
+            crypt.decrypt(key, bp.raw, bp.little, bp.type, bytes(bent))

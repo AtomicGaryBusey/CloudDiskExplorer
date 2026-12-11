@@ -64,6 +64,11 @@ class BlockPointer:
     cksum: tuple
 
     @property
+    def ciphertext(self) -> bool:
+        """A level-0 block of an encrypted type with the crypt bit: its stored bytes are ciphertext."""
+        return self.encrypted and self.level == 0 and not self.embedded and _encrypted_type(self.type)
+
+    @property
     def hole(self) -> bool:
         return not self.embedded and all(d.asize == 0 and d.offset == 0 for d in self.dvas)
 
@@ -85,9 +90,18 @@ def parse(raw: bytes, order: str = "little") -> BlockPointer:
     for i in range(3):
         w0, w1 = words[2 * i], words[2 * i + 1]
         dvas.append(Dva(w0 >> 32, (w1 & ((1 << 63) - 1)) << 9, (w0 & 0xFFFFFF) << 9, bool(w1 >> 63)))
+    kind, level, crypt = prop >> 48 & 0xFF, prop >> 56 & 0x1F, bool(prop >> 61 & 1)
+    if crypt and level == 0 and _encrypted_type(kind):
+        dvas = dvas[:2]         # the third DVA's words are the block's salt and IV (crypt.params)
     return BlockPointer(raw, [d for d in dvas if d.asize], ((prop & 0xFFFF) + 1) << 9, ((prop >> 16 & 0xFFFF) + 1) << 9,
-                        prop >> 32 & 0x7F, prop >> 40 & 0xFF, prop >> 48 & 0xFF, prop >> 56 & 0x1F, little, False,
-                        bool(prop >> 61 & 1), bool(prop >> 62 & 1), words[10], words[11], tuple(words[12:16]))
+                        prop >> 32 & 0x7F, prop >> 40 & 0xFF, kind, level, little, False,
+                        crypt, bool(prop >> 62 & 1), words[10], words[11], tuple(words[12:16]))
+
+
+def _encrypted_type(kind: int) -> bool:
+    from .crypt import is_encrypted_type
+
+    return is_encrypted_type(kind)
 
 
 def fletcher4(data: bytes, little: bool) -> tuple:
@@ -107,10 +121,14 @@ def _sha256_words(data: bytes) -> tuple:
 
 def verify(bp: BlockPointer, data: bytes) -> bool | None:
     """True or False for a checksum this reader computes; None for one it does not (said by the caller)."""
+    # with the crypt bit (but not on an object set, which keeps its MACs inside itself), checksum words 2 and 3 are a
+    # MAC: a cryptographic checksum keeps its first two words, a fletcher one folds its last two into them (XOR)
+    crypt = bp.encrypted and bp.type != 11
     if bp.checksum == 7 or bp.checksum == 1:
-        return fletcher4(data, bp.little) == bp.cksum
+        a, b, c, d = fletcher4(data, bp.little)
+        return (a ^ c, b ^ d) == bp.cksum[:2] if crypt else (a, b, c, d) == bp.cksum
     if bp.checksum == 8:
-        return _sha256_words(data) == bp.cksum
+        return _sha256_words(data)[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
     if bp.checksum == 2:
         return True
     return None
@@ -220,15 +238,23 @@ def _embedded_payload(bp: BlockPointer) -> bytes:
     return (raw[0:48] + raw[56:80] + raw[88:128])[:bp.psize]
 
 
-def read(read_at, bp: BlockPointer, problems: list | None = None) -> bytes:
+def _plain(bp: BlockPointer, data: bytes, key) -> bytes:
+    if not bp.ciphertext:
+        return data
+    from .crypt import decrypt
+
+    return decrypt(key, bp.raw, bp.little, bp.type, data)
+
+
+def read(read_at, bp: BlockPointer, problems: list | None = None, key=None) -> bytes:
     """The block's logical bytes: an embedded pointer's own data, or the first DVA whose copy's checksum holds,
     decompressed. `read_at(offset, length)` reads the vdev (one vdev here: Z-4 adds the rest)."""
     if bp.embedded:
         return decompress(bp, _embedded_payload(bp))
     if bp.hole:
         return bytes(min(bp.lsize, MAX_BLOCK))
-    if bp.encrypted:
-        raise BlockError("the block is encrypted (native encryption: Z-6)")
+    if bp.ciphertext and key is None:
+        raise BlockError("the block is encrypted (native encryption): its dataset's key is not given")
     if bp.psize > MAX_BLOCK:
         raise BlockError(f"a physical size of {bp.psize} bytes")
     unverified = None
@@ -247,14 +273,14 @@ def read(read_at, bp: BlockPointer, problems: list | None = None) -> bytes:
             continue
         ok = verify(bp, data)
         if ok:
-            return decompress(bp, data)
+            return decompress(bp, _plain(bp, data, key))
         if ok is None and unverified is None:
             unverified = data
     if unverified is not None:
         if problems is not None:
             problems.append(f"a block's {CHECKSUMS.get(bp.checksum, bp.checksum)} checksum is not computed here: "
                             f"read unverified")
-        return decompress(bp, unverified)
+        return decompress(bp, _plain(bp, unverified, key))
     if away and len(away) == len(bp.dvas):
         raise BlockError(f"every copy of the block is on a vdev not given ({', '.join(map(str, sorted(set(away))))})")
     raise BlockError(f"no copy of the block (of {len(bp.dvas)}) has a checksum that holds"

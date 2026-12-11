@@ -142,10 +142,13 @@ def detect_filesystem(fh, tree: str | None = None):
             fh.cdexp_unreadable = str(exc)
             return None, None
     if tree is not None and tree.startswith("zfs:"):   # one dataset or snapshot of a pool (zfs/volume.py)
-        from .zfs.volume import ZfsError, ZfsFS
+        from .zfs.volume import ZfsError, ZfsFS, ZfsLocked
 
         try:
             return "zfs", ZfsFS(fh, int(tree[4:]))
+        except ZfsLocked:
+            fh.cdexp_encrypted = "zfs"   # native encryption: its passphrase opens it (apply_saved_password)
+            return None, None
         except (ZfsError, OSError) as exc:
             fh.cdexp_unreadable = str(exc)
             return None, None
@@ -918,7 +921,7 @@ def merged_data_label(label: str) -> str | None:
 
 def apply_saved_password(vol: Volume, saved: dict | None) -> None:
     """Reopen a volume encrypted at the file system's level with the password(s) `cdexp unlock` saved: an archive (an
-    encrypted file list, or encrypted members) or an encrypted APFS volume."""
+    encrypted file list, or encrypted members), an encrypted APFS volume, or a ZFS dataset with native encryption."""
     password = (saved or {}).get("passwords") or (saved or {}).get("password")
     if password is None:
         return
@@ -935,6 +938,13 @@ def apply_saved_password(vol: Volume, saved: dict | None) -> None:
         try:
             vol.fs_type, vol.fs = "apfs", ApfsFS(vol.fh, int(vol.tree[5:]), password=password)
         except AppleError as exc:
+            vol.fh.cdexp_unreadable = str(exc)
+    elif (vol.tree or "").startswith("zfs:") and vol.fs is None:
+        from .zfs.volume import ZfsError, ZfsFS
+
+        try:
+            vol.fs_type, vol.fs = "zfs", ZfsFS(vol.fh, int(vol.tree[4:]), password=password)
+        except ZfsError as exc:
             vol.fh.cdexp_unreadable = str(exc)
     elif (vol.tree or "").startswith("apfsmac:") and vol.fs is None:
         from .apple import AppleError, MergedMacFS
@@ -1279,10 +1289,11 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 return f"{vol.encryption}:locked"
         vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
         apply_saved_password(vol, keys.get(vol.label) or keys.get(merged_data_label(vol.label) or ""))
-        if getattr(vol.fh, "cdexp_encrypted", None) == "apfs":   # encrypted inside the file system: its password opens it
-            vol.encryption, vol.unlocked = "apfs", vol.fs is not None
+        inside = getattr(vol.fh, "cdexp_encrypted", None)
+        if inside in ("apfs", "zfs"):   # encrypted inside the file system: its password opens it
+            vol.encryption, vol.unlocked = inside, vol.fs is not None
             if not vol.unlocked:
-                return "apfs:locked"
+                return f"{inside}:locked"
         kind = vol.fs_type
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 

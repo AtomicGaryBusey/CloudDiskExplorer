@@ -8,7 +8,7 @@ What is read: a pool of one top-level vdev that is a disk or a file (research ba
 (Z-4: each side holds every block at the same offsets, so one disk is read alone, and the description says which
 side), or a RAID-Z vdev whose disks are given together as one source, ``zpool:DISK+DISK+...`` (each disk's partition
 matched to its place in the vdev by the GUID in its own label; one disk not given is rebuilt from parity: raidz.py).
-A pool of several top-level vdevs is listed, said, and not read yet (Z-4); a dataset with native encryption is listed, said and
+A pool of several top-level vdevs is read too, each block from its own vdev; a dataset with native encryption is listed, said and
 not read yet (Z-6). Nothing is hidden for being one of these: each is a volume of its own whose description says why it
 is not readable.
 
@@ -34,6 +34,14 @@ MAX_TOP_VDEVS = 256
 
 class ZfsError(ValueError):
     pass
+
+
+class ZfsLocked(ZfsError):
+    """A dataset with native encryption, opened without its passphrase."""
+
+
+class ZfsWrongPassword(ZfsError):
+    """A passphrase that does not open the dataset's key."""
 
 
 def _reader(fh):
@@ -280,11 +288,13 @@ def _ns(pair) -> int | None:
 class ZfsFS:
     """One dataset or snapshot of the pool on `fh`, by its dataset object."""
 
-    def __init__(self, fh, obj: int):
+    def __init__(self, fh, obj: int, password: str | list | None = None):
+        """`password`: an encrypted dataset's passphrase (or several, tried in turn)."""
         from ..erofs import Entry
 
         self.Entry = Entry
         self.pool = Pool(fh)
+        self.key = None
         self.problems = self.pool.problems
         self.unreadable: dict[str, str] = {}
         if self.pool.not_read:
@@ -294,9 +304,12 @@ class ZfsFS:
             raise ZfsError(f"no dataset {obj} in pool {self.pool.name!r}")
         self.dataset = found[0]
         if self.dataset.bp.encrypted:
-            raise ZfsError("native encryption (ZFS's own; its keys are not read yet)")
+            if password is None:
+                raise ZfsLocked("native encryption: its passphrase opens it (cdexp unlock, or Unlock… in the GUI)")
+            self.key = self._key(password)
         try:
-            self.fs = zpl.FileSystem(dmu.ObjectSet(self.pool.read_at, self.dataset.bp, self.problems), self.problems)
+            self.fs = zpl.FileSystem(dmu.ObjectSet(self.pool.read_at, self.dataset.bp, self.problems, self.key),
+                                     self.problems)
             root = self.fs.inode(self.fs.root)
         except ERRORS as exc:
             raise ZfsError(f"{self.dataset.name!r}: not read: {exc}") from None
@@ -306,6 +319,34 @@ class ZfsFS:
                                 gid=root.gid, links=root.links)
         self._entries = None
         self._by_ref: dict = {}
+
+    def _key(self, password):
+        """The dataset's key, unwrapped with the passphrase from its DSL Crypto Key object. A child of an encryption
+        root keeps the passphrase's salt and iterations on the root's key object, so they are taken from there."""
+        from . import crypt
+
+        mos = self.pool.mos
+        try:
+            key_obj = mos.zap(mos.dnode(self.dataset.dir_obj)).get("com.datto:crypto_key_obj")
+            if not isinstance(key_obj, int):
+                raise ZfsError("an encrypted dataset whose directory names no key object")
+            entries = dict(mos.zap(mos.dnode(key_obj)))
+            root = entries.get("DSL_CRYPTO_ROOT_DDOBJ")
+            if "pbkdf2salt" not in entries and isinstance(root, int) and root != self.dataset.dir_obj:
+                root_key = mos.zap(mos.dnode(root)).get("com.datto:crypto_key_obj")
+                if isinstance(root_key, int):
+                    for name, value in mos.zap(mos.dnode(root_key)).items():
+                        if name in ("keyformat", "pbkdf2salt", "pbkdf2iters"):
+                            entries.setdefault(name, value)
+        except ERRORS as exc:
+            raise ZfsError(f"its key object not read: {exc}") from None
+        for one in password if isinstance(password, list) else [password]:
+            try:
+                return crypt.unwrap(entries, one.encode("utf-8") if isinstance(one, str) else one)
+            except crypt.KeyError_ as exc:
+                if "does not open" not in str(exc):
+                    raise ZfsError(str(exc)) from None
+        raise ZfsWrongPassword("the passphrase does not open this dataset's key")
 
     def describe(self) -> str:
         what = "snapshot" if self.dataset.snapshot else "dataset"

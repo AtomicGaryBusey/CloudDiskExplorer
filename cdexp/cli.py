@@ -2452,8 +2452,8 @@ def cmd_info(args):
         where = f"@{vol.offset}" if vol.offset is not None else ""
         kind = vol.fs_type or "-"
         encryption = detect_encryption(vol.fh) if not vol.fs_type else None
-        if not vol.fs_type and getattr(vol.fh, "cdexp_encrypted", None) == "apfs":
-            encryption = "apfs"   # encrypted inside the file system (FileVault)
+        if not vol.fs_type and getattr(vol.fh, "cdexp_encrypted", None) in ("apfs", "zfs"):
+            encryption = vol.fh.cdexp_encrypted   # encrypted inside the file system (FileVault, ZFS native)
         if not vol.fs_type and not encryption and vol.size > 2 << 30:
             if detached is ...:
                 detached = find_detached_header(all_vols)
@@ -5070,6 +5070,26 @@ def _unlock_apfs(args, disk, vol) -> None:
     raise SystemExit(f"volume {args.volume}: the password does not unlock this APFS volume")
 
 
+def _unlock_zfs(args, disk, vol) -> None:
+    """Check and save the passphrase of a ZFS dataset with native encryption."""
+    from .zfs.volume import ZfsError, ZfsFS, ZfsWrongPassword
+
+    passwords = [args.passphrase] if args.passphrase else _read_password(args, "ZFS dataset")
+    for password in passwords:
+        try:
+            fs = ZfsFS(vol.fh, int(vol.tree[4:]), password=password)
+        except ZfsWrongPassword:
+            continue
+        except ZfsError as exc:     # the dataset's own reason (a key format not read yet); never the passphrase
+            raise SystemExit(f"volume {args.volume}: {exc}") from None
+        path = save_key(args.disk, args.volume, {"password": password})
+        log(f"unlocked: {fs.describe()}")
+        log(f"passphrase saved to {path} ({private.SAID})")
+        disk.close()
+        return
+    raise SystemExit(f"volume {args.volume}: the passphrase does not open this ZFS dataset")
+
+
 def _unlock_image(args, source: str) -> None:
     """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle), of a
     LUKS-encrypted qcow2 image, of an encrypted AFF4 container, or of an encrypted AD1."""
@@ -5185,6 +5205,11 @@ def cmd_unlock(args):
         if getattr(vol.fh, "cdexp_encrypted", None) != "apfs":
             raise SystemExit(f"volume {args.volume} is an APFS volume that is not encrypted")
         return _unlock_apfs(args, disk, vol)
+    if (vol.tree or "").startswith("zfs:"):
+        detect_filesystem(vol.fh, vol.tree)
+        if getattr(vol.fh, "cdexp_encrypted", None) != "zfs":
+            raise SystemExit(f"volume {args.volume} is a ZFS dataset without native encryption")
+        return _unlock_zfs(args, disk, vol)
     if args.password_file or args.password_stdin:
         raise SystemExit("--password-file and --password-stdin are for archives and encrypted Apple disk images "
                          "(-v image); this volume is neither")

@@ -623,8 +623,10 @@ class VolumeState:
                     from ..disk import apply_saved_password
 
                     apply_saved_password(vol, saved)
-                    if getattr(vol.fh, "cdexp_encrypted", None) == "apfs" and vol.fs is None:
-                        raise ApiError(423, f"volume {self.label} is an encrypted APFS volume; unlock it with Unlock… "
+                    inside = getattr(vol.fh, "cdexp_encrypted", None)
+                    if inside in ("apfs", "zfs") and vol.fs is None:
+                        what = "an encrypted APFS volume" if inside == "apfs" else "a ZFS dataset with native encryption"
+                        raise ApiError(423, f"volume {self.label} is {what}; unlock it with Unlock… "
                                             f"in the GUI or `cdexp unlock {self.disk_state.name} -v {self.label}`",
                                        "locked")
                     if vol.encryption:
@@ -851,10 +853,11 @@ class DiskState:
             vol = next((v for v in volumes(view, detect=False) if v.label == label), None)
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
-            if (vol.tree or "").startswith("apfs:"):
+            if (vol.tree or "").startswith(("apfs:", "zfs:")):
+                opener = self._unlock_apfs if vol.tree.startswith("apfs:") else self._unlock_zfs
                 for n, one in enumerate(password if isinstance(password, list) else [password]):
                     try:
-                        return self._unlock_apfs(vol, label, one, save)
+                        return opener(vol, label, one, save)
                     except ApiError as exc:
                         if exc.code != "bad_key" or n == len(password) - 1 or not isinstance(password, list):
                             raise
@@ -895,6 +898,42 @@ class DiskState:
         saved = self.store_key(label, {"password": password}, save)
         self.invalidate(label)
         return {"unlocked": True, "encryption": "apfs", "fs_type": "apfs", "saved": saved}
+
+    def _unlock_zfs(self, vol, label: str, password: str, save: bool = True) -> dict:
+        """A ZFS dataset's passphrase (call with unlock_lock held): checked, then saved."""
+        from ..zfs.volume import ZfsError, ZfsFS, ZfsWrongPassword
+
+        detect_filesystem(vol.fh, vol.tree)
+        if getattr(vol.fh, "cdexp_encrypted", None) != "zfs":
+            raise ApiError(409, f"volume {label} is a ZFS dataset without native encryption", "not_encrypted")
+        try:
+            ZfsFS(vol.fh, int(vol.tree[4:]), password=password)
+        except ZfsWrongPassword:
+            self._failures.setdefault(label, []).append(time.monotonic())
+            raise ApiError(422, "the passphrase does not open this ZFS dataset", "bad_key") from None
+        except ZfsError as exc:     # the dataset's own reason; never holds the passphrase
+            raise ApiError(422, f"this ZFS dataset cannot be unlocked: {exc}", "unsupported") from None
+        self._failures.pop(label, None)
+        saved = self.store_key(label, {"password": password}, save)
+        self.invalidate(label)
+        return {"unlocked": True, "encryption": "zfs", "fs_type": "zfs", "saved": saved}
+
+    def _zfs_state(self, vol, keys: dict):
+        """(encryption, locked, fs_type, description) of a ZFS dataset: "zfs" and locked when it uses native
+        encryption and no saved passphrase opens it."""
+        if getattr(vol.fh, "cdexp_encrypted", None) != "zfs":
+            return None, False, vol.fs_type, vol.description
+        from ..zfs.volume import ZfsError, ZfsFS
+
+        password = keys.get(vol.label, {}).get("password")
+        if password is not None:
+            try:
+                ZfsFS(vol.fh, int(vol.tree[4:]), password=password)
+                return "zfs", False, "zfs", f"{vol.description} (unlocked with the saved passphrase)"
+            except ZfsError:
+                pass
+        return ("zfs", True, None, f"{vol.description}, locked: unlock it here or run "
+                                   f"`cdexp unlock {self.name} -v {vol.label}`")
 
     def _apfs_state(self, vol, keys: dict):
         """(encryption, locked, fs_type, description) of an APFS volume: "apfs" and locked when it is encrypted and no
@@ -1055,8 +1094,9 @@ class DiskState:
                 known = self._known()
                 all_vols = volumes(view)
                 for vol in all_vols:
-                    if (vol.tree or "").startswith(("archive:", "apfs:")):
-                        state = self._archive_state if vol.tree.startswith("archive:") else self._apfs_state
+                    if (vol.tree or "").startswith(("archive:", "apfs:", "zfs:")):
+                        state = self._archive_state if vol.tree.startswith("archive:") else \
+                            self._zfs_state if vol.tree.startswith("zfs:") else self._apfs_state
                         encryption, locked, fs_type, description = state(vol, keys)
                         vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                                      "description": description, "offset": vol.offset, "encryption": encryption,

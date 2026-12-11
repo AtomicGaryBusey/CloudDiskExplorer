@@ -58,6 +58,7 @@ class Dataset:
     bp: blkptr.BlockPointer
     referenced: int
     origin: str | None = None     # a clone's: the snapshot it was made from (its name, or its object when not listed)
+    dir_obj: int = 0              # its DSL directory (whose ZAP names an encrypted dataset's key object)
 
 
 def _u64(bonus: bytes, at: int, order: str) -> int:
@@ -109,6 +110,7 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
             head, children_zap = _u64(bonus, 8, mos.order), _u64(bonus, 32, mos.order)
             if head:
                 ds = _dataset(mos, head, name, False)
+                ds.dir_obj = dir_obj
                 out.append(ds)
                 origins[head] = _u64(bonus, 24, mos.order)
                 snapnames = _u64(mos.dnode(head).bonus, 32, mos.order)
@@ -119,7 +121,9 @@ def datasets(mos: dmu.ObjectSet, pool_name: str, problems: list | None = None) -
                                             f"not read")
                             break
                         if isinstance(obj, int):
-                            out.append(_dataset(mos, obj, f"{name}@{_part(snap, problems, name)}", True))
+                            snapshot = _dataset(mos, obj, f"{name}@{_part(snap, problems, name)}", True)
+                            snapshot.dir_obj = dir_obj
+                            out.append(snapshot)
             children = mos.zap(mos.dnode(children_zap)) if children_zap else {}
         except (dmu.DmuError, blkptr.BlockError) as exc:
             problems.append(f"{name}: not read: {exc}")

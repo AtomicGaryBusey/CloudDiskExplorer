@@ -347,7 +347,14 @@ last transaction group and when it was written, and the host that last imported 
 times to the nanosecond, owner and mode are read, with every block's checksum checked (a damaged copy is passed
 over for another); LZ4, zstd, gzip, LZJB and ZLE blocks are decompressed. Checked on two pools OpenZFS 2.2.2 made
 (`tests/fixtures/zfs`): every file of every dataset and of a snapshot reads to the SHA-256 the VM recorded. Not read
-yet, and each says so: a dataset with native encryption (listed, with the reason), and a dRAID vdev. One disk of a mirror is read alone (each side holds every
+yet, and each says so: a dRAID vdev. A dataset with native encryption is listed locked (`zfs (locked)` in `info`)
+until its passphrase is given: `cdexp unlock DISK -v PART:zfsID --password-file FILE` (or `--password-stdin`, or
+Unlock… in the GUI) checks it and saves it, and the dataset then reads as any other. The passphrase's key is
+unwrapped as OpenZFS does (PBKDF2-HMAC-SHA1, then AES-GCM), each block decrypted with its own key (HKDF-SHA512 of
+the master key and the block's salt) and its GCM tag checked, a dnode block's over its encrypted bonus areas and
+the authenticated rest of its dnodes, rebuilt as OpenZFS builds them: a block whose tag fails is refused. AES-GCM with a passphrase is
+read (OpenZFS's default); CCM suites and raw or hex key files are refused by name. Checked on an AES-256-GCM dataset
+OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every
 block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
 identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or
 URLs, in any order: each disk's place comes from its own label), and disks left out are rebuilt from parity (the

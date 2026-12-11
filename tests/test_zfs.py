@@ -293,7 +293,7 @@ def test_blocks_are_found_through_several_indirect_levels(monkeypatch):
         blocks[level1] = b"".join(bp(1000 + top * 2 + k) for k in range(2)) + bytes(256)
         for k in range(2):
             blocks[1000 + top * 2 + k] = b"".join(bp(5000 + (top * 2 + k) * 2 + j) for j in range(2)) + bytes(256)
-    monkeypatch.setattr(blkptr, "read", lambda read_at, p, problems=None: blocks.get(
+    monkeypatch.setattr(blkptr, "read", lambda read_at, p, problems=None, key=None: blocks.get(
         p.dvas[0].offset >> 9, f"leaf {(p.dvas[0].offset >> 9) - 5000}".encode().ljust(512, b"\0")))
     os = dmu.ObjectSet.__new__(dmu.ObjectSet)
     os.read_at, os.problems, os.order, os._cache = None, [], "little", {}
@@ -525,7 +525,7 @@ def test_a_spill_block_adds_attributes_and_a_conflict_is_said(monkeypatch):
     node = dmu.Dnode(19, 17, 1, [], 512, 0, zpl.DMU_OT_SA, bonus, bytes(raw))
     fs.os = types.SimpleNamespace(order="little", read_at=None, dnode=lambda n: node)
     spill = sa(4, [struct.pack("<Q", 1000), struct.pack("<Q", 26)])
-    monkeypatch.setattr(zpl.blkptr, "read", lambda read_at, bp, problems=None: spill)
+    monkeypatch.setattr(zpl.blkptr, "read", lambda read_at, bp, problems=None, key=None: spill)
     ino = fs.inode(7)
     assert (ino.mode, ino.uid, ino.size) == (0o100644, 1000, 26) and fs.problems == []
     raw[7] = 0
@@ -599,7 +599,7 @@ def test_each_dataset_and_snapshot_is_a_volume_that_reads_back(tank_files):
         for ds, obj in want.items():
             vol = zfs[f"0:zfs{obj}"]
             if ds == "tank2/enc":
-                assert vol.fs_type is None and "not readable yet: native encryption" in vol.description
+                assert vol.fs_type is None and vol.fh.cdexp_encrypted == "zfs"     # locked: its passphrase opens it
                 continue
             assert vol.fs_type == "zfs" and vol.fs.describe().startswith("ZFS ")
             prefix = "" if "@" in ds or "/" not in ds else ds.split("/", 1)[1] + "/"

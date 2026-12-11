@@ -617,7 +617,8 @@ the volume (see `cdexp/fvefix.py`).
   `make-ddf.sh`). See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
 - **ZFS pools** are read by cdexp's own reader, each dataset and snapshot a volume (`PART:zfsID`). A single disk or
   either side of a mirror reads alone; a RAID-Z pool's disks are named together, `cdexp add tank 'zpool:DISK1+DISK2+DISK3'`,
-  and up to two missing disks are rebuilt from parity (RAID-Z2's P and Q); a stripe of several disks is read the same
+  and up to two missing disks are rebuilt from parity (RAID-Z2's P and Q); a dataset with native encryption opens
+  with its passphrase (`cdexp unlock`, AES-GCM); a stripe of several disks is read the same
   way, and with one missing, its files that need it say so. Checked on pools OpenZFS 2.2.2 made in a VM
   (`tests/fixtures/zfs`).
 - **Windows dynamic disks** (LDM: simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks)
