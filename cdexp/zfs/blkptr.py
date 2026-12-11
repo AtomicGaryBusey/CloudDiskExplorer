@@ -6,8 +6,8 @@ checksum, type, level, byte order, embedded, encrypted, dedup), the births and t
 checksum. An embedded pointer holds the block's (compressed) data itself in its other words, up to 112 bytes.
 
 The checksum of each copy read is checked before it is decompressed: fletcher4 (the default), SHA-256, SHA-512
-(ZFS's name for SHA-512/256) and BLAKE3 (keyed by the pool's checksum salt: blake3.py); a checksum this reader does
-not compute (Skein, Edon-R) is said, not passed over silently. A copy
+(ZFS's name for SHA-512/256), BLAKE3 and Skein (keyed by the pool's checksum salt: blake3.py, skein.py); a checksum
+this reader does not compute (Edon-R) is said, not passed over silently. A copy
 whose checksum does not hold is passed over for the next DVA (a ditto copy); when none holds, BlockError.
 
 Decompression: LZ4 (ZFS writes a 4-byte big-endian length before the LZ4 block), zstd (a 4-byte big-endian length
@@ -132,17 +132,20 @@ def _sha512_words(data: bytes, little: bool) -> tuple:
     return struct.unpack("<4Q" if little else ">4Q", hashlib.new("sha512_256", data).digest())
 
 
-MAX_BLAKE3 = 64 << 20          # BLAKE3 bytes hashed per pool: Python does about 1.5 MiB/s, so a crafted pool marking
-#                                every block BLAKE3 costs at most ~45 s before the rest is read unverified, and said
+MAX_SALTED = 32 << 20          # bytes hashed per pool by the salted checksums written in Python (BLAKE3 about 1.5 MiB/s,
+#                                Skein 0.7): a crafted pool marking every block so costs under a minute before the
+#                                rest is read unverified, and said
+SALTED = {12: "skein", 14: "blake3"}
 
 
 class Salt:
-    """A pool's checksum salt (org.illumos:checksum_salt), and how many BLAKE3 bytes it may still hash: past
-    MAX_BLAKE3, BLAKE3 blocks are read unverified, and each says why (the commit review of 7500b3d4)."""
+    """A pool's checksum salt (org.illumos:checksum_salt), and how many bytes its salted checksums written in Python
+    may still hash: past MAX_SALTED, such blocks are read unverified, and each says why (the commit review of
+    7500b3d4)."""
 
     def __init__(self, key: bytes):
         self.key = key
-        self.left = MAX_BLAKE3
+        self.left = MAX_SALTED
 
     def spend(self, size: int) -> bool:
         if size > self.left:
@@ -165,13 +168,20 @@ def verify(bp: BlockPointer, data: bytes, salt: "Salt | bytes | None" = None) ->
         words = _sha256_words(data) if bp.checksum == 8 else _sha512_words(data, bp.little)
         return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
     key = salt.key if isinstance(salt, Salt) else salt
-    if bp.checksum == 14 and key is not None and len(key) == 32:
-        # BLAKE3 keyed by the salt; ZFS keeps its 32 bytes as they are, words in the pool's byte order (as SHA-512)
-        from .blake3 import keyed_hash
-
+    if bp.checksum in SALTED and key is not None and len(key) == 32:
+        # BLAKE3 keyed by the salt, or Skein-512-256 keyed by it (Skein_512_InitExt); ZFS keeps their 32 bytes as
+        # they are, words in the pool's byte order (as SHA-512's): both checked on tank11's real blocks
         if isinstance(salt, Salt) and not salt.spend(len(data)):
             return None
-        words = struct.unpack("<4Q" if bp.little else ">4Q", keyed_hash(key, data))
+        if bp.checksum == 14:
+            from .blake3 import keyed_hash
+
+            digest = keyed_hash(key, data)
+        else:
+            from .skein import skein512
+
+            digest = skein512(data, 256, key)
+        words = struct.unpack("<4Q" if bp.little else ">4Q", digest)
         return words[:2 if crypt else 4] == bp.cksum[:2 if crypt else 4]
     if bp.checksum == 2:
         return True
@@ -403,9 +413,9 @@ def read(read_at, bp: BlockPointer, problems: list | None = None, key=None, _dep
         if ok is None and unverified is None:
             unverified = data
     if unverified is not None:
-        if problems is not None and bp.checksum == 14 and isinstance(salt, Salt) and salt.left < bp.psize:
-            problems.append(f"a block's blake3 checksum not checked: more than {MAX_BLAKE3 >> 20} MiB hashed by "
-                            f"BLAKE3 in this pool (it is slow here): read unverified")
+        if problems is not None and bp.checksum in SALTED and isinstance(salt, Salt) and salt.left < bp.psize:
+            problems.append(f"a block's {SALTED[bp.checksum]} checksum not checked: more than {MAX_SALTED >> 20} "
+                            f"MiB hashed by BLAKE3 and Skein in this pool (they are slow here): read unverified")
         elif problems is not None:
             problems.append(f"a block's {CHECKSUMS.get(bp.checksum, bp.checksum)} checksum is not computed here: "
                             f"read unverified")

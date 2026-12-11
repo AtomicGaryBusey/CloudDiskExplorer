@@ -1389,9 +1389,9 @@ def test_a_dataset_checksummed_by_sha512_is_verified(zfs_image):
             entry = next(e for e in fs.entries() if e.path == "/" + name)
             assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./sha512/{name}"]
         assert not any("not computed here" in p for p in fs.problems), fs.problems
-        skein = vols["skein"].fs
-        skein.open(next(e for e in skein.entries() if e.path == "/random.bin")).read()
-        assert any("skein checksum is not computed here" in p for p in skein.problems)
+        edonr = vols["edonr"].fs
+        edonr.open(next(e for e in edonr.entries() if e.path == "/random.bin")).read()
+        assert any("edonr checksum is not computed here" in p for p in edonr.problems)
     finally:
         d.close()
     bp = types.SimpleNamespace(checksum=11, encrypted=False, type=19, little=True,
@@ -1440,4 +1440,34 @@ def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_ima
                                     compression=2)
     monkeypatch.setattr(blkptr, "decompress", lambda b, d: d)
     assert blkptr.read(lambda off, n: data, read_bp, problems, salt=budget) == data
-    assert any("more than 64 MiB hashed by BLAKE3 in this pool" in p for p in problems)
+    assert any("more than 32 MiB hashed by BLAKE3 and Skein in this pool" in p for p in problems)
+
+
+def test_a_dataset_checksummed_by_skein_is_verified_with_the_pools_salt(zfs_image):
+    """tank11's skein dataset: ZFS's skein checksum is Skein-512 with 256 bits out, keyed by the pool's checksum salt
+    (Skein_512_InitExt). Written in Python (zfs/skein.py: Threefish-512 in UBI chaining); every block of the dataset
+    checked, a changed byte caught."""
+    import hashlib
+    import struct
+    import types
+
+    from cdexp import disk
+    from cdexp.zfs import blkptr, skein
+
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    d = disk.open_source(str(zfs_image("tank11-sdd")))
+    try:
+        vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
+        fs = vols["skein"].fs
+        for name in ("hello.txt", "text.txt", "random.bin"):
+            entry = next(e for e in fs.entries() if e.path == "/" + name)
+            assert hashlib.sha256(fs.open(entry).read()).hexdigest() == want[f"./skein/{name}"]
+        assert not any("not computed here" in p or "not checked" in p for p in fs.problems), fs.problems
+    finally:
+        d.close()
+    salt = bytes(range(32))
+    data = bytes(range(256)) * 40
+    bp = types.SimpleNamespace(checksum=12, encrypted=False, type=19, little=True,
+                               cksum=struct.unpack("<4Q", skein.skein512(data, 256, salt)))
+    assert blkptr.verify(bp, data, salt) is True and blkptr.verify(bp, data[:-1] + b"x", salt) is False
+    assert blkptr.verify(bp, data, bytes(32)) is False and blkptr.verify(bp, data) is None

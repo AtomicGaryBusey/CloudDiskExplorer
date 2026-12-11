@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: Skein block checksums checked (2026-12-11)
+- A dataset with `checksum=skein` is now checked: Skein-512 with 256 bits out, keyed by the pool's checksum salt,
+  written in Python (`cdexp/zfs/skein.py`) and matching all of tank11's real Skein blocks. Skein and BLAKE3 share a
+  budget of 32 MiB hashed per pool (they are slow here); past it, blocks are read unverified and said. Edon-R
+  remains (feature `zfs-skein`).
+
 ### Seal timestamps (RFC 3161) (2026-12-11)
 - `seal tsa URL` names a timestamp service (none by default); `seal file --timestamp` asks it for a timestamp of the
   seal's two signatures (only their SHA-384 is sent) and keeps the token in the seal; `seal verify` checks the
