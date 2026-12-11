@@ -30,6 +30,7 @@ DMU_OT_ZNODE = 17
 SPILL_FLAG = 4
 MAX_DEPTH = 4096
 MAX_READ = dmu.MAX_DATA
+MAX_SYMLINK = 4096          # PATH_MAX: a longer target (the image's to say) is cut there, and said
 DT_DIR, DT_REG, DT_LNK = 4, 8, 10
 S_IFMT, S_IFDIR, S_IFREG, S_IFLNK = 0o170000, 0o040000, 0o100000, 0o120000
 
@@ -142,8 +143,12 @@ class FileSystem:
                 ino.times[t] = struct.unpack_from(self.e + "QQ", raw)
         if "ZPL_SYMLINK" in attrs:
             ino.symlink = attrs["ZPL_SYMLINK"]
-        elif ino.is_link and ino.size <= MAX_READ:          # a target too long for the bonus is the object's data
-            ino.symlink = self.read(ino, 0, ino.size)
+        elif ino.is_link:                                   # a target too long for the bonus is the object's data
+            ino.symlink = self.read(ino, 0, min(ino.size, MAX_SYMLINK))
+        if ino.symlink is not None and len(ino.symlink) > MAX_SYMLINK or ino.is_link and ino.size > MAX_SYMLINK:
+            self.problems.append(f"{where}: a symlink target of {max(ino.size, len(ino.symlink or b''))} bytes, "
+                                 f"more than PATH_MAX: cut to {MAX_SYMLINK}")
+            ino.symlink = (ino.symlink or b"")[:MAX_SYMLINK]
         return ino
 
     # -- directories and data

@@ -662,3 +662,57 @@ def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
     monkeypatch.setattr(volume, "pool_volumes", broken)
     vol = disk.Volume("0", 0, size, "partition", disk.SubFile(io.BytesIO(data), at, size))
     assert disk._zfs_volumes(vol) == [] and "its pool not listed: a crafted pool" in vol.description
+
+
+def test_dot_names_and_long_symlinks_cannot_bend_a_path_or_take_memory():
+    """The commit review of 0dce4321: an entry named "..", "." or "" joined as is made a path that climbs or stands
+    still; a symlink target in the file's data was read up to 64 MiB per link. Now the names are shown escaped, and a
+    target is cut at PATH_MAX and said."""
+    import types
+
+    from cdexp.zfs import volume, zpl
+
+    fs, sa, struct = _sa_fs()
+    target = b"x" * 5000
+    ino = fs._sa(sa(2, [struct.pack("<Q", 0o120777), struct.pack("<Q", 5000), target], [5000]), "t")
+    assert len(ino["ZPL_SYMLINK"]) == 5000
+
+    class Fake:
+        problems: list = []
+
+        def walk(self):
+            for name in ("..", ".", ""):
+                yield (name,), 9, zpl.DT_REG, zpl.Inode(9, mode=zpl.S_IFREG)
+            yield ("d",), 10, zpl.DT_DIR, zpl.Inode(10, mode=zpl.S_IFDIR)
+            yield ("d", ".."), 11, zpl.DT_REG, zpl.Inode(11, mode=zpl.S_IFREG)
+    zfs = object.__new__(volume.ZfsFS)
+    zfs.fs, zfs.problems, zfs._entries, zfs._by_ref = Fake(), [], None, {}
+    from cdexp.erofs import Entry
+    zfs.Entry = Entry
+    paths = [e.path for e in zfs.entries()]
+    assert paths == ["/\\x2E\\x2E", "/\\x2E", "/\\(empty)", "/d", "/d/\\x2E\\x2E"]
+
+    node = types.SimpleNamespace(bonustype=zpl.DMU_OT_SA, raw=bytes(512),
+                                 bonus=sa(2, [struct.pack("<Q", 0o120777), struct.pack("<Q", 5000), target], [5000]))
+    fs.os = types.SimpleNamespace(order="little", dnode=lambda n: node)
+    link = fs.inode(3)
+    assert link.symlink == target[:zpl.MAX_SYMLINK]
+    assert any("more than PATH_MAX: cut to 4096" in p for p in fs.problems)
+
+
+def test_a_symlink_target_in_the_files_data_is_read_only_to_path_max():
+    """A link whose target is its data (none in the bonus), claiming 10 MB: 4096 bytes are read, not 10 MB."""
+    import types
+
+    from cdexp.zfs import dmu, zpl
+
+    fs, sa, struct = _sa_fs()
+    fs.layouts[7] = [0, 1]
+    node = dmu.Dnode(19, 17, 1, [], 512, 20_000, zpl.DMU_OT_SA,
+                     sa(7, [struct.pack("<Q", 0o120777), struct.pack("<Q", 10_000_000)]), bytes(512))
+    reads = []
+    fs.os = types.SimpleNamespace(order="little", dnode=lambda n: node,
+                                  block=lambda dn, blkid: reads.append(blkid) or b"y" * 512)
+    link = fs.inode(3)
+    assert link.symlink == b"y" * zpl.MAX_SYMLINK and len(reads) == zpl.MAX_SYMLINK // 512
+    assert any("a symlink target of 10000000 bytes" in p for p in fs.problems)

@@ -167,7 +167,12 @@ class ZfsFS:
                 self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
                 break
             parent = paths.get(parts[:-1], "/")
-            name = escape_component(parts[-1])
+            # "." and ".." (never a ZFS name, so a crafted one) shown as the archive reader shows "..", so a path never
+            # climbs or stands still, and an empty name as \(empty) (the commit review of 0dce4321; zpl.listdir says
+            # each one)
+            raw = parts[-1]
+            name = (raw.replace(".", "\\x2E") if raw in (".", "..") else "\\(empty)" if raw == ""
+                    else escape_component(raw))
             path = f"/{name}" if parent == "/" else f"{parent}/{name}"
             if ino is None:
                 out.append(self.Entry(path, name, "other", 0, obj))
