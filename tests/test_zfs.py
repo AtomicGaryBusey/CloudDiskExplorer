@@ -321,3 +321,24 @@ def test_a_dnode_past_zfss_own_size_limits_is_refused():
     struct.pack_into("<8BHHB", raw, 0, 19, 17, 1, 1, 0, 0, 0, 0, 0xFFFF, 0, 0)     # 0xFFFF sectors: 32 MiB blocks
     with pytest.raises(dmu.DmuError, match="past ZFS's own limits"):
         dmu.parse_dnode(bytes(raw))
+
+
+def test_the_datasets_and_snapshots_are_the_ones_zdb_names(pool):
+    """The DSL walk gives every dataset and snapshot zdb -dddd lists, with its object ID and creation txg; each one's
+    object set reads as a ZPL file system (os_type 2). (zdb ran before `zpool export`, which writes one more txg,
+    so a dataset still syncing then has another root block now: the root pointers are not compared.)"""
+    from cdexp.zfs import blkptr, dmu, dsl
+
+    name, data = pool
+    mos = _mos(data)
+    problems = []
+    found = {d.name: d for d in dsl.datasets(mos, name, problems)}
+    want = {m.group(1): (int(m.group(2)), int(m.group(3))) for m in re.finditer(
+        r"^Dataset (\S+) \[ZPL\], ID (\d+), cr_txg (\d+),", (FIXTURES / f"{name}.zdb-objects").read_text(), re.M)}
+    assert problems == [] and {k: (d.obj, d.creation_txg) for k, d in found.items()} == want
+    assert found.get(f"{name}/lz4@snap1", found[name]).snapshot is (name == "tank1")
+    for ds in found.values():
+        if ds.bp.encrypted:
+            assert ds.name == "tank2/enc"           # native encryption: Z-6
+            continue
+        assert dmu.ObjectSet(_vdev(data)[0], ds.bp).os_type == 2, ds.name
