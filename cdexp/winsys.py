@@ -645,17 +645,28 @@ def compare_programs(now: list[dict], then: list[dict]) -> dict:
     """The installed programs of one volume against another's (a shadow copy, an earlier image): matched by their
     Uninstall key's path, the entry's own name in the registry (the MCP server's eval round r1205: programs installed
     and removed between the shadow copy and the image). {"added": programs only now, "removed": only then,
-    "changed": [{"key", "fields": {field: [then, now]}}]}; programs whose key and fields are the same are left out."""
+    "changed": [{"key", "fields": {field: [then, now]}}], "duplicates": [{"side", "program"}]}; programs whose key and
+    fields are the same are left out. Windows keeps subkey names unique whatever their case, but a hive can be made
+    otherwise: a key held by more than one entry on either side is not matched, and every entry under it is listed in
+    duplicates, so none is dropped (the commit security review of bfeb0c37)."""
     def by_key(programs):
-        return {p["key"].lower(): p for p in programs}
-    a, b = by_key(then), by_key(now)
+        out: dict = {}
+        for p in programs:
+            out.setdefault(p["key"].lower(), []).append(p)
+        return out
+    a_all, b_all = by_key(then), by_key(now)
+    clash = {k for k in set(a_all) | set(b_all) if len(a_all.get(k, ())) > 1 or len(b_all.get(k, ())) > 1}
+    duplicates = [{"side": side, "program": p} for side, grouped in (("then", a_all), ("now", b_all))
+                  for k in sorted(clash) for p in grouped.get(k, ())]
+    a = {k: v[0] for k, v in a_all.items() if k not in clash}
+    b = {k: v[0] for k, v in b_all.items() if k not in clash}
     changed = []
     for key in sorted(set(a) & set(b)):
         fields = {f: [a[key].get(f), b[key].get(f)] for f in PROGRAM_FIELDS if a[key].get(f) != b[key].get(f)}
         if fields:
             changed.append({"key": b[key]["key"], "name": b[key]["name"], "fields": fields})
     return {"added": [b[k] for k in sorted(set(b) - set(a))], "removed": [a[k] for k in sorted(set(a) - set(b))],
-            "changed": changed}
+            "changed": changed, "duplicates": duplicates}
 
 
 def _hive_error(path: str, exc: Exception) -> str:

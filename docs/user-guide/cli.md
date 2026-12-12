@@ -1919,7 +1919,9 @@ cdexp system [-v LABEL] [--json] [--against LABEL] DISK
 `--against LABEL` compares the installed programs with another volume of the same disk, a shadow copy such as
 `1@vss1` or the volume of an earlier image: the programs added, removed and changed between them, matched by their
 Uninstall key's path (so a program updated in place is changed, not removed and added), each with its key and when it
-was written; `programs_against` in `--json`. An installation whose SOFTWARE hive is not at the same path there is said.
+was written; `programs_against` in `--json`. An installation whose SOFTWARE hive is not at the same path there is said. A key held by more than one
+entry (Windows keeps subkey names unique whatever their case; a crafted hive need not) is never matched: every entry
+under it is listed as NOT MATCHED (`duplicates`), so none is dropped.
 
 From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `CurrentVersion`, the build
 (`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,

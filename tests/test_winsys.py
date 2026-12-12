@@ -671,3 +671,17 @@ def test_system_against_another_volume_says_what_was_added_removed_and_changed(f
     lines = cli.programs_against_lines(against)
     assert lines[0] == "against 0: 1 added, 1 removed, 0 changed (matched by Uninstall key)"
     assert lines[1].startswith("  added   Eraser") and lines[2].startswith("  removed CCleaner")
+
+
+def test_a_key_held_twice_is_never_matched_and_every_entry_under_it_is_listed():
+    """The commit security review of bfeb0c37: Windows keeps subkey names unique whatever their case, but a crafted
+    hive need not, and matching by key would keep one entry and drop the other. Neither is matched; both are listed."""
+    from cdexp import winsys
+
+    base = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+    then = [_program(base + "Twin", "Real Tool")]
+    now = [_program(base + "Twin", "Real Tool"), _program(base + "TWIN", "Hidden Tool")]
+    result = winsys.compare_programs(now, then)
+    assert not result["added"] and not result["removed"] and not result["changed"]
+    assert sorted((d["side"], d["program"]["name"]) for d in result["duplicates"]) == [
+        ("now", "Hidden Tool"), ("now", "Real Tool"), ("then", "Real Tool")]

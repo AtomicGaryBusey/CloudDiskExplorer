@@ -4015,6 +4015,10 @@ def programs_against_lines(against: dict) -> list[str]:
                            if f != "written")
         lines.append(f"  changed {_printable(change['name'])}  key {_printable(change['key'])}"
                      + (f": {fields}" if fields else ": key rewritten"))
+    for dup in against.get("duplicates") or ():
+        program = dup["program"]
+        lines.append(f"  NOT MATCHED ({dup['side']}, its key held more than once) {_printable(program['name'])}  key "
+                     f"{_printable(program['key'])}")
     return lines
 
 
