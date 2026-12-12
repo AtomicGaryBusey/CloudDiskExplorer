@@ -319,6 +319,27 @@ def _ssh_config(inv: Inventory, path: str, text: str) -> None:
 
 TLS_FOLDERS = ("/etc/nginx", "/etc/apache2", "/etc/httpd", "/usr/local/etc/nginx", "/usr/local/etc/httpd")
 GROUPS = {"prime256v1": "secp256r1", "p-256": "secp256r1", "p-384": "secp384r1", "p-521": "secp521r1"}
+OLD_PROTOCOLS = ("SSLv2", "SSLv3", "TLSv1", "TLSv1.1")
+ALL_PROTOCOLS = ("TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3")   # Apache's `all` (SSLv3 too where the OpenSSL still has it)
+# OpenSSL cipher-string keywords that enable broken suites; any other keyword (HIGH, DEFAULT) depends on the server's
+# OpenSSL version: listed as unknown, not skipped (the commit review of 597ce37b)
+WEAK_KEYWORDS = {"rc4", "null", "enull", "anull", "export", "exp", "des", "3des", "md5", "low", "adh", "aecdh",
+                 "complementofall", "sslv3", "idea", "seed", "all"}
+
+
+def suite_class(token: str) -> tuple[str, str | None]:
+    """A TLS cipher suite's class (and a note): TLS 1.3's suites are symmetric only; a TLS 1.2 suite's key exchange is
+    what breaks it: ECDHE, DHE or (with no prefix) RSA, all quantum-vulnerable, RSA with no forward secrecy."""
+    t = token.lower()
+    if any(w in t for w in ("rc4", "3des", "des-cbc", "-des-", "null", "export", "exp-", "-md5", "adh-", "aecdh-")):
+        return "broken now", None
+    if t.startswith(("tls_aes", "tls_chacha20")):
+        return "symmetric", "a TLS 1.3 suite: the key exchange is the group's"
+    if t.startswith(("ecdhe-", "dhe-", "edh-", "tls_ecdhe", "tls_dhe")):
+        return "quantum-vulnerable", None
+    if t.startswith(("aes", "camellia", "aria", "chacha20")) or t.startswith("tls_rsa"):
+        return "quantum-vulnerable", "RSA key exchange: no forward secrecy"
+    return "unknown", None
 
 
 def tls_config(inv: Inventory) -> None:
@@ -345,22 +366,43 @@ def _tls_file(inv: Inventory, path: str, text: str) -> None:
         where = f"{path}:{number}"
         if key in ("ssl_protocols", "sslprotocol"):
             tls_on = True
+            # evaluated as the server does: in order, `all` adding every protocol, +X adding, -X removing, a bare
+            # name adding (nginx lists exactly); then each old protocol left is listed (the review of 597ce37b)
+            enabled: dict = {}
             for token in value.replace(",", " ").split():
-                t = token.lstrip("+-").lower()
-                if token.startswith("-") or t in ("all",):    # Apache's -SSLv3: disabled, not listed
-                    continue
-                if t in ("sslv2", "sslv3", "tlsv1", "tlsv1.1"):
-                    inv.add(where, f"tls-config {words[0]}", token.lstrip("+"), note="an old protocol, enabled")
+                name = token.lstrip("+-")
+                canon = next((p for p in OLD_PROTOCOLS + ALL_PROTOCOLS if p.lower() == name.lower()), name)
+                if name.lower() == "all":
+                    for p in ALL_PROTOCOLS:
+                        enabled[p] = "enabled by `all`"
+                elif token.startswith("-"):
+                    enabled.pop(canon, None)
+                else:
+                    enabled[canon] = "enabled"
+            for p, how in enabled.items():
+                if p in OLD_PROTOCOLS:
+                    inv.add(where, f"tls-config {words[0]}", p, note=f"an old protocol, {how}", cls="broken now")
+            if key == "sslprotocol" and "all" in value.lower() and "-sslv3" not in value.lower():
+                inv.add(where, f"tls-config {words[0]}", "SSLv3", cls="unknown",
+                        note="`all` includes SSLv3 where the server's OpenSSL still has it (most no longer do)")
         elif key in ("ssl_ciphers", "sslciphersuite", "ssl_conf_command") and not value.lower().startswith(
                 ("groups", "curves")):
             tls_on = True
             parts = value.split(None, 1)
             suites = parts[-1] if key != "ssl_conf_command" else value.split(None, 1)[-1]
-            for token in suites.replace(",", ":").split(":"):
-                token = token.strip()
-                if not token or token[0] in "!-+" or token.isupper() and "-" not in token and "_" not in token:
-                    continue                          # an exclusion, or a keyword (HIGH, DEFAULT), not a suite
-                inv.add(where, f"tls-config {words[0]}", token)
+            for token in suites.replace(",", ":").replace(" ", ":").split(":"):
+                token = token.strip().lstrip("+")
+                if not token or token[0] in "!-":
+                    continue                          # an exclusion: not enabled
+                if token.lower() in WEAK_KEYWORDS:
+                    inv.add(where, f"tls-config {words[0]}", token, cls="broken now",
+                            note="an OpenSSL keyword enabling broken suites")
+                elif "-" not in token and "_" not in token:
+                    inv.add(where, f"tls-config {words[0]}", token, cls="unknown",
+                            note="an OpenSSL keyword: the suites it names depend on the server's OpenSSL")
+                else:
+                    cls, note = suite_class(token)
+                    inv.add(where, f"tls-config {words[0]}", token, cls=cls, note=note)
         elif key in ("ssl_ecdh_curve", "sslopensslconfcmd", "ssl_conf_command"):
             body = value
             if key != "ssl_ecdh_curve":

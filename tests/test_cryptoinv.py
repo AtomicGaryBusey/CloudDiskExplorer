@@ -164,10 +164,22 @@ def test_tls_server_settings_are_read_and_an_unset_group_is_said(tmp_path, monke
     rows, notes = cryptoinv.find(None, None, ix)
     nginx = {r["algorithm"]: r["class"] for r in rows if r["source"].startswith("/etc/nginx")}
     assert nginx == {"TLSv1": "broken now", "ECDHE-RSA-AES128-GCM-SHA256": "quantum-vulnerable",
-                     "DES-CBC3-SHA": "broken now", "X25519MLKEM768": "post-quantum hybrid",
+                     "DES-CBC3-SHA": "broken now", "HIGH": "unknown", "X25519MLKEM768": "post-quantum hybrid",
                      "X25519": "quantum-vulnerable", "secp256r1": "quantum-vulnerable"}
     apache = {r["algorithm"]: (r["class"], r["note"]) for r in rows if r["source"].startswith("/etc/apache2")}
-    assert apache["TLSv1.1"][0] == "broken now"
-    assert not any("sslv3" in a.lower() for a in apache)                   # -SSLv3: disabled, not listed
+    # `all -SSLv3 +TLSv1.1`: all brings TLS 1.0 and 1.1 (old, listed), -SSLv3 removes SSLv3 (not listed)
+    assert apache["TLSv1"] == ("broken now", "an old protocol, enabled by `all`")
+    assert apache["TLSv1.1"][0] == "broken now" and not any("sslv3" in a.lower() for a in apache)
+    # the review of 597ce37b: suites with no key-exchange prefix use RSA's, and weak keywords are not skipped
+    c = cryptoinv.suite_class
+    assert c("AES256-SHA") == ("quantum-vulnerable", "RSA key exchange: no forward secrecy")
+    assert c("TLS_AES_256_GCM_SHA384")[0] == "symmetric" and c("ADH-AES128-SHA")[0] == "broken now"
+    from types import SimpleNamespace
+    inv = cryptoinv.Inventory(SimpleNamespace())
+    cryptoinv._tls_file(inv, "/x.conf", "ssl_ciphers RC4:EXPORT:!MD5:DEFAULT:ALL;\nSSLProtocol TLSv1.2 -TLSv1.2 +SSLv3\n")
+    got = {(r["algorithm"], r["class"]) for r in inv.rows}
+    assert {("RC4", "broken now"), ("EXPORT", "broken now"), ("DEFAULT", "unknown"), ("ALL", "broken now"),
+            ("SSLv3", "broken now")} <= got
+    assert not any(a == "MD5" for a, _ in got) and not any(a == "TLSv1.2" for a, _ in got)
     assert apache["OpenSSL's defaults"][0] == "unknown" and "no key-exchange group is named" in apache[
         "OpenSSL's defaults"][1]
