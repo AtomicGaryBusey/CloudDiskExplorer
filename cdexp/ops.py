@@ -1068,7 +1068,9 @@ def run_recycle_bin(session, opts, log) -> Result:
                 # and the recycle-bin row said "file (deleted)" alone where the journal's lifecycle said otherwise)
                 held = in_bin.get(tuple(record.ref))
                 moving_out = bool(record.reason & 0x2000 and record.ref in pending)   # a restore: not another name
-                if held is not None and not moving_out and not (name.startswith("$r") or re.match(r"d[a-z]\d", name)):
+                # in the bin or not by the path alone, never the name, which a file can be given (the commit security
+                # review of fdb51c4f: a hard link outside the bin named $R... was passed over); an unresolved path is kept
+                if held is not None and not moving_out:
                     where = paths.path(record) or f"{record.name} (in folder @{record.parent[0]})"
                     if not where.lower().startswith(("/$recycle.bin/", "/recycler/", "/recycled/")):
                         names = other_names.setdefault(held, {})

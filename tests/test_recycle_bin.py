@@ -458,6 +458,7 @@ def test_a_recycled_file_with_a_name_outside_the_bin_says_so(tmp_path, monkeypat
     records = [record(1, 0x2000, 500, 71, "$RV6VA23.txt"),                 # recycled
                record(2, 0x10000, 500, 80, "report.txt"),                  # its hard link outside the bin
                record(3, 0x2000, 500, 80, "x7Qz!wiped"),                    # that name renamed by a wiper
+               record(3, 0x2000, 500, 80, "$Rlooks-binned.txt"),            # a bin-like name outside it: still one
                record(4, 0x200, 500, 71, "$RV6VA23.txt"),                  # then the bin emptied
                record(5, 0x200, 500, 80, "after.txt"),                     # after it left the bin: not counted
                record(6, 0x1000, 501, 71, "$RX9NQ4I"), record(7, 0x2000, 501, 80, "Old project")]   # restored
@@ -470,7 +471,8 @@ def test_a_recycled_file_with_a_name_outside_the_bin_says_so(tmp_path, monkeypat
     result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
     found = {r["original_path"]: r for r in result.rows}
     purged, restored = found[r"E:\report.txt"], found[r"E:\Old project"]
-    assert [o["path"] for o in purged["other_names"]] == ["/Users/report.txt", "/Users/x7Qz!wiped"]
+    assert [o["path"] for o in purged["other_names"]] == ["/Users/report.txt", "/Users/x7Qz!wiped",
+                                                          "/Users/$Rlooks-binned.txt"]
     assert purged["other_names"][1]["last_seen"] == _iso(T + 3 * NS)
     assert "had another name outside the bin while it lay there (a hard link): /Users/report.txt" in purged["note"]
     assert restored["other_names"] is None and "outside the bin" not in (restored["note"] or "")
