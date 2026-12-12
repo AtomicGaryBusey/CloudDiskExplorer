@@ -209,3 +209,21 @@ def test_linked_and_included_configurations_are_read(tmp_path, monkeypatch):
     assert sum(1 for k in tls if k[1] == "TLSv1.1") == 1                               # read once, not twice
     assert any("sites-enabled/gone" in n and "not a file on this volume" in n for n in notes)
     assert any("include /etc/nginx/missing.conf: not on this volume" in n for n in notes)
+
+
+def test_includes_are_bounded_and_an_included_file_is_read_whatever_its_name(tmp_path, monkeypatch):
+    """The review of ad30e1e6: the include queue could grow past its cap (a file naming the same includes many
+    times, files including each other), a file an include named was skipped by its name (.pem, .html), and the depth
+    limit dropped includes unsaid. Now each target is queued once, the patterns of a file read once, an included file
+    read whatever its name, and the depth limit said."""
+    chain = {f"/opt/c{i}.conf": f"include /opt/c{i + 1}.conf;\n".encode() for i in range(7)}      # outside the walk
+    contents = {
+        "/etc/nginx/nginx.conf": b"include /etc/nginx/loop.conf;\n" * 5000 + b"include /srv/tls.html;\n",
+        "/etc/nginx/loop.conf": b"include /etc/nginx/nginx.conf;\ninclude /opt/c0.conf;\n",
+        "/srv/tls.html": b"ssl_protocols TLSv1;\n",
+        "/opt/c7.conf": b"ssl_protocols TLSv1.1;\n", **chain,
+    }
+    ix = _volume(tmp_path, monkeypatch, contents)
+    rows, notes = cryptoinv.find(None, None, ix)
+    assert any(r["source"].startswith("/srv/tls.html") and r["algorithm"] == "TLSv1" for r in rows)
+    assert any("not followed: four levels of includes deep" in n for n in notes)

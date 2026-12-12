@@ -343,6 +343,8 @@ def suite_class(token: str) -> tuple[str, str | None]:
 
 
 MAX_TLS_FILES = 2000
+MAX_INCLUDES = 20_000                 # include patterns followed in all, and each file's at most 200 (the review of ad30e1e6)
+SKIP_WALKED = (".pem", ".crt", ".key", ".csr", ".types", ".png", ".html")
 INCLUDE = re.compile(r"^\s*(include|includeoptional)\s+\"?([^\";]+)\"?", re.I | re.M)
 
 
@@ -356,8 +358,11 @@ def tls_config(inv: Inventory) -> None:
     that is not on the volume is said."""
     from .linuxpersist import _followed
 
+    from collections import deque
+
     read: dict = {}                                    # target path -> the links that enable it
-    queue: list = []
+    queue: deque = deque()                             # (row, depth, named by an include)
+    queued: set = set()
     for folder in TLS_FOLDERS:
         if inv.reader.live(folder) is None:
             continue
@@ -368,15 +373,21 @@ def tls_config(inv: Inventory) -> None:
                     inv.notes.append(f"{row['path']}: {said}")
                     continue
                 read.setdefault(target["path"], []).append(row["path"])
-                queue.append((target, 0))
+                if target["path"] not in queued:
+                    queued.add(target["path"])
+                    queue.append((target, 0, False))
             else:
                 read.setdefault(row["path"], [])
-                queue.append((row, 0))
+                if row["path"] not in queued:
+                    queued.add(row["path"])
+                    queue.append((row, 0, False))
     done: set = set()
+    followed = 0
     while queue:
-        row, depth = queue.pop(0)
-        name = row["path"].rsplit("/", 1)[-1]
-        if row["path"] in done or name.endswith((".pem", ".crt", ".key", ".csr", ".types", ".png", ".html")):
+        row, depth, named = queue.popleft()
+        # a file found by walking a folder and named like a certificate or a page is not a configuration; one an
+        # include names is read whatever its name (the review of ad30e1e6)
+        if row["path"] in done or (not named and row["path"].endswith(SKIP_WALKED)):
             continue
         if len(done) >= MAX_TLS_FILES:
             inv.notes.append(f"more than {MAX_TLS_FILES} web server configuration files: the rest not read")
@@ -385,12 +396,23 @@ def tls_config(inv: Inventory) -> None:
         text = inv.reader.text(row) or ""
         links = read.get(row["path"]) or []
         _tls_file(inv, row["path"], text, f"enabled by the link {', '.join(links)}" if links else None)
-        if depth >= 4:
+        patterns = list(dict.fromkeys(p.strip() for _k, p in INCLUDE.findall(text)))    # each once
+        if patterns and depth >= 4:
+            inv.notes.append(f"{row['path']}: its includes ({', '.join(patterns[:5])}) not followed: four levels "
+                             f"of includes deep")
             continue
-        for _kind, pattern in INCLUDE.findall(text):
-            for target in _glob(inv, pattern.strip(), row["path"]):
-                if target["path"] not in done:
-                    queue.append((target, depth + 1))
+        if len(patterns) > 200:
+            inv.notes.append(f"{row['path']}: {len(patterns)} include lines: the first 200 followed")
+        for pattern in patterns[:200]:
+            followed += 1
+            if followed > MAX_INCLUDES:
+                inv.notes.append(f"more than {MAX_INCLUDES} includes followed: the rest not")
+                queue.clear()
+                break
+            for target in _glob(inv, pattern, row["path"]):
+                if target["path"] not in queued:
+                    queued.add(target["path"])
+                    queue.append((target, depth + 1, True))
 
 
 def _walk_all(inv: Inventory, folder: str, depth: int = 0):
