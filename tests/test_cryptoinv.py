@@ -254,3 +254,49 @@ def test_an_included_file_read_before_its_include_is_brought_back(tmp_path, monk
     ix = _volume(tmp_path, monkeypatch, contents)
     rows, _notes = cryptoinv.find(None, None, ix)
     assert "TLSv1" in [r["algorithm"] for r in rows if r["source"].startswith("/etc/nginx/a-settings.pem")]
+
+
+def test_disk_encryption_from_each_volumes_own_header(tmp_path, monkeypatch):
+    """Disk encryption (the owner's decision of 2026-12-11: all five sources). The LUKS2 fixture (make-luks.sh:
+    aes-xts-plain64, a 512-bit key, PBKDF2-SHA256 at 1,000 iterations) read from its header, no key needed; BitLocker
+    by its FVEK type (dissect's map; a stand-in, as no BitLocker image is among the fixtures); ZFS by its suite once
+    unlocked, and said to be unread while locked."""
+    import gzip
+    from types import SimpleNamespace
+
+    from dissect.fve.bde import c_bde
+
+    from cdexp import disk
+    from cdexp.zfs import crypt
+
+    image = tmp_path / "l2.img"
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / "luks2.img.gz").read_bytes()))
+    d = disk.open_source(str(image))
+    try:
+        inv = cryptoinv.Inventory(SimpleNamespace())
+        cryptoinv.disk_encryption(inv, d)
+    finally:
+        d.close()
+    rows = {r["source"]: r for r in inv.rows}
+    assert rows["volume 0"]["algorithm"] == "LUKS aes-xts-plain64" and rows["volume 0"]["size"] == 512
+    assert rows["volume 0"]["class"] == "symmetric" and rows["volume 0"]["note"] is None        # AES-256: no note
+    assert rows["volume 0 key slot 0"]["detail"] == "iterations 1000"
+    # a 256-bit XTS key is two AES-128 keys: the Grover note (the fixture's 512 bits are two AES-256 keys: none)
+    inv = cryptoinv.Inventory(SimpleNamespace())
+    monkeypatch.setattr("dissect.fve.luks.LUKS", lambda raw: SimpleNamespace(
+        cipher_name=None, find_segment=lambda n: SimpleNamespace(encryption="aes-xts-plain64"),
+        keyslots={0: SimpleNamespace(key_size=32, kdf=None)}))
+    cryptoinv._luks(inv, "volume 9", None)
+    assert inv.rows[0]["size"] == 256 and "Grover" in inv.rows[0]["note"]
+    inv = cryptoinv.Inventory(SimpleNamespace())
+    monkeypatch.setattr("dissect.fve.bde.BDE", lambda raw: SimpleNamespace(
+        information=SimpleNamespace(fvek_type=c_bde.FVE_KEY_TYPE.AES_128_DIFFUSER)))
+    cryptoinv._bitlocker(inv, "volume 1", None)
+    row = inv.rows[0]
+    assert row["algorithm"] == "BitLocker aes-cbc-128-elephant" and row["size"] == 128
+    assert "Grover" in row["note"] and "Elephant diffuser" in row["note"]
+    gcm = next(n for n, (name, _) in crypt.SUITES.items() if name == "aes-256-gcm")
+    cryptoinv._zfs(inv, "volume 0:zfs5", SimpleNamespace(fs=SimpleNamespace(key=SimpleNamespace(suite=gcm))))
+    cryptoinv._zfs(inv, "volume 0:zfs6", SimpleNamespace(fs=SimpleNamespace(key=None)))
+    assert inv.rows[1]["algorithm"] == "ZFS aes-256-gcm" and inv.rows[1]["size"] == 256
+    assert inv.rows[2]["class"] == "unknown" and "locked" in inv.rows[2]["note"]

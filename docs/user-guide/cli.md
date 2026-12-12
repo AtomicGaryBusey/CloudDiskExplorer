@@ -3131,7 +3131,12 @@ It reads, on a Linux or macOS root:
   gets one row, `OpenSSL's defaults`: the server's OpenSSL chooses, and from 3.5 that offers X25519MLKEM768 first. A
   link (Debian's `sites-enabled`) is read through to its file, whose rows say which link enables them, and each
   file an `include`, `Include` or `IncludeOptional` names is read wherever it is (a glob too, four levels deep); a
-  link or include leading to nothing on the volume is said.
+  link or include leading to nothing on the volume is said;
+- the encryption of each volume of the disk, read from its own header with no key: LUKS (the cipher, the key size,
+  and each key slot's key derivation and its cost), BitLocker (the cipher of its full-volume key, the Elephant
+  diffuser of Windows Vista and 7 said), FileVault (AES-XTS, as APFS defines it), and ZFS native encryption (its
+  suite once the dataset is unlocked; said as unread while locked). AES-128 carries a note: a quantum computer would
+  halve it to about 64 bits.
 
 Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`, `size` (bits), `class`, `detail`,
 `note`. The class comes from one fixed table, dated in the notes, never from a score:
@@ -3147,7 +3152,7 @@ Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`
 
 Every row is shown (the owner's decision, 2026-12-11), so a 2026 system lists many `quantum-vulnerable` items; the
 summary counts each class. It is an inventory, not a judgement of the system. Still to come (docs/design/pqc-audit.md):
-the Windows certificate stores and the disk encryption each volume uses; captured TLS is in `pcap` already.
+the Windows certificate stores; captured TLS is in `pcap` already.
 
 ### webapps
 

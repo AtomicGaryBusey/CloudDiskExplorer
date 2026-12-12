@@ -540,6 +540,94 @@ def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = Non
             row["note"] = f"{row['note']}; {enabled_by}" if row["note"] else enabled_by
 
 
+# -- disk encryption -------------------------------------------------------------------------------------------------
+
+def disk_encryption(inv: Inventory, disk_obj) -> None:
+    """The cipher each encrypted volume of the disk uses, from its own header (no key needed): LUKS (the segment's
+    cipher, the key size, each key slot's key derivation), BitLocker (the FVEK's type), FileVault (AES-XTS, as APFS
+    defines it), ZFS native encryption (its suite, once the dataset is unlocked)."""
+    from . import disk as diskmod
+
+    try:
+        volumes = diskmod.volumes(disk_obj)
+    except Exception as exc:                            # noqa: BLE001 (a disk whose volumes do not list is said)
+        inv.notes.append(f"the disk's volumes not listed: {type(exc).__name__}")
+        return
+    for vol in volumes:
+        where = f"volume {vol.label}"
+        raw = diskmod.SubFile(disk_obj, vol.place, vol.size) if vol.place is not None else vol.fh
+        try:
+            encryption = vol.encryption or diskmod.detect_encryption(raw)   # volumes() leaves it to the unlock
+            if encryption == "luks":
+                _luks(inv, where, raw)
+            elif encryption == "bitlocker":
+                _bitlocker(inv, where, raw)
+            elif vol.encryption == "apfs":
+                inv.add(where, "volume-encryption", "aes-xts-128 (FileVault)", 256, vol.description[:200],
+                        note="APFS encrypts with AES-XTS, a 256-bit key (two AES-128 keys)", cls="symmetric")
+            elif vol.fs_type == "zfs" and getattr(getattr(vol.fs, "dataset", None), "bp", None) is not None and \
+                    vol.fs.dataset.bp.encrypted:
+                _zfs(inv, where, vol)
+        except Exception as exc:                        # noqa: BLE001 (one unreadable header is said, not fatal)
+            inv.add(where, "volume-encryption", vol.encryption or "encrypted", cls="unknown",
+                    note=f"its encryption header not read: {type(exc).__name__}")
+
+
+def _aes_note(bits: int | None) -> str | None:
+    return ("AES-128: a quantum computer would halve it to about 64 bits (Grover)" if bits == 128 else None)
+
+
+def _luks(inv: Inventory, where: str, raw) -> None:
+    from dissect.fve.luks import LUKS
+
+    luks = LUKS(raw)
+    if luks.cipher_name:                                # LUKS1: the header's cipher, mode and key size
+        cipher = f"{luks.cipher_name}-{luks.cipher_mode}"
+        bits = getattr(luks.header, "key_bytes", 0) * 8 or None
+    else:                                               # LUKS2: the first segment's encryption and a key slot's size
+        segment = luks.find_segment(0)
+        cipher = segment.encryption if segment else "?"
+        sizes = [k.key_size for k in luks.keyslots.values() if getattr(k, "key_size", None)]
+        bits = sizes[0] * 8 if sizes else None
+    aes_bits = bits // 2 if bits and "xts" in cipher else bits     # XTS's key is two AES keys
+    inv.add(where, "volume-encryption", f"LUKS {cipher}", bits, note=_aes_note(aes_bits),
+            cls="symmetric" if cipher.startswith(("aes", "twofish", "serpent")) else classify(cipher))
+    for number, slot in getattr(luks, "keyslots", {}).items():
+        kdf = getattr(slot, "kdf", None)
+        if kdf is not None:
+            inv.add(f"{where} key slot {number}", "volume-key-slot", f"{kdf.type} ({kdf.hash or 'argon2'})",
+                    detail=f"iterations {kdf.iterations}" if kdf.iterations else
+                    f"memory {kdf.memory} KiB, time {kdf.time}", cls="symmetric",
+                    note="a passphrase's strength is the slot's: its key derivation sets the cost of guessing it")
+
+
+def _bitlocker(inv: Inventory, where: str, raw) -> None:
+    from dissect.fve.bde import BDE
+    from dissect.fve.bde.c_bde import CIPHER_MAP
+
+    bde = BDE(raw)
+    kind = bde.information.fvek_type
+    cipher = CIPHER_MAP.get(kind, str(kind))
+    bits = 256 if "-256-" in cipher else 128 if "-128-" in cipher else None
+    note = _aes_note(bits)
+    if "elephant" in cipher:
+        note = "; ".join(filter(None, [note, "the Elephant diffuser of Windows Vista and 7 (AES-CBC)"]))
+    inv.add(where, "volume-encryption", f"BitLocker {cipher}", bits, note=note, cls="symmetric")
+
+
+def _zfs(inv: Inventory, where: str, vol) -> None:
+    from .zfs.crypt import SUITES
+
+    key = getattr(vol.fs, "key", None)
+    if key is None:
+        inv.add(where, "volume-encryption", "ZFS native encryption", cls="unknown",
+                note="locked: its suite is read once it is unlocked (cdexp unlock)")
+        return
+    name, size = SUITES.get(key.suite, (f"suite {key.suite}", None))
+    inv.add(where, "volume-encryption", f"ZFS {name}", size * 8 if size else None, note=_aes_note(
+        size * 8 if size else None), cls="symmetric")
+
+
 def find(volume, disk, index) -> tuple[list, list]:
     """(rows, notes) of the volume's inventory."""
     from .linuxpersist import Reader, _homes
@@ -549,4 +637,6 @@ def find(volume, disk, index) -> tuple[list, list]:
     certificates(inv)
     ssh(inv, _homes(reader))
     tls_config(inv)
+    if disk is not None:
+        disk_encryption(inv, disk)
     return inv.rows, inv.notes + reader.notes
