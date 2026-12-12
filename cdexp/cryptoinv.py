@@ -51,7 +51,10 @@ def classify(algorithm: str, size: int | None = None, signature_hash: str | None
         return "post-quantum hybrid" if any(c in a for c in ("x25519", "secp", "p256", "p384")) else "post-quantum"
     if a.startswith(("3des", "des-", "arcfour", "rc4")) or a in ("des", "3des-cbc", "blowfish-cbc", "cast128-cbc"):
         return "broken now"
-    if a.startswith(("aes", "chacha20", "hmac-", "umac-")) or a in ("aes128-gcm@openssh.com", "aes256-gcm@openssh.com"):
+    if any(w in a for w in ("rc4", "3des", "des-cbc", "-des-", "null", "export", "-md5")) or a in ("sslv2", "sslv3",
+                                                                                         "tlsv1", "tlsv1.1"):
+        return "broken now"
+    if a.startswith(("aes", "chacha20", "hmac-", "umac-", "tls_aes", "tls_chacha20")):
         return "symmetric"
     if a in ("rsa", "ssh-rsa", "dsa", "ssh-dss") or a.startswith(("rsa-", "ssh-rsa-")):
         if a.startswith(("dsa", "ssh-dss")) or (size is not None and size < 2048):
@@ -312,6 +315,72 @@ def _ssh_config(inv: Inventory, path: str, text: str) -> None:
                     inv.add(f"{path}:{number}", f"ssh-config {words[0]}", algorithm.strip())
 
 
+# -- TLS servers ---------------------------------------------------------------------------------------------------
+
+TLS_FOLDERS = ("/etc/nginx", "/etc/apache2", "/etc/httpd", "/usr/local/etc/nginx", "/usr/local/etc/httpd")
+GROUPS = {"prime256v1": "secp256r1", "p-256": "secp256r1", "p-384": "secp384r1", "p-521": "secp521r1"}
+
+
+def tls_config(inv: Inventory) -> None:
+    """nginx's and Apache's TLS directives: old protocols (broken now), each cipher suite and each key-exchange
+    group named. A server with TLS but no group directive uses its OpenSSL's defaults: said, not guessed."""
+    for folder in TLS_FOLDERS:
+        if inv.reader.live(folder) is None:
+            continue
+        for row in inv.walk(folder):
+            name = row["path"].rsplit("/", 1)[-1]
+            if name.endswith((".pem", ".crt", ".key", ".csr", ".types", ".png", ".html")):
+                continue
+            _tls_file(inv, row["path"], inv.reader.text(row) or "")
+
+
+def _tls_file(inv: Inventory, path: str, text: str) -> None:
+    tls_on = groups_set = False
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip().rstrip(";")
+        words = line.split(None, 1)
+        if len(words) < 2:
+            continue
+        key, value = words[0].lower(), words[1].strip().strip("\"'")
+        where = f"{path}:{number}"
+        if key in ("ssl_protocols", "sslprotocol"):
+            tls_on = True
+            for token in value.replace(",", " ").split():
+                t = token.lstrip("+-").lower()
+                if token.startswith("-") or t in ("all",):    # Apache's -SSLv3: disabled, not listed
+                    continue
+                if t in ("sslv2", "sslv3", "tlsv1", "tlsv1.1"):
+                    inv.add(where, f"tls-config {words[0]}", token.lstrip("+"), note="an old protocol, enabled")
+        elif key in ("ssl_ciphers", "sslciphersuite", "ssl_conf_command") and not value.lower().startswith(
+                ("groups", "curves")):
+            tls_on = True
+            parts = value.split(None, 1)
+            suites = parts[-1] if key != "ssl_conf_command" else value.split(None, 1)[-1]
+            for token in suites.replace(",", ":").split(":"):
+                token = token.strip()
+                if not token or token[0] in "!-+" or token.isupper() and "-" not in token and "_" not in token:
+                    continue                          # an exclusion, or a keyword (HIGH, DEFAULT), not a suite
+                inv.add(where, f"tls-config {words[0]}", token)
+        elif key in ("ssl_ecdh_curve", "sslopensslconfcmd", "ssl_conf_command"):
+            body = value
+            if key != "ssl_ecdh_curve":
+                head = value.split(None, 1)
+                if head[0].lower() not in ("groups", "curves") or len(head) < 2:
+                    continue
+                body = head[1]
+            tls_on = groups_set = True
+            for token in body.replace(",", ":").split(":"):
+                token = token.strip()
+                if token and token.lower() != "auto":
+                    inv.add(where, f"tls-config {words[0]}", GROUPS.get(token.lower(), token))
+        elif key in ("ssl_certificate", "sslcertificatefile", "listen") and ("ssl" in value or key != "listen"):
+            tls_on = True
+    if tls_on and not groups_set:
+        inv.add(path, "tls-config groups", "OpenSSL's defaults", cls="unknown",
+                note="TLS is set up here but no key-exchange group is named: the server's OpenSSL chooses (since "
+                     "3.5 it offers X25519MLKEM768 first; before, classical groups only)")
+
+
 def find(volume, disk, index) -> tuple[list, list]:
     """(rows, notes) of the volume's inventory."""
     from .linuxpersist import Reader, _homes
@@ -320,4 +389,5 @@ def find(volume, disk, index) -> tuple[list, list]:
     inv = Inventory(reader)
     certificates(inv)
     ssh(inv, _homes(reader))
+    tls_config(inv)
     return inv.rows, inv.notes + reader.notes

@@ -59,6 +59,12 @@ def contents():
         "/etc/passwd": b"root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n",
         "/home/alice/.ssh/id_rsa.pub": f"ssh-rsa {_ssh_rsa(1024)} alice@laptop\n".encode(),
         "/home/alice/.ssh/authorized_keys": ed_pub + b" alice@phone\n",
+        "/etc/nginx/sites-enabled/default": b"server {\n  listen 443 ssl;\n  ssl_protocols TLSv1 TLSv1.2 TLSv1.3;  # old\n"
+                                            b"  ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:DES-CBC3-SHA:!aNULL:HIGH';\n"
+                                            b"  ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;\n}\n",
+        "/etc/apache2/sites-enabled/site.conf": b"<VirtualHost *:443>\n SSLEngine on\n SSLProtocol all -SSLv3 +TLSv1.1\n"
+                                                b" SSLCipherSuite HIGH:!aNULL\n SSLCertificateFile /etc/ssl/certs/x.pem\n"
+                                                b"</VirtualHost>\n",
     }
 
 
@@ -120,7 +126,7 @@ def test_the_analysis_counts_by_class(tmp_path, monkeypatch, contents):
     result = ops.run_crypto_inventory(session, types.SimpleNamespace(), lambda m: None)
     rows = list(result.rows)
     assert result.summary["rows"] == len(rows) and result.summary["broken_now"] >= 4
-    assert result.summary["post_quantum_hybrid"] == 2
+    assert result.summary["post_quantum_hybrid"] == 3          # sshd's two, nginx's X25519MLKEM768
     assert any("fixed table of 2026-12-11" in n for n in result.notes)
 
 
@@ -151,3 +157,17 @@ def test_pem_blocks_are_read_in_one_pass_and_a_hostile_file_costs_little():
     problems = []
     assert [label for label, _ in cryptoinv.pem_blocks(swallowed, problems)] == ["CERTIFICATE", "PRIVATE KEY"]
     assert problems == ["a PEM CERTIFICATE block at byte 0 has no END within 1048576 bytes: skipped"]
+
+
+def test_tls_server_settings_are_read_and_an_unset_group_is_said(tmp_path, monkeypatch, contents):
+    ix = _volume(tmp_path, monkeypatch, contents)
+    rows, notes = cryptoinv.find(None, None, ix)
+    nginx = {r["algorithm"]: r["class"] for r in rows if r["source"].startswith("/etc/nginx")}
+    assert nginx == {"TLSv1": "broken now", "ECDHE-RSA-AES128-GCM-SHA256": "quantum-vulnerable",
+                     "DES-CBC3-SHA": "broken now", "X25519MLKEM768": "post-quantum hybrid",
+                     "X25519": "quantum-vulnerable", "secp256r1": "quantum-vulnerable"}
+    apache = {r["algorithm"]: (r["class"], r["note"]) for r in rows if r["source"].startswith("/etc/apache2")}
+    assert apache["TLSv1.1"][0] == "broken now"
+    assert not any("sslv3" in a.lower() for a in apache)                   # -SSLv3: disabled, not listed
+    assert apache["OpenSSL's defaults"][0] == "unknown" and "no key-exchange group is named" in apache[
+        "OpenSSL's defaults"][1]

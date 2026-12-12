@@ -3124,7 +3124,11 @@ It reads, on a Linux or macOS root:
   an encrypted one is said to be so;
 - SSH: the host keys (`/etc/ssh/ssh_host_*_key.pub`), each account's `.pub` keys and `authorized_keys` lines, and the
   algorithm lines of `sshd_config`, `ssh_config`, their `.d` folders and each account's `~/.ssh/config`
-  (`KexAlgorithms`, `HostKeyAlgorithms`, `Ciphers`, `MACs` and the like), one row per algorithm named.
+  (`KexAlgorithms`, `HostKeyAlgorithms`, `Ciphers`, `MACs` and the like), one row per algorithm named;
+- nginx's and Apache's TLS settings (`/etc/nginx`, `/etc/apache2`, `/etc/httpd`): protocols enabled that are broken
+  now (SSLv3, TLS 1.0, TLS 1.1), each cipher suite named (not keywords such as `HIGH`, nor exclusions), and each
+  key-exchange group (`ssl_ecdh_curve`, `SSLOpenSSLConfCmd Groups`). A file that sets up TLS but names no group
+  gets one row, `OpenSSL's defaults`: the server's OpenSSL chooses, and from 3.5 that offers X25519MLKEM768 first.
 
 Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`, `size` (bits), `class`, `detail`,
 `note`. The class comes from one fixed table, dated in the notes, never from a score:
@@ -3140,8 +3144,7 @@ Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`
 
 Every row is shown (the owner's decision, 2026-12-11), so a 2026 system lists many `quantum-vulnerable` items; the
 summary counts each class. It is an inventory, not a judgement of the system. Still to come (docs/design/pqc-audit.md):
-the Windows certificate stores, the web servers' TLS settings, the disk encryption each volume uses, and captured TLS
-(`pcap` gives that already).
+the Windows certificate stores and the disk encryption each volume uses; captured TLS is in `pcap` already.
 
 ### webapps
 
