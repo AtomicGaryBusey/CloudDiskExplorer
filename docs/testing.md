@@ -96,7 +96,9 @@ check that could be written to run there:
   with `CDEXP_NETWORK_TESTS=1`), and the AFF4 reference images (9) without `CDEXP_NETWORK_TESTS=1`;
 - the expected-everywhere skips above.
 
-The Postgres tests run on Windows too, given a server (x64, 2026-12-03, at 8e563fe4: `test_hashset_pg.py` 6 passed,
+On Linux ARM64 (Ubuntu 24.04, Python 3.14.6, 14dd905b, 2026-12-11) a throwaway `postgres:16-alpine` container,
+published on 127.0.0.1 only, with the client's password in a private PGPASSFILE rather than the URL: 7 passed, 0
+skipped, then the container and its volume removed. The Postgres tests run on Windows too, given a server (x64, 2026-12-03, at 8e563fe4: `test_hashset_pg.py` 6 passed,
 0 skipped, psycopg 3.3.9's binary wheel on CPython 3.13). No installer, service or administrator is needed: EDB's
 portable binaries zip (`postgresql-16.16-1-windows-x64-binaries.zip`; `bin`, `lib` and `share` are enough), then
 
