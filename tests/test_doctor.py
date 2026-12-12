@@ -190,3 +190,11 @@ def test_draid_maps_are_said_found_where_missing_when_not_and_bad_ones_warned(tm
     monkeypatch.setattr(draid, "_loaded", {})
     (warned,) = doctor.draid_findings()
     assert warned["status"] == doctor.WARNING and "maps for 9 children" in warned["means"]
+
+
+def test_doctors_run_includes_the_draid_line(tmp_path, monkeypatch):
+    for name in ("python_findings", "library_findings", "program_findings", "folder_findings"):
+        monkeypatch.setattr(doctor, name, lambda *a, **k: [])
+    monkeypatch.setattr(doctor, "draid_findings", lambda: [doctor._finding("programs", "OpenZFS (dRAID maps)",
+                                                                           doctor.MISSING, None)])
+    assert [f["item"] for f in doctor.run(tmp_path, tmp_path)] == ["OpenZFS (dRAID maps)"]
