@@ -440,7 +440,8 @@ Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and t
   `.venv\Scripts\Activate.ps1` under its default execution policy on many machines (changing that policy, with
   `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, is your decision).
 - **Developer Mode is not needed.** Without it Windows refuses to make symbolic links: the test suite then makes a
-  junction where it needs a linked folder, and skips the three tests that need a linked file.
+  junction where it needs a linked folder, and skips the tests that need a linked file (their number varies
+  with the suite; each says why).
 - Run cdexp from PowerShell or cmd: Git Bash rewrites an argument such as `/` into a Windows path, so
   `cdexp ls DISK /` says "not found" there (or set `MSYS_NO_PATHCONV=1`, or write the path with a leading `//`).
 - Deep folders work with Windows' LongPathsEnabled setting off (the default) and on (both tested): cdexp opens

@@ -4528,7 +4528,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `deleted` | `1` if the entry was deleted, else `0` |
 | `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps in UTC (ending in `Z`, with every fractional digit the file system keeps), or `-` where none is recorded. FAT (and exFAT entries with no UTC offset) records its writer's local clock and no zone: with no [zone of record](#zone) that clock is written as it is, with no `Z`, as `ls -l` shows it; with one, it is converted to UTC |
 | `extracted_at` | UTC time the row was written |
-| `output` | Absolute path of the output file |
+| `output` | Absolute path of the output file; for an export into a folder held open by its identity (the GUI API's `output_identity`, which the MCP server uses), the path below that folder, with "output is relative to the output folder held open" and the folder's device and inode in `notes` |
 | `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |

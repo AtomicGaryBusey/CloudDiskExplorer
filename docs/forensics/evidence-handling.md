@@ -62,7 +62,7 @@ HTTP request:
 | `deleted` | 1 if the entry was not in use |
 | `btime`, `mtime`, `ctime`, `atime` | Timestamps (UTC) from the filesystem (`$STANDARD_INFORMATION` on NTFS) |
 | `extracted_at` | When the file was written (UTC) |
-| `output` | The local file that was written |
+| `output` | The local file that was written (for an export into a folder held open by its identity, its path below that folder, which `notes` names by device and inode) |
 | `ref` | MFT segment or inode number |
 | `command` | `cp`, `collect <targets>`, or `gui` (an export from the GUI) |
 | `notes` | What an examiner should know about the bytes written, empty otherwise: EFS ciphertext, data past the valid data length read as zeros, a WOF-compressed file decompressed, and similar. A manifest written by an older version without this column keeps its 16 columns when appended to |
