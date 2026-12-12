@@ -659,7 +659,8 @@ def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
     part = io.BytesIO(data[at:at + size])
     real = label.read
     for change, words in [({"vdev_tree": {"type": "raidz"}}, "a RAID-Z vdev whose label gives no children"),
-                          ({"vdev_tree": {"type": "draid"}}, "a 'draid' vdev (several disks): not read yet"),
+                          ({"vdev_tree": {"type": "draid"}}, "a dRAID vdev whose label gives no children, data, parity"),
+                          ({"vdev_tree": {"type": "spare"}}, "a 'spare' vdev (several disks): not read yet"),
                           ({"vdev_children": 0}, "a pool of 0 top-level vdevs: not read")]:
         def fake(read_at, n, change=change):
             labels = real(read_at, n)
