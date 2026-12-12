@@ -139,6 +139,21 @@ def table() -> tuple[dict, str]:
                      f"install OpenZFS, or name a libzpool or zfs.ko with {ENV}")
 
 
+def maps_found() -> bool:
+    """Whether a table can be found here (CDEXP_ZFS_DRAID_MAPS, or an installed OpenZFS), without keeping it: for the
+    tests' skip, so the dRAID pool tests run wherever the maps are, not only where the variable names them (the Linux
+    ARM64 session's tier 2 of stable-20261212: its own zfs.ko.zst was found, yet the tests skipped)."""
+    kept = dict(_loaded)
+    try:
+        table()
+        return True
+    except DraidError:
+        return False
+    finally:
+        _loaded.clear()
+        _loaded.update(kept)
+
+
 def permutations(children: int) -> tuple[bytes, int, str]:
     """(the map's rows, how many, the file its seed was read from) for a dRAID vdev of `children`, regenerated and
     checked against the table's checksum: a map that does not check out is never used."""

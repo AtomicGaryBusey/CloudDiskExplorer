@@ -82,7 +82,7 @@ def test_a_kernel_modules_compression_is_read_through(tmp_path, monkeypatch):
     assert draid.permutations(5)[2] == str(module)
 
 
-@pytest.mark.skipif(not os.environ.get(draid.ENV), reason="CDEXP_ZFS_DRAID_MAPS names no OpenZFS binary")
+@pytest.mark.skipif(not draid.maps_found(), reason="no OpenZFS installed here and CDEXP_ZFS_DRAID_MAPS names none")
 def test_the_installed_openzfs_table_checks_out_whole():
     """An OpenZFS 2.x table: 254 maps, 2 to 255 children, every one regenerating to its checksum."""
     found, path = draid.table()
@@ -97,3 +97,13 @@ def test_known_answers_from_the_generator_checked_on_openzfs_own_table():
     assert five[:5].hex() == "0403020100" and draid.checksum(five) == 0x27a939f5a
     forty = draid.generate(40, 512, 0xfeedface)
     assert forty[:4].hex() == "18030a0d" and draid.checksum(forty) == 0x188efeca90e
+
+
+def test_maps_found_says_whether_a_table_is_found_and_keeps_none(tmp_path, monkeypatch):
+    monkeypatch.delenv(draid.ENV, raising=False)
+    monkeypatch.setattr(draid, "candidates", lambda: [])
+    assert draid.maps_found() is False and draid._loaded == {}
+    lib = tmp_path / "libzpool.so"
+    lib.write_bytes(synthetic())
+    monkeypatch.setattr(draid, "candidates", lambda: [str(lib)])
+    assert draid.maps_found() is True and draid._loaded == {}       # found, and not kept for a later lookup

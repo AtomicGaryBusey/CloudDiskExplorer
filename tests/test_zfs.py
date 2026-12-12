@@ -1550,9 +1550,15 @@ def test_a_deduplicated_dataset_reads_through_its_shared_blocks(zfs_image, monke
         d.close()
 
 
-_DRAID_MAPS = pytest.mark.skipif(not os.environ.get("CDEXP_ZFS_DRAID_MAPS"),
-                                 reason="CDEXP_ZFS_DRAID_MAPS names no OpenZFS binary: dRAID's maps are read from one "
-                                        "(docs/design/zfs-draid.md)")
+def _draid_maps_found() -> bool:
+    from cdexp.zfs import draid
+
+    return draid.maps_found()
+
+
+_DRAID_MAPS = pytest.mark.skipif(not _draid_maps_found(),
+                                 reason="no OpenZFS installed here and CDEXP_ZFS_DRAID_MAPS names none: dRAID's maps "
+                                        "are read from one (docs/design/zfs-draid.md)")
 
 
 @_DRAID_MAPS
