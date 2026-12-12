@@ -364,6 +364,7 @@ def tls_config(inv: Inventory) -> None:
     queue: deque = deque()                             # (row, depth, named by an include)
     queued: set = set()
     named_by_include: set = set()                      # paths an include names: read whatever their name
+    skipped_by_name: dict = {}                         # walked files passed over by name: an include brings them back
     for folder in TLS_FOLDERS:
         if inv.reader.live(folder) is None:
             continue
@@ -388,7 +389,10 @@ def tls_config(inv: Inventory) -> None:
         row, depth, named = queue.popleft()
         # a file found by walking a folder and named like a certificate or a page is not a configuration; one an
         # include names is read whatever its name (the review of ad30e1e6)
-        if row["path"] in done or (not (named or row["path"] in named_by_include) and row["path"].endswith(SKIP_WALKED)):
+        if row["path"] in done:
+            continue
+        if not (named or row["path"] in named_by_include) and row["path"].endswith(SKIP_WALKED):
+            skipped_by_name[row["path"]] = row         # an include read later can still name it (the review of 83b74f29)
             continue
         if len(done) >= MAX_TLS_FILES:
             inv.notes.append(f"more than {MAX_TLS_FILES} web server configuration files: the rest not read")
@@ -416,7 +420,9 @@ def tls_config(inv: Inventory) -> None:
                 break
             for target in _glob(inv, pattern, row["path"]):
                 named_by_include.add(target["path"])   # also when it was queued already, by the walk
-                if target["path"] not in queued:
+                if target["path"] in skipped_by_name and target["path"] not in done:
+                    queue.append((skipped_by_name.pop(target["path"]), depth + 1, True))   # passed over before
+                elif target["path"] not in queued:
                     queued.add(target["path"])
                     queue.append((target, depth + 1, True))
 

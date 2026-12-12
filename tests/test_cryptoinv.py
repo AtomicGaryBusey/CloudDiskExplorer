@@ -244,3 +244,13 @@ def test_an_included_file_in_the_walked_folder_is_read_and_the_cap_drops_no_walk
     rows, notes = cryptoinv.find(None, None, ix)
     assert any(r["source"].startswith("/etc/nginx/z.conf") and r["algorithm"] == "TLSv1.1" for r in rows)
     assert any("includes followed: those after not followed" in n for n in notes)
+
+
+def test_an_included_file_read_before_its_include_is_brought_back(tmp_path, monkeypatch):
+    """The review of 83b74f29: a .pem file that sorts before the file including it was dequeued first, passed over
+    by its name, and never read when the include came. It is now remembered and queued again by the include."""
+    contents = {"/etc/nginx/a-settings.pem": b"ssl_protocols TLSv1;\n",
+                "/etc/nginx/z.conf": b"include /etc/nginx/a-settings.pem;\n"}
+    ix = _volume(tmp_path, monkeypatch, contents)
+    rows, _notes = cryptoinv.find(None, None, ix)
+    assert "TLSv1" in [r["algorithm"] for r in rows if r["source"].startswith("/etc/nginx/a-settings.pem")]
