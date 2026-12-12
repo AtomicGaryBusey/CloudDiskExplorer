@@ -6826,6 +6826,59 @@ recorded. Browsing is not recorded: listing folders, finding files, an entry's m
 and polling jobs. Each line is written after its response is sent. The `gui` command gets a line of its own when
 it stops.
 
+### seal
+
+```
+cdexp seal key [--passphrase-stdin]
+cdexp seal fingerprints
+cdexp seal file PATH [--passphrase-stdin] [--timestamp]
+cdexp seal tsa [URL] [--clear]
+cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json]
+```
+
+A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
+custody record (`azure`, `aws` or `gcp preserve`), or the case record (`examination-record.jsonl`) at a checkpoint.
+It says what was observed, never a conclusion: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's
+rows and rows NOT EXPORTED; the record's lines and last hash), the build that sealed it, and the time by this
+computer's clock, marked as not attested. The design is docs/design/evidence-seal-keys.md and
+evidence-seal-statement.md.
+
+- **The key:** `seal key` makes one pair once: ML-DSA-87 (FIPS 204, a post-quantum signature) and Ed25519. It is
+  saved in the configuration folder (`seal-key.json`, readable by your account only), encrypted under a passphrase
+  of at least 12 characters (scrypt, then AES-256-GCM). It is never replaced: move it away to make another. It
+  prints the two fingerprints; `seal fingerprints` prints them again, with no passphrase. Give them to whoever will
+  verify your seals by a route other than the seals: they are what a verifier trusts.
+- **Sealing:** `seal file PATH` asks for the passphrase each time (none is kept), signs, and writes
+  `PATH.seal.json` beside the file, never over one there. Both signatures are over the same canonical statement:
+  ML-DSA-87 with the context string `cdexp-seal-v1`, Ed25519 over that string, a NUL and the statement.
+- **Verifying:** `seal verify` needs no key and no network. Each check is one line, `ok` or `NOT`:
+  - the seal parses and its statement is canonical;
+  - its signers are the keys it carries, and both are among the fingerprints given with `--trust`;
+  - the ML-DSA-87 signature holds, and the Ed25519 signature holds (both are needed: one alone fails the seal);
+  - the file beside it, of the name it seals, has the size, SHA-256 and SHA-384 sealed.
+
+  It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
+  signature or a changed statement.
+
+**Sealing as you go:** `--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve` and
+`case close` asks for the passphrase and checks it before the command starts (a mistyped one cannot cost a long
+export), then seals what the command wrote: the manifest (a manifest listing files NOT EXPORTED is sealed too), the
+custody record, or the record at its close. `--passphrase-stdin` reads it from standard input. A manifest sealed
+again after a later export into its folder gets `cdexp-manifest.csv.seal-TIME.json`: a seal is never replaced.
+
+**A trusted timestamp** (RFC 3161) shows a seal existed by a time an authority signed, not only by this computer's
+clock. None is asked for unless you choose: there is no default service. `seal tsa URL` names one (your lab's, or a
+public one); `seal tsa` shows it and `seal tsa --clear` forgets it. Then `seal file --timestamp` sends the service
+the SHA-384 of the seal's two signatures, and nothing else: the service sees your address and the time. If no
+timestamp comes back, no seal is written. The token is kept in the seal; `seal verify` checks it:
+- the token parses and asks for that digest with the nonce sent;
+- the authority's signature holds, by a certificate made for timestamping only, whose validity holds the time;
+- with `--tsa-roots PEM` (the authority's root certificates), its chain to one of them. Without that option the
+  chain is not checked; the line is marked `--`.
+
+The time and the authority's name are printed. Today's timestamp authorities sign with classical keys (RSA,
+ECDSA); the seal's own signatures are post-quantum.
+
 ## Version
 
 `cdexp --version` prints the exact build, for example `Cloud Disk Explorer 0.1.0.dev0+g9c8f1be0`: the version, then
@@ -6916,59 +6969,6 @@ Administrators, and nobody else. The configuration and cache folders get it once
 saved keys, URLs, tokens and custody records are created with it, and are **not saved** where it cannot be set (a FAT or
 exFAT drive): keep `CDEXP_CONFIG` and `CDEXP_CACHE` on NTFS. Exported files get it too; the folder exported into keeps
 its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](../platforms.md).
-
-### seal
-
-```
-cdexp seal key [--passphrase-stdin]
-cdexp seal fingerprints
-cdexp seal file PATH [--passphrase-stdin] [--timestamp]
-cdexp seal tsa [URL] [--clear]
-cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json]
-```
-
-A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
-custody record (`azure`, `aws` or `gcp preserve`), or the case record (`examination-record.jsonl`) at a checkpoint.
-It says what was observed, never a conclusion: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's
-rows and rows NOT EXPORTED; the record's lines and last hash), the build that sealed it, and the time by this
-computer's clock, marked as not attested. The design is docs/design/evidence-seal-keys.md and
-evidence-seal-statement.md.
-
-- **The key:** `seal key` makes one pair once: ML-DSA-87 (FIPS 204, a post-quantum signature) and Ed25519. It is
-  saved in the configuration folder (`seal-key.json`, readable by your account only), encrypted under a passphrase
-  of at least 12 characters (scrypt, then AES-256-GCM). It is never replaced: move it away to make another. It
-  prints the two fingerprints; `seal fingerprints` prints them again, with no passphrase. Give them to whoever will
-  verify your seals by a route other than the seals: they are what a verifier trusts.
-- **Sealing:** `seal file PATH` asks for the passphrase each time (none is kept), signs, and writes
-  `PATH.seal.json` beside the file, never over one there. Both signatures are over the same canonical statement:
-  ML-DSA-87 with the context string `cdexp-seal-v1`, Ed25519 over that string, a NUL and the statement.
-- **Verifying:** `seal verify` needs no key and no network. Each check is one line, `ok` or `NOT`:
-  - the seal parses and its statement is canonical;
-  - its signers are the keys it carries, and both are among the fingerprints given with `--trust`;
-  - the ML-DSA-87 signature holds, and the Ed25519 signature holds (both are needed: one alone fails the seal);
-  - the file beside it, of the name it seals, has the size, SHA-256 and SHA-384 sealed.
-
-  It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
-  signature or a changed statement.
-
-**Sealing as you go:** `--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve` and
-`case close` asks for the passphrase and checks it before the command starts (a mistyped one cannot cost a long
-export), then seals what the command wrote: the manifest (a manifest listing files NOT EXPORTED is sealed too), the
-custody record, or the record at its close. `--passphrase-stdin` reads it from standard input. A manifest sealed
-again after a later export into its folder gets `cdexp-manifest.csv.seal-TIME.json`: a seal is never replaced.
-
-**A trusted timestamp** (RFC 3161) shows a seal existed by a time an authority signed, not only by this computer's
-clock. None is asked for unless you choose: there is no default service. `seal tsa URL` names one (your lab's, or a
-public one); `seal tsa` shows it and `seal tsa --clear` forgets it. Then `seal file --timestamp` sends the service
-the SHA-384 of the seal's two signatures, and nothing else: the service sees your address and the time. If no
-timestamp comes back, no seal is written. The token is kept in the seal; `seal verify` checks it:
-- the token parses and asks for that digest with the nonce sent;
-- the authority's signature holds, by a certificate made for timestamping only, whose validity holds the time;
-- with `--tsa-roots PEM` (the authority's root certificates), its chain to one of them. Without that option the
-  chain is not checked; the line is marked `--`.
-
-The time and the authority's name are printed. Today's timestamp authorities sign with classical keys (RSA,
-ECDSA); the seal's own signatures are post-quantum.
 
 ### Configuration (`$CDEXP_CONFIG`)
 
