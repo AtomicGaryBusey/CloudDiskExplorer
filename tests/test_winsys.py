@@ -635,13 +635,15 @@ def test_programs_are_compared_by_their_uninstall_key():
     from cdexp import winsys
 
     base = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-    then = [_program(base + "Kept", "Kept"), _program(base + "Gone", "CCleaner"), _program(base + "Up", "Tool", "1.0")]
+    then = [_program(base + "Kept", "Kept"), _program(base + "Gone", "CCleaner"), _program(base + "Up", "Tool", "1.0"),
+            _program(base + "{7A1}", "Old Name")]
     now = [_program(base + "KEPT", "Kept"), _program(base + "Up", "Tool", "2.0", written=5),
-           _program(base + "New", "Eraser")]
+           _program(base + "New", "Eraser"), _program(base + "{7A1}", "New Name")]
     result = winsys.compare_programs(now, then)
     assert [p["name"] for p in result["added"]] == ["Eraser"] and [p["name"] for p in result["removed"]] == ["CCleaner"]
     assert result["changed"] == [{"key": base + "Up", "name": "Tool",
-                                  "fields": {"version": ["1.0", "2.0"], "written": [1, 5]}}]
+                                  "fields": {"version": ["1.0", "2.0"], "written": [1, 5]}},
+                                 {"key": base + "{7A1}", "name": "New Name", "fields": {"name": ["Old Name", "New Name"]}}]
 
 
 def test_system_against_another_volume_says_what_was_added_removed_and_changed(fat_image, tmp_path, monkeypatch,
