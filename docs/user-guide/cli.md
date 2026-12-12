@@ -3116,7 +3116,7 @@ List the cryptography a volume holds or uses, each item classed by what breaks i
 cdexp crypto-inventory [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-It reads, on a Linux or macOS root:
+It reads, on a Linux, macOS or Windows root:
 
 - certificates in `/etc/ssl`, `/etc/pki` and the CA certificate folders (a bundle gives one row per certificate):
   the key's algorithm and size, the subject, the issuer, the validity, and the signature algorithm;
@@ -3136,7 +3136,11 @@ It reads, on a Linux or macOS root:
   and each key slot's key derivation and its cost), BitLocker (the cipher of its full-volume key, the Elephant
   diffuser of Windows Vista and 7 said), FileVault (AES-XTS, as APFS defines it), and ZFS native encryption (its
   suite once the dataset is unlocked; said as unread while locked). AES-128 carries a note: a quantum computer would
-  halve it to about 64 bits.
+  halve it to about 64 bits;
+- Windows' certificate stores: the machine's in SOFTWARE (`SystemCertificates`, its Group Policy copy and
+  `EnterpriseCertificates`), each user's in NTUSER.DAT, and each user's store files
+  (`AppData\Roaming\Microsoft\SystemCertificates`), each certificate's store (`ROOT`, `CA`, `My`, `Disallowed`...)
+  named in `detail`. A certificate in `Disallowed` is one Windows distrusts.
 
 Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`, `size` (bits), `class`, `detail`,
 `note`. The class comes from one fixed table, dated in the notes, never from a score:
@@ -3151,8 +3155,9 @@ Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`
 | `unknown` | not one the table names | said, with what was found |
 
 Every row is shown (the owner's decision, 2026-12-11), so a 2026 system lists many `quantum-vulnerable` items; the
-summary counts each class. It is an inventory, not a judgement of the system. Still to come (docs/design/pqc-audit.md):
-the Windows certificate stores; captured TLS is in `pcap` already.
+summary counts each class. It is an inventory, not a judgement of the system. Captured TLS traffic is read by `pcap`
+(the key exchange offered and chosen, post-quantum or not): together they are the five sources of
+docs/design/pqc-audit.md.
 
 ### webapps
 

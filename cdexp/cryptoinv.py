@@ -540,6 +540,89 @@ def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = Non
             row["note"] = f"{row['note']}; {enabled_by}" if row["note"] else enabled_by
 
 
+# -- Windows certificate stores -----------------------------------------------------------------------------------
+
+STORE_ROOTS = ("Microsoft\\SystemCertificates", "Policies\\Microsoft\\SystemCertificates",
+               "Microsoft\\EnterpriseCertificates")
+CERT_PROP = 32                       # CERT_CERT_PROP_ID: the certificate's DER in a store's serialized property list
+MAX_STORE_CERTS = 20_000             # certificates read from one hive
+MAX_PROPS = 256                      # properties of one serialized certificate
+
+
+def store_certificate(blob: bytes) -> bytes | None:
+    """The DER certificate in a Windows store's serialized certificate (a registry Blob, or a file of a user's
+    store): its properties are (id, 1, length, data) in turn, the certificate the one with id 32."""
+    at = 0
+    for _ in range(MAX_PROPS):
+        if at + 12 > len(blob):
+            return None
+        prop, _reserved, length = struct.unpack_from("<III", blob, at)
+        at += 12
+        if at + length > len(blob):
+            return None
+        if prop == CERT_PROP:
+            return blob[at:at + length]
+        at += length
+    return None
+
+
+def windows_stores(inv: Inventory, volume, disk, index) -> None:
+    """The certificates of Windows' certificate stores: the machine's (SOFTWARE: SystemCertificates, its Group
+    Policy copy, EnterpriseCertificates), each user's (NTUSER.DAT: SystemCertificates) and each user's store files
+    (AppData\\Roaming\\Microsoft\\SystemCertificates). Each store's name is in the row (Root, CA, My, Disallowed...)."""
+    from . import execution, registry, timezone
+
+    hives, _more = timezone.config_hives(index, "software")
+    users, more_users = execution.user_hives(index)
+    if more_users:
+        inv.notes.append(f"more than {execution.MAX_USER_HIVES} NTUSER.DAT files: only the first ones read")
+    for row, roots in [(h, STORE_ROOTS) for h in hives] + [(u, ("Software\\Microsoft\\SystemCertificates",))
+                                                            for u in users]:
+        try:
+            hive, _replayed, _logs = timezone.load_hive(volume, disk, index, row)
+        except Exception as exc:                        # noqa: BLE001 (a crafted hive can fail anywhere)
+            inv.notes.append(f"{row['path']}: not read: {type(exc).__name__}")
+            continue
+        notes: list = []
+        read = 0
+        for root in roots:
+            try:
+                top = registry.open_path(hive, root, notes)
+            except Exception:                           # noqa: BLE001 (no such key in this hive)
+                continue
+            for store in top.subkeys():
+                try:
+                    certs = registry.open_path(hive, f"{root}\\{store.name}\\Certificates", notes)
+                except Exception:                       # noqa: BLE001 (a store with no Certificates key)
+                    continue
+                for cert_key in certs.subkeys():
+                    read += 1
+                    if read > MAX_STORE_CERTS:
+                        inv.notes.append(f"{row['path']}: more than {MAX_STORE_CERTS} certificates: the rest not read")
+                        break
+                    blob = registry.values(cert_key, notes).get("Blob")
+                    where = f"{row['path']}\\{root}\\{store.name}\\{cert_key.name}"
+                    _store_entry(inv, where, store.name, blob)
+        inv.notes.extend(f"{row['path']}: {n}" for n in registry.add_lookup_notes(notes, hive))
+    for row in index.db.execute(
+            "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(path) LIKE "
+            "'%/appdata/roaming/microsoft/systemcertificates/%/certificates/%' LIMIT ?", (MAX_STORE_CERTS,)):
+        store = row["path"].split("/")[-3]
+        _store_entry(inv, row["path"], store, inv.data(row))
+
+
+def _store_entry(inv: Inventory, where: str, store: str, blob) -> None:
+    der = store_certificate(bytes(blob)) if isinstance(blob, (bytes, bytearray)) else None
+    if der is None:
+        inv.add(where, "certificate", "?", cls="unknown", note=f"store {store}: its serialized certificate not read")
+        return
+    try:
+        _certificate(inv, where, der)
+        inv.rows[-1]["detail"] = f"store {store}; {inv.rows[-1]['detail']}"
+    except Exception as exc:                            # noqa: BLE001
+        inv.add(where, "certificate", "?", cls="unknown", note=f"store {store}: not read: {type(exc).__name__}")
+
+
 # -- disk encryption -------------------------------------------------------------------------------------------------
 
 def disk_encryption(inv: Inventory, disk_obj) -> None:
@@ -637,6 +720,7 @@ def find(volume, disk, index) -> tuple[list, list]:
     certificates(inv)
     ssh(inv, _homes(reader))
     tls_config(inv)
+    windows_stores(inv, volume, disk, index)
     if disk is not None:
         disk_encryption(inv, disk)
     return inv.rows, inv.notes + reader.notes

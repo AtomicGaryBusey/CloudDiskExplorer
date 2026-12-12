@@ -300,3 +300,51 @@ def test_disk_encryption_from_each_volumes_own_header(tmp_path, monkeypatch):
     cryptoinv._zfs(inv, "volume 0:zfs6", SimpleNamespace(fs=SimpleNamespace(key=None)))
     assert inv.rows[1]["algorithm"] == "ZFS aes-256-gcm" and inv.rows[1]["size"] == 256
     assert inv.rows[2]["class"] == "unknown" and "locked" in inv.rows[2]["note"]
+
+
+def _blob(der: bytes) -> bytes:
+    """A Windows store's serialized certificate: properties (id, 1, length, data), the certificate id 32."""
+    other = struct.pack("<III", 20, 1, 20) + bytes(20)                       # a key identifier property first
+    return other + struct.pack("<III", 32, 1, len(der)) + der
+
+
+def test_windows_certificate_stores_machine_user_and_files(tmp_path, monkeypatch):
+    """The last of the five sources (the owner's decision of 2026-12-11): the machine's stores in SOFTWARE, each
+    user's in NTUSER.DAT, and a user's store files, each certificate's store named; an unreadable blob is said."""
+    import sys
+    from datetime import datetime
+
+    sys.path.insert(0, str(Path(__file__).parent / "blackbox"))
+    from bb_builders import make_hive
+
+    root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    der_root = x509.load_pem_x509_certificate(_cert(root_key, "machine root")).public_bytes(serialization.Encoding.DER)
+    sha1 = x509.load_pem_x509_certificate((Path(__file__).parent / "fixtures" / "crypto" / "sha1-signed.pem")
+                                          .read_bytes()).public_bytes(serialization.Encoding.DER)
+    p384 = ec.generate_private_key(ec.SECP384R1())
+    der_user = x509.load_pem_x509_certificate(_cert(p384, "user cert")).public_bytes(serialization.Encoding.DER)
+    t = datetime(2026, 1, 1)
+
+    def store(certs: dict) -> dict:
+        return {"time": t, "values": [], "subkeys": {"Certificates": {"time": t, "values": [], "subkeys": {
+            thumb: {"time": t, "values": [("Blob", 3, blob)], "subkeys": {}} for thumb, blob in certs.items()}}}}
+
+    software = make_hive(tmp_path / "SOFTWARE", {"Microsoft": {"time": t, "values": [], "subkeys": {
+        "SystemCertificates": {"time": t, "values": [], "subkeys": {
+            "ROOT": store({"AA11": _blob(der_root)}), "Disallowed": store({"BB22": _blob(sha1), "CC33": b"junk"})}}}}},
+        root_name="ROOT").read_bytes()
+    ntuser = make_hive(tmp_path / "NTUSER.DAT", {"Software": {"time": t, "values": [], "subkeys": {
+        "Microsoft": {"time": t, "values": [], "subkeys": {"SystemCertificates": {"time": t, "values": [],
+                                                                                  "subkeys": {"My": store({"DD44": _blob(der_user)})}}}}}}}).read_bytes()
+    contents = {"/Windows/System32/config/SOFTWARE": software, "/Users/bob/NTUSER.DAT": ntuser,
+                "/Users/bob/AppData/Roaming/Microsoft/SystemCertificates/My/Certificates/EE55": _blob(der_user)}
+    ix = _volume(tmp_path, monkeypatch, contents)
+    rows, notes = cryptoinv.find(None, None, ix)
+    certs = [r for r in rows if r["kind"] == "certificate"]
+    by = {r["source"].replace(chr(92), "/").rsplit("/", 1)[-1]: r for r in certs}
+    assert by["AA11"]["algorithm"] == "RSA" and by["AA11"]["detail"].startswith("store ROOT; subject CN=machine root")
+    assert by["BB22"]["class"] == "broken now" and by["BB22"]["detail"].startswith("store Disallowed")
+    assert by["CC33"]["class"] == "unknown" and "serialized certificate not read" in by["CC33"]["note"]
+    assert by["DD44"]["algorithm"] == "EC secp384r1" and by["DD44"]["detail"].startswith("store My")
+    assert by["EE55"]["source"].endswith("/My/Certificates/EE55") and by["EE55"]["detail"].startswith("store My")
+    assert cryptoinv.store_certificate(struct.pack("<III", 20, 1, 999)) is None       # a length past its end

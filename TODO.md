@@ -31,7 +31,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
 - [ ] A signed evidence seal (core done 2026-12-11: `cdexp seal key|file|verify`; --seal on cp/collect/preserve/case close and the RFC 3161 timestamp done 2026-12-11; left: --timestamp with --seal on those commands, if wanted) (owner 2026-12-11: ML-DSA-87; keys in a passphrase file only, asked each time; plain canonical JSON; only when asked; RFC 3161 timestamp option in the first version; docs/design/evidence-seal-keys.md, evidence-seal-statement.md): ML-DSA with Ed25519 (both or neither) over case checkpoints, manifests and custody
   records, saying exactly which bytes were read; an offline verifier. Signing keys outside the case folder.
 - [ ] A post-quantum release signature beside the Ed25519 release key (the owner makes and distributes the key).
-- [ ] Post-quantum-aware analysis (owner 2026-12-11: `crypto-inventory`, all five sources, every row shown; docs/design/pqc-audit.md): an inventory of the cryptography an examined system uses; TLS `key_share` and
+- [x] Post-quantum-aware analysis (done 2026-12-11: `crypto-inventory`, all five sources, every row shown; docs/design/pqc-audit.md): an inventory of the cryptography an examined system uses; TLS `key_share` and
   `supported_groups` in pcap (done 2026-12-11); post-quantum SSH key types (done 2026-12-11: certificates, cert-authority, self-named types); ZFS SHA-512, BLAKE3, Skein and Edon-R (done 2026-12-11, tank11; own Python, the owner's choice)
   checksums. The owner OK'd the reader parts without a design round (2026-12-11); pqc-audit needs one.
 

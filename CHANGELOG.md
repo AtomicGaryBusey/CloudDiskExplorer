@@ -4,9 +4,9 @@
 
 ### crypto-inventory (2026-12-11)
 - `crypto-inventory` lists the certificates, private keys (their type only), SSH keys and SSH algorithm settings of a
-  Linux or macOS root, each classed by a fixed, dated table as broken now, quantum-vulnerable, post-quantum hybrid,
-  post-quantum or symmetric (the owner's decisions of 2026-12-11; feature `crypto-inventory`). The Windows
-  certificate stores follow. Each volume's disk encryption is read from its header (LUKS with its key slots'
+  Linux, macOS or Windows root, each classed by a fixed, dated table as broken now, quantum-vulnerable, post-quantum
+  hybrid, post-quantum or symmetric (the owner's decisions of 2026-12-11; feature `crypto-inventory`). Windows'
+  certificate stores are read too: the machine's, each user's hive and each user's store files. Each volume's disk encryption is read from its header (LUKS with its key slots'
   derivation, BitLocker, FileVault, ZFS). nginx's and Apache's TLS settings are read too: old protocols,
   each cipher suite and each key-exchange group, or the OpenSSL defaults where none is named.
 
