@@ -3128,7 +3128,10 @@ It reads, on a Linux or macOS root:
 - nginx's and Apache's TLS settings (`/etc/nginx`, `/etc/apache2`, `/etc/httpd`): protocols enabled that are broken
   now (SSLv3, TLS 1.0, TLS 1.1), each cipher suite named (not keywords such as `HIGH`, nor exclusions), and each
   key-exchange group (`ssl_ecdh_curve`, `SSLOpenSSLConfCmd Groups`). A file that sets up TLS but names no group
-  gets one row, `OpenSSL's defaults`: the server's OpenSSL chooses, and from 3.5 that offers X25519MLKEM768 first.
+  gets one row, `OpenSSL's defaults`: the server's OpenSSL chooses, and from 3.5 that offers X25519MLKEM768 first. A
+  link (Debian's `sites-enabled`) is read through to its file, whose rows say which link enables them, and each
+  file an `include`, `Include` or `IncludeOptional` names is read wherever it is (a glob too, four levels deep); a
+  link or include leading to nothing on the volume is said.
 
 Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`, `size` (bits), `class`, `detail`,
 `note`. The class comes from one fixed table, dated in the notes, never from a score:

@@ -342,23 +342,103 @@ def suite_class(token: str) -> tuple[str, str | None]:
     return "unknown", None
 
 
+MAX_TLS_FILES = 2000
+INCLUDE = re.compile(r"^\s*(include|includeoptional)\s+\"?([^\";]+)\"?", re.I | re.M)
+
+
 def tls_config(inv: Inventory) -> None:
     """nginx's and Apache's TLS directives: old protocols (broken now), each cipher suite and each key-exchange
-    group named. A server with TLS but no group directive uses its OpenSSL's defaults: said, not guessed."""
+    group named. A server with TLS but no group directive uses its OpenSSL's defaults: said, not guessed.
+
+    Every file under the servers' folders is read, a link through to its target (Debian enables a site by a link in
+    sites-enabled), and each file an include names, wherever it is (glob patterns, to a depth of four): a setting
+    in a linked or included file is not missed (the commit review of 83cc37f8). What a link or include leads to
+    that is not on the volume is said."""
+    from .linuxpersist import _followed
+
+    read: dict = {}                                    # target path -> the links that enable it
+    queue: list = []
     for folder in TLS_FOLDERS:
         if inv.reader.live(folder) is None:
             continue
-        for row in inv.walk(folder):
-            name = row["path"].rsplit("/", 1)[-1]
-            if name.endswith((".pem", ".crt", ".key", ".csr", ".types", ".png", ".html")):
-                continue
-            _tls_file(inv, row["path"], inv.reader.text(row) or "")
+        for row in _walk_all(inv, folder):
+            if row["kind"] == "symlink":
+                target, said = _followed(inv.reader, row)
+                if target is None:
+                    inv.notes.append(f"{row['path']}: {said}")
+                    continue
+                read.setdefault(target["path"], []).append(row["path"])
+                queue.append((target, 0))
+            else:
+                read.setdefault(row["path"], [])
+                queue.append((row, 0))
+    done: set = set()
+    while queue:
+        row, depth = queue.pop(0)
+        name = row["path"].rsplit("/", 1)[-1]
+        if row["path"] in done or name.endswith((".pem", ".crt", ".key", ".csr", ".types", ".png", ".html")):
+            continue
+        if len(done) >= MAX_TLS_FILES:
+            inv.notes.append(f"more than {MAX_TLS_FILES} web server configuration files: the rest not read")
+            break
+        done.add(row["path"])
+        text = inv.reader.text(row) or ""
+        links = read.get(row["path"]) or []
+        _tls_file(inv, row["path"], text, f"enabled by the link {', '.join(links)}" if links else None)
+        if depth >= 4:
+            continue
+        for _kind, pattern in INCLUDE.findall(text):
+            for target in _glob(inv, pattern.strip(), row["path"]):
+                if target["path"] not in done:
+                    queue.append((target, depth + 1))
 
 
-def _tls_file(inv: Inventory, path: str, text: str) -> None:
+def _walk_all(inv: Inventory, folder: str, depth: int = 0):
+    """Files and links under `folder` (links not entered)."""
+    for row in inv.reader.children(folder):
+        if row["kind"] == "dir" and depth < MAX_DEPTH:
+            yield from _walk_all(inv, row["path"], depth + 1)
+        elif row["kind"] in ("file", "symlink"):
+            yield row
+
+
+def _glob(inv: Inventory, pattern: str, including: str) -> list:
+    """The files an include names: a path or a glob, relative to the including server's root folder (where the file
+    sits under /etc/nginx or /etc/apache2), links followed. One that names nothing on the volume is said."""
+    import fnmatch
+    import posixpath
+
+    from .linuxpersist import _followed
+
+    if not pattern.startswith("/"):
+        root = next((f for f in TLS_FOLDERS if including.startswith(f + "/")), posixpath.dirname(including))
+        pattern = posixpath.join(root, pattern)
+    folder, leaf = posixpath.split(posixpath.normpath(pattern))
+    if any(c in folder for c in "*?["):
+        inv.notes.append(f"{including}: include {pattern}: a pattern in its folder part is not followed")
+        return []
+    found = []
+    for row in inv.reader.children(folder) if any(c in leaf for c in "*?[") else [inv.reader.live(pattern)]:
+        if row is None or not fnmatch.fnmatchcase(row["path"].rsplit("/", 1)[-1], leaf):
+            continue
+        target, said = _followed(inv.reader, row) if row["kind"] == "symlink" else (row, None)
+        if target is not None and target["kind"] == "file":
+            found.append(target)
+        elif said:
+            inv.notes.append(f"{row['path']}: {said}")
+    if not found and not any(c in leaf for c in "*?["):
+        inv.notes.append(f"{including}: include {pattern}: not on this volume")
+    return found
+
+
+def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = None) -> None:
+    before = len(inv.rows)
     tls_on = groups_set = False
-    for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.split("#", 1)[0].strip().rstrip(";")
+    # nginx puts several directives on a line (`server { ssl_protocols TLSv1.2; }`): each statement between ; { } is
+    # read; Apache's are one a line, with no braces
+    statements = ((number, part.strip()) for number, raw in enumerate(text.splitlines(), 1)
+                  for part in re.split(r"[;{}]", raw.split("#", 1)[0]))
+    for number, line in statements:
         words = line.split(None, 1)
         if len(words) < 2:
             continue
@@ -421,6 +501,9 @@ def _tls_file(inv: Inventory, path: str, text: str) -> None:
         inv.add(path, "tls-config groups", "OpenSSL's defaults", cls="unknown",
                 note="TLS is set up here but no key-exchange group is named: the server's OpenSSL chooses (since "
                      "3.5 it offers X25519MLKEM768 first; before, classical groups only)")
+    if enabled_by:
+        for row in inv.rows[before:]:
+            row["note"] = f"{row['note']}; {enabled_by}" if row["note"] else enabled_by
 
 
 def find(volume, disk, index) -> tuple[list, list]:

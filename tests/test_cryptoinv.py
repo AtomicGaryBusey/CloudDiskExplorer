@@ -68,9 +68,10 @@ def contents():
     }
 
 
-def _volume(tmp_path, monkeypatch, contents):
+def _volume(tmp_path, monkeypatch, contents, links=None):
+    links = links or {}
     dirs = {"/"}
-    for path in contents:
+    for path in list(contents) + list(links):
         parts = path.split("/")
         dirs.update("/".join(parts[:n]) for n in range(2, len(parts)))
     rows = []
@@ -81,6 +82,9 @@ def _volume(tmp_path, monkeypatch, contents):
     for path, data in contents.items():
         rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[-1], "file", len(data), len(rows) + 2, 0,
                      WHEN, WHEN, WHEN, WHEN, None, None, None))
+    for path, target in links.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[-1], "symlink", len(target), len(rows) + 2, 0,
+                     WHEN, WHEN, WHEN, WHEN, None, None, target))
     ix = Index(tmp_path / "i")
     ix._reset()
     ix._insert(rows)
@@ -183,3 +187,25 @@ def test_tls_server_settings_are_read_and_an_unset_group_is_said(tmp_path, monke
     assert not any(a == "MD5" for a, _ in got) and not any(a == "TLSv1.2" for a, _ in got)
     assert apache["OpenSSL's defaults"][0] == "unknown" and "no key-exchange group is named" in apache[
         "OpenSSL's defaults"][1]
+
+
+def test_linked_and_included_configurations_are_read(tmp_path, monkeypatch):
+    """The commit review of 83cc37f8: Debian enables a site by a link in sites-enabled, and a configuration can
+    include files from anywhere; neither was read. Now a link is read through (its rows say which link enables
+    them), each include's files are read (a glob too), and a link or include that leads nowhere is said."""
+    contents = {
+        "/etc/nginx/nginx.conf": b"http {\n  include /opt/tls/*.conf;\n  include /etc/nginx/missing.conf;\n}\n",
+        "/etc/nginx/sites-available/real": b"server { ssl_protocols TLSv1.1 TLSv1.3; }\n",
+        "/opt/tls/extra.conf": b"ssl_ciphers RC4-SHA:ECDHE-RSA-AES256-GCM-SHA384;\nssl_ecdh_curve X25519;\n",
+    }
+    links = {"/etc/nginx/sites-enabled/real": "../sites-available/real",
+             "/etc/nginx/sites-enabled/gone": "/etc/nginx/sites-available/gone"}
+    ix = _volume(tmp_path, monkeypatch, contents, links)
+    rows, notes = cryptoinv.find(None, None, ix)
+    tls = {(r["source"].split(":")[0], r["algorithm"]): r for r in rows if r["kind"].startswith("tls-config")}
+    old = tls[("/etc/nginx/sites-available/real", "TLSv1.1")]
+    assert old["class"] == "broken now" and "enabled by the link /etc/nginx/sites-enabled/real" in old["note"]
+    assert tls[("/opt/tls/extra.conf", "RC4-SHA")]["class"] == "broken now"           # read through the include
+    assert sum(1 for k in tls if k[1] == "TLSv1.1") == 1                               # read once, not twice
+    assert any("sites-enabled/gone" in n and "not a file on this volume" in n for n in notes)
+    assert any("include /etc/nginx/missing.conf: not on this volume" in n for n in notes)
