@@ -55,7 +55,9 @@ compression), EROFS, F2FS and ReiserFS, and two flash file systems of embedded d
 JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; deleted files whose nodes are still on the flash; extended attributes, with removed and replaced values; NAND dumps with their out-of-band areas) and CramFS (both byte orders,
 padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not read.
 
-ZFS (OpenZFS) is planned, not yet built: a read-only reader (no `zpool import`), starting with single-disk pools on Linux cloud VMs, then Mac ZFS and multi-vdev/RAID-Z pools — see the [backlog](TODO.md).
+ZFS (OpenZFS) pools are read by cdexp's own read-only reader (no `zpool import`): single disks, mirrors, stripes and
+RAID-Z1, Z2 and Z3, native encryption and every checksum OpenZFS writes (see **ZFS pools** under
+[Windows special cases](#windows-special-cases)). dRAID is not read.
 
 Measured against real Azure disk snapshots with a cold cache, from a home connection (about
 7 MB/s) and from a VM in the same Azure region ([full results](docs/benchmarks.md)):
@@ -617,9 +619,11 @@ the volume (see `cdexp/fvefix.py`).
   `make-ddf.sh`). See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
 - **ZFS pools** are read by cdexp's own reader, each dataset and snapshot a volume (`PART:zfsID`). A single disk or
   either side of a mirror reads alone; a RAID-Z pool's disks are named together, `cdexp add tank 'zpool:DISK1+DISK2+DISK3'`,
-  and up to two missing disks are rebuilt from parity (RAID-Z2's P and Q); a dataset with native encryption opens
-  with its passphrase (`cdexp unlock`, AES-GCM); a stripe of several disks is read the same
-  way, and with one missing, its files that need it say so. Checked on pools OpenZFS 2.2.2 made in a VM
+  and up to as many missing disks as the pool has parity are rebuilt (RAID-Z1, Z2 and Z3: three from P, Q and R);
+  a dataset with native encryption opens with its passphrase (`cdexp unlock`, AES-GCM); a stripe of several disks is
+  read the same way, and with one missing, its files that need it say so. Each block's checksum is checked before it
+  is used: fletcher4, SHA-256, SHA-512/256, and the salted BLAKE3, Skein and Edon-R (cdexp's own Python of each).
+  Deduplicated datasets read as any other. dRAID pools are not read. Checked on pools OpenZFS 2.2.2 made in a VM
   (`tests/fixtures/zfs`).
 - **Windows dynamic disks** (LDM: simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks)
   are assembled from the group's disks, named the same way: `cdexp add db 'ldm:DISK1+DISK2'` (`#VOLUME` picks one
@@ -651,6 +655,24 @@ See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for e
 Windows volumes (NTFS, FAT, ReFS) default to `windows` and all three clouds' Windows sets; Linux volumes to `linux`
 and all three clouds' Linux sets. Sources for every AWS and Google Cloud path:
 [docs/forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md).
+
+### Hashes, seals and post-quantum cryptography
+
+- Every copy (`cp`, `collect`, the cloud `preserve` commands) records each file's **SHA-256 and SHA-384** in its
+  manifest, beside MD5 and SHA-1 (kept for the hash sets and tools that still use them); `check-image`, custody
+  records, the case record and hash sets carry SHA-384 beside SHA-256.
+- **`cdexp seal`** signs what cdexp wrote (a manifest, a custody record, the case record) with a **hybrid
+  post-quantum signature**: ML-DSA-87 (FIPS 204) and Ed25519, both needed. `--seal` on `cp`, `collect`, the
+  `preserve` commands and `case close` seals as it goes; `seal verify` needs no key and no network. A trusted
+  timestamp (RFC 3161) is added only when you name a service; there is no default.
+- **`cdexp crypto-inventory`** lists the cryptography a volume holds or uses (certificates, private key types, SSH,
+  nginx and Apache TLS settings, disk encryption, Windows certificate stores), each item classed by what breaks it:
+  broken now, quantum-vulnerable, post-quantum hybrid, post-quantum. TLS hellos in a capture name their
+  post-quantum key-exchange groups (`pcap`).
+- Releases from 0.1.1 are signed with ML-DSA-87 as well as Ed25519 ([docs/releasing.md](docs/releasing.md)).
+
+See [docs/user-guide/cli.md](docs/user-guide/cli.md) (`seal`, `crypto-inventory`) and the designs in
+[docs/design](docs/design).
 
 ### Handling hostile evidence
 
