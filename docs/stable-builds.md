@@ -116,6 +116,53 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261212: d6a6b10d (named 2026-12-12)
+
+The sixth named build: ZFS dRAID (its maps read from an installed OpenZFS), `--timestamp` with `--seal`, SHA-384 in
+PostgreSQL hash sets, `system --against`, recycle-bin's `other_names`, and the CI tool's pruning fixed. Commit
+`d6a6b10d39ac51b722b241d98a51dc48e797e0f9`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `b3f0a4d4`, dRAID maps named (`CDEXP_ZFS_DRAID_MAPS`) | 4,476 passed, 0 failed, 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261211b`'s run | 536 of 536 | 43.1 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` at `d6a6b10d`, a new --runs folder | 4,475 passed, 0 failed, 0 errors, 41 skipped, 0 ResourceWarnings | 15 of 15 met (nothing earlier in the new folder to compare with) | 536 of 536 | 38.6 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | per-commit set at `d6a6b10d` so far | 693 passed, 0 failed, 10 skipped | not yet run | not yet run | 8.1 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | not yet run | | | | |
+
+**The Mac's run was at `b3f0a4d4`**, the candidate before this one. `d6a6b10d` differs from it only in `tools/ci.py`
+and `tests/test_ci.py`, the pruning fix below; Windows x64 ran `d6a6b10d` itself. The Mac's 39 skips are
+`stable-20261211b`'s 37 and two more Postgres cases (no test database named there). Windows x64's 41 are its 33 of
+`stable-20261211b`, compared reason by reason, and the 8 dRAID pool tests, which skip with no OpenZFS to read the maps
+from (expected there).
+
+**The candidate before it:** `b3f0a4d4`. Windows x64's suite passed (4,474, 0 failed), but `tools/ci.py` pruned every
+folder under `--runs` by name, not only its own runs, and that machine's other folders sorted after the dated ones: the
+run just made was deleted before its verdict was printed (as `stable-20261211`'s run had been the day before). Fixed
+in `d6a6b10d`: only folders named as runs and holding a `summary.json` are pruned, never the current one.
+
+**What it carries since `stable-20261211b`:**
+
+- **ZFS dRAID**: read, with up to its parity count of children missing. Its permutation maps are OpenZFS's (CDDL), so
+  cdexp ships none: it finds the table in the installed OpenZFS's `libzpool` or `zfs.ko` (or the file
+  `CDEXP_ZFS_DRAID_MAPS` names), and uses a map only when it regenerates to its checksum. Checked on OpenZFS 2.2.2
+  (the VM's library) and 2.4.1 (the ZGX's own `zfs.ko.zst`, found unaided); `doctor` says where the maps are.
+- **`--timestamp` with `--seal`** on `cp`, `collect`, the `preserve` commands and `case close`.
+- **SHA-384 in PostgreSQL hash sets**; a table an older build imported reads as before.
+- **`system --against LABEL`**: the installed programs against a shadow copy (added, removed, changed, by Uninstall
+  key; a key held twice never matched). On the Data Leakage PC: Eraser 6.2 added just after 1@vss1, iCloud removed.
+- **recycle-bin `other_names`**: a recycled file's names outside the bin while it lay there, from the journal's paths
+  at the time. On the Data Leakage PC 9 of 16 items stood in Desktop/temp, renamed by a wiper.
+- **Security**: a refused private key's message is fixed text (verified by the Codex lead, with an injected-exception
+  test); `image_keyfile`'s consenting end-to-end run passed on macOS (verified, scoped to MCP `e5c5bf0` / this build's
+  code).
+- Windows: gcloud with `-S`, on the PATH's Python where the SDK bundles none (ARM64); `az` on ARM64 checked.
+
+**Not deployed.** Deploying is the owner's decision.
+
+**Open at this build:** OpenZFS on OS X, FreeBSD and x64 builds not yet tried for dRAID's maps. Not verified by any run:
+the cloud commands against live accounts on Windows (a read-only check on x64 waits for the owner); ZFS pools other
+than those made for the tests; a signed or packaged build.
+
 ### stable-20261211b: 14dd905b (named 2026-12-11)
 
 The fifth named build: the signed evidence seal, `crypto-inventory`, the post-quantum release signature, every ZFS
