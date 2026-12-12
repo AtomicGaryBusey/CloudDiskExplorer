@@ -37,6 +37,22 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
 
 Not to claim: "the first post-quantum forensics tool" (prior art exists).
 
+## Docs read-through, left to check (2026-12-12; the owner chose the read-through)
+
+A read-only audit of README, cli.md, gui.md, evidence-handling.md and platforms.md against the code: 14 certain
+findings fixed the same day. Left, each to confirm before changing:
+- **The GUI's Unlock dialog may call a ZFS dataset "LUKS"**: `frontend/src/Dialogs.tsx` labels any volume that is not
+  BitLocker, an archive or APFS as LUKS; gui.md's "Encrypted volumes" lists only BitLocker and LUKS, though the GUI
+  unlocks ZFS native encryption (`gui/state.py`). Check in the GUI (tests/gui/sweep.py), fix the label and the docs.
+- gui.md's analysis menu table omits about 26 analyses the GUI offers (hashset, crypto-inventory, zfs-history, yara,
+  recycle-bin, pcap, ...): complete it, or say it lists a selection.
+- platforms.md:24 "the archive members' temporary files ... not yet run on Windows": whole-suite Windows runs since
+  (e992a158, 488b2004) likely covered it; confirm and drop.
+- README:443 "the three tests that need a linked file" against platforms.md "the four": reconcile.
+- The manifest's `output` is "absolute" in cli.md and evidence-handling.md, but an API export with `output_identity`
+  writes it relative to the held folder (`files.HELD_OUTPUT` in notes): add the exception.
+- Not covered by the audit: most analyses' column lists in cli.md, the rest of gui.md, docs outside the four paths.
+
 ## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
 
 "Windows 11 must be a first class platform supported by Cloud Disk Explorer." Worked with Cloud Disk Explorer

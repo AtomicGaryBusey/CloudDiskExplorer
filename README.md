@@ -84,7 +84,7 @@ Other details:
 - Every request is recorded in an audit log next to the cache. Reading a disk sends only `HEAD` and `GET`.
   The `preserve` commands write evidence copies, and only where they are told: `azure preserve` to the
   destination container, `aws preserve` to your own AWS account, `gcp preserve` to the evidence project.
-- Extracted files get MD5, SHA-1 and SHA-256 hashes in a CSV manifest.
+- Extracted files get MD5, SHA-1, SHA-256 and SHA-384 hashes in a CSV manifest.
 - `timeline` writes a Sleuth Kit bodyfile, including NTFS `$FILE_NAME` timestamps (useful for spotting timestomping).
 
 ## Getting a SAS URL
@@ -459,10 +459,9 @@ Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and t
 A tested platform: the suite, the GUI sweep and the MCP server are run on a Windows 11 Pro ARM64 laptop (build
 28000, 64 GB). What is particular to it:
 
-- **Not the generic commands above:** a plain `uv venv` gives uv's own CPython (below: not that one), and the
-  `aws` and `apple` extras ask for packages with no ARM64 wheel, which pip then tries to build (CMake and the MSVC
-  build tools). Install with `uv pip install -e .` and the extras you need besides those, or from the lock files,
-  which leave them out.
+- **Not the generic commands above:** a plain `uv venv` gives uv's own CPython (below: not that one). The extras'
+  packages with no ARM64 build (`awscrt`, `lzfse`, `indexed_gzip`, `psycopg-binary`) are left out there by their
+  markers, so `uv pip install -e ".[aws,apple]"` installs the rest and builds nothing.
 - **Python:** use python.org's ARM64 build, not uv's own CPython there.
   `winget install --id Python.Python.3.13 --architecture arm64` installs it to
   `%LOCALAPPDATA%\Programs\Python\Python313-arm64\python.exe`; then `uv venv --python` that path, or run it with
@@ -623,7 +622,8 @@ the volume (see `cdexp/fvefix.py`).
   and up to as many missing disks as the pool has parity are rebuilt (RAID-Z1, Z2 and Z3: three from P, Q and R);
   a dataset with native encryption opens with its passphrase (`cdexp unlock`, AES-GCM); a stripe of several disks is
   read the same way, and with one missing, its files that need it say so. Each block's checksum is checked before it
-  is used: fletcher4, SHA-256, SHA-512/256, and the salted BLAKE3, Skein and Edon-R (cdexp's own Python of each).
+  is used: fletcher4, SHA-256, SHA-512/256, and the salted BLAKE3, Skein and Edon-R (cdexp's own Python of each:
+  slow, so up to 32 MiB of them a pool; past that a block is read unverified, and said).
   Deduplicated datasets read as any other. dRAID pools read, up to their parity count of children missing, when an
   OpenZFS is installed where cdexp runs: the layout's permutation maps are OpenZFS's own (CDDL), so cdexp ships none
   and reads them from that OpenZFS's library or kernel module, each checked against its checksum (or a copy named by

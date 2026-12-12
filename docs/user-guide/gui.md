@@ -160,7 +160,7 @@ and below each disk, as before: volumes → the filesystem root → folders.
   [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
   `not indexed` if there is no index yet. Hover for the partition description and offset. A volume
   whose filesystem was recognized but cannot be read yet shows `unknown`, and its description ends
-  with the reason, for example `(not readable yet: a parity space: not supported yet)`.
+  with the reason, for example `(not readable yet: ReFS 2.0 (a 2014-2015 Windows preview format) is not supported yet (1.x and 3.x are))`.
 - **ReFS** volumes (1.2, and 3.4 to 3.14) are browsed like NTFS ones. The properties panel shows the file ID as
   Windows reports it (`0x702:0x2`, directory and file) and the named streams; a ReFS volume whose
   metadata cannot be read shows `ReFS` with the reason in its description.
@@ -604,7 +604,7 @@ cancelled). The volume must be indexed.
 | Any volume ▸ Document metadata… | `doc-meta`: paths, `--by-content`, `--recovered` | CSV, JSON |
 | Any volume ▸ Photo EXIF…, ZIP records… | `exif`: paths; `zipscan`: a file, `--offset`, `--length` | CSV, JSON |
 
-The artifact analyses are in three submenus, so the menu fits a small window; each one's paths
+The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any volume), so the menu fits a small window; each one's paths
 field, left empty, reads what the command reads with no PATH (the hint under it says what).
 
 When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,

@@ -92,7 +92,7 @@ through unchanged (checked on Windows 11, 2026-10-30).
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
 | [`zone`](#zone) | Show, set or clear a volume's zone of record (local times beside UTC; UTC beside FAT's local times) | no |
-| [`hashset`](#hashset) | Files hashed (MD5, SHA-1, SHA-256) and looked up in hash sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged | no |
+| [`hashset`](#hashset) | Files hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged | no |
 | [`volinfo`](#volinfo) | What a volume records about itself: label, serial number, identifiers, the software that formatted or last wrote it, and when | no |
 | [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
 | [`ls`](#ls) | List a directory | yes |
@@ -103,7 +103,7 @@ through unchanged (checked on Windows 11, 2026-10-30).
 | [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
 | [`case`](#case) | Open a case: until it is closed, each command is logged to its examination record, each line chained to the one before by its SHA-256; set the authority; verify | no |
 | [`seal`](#seal) | Make your seal key; seal an export manifest, a custody record or the case record (ML-DSA-87 and Ed25519 signatures); verify a seal offline | no |
-| [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
+| [`cp`](#cp) | Extract files with MD5, SHA-1, SHA-256 and SHA-384 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
 | [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page, and the stored hashes | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
@@ -383,13 +383,13 @@ again) are read through their headers and checked by the block's own checksum ov
 headers' own checksums are not verified yet, and a volume holding one says so. Checked on a pool written with every
 large block forced to gang, every file identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or
 URLs, in any order: each disk's place comes from its own label), and disks left out are rebuilt from parity (the
-partition says which): one on RAID-Z1, two on RAID-Z2 and RAID-Z3 (from P and Q; R is not computed, so a third is
-not). A RAID-Z disk named alone says to name them all. A pool of several top-level vdevs (a stripe, or several
+partition says which): one on RAID-Z1, two on RAID-Z2, three on RAID-Z3
+(from P, Q and R). A RAID-Z disk named alone says to name them all. A pool of several top-level vdevs (a stripe, or several
 mirrors or RAID-Zs) is read the same way, each block from the vdev its pointer names; with a vdev not given, the
 tree is still listed (ZFS keeps metadata's copies on different vdevs), the files whose blocks are all on given
 vdevs read, and each other one fails naming the vdev it needs, never giving wrong bytes. A clone says whose clone
 it is (`a clone of 'pool/fs@snap'`). Checked on pools OpenZFS made: RAID-Z1 over three disks, RAID-Z2 over three
-disks and over five files (every way of leaving two out), a two-disk stripe whole and by halves, and a clone of a
+disks and over five files (every way of leaving two out), RAID-Z3 over six files (three left out), a two-disk stripe whole and by halves, and a clone of a
 snapshot, every file identical. A file's runs are not given, as a ZFS block holds its bytes compressed and checksummed. UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
@@ -1130,7 +1130,7 @@ cdexp doctor [--format text|json]
 | `python` | The version (3.12.12 or later, or 3.13.6 or later, is better: their `tarfile` ends a damaged header's listing), the OpenSSL it was built with, and how fast it hashes (SHA-256 over 32 MiB). Under 250 MB/s is a warning: every hash, unlock and export check takes longer. On Windows ARM64 it says to use python.org's ARM64 build (uv's hashes 3.4 to 3.8 times slower there) |
 | `libraries` | Every library cdexp requires, from its installed metadata: one line when all are there |
 | `extras` | Each optional extra, and what is lost without it (`aws`, its `aws login` part, `apple`, its LZFSE part, `yara`, `mail`, `zstd`, `gzip`, `postgres`). On Python 3.14 or later `zstd` is the standard library's own decoder, never missing. On Windows ARM64 the four with no build there say "not on this platform" |
-| `programs` | bsdtar, 7-Zip (`7zz` or `7z`, NanaZip on Windows), unrar, PhotoRec, git and the cloud CLIs (`az`, `aws`, `gcloud`): where each is, the version it reports, what cdexp uses it for, and the versions the test runs used ("tested with": not a minimum, as no older version is known to fail) |
+| `programs` | bsdtar, 7-Zip (`7zz` or `7z`, NanaZip on Windows), unrar, PhotoRec, git, the cloud CLIs (`az`, `aws`, `gcloud`) and OpenZFS's dRAID maps (or `CDEXP_ZFS_DRAID_MAPS`): where each is, the version it reports, what cdexp uses it for, and the versions the test runs used ("tested with": not a minimum, as no older version is known to fail) |
 | `folders` | The cache and configuration folders, the space free under the cache (a warning under 30 GiB), and on Windows whether their volume keeps access lists (FAT and exFAT do not: nothing private is saved there) |
 
 Exit status 1 when a required library is missing (cdexp cannot work as installed); a missing extra or program is not
@@ -1198,7 +1198,7 @@ cdexp validation --compare RUN RUN [...] [--format text|json]
 
 A check that the same build gives the same output from the same images on another machine, or on the same machine
 again (ISO/IEC 27042 3.17 and 3.18). It needs a source checkout, because it uses the images under `tests/fixtures`.
-`--output FILE` runs 19 fixed commands on NTFS, ext4, XFS, FAT and E01 images. These include `info`, `ls`, `find`,
+`--output FILE` runs 29 fixed commands on NTFS, ext4, XFS, FAT and E01 images. These include `info`, `ls`, `find`,
 `stat`, `cat`, `timeline`, `cp`, `grep`, `fat-orphans` and `check-image`. Each command runs in a fresh process with
 empty configuration and cache folders. The run writes the SHA-256 of each command's output, errors, exit status and
 written files, together with the build, the libraries, the platform and the machine's time zone.
@@ -2189,7 +2189,7 @@ clusters other files also point at (a block clone, deduplication), `shared clust
 Write a file's contents, or an NTFS alternate data stream, to stdout.
 
 ```
-cdexp cat [-v LABEL] [--raw | --slack | --record-slack | --before-recall] DISK PATH
+cdexp cat [-v LABEL] [--raw | --slack | --record-slack | --before-recall | --ea] DISK PATH
 cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 cdexp cat [-v LABEL] [--offset N] [--length N | --tail N] DISK PATH[:STREAM]
 ```
@@ -2908,7 +2908,7 @@ of the file itself.
 
 ### hashset
 
-A volume's files hashed (MD5, SHA-1 and SHA-256, read once) and looked up in hash sets. A set is a file on this
+A volume's files hashed (MD5, SHA-1, SHA-256 and SHA-384, read once) and looked up in hash sets. A set is a file on this
 computer, known-good (software's own files, as NIST's NSRL RDS lists them: set aside) or known-bad (flagged). Nothing
 to install or import:
 
@@ -2941,7 +2941,7 @@ left where it is), so `--set NAME` names it; `--known-good` and `--known-bad` us
 
 **Shared sets in PostgreSQL.** `hashsets import` copies a set file (an RDS v3 SQLite, a CSV, a list) into a table of a
 PostgreSQL database (`sha256`, `sha1`, `md5` and, from a column that names it, `sha384`, as bytes; a table imported
-before 2026-12-12 has no `sha384` and is read as it was; half the room of hex text, and `file_name`; an RDS set's rows once per SHA-256, NIST listing a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes), indexes `sha256` (and `md5` and `sha1` where a row has no SHA-256, as only then are they looked up), and registers
+before 2026-12-12 has no `sha384` and is read as it was; half the room of hex text, and `file_name`; an RDS set's rows once per SHA-256, NIST listing a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes), indexes `sha256` (and `md5`, `sha1` and `sha384` where a row has no SHA-256, as only then are they looked up), and registers
 it under NAME, so several machines or agents look up one set. `hashsets add NAME postgresql://...#TABLE` registers a
 table imported elsewhere. The URL never holds a password: one there is refused, so none is kept in `hashsets.json`;
 give it as PostgreSQL's own tools take it (`~/.pgpass`, `PGPASSWORD`). An import that finds no hashes leaves no
@@ -3010,8 +3010,8 @@ alone (an md5sum list) gives `md5-only`: a lead, never set aside. A file a known
 by a whole row or an MD5 alone, even if a known-good set holds it too. Where every row of a SQLite or Postgres set has
 a SHA-256 (NIST's RDS v3), MD5 and SHA-1 are not looked up when SHA-256 is, so a conflict there is not seen: no row
 of that set holds the file. A set's SHA-384s are read only from a column named `sha384` (or `SHA-384`), as in a cdexp
-export manifest, never told by length (SHA3-384 is as long); a Postgres set holds MD5, SHA-1 and SHA-256 only
-(feature `hashset-sha384`).
+export manifest, never told by length (SHA3-384 is as long); a Postgres set imported from 2026-12-12 keeps SHA-384
+too, an older table has none (feature `hashset-sha384`).
 Every file is read whole, so on a cloud disk this reads the volume's data: name folders, or use `--max-size`, to read
 less. The API's `hashset` analysis takes `sets` (the names of registered sets, required; never a path), `path`,
 `show`, `deleted` and `max_size` (feature `hashset`).
@@ -3364,7 +3364,7 @@ holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.
 List what Office documents say about themselves: who wrote them and when.
 
 ```
-cdexp doc-meta [-v LABEL] [--by-content] [--recovered] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp doc-meta [-v LABEL] [--by-content] [--recovered] [--preview N] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every Office document the index has, live and deleted (`.doc`, `.xls`, `.ppt`, their template
@@ -4442,7 +4442,7 @@ table beside the index, so later lookups are immediate; indexing the volume agai
 Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
 
 ```
-cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] [--no-streams] DISK PATH [PATH ...]
+cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] [--no-streams] [--seal [--timestamp]] [--passphrase-stdin] DISK PATH [PATH ...]
 ```
 
 | Option | Meaning |
@@ -4570,7 +4570,8 @@ Extract a built-in artifact set, with the same hashing, safe paths and manifest 
 
 ```
 cdexp collect --list [--verbose]
-cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--no-streams] [--max-size BYTES] DISK
+cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--no-streams] [--max-size BYTES]
+             [--seal [--timestamp]] [--passphrase-stdin] DISK
 ```
 
 | Option | Meaning |
@@ -5047,7 +5048,7 @@ took 14.5 minutes.
 UDF: list the files and folders that earlier versions of the directories still name, and recover them.
 
 ```
-cdexp udf-history [-v LABEL] [--extract FOLDER] [--format csv|json] [-o FILE] DISK
+cdexp udf-history [-v LABEL] [--extract FOLDER] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
 On write-once media (CD-R, DVD±R), and on rewritable discs Windows writes the same way (a virtual partition with a
@@ -5090,7 +5091,7 @@ are identical, byte for byte, to the same files on the scenario's USB stick (rm#
 FAT: find deleted directories that no directory names any more, and list what each still holds.
 
 ```
-cdexp fat-orphans [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp fat-orphans [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
 A directory's first cluster begins with its `.` entry (naming that cluster) and its `..` entry (naming its parent).
@@ -5239,7 +5240,8 @@ one, or space no file system accounts for. It reads the whole volume (from `--st
 long as downloading it would; it needs no index.
 
 ```
-cdexp nonzero-map [-v LABEL] [--start N] [--min-run N] [--granularity N] [--max-runs N] [--format csv|json] [-o FILE] DISK
+cdexp nonzero-map [-v LABEL] [--start N] [--min-run N] [--granularity N] [--max-runs N] [--live] [--format csv|json]
+                  [-o FILE] DISK
 ```
 
 The volume is read in blocks of `--granularity` bytes (a power of two from 512 to 1 MiB, default 4096): a block is
@@ -5417,7 +5419,8 @@ next orphan's inode instead of a time.
 
 ext4 zeroes a deleted file's extent tree and its size, so the inode alone does not say where the data was. The
 journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
-inode-table block and for directory blocks naming it (at most 256 copies and 256 names an inode; a note names any
+inode-table block and for directory blocks naming it (at most 256 copies and 256 logged entries an inode are read; `names` and `names_now` list at most
+16 names, always the likely one; a note names any
 inode cut short, and `summary.inodes_cut_short` counts them). `journal_copies` counts the copies, `names` gives every name a
 logged directory block holds for the inode (with the directory block, `live` or `slack`, the sequences, and when those copies were committed: the first and last), joined with ` | `. A name can hold ` | ` and parentheses, so
 it could pass for another entry there: `names_json` gives the same names as a JSON list of objects (`name`,
@@ -5463,7 +5466,8 @@ The limits are real ones. The journal is a ring of a few thousand blocks (128 Mi
 the last transactions: on a busy system the deletion is often all that is left, and the copy before it was
 overwritten long ago. A block is free once the file is deleted, and can be reused at once, so `recoverable` means
 "not allocated now", not "unchanged": the `sha256` is of what is there now. A deleted name lingers in a directory
-block's slack only until an entry is written over it. A journal on another device is not read.
+block's slack only until an entry is written over it. A journal on another device is read only when its volume is
+named with `--journal-volume`; otherwise a note gives its UUID.
 
 ```sh
 cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root
@@ -5475,7 +5479,7 @@ cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root --format json -o deleted.jso
 ext3 and ext4: list the jbd2 journal's transactions and the file-system blocks each one logged.
 
 ```
-cdexp ext-journal [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp ext-journal [-v LABEL] [--journal-volume LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 Every block of the journal is read for a jbd2 header, and the blocks are grouped into transactions by sequence
@@ -5855,7 +5859,7 @@ Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/Body-file/) of every in
 entry, for `mactime`, Timesketch, or similar tools.
 
 ```
-cdexp timeline [-v LABEL] [-o OUTPUT] [--no-deleted] [--fractions] DISK
+cdexp timeline [-v LABEL] [-o OUTPUT] [--no-deleted] [--fractions] [--clock-corrected] DISK
 ```
 
 | Option | Meaning |
@@ -5901,7 +5905,7 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--json] DISK_A DISK_B
 ```
 
@@ -6337,6 +6341,7 @@ was done.
 ```
 cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB] [--create-container] [--sha256] [--compare]
                      [--legal-hold TAG] [--retention-days N] [--resume] [--subscription SUB] [--custody-dir DIR]
+                     [--seal [--timestamp]] [--passphrase-stdin]
 ```
 
 NAME is a disk that Azure can read: a snapshot or blob opened with `azure open`, or a saved HTTPS SAS URL.
@@ -6486,7 +6491,7 @@ record what was done.
 
 ```
 cdexp aws preserve [--to-region REGION] [--kms-key KEY] [--lock-days N] [--sha256] [--compare] [--resume]
-                   [--custody-dir DIR] NAME
+                   [--custody-dir DIR] [--seal [--timestamp]] [--passphrase-stdin] NAME
 ```
 
 NAME is a snapshot opened with `aws open`; the command uses the profile and region saved with it. EBS
@@ -6630,7 +6635,7 @@ Make a snapshot of a saved snapshot in an evidence project. Then check it and re
 
 ```
 cdexp gcp preserve --to-project PROJECT [--snapshot-name NAME] [--storage-location LOCATION] [--sha256]
-                   [--compare] [--resume] [--custody-dir DIR] NAME
+                   [--compare] [--resume] [--custody-dir DIR] [--seal [--timestamp]] [--passphrase-stdin] NAME
 ```
 
 NAME is a snapshot opened with `gcp open`. Google Cloud has no snapshot-to-snapshot copy, so Cloud Disk
@@ -6744,7 +6749,7 @@ Stop it with Ctrl+C. See [gui.md](gui.md).
 cdexp case open DIR [--name NAME] [--authority TEXT]
 cdexp case authority TEXT
 cdexp case show [--json]
-cdexp case close
+cdexp case close [--seal [--timestamp]] [--passphrase-stdin]
 cdexp case note TEXT
 cdexp case bookmark DISK PATH [-v VOLUME] [--note TEXT] [--hash]
 cdexp case notes [DIR] [--json]
