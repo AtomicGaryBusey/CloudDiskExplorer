@@ -100,7 +100,26 @@ class Inventory:
 
 # -- certificates and private keys ---------------------------------------------------------------------------------
 
-PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----\s*(.*?)-----END \1-----", re.S)
+BEGIN = re.compile(rb"-----BEGIN ([A-Z0-9 ]{1,64})-----")
+MAX_BLOCKS = 4 * MAX_CERTS            # BEGIN markers looked at in one file
+MAX_BLOCK = 1 << 20                   # bytes of one PEM block
+
+
+def pem_blocks(data: bytes) -> list[tuple[str, bytes]]:
+    """(label, base64 body) of each PEM block, in one pass: each BEGIN's END found by bytes.find from it, never by a
+    backtracking pattern over the file (the commit review of 5e44bcd9: a file of BEGINs with no END cost quadratic
+    time). A BEGIN with no END ends the reading; past MAX_BLOCKS markers the rest is not read."""
+    out, at = [], 0
+    for _ in range(MAX_BLOCKS):
+        m = BEGIN.search(data, at)
+        if m is None:
+            break
+        end = data.find(b"-----END " + m.group(1) + b"-----", m.end(), m.end() + MAX_BLOCK)
+        if end < 0:
+            break
+        out.append((m.group(1).decode(), data[m.end():end]))
+        at = end + 1
+    return out
 
 
 def certificates(inv: Inventory) -> None:
@@ -118,7 +137,7 @@ def certificates(inv: Inventory) -> None:
 
 
 def _certificate_file(inv: Inventory, path: str, data: bytes) -> None:
-    blocks = [(m.group(1).decode(), m.group(2)) for m in PEM.finditer(data)]
+    blocks = pem_blocks(data)
     if not blocks and path.lower().endswith((".der", ".cer", ".crt")):
         blocks = [("CERTIFICATE (DER)", None)]
     for n, (label, body) in enumerate(blocks[:MAX_CERTS]):

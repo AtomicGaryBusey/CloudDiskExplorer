@@ -122,3 +122,17 @@ def test_the_analysis_counts_by_class(tmp_path, monkeypatch, contents):
     assert result.summary["rows"] == len(rows) and result.summary["broken_now"] >= 4
     assert result.summary["post_quantum_hybrid"] == 2
     assert any("fixed table of 2026-12-11" in n for n in result.notes)
+
+
+def test_pem_blocks_are_read_in_one_pass_and_a_hostile_file_costs_little():
+    """The commit review of 5e44bcd9: a backtracking PEM pattern took quadratic time on a file of BEGIN lines with no
+    END. The blocks are now found in one pass; such a file reads at once and yields nothing."""
+    import time
+
+    two = b"x-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nREVG\n-----END PRIVATE KEY-----"
+    assert [(label, body.strip()) for label, body in cryptoinv.pem_blocks(two)] == [("CERTIFICATE", b"QUJD"),
+                                                                                     ("PRIVATE KEY", b"REVG")]
+    hostile = b"-----BEGIN CERTIFICATE-----\n" * 140_000              # about 4 MB, no END anywhere
+    started = time.perf_counter()
+    assert cryptoinv.pem_blocks(hostile) == []
+    assert time.perf_counter() - started < 2
