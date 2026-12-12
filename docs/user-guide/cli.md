@@ -1921,7 +1921,9 @@ cdexp system [-v LABEL] [--json] [--against LABEL] DISK
 Uninstall key's path (so a program updated in place is changed, not removed and added), each with its key and when it
 was written; `programs_against` in `--json`. An installation whose SOFTWARE hive is not at the same path there is said. A key held by more than one
 entry (Windows keeps subkey names unique whatever their case; a crafted hive need not) is never matched: every entry
-under it is listed as NOT MATCHED (`duplicates`), so none is dropped.
+under it is listed as NOT MATCHED (`duplicates`), so none is dropped. On NIST CFReDS's Data Leakage PC (`-v 1 --against 1@vss1`, the
+shadow copy of 2015-03-25 14:57:27 UTC): Eraser 6.2 added, its key written four seconds after the shadow copy, and
+iCloud removed.
 
 From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `CurrentVersion`, the build
 (`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,
