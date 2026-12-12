@@ -43,8 +43,8 @@ def test_the_table_is_found_by_its_shape_in_either_byte_order(order):
     assert draid.check_table(found) == []
     assert draid.find_table(synthetic(order, counts=range(2, 20))) is None            # too few records: not taken
     shuffled = synthetic(order)
-    broken = shuffled[:40 * 5] + struct.pack(order + "5Q", 9, 512, 0, 0, 0) + shuffled[40 * 6:]   # wrong row count
-    assert draid.find_table(broken) is None                          # the run stops at 9 children: too short a table
+    broken = shuffled[:40 * 5] + struct.pack(order + "5Q", 7, 512, 0, 0, 0) + shuffled[40 * 6:]   # 7 children, 512 rows
+    assert draid.find_table(broken) is None                          # OpenZFS gives 7 children 256: the run stops there
 
 
 def test_a_map_that_does_not_check_out_is_never_used(tmp_path, monkeypatch):
