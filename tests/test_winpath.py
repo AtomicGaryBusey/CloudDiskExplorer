@@ -126,8 +126,41 @@ def test_az_and_gcloud_run_through_their_own_python_never_their_batch_files(tmp_
     assert winpath.cli_command("gcloud", env, windows=True) is None                # no bundled Python
     (sdk / "platform" / "bundledpython" / "python.exe").write_bytes(b"")
     assert winpath.cli_command("gcloud", env, windows=True) == [
-        str(sdk / "platform" / "bundledpython" / "python.exe"), str(sdk / "lib" / "gcloud.py")]
+        str(sdk / "platform" / "bundledpython" / "python.exe"), "-S", str(sdk / "lib" / "gcloud.py")]
     (azure / "wbin" / "az.cmd").write_text("@echo something else %*\n")            # not the Azure CLI's own
     assert winpath.cli_command("az", env, windows=True) is None
     (azure / "wbin" / "az.exe").write_bytes(b"")                                    # a program itself: run as it is
     assert [p.lower() for p in winpath.cli_command("az", env, windows=True)] == [str(azure / "wbin" / "az.exe").lower()]
+
+
+def test_gcloud_without_a_bundled_python_runs_on_the_python_gcloud_cmd_would_choose(tmp_path):
+    """The RTX ARM64 session, 2026-12-11: the ARM64 Cloud SDK (594.0.1) bundles no Python, and gcloud.cmd then takes
+    CLOUDSDK_PYTHON, else the first python on the PATH, the Store's WindowsApps stub passed over; with -S unless
+    CLOUDSDK_PYTHON_SITEPACKAGES is set. A CLOUDSDK_PYTHON that is no absolute path to a program is refused."""
+    import os
+
+    from cdexp import winpath
+
+    sdk = tmp_path / "google-cloud-sdk"
+    for part in ("bin", "lib"):
+        (sdk / part).mkdir(parents=True)
+    (sdk / "bin" / "gcloud.cmd").write_text('"%CLOUDSDK_PYTHON%" "%~dp0\\..\\lib\\gcloud.py" %*\n')
+    (sdk / "lib" / "gcloud.py").write_text("")
+    store, user = tmp_path / "WindowsApps", tmp_path / "Python312-arm64"
+    for folder in (store, user):
+        folder.mkdir()
+        (folder / "python.exe").write_bytes(b"")
+    entry = str(sdk / "lib" / "gcloud.py")
+    env = {"PATH": os.pathsep.join([str(sdk / "bin"), str(store), str(user)]), "PATHEXT": ".EXE;.CMD"}
+    found = winpath.cli_command("gcloud", env, windows=True)
+    assert [found[0].lower(), *found[1:]] == [str(user / "python.exe").lower(), "-S", entry]
+    found = winpath.cli_command("gcloud", {**env, "CLOUDSDK_PYTHON_SITEPACKAGES": "1"}, windows=True)
+    assert found[1:] == [entry]
+    chosen = tmp_path / "chosen" / "python.exe"
+    chosen.parent.mkdir()
+    chosen.write_bytes(b"")
+    assert winpath.cli_command("gcloud", {**env, "CLOUDSDK_PYTHON": f'"{chosen}"'}, windows=True) == [
+        str(chosen), "-S", entry]
+    assert winpath.cli_command("gcloud", {**env, "CLOUDSDK_PYTHON": "python.exe"}, windows=True) is None
+    assert winpath.cli_command("gcloud", {**env, "PATH": os.pathsep.join([str(sdk / "bin"), str(store)])},
+                               windows=True) is None             # only the Store's stub: refused

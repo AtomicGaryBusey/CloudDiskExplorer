@@ -39,9 +39,9 @@ class ComputeDisabled(GcpError):
     """The project does not have the Compute Engine API enabled."""
 
 
-BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and its bundled Python "
-                "(..\\platform\\bundledpython\\python.exe with ..\\lib\\gcloud.py) was not found beside it: cdexp does "
-                "not run a batch file with arguments, since cmd.exe would read them as commands")
+BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and no Python to run its ..\\lib\\gcloud.py "
+                "was found as gcloud.cmd looks (CLOUDSDK_PYTHON as an absolute path, the SDK's bundled Python, or python "
+                "on the PATH): cdexp does not run a batch file with arguments, since cmd.exe would read them as commands")
 
 
 def gcloud(*args: str, project: str | None = None, json_out: bool = True):

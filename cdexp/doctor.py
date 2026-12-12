@@ -218,12 +218,12 @@ def program_findings(which=None, first_line=_first_line) -> list[dict]:
         script = bool(path) and path.upper().endswith((".BAT", ".CMD"))
         add(program, path, first_line([path, *args]) if path and args and not script else None)
         if script and program in ("az", "gcloud"):
-            entry = script_entry(program, path)          # beside the batch file found here
+            entry = script_entry(program, path)          # as the batch file found here would run it
             if entry is not None:            # its own Python entry point, run with no batch file
                 found[-1].update(found=f"{path}, run as {' '.join(entry)}")
             else:
-                found[-1].update(status=WARNING, means=f"a batch file, and its CLI's own Python was not found beside "
-                                                       f"it: cdexp does not run a batch file with arguments (cmd.exe "
+                found[-1].update(status=WARNING, means=f"a batch file, and no Python for its CLI was found as the "
+                                                       f"batch file looks: cdexp does not run a batch file with arguments (cmd.exe "
                                                        f"would read them as commands), so its {program} commands are "
                                                        f"not available here")
     return found

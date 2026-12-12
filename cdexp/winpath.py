@@ -151,12 +151,16 @@ def cli_command(name: str, environ=None, windows: bool | None = None) -> list[st
     if found is not None:
         return [found]
     script = look(scripts=True)
-    return None if script is None else script_entry(name, script)
+    return None if script is None else script_entry(name, script, environ, windows)
 
 
-def script_entry(name: str, script: str) -> list[str] | None:
+def script_entry(name: str, script: str, environ=None, windows: bool | None = None) -> list[str] | None:
     """The entry point a CLI's batch file (`script`, az.cmd or gcloud.cmd) runs, without the batch file (cli_command),
-    or None when it is not the layout and text of the CLI's own installer."""
+    or None when it is not the layout and text of the CLI's own installer. gcloud.cmd's interpreter is chosen as that
+    file chooses it (the RTX ARM64 session's reading of SDK 594, 2026-12-11): CLOUDSDK_PYTHON when set, else the SDK's
+    bundled Python, else the first `python` on the PATH that is not the Microsoft Store's stub (the ARM64 SDK bundles
+    none); with -S, as gcloud.cmd passes it, unless CLOUDSDK_PYTHON_SITEPACKAGES is set."""
+    environ = os.environ if environ is None else environ
     folder = os.path.dirname(script)
     try:
         with open(script, "rb") as fh:
@@ -169,11 +173,29 @@ def script_entry(name: str, script: str) -> list[str] | None:
             return [python, "-IBm", "azure.cli"]
     elif name == "gcloud":
         root = os.path.normpath(os.path.join(folder, ".."))
-        python = os.path.join(root, "platform", "bundledpython", "python.exe")
         entry = os.path.join(root, "lib", "gcloud.py")
-        if os.path.isfile(python) and os.path.isfile(entry) and "gcloud.py" in text:
-            return [python, entry]
+        if not (os.path.isfile(entry) and "gcloud.py" in text):
+            return None
+        python = _gcloud_python(root, environ, windows)
+        if python is not None:
+            return [python, *([] if environ.get("CLOUDSDK_PYTHON_SITEPACKAGES") else ["-S"]), entry]
     return None
+
+
+def _gcloud_python(root: str, environ, windows) -> str | None:
+    """The Python gcloud.cmd would run (script_entry). A CLOUDSDK_PYTHON that is not an absolute path to a program
+    file is not taken (it would be searched for, the current folder first); a PATH entry in WindowsApps is passed
+    over, as the Store's python.exe there is a stub that offers to install Python."""
+    chosen = (environ.get("CLOUDSDK_PYTHON") or "").strip().strip('"')
+    if chosen:
+        ok = os.path.isabs(chosen) and os.path.isfile(chosen) and os.path.splitext(chosen)[1].upper() not in BATCH
+        return chosen if ok else None
+    bundled = os.path.join(root, "platform", "bundledpython", "python.exe")
+    if os.path.isfile(bundled):
+        return bundled
+    path = os.pathsep.join(entry for entry in (environ.get("PATH") or "").split(os.pathsep)
+                           if "windowsapps" not in entry.lower())
+    return program("python", {**environ, "PATH": path}, windows)
 
 
 def program(name: str, environ=None, windows: bool | None = None, scripts: bool = False) -> str | None:

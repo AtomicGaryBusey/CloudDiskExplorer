@@ -7,6 +7,8 @@
   commands), so the `azure` and `gcp` commands stopped there. cdexp now runs each CLI's own Python entry point beside
   its batch file, as that file runs it: the Azure CLI's `python.exe -IBm azure.cli`, the Cloud SDK's bundled Python
   with `lib\gcloud.py`, taken only when the batch file names it. `doctor` says which it will run.
+- On Windows ARM64 the Cloud SDK bundles no Python: gcloud then runs on the Python `gcloud.cmd` would choose
+  (`CLOUDSDK_PYTHON`, else the first `python` on the PATH that is not the Store's stub), with `-S` as it passes.
 
 ### ZFS: deduplicated datasets checked (2026-12-11)
 - A dataset with `dedup=on` reads as any other (ZFS deduplicates as it writes; each block pointer still names a real
