@@ -126,13 +126,16 @@ checksum, RAID-Z3, and the Azure and Google Cloud commands on Windows. Commit
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,449 passed, 0 failed, 0 errors, 37 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261211`'s run | 536 of 536 | 44.2 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,453 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15 met, the same as the 5c66cea5 run (159 outcomes) | 536 of 536 | 31.6 min |
-| Windows 11 ARM64 (the RTX laptop) | 2 | per-commit set only, so far | 692 passed, 0 failed, 10 skipped | not yet run | not yet run | 8.2 min |
-| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | not yet run | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, tag verified against its own signers file | 4,447 passed, 0 failed, 0 errors, 32 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261211`'s run | 536 of 536 | 66 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified | 4,440 passed, 0 failed, 0 errors, 46 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261211`'s (carving partly met: the CFReDS images not fetched in this environment) | 536 of 536 | 18.2 min |
 
 The Mac's 37 skips are the same count as at `stable-20261211`: Windows-only cases (9), no Postgres named here (5),
 data fetched over the network or kept elsewhere (AFF4, L01, AD1, FTK, AWS, Microsoft's cab: 19, in 8 lines of the log), unrar
 not installed here (2), and one volume being enough (2). Windows x64's 33 skips are the same as at 5c66cea5's run,
-compared reason by reason there; that run's list is kept on that machine for the next comparison.
+compared reason by reason there; that run's list is kept on that machine for the next comparison. Windows ARM64's
+32 and Linux ARM64's 46 are the same counts and reasons as at `stable-20261211`. Linux ran it in the plain tier-2
+environment; with the network data and a Postgres server (the owner's gap work, the same day) 26 of its 46 run there
+and pass (docs/platforms.md).
 
 **The candidates before it:** `5436751b` (the Mac's run: `seal` had no page on the docs site, its section filed
 under the wrong heading of cli.md; fixed in `722a7a8e`) and `5c66cea5` (x64's run: tsp.py's SHA-2 digest call not
@@ -159,6 +162,9 @@ digests to SHA-2). Neither was named. Windows ARM64's per-commit set passed both
 **Checked on real installs, outside the suite:** `doctor` and `az version` / `gcloud version` through cdexp on Windows
 11 x64 (Azure CLI 2.94.1, Cloud SDK 595.0.0) and ARM64 (Azure CLI 2.94.1, x64 under emulation; Cloud SDK 594.0.1,
 on the PATH's Python), no account signed in.
+
+**Its pair:** the MCP server's next stable, pending the Codex lead's verdict on MCP `2a269b9` (its range export
+refuses cdexp's seal names), at the owner's decision. **Deployed:** nowhere yet; that is the owner's decision.
 
 **Open at this build:** dRAID is not read. Not verified by any run: the cloud commands against live accounts on
 Windows (a read-only Azure and Google Cloud check on x64 is planned, the owner signing in); ZFS pools other than those
