@@ -622,3 +622,50 @@ def test_profiles_and_their_last_logon_and_logoff():
         .startswith("  S-1-5-21-1-2-3-1001: C:\\Users\\alice  (alice)")
     assert any("bob.CORP  (not in the SAM" in line for line in lines)
     assert not any("systemprofile" in line for line in lines)
+
+
+def _program(key, name, version="1.0", written=1):
+    return {"name": name, "version": version, "publisher": "P", "install_date": "20261201", "install_location": None,
+            "written": written, "key": key, "wow64": False}
+
+
+def test_programs_are_compared_by_their_uninstall_key():
+    """The MCP server's eval round r1205: programs installed and removed between a shadow copy and the image. Matched
+    by the Uninstall key's path (case aside), so a renamed program is changed, not removed and added."""
+    from cdexp import winsys
+
+    base = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+    then = [_program(base + "Kept", "Kept"), _program(base + "Gone", "CCleaner"), _program(base + "Up", "Tool", "1.0")]
+    now = [_program(base + "KEPT", "Kept"), _program(base + "Up", "Tool", "2.0", written=5),
+           _program(base + "New", "Eraser")]
+    result = winsys.compare_programs(now, then)
+    assert [p["name"] for p in result["added"]] == ["Eraser"] and [p["name"] for p in result["removed"]] == ["CCleaner"]
+    assert result["changed"] == [{"key": base + "Up", "name": "Tool",
+                                  "fields": {"version": ["1.0", "2.0"], "written": [1, 5]}}]
+
+
+def test_system_against_another_volume_says_what_was_added_removed_and_changed(fat_image, tmp_path, monkeypatch,
+                                                                               capsys):
+    import json as _json
+
+    from cdexp import cli, winsys
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    base = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+    calls = []
+
+    def find_system(volume, disk, index):
+        calls.append(volume.label)
+        programs = [_program(base + "Gone", "CCleaner")] if len(calls) > 1 else [_program(base + "New", "Eraser")]
+        return [{"artifact": "/Windows/System32/config/SOFTWARE", "programs": programs}]
+    monkeypatch.setattr(winsys, "find_system", find_system)
+    cli.main(["add", "t", str(fat_image)])
+    capsys.readouterr()
+    cli.main(["system", "t", "--json", "--against", "0"])
+    against = _json.loads(capsys.readouterr().out)["found"][0]["programs_against"]
+    assert len(calls) == 2 and against["volume"] == "0"
+    assert [p["name"] for p in against["added"]] == ["Eraser"] and [p["name"] for p in against["removed"]] == ["CCleaner"]
+    lines = cli.programs_against_lines(against)
+    assert lines[0] == "against 0: 1 added, 1 removed, 0 changed (matched by Uninstall key)"
+    assert lines[1].startswith("  added   Eraser") and lines[2].startswith("  removed CCleaner")

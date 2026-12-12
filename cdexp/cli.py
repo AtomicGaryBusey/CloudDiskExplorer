@@ -3992,8 +3992,30 @@ def system_lines(finding: dict) -> list[str]:
                      f"{_time(program['written'])}"
                      + (f", in {_printable(program['install_location'])}" if program.get("install_location") else ""))
         lines.append(f"    key {_printable(program['key'])}")
+    against = finding.get("programs_against")
+    if against:
+        lines += programs_against_lines(against)
     lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
     return lines + _replay_line(finding)
+
+
+def programs_against_lines(against: dict) -> list[str]:
+    """--against's comparison of the installed programs, as text lines."""
+    label = _printable(against["volume"])
+    if against.get("error"):
+        return [f"against {label}: {_printable(against['error'])}"]
+    lines = [f"against {label}: {len(against['added'])} added, {len(against['removed'])} removed, "
+             f"{len(against['changed'])} changed (matched by Uninstall key)"]
+    for what, programs in (("added", against["added"]), ("removed", against["removed"])):
+        for program in programs:
+            lines.append(f"  {what:<8}{_printable(program['name'])}  key {_printable(program['key'])}, written "
+                         f"{_time(program['written'])}")
+    for change in against["changed"]:
+        fields = "; ".join(f"{f}: {_printable(str(v[0]))} -> {_printable(str(v[1]))}" for f, v in change["fields"].items()
+                           if f != "written")
+        lines.append(f"  changed {_printable(change['name'])}  key {_printable(change['key'])}"
+                     + (f": {fields}" if fields else ": key rewritten"))
+    return lines
 
 
 MAC_USB = ("macOS keeps no registry of the USB devices it saw, as Windows does: its unified logs (`cdexp unified-log`) "
@@ -4096,6 +4118,27 @@ def cmd_system(args):
             anchor = guest_clock(finding.get("shutdown_time"), outer)
             if anchor:
                 finding["guest_clock"] = anchor
+        if getattr(args, "against", None):
+            compare_against(found)
+
+    def compare_against(found):
+        """--against LABEL: each installation's programs against the same installation's on another volume of this
+        disk (a shadow copy such as 1@vss1), matched by the hive's path."""
+        other = Session(argparse.Namespace(**{**vars(args), "volume": args.against}))
+        try:
+            theirs = {f.get("artifact"): f for f in winsys.find_system(other.volume, other.disk, other.index)
+                      if f.get("system") != "macos" and not f.get("error")}
+        finally:
+            other.close()
+        for finding in found:
+            if finding.get("system") == "macos" or finding.get("error"):
+                continue
+            then = theirs.get(finding.get("artifact"))
+            if then is None:
+                finding["programs_against"] = {"volume": args.against, "error": "no SOFTWARE hive at this path there"}
+                continue
+            finding["programs_against"] = {"volume": args.against,
+                                           **winsys.compare_programs(finding["programs"], then["programs"])}
 
     _registry_view(args, winsys.find_system, system_lines,
                    "SOFTWARE hive (.../System32/config/SOFTWARE) or macOS SystemVersion.plist",
@@ -7209,6 +7252,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                            "date, last shutdown and installed programs, from the SOFTWARE and SYSTEM "
                                            "hives")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
+    p.add_argument("--against", metavar="LABEL", help="also compare the installed programs with another volume of "
+                                                     "this disk, such as a shadow copy (1@vss1): added, removed, changed")
 
     p = disk_command("reg", cmd_reg, "read a key of a registry hive file on the volume (transaction logs replayed)")
     p.add_argument("hive", help="the hive file, e.g. /Windows/System32/config/SYSTEM")

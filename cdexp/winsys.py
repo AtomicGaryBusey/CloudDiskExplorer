@@ -638,6 +638,26 @@ def summary(software, system=None) -> dict:
     return found
 
 
+PROGRAM_FIELDS = ("name", "version", "publisher", "install_date", "install_location", "written")
+
+
+def compare_programs(now: list[dict], then: list[dict]) -> dict:
+    """The installed programs of one volume against another's (a shadow copy, an earlier image): matched by their
+    Uninstall key's path, the entry's own name in the registry (the MCP server's eval round r1205: programs installed
+    and removed between the shadow copy and the image). {"added": programs only now, "removed": only then,
+    "changed": [{"key", "fields": {field: [then, now]}}]}; programs whose key and fields are the same are left out."""
+    def by_key(programs):
+        return {p["key"].lower(): p for p in programs}
+    a, b = by_key(then), by_key(now)
+    changed = []
+    for key in sorted(set(a) & set(b)):
+        fields = {f: [a[key].get(f), b[key].get(f)] for f in PROGRAM_FIELDS if a[key].get(f) != b[key].get(f)}
+        if fields:
+            changed.append({"key": b[key]["key"], "name": b[key]["name"], "fields": fields})
+    return {"added": [b[k] for k in sorted(set(b) - set(a))], "removed": [a[k] for k in sorted(set(a) - set(b))],
+            "changed": changed}
+
+
 def _hive_error(path: str, exc: Exception) -> str:
     known = (WinsysError, timezone.TimezoneError, registry.HiveError, timezone.files.ContentsUnavailable)
     return str(exc) if isinstance(exc, known) else f"the hive cannot be read: {type(exc).__name__}: {exc}"

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Programs installed and removed since a shadow copy (2026-12-12)
+- `cdexp system --against LABEL`: the installed programs against another volume of the disk (a shadow copy such as
+  `1@vss1`): added, removed and changed, matched by Uninstall key. Asked in the MCP server's eval round r1205.
+
 ### ZFS dRAID (2026-12-12)
 - dRAID pools read, with up to their parity count of children missing, where an OpenZFS is installed: the layout's
   permutation maps are OpenZFS's (CDDL), so cdexp ships none and reads them from the installed `libzpool` or
