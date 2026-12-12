@@ -25,7 +25,7 @@ post-quantum evidence profile. Their probes, run on main, confirmed the first th
   length that agrees.
 
 **Planned (each gets a design and the owner's decisions before code):**
-- [x] SHA-384 beside SHA-256 (never replacing it; owner's go-ahead 2026-12-11; done the same day; Postgres sets still MD5/SHA-1/SHA-256 only; export manifests, custody records, E01/AFF check-image and the case record done; hash sets naming SHA-384, L01/AD1 check-archive): export manifests, custody and case records; E01/L01/AD1 media at
+- [x] SHA-384 beside SHA-256 (never replacing it; owner's go-ahead 2026-12-11; done the same day; Postgres sets take SHA-384 too since 2026-12-12; export manifests, custody records, E01/AFF check-image and the case record done; hash sets naming SHA-384, L01/AD1 check-archive): export manifests, custody and case records; E01/L01/AD1 media at
   check time. MD5 and SHA-1 labelled legacy, correlation only. Hash sets take 96- and 128-hex digests only where
   the algorithm is named.
 - [x] A signed evidence seal (core done 2026-12-11: `cdexp seal key|file|verify`; --seal on cp/collect/preserve/case close and the RFC 3161 timestamp done 2026-12-11; --timestamp with --seal on those commands done 2026-12-12 at the owner's choice) (owner 2026-12-11: ML-DSA-87; keys in a passphrase file only, asked each time; plain canonical JSON; only when asked; RFC 3161 timestamp option in the first version; docs/design/evidence-seal-keys.md, evidence-seal-statement.md): ML-DSA with Ed25519 (both or neither) over case checkpoints, manifests and custody

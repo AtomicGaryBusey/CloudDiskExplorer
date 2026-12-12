@@ -2923,7 +2923,8 @@ cdexp hashset [-v LABEL] [--set NAME] [--known-good PATH] [--known-bad PATH] [--
 left where it is), so `--set NAME` names it; `--known-good` and `--known-bad` use a set file without registering it.
 
 **Shared sets in PostgreSQL.** `hashsets import` copies a set file (an RDS v3 SQLite, a CSV, a list) into a table of a
-PostgreSQL database (`sha256`, `sha1`, `md5` as bytes, half the room of hex text, and `file_name`; an RDS set's rows once per SHA-256, NIST listing a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes), indexes `sha256` (and `md5` and `sha1` where a row has no SHA-256, as only then are they looked up), and registers
+PostgreSQL database (`sha256`, `sha1`, `md5` and, from a column that names it, `sha384`, as bytes; a table imported
+before 2026-12-12 has no `sha384` and is read as it was; half the room of hex text, and `file_name`; an RDS set's rows once per SHA-256, NIST listing a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes), indexes `sha256` (and `md5` and `sha1` where a row has no SHA-256, as only then are they looked up), and registers
 it under NAME, so several machines or agents look up one set. `hashsets add NAME postgresql://...#TABLE` registers a
 table imported elsewhere. The URL never holds a password: one there is refused, so none is kept in `hashsets.json`;
 give it as PostgreSQL's own tools take it (`~/.pgpass`, `PGPASSWORD`). An import that finds no hashes leaves no

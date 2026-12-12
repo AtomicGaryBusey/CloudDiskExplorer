@@ -7,7 +7,7 @@ refused, so none reaches cdexp's config (hashsets.json) or a message; the passwo
 tools take it (~/.pgpass, PGPASSWORD, PGPASSFILE). `import_set` copies a hash set file (NSRL RDS v3's SQLite, a CSV,
 a plain list) into the table, each hash as its bytes (bytea: half the room of hex text), and an RDS set's rows once
 per SHA-256 (NIST lists a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes); it
-indexes sha256, and md5 and sha1 only where a row has no SHA-256 (else they are not looked up); `load` and `lookup` read it, every query
+indexes sha256, and md5, sha1 and sha384 only where a row has no SHA-256 (else they are not looked up); `load` and `lookup` read it, every query
 parameterized and the table name quoted by the driver (psycopg's sql.Identifier). Needs psycopg (the [postgres]
 extra)."""
 
@@ -16,10 +16,11 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-from .hashset import ALGORITHMS, HashSet, HashSetError, SQLITE_MAGIC, text_entries
+from .hashset import ALGORITHMS, NAMED_ONLY, HashSet, HashSetError, SQLITE_MAGIC, text_entries
 
 TABLE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
-HASH_COLUMNS = ("sha256", "sha1", "md5")
+# sha384 since 2026-12-12 (the owner's decision): a table imported before has no such column and is read as it was
+HASH_COLUMNS = ("sha256", "sha1", "md5", "sha384")
 IMPORT_BATCH = 50_000           # rows copied at a time (progress is logged per batch)
 CONNECT_SECONDS = 10
 
@@ -132,7 +133,7 @@ def rows_for(hash_set: HashSet, wanted: dict) -> dict:
 
 
 def _rows(source: str, log):
-    """(sha256, sha1, md5, name) of each entry of a hash set file, each hash as bytes, None where it has none; an RDS
+    """(sha256, sha1, md5, sha384, name) of each entry of a hash set file, each hash as bytes, None where it has none; an RDS
     set's entries once per SHA-256."""
     from . import hashset
 
@@ -150,11 +151,11 @@ def _rows(source: str, log):
             last = None
             for row in connection.execute(f"SELECT {', '.join(picks)}, {name} FROM {hashset._quote(found.table)}"
                                           f"{order}"):
-                hashes = [_bytes(v) for v in row[:3]]
+                hashes = [_bytes(v) for v in row[:len(HASH_COLUMNS)]]
                 if hashes[0] is not None and hashes[0] == last:
                     continue
                 last = hashes[0]
-                yield (*hashes, row[3])
+                yield (*hashes, row[len(HASH_COLUMNS)])
         finally:
             connection.close()
         return
@@ -162,10 +163,10 @@ def _rows(source: str, log):
         row = dict.fromkeys(HASH_COLUMNS)
         held = None
         for algorithm, digest, name in entries:
-            if algorithm in ALGORITHMS.values():
+            if algorithm in ALGORITHMS.values() or algorithm in NAMED_ONLY.values():
                 row[algorithm] = digest
             held = held or name
-        yield _bytes(row["sha256"]), _bytes(row["sha1"]), _bytes(row["md5"]), held
+        yield (*(_bytes(row[a]) for a in HASH_COLUMNS), held)
 
 
 def _bytes(value):
@@ -194,9 +195,9 @@ def import_set(source: str, url: str, replace: bool = False, log=lambda message:
         with connection.transaction():
             if exists:
                 connection.execute(sql.SQL("DROP TABLE {}").format(name))
-            connection.execute(sql.SQL("CREATE TABLE {} (sha256 bytea, sha1 bytea, md5 bytea, file_name text)")
-                               .format(name))
-            with connection.cursor().copy(sql.SQL("COPY {} (sha256, sha1, md5, file_name) FROM STDIN")
+            connection.execute(sql.SQL("CREATE TABLE {} (sha256 bytea, sha1 bytea, md5 bytea, sha384 bytea, "
+                                       "file_name text)").format(name))
+            with connection.cursor().copy(sql.SQL("COPY {} (sha256, sha1, md5, sha384, file_name) FROM STDIN")
                                           .format(name)) as copy:
                 for row in _rows(source, log):
                     copy.write_row(row)
@@ -204,13 +205,13 @@ def import_set(source: str, url: str, replace: bool = False, log=lambda message:
                     if copied % IMPORT_BATCH == 0:
                         log(f"copied {copied} rows")
             if not copied:            # nothing kept: the transaction is undone, the table not made
-                raise HashSetError(f"{source}: no MD5, SHA-1 or SHA-256 hashes found: nothing imported")
+                raise HashSetError(f"{source}: no MD5, SHA-1, SHA-256 or SHA-384 hashes found: nothing imported")
         log(f"copied {copied} rows; indexing")
         connection.execute(sql.SQL("CREATE INDEX ON {} (sha256)").format(name))
         lacking = connection.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {} WHERE sha256 IS NULL)").format(name)
                                      ).fetchone()[0]
-        if lacking:                   # only then are MD5 and SHA-1 looked up (lookup's rule)
-            for column in ("sha1", "md5"):
+        if lacking:                   # only then are the others looked up (lookup's rule)
+            for column in ("sha1", "md5", "sha384"):
                 connection.execute(sql.SQL("CREATE INDEX ON {} ({})").format(name, sql.Identifier(column)))
         connection.execute(sql.SQL("ANALYZE {}").format(name))
     except psycopg.Error as exc:

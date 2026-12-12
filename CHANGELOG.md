@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### SHA-384 in PostgreSQL hash sets (2026-12-12)
+- `hashsets import` into PostgreSQL keeps a set's SHA-384 (from a column that names it) beside MD5, SHA-1 and
+  SHA-256, matched whole as the others. A table imported by an earlier build has no SHA-384 and is read as before.
+
 ### Trusted timestamps when sealing as you go (2026-12-12)
 - `--timestamp` beside `--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve` and
   `case close`: the seal carries an RFC 3161 timestamp from the service `seal tsa` named. The command stops before
