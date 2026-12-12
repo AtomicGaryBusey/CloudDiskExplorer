@@ -208,7 +208,17 @@ def run_part(run: Path, n: int, group: list) -> dict:
 
 
 def previous_run(runs: Path, this: Path) -> Path | None:
-    earlier = sorted(p for p in runs.iterdir() if p.is_dir() and p.name < this.name and (p / "validation").is_dir())
+    """The latest earlier run whose validation step finished (its summary.json records the step, and it ran): a run
+    stopped partway leaves a folder, perhaps a part-written validation folder, and is no result to compare with (the
+    x64 session's cancelled run of 5436751b, 2026-12-11)."""
+    def finished(folder: Path) -> bool:
+        try:
+            step = json.loads((folder / "summary.json").read_text(encoding="utf-8"))["steps"]["validation"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return isinstance(step, dict) and "exit" in step and (folder / "validation").is_dir()
+
+    earlier = sorted(p for p in runs.iterdir() if p.is_dir() and p.name < this.name and finished(p))
     return earlier[-1] if earlier else None
 
 

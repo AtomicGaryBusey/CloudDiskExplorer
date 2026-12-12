@@ -202,3 +202,19 @@ def test_the_docs_step_runs_npm_through_node_and_says_when_node_is_missing(tmp_p
     assert ci._npm_cli() is None
     said = ci.run_docs(tmp_path)
     assert said["ok"] is False and "Node.js" in said["did_not_run"]
+
+
+def test_the_validation_compare_takes_only_a_finished_earlier_run(tmp_path):
+    """The x64 session, 2026-12-11: a run stopped partway leaves its folder, and the compare took the latest folder
+    with a validation folder, even a dead one. Only a run whose summary records its validation step counts."""
+    import json
+
+    runs = tmp_path / "runs"
+    good, dead, empty, this = (runs / n for n in ("20261211-1", "20261211-2", "20261211-3", "20261211-4"))
+    for folder in (good, dead, empty, this):
+        (folder / "validation").mkdir(parents=True)
+    (good / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 0, "ok": True}}}))
+    (dead / "summary.json").write_text(json.dumps({"steps": {"suite": {"exit": 1}}}))   # stopped before validation
+    assert ci.previous_run(runs, this) == good
+    (dead / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "ok": False}}}))
+    assert ci.previous_run(runs, this) == dead                   # finished, failing: still a result to compare
