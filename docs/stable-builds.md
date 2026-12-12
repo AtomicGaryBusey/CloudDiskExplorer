@@ -168,8 +168,10 @@ macOS 7,291 and Windows x64 7,243 passed, 0 failed. **Deployed** on Windows 11 x
 says no OpenZFS dRAID maps there, as expected), `server_info` at `d6a6b10d` with tag `mcp-stable-20261212`, neither
 dirty, an export verified (SHA-256 and SHA-384). **Deployed** on Linux ARM64 (the ZGX) the same way, with the owner's
 confirmation there: `doctor`'s dRAID line found the 254 maps in the kernel's own `zfs.ko.zst`, `server_info` at
-`d6a6b10d` with tag `mcp-stable-20261212`, neither dirty, an export verified 2 of 2. Windows ARM64 deploys the pair
-after its tier 2 there, the owner having approved the deploys on all three machines.
+`d6a6b10d` with tag `mcp-stable-20261212`, neither dirty, an export verified 2 of 2. **Deployed** on Windows 11
+ARM64 (RTX) too, with the owner's confirmation there: tags verified, `doctor` exit 0 (no OpenZFS dRAID maps there, as
+expected without a named copy), `server_info` at `d6a6b10d` with tag `mcp-stable-20261212`, neither dirty, an export
+verified. The pair runs on all three machines.
 
 **Open at this build:** OpenZFS on OS X, FreeBSD and x64 builds not yet tried for dRAID's maps. Not verified by any run:
 the cloud commands against live accounts on Windows (a read-only check on x64 waits for the owner); ZFS pools other
