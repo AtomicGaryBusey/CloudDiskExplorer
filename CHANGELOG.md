@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: RAID-Z3, up to three disks missing (2026-12-11)
+- A RAID-Z3 pool now reads with up to three of its disks not given: the lost columns are solved together from the
+  parity columns there (P, Q and R, OpenZFS's R weighting column j by 4^(n-1-j)), by one small system over GF(2^8)
+  inverted per block. The same rebuild serves RAID-Z1 and RAID-Z2. Checked on tank12, RAID-Z3 over six disks: every
+  file reads to the VM's hashes with any three missing.
+
 ### Releases signed with ML-DSA-87 too (2026-12-11)
 - From 0.1.1 a release carries `SHA256SUMS.mldsa`, an ML-DSA-87 (post-quantum) signature over `SHA256SUMS` beside the
   Ed25519 one, and `release.py verify` requires it, checked against `release/pq-signers.json` before anything else

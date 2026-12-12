@@ -258,7 +258,7 @@ class Pool:
             disks = [leaves.get(c.get("guid")) for c in children]
             missing = [i + 1 for i, d in enumerate(disks) if d is None]
             what = f"RAID-Z{nparity} of {len(disks)} disks"
-            can = min(nparity, 2)
+            can = nparity                   # P, Q and R: as many missing as parity columns (raidz._rebuild)
             if len(missing) > can:
                 return None, None, (f"{what}, {len(disks) - len(missing)} given: give them all as one source, "
                                     f"zpool:DISK+DISK+... (up to {can} missing can be rebuilt here)")

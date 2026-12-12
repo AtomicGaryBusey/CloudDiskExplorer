@@ -1499,3 +1499,18 @@ def test_a_dataset_checksummed_by_edonr_is_verified_with_the_pools_salt(zfs_imag
     assert blkptr.verify(bp, data, salt) is True and blkptr.verify(bp, data[:-1] + b"X", salt) is False
     assert blkptr.verify(bp, data, bytes(32)) is False
     assert len(edonr.hash512(b"")) == 64 and edonr.hash512(b"a") != edonr.hash512(b"b")
+
+
+@pytest.mark.parametrize("given", [(1, 2, 3, 4, 5, 6), (4, 5, 6), (1, 2, 3), (1, 3, 5), (2, 4, 6), (1, 2, 6),
+                                   (3, 4, 5), (1, 2, 3, 4, 5), (1, 2, 4, 6)])
+def test_raidz3_of_six_rebuilds_three_columns_with_p_q_and_r(zfs_image, given):
+    """tank12 (make-pools-2.sh raidz3), RAID-Z3 over six files (rows of three data columns): with any three left out
+    (parity, data, or both), the lost columns are solved together from the parity columns there: P, Q and R
+    (OpenZFS's R weights column j by 4^(n-1-j)); every file reads to the VM's hashes."""
+    described, got, failed = _read_all([f"tank12-e{g}" for g in given], zfs_image)
+    assert got == _hashes("tank12.sha256") and not failed, (described, failed)
+
+
+def test_raidz3_four_disks_short_is_said(zfs_image):
+    described, got, _failed = _read_all(["tank12-e1", "tank12-e2"], zfs_image)
+    assert "RAID-Z3 of 6 disks, 2 given: give them all as one source" in described and not got

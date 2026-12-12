@@ -10,9 +10,10 @@ parity over the disks). The block's bytes are its data columns in order.
 
 Each column is read on its disk VDEV_DATA_START past the start. Disks not given are rebuilt from parity: one missing
 data column from P (the XOR of the data columns), or from Q when P's own disk is the other one missing; two missing
-data columns from P and Q together. Q is OpenZFS's Reed-Solomon column over GF(2^8) (polynomial 0x11d): Horner's rule
-down the data columns, Q = Q * 2 XOR D_i, a shorter column counting as zeros, so Q = sum of D_i * 2^(n-1-i). RAID-Z3's
-R is not computed: three disks missing are refused.
+data columns from P and Q together, three from P, Q and R. Q and R are OpenZFS's Reed-Solomon columns over GF(2^8)
+(polynomial 0x11d): Horner's rule down the data columns, Q = Q * 2 XOR D_i and R = R * 4 XOR D_i, a shorter column
+counting as zeros, so parity k is sum of D_i * (2^k)^(n-1-i). Lost columns are solved together from the parity
+columns that are there: a small system over GF(2^8), inverted once per block (_rebuild).
 
 Source: the layout as OpenZFS's vdev_raidz.c describes it (vdev_raidz_map_alloc); no code taken.
 """
@@ -87,9 +88,8 @@ class RaidzVdev:
         self.disks, self.ashift, self.nparity = disks, ashift, nparity
         self.problems = problems if problems is not None else []
         missing = sum(1 for d in disks if d is None)
-        can = min(nparity, 2)
-        if missing > can:
-            raise BlockError(f"{missing} of the RAID-Z's {len(disks)} disks not given: {can} can be rebuilt here")
+        if missing > nparity:
+            raise BlockError(f"{missing} of the RAID-Z's {len(disks)} disks not given: {nparity} can be rebuilt")
 
     def read_at(self, offset: int, length: int) -> bytes:
         if offset < VDEV_DATA_START or not 0 < length <= MAX_BLOCK:
@@ -98,7 +98,7 @@ class RaidzVdev:
         width = columns[0][2]                       # the parity columns are the longest
         got: list = []
         for i, (disk, at, n) in enumerate(columns):
-            if self.disks[disk] is None or (i >= 2 and i < self.nparity):     # R: not used
+            if self.disks[disk] is None:
                 got.append(None)
                 continue
             raw = self.disks[disk](VDEV_DATA_START + at, n)
@@ -111,37 +111,54 @@ class RaidzVdev:
         return b"".join(got[first:])[:length]
 
     def _rebuild(self, got: list, columns: list, lost: list, first: int, ndata: int, width: int) -> None:
-        """Fill the lost data columns from P and, where needed, Q (each data column zero-padded to the parity's
-        width; data column j is weighted 2^(ndata-1-j) in Q)."""
-        p = got[0]
-        q = got[1] if self.nparity >= 2 else None
+        """Fill the lost data columns from the parity columns that are there (P, Q, R: parity k weights data column
+        j by (2^k)^(ndata-1-j); each data column zero-padded to the parity's width). For each parity used, its
+        syndrome is the parity XOR the known columns' weighted sum; the lost columns are the solution of
+        syndrome_k = sum over lost x of weight(k, x) * D_x, the k x k matrix inverted over GF(2^8)."""
+        parities = [k for k in range(self.nparity) if got[k] is not None][:len(lost)]
+        if len(parities) < len(lost):
+            raise BlockError(f"{len(lost)} RAID-Z data columns lost and {len(parities)} parity column(s) there: "
+                             f"not rebuilt")
         pad = [None if c is None else c.ljust(width, b"\0") for c in got]
         known = [j for j in range(ndata) if got[first + j] is not None]
-        if len(lost) == 1 and p is not None:
-            acc = p
+
+        def weight(k: int, j: int) -> int:
+            return _pow2(k * (ndata - 1 - j))           # (2^k)^(ndata-1-j)
+
+        syndromes = []
+        for k in parities:
+            acc = pad[k]
             for j in known:
-                acc = _xor(acc, pad[first + j])
-            x = lost[0]
+                w = weight(k, j)
+                acc = _xor(acc, pad[first + j] if w == 1 else pad[first + j].translate(_mul_table(w)))
+            syndromes.append(acc)
+        xs = [x - first for x in lost]
+        inverse = _invert([[weight(k, x) for x in xs] for k in parities])
+        for row, x in zip(inverse, lost):
+            acc = bytes(width)
+            for coefficient, syndrome in zip(row, syndromes):
+                if coefficient:
+                    acc = _xor(acc, syndrome.translate(_mul_table(coefficient)))
             got[x] = acc[:columns[x][2]]
-            return
-        if q is None:
-            raise BlockError("a RAID-Z block's lost columns need parity on disks not given")
-        qq = q.ljust(width, b"\0")
-        for j in known:
-            qq = _xor(qq, pad[first + j].translate(_mul_table(_pow2(ndata - 1 - j))))
-        if len(lost) == 1:                          # P's own disk missing too: Q alone gives the column
-            x = lost[0]
-            gx = _pow2(ndata - 1 - (x - first))
-            got[x] = qq.translate(_mul_table(_inv(gx)))[:columns[x][2]]
-            return
-        if p is None or len(lost) != 2:
-            raise BlockError(f"{len(lost)} RAID-Z data columns lost: not rebuilt here")
-        pp = p
-        for j in known:
-            pp = _xor(pp, pad[first + j])
-        x, y = lost
-        gx, gy = _pow2(ndata - 1 - (x - first)), _pow2(ndata - 1 - (y - first))
-        # pp = Dx ^ Dy, qq = gx*Dx ^ gy*Dy  ->  Dx = (qq ^ gy*pp) / (gx ^ gy)
-        dx = _xor(qq, pp.translate(_mul_table(gy))).translate(_mul_table(_inv(gx ^ gy)))
-        got[x] = dx[:columns[x][2]]
-        got[y] = _xor(pp, dx)[:columns[y][2]]
+
+
+def _gmul(a: int, b: int) -> int:
+    return 0 if a == 0 or b == 0 else _EXP[_LOG[a] + _LOG[b]]
+
+
+def _invert(matrix: list) -> list:
+    """The inverse of a small square matrix over GF(2^8), by Gauss-Jordan elimination; BlockError if singular."""
+    n = len(matrix)
+    m = [list(row) + [1 if i == j else 0 for j in range(n)] for i, row in enumerate(matrix)]
+    for col in range(n):
+        pivot = next((r for r in range(col, n) if m[r][col]), None)
+        if pivot is None:
+            raise BlockError("a RAID-Z rebuild's equations have no single solution")
+        m[col], m[pivot] = m[pivot], m[col]
+        scale = _inv(m[col][col])
+        m[col] = [_gmul(v, scale) for v in m[col]]
+        for r in range(n):
+            if r != col and m[r][col]:
+                factor = m[r][col]
+                m[r] = [v ^ _gmul(factor, w) for v, w in zip(m[r], m[col])]
+    return [row[n:] for row in m]
