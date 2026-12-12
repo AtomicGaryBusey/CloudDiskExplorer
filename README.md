@@ -924,6 +924,19 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   Microsoft's patent [US 9,507,733 B2](https://patents.google.com/patent/US9507733B2) (G. Lyakhovitskiy, K. Mehra,
   "Cache destaging for virtual storage devices"); its byte layout is this project's own work.
 
+- ZFS: the on-disk format as **OpenZFS**'s headers and comments lay it out (`vdev_impl.h`, `uberblock_impl.h`,
+  `zio_checksum.h`, `nvpair.c`'s XDR encoding, `vdev_raidz.c`'s parity, `zio_crypt.c`'s encryption, CDDL-1.0) and
+  Sun Microsystems' "ZFS On-Disk Specification" (2006). No code is taken from them: `cdexp/zfs` is written from
+  them and checked against pools OpenZFS made. Its checksums are written from their own specifications: FIPS 180-4
+  (SHA-256, SHA-512/256), the BLAKE3 paper and reference implementation (**Jack O'Connor, Jean-Philippe Aumasson,
+  Samuel Neves, Zooko Wilcox-O'Hearn**), Skein 1.3 (**Niels Ferguson, Stefan Lucks, Bruce Schneier** and others) and
+  Edon-R (**Danilo Gligoroski** and others), as OpenZFS 2.2.2 runs them.
+- Post-quantum and integrity: NIST's FIPS 204 (ML-DSA, the seal's and releases' signature) through
+  [cryptography](https://cryptography.io); RFC 8032 (Ed25519); RFC 3161 (trusted timestamps) and RFC 5652
+  (CMS, the token's signature), read by `cdexp/tsp.py`; RFC 5280 (certificates); RFC 7914 (scrypt). `crypto-inventory`'s classes follow NIST's FIPS 203,
+  204 and 205 and NIST IR 8547's transition; the TLS hello reader follows RFC 8446 (TLS 1.3), RFC 8701 (GREASE) and
+  IANA's TLS Supported Groups registry for the hybrid groups such as X25519MLKEM768.
+
 ### Research, prior art and inspiration
 
 - **ReFS**: **Baptiste Bonnet**'s [forefst](https://github.com/xbqt/forefst) documentation (GPL-3.0-or-later;
@@ -1105,7 +1118,10 @@ publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, 
   and [attr](https://savannah.nongnu.org/projects/attr). The FAT floppy and Atari ST fixtures were made with
   [dosfstools](https://github.com/dosfstools/dosfstools) and [mtools](https://www.gnu.org/software/mtools/)
   (both GPL-3.0-or-later; Debian and Ubuntu containers), used only to make fixtures. The scripts are next to
-  the images. The RAR 2.0 archive (`archives/rar20`) was made by [RARLAB](https://www.rarlab.com)'s RAR 2.50 for DOS
+  the images. The ZFS pools (`tests/fixtures/zfs`) were made by OpenZFS 2.2.2 (`zfsutils-linux`, CDDL-1.0) on
+  [Ubuntu](https://ubuntu.com) 24.04 in a VM, used only to make fixtures. The RFC 3161 timestamps and the TLS hellos
+  (`tests/fixtures/tsa`, `tls-hellos.json`) were made by [OpenSSL](https://www.openssl.org) 3 (`openssl ts`,
+  `s_client` and `s_server`; Apache-2.0), used only to make fixtures. The RAR 2.0 archive (`archives/rar20`) was made by [RARLAB](https://www.rarlab.com)'s RAR 2.50 for DOS
   (**Eugene Roshal**; shareware, run on its test period, the owner holding a RAR licence) under
   [DOSBox-X](https://dosbox-x.com) (GPL-2.0-or-later), used only to make the fixture. The Btrfs images are made offline by `mkfs.btrfs --rootdir` (btrfs-progs; **Chris Mason** and others), with
   `--compress` and `--subvol`, in a Debian container; the SquashFS images by `mksquashfs` (squashfs-tools; **Phillip Lougher**, GPL-2.0); the UFS/FFS images by `makefs` (NetBSD's portable makefs, as Debian packages it), offline from a directory tree;
