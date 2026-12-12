@@ -11,7 +11,9 @@ CALL = re.compile(r"hashlib\.(?:md5|sha1)\(|hashlib\.new\(")
 # a format's key derivation or its key check: the format chose the algorithm (WinZip and PKWARE archives, Apple
 # disk images' key check, AD1's password hash), and a FIPS host refuses it, as it should
 FORMAT_CRYPTO = {("archive/crypto.py", 4), ("applecrypt.py", 1), ("ad1.py", 1)}
-OTHER = {("zfs/blkptr.py", 1)}          # hashlib.new("sha512_256"): not MD5 or SHA-1
+# hashlib.new("sha512_256") (ZFS), and a timestamp token's digest, whose name only tsp.DIGESTS gives (SHA-2 alone):
+# not MD5 or SHA-1
+OTHER = {("zfs/blkptr.py", 1), ("tsp.py", 1)}
 
 
 def test_every_md5_and_sha1_that_identifies_data_says_it_is_not_for_security():
@@ -30,3 +32,11 @@ def test_the_marked_constructions_compute_as_before():
 
     assert hashlib.new("md5", b"abc", usedforsecurity=False).hexdigest() == "900150983cd24fb0d6963f7d28e17f72"
     assert hashlib.sha1(b"abc", usedforsecurity=False).hexdigest() == "a9993e364706816aba3e25717850c26c9cd0d89d"
+
+
+def test_the_timestamp_digest_is_only_ever_sha2():
+    """tsp.py's hashlib.new(dalg, ...) is listed in OTHER: dalg comes from tsp.DIGESTS alone, so it must hold SHA-2 only
+    (the x64 candidate run of 5c66cea5, 2026-12-11, found the call unlisted)."""
+    from cdexp import tsp
+
+    assert set(tsp.DIGESTS.values()) <= {"sha256", "sha384", "sha512"}
