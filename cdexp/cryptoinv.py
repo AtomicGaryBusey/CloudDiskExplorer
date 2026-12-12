@@ -105,20 +105,42 @@ MAX_BLOCKS = 4 * MAX_CERTS            # BEGIN markers looked at in one file
 MAX_BLOCK = 1 << 20                   # bytes of one PEM block
 
 
-def pem_blocks(data: bytes) -> list[tuple[str, bytes]]:
-    """(label, base64 body) of each PEM block, in one pass: each BEGIN's END found by bytes.find from it, never by a
-    backtracking pattern over the file (the commit review of 5e44bcd9: a file of BEGINs with no END cost quadratic
-    time). A BEGIN with no END ends the reading; past MAX_BLOCKS markers the rest is not read."""
-    out, at = [], 0
-    for _ in range(MAX_BLOCKS):
-        m = BEGIN.search(data, at)
-        if m is None:
+END = re.compile(rb"-----END ([A-Z0-9 ]{1,64})-----")
+
+
+def pem_blocks(data: bytes, problems: list | None = None) -> list[tuple[str, bytes]]:
+    """(label, base64 body) of each PEM block. Every BEGIN and END marker is found in one pass each, and each BEGIN
+    is paired with the next END of its label (bisect): linear, never a backtracking pattern over the file (the commit
+    review of 5e44bcd9). A BEGIN with no END, or one past MAX_BLOCK bytes, is skipped and said in `problems`, and the
+    blocks after it are still read: a crafted unterminated block cannot hide the certificates that follow (the
+    review of a3d83301). Past MAX_BLOCKS markers the rest is not read, and said."""
+    import bisect
+
+    ends: dict = {}
+    for m in END.finditer(data):
+        ends.setdefault(m.group(1), []).append(m.start())
+    out, skipped, after = [], 0, 0
+    for m in BEGIN.finditer(data):
+        # the cap counts blocks read, not markers: an unmatched marker costs one bisect, and counting it would let a
+        # crafted run of them use up the cap before the real blocks (the test of this change found that)
+        if len(out) >= MAX_BLOCKS:
+            if problems is not None:
+                problems.append(f"more than {MAX_BLOCKS} PEM blocks: those from byte {m.start()} on not read")
             break
-        end = data.find(b"-----END " + m.group(1) + b"-----", m.end(), m.end() + MAX_BLOCK)
-        if end < 0:
-            break
-        out.append((m.group(1).decode(), data[m.end():end]))
-        at = end + 1
+        if m.start() < after:                      # inside the block before it: its body, not a new block
+            continue
+        positions = ends.get(m.group(1), [])
+        i = bisect.bisect_left(positions, m.end())
+        if i == len(positions) or positions[i] - m.end() > MAX_BLOCK:
+            skipped += 1
+            if problems is not None and skipped <= 10:
+                problems.append(f"a PEM {m.group(1).decode()} block at byte {m.start()} has no END within "
+                                f"{MAX_BLOCK} bytes: skipped")
+            continue
+        out.append((m.group(1).decode(), data[m.end():positions[i]]))
+        after = positions[i]
+    if skipped > 10 and problems is not None:
+        problems.append(f"{skipped} PEM blocks with no END in all: skipped")
     return out
 
 
@@ -137,7 +159,9 @@ def certificates(inv: Inventory) -> None:
 
 
 def _certificate_file(inv: Inventory, path: str, data: bytes) -> None:
-    blocks = pem_blocks(data)
+    problems: list = []
+    blocks = pem_blocks(data, problems)
+    inv.notes.extend(f"{path}: {p}" for p in problems)
     if not blocks and path.lower().endswith((".der", ".cer", ".crt")):
         blocks = [("CERTIFICATE (DER)", None)]
     for n, (label, body) in enumerate(blocks[:MAX_CERTS]):
@@ -153,7 +177,7 @@ def _certificate_file(inv: Inventory, path: str, data: bytes) -> None:
             inv.add(path, "certificate", "?", note=f"certificate {n + 1} not read: {type(exc).__name__}",
                     cls="unknown")
     if len(blocks) > MAX_CERTS:
-        inv.notes.append(f"{path}: more than {MAX_CERTS} certificates: the first {MAX_CERTS} listed")
+        inv.notes.append(f"{path}: {len(blocks)} PEM blocks: the first {MAX_CERTS} read, the rest not")
 
 
 def _certificate(inv: Inventory, path: str, der: bytes) -> None:

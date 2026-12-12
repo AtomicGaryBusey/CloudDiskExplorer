@@ -136,3 +136,13 @@ def test_pem_blocks_are_read_in_one_pass_and_a_hostile_file_costs_little():
     started = time.perf_counter()
     assert cryptoinv.pem_blocks(hostile) == []
     assert time.perf_counter() - started < 2
+    # the review of a3d83301: an unterminated block first must not hide the real ones after it; it is said
+    problems: list = []
+    hidden = b"-----BEGIN RSA PRIVATE KEY-----\nno end here\n" + two
+    assert [label for label, _ in cryptoinv.pem_blocks(hidden, problems)] == ["CERTIFICATE", "PRIVATE KEY"]
+    assert problems == ["a PEM RSA PRIVATE KEY block at byte 0 has no END within 1048576 bytes: skipped"]
+    many = b"-----BEGIN X-----\n" * 50_000 + two        # many unterminated, then real ones: linear, and all read
+    started = time.perf_counter()
+    found = cryptoinv.pem_blocks(many, problems := [])
+    assert [label for label, _ in found] == ["CERTIFICATE", "PRIVATE KEY"] and time.perf_counter() - started < 2
+    assert problems[-1] == "50000 PEM blocks with no END in all: skipped"
