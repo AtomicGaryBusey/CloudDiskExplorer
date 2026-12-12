@@ -222,3 +222,22 @@ def test_the_validation_compare_takes_only_a_finished_earlier_run(tmp_path):
     assert ci.previous_run(runs, this) == dead                   # finished, failing: still a result to compare
     (empty / "summary.json").write_text("{not json")
     assert ci.previous_run(runs, this) == dead                   # a summary cut off as it was written
+
+
+def test_pruning_takes_only_this_tools_old_runs_never_the_current_or_other_folders(tmp_path):
+    """The x64 session's run of b3f0a4d4 (2026-12-12): every subfolder of --runs was pruned by name, and its own
+    folders (bt-*, skip-lists, ...) sorted after the dated runs, so the run just made was removed before its verdict.
+    Only folders named as runs and holding a summary.json are pruned, the newest kept, the current one never."""
+    runs = tmp_path / "runs"
+    names = [f"2026121{d}-100000-b3f0a4d4" for d in range(5)]
+    for n in names:
+        (runs / n).mkdir(parents=True)
+        (runs / n / "summary.json").write_text("{}")
+    for other in ("bt-1", "skip-lists", "zz-mine", "deploy-20261210"):
+        (runs / other).mkdir()
+    (runs / "20261209-100000-deadbee").mkdir()                      # named like a run, but no summary: not touched
+    this = runs / names[2]
+    old = ci.old_runs(runs, this, keep=3)
+    assert old == [runs / names[0], runs / names[1]]                # the current run and two others kept
+    assert this not in ci.old_runs(runs, this, keep=1)
+    assert ci.old_runs(runs, this, keep=0) == []

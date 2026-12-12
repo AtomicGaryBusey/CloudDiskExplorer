@@ -207,6 +207,19 @@ def run_part(run: Path, n: int, group: list) -> dict:
     return result
 
 
+RUN_NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{7,40}(?:-dirty)?")
+
+
+def old_runs(runs: Path, this: Path, keep: int) -> list[Path]:
+    """The run folders past the newest `keep` to remove: only folders this tool made (named as run() names them:
+    DATE-TIME-COMMIT, and holding its summary.json), never `this` run's, never anything else under `runs` (the x64
+    session's run of b3f0a4d4, 2026-12-12: every subfolder was pruned by name, so its other folders sorting after the
+    dated ones pushed every run out, the one just made included, before its verdict was printed)."""
+    made = sorted(p for p in runs.iterdir()
+                  if p.is_dir() and RUN_NAME.fullmatch(p.name) and (p / "summary.json").is_file() and p != this)
+    return made[:max(0, len(made) - (keep - 1))] if keep > 0 else []
+
+
 def previous_run(runs: Path, this: Path) -> Path | None:
     """The latest earlier run whose validation step finished (its summary.json records the step, and it ran): a run
     stopped partway leaves a folder, perhaps a part-written validation folder, and is no result to compare with (the
@@ -348,7 +361,7 @@ def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
     summary["ok"] = all(s.get("ok", False) for s in summary["steps"].values() if not s.get("left_out"))
     (folder / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
-    for old in sorted(p for p in runs.iterdir() if p.is_dir())[:-keep]:
+    for old in old_runs(runs, folder, keep):
         remove_tree(old)
     print(describe(folder))
     return 0 if summary["ok"] else 1
