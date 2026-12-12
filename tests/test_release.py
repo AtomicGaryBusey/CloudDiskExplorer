@@ -289,7 +289,27 @@ def _key(tmp_path: Path, name: str) -> tuple[Path, Path]:
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)], check=True)
     signers = tmp_path / f"{name}.signers"
     signers.write_text(f"{R.PRINCIPAL} namespaces=\"file,git\" {key.with_name(name + '.pub').read_text()}")
+    _pq_key(tmp_path)
     return key, signers
+
+
+def _pq_key(folder: Path, required_from: str = "0.1.1") -> bytes:
+    """A throwaway ML-DSA-87 key: its seed (kept beside, for the tests only) and a pq-signers.json naming it."""
+    import base64
+    import json
+
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    if (folder / "pq.seed").exists():
+        return (folder / "pq.seed").read_bytes()
+    key = mldsa.MLDSA87PrivateKey.generate()
+    public = key.public_key().public_bytes_raw()
+    (folder / "pq.seed").write_bytes(key.private_bytes_raw())
+    (folder / "pq-signers.json").write_text(json.dumps({
+        "format": R.PQ_SIGNERS_FORMAT, "required_from": required_from, "signers": [{
+            "principal": R.PRINCIPAL, "algorithm": "ml-dsa-87", "public_key": base64.b64encode(public).decode(),
+            "fingerprint": R.pq_fingerprint(public)}]}))
+    return key.private_bytes_raw()
 
 
 def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, legacy: bool = False,
@@ -374,6 +394,7 @@ def _released(tmp_path: Path, *, tag_on: str | None = None, legacy: bool = False
     folder = _folder(tmp_path, repo, commit, legacy=legacy, **kw)
     sums = folder / R.SUMS
     on = {"A": commit, "B": other}[tag_on or "A"]
+    R.pq_sign(sums, _pq_key(tmp_path))
     if legacy:                      # 0.1.0's tags: signed, but with no Release-SHA256SUMS line
         R.sign(sums, key)
         subprocess.run(["git", "-c", "gpg.format=ssh", "-c", f"user.signingkey={key}", "tag", "-s", "v1.0.0", "-m",
@@ -404,6 +425,7 @@ def test_another_signed_file_set_of_the_same_commit_does_not_check(tmp_path):
     repo, _, signers, key, commit = _released(tmp_path)
     second = _folder(tmp_path, repo, commit, "second", notes_extra="\nanother build\n")
     R.sign(second / R.SUMS, key)
+    R.pq_sign(second / R.SUMS, _pq_key(tmp_path))
     problems = R.verify_folder(second, repo, signers).problems
     assert len(problems) == 1 and "names SHA256SUMS" in problems[0]
 
@@ -672,7 +694,8 @@ def test_a_package_reporting_another_version_does_not_check(tmp_path):
     (tmp_path / "legacy").mkdir()
     repo, folder, signers, _, _ = _released(tmp_path / "legacy", legacy=True, version="1.0.0.dev0")
     checked = R.verify_folder(folder, repo, signers)
-    assert checked.problems == [] and checked.notes == problems     # 0.1.0 is told, not failed
+    told = [n for n in checked.notes if R.PQ_SUFFIX not in n]          # besides the ML-DSA signature's own note
+    assert checked.problems == [] and told == problems     # 0.1.0 is told, not failed
 
 
 def _tag_object(repo: Path, body: bytes) -> None:
@@ -901,3 +924,39 @@ def test_a_stable_builds_tag_is_signed_checked_and_named_by_the_rule(tmp_path):
     for bad in ("stable-2026", "v1.0.0", "stable-20261204-x", "mcp-stable-20261204"):
         with pytest.raises(RuntimeError, match="is not a stable build's name"):
             R.sign_stable_tag(repo, bad, commit, "m\n", key, signers)
+
+
+@needs_ssh
+def test_a_release_carries_an_ml_dsa_signature_from_the_version_its_signers_file_names(tmp_path):
+    """The owner's decisions (2026-12-11): an ML-DSA-87 signature over SHA256SUMS beside the Ed25519 one, required
+    from the version release/pq-signers.json names; earlier releases check on Ed25519 alone, and say so. A missing,
+    changed or untrusted ML-DSA signature fails; so does a missing pq-signers file (no fall back to Ed25519 alone)."""
+    import json
+
+    repo, folder, signers, _, _ = _released(tmp_path)
+    checked = R.verify_folder(folder, repo, signers)
+    assert checked.problems == [] and any("good ML-DSA-87 signature" in n for n in checked.notes)
+    pq = folder / (R.SUMS + R.PQ_SUFFIX)
+    good = pq.read_bytes()
+    pq.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
+    assert R.verify_folder(folder, repo, signers).problems == [
+        f"{R.SUMS}{R.PQ_SUFFIX}: no trusted ML-DSA-87 key made this signature"]
+    pq.unlink()
+    assert R.verify_folder(folder, repo, signers).problems == [
+        f"{R.SUMS}{R.PQ_SUFFIX}: missing: a release from 0.1.1 on carries an ML-DSA-87 signature beside the Ed25519 one"]
+    data = json.loads((tmp_path / "pq-signers.json").read_text())
+    data["required_from"] = "2.0.0"                                    # a release before that version
+    (tmp_path / "pq-signers.json").write_text(json.dumps(data))
+    checked = R.verify_folder(folder, repo, signers)
+    assert checked.problems == [] and any("checked on Ed25519 alone" in n for n in checked.notes)
+    (tmp_path / "pq-signers.json").unlink()
+    assert R.verify_folder(folder, repo, signers).problems[0].startswith("pq-signers.json:")
+
+
+def test_the_repositorys_pq_signers_file_names_the_release_key():
+    """release/pq-signers.json: the ML-DSA-87 release key made 2026-12-11 (its private half in 1Password), required
+    from 0.1.1; its fingerprint is the one docs/releasing.md publishes."""
+    found = R.pq_signers(ROOT / "release" / "pq-signers.json")
+    assert found["required_from"] == "0.1.1" and len(found["keys"]) == 1
+    assert found["fingerprints"] == ["ml-dsa-87:SHA256:mIgShOyvZubl6MAMr49tGZSiZP3Nfo7J+OyLj32LVtE"]
+    assert found["fingerprints"][0] in (ROOT / "docs" / "releasing.md").read_text()

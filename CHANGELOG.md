@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Releases signed with ML-DSA-87 too (2026-12-11)
+- From 0.1.1 a release carries `SHA256SUMS.mldsa`, an ML-DSA-87 (post-quantum) signature over `SHA256SUMS` beside the
+  Ed25519 one, and `release.py verify` requires it, checked against `release/pq-signers.json` before anything else
+  in the folder. The key was made 2026-12-11 and its private half kept in 1Password (`cdexp-release-mldsa`); its
+  fingerprint is `ml-dsa-87:SHA256:mIgShOyvZubl6MAMr49tGZSiZP3Nfo7J+OyLj32LVtE`. 0.1.0 still checks on Ed25519 alone,
+  and says so. The owner's decisions of 2026-12-11; stable tags stay Ed25519.
+
 ### crypto-inventory (2026-12-11)
 - `crypto-inventory` lists the certificates, private keys (their type only), SSH keys and SSH algorithm settings of a
   Linux, macOS or Windows root, each classed by a fixed, dated table as broken now, quantum-vulnerable, post-quantum

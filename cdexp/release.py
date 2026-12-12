@@ -34,6 +34,12 @@ TAG_PREFIX = "v"
 NAMESPACE = "file"                         # ssh-keygen -Y's namespace for the checksum file's signature
 PRINCIPAL = "cdexp-release"                # the signer's name in release/allowed_signers
 SUMS = "SHA256SUMS"
+# The post-quantum signature beside the SSH one (the owner's decisions of 2026-12-11): ML-DSA-87 (FIPS 204) over the
+# SHA256SUMS bytes with this context string, in SHA256SUMS.mldsa; its key in release/pq-signers.json, which names
+# the first version that must carry it (earlier releases are checked on Ed25519 alone, and said so)
+PQ_SUFFIX = ".mldsa"
+PQ_CONTEXT = b"cdexp-release-v1"
+PQ_SIGNERS_FORMAT = "cdexp-pq-signers/1"
 MANIFEST = "release.json"
 SCHEMA = 1
 NOTES = "RELEASE-NOTES.md"
@@ -774,8 +780,8 @@ def check_sums(folder: Path) -> list[str]:
             problems.append(f"{rel}: SHA-256 differs")
     for path in sorted(folder.rglob("*")):
         rel = path.relative_to(folder).as_posix()
-        if rel in listed or rel in (SUMS, SUMS + ".sig"):
-            if rel in (SUMS, SUMS + ".sig") and _linked(path):
+        if rel in listed or rel in (SUMS, SUMS + ".sig", SUMS + PQ_SUFFIX):
+            if rel in (SUMS, SUMS + ".sig", SUMS + PQ_SUFFIX) and _linked(path):
                 problems.append(f"{rel}: a symbolic link")
             continue
         if _linked(path):
@@ -805,6 +811,57 @@ def verify_signature(file: Path, allowed_signers: Path, principal: str = PRINCIP
     except OSError as e:
         return False, str(e)
     return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+
+def pq_fingerprint(public: bytes) -> str:
+    import base64
+
+    return "ml-dsa-87:SHA256:" + base64.b64encode(hashlib.sha256(public).digest()).decode().rstrip("=")
+
+
+def pq_sign(file: Path, seed: bytes) -> Path:
+    """file's ML-DSA-87 signature (file.mldsa) by the key of this 32-byte seed, with PQ_CONTEXT."""
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    out = file.with_name(file.name + PQ_SUFFIX)
+    out.write_bytes(mldsa.MLDSA87PrivateKey.from_seed_bytes(seed).sign(file.read_bytes(), PQ_CONTEXT))
+    return out
+
+
+def pq_signers(path: Path) -> dict:
+    """{"required_from": version, "keys": [public key bytes], "fingerprints": [...]} of a pq-signers file."""
+    import base64
+
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("format") != PQ_SIGNERS_FORMAT:
+        raise ValueError(f"{path}: not a {PQ_SIGNERS_FORMAT} file")
+    keys = [base64.b64decode(s["public_key"], validate=True) for s in data.get("signers") or []
+            if s.get("algorithm") == "ml-dsa-87" and s.get("principal") == PRINCIPAL]
+    for s, key in zip([s for s in data.get("signers") or [] if s.get("algorithm") == "ml-dsa-87"], keys):
+        if s.get("fingerprint") != pq_fingerprint(key):
+            raise ValueError(f"{path}: a signer's fingerprint is not its key's")
+    required = str(data.get("required_from") or "")
+    parse_version(required)
+    return {"required_from": required, "keys": keys, "fingerprints": [pq_fingerprint(k) for k in keys]}
+
+
+def pq_verify(file: Path, signers: dict) -> tuple[bool, str]:
+    """(good, what) of file.mldsa against the pq signers' keys."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    try:
+        signature = file.with_name(file.name + PQ_SUFFIX).read_bytes()
+        data = file.read_bytes()
+    except OSError as e:
+        return False, str(e)
+    for key in signers["keys"]:
+        try:
+            mldsa.MLDSA87PublicKey.from_public_bytes(key).verify(signature, data, PQ_CONTEXT)
+            return True, f"good ML-DSA-87 signature by {pq_fingerprint(key)}"
+        except (InvalidSignature, ValueError):
+            continue
+    return False, "no trusted ML-DSA-87 key made this signature"
 
 
 def fingerprints(allowed_signers: Path) -> list[str]:
@@ -1322,7 +1379,7 @@ class Checked:
     notes: list[str] = field(default_factory=list)      # what a legacy release gets wrong, that does not fail it
 
 
-def verify_folder(folder: Path, repo: Path, allowed_signers: Path) -> Checked:
+def verify_folder(folder: Path, repo: Path, allowed_signers: Path, pq_signers_path: Path | None = None) -> Checked:
     """Check a release folder against the repository: the signature over SHA256SUMS first (nothing else in the
     folder is read before it checks), then every file against SHA256SUMS, the files a release must hold, the
     manifest, the signed tag (on the manifest's commit, naming this SHA256SUMS), the wheel and sdist (stamped with
@@ -1340,6 +1397,21 @@ def verify_folder(folder: Path, repo: Path, allowed_signers: Path) -> Checked:
     good, said = verify_signature(sums, allowed_signers)
     if not good:
         return Checked([f"{SUMS}.sig: {said}"])
+    # the ML-DSA-87 signature, checked as the SSH one is, before anything else in the folder is read; whether one
+    # was required is known only from the signed manifest's version, checked below
+    pq_path = Path(pq_signers_path) if pq_signers_path else Path(allowed_signers).with_name("pq-signers.json")
+    try:
+        pq = pq_signers(pq_path)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return Checked([f"{pq_path.name}: {e}"])
+    has_pq = (folder / (SUMS + PQ_SUFFIX)).exists()
+    if has_pq:
+        what = _regular(folder, SUMS + PQ_SUFFIX)
+        if what is not None:
+            return Checked([f"{SUMS}{PQ_SUFFIX}: {what}"])
+        good, said = pq_verify(sums, pq)
+        if not good:
+            return Checked([f"{SUMS}{PQ_SUFFIX}: {said}"])
     problems = check_sums(folder)
     if problems:
         return Checked(problems)
@@ -1368,6 +1440,13 @@ def verify_folder(folder: Path, repo: Path, allowed_signers: Path) -> Checked:
     except (OSError, ValueError, KeyError, TypeError) as e:
         result.problems.append(f"the release's own files are unreadable: {e}")
         return result
+    if has_pq:
+        result.notes.append(f"{SUMS}{PQ_SUFFIX}: a good ML-DSA-87 signature (post-quantum) beside the Ed25519 one")
+    elif parse_version(result.version) >= parse_version(pq["required_from"]):
+        result.problems.append(f"{SUMS}{PQ_SUFFIX}: missing: a release from {pq['required_from']} on carries an "
+                               f"ML-DSA-87 signature beside the Ed25519 one")
+    else:
+        result.notes.append(f"made before ML-DSA-87 signatures ({pq['required_from']}): checked on Ed25519 alone")
     have = set(listed)
     need = required_files(result.version, functions, legacy)
     result.problems += [f"{n}: missing (a release must hold it)" for n in sorted(need - have)]

@@ -88,6 +88,23 @@ The release key is an Ed25519 SSH key.
 - **Fingerprint:** `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU` (ED25519). `ssh-keygen -lf
   release/release-key.pub` prints it, and `verify` prints the fingerprint of each key in the signers file it uses.
 
+### The post-quantum key
+
+From 0.1.1 every release also carries `SHA256SUMS.mldsa`: an ML-DSA-87 signature (FIPS 204, post-quantum) over the
+same `SHA256SUMS`, with the context string `cdexp-release-v1` (the owner's decisions of 2026-12-11). SSH keys cannot
+be post-quantum, so this key is apart from the SSH one:
+
+- **Private half:** a 32-byte seed in 1Password, item `cdexp-release-mldsa` in the Agents vault (made 2026-12-11).
+  `build` reads it with `op-agents` into memory, signs, and keeps nothing (`--pq-key` names another item).
+- **Public half:** `release/pq-signers.json`, which also names the first version that must carry the signature
+  (`required_from`: 0.1.1). `verify` reads it from beside the signers file (`--pq-signers FILE` for another).
+- **Fingerprint:** `ml-dsa-87:SHA256:mIgShOyvZubl6MAMr49tGZSiZP3Nfo7J+OyLj32LVtE` (SHA-256 of the raw public key).
+
+`verify` checks the ML-DSA-87 signature straight after the SSH one, before reading anything else in the folder. A
+release from 0.1.1 on without it, or with one no trusted key made, fails; a missing `pq-signers.json` fails too,
+never falling back to the SSH signature alone. 0.1.0, made before, is checked on its SSH signature, and `verify` says
+so. Trust the post-quantum fingerprint as you trust the SSH one (below): from a source the release does not control.
+
 ### Trusting the key
 
 A signers file is only as good as where it came from. A copy taken from the release being checked, or from the

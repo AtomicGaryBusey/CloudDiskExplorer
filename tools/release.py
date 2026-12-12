@@ -42,6 +42,8 @@ from cdexp.winpath import remove_tree     # folders removed by their long-path f
 LOCK, TEST_LOCK, BUILD_LOCK = R.LOCKS
 SIGNERS = ROOT / "release" / "allowed_signers"
 PUBLIC_KEY = ROOT / "release" / "release-key.pub"
+PQ_SIGNERS = ROOT / "release" / "pq-signers.json"
+PQ_KEY = "op://Agents/cdexp-release-mldsa/password"     # the ML-DSA-87 key's 32-byte seed, base64 (owner, 2026-12-11)
 # runtime extras in the lock; "dev" (the test tools) only in the test lock
 EXTRAS = ("aws", "apple", "yara", "mail", "zstd", "gzip", "postgres")
 LOCK_PYTHON = "3.10"                                   # the oldest Python pyproject allows
@@ -214,7 +216,21 @@ def environment(tree: Path) -> dict:
             "build_backend": {d: built_with[d] for d in sorted(built_with)}}
 
 
-def build(version: str, out: Path, key: str | None, previous_dir: Path | None, without_previous: bool) -> None:
+def pq_seed(reference: str) -> bytes:
+    """The ML-DSA-87 release key's seed from 1Password, read into memory only (never written to disk)."""
+    import base64
+
+    done = subprocess.run(["op-agents", "read", reference], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise SystemExit(f"the ML-DSA-87 release key was not read from {reference}")
+    seed = base64.b64decode(done.stdout.strip())
+    if len(seed) != 32:
+        raise SystemExit(f"{reference}: not a 32-byte ML-DSA seed")
+    return seed
+
+
+def build(version: str, out: Path, key: str | None, previous_dir: Path | None, without_previous: bool,
+          pq_key: str = PQ_KEY) -> None:
     R.parse_version(version)
     clean_tree()
     if pyproject_version() != version:
@@ -340,7 +356,8 @@ def build(version: str, out: Path, key: str | None, previous_dir: Path | None, w
             except RuntimeError as e:
                 raise SystemExit(str(e)) from None
         made_tag = True
-        checked = R.verify_folder(stage, ROOT, SIGNERS)
+        R.pq_sign(sums, pq_seed(pq_key))           # SHA256SUMS.mldsa: required from 0.1.1 (release/pq-signers.json)
+        checked = R.verify_folder(stage, ROOT, SIGNERS, PQ_SIGNERS)
         if checked.problems:
             raise SystemExit("the signed release does not check:\n  " + "\n  ".join(checked.problems))
         promote(stage, out)
@@ -382,13 +399,20 @@ def promote(stage: Path, out: Path) -> None:
     shutil.move(str(stage), str(out))
 
 
-def verify(folder: Path, signers: Path) -> int:
+def verify(folder: Path, signers: Path, pq_signers: Path | None = None) -> int:
     print(f"signers: {signers}")
     for line in R.fingerprints(signers):
         print(f"  key {line}")
+    pq_signers = pq_signers or signers.with_name("pq-signers.json")
+    print(f"post-quantum signers: {pq_signers}")
+    try:
+        for line in R.pq_signers(pq_signers)["fingerprints"]:
+            print(f"  key {line}")
+    except (OSError, ValueError) as e:
+        print(f"  not read: {e}")
     print("  (compare with the fingerprint published in docs/releasing.md and on the owner's GitHub and Forgejo "
           "signing keys)")
-    checked = R.verify_folder(folder.resolve(), ROOT, signers)
+    checked = R.verify_folder(folder.resolve(), ROOT, signers, pq_signers)
     state = "good" if not checked.problems else "NOT good"
     print(f"{folder}: {state}" + (f" ({checked.version}, commit {checked.commit})" if checked.version else ""))
     if checked.legacy and checked.version:
@@ -412,7 +436,8 @@ def page_body(folder: Path, version: str, archive: Path) -> str:
             f"- `{archive.name}` (SHA-256 `{digest}`): the release folder as built, every file `SHA256SUMS` lists "
             f"with the validation reports. Check it with `python tools/release.py verify FOLDER --signers FILE` from a "
             f"checkout (docs/releasing.md, \"Checking a release yourself\").\n"
-            f"- The wheel, the sdist, `SHA256SUMS` and `SHA256SUMS.sig` (signed with the release key).\n")
+            f"- The wheel, the sdist, `SHA256SUMS`, `SHA256SUMS.sig` (signed with the Ed25519 release key) and, from "
+            f"0.1.1, `SHA256SUMS.mldsa` (its ML-DSA-87 signature, post-quantum).\n")
 
 
 def publish(version: str, folder: Path, signers: Path, forgejo_token: str | None) -> int:
@@ -437,7 +462,7 @@ def publish(version: str, folder: Path, signers: Path, forgejo_token: str | None
         body = Path(work) / "body.md"
         body.write_text(page_body(folder, version, archive), encoding="utf-8")
         assets = [*(folder / "dist").glob("*"), folder / "SHA256SUMS", folder / "SHA256SUMS.sig",
-                  folder / "RELEASE-NOTES.md", archive]
+                  *[f for f in [folder / "SHA256SUMS.mldsa"] if f.is_file()], folder / "RELEASE-NOTES.md", archive]
         title = f"CloudDiskExplorer {version}"
         if subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0:
             print(f"GitHub: {tag} already has a page; left as it is")
@@ -513,6 +538,7 @@ def main() -> int:
     b.add_argument("version")
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--key", help="the release key's 1Password item, op://VAULT/ITEM")
+    b.add_argument("--pq-key", default=PQ_KEY, help="the ML-DSA-87 release key's seed, op://VAULT/ITEM/FIELD")
     b.add_argument("--previous", type=Path, help="the previous release's folder: the base the functions are "
                    "compared with (checked in full first)")
     b.add_argument("--without-previous", action="store_true",
@@ -521,6 +547,8 @@ def main() -> int:
     v.add_argument("folder", type=Path)
     v.add_argument("--signers", type=Path, default=SIGNERS,
                    help="an allowed_signers file you trust (default: this checkout's release/allowed_signers)")
+    v.add_argument("--pq-signers", type=Path,
+                   help="a pq-signers.json you trust (default: the one beside --signers)")
     sub.add_parser("next").add_argument("version")
     pub = sub.add_parser("publish", help="the release page of a built, verified and pushed tag, on GitHub and Forgejo")
     pub.add_argument("version")
@@ -540,9 +568,9 @@ def main() -> int:
     if args.command == "prepare":
         prepare(args.version)
     elif args.command == "build":
-        build(args.version, args.out, args.key, args.previous, args.without_previous)
+        build(args.version, args.out, args.key, args.previous, args.without_previous, args.pq_key)
     elif args.command == "verify":
-        return verify(args.folder, args.signers.resolve())
+        return verify(args.folder, args.signers.resolve(), args.pq_signers.resolve() if args.pq_signers else None)
     elif args.command == "publish":
         return publish(args.version, args.dir, args.signers.resolve(), args.forgejo_token)
     else:
