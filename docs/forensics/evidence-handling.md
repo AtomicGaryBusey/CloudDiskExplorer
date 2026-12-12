@@ -209,6 +209,34 @@ added. Record the last line's hash, which `case close` prints, in your notes: it
 rewrite of the whole chain. The record supports disclosure of the facts or data considered (FRE 705, Rules 16 and
 26). It does not replace your contemporaneous notes. See [case](../user-guide/cli.md#case).
 
+## Seals
+
+A hash chain shows a record was not changed after the fact only if its last hash is kept somewhere else. A **seal**
+does more: it signs a statement of what a file Cloud Disk Explorer wrote holds, so anyone given your key's
+fingerprints can check the file later, with no key and no network (`cdexp seal verify`).
+
+- What can be sealed: an export manifest (`cp`, `collect`), a custody record (`azure`, `aws` or `gcp preserve`), and
+  the examination record at `case close`. Pass `--seal` to those commands, or run `cdexp seal file PATH` later.
+- What a seal says: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's rows and rows NOT EXPORTED;
+  the record's lines and last hash), the build that sealed it, and this computer's time, marked as not attested.
+  It states what was observed, never a conclusion.
+- How it is signed: ML-DSA-87 (FIPS 204, post-quantum) and Ed25519, over the same statement. Both must hold: a
+  seal with one signature changed or stripped fails. The key is yours, made once with `cdexp seal key`, kept
+  encrypted under a passphrase in the configuration folder; the passphrase is asked for every time.
+- Who trusts it: give your two fingerprints (`cdexp seal fingerprints`) to whoever will verify, by a route other
+  than the seal itself (your report, your lab's register). A seal proves only that the holder of that key signed it.
+- When it was made: the seal's own time is this computer's clock. For a time an outside party attests, add an RFC
+  3161 timestamp (`seal file --timestamp`, after naming a service with `cdexp seal tsa URL`): the service is sent
+  only a digest of the seal's signatures, and sees your address and the time. There is no default service. Today's
+  timestamp authorities sign with classical keys, and the seal notes it; `seal verify` checks the authority's
+  chain only when given its roots (`--tsa-roots`).
+- A seal is never replaced: a manifest sealed again after a later export into its folder gets a seal of its own
+  name. A seal moved beside another file fails.
+
+Seals add to the examination record; they do not replace your notes, the record's last hash in them, or your lab's
+own custody procedure. See [seal](../user-guide/cli.md#seal) and the designs in `docs/design/evidence-seal-keys.md`
+and `evidence-seal-statement.md`.
+
 ## Reproducibility
 
 - Every output names the exact build that made it: `cdexp --version` (for example
