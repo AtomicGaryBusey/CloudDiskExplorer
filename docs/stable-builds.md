@@ -163,8 +163,11 @@ digests to SHA-2). Neither was named. Windows ARM64's per-commit set passed both
 11 x64 (Azure CLI 2.94.1, Cloud SDK 595.0.0) and ARM64 (Azure CLI 2.94.1, x64 under emulation; Cloud SDK 594.0.1,
 on the PATH's Python), no account signed in.
 
-**Its pair:** the MCP server's next stable, pending the Codex lead's verdict on MCP `2a269b9` (its range export
-refuses cdexp's seal names), at the owner's decision. **Deployed:** nowhere yet; that is the owner's decision.
+**Its pair** is the MCP server's `mcp-stable-20261211d` (`0beafbc`), named after the Codex lead verified MCP
+`2a269b9` (its range export refuses cdexp's seal names) and `adc7737` (`image_keyfile`, as implemented; its
+end-to-end run waits on the owner). **Deployed:** on the Windows ARM64 laptop, with the owner's confirmation there
+(2026-12-12): both tags verified, `doctor` exit 0, the MCP server's build `14dd905b` with tag
+`mcp-stable-20261211d`, neither dirty; an export there verified.
 
 **Open at this build:** dRAID is not read. Not verified by any run: the cloud commands against live accounts on
 Windows (a read-only Azure and Google Cloud check on x64 is planned, the owner signing in); ZFS pools other than those
