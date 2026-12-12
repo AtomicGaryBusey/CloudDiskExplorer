@@ -216,5 +216,9 @@ def test_the_validation_compare_takes_only_a_finished_earlier_run(tmp_path):
     (good / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 0, "ok": True}}}))
     (dead / "summary.json").write_text(json.dumps({"steps": {"suite": {"exit": 1}}}))   # stopped before validation
     assert ci.previous_run(runs, this) == good
+    (empty / "summary.json").write_text(json.dumps({"steps": {"validation": {"ok": False, "did_not_run": "OSError"}}}))
+    assert ci.previous_run(runs, this) == good                   # recorded, but it never ran: no output to compare
     (dead / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "ok": False}}}))
     assert ci.previous_run(runs, this) == dead                   # finished, failing: still a result to compare
+    (empty / "summary.json").write_text("{not json")
+    assert ci.previous_run(runs, this) == dead                   # a summary cut off as it was written
