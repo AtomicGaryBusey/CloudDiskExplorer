@@ -126,7 +126,7 @@ PostgreSQL hash sets, `system --against`, recycle-bin's `other_names`, and the C
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `b3f0a4d4`, dRAID maps named (`CDEXP_ZFS_DRAID_MAPS`) | 4,476 passed, 0 failed, 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261211b`'s run | 536 of 536 | 43.1 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` at `d6a6b10d`, a new --runs folder | 4,475 passed, 0 failed, 0 errors, 41 skipped, 0 ResourceWarnings | 15 of 15 met (nothing earlier in the new folder to compare with) | 536 of 536 | 38.6 min |
-| Windows 11 ARM64 (the RTX laptop) | 2 | per-commit set at `d6a6b10d` so far | 693 passed, 0 failed, 10 skipped | not yet run | not yet run | 8.1 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run --keep 100`, tag verified against its own signers file; Postgres, network data and dRAID maps given | 4,477 passed, 0 failed, 0 errors, 32 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261211b`'s run | 536 of 536 | 66 min |
 | Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified against its own signers file | 4,462 passed, 0 failed, 0 errors, 54 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261211b`'s (carving partly met: CFReDS not fetched in this environment) | 536 of 536 | 18.2 min |
 
 Linux's 54 skips are its 46 of `stable-20261211b` and the 8 dRAID pool tests: their condition at this build asked
