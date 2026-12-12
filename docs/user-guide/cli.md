@@ -2307,7 +2307,12 @@ change journal while it still holds the record, read once and only when some ite
 contents' `FILE_DELETE`, the bin emptied or the item deleted from it; restored, or moved out, is their rename out of
 the bin, and `removed_how` names where to. A `$I` item found restored this way has `purged` false, which the missing
 `$R` alone had made true; an INFO2 item keeps its own flag. Empty when the journal no longer holds the record, or the
-volume has none, which a note says. On the Data Leakage PC all 16 items show one emptying of the bin, 2015-03-25T15:14:45.00 to .13Z, which matches the case's published timeline (the cdexp MCP server's run)), `contents` (where the item itself is: `Dc1.exe` beside an
+volume has none, which a note says. In the same pass, `other_names`: the names the item's file had outside the
+bin while it lay there (a hard link), each with when it was last seen, from the journal's paths at that time, and a
+note saying so: such an item was not wholly recycled, and that name's own end is in `journal --lifecycles`. On the Data
+Leakage PC, 9 of the 16 items (eight sample pictures and the IE 11 installer, recycled from Burn\Burn on
+2015-03-24) also stood in Desktop\temp, where a wiper renamed each 7 or 8 times at 15:13:39 the next day, a minute
+before the bin was emptied (the MCP server's round r1205). On the Data Leakage PC all 16 items show one emptying of the bin, 2015-03-25T15:14:45.00 to .13Z, which matches the case's published timeline (the cdexp MCP server's run)), `contents` (where the item itself is: `Dc1.exe` beside an
 INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
 `record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
 copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow

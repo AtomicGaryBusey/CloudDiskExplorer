@@ -953,8 +953,8 @@ def run_fat_orphans(session, opts, log) -> Result:
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
-                   "contents_sha256", "contents_read_from", "members", "members_total", "record_file",
-                   "record_file_deleted", "note"]
+                   "contents_sha256", "contents_read_from", "members", "members_total", "other_names",
+                   "record_file", "record_file_deleted", "note"]
 MAX_BIN_MEMBERS = 100           # a recycled folder's files given in its row (members_total counts them all)
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
 MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
@@ -1034,6 +1034,7 @@ def run_recycle_bin(session, opts, log) -> Result:
         return found
 
     removals: dict | None = None    # (folder segment, contents name) -> (time, how, restored?) from the change journal
+    other_names: dict = {}          # the same key -> {a name of the file outside the bin: last seen}, while it lay there
     journal_notes: list = []
 
     def journal_removals() -> dict:
@@ -1050,14 +1051,32 @@ def run_recycle_bin(session, opts, log) -> Result:
 
         live = dict(index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' "
                                      "AND ref IS NOT NULL"))
+        # each record's path from its folders' names at that time (a folder renamed or deleted since keeps the name it
+        # had then: on the Data Leakage PC, Desktop/temp was renamed by the wiper before it was deleted)
+        paths = journal.Paths(getattr(session.volume, "fs", None), live)
         pending: dict = {}
+        in_bin: dict = {}           # file ref -> key, from its first record under a contents name until it leaves
         capped = False
         log("reading the change journal for when the Recycle Bin's items left it")
         try:
             for record in journal.read(session.volume, session.disk, log, Counter()):
+                paths.learn(record)
                 name = (record.name or "").lower()
+                # Another name of a file in the bin, while it lies there: a hard link outside the bin (the MCP
+                # server's round r1205, item 11: on the Data Leakage PC, $RKXD1U3.jpg's file also stood as
+                # Desktop/temp/Chrysanthemum.jpg, renamed seven to nine times by a wiper before the bin was emptied,
+                # and the recycle-bin row said "file (deleted)" alone where the journal's lifecycle said otherwise)
+                held = in_bin.get(tuple(record.ref))
+                moving_out = bool(record.reason & 0x2000 and record.ref in pending)   # a restore: not another name
+                if held is not None and not moving_out and not (name.startswith("$r") or re.match(r"d[a-z]\d", name)):
+                    where = paths.path(record) or f"{record.name} (in folder @{record.parent[0]})"
+                    if not where.lower().startswith(("/$recycle.bin/", "/recycler/", "/recycled/")):
+                        names = other_names.setdefault(held, {})
+                        if where in names or len(names) < MAX_OTHER_NAMES:
+                            names[where] = cli._time_full(record.time) if record.time is not None else None
                 if record.reason & 0x2000 and record.ref in pending:          # RENAME_NEW_NAME: where it went
                     key, when, usn = pending.pop(record.ref)
+                    in_bin.pop(tuple(record.ref), None)
                     folder = live.get(record.parent[0])
                     to = f"{folder.rstrip('/')}/{record.name}" if folder else f"{record.name} (in folder @{record.parent[0]})"
                     if not to.lower().startswith(("/$recycle.bin/", "/recycler/", "/recycled/")):
@@ -1070,7 +1089,10 @@ def run_recycle_bin(session, opts, log) -> Result:
                     capped = True
                     continue
                 key = (record.parent[0], name)
+                if not record.reason & 0x200 and len(in_bin) < MAX_BIN_NAMES:
+                    in_bin.setdefault(tuple(record.ref), key)
                 if record.reason & 0x200:                                     # FILE_DELETE
+                    in_bin.pop(tuple(record.ref), None)
                     removals[key] = (record.time, f"purged: the change journal's FILE_DELETE of {cli._printable(record.name)} "
                                                   f"(USN {record.usn}): the bin emptied, or the item deleted from it",
                                      False)
@@ -1098,6 +1120,23 @@ def run_recycle_bin(session, opts, log) -> Result:
             return None, None, None
         found = journal_removals().get((here[0]["ref"], name.lower()))
         return found if found else (None, None, None)
+
+    def names_outside(contents) -> tuple[list | None, str | None]:
+        """(other_names, a note) for contents the journal saw under another name outside the bin while it lay there;
+        (None, None) for others. Read in journal_removals' pass, so only where that pass ran."""
+        if not contents or removals is None:
+            return None, None
+        folder, name = contents.rsplit("/", 1)
+        here = [r for r in index.lookup_all(folder, case_insensitive=session.case_insensitive)
+                if r["kind"] == "dir" and not r["deleted"] and r["ref"] is not None]
+        found = other_names.get((here[0]["ref"], name.lower())) if here else None
+        if not found:
+            return None, None
+        listed = [{"path": path, "last_seen": seen} for path, seen in found.items()]
+        return listed, ("the change journal shows this file had another name outside the bin while it lay there (a "
+                        "hard link): " + ", ".join(f"{cli._printable(p)}, last seen {s}" for p, s in found.items())
+                        + "; so it was not wholly recycled, and that name's own end (renamed, removed) is in the "
+                          "journal's records (journal --lifecycles)")
 
     def purged_of(item, is_info2: bool, kind: str):
         """INFO2's purged flag as recorded; for a $I record (which keeps none), whether its $R contents are gone from
@@ -1286,6 +1325,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 when, removed_how, restored = removal_of(contents, kind)
                 if removed_how and not is_info2:        # INFO2 keeps its own purged flag
                     purged, how = (not restored), None
+                elsewhere, elsewhere_note = names_outside(contents)
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
@@ -1293,9 +1333,10 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
                        "contents_kind": kind, **contents_info(contents, item.original_path),
-                       "members": None, "members_total": None,
+                       "members": None, "members_total": None, "other_names": elsewhere,
                        "record_file": f"{labels[0]}:{path}",
-                       "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note, how]))}
+                       "record_file_deleted": False,
+                       "note": "; ".join(filter(None, [note, item.note, how, elsewhere_note]))}
 
     def live_rows():
         for row in sorted(candidates, key=lambda r: (r["path"], r["deleted"])):
@@ -1319,6 +1360,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 when, removed_how, restored = removal_of(contents, kind)
                 if removed_how and not is_info2:
                     purged, how = (not restored), None
+                elsewhere, elsewhere_note = names_outside(contents)
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
@@ -1327,8 +1369,9 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "contents": contents,
                        "contents_kind": kind, **contents_info(contents, item.original_path),
                        **dict(zip(("members", "members_total"), members_of(contents, kind))),
+                       "other_names": elsewhere,
                        "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
-                       "note": "; ".join(filter(None, [loose, item.note, how])) or None}
+                       "note": "; ".join(filter(None, [loose, item.note, how, elsewhere_note])) or None}
 
     def all_rows():
         yield from rows()

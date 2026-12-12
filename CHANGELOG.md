@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Recycled files with another name outside the bin (2026-12-12)
+- `recycle-bin`: `other_names` (and a note) for an item whose file the change journal shows had another name outside
+  the bin while it lay there, a hard link, with each name's last-seen time. On the Data Leakage PC, 9 items also stood
+  in Desktop\temp, renamed there by a wiper before the bin was emptied. Asked in the MCP server's eval round r1205.
+
 ### Programs installed and removed since a shadow copy (2026-12-12)
 - `cdexp system --against LABEL`: the installed programs against another volume of the disk (a shadow copy such as
   `1@vss1`): added, removed and changed, matched by Uninstall key. Asked in the MCP server's eval round r1205.

@@ -430,3 +430,48 @@ def test_contents_info_says_how_far_it_is_in_a_large_item(tmp_path, monkeypatch)
     assert first["contents_sha256"] == digest.hexdigest()               # the whole of it
     progress = [m for m in said if m.startswith("read ") and " bytes of " in m]
     assert [m.rsplit(" bytes of ", 1)[0] for m in progress] == [f"read {n << 20} of {size}" for n in (256, 512)]
+
+
+def test_a_recycled_file_with_a_name_outside_the_bin_says_so(tmp_path, monkeypatch):
+    """The MCP server's eval round r1205, item 11 (the Data Leakage PC): recycle-bin said "file (deleted)" for files
+    the journal showed also stood as hard links in Desktop/temp while they lay in the bin. The row now names the
+    other names (other_names, and a note), from the same journal pass; a restore's move out of the bin is not one."""
+    from cdexp import journal
+
+    sid = "S-1-5-21-1-2-3-1001"
+    contents = {f"/$Recycle.Bin/{sid}/$IV6VA23.txt": (BIN / "win11-$IV6VA23.txt").read_bytes(),
+                f"/$Recycle.Bin/{sid}/$IX9NQ4I": (BIN / "win11-$IX9NQ4I").read_bytes()}
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/$Recycle.Bin", "/", "$Recycle.Bin", "dir", 0, 70, 0),
+            (f"/$Recycle.Bin/{sid}", "/$Recycle.Bin", sid, "dir", 0, 71, 0), ("/Users", "/", "Users", "dir", 0, 80, 0)]
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent, name, "file", len(data), 100 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    T = 1_793_000_000 * NS
+
+    def record(usn, reason, ref, parent, name):
+        return journal.Record(usn, T + usn * NS, reason, (ref, 1), (parent, 1), name, 0, 0, 0, 2)
+    records = [record(1, 0x2000, 500, 71, "$RV6VA23.txt"),                 # recycled
+               record(2, 0x10000, 500, 80, "report.txt"),                  # its hard link outside the bin
+               record(3, 0x2000, 500, 80, "x7Qz!wiped"),                    # that name renamed by a wiper
+               record(4, 0x200, 500, 71, "$RV6VA23.txt"),                  # then the bin emptied
+               record(5, 0x200, 500, 80, "after.txt"),                     # after it left the bin: not counted
+               record(6, 0x1000, 501, 71, "$RX9NQ4I"), record(7, 0x2000, 501, 80, "Old project")]   # restored
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
+    header = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=1, Flags=1))   # each folder live, seq 1
+    mft = types.SimpleNamespace(get=lambda segment: header)
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0",
+                                                                 fs=types.SimpleNamespace(mft=mft)))
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    found = {r["original_path"]: r for r in result.rows}
+    purged, restored = found[r"E:\report.txt"], found[r"E:\Old project"]
+    assert [o["path"] for o in purged["other_names"]] == ["/Users/report.txt", "/Users/x7Qz!wiped"]
+    assert purged["other_names"][1]["last_seen"] == _iso(T + 3 * NS)
+    assert "had another name outside the bin while it lay there (a hard link): /Users/report.txt" in purged["note"]
+    assert restored["other_names"] is None and "outside the bin" not in (restored["note"] or "")
+    assert "other_names" in ops.RECYCLE_COLUMNS
