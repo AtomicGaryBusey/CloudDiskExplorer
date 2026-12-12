@@ -146,3 +146,8 @@ def test_pem_blocks_are_read_in_one_pass_and_a_hostile_file_costs_little():
     found = cryptoinv.pem_blocks(many, problems := [])
     assert [label for label, _ in found] == ["CERTIFICATE", "PRIVATE KEY"] and time.perf_counter() - started < 2
     assert problems[-1] == "50000 PEM blocks with no END in all: skipped"
+    # the review of a48009d2: an unterminated BEGIN of the same label just before a real block swallowed it
+    swallowed = b"-----BEGIN CERTIFICATE-----\ngarbage\n" + two
+    problems = []
+    assert [label for label, _ in cryptoinv.pem_blocks(swallowed, problems)] == ["CERTIFICATE", "PRIVATE KEY"]
+    assert problems == ["a PEM CERTIFICATE block at byte 0 has no END within 1048576 bytes: skipped"]

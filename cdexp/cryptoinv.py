@@ -119,6 +119,7 @@ def pem_blocks(data: bytes, problems: list | None = None) -> list[tuple[str, byt
     ends: dict = {}
     for m in END.finditer(data):
         ends.setdefault(m.group(1), []).append(m.start())
+    begins = [m.start() for m in BEGIN.finditer(data)]
     out, skipped, after = [], 0, 0
     for m in BEGIN.finditer(data):
         # the cap counts blocks read, not markers: an unmatched marker costs one bisect, and counting it would let a
@@ -131,7 +132,11 @@ def pem_blocks(data: bytes, problems: list | None = None) -> list[tuple[str, byt
             continue
         positions = ends.get(m.group(1), [])
         i = bisect.bisect_left(positions, m.end())
-        if i == len(positions) or positions[i] - m.end() > MAX_BLOCK:
+        # another BEGIN before this one's END makes this one the unterminated block: the inner one, closed, is read
+        # (the review of a48009d2: an unterminated BEGIN first swallowed the real certificate after it)
+        j = bisect.bisect_left(begins, m.end())
+        inner = i < len(positions) and j < len(begins) and begins[j] < positions[i]
+        if inner or i == len(positions) or positions[i] - m.end() > MAX_BLOCK:
             skipped += 1
             if problems is not None and skipped <= 10:
                 problems.append(f"a PEM {m.group(1).decode()} block at byte {m.start()} has no END within "
