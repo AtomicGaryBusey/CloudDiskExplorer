@@ -206,3 +206,27 @@ def test_gui_unlocks_with_a_key_file(made, env, server):  # noqa: F811
     server.json("POST", route, {"keyfile_base64": base64.b64encode(der).decode(), "save": False}, expect=200)
     assert "unlocked with a certificate's private key" in json.dumps(server.json("GET", "/api/disks/gui-aff4-key"))
     assert "image" not in cli.load_keys("gui-aff4-key")          # save: false keeps it in memory only
+
+
+def test_no_part_of_a_refused_key_reaches_the_response_the_case_record_or_stderr(made, env, server, capfd,  # noqa: F811
+                                                                                tmp_path):
+    """The Codex lead's note on MCP adc7737 (2026-12-12): a key arrives as bytes, and the GUI's redactor holds text, so a
+    key's refusal must be fixed text. A key file made to fail parsing, holding a marker, is refused; the marker is in
+    none of the GUI's answer, the case record or stderr."""
+    from cdexp import case
+
+    marker = "CDEXPKEYMARKER7f3a9c"
+    bogus = (f"-----BEGIN PRIVATE KEY-----\n{marker}{'A' * 40}\n-----END PRIVATE KEY-----\n").encode()
+    cli.main(["case", "open", str(tmp_path / "case")])
+    try:
+        server.json("POST", "/api/disks", {"name": "gui-aff4-mark", "url": str(made / "two-bevies.aff4")}, expect=201)
+        answer = server.json("POST", "/api/disks/gui-aff4-mark/unlock-image",
+                             {"keyfile_base64": base64.b64encode(bogus).decode(), "save": False}, expect=422)
+    finally:
+        cli.main(["case", "close"])
+    assert answer["code"] == "unsupported" and "this key file cannot be used" in answer["error"]
+    assert marker not in json.dumps(answer)
+    record = (tmp_path / "case" / case.RECORD).read_text(encoding="utf-8")
+    assert "unlock-image" in record and marker not in record
+    out, err = capfd.readouterr()
+    assert marker not in out and marker not in err

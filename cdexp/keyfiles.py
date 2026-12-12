@@ -32,8 +32,10 @@ def rsa_private_key(data: bytes):
     except TypeError:
         raise KeyFileError("the private key file is itself encrypted: give it decrypted (`openssl pkey -in KEY -out "
                            "PLAIN.pem`)") from None
-    except (ValueError, UnsupportedAlgorithm) as exc:
-        raise KeyFileError(f"not a private key file this reads ({exc})") from None
+    except (ValueError, UnsupportedAlgorithm):
+        # Fixed text: the library's own message is not passed on, so no part of the key can reach a response, the case
+        # record or stderr (the Codex lead's note on MCP adc7737's image_keyfile, 2026-12-12)
+        raise KeyFileError("not a private key file this reads (an RSA key as PEM, DER or PKCS#12)") from None
     if key is None:
         raise KeyFileError("the PKCS#12 file holds no private key")
     if not isinstance(key, rsa.RSAPrivateKey):
