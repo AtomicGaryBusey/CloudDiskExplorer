@@ -1514,3 +1514,35 @@ def test_raidz3_of_six_rebuilds_three_columns_with_p_q_and_r(zfs_image, given):
 def test_raidz3_four_disks_short_is_said(zfs_image):
     described, got, _failed = _read_all(["tank12-e1", "tank12-e2"], zfs_image)
     assert "RAID-Z3 of 6 disks, 2 given: give them all as one source" in described and not got
+
+
+def test_a_deduplicated_dataset_reads_through_its_shared_blocks(zfs_image, monkeypatch):
+    """tank13 (make-pools-2.sh dedup): dedup=on, the same files written three times and a file of six identical
+    128 KiB pieces, 9 entries in the dedup table (tank13.zdb-ddt). ZFS deduplicates as it writes: a block pointer
+    still names a real copy, with its dedup bit set, so the files read as any others. Every file reads to the VM's
+    hashes, through blocks that are deduplicated (the bit is seen), with no problem said."""
+    import hashlib
+
+    from cdexp import disk
+    from cdexp.zfs import blkptr
+
+    assert "DDT-sha256-zap-duplicate: 9 entries" in (FIXTURES / "tank13.zdb-ddt").read_text()
+    seen: list = []
+    real = blkptr.read
+
+    def counting(read_at, bp, *a, **k):
+        seen.append(bp.dedup)
+        return real(read_at, bp, *a, **k)
+    monkeypatch.setattr(blkptr, "read", counting)
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank13.sha256").read_text().splitlines())
+    d = disk.open_source(str(zfs_image("tank13-sdd")))
+    try:
+        vols = {v.description.split("'")[1]: v for v in disk.volumes(d) if ":zfs" in v.label}
+        fs = vols["tank13/dd"].fs
+        files = [e for e in fs.entries() if e.kind == "file"]
+        assert len(files) == 7
+        for e in files:
+            assert hashlib.sha256(fs.open(e).read()).hexdigest() == want["./dd" + e.path], e.path
+        assert fs.problems == [] and sum(seen) >= 9                 # deduplicated blocks among those read
+    finally:
+        d.close()

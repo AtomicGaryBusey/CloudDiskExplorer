@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: deduplicated datasets checked (2026-12-11)
+- A dataset with `dedup=on` reads as any other (ZFS deduplicates as it writes; each block pointer still names a real
+  copy, its dedup bit set): checked on tank13, a pool made with the same files written three times and a file of
+  repeated pieces (9 entries in its dedup table): every file reads to the VM's hashes. No change was needed.
+
 ### ZFS: RAID-Z3, up to three disks missing (2026-12-11)
 - A RAID-Z3 pool now reads with up to three of its disks not given: the lost columns are solved together from the
   parity columns there (P, Q and R, OpenZFS's R weighting column j by 4^(n-1-j)), by one small system over GF(2^8)

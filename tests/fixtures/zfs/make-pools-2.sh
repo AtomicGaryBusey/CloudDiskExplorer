@@ -16,6 +16,8 @@
 #           three salted by the pool's checksum salt), each holding the same files
 #   raidz3: tank12, RAID-Z3 over six 64 MB files (/root/z/e1..e6): rows of three data columns and three parity (P, Q,
 #           R), so three lost columns can be rebuilt
+#   dedup:  tank13, one disk (sdd): dedup=on, the same files written three times (their blocks shared through the
+#           dedup table), and a file of repeated 128 KiB pieces (its own blocks shared); zdb -D's table kept
 #   raidz2wide: tank8, RAID-Z2 over five 64 MB files (/root/z/d1..d5): rows of three data columns, so Q's weights
 #           and the two-column solve are exercised (a three-disk RAID-Z2 has one data column a row)
 # /root/src is the set of files make-pools.sh wrote (seed 2026). Each pool's files are hashed, and zdb -C and
@@ -34,6 +36,7 @@ case $phase in
   extras) pool=tank9; vdev="/dev/sdb"; disks="sdb" ;;
   xattr)  pool=tank10; vdev="/dev/sdc"; disks="sdc" ;;
   checksums) pool=tank11; vdev="/dev/sdd"; disks="sdd" ;;
+  dedup)  pool=tank13; vdev="/dev/sdd"; disks="sdd" ;;
   raidz3) pool=tank12; mkdir -p /root/z; for i in 1 2 3 4 5 6; do rm -f /root/z/e$i; truncate -s 64M /root/z/e$i; done
           vdev="raidz3 /root/z/e1 /root/z/e2 /root/z/e3 /root/z/e4 /root/z/e5 /root/z/e6"; disks="" ;;
   raidz2wide) pool=tank8; mkdir -p /root/z; for i in 1 2 3 4 5; do rm -f /root/z/d$i; truncate -s 64M /root/z/d$i; done
@@ -95,6 +98,13 @@ if [ $phase = checksums ]; then
     cp /root/src/hello.txt /root/src/text.txt /root/src/random.bin /$pool/$c/
   done
   sync
+fi
+if [ $phase = dedup ]; then
+  zfs create -o dedup=on -o compression=off $pool/dd
+  for n in 1 2 3; do mkdir -p /$pool/dd/copy$n; cp /root/src/random.bin /root/src/text.txt /$pool/dd/copy$n/; done
+  python3 -c "import random; random.seed(2031); b = random.randbytes(131072); open('/$pool/dd/repeat.bin', 'wb').write(b * 6)"
+  sync; zpool sync $pool
+  zdb -DD $pool > /root/out2/$pool.zdb-ddt 2>&1 || true
 fi
 if [ $phase = clone ]; then
   zfs snapshot $pool@before

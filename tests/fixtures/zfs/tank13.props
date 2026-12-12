@@ -1,0 +1,83 @@
+NAME    PROPERTY                       VALUE                          SOURCE
+tank13  size                           240M                           -
+tank13  capacity                       1%                             -
+tank13  altroot                        -                              default
+tank13  health                         ONLINE                         -
+tank13  guid                           5536957815542781549            -
+tank13  version                        -                              default
+tank13  bootfs                         -                              default
+tank13  delegation                     on                             default
+tank13  autoreplace                    off                            default
+tank13  cachefile                      -                              default
+tank13  failmode                       wait                           default
+tank13  listsnapshots                  off                            default
+tank13  autoexpand                     off                            default
+tank13  dedupratio                     3.33x                          -
+tank13  free                           237M                           -
+tank13  allocated                      2.84M                          -
+tank13  readonly                       off                            -
+tank13  ashift                         12                             local
+tank13  comment                        -                              default
+tank13  expandsize                     -                              -
+tank13  freeing                        0                              -
+tank13  fragmentation                  3%                             -
+tank13  leaked                         0                              -
+tank13  multihost                      off                            default
+tank13  checkpoint                     -                              -
+tank13  load_guid                      11662769618166796242           -
+tank13  autotrim                       off                            default
+tank13  compatibility                  off                            default
+tank13  bcloneused                     0                              -
+tank13  bclonesaved                    0                              -
+tank13  bcloneratio                    1.00x                          -
+tank13  feature@async_destroy          enabled                        local
+tank13  feature@empty_bpobj            active                         local
+tank13  feature@lz4_compress           active                         local
+tank13  feature@multi_vdev_crash_dump  enabled                        local
+tank13  feature@spacemap_histogram     active                         local
+tank13  feature@enabled_txg            active                         local
+tank13  feature@hole_birth             active                         local
+tank13  feature@extensible_dataset     active                         local
+tank13  feature@embedded_data          active                         local
+tank13  feature@bookmarks              enabled                        local
+tank13  feature@filesystem_limits      enabled                        local
+tank13  feature@large_blocks           enabled                        local
+tank13  feature@large_dnode            enabled                        local
+tank13  feature@sha512                 enabled                        local
+tank13  feature@skein                  enabled                        local
+tank13  feature@edonr                  enabled                        local
+tank13  feature@userobj_accounting     active                         local
+tank13  feature@encryption             enabled                        local
+tank13  feature@project_quota          active                         local
+tank13  feature@device_removal         enabled                        local
+tank13  feature@obsolete_counts        enabled                        local
+tank13  feature@zpool_checkpoint       enabled                        local
+tank13  feature@spacemap_v2            active                         local
+tank13  feature@allocation_classes     enabled                        local
+tank13  feature@resilver_defer         enabled                        local
+tank13  feature@bookmark_v2            enabled                        local
+tank13  feature@redaction_bookmarks    enabled                        local
+tank13  feature@redacted_datasets      enabled                        local
+tank13  feature@bookmark_written       enabled                        local
+tank13  feature@log_spacemap           active                         local
+tank13  feature@livelist               enabled                        local
+tank13  feature@device_rebuild         enabled                        local
+tank13  feature@zstd_compress          enabled                        local
+tank13  feature@draid                  enabled                        local
+tank13  feature@zilsaxattr             active                         local
+tank13  feature@head_errlog            active                         local
+tank13  feature@blake3                 enabled                        local
+tank13  feature@block_cloning          enabled                        local
+tank13  feature@vdev_zaps_v2           active                         local
+NAME        USED  REFER  COMPRESS        RECSIZE  COPIES
+tank13     5.46M  1.03M  lz4                128K  1
+tank13/dd  3.91M  3.91M  off                128K  1
+  pool: tank13
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank13      ONLINE       0     0     0
+	  sdd       ONLINE       0     0     0
+
+errors: No known data errors
