@@ -4,6 +4,7 @@ checked where CDEXP_ZFS_DRAID_MAPS names an OpenZFS binary (a libzpool or zfs.ko
 
 import os
 import random
+import re
 import struct
 
 import pytest
@@ -68,7 +69,7 @@ def test_with_no_openzfs_dRAID_is_refused_saying_where_it_looked(tmp_path, monke
     empty = tmp_path / "nothing.so"
     empty.write_bytes(os.urandom(4096))
     monkeypatch.setattr(draid, "candidates", lambda: [str(empty)])
-    with pytest.raises(draid.DraidError, match=f"none found in {empty}"):
+    with pytest.raises(draid.DraidError, match=f"none found in {re.escape(str(empty))}"):
         draid.table()
 
 
