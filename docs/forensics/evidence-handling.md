@@ -226,7 +226,8 @@ fingerprints can check the file later, with no key and no network (`cdexp seal v
 - Who trusts it: give your two fingerprints (`cdexp seal fingerprints`) to whoever will verify, by a route other
   than the seal itself (your report, your lab's register). A seal proves only that the holder of that key signed it.
 - When it was made: the seal's own time is this computer's clock. For a time an outside party attests, add an RFC
-  3161 timestamp (`seal file --timestamp`, after naming a service with `cdexp seal tsa URL`): the service is sent
+  3161 timestamp (`--timestamp` with `--seal`, or `seal file --timestamp`, after naming a service with
+  `cdexp seal tsa URL`): the service is sent
   only a digest of the seal's signatures, and sees your address and the time. There is no default service. Today's
   timestamp authorities sign with classical keys, and the seal notes it; `seal verify` checks the authority's
   chain only when given its roots (`--tsa-roots`).

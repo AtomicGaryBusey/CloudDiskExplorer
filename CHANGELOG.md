@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Trusted timestamps when sealing as you go (2026-12-12)
+- `--timestamp` beside `--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve` and
+  `case close`: the seal carries an RFC 3161 timestamp from the service `seal tsa` named. The command stops before
+  any work when none is named; when no timestamp comes back, the work is kept and said NOT sealed.
+
 ### Azure and Google Cloud commands on Windows (2026-12-11)
 - On Windows `az` and `gcloud` are batch files, which cdexp never runs with arguments (cmd.exe would read them as
   commands), so the `azure` and `gcp` commands stopped there. cdexp now runs each CLI's own Python entry point beside

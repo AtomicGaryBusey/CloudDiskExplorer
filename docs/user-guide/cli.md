@@ -6865,6 +6865,9 @@ evidence-seal-statement.md.
 export), then seals what the command wrote: the manifest (a manifest listing files NOT EXPORTED is sealed too), the
 custody record, or the record at its close. `--passphrase-stdin` reads it from standard input. A manifest sealed
 again after a later export into its folder gets `cdexp-manifest.csv.seal-TIME.json`: a seal is never replaced.
+`--timestamp` with `--seal` adds a trusted timestamp, under the rules of `seal file --timestamp` below: the service
+must be named first (the command stops before any work if none is), and if no timestamp comes back no seal is
+written. The work the command did is kept and said to be NOT sealed; `seal file` seals it later.
 
 **A trusted timestamp** (RFC 3161) shows a seal existed by a time an authority signed, not only by this computer's
 clock. None is asked for unless you choose: there is no default service. `seal tsa URL` names one (your lab's, or a

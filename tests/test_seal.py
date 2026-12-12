@@ -266,3 +266,44 @@ def test_a_statement_cannot_make_a_timestamp_look_established(exported, env, cap
     with pytest.raises(SystemExit):
         cli.main(["seal", "verify", str(path), "--trust", ",".join(trusted)])
     assert "timestamp 2000" not in capsys.readouterr().out
+
+
+def test_timestamp_with_seal_on_cp_and_case_close(env, capsys, monkeypatch, fat_image):
+    """The owner's decision (2026-12-12): --timestamp beside --seal on cp, collect, the preserve commands and case
+    close, with seal file's rules. It needs --seal; with no service named the command stops before any work; the
+    seal carries the timestamp; with none coming back nothing is sealed, and the work done is kept and said unsealed."""
+    import io
+
+    from cdexp import tsp
+
+    seal.make_key(env / "config", PASS)
+    run(capsys, "add", "t", fat_image)
+    with pytest.raises(SystemExit, match="give it with --seal"):
+        cli.main(["cp", "t", "/", "-r", "-o", str(env / "a"), "--timestamp"])
+    with pytest.raises(SystemExit, match="no timestamp service is named"):
+        cli.main(["cp", "t", "/", "-r", "-o", str(env / "a"), "--seal", "--timestamp", "--passphrase-stdin"])
+    assert not (env / "a").exists()                                 # stopped before anything was exported
+    run(capsys, "seal", "tsa", "https://tsa.example/rfc3161")
+    asked: list = []
+    monkeypatch.setattr(tsp, "ask", lambda url, digest: asked.append(url) or (b"token", 7))
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
+    run(capsys, "cp", "t", "/", "-r", "-o", env / "b", "--seal", "--timestamp", "--passphrase-stdin")
+    sealed = json.loads((env / "b" / ("cdexp-manifest.csv" + seal.SUFFIX)).read_text())
+    assert asked == ["https://tsa.example/rfc3161"] and sealed["timestamp"]["nonce"] == "7"
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
+    run(capsys, "cp", "t", "/", "-r", "-o", env / "c", "--seal", "--passphrase-stdin")
+    assert "timestamp" not in json.loads((env / "c" / ("cdexp-manifest.csv" + seal.SUFFIX)).read_text())
+
+    def refused(url, digest):
+        raise tsp.TspError("the timestamp service did not answer: ConnectionError")
+    monkeypatch.setattr(tsp, "ask", refused)
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
+    with pytest.raises(SystemExit, match="is written but NOT sealed"):
+        cli.main(["cp", "t", "/", "-r", "-o", str(env / "d"), "--seal", "--timestamp", "--passphrase-stdin"])
+    assert (env / "d" / "cdexp-manifest.csv").exists()
+    assert not (env / "d" / ("cdexp-manifest.csv" + seal.SUFFIX)).exists()
+    monkeypatch.setattr(tsp, "ask", lambda url, digest: (b"token", 9))
+    run(capsys, "case", "open", env / "case")
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
+    run(capsys, "case", "close", "--seal", "--timestamp", "--passphrase-stdin")
+    assert json.loads((env / "case" / (case.RECORD + seal.SUFFIX)).read_text())["timestamp"]["nonce"] == "9"

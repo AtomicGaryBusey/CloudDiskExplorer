@@ -4325,7 +4325,7 @@ def cmd_case(args):
             f"{check['record_sha384']} (put both in your notes: a later rewrite of the record cannot match them)")
         if check["problems"]:
             raise SystemExit(f"the record does not verify: {check['problems'][0]}")
-        _seal_end(passphrase, Path(state["dir"]) / case.RECORD)
+        _seal_end(args, passphrase, Path(state["dir"]) / case.RECORD)
         return
     if what == "report":
         from . import casereport
@@ -4973,11 +4973,18 @@ def _with_streams(rows, streams: bool = True, fs_type: str = "ntfs") -> list:
 
 def _seal_begin(args) -> str | None:
     """With --seal: the seal key's passphrase, asked for and checked before the work starts (a mistyped one must not
-    cost a long export); None without it."""
+    cost a long export); None without it. With --timestamp too, a timestamp service must be named before then (the
+    owner's decision of 2026-12-12: the same rules as `seal file --timestamp`)."""
+    timestamp = getattr(args, "seal_timestamp", False)
     if not getattr(args, "seal", False):
+        if timestamp:
+            raise SystemExit("--timestamp is for a seal's trusted timestamp: give it with --seal")
         return None
     from . import seal
 
+    if timestamp and seal.timestamp_service(CONFIG) is None:
+        raise SystemExit("seal: --timestamp, but no timestamp service is named: `cdexp seal tsa URL` names one "
+                         "(none by default)")
     passphrase = _seal_passphrase(args)
     try:
         seal.check_passphrase(CONFIG, passphrase)
@@ -4986,16 +4993,18 @@ def _seal_begin(args) -> str | None:
     return passphrase
 
 
-def _seal_end(passphrase: str | None, path: Path) -> None:
-    """With --seal: the file the command wrote, sealed beside it."""
+def _seal_end(args, passphrase: str | None, path: Path) -> None:
+    """With --seal: the file the command wrote, sealed beside it (with --timestamp, after the named service gave a
+    timestamp: if none comes back no seal is written, and the work done is kept, said unsealed)."""
     if passphrase is None:
         return
     from . import seal
 
     try:
-        _out(f"sealed    {seal.seal(CONFIG, Path(path), passphrase)}")
+        _out(f"sealed    {seal.seal(CONFIG, Path(path), passphrase, timestamp=getattr(args, 'seal_timestamp', False))}")
     except seal.SealError as exc:
-        raise SystemExit(f"seal: {_printable(str(exc))}")
+        raise SystemExit(f"seal: {_printable(str(exc))}; {_printable(str(path))} is written but NOT sealed: "
+                         f"`cdexp seal file` seals it later")
 
 
 def cmd_cp(args):
@@ -5023,7 +5032,7 @@ def cmd_cp(args):
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
     failed = _export(session, targets, Path(args.output), note="cp")
     session.close()
-    _seal_end(passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too
+    _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too
     if failed:
         sys.exit(1)
 
@@ -5537,7 +5546,7 @@ def cmd_collect(args):
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
     failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
-    _seal_end(passphrase, Path(args.output) / "cdexp-manifest.csv")
+    _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")
     if failed:
         sys.exit(1)
 
@@ -6255,7 +6264,7 @@ def cmd_azure_preserve(args):
     if v.get("sha256"):
         _out(f"sha256    {v['sha256']}")
     _out(f"custody   {record['custody_file']}")
-    _seal_end(passphrase, Path(record["custody_file"]))
+    _seal_end(args, passphrase, Path(record["custody_file"]))
 
 
 def azure_preserve(name: str, to: str, log, subscription: str | None = None, create_container: bool = False,
@@ -6477,7 +6486,7 @@ def cmd_aws_preserve(args):
     if v.get("sha256"):
         _out(f"sha256    {v['sha256']}")
     _out(f"custody   {record['custody_file']}")
-    _seal_end(passphrase, Path(record["custody_file"]))
+    _seal_end(args, passphrase, Path(record["custody_file"]))
 
 
 def _preserve_command(cloud: str, name: str, options: dict) -> str:
@@ -6829,7 +6838,7 @@ def cmd_gcp_preserve(args):
     if v.get("sha256"):
         _out(f"sha256    {v['sha256']}")
     _out(f"custody   {record['custody_file']}")
-    _seal_end(passphrase, Path(record["custody_file"]))
+    _seal_end(args, passphrase, Path(record["custody_file"]))
 
 
 def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = None,
@@ -7226,6 +7235,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="skip alternate data streams (NTFS, ReFS), named streams (UDF) and extended attributes (HFS+, "
                         "APFS), exported by default as NAME[STREAM]")
     p.add_argument("--seal", action="store_true", help="seal the manifest when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--timestamp", dest="seal_timestamp", action="store_true",
+                   help="with --seal: a trusted timestamp (RFC 3161) from the service `seal tsa` named, in the seal")
     p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
@@ -7267,6 +7278,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--max-size", type=int, default=16 << 30, metavar="BYTES",
                    help="skip (and list) files larger than this; 0 for no limit (default: 16 GiB)")
     p.add_argument("--seal", action="store_true", help="seal the manifest when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--timestamp", dest="seal_timestamp", action="store_true",
+                   help="with --seal: a trusted timestamp (RFC 3161) from the service `seal tsa` named, in the seal")
     p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_collect)
 
@@ -7476,6 +7489,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("close", help="close the case, printing the record's last hash for your notes")
     q.add_argument("--seal", action="store_true", help="seal the record at its close (cdexp seal; asks for the passphrase first)")
+    q.add_argument("--timestamp", dest="seal_timestamp", action="store_true",
+                   help="with --seal: a trusted timestamp (RFC 3161) from the service `seal tsa` named, in the seal")
     q.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     q.set_defaults(func=cmd_case)
     q = case_sub.add_parser("report", help="draft report sections from a record: tools and limits, FRE 902(13)/(14) "
@@ -8196,6 +8211,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
     p.add_argument("--seal", action="store_true", help="seal the custody record when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--timestamp", dest="seal_timestamp", action="store_true",
+                   help="with --seal: a trusted timestamp (RFC 3161) from the service `seal tsa` named, in the seal")
     p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_azure_preserve)
 
@@ -8245,6 +8262,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
     p.add_argument("--seal", action="store_true", help="seal the custody record when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--timestamp", dest="seal_timestamp", action="store_true",
+                   help="with --seal: a trusted timestamp (RFC 3161) from the service `seal tsa` named, in the seal")
     p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_aws_preserve)
     gcp = sub.add_parser("gcp", help="list Google Cloud disks/snapshots and open them through a reader VM "
@@ -8298,6 +8317,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
     p.add_argument("--seal", action="store_true", help="seal the custody record when done (cdexp seal; asks for the passphrase first)")
+    p.add_argument("--timestamp", dest="seal_timestamp", action="store_true",
+                   help="with --seal: a trusted timestamp (RFC 3161) from the service `seal tsa` named, in the seal")
     p.add_argument("--passphrase-stdin", action="store_true", help="with --seal: read the seal passphrase from standard input")
     p.set_defaults(func=cmd_gcp_preserve)
     from . import gui; gui.register(sub)  # noqa: E702
