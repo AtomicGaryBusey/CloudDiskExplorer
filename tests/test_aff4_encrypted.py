@@ -230,3 +230,35 @@ def test_no_part_of_a_refused_key_reaches_the_response_the_case_record_or_stderr
     assert "unlock-image" in record and marker not in record
     out, err = capfd.readouterr()
     assert marker not in out and marker not in err
+
+
+@pytest.mark.parametrize("kind", ["ValueError", "UnsupportedAlgorithm"])
+def test_a_parsers_own_message_holding_key_bytes_reaches_no_output(made, env, server, capfd, tmp_path,  # noqa: F811
+                                                                   monkeypatch, kind):
+    """The Codex lead's verdict on 2281d58e (2026-12-12): prove the original leak would be caught. The parser is made
+    to raise its own exception carrying a marker (as if its message quoted the key); the marker reaches none of the
+    GUI's answer, the case record and stdout/stderr."""
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives import serialization
+
+    from cdexp import case
+
+    marker = "CDEXPPARSERMARKER51d2e8"
+    error = ValueError(marker) if kind == "ValueError" else UnsupportedAlgorithm(marker)
+
+    def parser(data, password=None, *args, **kwargs):
+        raise error
+    monkeypatch.setattr(serialization, "load_pem_private_key", parser)
+    key = b"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"
+    cli.main(["case", "open", str(tmp_path / "case")])
+    try:
+        server.json("POST", "/api/disks", {"name": f"gui-aff4-{kind}", "url": str(made / "two-bevies.aff4")},
+                    expect=201)
+        answer = server.json("POST", f"/api/disks/gui-aff4-{kind}/unlock-image",
+                             {"keyfile_base64": base64.b64encode(key).decode(), "save": False}, expect=422)
+    finally:
+        cli.main(["case", "close"])
+    assert answer["code"] == "unsupported" and marker not in json.dumps(answer)
+    assert marker not in (tmp_path / "case" / case.RECORD).read_text(encoding="utf-8")
+    out, err = capfd.readouterr()
+    assert marker not in out and marker not in err
