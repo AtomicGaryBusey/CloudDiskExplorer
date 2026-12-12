@@ -4419,7 +4419,7 @@ table beside the index, so later lookups are immediate; indexing the volume agai
 
 ### cp
 
-`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
 
 Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
 
@@ -4546,7 +4546,7 @@ for r in csv.DictReader(open(sys.argv[1])):
 
 ### collect
 
-`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
 
 Extract a built-in artifact set, with the same hashing, safe paths and manifest as `cp`.
 
@@ -6311,7 +6311,7 @@ that read the name pick up the new URL automatically. Writes to Azure: a new acc
 
 ### azure preserve
 
-`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
 
 Copy a disk, inside Azure, into a storage container that you control. Then check the copy and record what
 was done.
@@ -6461,7 +6461,7 @@ list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted sna
 
 ### aws preserve
 
-`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
 
 Copy an EBS snapshot, inside your AWS account, as evidence. Then check the copy, optionally lock it, and
 record what was done.
@@ -6606,7 +6606,7 @@ not say Cloud Disk Explorer made it is never deleted.
 
 ### gcp preserve
 
-`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
 
 Make a snapshot of a saved snapshot in an evidence project. Then check it and record what was done.
 
@@ -6720,7 +6720,7 @@ Stop it with Ctrl+C. See [gui.md](gui.md).
 
 ### case
 
-`--seal` seals the record at its close (`case close --seal`) when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); see [seal](#seal).
+`--seal` seals the record at its close (`case close --seal`) when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
 
 ```
 cdexp case open DIR [--name NAME] [--authority TEXT]
