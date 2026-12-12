@@ -40,10 +40,12 @@ Each file is opened read-only and read whole (a few MB), never run or loaded. Bo
 
 ## Checking it
 
-A table is used only if every map it holds regenerates to the checksum it carries: the permutation rows are made from
-the two seeds as OpenZFS makes them (xoroshiro128++, each row a Fisher-Yates shuffle of the one before, the identity
-first) and their Fletcher-4 sum compared. One map that fails stops the table: cdexp says which file and which child
-count, and reads no dRAID. So a file that only looks like the table, or a table from an OpenZFS whose maps differ, can
+A map is used only after it regenerates to the checksum the table carries for it: its rows are made from the two seeds
+as OpenZFS makes them (xoroshiro128++, each row a Fisher-Yates shuffle of the one before, the identity first) and
+the first word of their Fletcher-4 sum compared. A map that fails is never used: cdexp says which file and which
+child count, and reads no dRAID. One map takes about a millisecond, so the pool's own map is checked every time it
+is opened; the whole table (all 254, about 7 s) is checked by `doctor`. Measured: all 254 maps of OpenZFS 2.2.2's
+table regenerate to their checksums (2026-12-12). So a file that only looks like the table, or a table from an OpenZFS whose maps differ, can
 never give a wrong layout silently. The algorithm is written from its description, as for Skein and Edon-R, and the
 checksums are the proof it is right.
 
