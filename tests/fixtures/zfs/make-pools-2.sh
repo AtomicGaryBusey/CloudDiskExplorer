@@ -20,6 +20,8 @@
 #           dedup table), and a file of repeated 128 KiB pieces (its own blocks shared); zdb -D's table kept
 #   raidz2wide: tank8, RAID-Z2 over five 64 MB files (/root/z/d1..d5): rows of three data columns, so Q's weights
 #           and the two-column solve are exercised (a three-disk RAID-Z2 has one data column a row)
+#   draid: tank14, dRAID2 (draid2:3d:7c:1s) over seven 128 MB files (/root/z/f1..f7): groups of three data and two
+#           parity columns, one distributed spare; its permutation maps are OpenZFS's (docs/design/zfs-draid.md)
 # /root/src is the set of files make-pools.sh wrote (seed 2026). Each pool's files are hashed, and zdb -C and
 # zdb -dddd taken, before export; then each disk's SHA-256.
 set -eux
@@ -41,6 +43,8 @@ case $phase in
           vdev="raidz3 /root/z/e1 /root/z/e2 /root/z/e3 /root/z/e4 /root/z/e5 /root/z/e6"; disks="" ;;
   raidz2wide) pool=tank8; mkdir -p /root/z; for i in 1 2 3 4 5; do rm -f /root/z/d$i; truncate -s 64M /root/z/d$i; done
           vdev="raidz2 /root/z/d1 /root/z/d2 /root/z/d3 /root/z/d4 /root/z/d5"; disks="" ;;
+  draid) pool=tank14; mkdir -p /root/z; for i in 1 2 3 4 5 6 7; do rm -f /root/z/f$i; truncate -s 128M /root/z/f$i; done
+          vdev="draid2:3d:7c:1s /root/z/f1 /root/z/f2 /root/z/f3 /root/z/f4 /root/z/f5 /root/z/f6 /root/z/f7"; disks="" ;;
   *) echo "phase: raidz, mirror, stripe, raidz2 or clone"; exit 2 ;;
 esac
 zpool create -f -o ashift=12 -O compression=lz4 -O atime=off $pool $vdev
@@ -125,4 +129,7 @@ if [ $phase = raidz3 ]; then
 fi
 if [ $phase = raidz2wide ]; then
   for i in 1 2 3 4 5; do echo "$(sha256sum < /root/z/d$i | cut -d' ' -f1)  $pool-d$i.img"; done > /root/out2/$pool.disks.sha256
+fi
+if [ $phase = draid ]; then
+  for i in 1 2 3 4 5 6 7; do echo "$(sha256sum < /root/z/f$i | cut -d' ' -f1)  $pool-f$i.img"; done > /root/out2/$pool.disks.sha256
 fi

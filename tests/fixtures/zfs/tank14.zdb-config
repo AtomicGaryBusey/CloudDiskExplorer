@@ -1,0 +1,87 @@
+
+MOS Configuration:
+        version: 5000
+        name: 'tank14'
+        state: 0
+        txg: 4
+        pool_guid: 13371810694924501617
+        errata: 0
+        hostid: 1009543752
+        hostname: 'cdexp-zfs'
+        com.delphix:has_per_vdev_zaps
+        vdev_children: 1
+        vdev_tree:
+            type: 'root'
+            id: 0
+            guid: 13371810694924501617
+            create_txg: 4
+            com.klarasystems:vdev_zap_root: 66
+            children[0]:
+                type: 'draid'
+                id: 0
+                guid: 4570863680239182704
+                nparity: 2
+                draid_ndata: 3
+                draid_nspares: 1
+                draid_ngroups: 6
+                metaslab_array: 76
+                metaslab_shift: 25
+                ashift: 12
+                asize: 503316480
+                is_log: 0
+                create_txg: 4
+                com.delphix:vdev_zap_top: 67
+                children[0]:
+                    type: 'file'
+                    id: 0
+                    guid: 4576183664886695140
+                    path: '/root/z/f1'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 68
+                children[1]:
+                    type: 'file'
+                    id: 1
+                    guid: 11070937491270925130
+                    path: '/root/z/f2'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 69
+                children[2]:
+                    type: 'file'
+                    id: 2
+                    guid: 18333750303094285405
+                    path: '/root/z/f3'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 70
+                children[3]:
+                    type: 'file'
+                    id: 3
+                    guid: 5496956924422465636
+                    path: '/root/z/f4'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 71
+                children[4]:
+                    type: 'file'
+                    id: 4
+                    guid: 13949753855897119630
+                    path: '/root/z/f5'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 72
+                children[5]:
+                    type: 'file'
+                    id: 5
+                    guid: 8417846670997500735
+                    path: '/root/z/f6'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 73
+                children[6]:
+                    type: 'file'
+                    id: 6
+                    guid: 6892182635207587398
+                    path: '/root/z/f7'
+                    create_txg: 4
+                    com.delphix:vdev_zap_leaf: 74
+        features_for_read:
+            com.delphix:hole_birth
+            com.delphix:embedded_data
+            org.openzfs:draid
+            com.klarasystems:vdev_zaps_v2

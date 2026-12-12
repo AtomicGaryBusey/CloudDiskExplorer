@@ -1,0 +1,91 @@
+NAME    PROPERTY                       VALUE                          SOURCE
+tank14  size                           480M                           -
+tank14  capacity                       1%                             -
+tank14  altroot                        -                              default
+tank14  health                         ONLINE                         -
+tank14  guid                           13371810694924501617           -
+tank14  version                        -                              default
+tank14  bootfs                         -                              default
+tank14  delegation                     on                             default
+tank14  autoreplace                    off                            default
+tank14  cachefile                      -                              default
+tank14  failmode                       wait                           default
+tank14  listsnapshots                  off                            default
+tank14  autoexpand                     off                            default
+tank14  dedupratio                     1.00x                          -
+tank14  free                           474M                           -
+tank14  allocated                      5.94M                          -
+tank14  readonly                       off                            -
+tank14  ashift                         12                             local
+tank14  comment                        -                              default
+tank14  expandsize                     -                              -
+tank14  freeing                        0                              -
+tank14  fragmentation                  0%                             -
+tank14  leaked                         0                              -
+tank14  multihost                      off                            default
+tank14  checkpoint                     -                              -
+tank14  load_guid                      7479865983442281316            -
+tank14  autotrim                       off                            default
+tank14  compatibility                  off                            default
+tank14  bcloneused                     0                              -
+tank14  bclonesaved                    0                              -
+tank14  bcloneratio                    1.00x                          -
+tank14  feature@async_destroy          enabled                        local
+tank14  feature@empty_bpobj            enabled                        local
+tank14  feature@lz4_compress           active                         local
+tank14  feature@multi_vdev_crash_dump  enabled                        local
+tank14  feature@spacemap_histogram     active                         local
+tank14  feature@enabled_txg            active                         local
+tank14  feature@hole_birth             active                         local
+tank14  feature@extensible_dataset     active                         local
+tank14  feature@embedded_data          active                         local
+tank14  feature@bookmarks              enabled                        local
+tank14  feature@filesystem_limits      enabled                        local
+tank14  feature@large_blocks           enabled                        local
+tank14  feature@large_dnode            enabled                        local
+tank14  feature@sha512                 enabled                        local
+tank14  feature@skein                  enabled                        local
+tank14  feature@edonr                  enabled                        local
+tank14  feature@userobj_accounting     active                         local
+tank14  feature@encryption             enabled                        local
+tank14  feature@project_quota          active                         local
+tank14  feature@device_removal         enabled                        local
+tank14  feature@obsolete_counts        enabled                        local
+tank14  feature@zpool_checkpoint       enabled                        local
+tank14  feature@spacemap_v2            active                         local
+tank14  feature@allocation_classes     enabled                        local
+tank14  feature@resilver_defer         enabled                        local
+tank14  feature@bookmark_v2            enabled                        local
+tank14  feature@redaction_bookmarks    enabled                        local
+tank14  feature@redacted_datasets      enabled                        local
+tank14  feature@bookmark_written       enabled                        local
+tank14  feature@log_spacemap           active                         local
+tank14  feature@livelist               enabled                        local
+tank14  feature@device_rebuild         enabled                        local
+tank14  feature@zstd_compress          enabled                        local
+tank14  feature@draid                  active                         local
+tank14  feature@zilsaxattr             active                         local
+tank14  feature@head_errlog            active                         local
+tank14  feature@blake3                 enabled                        local
+tank14  feature@block_cloning          enabled                        local
+tank14  feature@vdev_zaps_v2           active                         local
+NAME     USED  REFER  COMPRESS        RECSIZE  COPIES
+tank14  2.42M  1.47M  lz4                128K  1
+  pool: tank14
+ state: ONLINE
+config:
+
+	NAME                 STATE     READ WRITE CKSUM
+	tank14               ONLINE       0     0     0
+	  draid2:3d:7c:1s-0  ONLINE       0     0     0
+	    /root/z/f1       ONLINE       0     0     0
+	    /root/z/f2       ONLINE       0     0     0
+	    /root/z/f3       ONLINE       0     0     0
+	    /root/z/f4       ONLINE       0     0     0
+	    /root/z/f5       ONLINE       0     0     0
+	    /root/z/f6       ONLINE       0     0     0
+	    /root/z/f7       ONLINE       0     0     0
+	spares
+	  draid2-0-0         AVAIL   
+
+errors: No known data errors
