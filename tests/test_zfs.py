@@ -2,6 +2,7 @@
 make-pools.sh), checked against that pool's own `zdb -C`."""
 
 import lzma
+import os
 import random
 import re
 from pathlib import Path
@@ -1546,3 +1547,40 @@ def test_a_deduplicated_dataset_reads_through_its_shared_blocks(zfs_image, monke
         assert fs.problems == [] and sum(seen) >= 9                 # deduplicated blocks among those read
     finally:
         d.close()
+
+
+_DRAID_MAPS = pytest.mark.skipif(not os.environ.get("CDEXP_ZFS_DRAID_MAPS"),
+                                 reason="CDEXP_ZFS_DRAID_MAPS names no OpenZFS binary: dRAID's maps are read from one "
+                                        "(docs/design/zfs-draid.md)")
+
+
+@_DRAID_MAPS
+@pytest.mark.parametrize("given", [(1, 2, 3, 4, 5, 6, 7), (2, 3, 4, 5, 6, 7), (1, 2, 3, 4, 5, 6), (1, 3, 4, 6, 7),
+                                   (3, 4, 5, 6, 7), (1, 2, 4, 5, 7)])
+def test_draid2_reads_whole_and_rebuilds_two_children(zfs_image, given):
+    """tank14 (make-pools-2.sh draid), dRAID2 of seven children (3 data, 2 parity, 1 distributed spare, 6 groups):
+    its permutation map read from an installed OpenZFS; every file reads to the VM's hashes, with up to two children
+    left out (their columns rebuilt from P and Q). Found the column lengths: a 10-sector block over 3 data columns is
+    4, 3, 3 sectors, as RAID-Z's, not a full 4 each."""
+    described, got, failed = _read_all([f"tank14-f{g}" for g in given], zfs_image)
+    assert "dRAID2 of 7 children (3 data, 1 spare), its permutation map from" in described
+    assert got == _hashes("tank14.sha256") and not failed, (described, failed)
+    if len(given) < 7:
+        assert "not given: rebuilt from parity" in described
+
+
+@_DRAID_MAPS
+def test_draid2_three_children_short_is_said(zfs_image):
+    described, got, _failed = _read_all(["tank14-f1", "tank14-f2", "tank14-f3", "tank14-f4"], zfs_image)
+    assert "dRAID2 of 7 children (3 data, 1 spare), 4 given: give them all as one source" in described and not got
+
+
+def test_draid_without_openzfs_is_refused_by_name(zfs_image, monkeypatch):
+    """With no OpenZFS to read the maps from, the pool is named and refused, saying how to give one."""
+    from cdexp.zfs import draid
+
+    monkeypatch.delenv("CDEXP_ZFS_DRAID_MAPS", raising=False)
+    monkeypatch.setattr(draid, "_loaded", {})
+    monkeypatch.setattr(draid, "candidates", lambda: [])
+    described, got, _failed = _read_all([f"tank14-f{g}" for g in range(1, 8)], zfs_image)
+    assert "dRAID2 of 7 children" in described and "CDEXP_ZFS_DRAID_MAPS" in described and not got

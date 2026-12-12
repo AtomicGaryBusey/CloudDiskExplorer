@@ -347,8 +347,11 @@ ZFS is read by cdexp's own reader (`zfs/`): each dataset and each snapshot of a 
 last transaction group and when it was written, and the host that last imported it. Files, folders, symlinks,
 times to the nanosecond, owner and mode are read, with every block's checksum checked (a damaged copy is passed
 over for another); LZ4, zstd, gzip, LZJB and ZLE blocks are decompressed. Checked on two pools OpenZFS 2.2.2 made
-(`tests/fixtures/zfs`): every file of every dataset and of a snapshot reads to the SHA-256 the VM recorded. Not read
-yet, and each says so: a dRAID vdev. A dataset with native encryption is listed locked (`zfs (locked)` in `info`)
+(`tests/fixtures/zfs`): every file of every dataset and of a snapshot reads to the SHA-256 the VM recorded. A dRAID vdev
+is read when an OpenZFS is installed on this machine: its permutation maps are OpenZFS's (CDDL), so cdexp ships
+none, and reads them from that OpenZFS's `libzpool` or `zfs.ko` (or the file `CDEXP_ZFS_DRAID_MAPS` names),
+using a map only when it regenerates to the checksum OpenZFS gives it; the partition's description names the file.
+Without one the pool is named and refused, saying so (docs/design/zfs-draid.md). A dataset with native encryption is listed locked (`zfs (locked)` in `info`)
 until its passphrase is given: `cdexp unlock DISK -v PART:zfsID --password-file FILE` (or `--password-stdin`, or
 Unlock… in the GUI) checks it and saves it, and the dataset then reads as any other. The passphrase's key is
 unwrapped as OpenZFS does (PBKDF2-HMAC-SHA1, then AES-GCM), each block decrypted with its own key (HKDF-SHA512 of

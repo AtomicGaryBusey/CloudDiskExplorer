@@ -57,7 +57,8 @@ padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not 
 
 ZFS (OpenZFS) pools are read by cdexp's own read-only reader (no `zpool import`): single disks, mirrors, stripes and
 RAID-Z1, Z2 and Z3, native encryption and every checksum OpenZFS writes (see **ZFS pools** under
-[Windows special cases](#windows-special-cases)). dRAID is not read.
+[Windows special cases](#windows-special-cases)). dRAID is read with its permutation maps taken from an installed
+OpenZFS (cdexp ships none: they are CDDL).
 
 Measured against real Azure disk snapshots with a cold cache, from a home connection (about
 7 MB/s) and from a VM in the same Azure region ([full results](docs/benchmarks.md)):
@@ -623,7 +624,10 @@ the volume (see `cdexp/fvefix.py`).
   a dataset with native encryption opens with its passphrase (`cdexp unlock`, AES-GCM); a stripe of several disks is
   read the same way, and with one missing, its files that need it say so. Each block's checksum is checked before it
   is used: fletcher4, SHA-256, SHA-512/256, and the salted BLAKE3, Skein and Edon-R (cdexp's own Python of each).
-  Deduplicated datasets read as any other. dRAID pools are not read. Checked on pools OpenZFS 2.2.2 made in a VM
+  Deduplicated datasets read as any other. dRAID pools read, up to their parity count of children missing, when an
+  OpenZFS is installed where cdexp runs: the layout's permutation maps are OpenZFS's own (CDDL), so cdexp ships none
+  and reads them from that OpenZFS's library or kernel module, each checked against its checksum (or a copy named by
+  `CDEXP_ZFS_DRAID_MAPS`); without one a dRAID pool is named and refused. Checked on pools OpenZFS 2.2.2 made in a VM
   (`tests/fixtures/zfs`).
 - **Windows dynamic disks** (LDM: simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks)
   are assembled from the group's disks, named the same way: `cdexp add db 'ldm:DISK1+DISK2'` (`#VOLUME` picks one

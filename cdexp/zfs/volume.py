@@ -271,7 +271,39 @@ class Pool:
                 which = " and ".join(str(m) for m in missing)
                 rebuilt = f", disk{'s' if len(missing) > 1 else ''} {which} not given: {'their' if len(missing) > 1 else 'its'} columns rebuilt from parity"
             return reader, what + rebuilt, None
+        if kind == "draid":
+            return self._draid(top, children, leaves)
         return None, None, f"a {kind!r} vdev (several disks): not read yet"
+
+    def _draid(self, top: dict, children: list, leaves: dict) -> tuple:
+        """A dRAID vdev (docs/design/zfs-draid.md): its permutation map read from the examiner's own OpenZFS."""
+        from . import draid
+        from .raidz import DraidVdev
+
+        nparity, ashift = top.get("nparity"), top.get("ashift")
+        ndata, nspares, ngroups = top.get("draid_ndata"), top.get("draid_nspares"), top.get("draid_ngroups")
+        if not children or not all(isinstance(v, int) for v in (nparity, ashift, ndata, nspares, ngroups)):
+            return None, None, "a dRAID vdev whose label gives no children, data, parity, spares or groups: not read"
+        what = f"dRAID{nparity} of {len(children)} children ({ndata} data, {nspares} spare{'s' * (nspares != 1)})"
+        if any(c.get("type") not in LEAF_TYPES for c in children):
+            return None, None, f"{what}: a child that is not a disk or file (a spare in use?): not read yet"
+        disks = [leaves.get(c.get("guid")) for c in children]
+        missing = [i + 1 for i, d in enumerate(disks) if d is None]
+        if len(missing) > nparity:
+            return None, None, (f"{what}, {len(disks) - len(missing)} given: give them all as one source, "
+                                f"zpool:DISK+DISK+... (up to {nparity} missing can be rebuilt here)")
+        try:
+            perms, nperms, source = draid.permutations(len(children))
+            reader = DraidVdev(disks, ashift, nparity, ndata, ngroups, nspares, perms, nperms, self.problems).read_at
+        except draid.DraidError as exc:
+            return None, None, f"{what}: {exc}"
+        except ERRORS as exc:
+            return None, None, f"{what}: {exc}"
+        rebuilt = ""
+        if missing:
+            which = " and ".join(str(m) for m in missing)
+            rebuilt = f", child{'ren' if len(missing) > 1 else ''} {which} not given: rebuilt from parity"
+        return reader, f"{what}, its permutation map from {source}{rebuilt}", None
 
     def describe(self) -> str:
         when = datetime.fromtimestamp(self.ub.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")

@@ -91,10 +91,14 @@ class RaidzVdev:
         if missing > nparity:
             raise BlockError(f"{missing} of the RAID-Z's {len(disks)} disks not given: {nparity} can be rebuilt")
 
+    def columns(self, offset: int, length: int) -> list:
+        """(disk, offset past the disk's first 4 MiB, bytes) of each of a block's columns, parity first."""
+        return raidz_map(offset, length, self.ashift, len(self.disks), self.nparity)
+
     def read_at(self, offset: int, length: int) -> bytes:
         if offset < VDEV_DATA_START or not 0 < length <= MAX_BLOCK:
             raise BlockError(f"a RAID-Z read of {length} bytes at {offset}")
-        columns = raidz_map(offset - VDEV_DATA_START, length, self.ashift, len(self.disks), self.nparity)
+        columns = self.columns(offset - VDEV_DATA_START, length)
         width = columns[0][2]                       # the parity columns are the longest
         got: list = []
         for i, (disk, at, n) in enumerate(columns):
@@ -162,3 +166,52 @@ def _invert(matrix: list) -> list:
                 factor = m[r][col]
                 m[r] = [v ^ _gmul(factor, w) for v, w in zip(m[r], m[col])]
     return [row[n:] for row in m]
+
+
+ROW_HEIGHT = 16 << 20                 # bytes of each child in one dRAID row
+
+
+class DraidVdev(RaidzVdev):
+    """read_at over a dRAID vdev's children (docs/design/zfs-draid.md): its logical space is groups of `ndata` +
+    `nparity` columns, each column ROW_HEIGHT on one child; `ngroups` groups fill a slice of whole rows over the
+    children that are not distributed spares. A slice's groups take their children through one row of the
+    permutation map (`perms`, OpenZFS's own, from cdexp/zfs/draid.py), rotated by how many times the map has been
+    used: child = (map row[c] + iteration) % children. Within a group a block is a full stripe: every column the
+    same number of sectors, parity first, the data column-major as RAID-Z's. Lost children are rebuilt as RAID-Z's.
+    Source: the layout as OpenZFS's vdev_draid.c describes it; no code taken."""
+
+    def __init__(self, disks: list, ashift: int, nparity: int, ndata: int, ngroups: int, nspares: int, perms: bytes,
+                 nperms: int, problems: list | None = None):
+        super().__init__(disks, ashift, nparity, problems)
+        children = len(disks)
+        self.ndata, self.ngroups, self.nspares, self.perms, self.nperms = ndata, ngroups, nspares, perms, nperms
+        self.width = ndata + nparity
+        self.ndisks = children - nspares
+        if not (1 <= nparity <= 3 and ndata >= 1 and ngroups >= 1 and 0 <= nspares and self.width <= self.ndisks
+                and 9 <= ashift <= 17 and len(perms) == nperms * children and nperms > 0):
+            raise BlockError(f"a dRAID of {children} children, {ndata} data, {nparity} parity, {nspares} spares and "
+                             f"{ngroups} groups")
+        if self.width * ngroups % self.ndisks:
+            raise BlockError(f"a dRAID whose {ngroups} groups of {self.width} do not fill whole rows of {self.ndisks}")
+
+    def columns(self, offset: int, length: int) -> list:
+        unit = 1 << self.ashift
+        children = len(self.disks)
+        group, within = divmod(offset, self.width * ROW_HEIGHT)
+        slice_, place = divmod(group, self.ngroups)
+        row = slice_ * (self.width * self.ngroups // self.ndisks) + place * self.width // self.ndisks
+        at = row * ROW_HEIGHT + ((within >> self.ashift) // self.width << self.ashift)
+        start = group * self.width % self.ndisks
+        base = (slice_ % self.nperms) * children
+        iteration = slice_ // self.nperms
+        # as RAID-Z's: of the block's sectors, q to each data column and one more to the first r; parity columns are as
+        # long as the longest (the rest of the full stripe is skip sectors, not read)
+        q, r = divmod(-(-length // unit), self.ndata)
+        bc = r + self.nparity if r else 0
+        out = []
+        for i in range(self.width):
+            c = (start + i) % self.ndisks
+            if i and c == 0:
+                at += ROW_HEIGHT
+            out.append(((self.perms[base + c] + iteration) % children, at, (q + 1 if i < bc else q) * unit))
+        return out

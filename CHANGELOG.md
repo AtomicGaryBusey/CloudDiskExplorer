@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS dRAID (2026-12-12)
+- dRAID pools read, with up to their parity count of children missing, where an OpenZFS is installed: the layout's
+  permutation maps are OpenZFS's (CDDL), so cdexp ships none and reads them from the installed `libzpool` or
+  `zfs.ko` (or the file `CDEXP_ZFS_DRAID_MAPS` names), each map used only when it regenerates to its checksum.
+  Without an OpenZFS, a dRAID pool is named and refused.
+
 ### SHA-384 in PostgreSQL hash sets (2026-12-12)
 - `hashsets import` into PostgreSQL keeps a set's SHA-384 (from a column that names it) beside MD5, SHA-1 and
   SHA-256, matched whole as the others. A table imported by an earlier build has no SHA-384 and is read as before.
