@@ -188,7 +188,7 @@ def _certificate_file(inv: Inventory, path: str, data: bytes) -> None:
         inv.notes.append(f"{path}: {len(blocks)} PEM blocks: the first {MAX_CERTS} read, the rest not")
 
 
-def _certificate(inv: Inventory, path: str, der: bytes) -> None:
+def _certificate(inv: Inventory, path: str, der: bytes, store: str | None = None) -> None:
     from cryptography import x509
     from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
 
@@ -213,7 +213,8 @@ def _certificate(inv: Inventory, path: str, der: bytes) -> None:
     hash_name = cert.signature_hash_algorithm.name if cert.signature_hash_algorithm else None
     sig = cert.signature_algorithm_oid._name if hasattr(cert.signature_algorithm_oid, "_name") else \
         cert.signature_algorithm_oid.dotted_string
-    detail = (f"subject {cert.subject.rfc4514_string()[:200]}; issuer {cert.issuer.rfc4514_string()[:200]}; "
+    detail = (f"store {store}; " if store else "") + (
+              f"subject {cert.subject.rfc4514_string()[:200]}; issuer {cert.issuer.rfc4514_string()[:200]}; "
               f"valid {cert.not_valid_before_utc:%Y-%m-%d} to {cert.not_valid_after_utc:%Y-%m-%d}; signed {sig}")
     note = f"signed with {hash_name.upper()}: broken now" if hash_name in ("md5", "sha1") else None
     inv.add(path, "certificate", algorithm, size, detail[:600], note,
@@ -584,25 +585,7 @@ def windows_stores(inv: Inventory, volume, disk, index) -> None:
             inv.notes.append(f"{row['path']}: not read: {type(exc).__name__}")
             continue
         notes: list = []
-        read = 0
-        for root in roots:
-            try:
-                top = registry.open_path(hive, root, notes)
-            except Exception:                           # noqa: BLE001 (no such key in this hive)
-                continue
-            for store in top.subkeys():
-                try:
-                    certs = registry.open_path(hive, f"{root}\\{store.name}\\Certificates", notes)
-                except Exception:                       # noqa: BLE001 (a store with no Certificates key)
-                    continue
-                for cert_key in certs.subkeys():
-                    read += 1
-                    if read > MAX_STORE_CERTS:
-                        inv.notes.append(f"{row['path']}: more than {MAX_STORE_CERTS} certificates: the rest not read")
-                        break
-                    blob = registry.values(cert_key, notes).get("Blob")
-                    where = f"{row['path']}\\{root}\\{store.name}\\{cert_key.name}"
-                    _store_entry(inv, where, store.name, blob)
+        _hive_stores(inv, hive, row, roots, notes)
         inv.notes.extend(f"{row['path']}: {n}" for n in registry.add_lookup_notes(notes, hive))
     for row in index.db.execute(
             "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(path) LIKE "
@@ -611,14 +594,38 @@ def windows_stores(inv: Inventory, volume, disk, index) -> None:
         _store_entry(inv, row["path"], store, inv.data(row))
 
 
+def _hive_stores(inv: Inventory, hive, row, roots, notes: list) -> None:
+    """One hive's stores, at most MAX_STORE_CERTS certificates in all: the cap ends the whole walk, said once (the
+    review of 8e89aa43: it ended only the innermost loop)."""
+    from . import registry
+
+    read = 0
+    for root in roots:
+        try:
+            top = registry.open_path(hive, root, notes)
+        except Exception:                               # noqa: BLE001 (no such key in this hive)
+            continue
+        for store in top.subkeys():
+            try:
+                certs = registry.open_path(hive, f"{root}\\{store.name}\\Certificates", notes)
+            except Exception:                           # noqa: BLE001 (a store with no Certificates key)
+                continue
+            for cert_key in certs.subkeys():
+                read += 1
+                if read > MAX_STORE_CERTS:
+                    inv.notes.append(f"{row['path']}: more than {MAX_STORE_CERTS} certificates: the rest not read")
+                    return
+                blob = registry.values(cert_key, notes).get("Blob")
+                _store_entry(inv, f"{row['path']}\\{root}\\{store.name}\\{cert_key.name}", store.name, blob)
+
+
 def _store_entry(inv: Inventory, where: str, store: str, blob) -> None:
     der = store_certificate(bytes(blob)) if isinstance(blob, (bytes, bytearray)) else None
     if der is None:
         inv.add(where, "certificate", "?", cls="unknown", note=f"store {store}: its serialized certificate not read")
         return
     try:
-        _certificate(inv, where, der)
-        inv.rows[-1]["detail"] = f"store {store}; {inv.rows[-1]['detail']}"
+        _certificate(inv, where, der, store)     # the store named as the row is made: a capped row changes none
     except Exception as exc:                            # noqa: BLE001
         inv.add(where, "certificate", "?", cls="unknown", note=f"store {store}: not read: {type(exc).__name__}")
 

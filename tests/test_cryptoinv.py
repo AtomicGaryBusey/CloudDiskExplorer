@@ -313,6 +313,7 @@ def test_windows_certificate_stores_machine_user_and_files(tmp_path, monkeypatch
     user's in NTUSER.DAT, and a user's store files, each certificate's store named; an unreadable blob is said."""
     import sys
     from datetime import datetime
+    from types import SimpleNamespace
 
     sys.path.insert(0, str(Path(__file__).parent / "blackbox"))
     from bb_builders import make_hive
@@ -348,3 +349,15 @@ def test_windows_certificate_stores_machine_user_and_files(tmp_path, monkeypatch
     assert by["DD44"]["algorithm"] == "EC secp384r1" and by["DD44"]["detail"].startswith("store My")
     assert by["EE55"]["source"].endswith("/My/Certificates/EE55") and by["EE55"]["detail"].startswith("store My")
     assert cryptoinv.store_certificate(struct.pack("<III", 20, 1, 999)) is None       # a length past its end
+    # the review of 8e89aa43: the per-hive cap ends the whole walk, said once (two stores, a cap of one)
+    monkeypatch.setattr(cryptoinv, "MAX_STORE_CERTS", 1)
+    rows, notes = cryptoinv.find(None, None, ix)
+    assert sum("SOFTWARE: more than 1 certificates" in n for n in notes) == 1
+    # and a row the inventory's own cap leaves out names no store on the row before it
+    monkeypatch.setattr(cryptoinv, "MAX_STORE_CERTS", 20_000)
+    inv = cryptoinv.Inventory(SimpleNamespace())
+    inv.add("x", "certificate", "RSA", 2048, detail="the row before")
+    monkeypatch.setattr(cryptoinv, "MAX_ROWS", 1)
+    cryptoinv._store_entry(inv, "y", "Disallowed", _blob(der_root))
+    assert inv.rows == [{"source": "x", "kind": "certificate", "algorithm": "RSA", "size": 2048,
+                         "class": "quantum-vulnerable", "detail": "the row before", "note": None}]
