@@ -86,3 +86,13 @@ def test_the_installed_openzfs_table_checks_out_whole():
     """An OpenZFS 2.x table: 254 maps, 2 to 255 children, every one regenerating to its checksum."""
     found, path = draid.table()
     assert sorted(found) == list(range(2, 256)) and draid.check_table(found) == []
+
+
+def test_known_answers_from_the_generator_checked_on_openzfs_own_table():
+    """Pins the generator without OpenZFS's table: these seeds are cdexp's own, and the answers are what the generator
+    gave on 2026-12-12 after it regenerated all 254 maps of OpenZFS 2.2.2's table to their checksums (a change to the
+    universal seed, the shuffle or the checksum word changes them)."""
+    five = draid.generate(5, 256, 0x1234)
+    assert five[:5].hex() == "0403020100" and draid.checksum(five) == 0x27a939f5a
+    forty = draid.generate(40, 512, 0xfeedface)
+    assert forty[:4].hex() == "18030a0d" and draid.checksum(forty) == 0x188efeca90e
