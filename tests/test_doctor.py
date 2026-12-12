@@ -157,3 +157,36 @@ def test_a_batch_file_cli_with_its_own_python_beside_it_is_said_to_run_through_t
         first_line=lambda c: ran.append(c) or "x")}
     assert ran == [] and found["az"]["status"] == doctor.OK
     assert found["az"]["found"].endswith("run as " + str(tmp_path / "python.exe") + " -IBm azure.cli")
+
+
+def test_draid_maps_are_said_found_where_missing_when_not_and_bad_ones_warned(tmp_path, monkeypatch):
+    """docs/design/zfs-draid.md: doctor says where OpenZFS's dRAID maps were found (cdexp ships none), checking the
+    maps up to 31 children; with none, what is lost and how to name a copy; a table that does not check out, a
+    warning naming its child counts."""
+    import struct
+
+    from cdexp.zfs import draid
+
+    def table(wrong=None):
+        out = b""
+        for children in range(2, 40):
+            nperms, seed = draid.rows_for(children), 1000 + children
+            check = draid.checksum(draid.generate(children, nperms, seed)) + (children == wrong)
+            out += struct.pack("<5Q", children, nperms, seed, check, 0)
+        return out
+
+    monkeypatch.setattr(draid, "_loaded", {})
+    monkeypatch.delenv(draid.ENV, raising=False)
+    monkeypatch.setattr(draid, "candidates", lambda: [])
+    (none,) = doctor.draid_findings()
+    assert none["status"] == doctor.MISSING and draid.ENV in none["means"] and "dRAID" in none["means"]
+    lib = tmp_path / "libzpool.so"
+    lib.write_bytes(table())
+    monkeypatch.setattr(draid, "_loaded", {})
+    monkeypatch.setattr(draid, "candidates", lambda: [str(lib)])
+    (ok,) = doctor.draid_findings()
+    assert ok["status"] == doctor.OK and ok["found"] == f"38 maps in {lib}"
+    lib.write_bytes(table(wrong=9))
+    monkeypatch.setattr(draid, "_loaded", {})
+    (warned,) = doctor.draid_findings()
+    assert warned["status"] == doctor.WARNING and "maps for 9 children" in warned["means"]

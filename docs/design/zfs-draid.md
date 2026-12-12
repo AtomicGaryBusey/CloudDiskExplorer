@@ -1,6 +1,6 @@
 # ZFS dRAID: the permutation maps read from the examiner's own OpenZFS
 
-Status: decided by the owner (2026-12-12), to be built.
+Status: decided by the owner (2026-12-12); built 2026-12-12 (`cdexp/zfs/draid.py`, `raidz.DraidVdev`).
 
 ## The problem
 
@@ -44,7 +44,8 @@ A map is used only after it regenerates to the checksum the table carries for it
 as OpenZFS makes them (xoroshiro128++, each row a Fisher-Yates shuffle of the one before, the identity first) and
 the first word of their Fletcher-4 sum compared. A map that fails is never used: cdexp says which file and which
 child count, and reads no dRAID. One map takes about a millisecond, so the pool's own map is checked every time it
-is opened; the whole table (all 254, about 7 s) is checked by `doctor`. Measured: all 254 maps of OpenZFS 2.2.2's
+is opened; `doctor` checks the maps up to 31 children (0.06 s; all 254 take about 7 s, which the tests do where a table is
+named). Measured: all 254 maps of OpenZFS 2.2.2's
 table regenerate to their checksums (2026-12-12). So a file that only looks like the table, or a table from an OpenZFS whose maps differ, can
 never give a wrong layout silently. The algorithm is written from its description, as for Skein and Edon-R, and the
 checksums are the proof it is right.
@@ -72,7 +73,8 @@ The table cannot be in the repository, so:
 
 ## What the examiner is told
 
-- `cdexp doctor`: whether dRAID maps were found, and where.
+- `cdexp doctor`: "OpenZFS (dRAID maps)": where the maps were found and how many, or missing with what is lost and how to
+  name a copy; a warning naming any child count whose map does not check out.
 - On a dRAID pool with none: "dRAID needs OpenZFS's permutation maps, read from an installed OpenZFS (none found in
   ...): install OpenZFS, or name a libzpool or zfs.ko with CDEXP_ZFS_DRAID_MAPS".
 - The volume's details name the file the maps were read from, so a report can say so.

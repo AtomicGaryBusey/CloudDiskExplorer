@@ -253,8 +253,29 @@ def folder_findings(cache: Path, config: Path) -> list[dict]:
     return found
 
 
+def draid_findings() -> list[dict]:
+    """Whether OpenZFS's dRAID permutation maps were found (docs/design/zfs-draid.md: cdexp ships none, CDDL), and
+    where. The maps up to 31 children are regenerated against their checksums here (a fraction of a second); a pool's
+    own map is checked whenever one is opened."""
+    from .zfs import draid
+
+    item = "OpenZFS (dRAID maps)"
+    try:
+        found, path = draid.table()
+    except draid.DraidError:
+        return [_finding("programs", item, MISSING, None, f"without it: ZFS dRAID pools (or name an OpenZFS libzpool "
+                                                          f"or zfs.ko with {draid.ENV})")]
+    bad = draid.check_table({c: v for c, v in found.items() if c < 32})
+    if bad:
+        return [_finding("programs", item, WARNING, path, f"maps for {', '.join(map(str, bad))} children do not "
+                                                          f"regenerate to their checksums: no dRAID is read with them")]
+    return [_finding("programs", item, OK, f"{len(found)} maps in {path}",
+                     "those up to 31 children checked here; a pool's own map is checked when it is opened")]
+
+
 def run(cache: Path, config: Path) -> list[dict]:
-    return python_findings() + library_findings() + program_findings() + folder_findings(cache, config)
+    return (python_findings() + library_findings() + program_findings() + draid_findings()
+            + folder_findings(cache, config))
 
 
 def failed(findings: list[dict]) -> bool:
