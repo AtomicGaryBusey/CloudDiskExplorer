@@ -154,7 +154,8 @@ in `d6a6b10d`: only folders named as runs and holding a `summary.json` are prune
   at the time. On the Data Leakage PC 9 of 16 items stood in Desktop/temp, renamed by a wiper.
 - **Security**: a refused private key's message is fixed text (verified by the Codex lead, with an injected-exception
   test); `image_keyfile`'s consenting end-to-end run passed on macOS (verified, scoped to MCP `e5c5bf0` / this build's
-  code).
+  code: the approved unlock, `saved: false` and the indexed file observed; the zero marker counts in its stderr and case
+  record are attested and not independently rechecked, the run's working folder having been removed).
 - Windows: gcloud with `-S`, on the PATH's Python where the SDK bundles none (ARM64); `az` on ARM64 checked.
 
 **Not deployed.** Deploying is the owner's decision.
