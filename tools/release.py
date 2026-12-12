@@ -220,7 +220,8 @@ def pq_seed(reference: str) -> bytes:
     """The ML-DSA-87 release key's seed from 1Password, read into memory only (never written to disk)."""
     import base64
 
-    done = subprocess.run(["op-agents", "read", reference], capture_output=True, text=True)
+    done = subprocess.run(["op-agents", "read", reference], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
     if done.returncode != 0:
         raise SystemExit(f"the ML-DSA-87 release key was not read from {reference}")
     seed = base64.b64decode(done.stdout.strip())
