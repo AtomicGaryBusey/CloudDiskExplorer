@@ -164,13 +164,19 @@ export interface VolumeInfo {
   offset: number | null;
   indexed: boolean;
   /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, "apfs" for an encrypted
-   *  APFS volume (FileVault), else null. */
-  encryption: "bitlocker" | "luks" | "archive" | "apfs" | null;
+   *  APFS volume (FileVault), "zfs" for a ZFS dataset with native encryption, else null. */
+  encryption: "bitlocker" | "luks" | "archive" | "apfs" | "zfs" | null;
   /** A key is saved for this volume (by Unlock… or `cdexp unlock`). */
   key_saved: boolean;
   /** Encrypted, and no saved key unlocks it: it cannot be opened or indexed until unlocked. */
   locked?: boolean;
 }
+
+/** The name of a volume's encryption as the GUI shows it (a ZFS dataset was called LUKS: the docs read-through of
+ *  2026-12-12). */
+export const encryptionName = (e: VolumeInfo["encryption"]) =>
+  e === "bitlocker" ? "BitLocker" : e === "archive" ? "Archive" : e === "apfs" ? "FileVault" : e === "zfs" ? "ZFS"
+    : "LUKS";
 
 /** An encrypted volume that must be unlocked before it can be opened or indexed. */
 export const isLocked = (v: Pick<VolumeInfo, "encryption" | "key_saved" | "locked">) =>
@@ -190,7 +196,7 @@ export type UnlockRequestBody = UnlockBody & { header?: string };
 
 export interface UnlockResult {
   unlocked: true;
-  encryption: "bitlocker" | "luks" | "archive";
+  encryption: "bitlocker" | "luks" | "archive" | "apfs" | "zfs" | "image";
   fs_type: string | null;
 }
 

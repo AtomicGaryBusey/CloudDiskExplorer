@@ -41,7 +41,7 @@ Not to claim: "the first post-quantum forensics tool" (prior art exists).
 
 A read-only audit of README, cli.md, gui.md, evidence-handling.md and platforms.md against the code: 14 certain
 findings fixed the same day. Left, each to confirm before changing:
-- **The GUI's Unlock dialog may call a ZFS dataset "LUKS"**: `frontend/src/Dialogs.tsx` labels any volume that is not
+- (Done 2026-12-12: confirmed and fixed; the sweep's zfs_unlock step checks it.) **The GUI's Unlock dialog may call a ZFS dataset "LUKS"**: `frontend/src/Dialogs.tsx` labels any volume that is not
   BitLocker, an archive or APFS as LUKS; gui.md's "Encrypted volumes" lists only BitLocker and LUKS, though the GUI
   unlocks ZFS native encryption (`gui/state.py`). Check in the GUI (tests/gui/sweep.py), fix the label and the docs.
 - gui.md's analysis menu table omits about 26 analyses the GUI offers (hashset, crypto-inventory, zfs-history, yara,

@@ -430,8 +430,8 @@ A stream found by a search (`NAME:STREAM`) is exported on its own as `NAME[STREA
 
 <!-- screenshot: the Unlock dialog for a BitLocker volume, with Azure Key Vault selected -->
 
-A locked BitLocker or LUKS volume shows a lock icon and "BitLocker, locked" or "LUKS, locked"
-instead of a filesystem. To unlock it, open **Unlock…** in one of these ways:
+A locked BitLocker or LUKS volume, or a ZFS dataset with native encryption, shows a lock icon and "BitLocker,
+locked", "LUKS, locked" or "ZFS, locked" instead of a filesystem. To unlock it, open **Unlock…** in one of these ways:
 
 - click the volume in the Explorer,
 - choose **Unlock…** from the volume's `...` menu,
@@ -439,11 +439,11 @@ instead of a filesystem. To unlock it, open **Unlock…** in one of these ways:
 
 Then choose a **Key source**:
 
-| Key source | BitLocker | LUKS |
-|---|---|---|
-| **Azure Key Vault (Azure Disk Encryption)** | yes | yes |
-| A file | **BEK file (.BEK)** | **Key file** |
-| Typed | **Recovery password** (48 digits in 8 groups of 6) | **Passphrase** |
+| Key source | BitLocker | LUKS | ZFS |
+|---|---|---|---|
+| **Azure Key Vault (Azure Disk Encryption)** | yes | yes | no (not offered) |
+| A file | **BEK file (.BEK)** | **Key file** | **Key file** (a raw or hex key) |
+| Typed | **Recovery password** (48 digits in 8 groups of 6) | **Passphrase** | **Passphrase** |
 
 - **Azure Key Vault** uses your `az login`, like `cdexp unlock --keyvault` (see
   [cli.md](cli.md#unlock)). Leave **Snapshot** empty to use the snapshot recorded by

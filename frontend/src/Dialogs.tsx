@@ -281,7 +281,7 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
-/** Verify and save a key for a BitLocker or LUKS volume, like `cdexp unlock`. */
+/** Verify and save a key for a BitLocker, LUKS or ZFS-encrypted volume, like `cdexp unlock`. */
 export function UnlockDialog({
   request,
   onClose,
@@ -304,7 +304,7 @@ export function UnlockDialog({
   useEffect(() => {
     if (request) {
       // Key Vault first only for a disk in Azure; a local or other cloud's image starts at its password.
-      setMethod(["archive", "apfs"].includes(request.volume.encryption ?? "") || !request.azure ? "secret" : "keyvault");
+      setMethod(["archive", "apfs", "zfs"].includes(request.volume.encryption ?? "") || !request.azure ? "secret" : "keyvault");
       setSecret("");
       setFile(null);
       setSnapshot("");
@@ -319,8 +319,9 @@ export function UnlockDialog({
   const bitlocker = request.volume.encryption === "bitlocker";
   const archive = request.volume.encryption === "archive";
   const apfs = request.volume.encryption === "apfs";   // FileVault: a password or the recovery key, nothing else
+  const zfs = request.volume.encryption === "zfs";     // ZFS native encryption: a passphrase or a raw/hex key file
   const passwordOnly = archive || apfs;
-  const what = bitlocker ? "BitLocker" : "LUKS";
+  const what = bitlocker ? "BitLocker" : zfs ? "ZFS" : "LUKS";
   const fileLabel = bitlocker ? "BEK file" : "Key file";
   const secretLabel = bitlocker ? "Recovery password" : archive ? "Password" : apfs ? "Password or recovery key" : "Passphrase";
   const fileTooBig = !!file && file.size > MAX_KEY_FILE;
@@ -402,7 +403,7 @@ export function UnlockDialog({
               {!passwordOnly && (
               <Field label="Key source">
                 <RadioGroup value={method} onChange={(_, d) => setMethod(d.value as UnlockMethod)} disabled={busy}>
-                  <Radio value="keyvault" label="Azure Key Vault (Azure Disk Encryption)" />
+                  {!zfs && <Radio value="keyvault" label="Azure Key Vault (Azure Disk Encryption)" />}
                   <Radio value="file" label={bitlocker ? "BEK file (.BEK)" : "Key file"} />
                   <Radio value="secret" label={secretLabel} />
                 </RadioGroup>
@@ -476,7 +477,7 @@ export function UnlockDialog({
                   />
                 </Field>
               )}
-              {!bitlocker && !passwordOnly && (
+              {!bitlocker && !passwordOnly && !zfs && (
                 <Field
                   label="Detached header (optional, --header)"
                   hint="LABEL:PATH of a LUKS header kept in a file on another volume of this disk, e.g. 1:/luks/osluksheader. Usually found automatically."

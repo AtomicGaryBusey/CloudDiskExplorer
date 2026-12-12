@@ -134,6 +134,8 @@ class Sweep:
         with gzip.open(FIXTURES / "qcow-luks.qcow2.gz") as src, open(img / "luks.qcow2", "wb") as dst:
             shutil.copyfileobj(src, dst)
         self.qcow_password = json.loads((FIXTURES / "qcow-luks.json").read_text(encoding="utf-8"))["password"]
+        with lzma.open(FIXTURES / "zfs" / "tank9-sdb.img.xz") as src, open(img / "zfs-enc.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)       # tank9: datasets with ZFS native encryption (passphrase, raw, hex key)
         with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
             tar.extract("zlib.aff4", img, filter="data")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
@@ -148,7 +150,7 @@ class Sweep:
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -488,6 +490,29 @@ class Sweep:
                 pass
         self.shot(page, "qcow-unlocked")
         self.record("unlocks", "the LUKS qcow2 unlocks", page.get_by_text(re.compile("LUKS-encrypted")).count() > 0)
+
+    def step_zfs_unlock(self, page):
+        """A dataset with ZFS native encryption: the Unlock dialog names it ZFS (it said LUKS: the docs read-through of
+        2026-12-12) and offers no Azure Key Vault, which is Azure Disk Encryption's, never ZFS's."""
+        self.open_disk(page, "zfs-enc")
+        self.record("zfs-unlock", "the locked datasets are listed as ZFS, locked, none as LUKS",
+                    page.get_by_text("ZFS, locked").count() > 0 and page.get_by_text("LUKS, locked").count() == 0)
+        unlock = page.get_by_role("button", name="Unlock…")
+        if not unlock.count():
+            self.record("zfs-unlock", "a locked ZFS dataset offers Unlock…", False)
+            return
+        unlock.first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "unlock-zfs")
+        dialog = page.get_by_role("dialog")
+        self.record("zfs-unlock", "the Unlock dialog names ZFS, not LUKS",
+                    dialog.get_by_text("Unlock ZFS volume").count() > 0 and dialog.get_by_text("LUKS").count() == 0)
+        self.record("zfs-unlock", "it offers a passphrase and a key file, and no Azure Key Vault",
+                    dialog.get_by_role("radio", name="Passphrase").is_checked()
+                    and dialog.get_by_role("radio", name="Key file").count() == 1
+                    and dialog.get_by_role("radio", name=re.compile("Key Vault")).count() == 0)
+        dialog.get_by_role("button", name="Cancel").click()
+        page.wait_for_timeout(500)
 
     def step_apfs_unlock(self, page):
         self.open_disk(page, "mac")
@@ -1656,7 +1681,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

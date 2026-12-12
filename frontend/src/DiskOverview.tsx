@@ -1,7 +1,7 @@
 import { Button, Field, Input, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
 import { Fragment, useState } from "react";
 import { DataUsage16Regular, DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
-import { api, ApiError, isLocked, type Job, type VolumeInfo } from "./api";
+import { api, ApiError, encryptionName, isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { formatBytes, formatCount, fsLabel, printable } from "./format";
 
@@ -123,7 +123,7 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                   ))}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
-                  {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : v.encryption === "apfs" ? "FileVault" : "LUKS"}, locked` : fsLabel(v.fs_type)}
+                  {locked ? `${encryptionName(v.encryption)}, locked` : fsLabel(v.fs_type)}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
                 <td className="col-desc" style={{ padding: "6px 12px 6px 0" }}>{printable(v.description)}</td>
