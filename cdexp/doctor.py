@@ -211,14 +211,21 @@ def program_findings(which=None, first_line=_first_line) -> list[dict]:
                                   f"found, but it did not run: {str(exc)[:200]}"))
     if photorec is None or version is not None:
         add("PhotoRec", photorec, f"PhotoRec {version}" if version else None)
+    from .winpath import script_entry
+
     for program, args in (("git", ["--version"]), ("az", None), ("aws", ["--version"]), ("gcloud", None)):
         path = which(program)
         script = bool(path) and path.upper().endswith((".BAT", ".CMD"))
         add(program, path, first_line([path, *args]) if path and args and not script else None)
         if script and program in ("az", "gcloud"):
-            found[-1].update(status=WARNING, means=f"a batch file: cdexp does not run one with arguments (cmd.exe "
-                                                   f"would read them as commands), so its {program} commands are "
-                                                   f"not available on Windows")
+            entry = script_entry(program, path)          # beside the batch file found here
+            if entry is not None:            # its own Python entry point, run with no batch file
+                found[-1].update(found=f"{path}, run as {' '.join(entry)}")
+            else:
+                found[-1].update(status=WARNING, means=f"a batch file, and its CLI's own Python was not found beside "
+                                                       f"it: cdexp does not run a batch file with arguments (cmd.exe "
+                                                       f"would read them as commands), so its {program} commands are "
+                                                       f"not available here")
     return found
 
 

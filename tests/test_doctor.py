@@ -137,3 +137,23 @@ def test_zstd_on_python_314_is_the_standard_librarys_whether_or_not_the_package_
     assert both["found"].endswith("; zstandard also installed")
     old = {f["item"]: f for f in doctor.library_findings(absent, arm64=False, stdlib_zstd=False)}["zstd"]
     assert old["status"] == doctor.MISSING
+
+
+def test_a_batch_file_cli_with_its_own_python_beside_it_is_said_to_run_through_that(monkeypatch, tmp_path):
+    """The batch file found is read for the entry point beside it (winpath.script_entry): the Azure CLI's
+    ..\\python.exe -IBm azure.cli is how its commands run, said, with no warning; nothing is run to list it."""
+    from cdexp import carve
+    from cdexp.archive import external
+
+    for name in ("bsdtar", "seven_zip", "unrar"):
+        monkeypatch.setattr(external, name, lambda: None)
+    monkeypatch.setattr(carve, "photorec", lambda: (_ for _ in ()).throw(carve.CarveError("none")))
+    (tmp_path / "wbin").mkdir()
+    (tmp_path / "wbin" / "az.cmd").write_text('"%~dp0\\..\\python.exe" -IBm azure.cli %*\n')
+    (tmp_path / "python.exe").write_bytes(b"")
+    ran = []
+    found = {f["item"]: f for f in doctor.program_findings(
+        which=lambda p: str(tmp_path / "wbin" / "az.cmd") if p == "az" else None,
+        first_line=lambda c: ran.append(c) or "x")}
+    assert ran == [] and found["az"]["status"] == doctor.OK
+    assert found["az"]["found"].endswith("run as " + str(tmp_path / "python.exe") + " -IBm azure.cli")

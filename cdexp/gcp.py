@@ -39,19 +39,20 @@ class ComputeDisabled(GcpError):
     """The project does not have the Compute Engine API enabled."""
 
 
-BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file: cdexp does not run a batch file with "
-                "arguments, since cmd.exe would read them as commands; the gcp commands are not available on Windows")
+BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and its bundled Python "
+                "(..\\platform\\bundledpython\\python.exe with ..\\lib\\gcloud.py) was not found beside it: cdexp does "
+                "not run a batch file with arguments, since cmd.exe would read them as commands")
 
 
 def gcloud(*args: str, project: str | None = None, json_out: bool = True):
-    from .winpath import program
+    from .winpath import cli_command, program
 
-    found = program("gcloud")
+    found = cli_command("gcloud")
     if found is None and program("gcloud", scripts=True):
         raise GcpError(BATCH_GCLOUD)
     if found is None:
         raise GcpError("the Google Cloud CLI (gcloud) is not installed; see https://cloud.google.com/sdk")
-    command = [found, *args, "--quiet"]
+    command = [*found, *args, "--quiet"]
     if project:
         command += ["--project", project]
     if json_out:
@@ -434,9 +435,9 @@ class Tunnel:
         import atexit
         import socket
 
-        from .winpath import program
+        from .winpath import cli_command, program
 
-        found = program("gcloud")
+        found = cli_command("gcloud")
         if found is None and program("gcloud", scripts=True):
             raise GcpError(BATCH_GCLOUD)
         if found is None:
@@ -449,7 +450,7 @@ class Tunnel:
         while time.monotonic() < deadline:
             self.port = _free_port()
             self.process = subprocess.Popen(
-                [found, "compute", "start-iap-tunnel", vm, str(PORT), f"--local-host-port=127.0.0.1:{self.port}",
+                [*found, "compute", "start-iap-tunnel", vm, str(PORT), f"--local-host-port=127.0.0.1:{self.port}",
                  "--zone", zone, "--project", project],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
             while self.process.poll() is None and time.monotonic() < deadline:

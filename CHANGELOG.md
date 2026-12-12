@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Azure and Google Cloud commands on Windows (2026-12-11)
+- On Windows `az` and `gcloud` are batch files, which cdexp never runs with arguments (cmd.exe would read them as
+  commands), so the `azure` and `gcp` commands stopped there. cdexp now runs each CLI's own Python entry point beside
+  its batch file, as that file runs it: the Azure CLI's `python.exe -IBm azure.cli`, the Cloud SDK's bundled Python
+  with `lib\gcloud.py`, taken only when the batch file names it. `doctor` says which it will run.
+
 ### ZFS: deduplicated datasets checked (2026-12-11)
 - A dataset with `dedup=on` reads as any other (ZFS deduplicates as it writes; each block pointer still names a real
   copy, its dedup bit set): checked on tank13, a pool made with the same files written three times and a file of

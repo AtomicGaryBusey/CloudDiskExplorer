@@ -47,7 +47,7 @@ def test_az_and_gcloud_refuse_a_batch_file_and_say_why(monkeypatch):
     from cdexp import azure, gcp
 
     monkeypatch.setattr(winpath, "program", lambda name, scripts=False: f"C:/CLI/{name}.cmd" if scripts else None)
-    with pytest.raises(azure.AzureError, match="az.cmd, a batch file: cdexp does not run a batch file"):
+    with pytest.raises(azure.AzureError, match="az.cmd, a batch file, and its own Python"):
         azure.az("account", "show")
     with pytest.raises(gcp.GcpError, match="gcloud.cmd, a batch file"):
         gcp.gcloud("projects", "list")
@@ -100,3 +100,34 @@ def test_a_folder_list_leaves_out_windows_hidden_system_folders_and_junctions():
     assert not winpath.offered(entry(0x10 | 0x2 | 0x4))          # hidden and system
     assert not winpath.offered(entry(0x10 | 0x400, junction=True))
     assert winpath.offered(entry(fails=True))
+
+
+def test_az_and_gcloud_run_through_their_own_python_never_their_batch_files(tmp_path):
+    """Windows first-class (2026-12-04): az and gcloud are batch files there, which cdexp never runs with arguments.
+    cli_command runs each CLI's own entry point instead, found beside its batch file, as that file runs it: the
+    Azure CLI's ..\\python.exe -IBm azure.cli, the Cloud SDK's bundled Python with lib\\gcloud.py. A batch file that
+    does not run that entry point, or a layout without the Python, gives None (the command is refused)."""
+    import os
+
+    from cdexp import winpath
+
+    azure = tmp_path / "CLI2"
+    (azure / "wbin").mkdir(parents=True)
+    (azure / "wbin" / "az.cmd").write_text('@IF EXIST "%~dp0\\..\\python.exe" ("%~dp0\\..\\python.exe" -IBm azure.cli %*)\n')
+    sdk = tmp_path / "google-cloud-sdk"
+    for part in ("bin", "lib", "platform/bundledpython"):
+        (sdk / part).mkdir(parents=True)
+    (sdk / "bin" / "gcloud.cmd").write_text('"%CLOUDSDK_PYTHON%" "%~dp0\\..\\lib\\gcloud.py" %*\n')
+    (sdk / "lib" / "gcloud.py").write_text("")
+    env = {"PATH": os.pathsep.join([str(azure / "wbin"), str(sdk / "bin")]), "PATHEXT": ".EXE;.CMD"}
+    assert winpath.cli_command("az", env, windows=True) is None                    # no python.exe yet
+    (azure / "python.exe").write_bytes(b"")
+    assert winpath.cli_command("az", env, windows=True) == [str(azure / "python.exe"), "-IBm", "azure.cli"]
+    assert winpath.cli_command("gcloud", env, windows=True) is None                # no bundled Python
+    (sdk / "platform" / "bundledpython" / "python.exe").write_bytes(b"")
+    assert winpath.cli_command("gcloud", env, windows=True) == [
+        str(sdk / "platform" / "bundledpython" / "python.exe"), str(sdk / "lib" / "gcloud.py")]
+    (azure / "wbin" / "az.cmd").write_text("@echo something else %*\n")            # not the Azure CLI's own
+    assert winpath.cli_command("az", env, windows=True) is None
+    (azure / "wbin" / "az.exe").write_bytes(b"")                                    # a program itself: run as it is
+    assert [p.lower() for p in winpath.cli_command("az", env, windows=True)] == [str(azure / "wbin" / "az.exe").lower()]

@@ -132,6 +132,50 @@ def sqlite_uri(path, query: str) -> str:
 BATCH = (".BAT", ".CMD")        # run by cmd.exe, which reads their arguments as commands
 
 
+MAX_BATCH = 64 * 1024                 # bytes of a CLI's batch file read to see what it runs
+
+
+def cli_command(name: str, environ=None, windows: bool | None = None) -> list[str] | None:
+    """The command that runs the Azure CLI ("az") or the Google Cloud CLI ("gcloud"), with no batch file: the program
+    itself where it is one, else (on Windows, where both are batch files, az.cmd and gcloud.cmd) the CLI's own Python
+    entry point, found beside its batch file, as that file runs it (the Windows first-class item of 2026-12-04):
+
+    - az: the Azure CLI's ..\\python.exe with `-IBm azure.cli`, taken only when az.cmd itself runs `azure.cli`;
+    - gcloud: the Cloud SDK's bundled ..\\platform\\bundledpython\\python.exe with ..\\lib\\gcloud.py.
+
+    None when neither is there. The batch file is read, never run: cmd.exe would read arguments as commands."""
+    def look(**kw):
+        return program(name, **kw) if environ is None and windows is None else program(name, environ, windows, **kw)
+
+    found = look()
+    if found is not None:
+        return [found]
+    script = look(scripts=True)
+    return None if script is None else script_entry(name, script)
+
+
+def script_entry(name: str, script: str) -> list[str] | None:
+    """The entry point a CLI's batch file (`script`, az.cmd or gcloud.cmd) runs, without the batch file (cli_command),
+    or None when it is not the layout and text of the CLI's own installer."""
+    folder = os.path.dirname(script)
+    try:
+        with open(script, "rb") as fh:
+            text = fh.read(MAX_BATCH).decode("utf-8", "replace")
+    except OSError:
+        return None
+    if name == "az":
+        python = os.path.normpath(os.path.join(folder, "..", "python.exe"))
+        if os.path.isfile(python) and "azure.cli" in text:
+            return [python, "-IBm", "azure.cli"]
+    elif name == "gcloud":
+        root = os.path.normpath(os.path.join(folder, ".."))
+        python = os.path.join(root, "platform", "bundledpython", "python.exe")
+        entry = os.path.join(root, "lib", "gcloud.py")
+        if os.path.isfile(python) and os.path.isfile(entry) and "gcloud.py" in text:
+            return [python, entry]
+    return None
+
+
 def program(name: str, environ=None, windows: bool | None = None, scripts: bool = False) -> str | None:
     """A program on the PATH, as an absolute path, or None. On Windows, never one found only in the current folder:
     shutil.which (as CreateProcess) looks there first, so a git.exe or 7z.exe in the folder cdexp was started from (an
