@@ -116,6 +116,54 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261211b: 14dd905b (named 2026-12-11)
+
+The fifth named build: the signed evidence seal, `crypto-inventory`, the post-quantum release signature, every ZFS
+checksum, RAID-Z3, and the Azure and Google Cloud commands on Windows. Commit
+`14dd905bd71ea39bdb330954204130eac40b9327`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run`, parts one after another | 4,449 passed, 0 failed, 0 errors, 37 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261211`'s run | 536 of 536 | 44.2 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` | 4,453 passed, 0 failed, 0 errors, 33 skipped, 0 ResourceWarnings | 15 of 15 met, the same as the 5c66cea5 run (159 outcomes) | 536 of 536 | 31.6 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | per-commit set only, so far | 692 passed, 0 failed, 10 skipped | not yet run | not yet run | 8.2 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | not yet run | | | | |
+
+The Mac's 37 skips are the same count as at `stable-20261211`: Windows-only cases (9), no Postgres named here (5),
+data fetched over the network or kept elsewhere (AFF4, L01, AD1, FTK, AWS, Microsoft's cab: 19, in 8 lines of the log), unrar
+not installed here (2), and one volume being enough (2). Windows x64's 33 skips are the same as at 5c66cea5's run,
+compared reason by reason there; that run's list is kept on that machine for the next comparison.
+
+**The candidates before it:** `5436751b` (the Mac's run: `seal` had no page on the docs site, its section filed
+under the wrong heading of cli.md; fixed in `722a7a8e`) and `5c66cea5` (x64's run: tsp.py's SHA-2 digest call not
+listed in `test_legacy_hashes.py`, whose lane had not run there; fixed in `14dd905b`, with a test holding tsp's
+digests to SHA-2). Neither was named. Windows ARM64's per-commit set passed both.
+
+**What it carries since `stable-20261211`:**
+
+- **The evidence seal** (`cdexp seal`, `--seal` on `cp`, `collect`, the `preserve` commands and `case close`):
+  ML-DSA-87 and Ed25519 together over a canonical statement; the key encrypted under a passphrase; an RFC 3161
+  timestamp only when asked, with the authority's chain checked given its roots. The seal's name is reserved in
+  export folders.
+- **`crypto-inventory`**: certificates, private key types, SSH, nginx and Apache TLS settings (with includes and
+  links, bounded), disk encryption, Windows certificate stores; each classed by what breaks it.
+- **The ML-DSA-87 release signature** beside Ed25519, required from 0.1.1 (`release/pq-signers.json`).
+- **ZFS**: Skein and Edon-R checksums computed (cdexp's own Python, as BLAKE3); RAID-Z3 with up to three disks
+  missing; a deduplicated dataset checked.
+- **Windows**: `az` and `gcloud` run through their own Python entry points, never their batch files; gcloud on the
+  Python `gcloud.cmd` would choose where the SDK bundles none (ARM64).
+- `tools/ci.py`'s validation compare takes only an earlier run that finished its validation.
+- Docs: the README's ZFS lines, a section on hashes, seals and post-quantum cryptography, credits for the ZFS
+  sources and the cryptography standards, and a Seals section in docs/forensics/evidence-handling.md.
+
+**Checked on real installs, outside the suite:** `doctor` and `az version` / `gcloud version` through cdexp on Windows
+11 x64 (Azure CLI 2.94.1, Cloud SDK 595.0.0) and ARM64 (Azure CLI 2.94.1, x64 under emulation; Cloud SDK 594.0.1,
+on the PATH's Python), no account signed in.
+
+**Open at this build:** dRAID is not read. Not verified by any run: the cloud commands against live accounts on
+Windows (a read-only Azure and Google Cloud check on x64 is planned, the owner signing in); ZFS pools other than those
+made on Ubuntu's OpenZFS 2.2.2 for the tests; a signed or packaged build.
+
 ### stable-20261211: 2f96828c (named 2026-12-11)
 
 The fourth named build: the post-quantum evidence review's fixes, SHA-384 beside SHA-256, and ZFS read whole
