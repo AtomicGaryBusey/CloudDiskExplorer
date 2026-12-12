@@ -133,7 +133,7 @@ def test_az_and_gcloud_run_through_their_own_python_never_their_batch_files(tmp_
     assert [p.lower() for p in winpath.cli_command("az", env, windows=True)] == [str(azure / "wbin" / "az.exe").lower()]
 
 
-def test_gcloud_without_a_bundled_python_runs_on_the_python_gcloud_cmd_would_choose(tmp_path):
+def test_gcloud_without_a_bundled_python_runs_on_the_python_gcloud_cmd_would_choose(tmp_path, monkeypatch):
     """The RTX ARM64 session, 2026-12-11: the ARM64 Cloud SDK (594.0.1) bundles no Python, and gcloud.cmd then takes
     CLOUDSDK_PYTHON, else the first python on the PATH, the Store's WindowsApps stub passed over; with -S unless
     CLOUDSDK_PYTHON_SITEPACKAGES is set. A CLOUDSDK_PYTHON that is no absolute path to a program is refused."""
@@ -161,6 +161,7 @@ def test_gcloud_without_a_bundled_python_runs_on_the_python_gcloud_cmd_would_cho
     chosen.write_bytes(b"")
     assert winpath.cli_command("gcloud", {**env, "CLOUDSDK_PYTHON": f'"{chosen}"'}, windows=True) == [
         str(chosen), "-S", entry]
+    monkeypatch.chdir(chosen.parent)                             # a python.exe in the current folder: not taken
     assert winpath.cli_command("gcloud", {**env, "CLOUDSDK_PYTHON": "python.exe"}, windows=True) is None
     assert winpath.cli_command("gcloud", {**env, "PATH": os.pathsep.join([str(sdk / "bin"), str(store)])},
                                windows=True) is None             # only the Store's stub: refused
