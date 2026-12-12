@@ -363,6 +363,7 @@ def tls_config(inv: Inventory) -> None:
     read: dict = {}                                    # target path -> the links that enable it
     queue: deque = deque()                             # (row, depth, named by an include)
     queued: set = set()
+    named_by_include: set = set()                      # paths an include names: read whatever their name
     for folder in TLS_FOLDERS:
         if inv.reader.live(folder) is None:
             continue
@@ -382,12 +383,12 @@ def tls_config(inv: Inventory) -> None:
                     queued.add(row["path"])
                     queue.append((row, 0, False))
     done: set = set()
-    followed = 0
+    followed, stopped = 0, False
     while queue:
         row, depth, named = queue.popleft()
         # a file found by walking a folder and named like a certificate or a page is not a configuration; one an
         # include names is read whatever its name (the review of ad30e1e6)
-        if row["path"] in done or (not named and row["path"].endswith(SKIP_WALKED)):
+        if row["path"] in done or (not (named or row["path"] in named_by_include) and row["path"].endswith(SKIP_WALKED)):
             continue
         if len(done) >= MAX_TLS_FILES:
             inv.notes.append(f"more than {MAX_TLS_FILES} web server configuration files: the rest not read")
@@ -404,12 +405,17 @@ def tls_config(inv: Inventory) -> None:
         if len(patterns) > 200:
             inv.notes.append(f"{row['path']}: {len(patterns)} include lines: the first 200 followed")
         for pattern in patterns[:200]:
+            # past the cap no include is followed, but every file already queued (each walked one) is still read
+            # (the review of 692e2b04: the cap cleared the queue, dropping walked files unread)
+            if stopped:
+                break
             followed += 1
             if followed > MAX_INCLUDES:
-                inv.notes.append(f"more than {MAX_INCLUDES} includes followed: the rest not")
-                queue.clear()
+                inv.notes.append(f"more than {MAX_INCLUDES} includes followed: those after not followed")
+                stopped = True
                 break
             for target in _glob(inv, pattern, row["path"]):
+                named_by_include.add(target["path"])   # also when it was queued already, by the walk
                 if target["path"] not in queued:
                     queued.add(target["path"])
                     queue.append((target, depth + 1, True))

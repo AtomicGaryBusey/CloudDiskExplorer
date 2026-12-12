@@ -227,3 +227,20 @@ def test_includes_are_bounded_and_an_included_file_is_read_whatever_its_name(tmp
     rows, notes = cryptoinv.find(None, None, ix)
     assert any(r["source"].startswith("/srv/tls.html") and r["algorithm"] == "TLSv1" for r in rows)
     assert any("not followed: four levels of includes deep" in n for n in notes)
+
+
+def test_an_included_file_in_the_walked_folder_is_read_and_the_cap_drops_no_walked_file(tmp_path, monkeypatch):
+    """The review of 692e2b04: a file inside /etc/nginx named like a certificate (.pem) was queued by the walk with
+    its name filter, and an include naming it did not lift that, so it was skipped; and the include cap cleared the
+    queue, dropping walked files unread. Now an include marks its file wherever it was queued, and the cap stops
+    only the following of includes."""
+    contents = {"/etc/nginx/a.conf": b"include /etc/nginx/tls-settings.pem;\n",
+                "/etc/nginx/tls-settings.pem": b"ssl_protocols TLSv1;\n",
+                "/etc/nginx/z.conf": b"ssl_protocols TLSv1.1;\n"}
+    ix = _volume(tmp_path, monkeypatch, contents)
+    rows, _notes = cryptoinv.find(None, None, ix)
+    assert any(r["source"].startswith("/etc/nginx/tls-settings.pem") and r["algorithm"] == "TLSv1" for r in rows)
+    monkeypatch.setattr(cryptoinv, "MAX_INCLUDES", 0)
+    rows, notes = cryptoinv.find(None, None, ix)
+    assert any(r["source"].startswith("/etc/nginx/z.conf") and r["algorithm"] == "TLSv1.1" for r in rows)
+    assert any("includes followed: those after not followed" in n for n in notes)
