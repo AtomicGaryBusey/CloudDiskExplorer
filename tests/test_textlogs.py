@@ -288,6 +288,17 @@ MIRC = (b"\r\nSession Start: Fri Aug 20 23:58:34 2004\r\nSession Ident: #Elite.H
         b"[00:01] <bob> after midnight\r\nSession Close: Sat Aug 21 00:02:05 2004\r\n")
 
 
+MIRC_INI = (b"[chanfolder]\nn0=#Beginner\n[ident]\nactive=yes\nuserid=evil\n[dirs]\nlogdir=logs\\\n[mirc]\n"
+            b"user=Mini Me\nemail=none@of.ya\nnick=Mr\nanick=mrevilrulez\nnick=not the first\n"
+            b"host=Undernet: US, CA, LosAngelesSERVER:losangeles.ca.us.undernet.org:6660GROUP:Undernet\n")
+
+
+def test_a_mirc_ini_without_an_identity_and_a_hostile_one():
+    assert textlogs.mirc_ini("[mirc]\nnick=\n[options]\nn0=1\n") == {}
+    found = textlogs.mirc_ini("[mirc]\nhost=" + "x" * 100_000 + "\nnick=" + "[" * 10_000)
+    assert len(found["server_line"]) == 500 and "server" not in found and len(found["nick"]) == 500
+
+
 def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_record(tmp_path, monkeypatch):
     """The MCP server's eval round r1203 asked for mIRC's logs (the Hacking Case keeps twelve in Program Files\\mIRC\\
     logs). A line's [HH:MM] takes its date from the session's start line, a day on where the clock passes midnight;
@@ -296,12 +307,13 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
     from cdexp import zoneofrecord
 
     folder = "/Program Files/mIRC/logs"
-    contents = {f"{folder}/#Elite.Hackers.UnderNet.log": MIRC, f"{folder}/notes.txt": b"not a log"}
+    contents = {f"{folder}/#Elite.Hackers.UnderNet.log": MIRC, f"{folder}/notes.txt": b"not a log",
+                "/Program Files/mIRC/mirc.ini": MIRC_INI}
     rows = [("/", None, "", "dir", 0, 1, 0)]
     for path in ("/Program Files", "/Program Files/mIRC", folder):
         rows.append((path, path.rsplit("/", 1)[0] or "/", path.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
     for path, data in contents.items():
-        rows.append((path, folder, path.rsplit("/", 1)[1], "file", len(data), 20 + len(rows), 0))
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[1], "file", len(data), 20 + len(rows), 0))
     ix = Index(tmp_path / "i")
     ix._reset()
     ix._insert(rows)
@@ -318,6 +330,16 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
         assert midnight["time_local"] == "2004-08-21T00:01:00" and midnight["user"] == "bob"
         assert midnight["host"] == "#Elite.Hackers" and "to the minute" in midnight["year_from"]
         assert next(r for r in rows_out if "glib" in r["message"])["user"] == "mrevilrulez"
+        # the identity mIRC was set up with, from its mirc.ini (the MCP server's round r1212), as the Hacking Case's
+        (ident,) = result.summary["mirc_identities"]
+        assert {k: ident[k] for k in ("nick", "alternate_nick", "full_name", "email", "server", "network",
+                                      "ident_userid", "log_folder")} == {
+            "nick": "Mr", "alternate_nick": "mrevilrulez", "full_name": "Mini Me", "email": "none@of.ya",
+            "server": "losangeles.ca.us.undernet.org:6660", "network": "Undernet", "ident_userid": "evil",
+            "log_folder": "logs\\"}
+        assert any(n.startswith("mIRC set up in /Program Files/mIRC/mirc.ini: nick Mr, alternate mrevilrulez, full "
+                                "name Mini Me, email none@of.ya, server losangeles.ca.us.undernet.org:6660 (Undernet)")
+                   for n in result.notes)
         if utc:
             assert midnight["time"].startswith(utc) and any("zone of record America/Chicago" in n for n in result.notes)
         else:

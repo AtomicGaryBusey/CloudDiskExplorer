@@ -3517,6 +3517,12 @@ rest. The local clock is put on UTC with the volume's zone of record (its Window
 of 20 August 2004, UnderNet, EFnet and AfterNET channels, on Central time, among them `#Elite.Hackers` and
 `#ISO-WAREZ`, and Mr. Evil's own lines as `mrevilrulez`.
 
+When mIRC's logs are read, each `mirc.ini` on the volume gives the identity mIRC was set up with, in
+`summary.mirc_identities` and a note: `nick`, `alternate_nick`, `full_name` and `email` from its `[mirc]` section, the
+server (`server`, `network`, and `server_line` as written) from its `host` line, `ident_userid` from `[ident]` and
+`log_folder` from `[dirs]`. On the Hacking Case: nick `Mr`, alternate `mrevilrulez`, full name `Mini Me`, email
+`none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-mirc-ini`.
+
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by
 ...", "Received disconnect from ...", sshd's "maximum authentication attempts exceeded", and "message repeated N

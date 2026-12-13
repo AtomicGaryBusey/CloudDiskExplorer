@@ -54,6 +54,36 @@ MIRC_SESSION = re.compile(r"^Session (?P<what>Start|Close): (?:[A-Z][a-z]{2}) (?
 MIRC_LINE = re.compile(r"^\[(?P<h>\d\d):(?P<m>\d\d)(?::(?P<s>\d\d))?\] (?P<rest>.*)$")
 MIRC_NICK = re.compile(r"^<[~&@%+]?(?P<nick>[^>\s]{1,64})> ")
 MIRC_IDENT = re.compile(r"^Session Ident: (?P<ident>\S{1,200})")
+MAX_MIRC_INI = 1 << 20          # bytes of a mirc.ini read
+MAX_MIRC_VALUE = 500
+
+
+def mirc_ini(text: str) -> dict:
+    """The identity mIRC was set up with, from its mirc.ini: [mirc]'s full name (user), email, nick and alternate nick
+    (anick), its server (host: "description SERVER:name:port GROUP:network"), [ident]'s userid, and [dirs]'s logdir;
+    {} where none is set (the MCP server's round r1212: the agent rebuilt the nicknames from the logs' free text)."""
+    section, found = None, {}
+    wanted = {("mirc", "user"): "full_name", ("mirc", "email"): "email", ("mirc", "nick"): "nick",
+              ("mirc", "anick"): "alternate_nick", ("mirc", "host"): "server_line", ("ident", "userid"): "ident_userid",
+              ("dirs", "logdir"): "log_folder"}
+    for line in text.splitlines()[:100_000]:
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()[:64]
+            continue
+        key, sep, value = line.partition("=")
+        name = wanted.get((section, key.strip().lower())) if sep else None
+        if name and value.strip() and name not in found:
+            found[name] = value.strip()[:MAX_MIRC_VALUE]
+    if "server_line" in found:
+        line = found["server_line"]
+        before, _, after = line.partition("SERVER:")
+        server, _, group = after.partition("GROUP:")
+        if after:
+            found["server"] = server.strip() or None
+            found["network"] = group.strip() or None
+            found["server_description"] = before.strip() or None
+    return found
 RSYSLOG_START = re.compile(r"rsyslogd(?:\[\d+\])?: \[origin software=\"rsyslogd\"[^\]]*\] start")
 
 

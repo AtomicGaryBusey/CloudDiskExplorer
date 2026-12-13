@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: the identity mIRC was set up with (2026-12-13)
+- With mIRC's logs, each `mirc.ini` gives the nick, alternate nick, full name, email and server it was set up with
+  (`summary.mirc_identities`). Asked in the MCP server's eval round r1212.
+
 ### mail: Outlook Express messages from the user's own accounts (2026-12-13)
 - `from_owner` on an Outlook Express store takes the user's mail and news accounts from their NTUSER.DAT (Internet
   Account Manager), so a news post is known as the user's own. Asked in the MCP server's eval round r1212.

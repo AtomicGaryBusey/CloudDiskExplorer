@@ -5615,6 +5615,29 @@ def run_text_logs(session, opts, log) -> Result:
                                 f"written once and not each with its time: repeated gives each one's N, and address "
                                 f"and user are the repeated message's. To count events, count such a line as its "
                                 f"repeated, and every other line as 1")
+        # The identity mIRC was set up with, from each mirc.ini on the volume, when mIRC's logs were read (the MCP
+        # server's round r1212: the agent rebuilt the nicknames from the logs' free text)
+        if any(_mirc_log(p) for p in found):
+            identities = []
+            for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+                                        "lower(name) = 'mirc.ini' ORDER BY path LIMIT 20"):
+                try:
+                    ident = textlogs.mirc_ini(_read_capped(session, row, textlogs.MAX_MIRC_INI).decode("cp1252",
+                                                                                                       "replace"))
+                except Exception as exc:
+                    problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                    continue
+                if ident:
+                    identities.append({"file": row["path"], **ident})
+            result.summary["mirc_identities"] = identities
+            for ident in identities:
+                result.notes.append(
+                    f"mIRC set up in {cli._printable(ident['file'])}: nick {cli._printable(ident.get('nick') or '-')}"
+                    f", alternate {cli._printable(ident.get('alternate_nick') or '-')}, full name "
+                    f"{cli._printable(ident.get('full_name') or '-')}, email {cli._printable(ident.get('email') or '-')}"
+                    f", server {cli._printable(ident.get('server') or ident.get('server_line') or '-')}"
+                    + (f" ({cli._printable(ident['network'])})" if ident.get("network") else "")
+                    + " (summary.mirc_identities; the logs' own lines say which nick each session used)")
         if mirc_capped[0]:
             result.notes.append(f"mIRC logs: the first {MAX_MIRC_LOGS} found were read and the rest were not: give a "
                                 f"mIRC/logs folder as PATH to read its logs")
