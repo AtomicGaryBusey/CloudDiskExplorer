@@ -62,7 +62,7 @@ findings fixed the same day. Left, each to confirm before changing:
   owner's `offset` and `disk_offset`; clock-changes' `new_time`, `user`, `source`; forte-agent's `server` and `note`;
   tcc's `database`; `note` in xfs-deleted, yara, spotlight and launched. Not audited: commands with no column
   constant (accounts, network, usb, system, stat, find, ls, check-image, cloud commands), the rest of gui.md.
-  (system and accounts done 2026-12-13: their JSON keys named against the code.)
+  (system, accounts, and network's Windows part done 2026-12-13: their JSON keys named against the code.)
 
 ## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
 

@@ -1833,6 +1833,16 @@ NetworkList, the wireless networks of Wireless Zero Configuration (`WZCSVC\Param
 preferred network (`Static#0000`, `Static#0001`, ...) with its SSID, the access point's MAC (BSSID) and the mode
 (infrastructure, ad hoc or automatic), on the adapter of that GUID, and which one was last in use (`ActiveSettings`).
 
+In `--json` (and the API's `found`), a Windows finding has `artifact` (the SYSTEM hive), `software` (the SOFTWARE
+hive read beside it, or `software_error`), `computer_name`, `host_name`, `domain`, `control_set`, `adapters`,
+`profiles` and `notes`. Each adapter: `guid`, `key`, `written`, `connection_name`, `description`, `has_address`,
+`dhcp`, `addresses`, `subnet_masks`, `gateways`, `dns_servers`, `domain`, `dhcp_server`, `lease_obtained`,
+`lease_expires` (UTC), `earlier_dhcp_address` where a static adapter kept one, `notes`, and `earlier_networks` (each
+with `key`, `written` and the same address fields). Each profile: `source` (`NetworkList`, or `WZC` on XP), `name`,
+`description`, `guid`, `key`, `written`, `type`, `category`, `created_local`, `last_connected_local` (local time)
+and `signatures` (each `gateway_mac`, `dns_suffix`, `first_network` and `managed`); a WZC one `value`, `bssid`,
+`mode` and `active`.
+
 **Each MAC address** (an adapter's, a gateway's, an access point's) comes with what it says about itself, in
 `mac_info`, `gateway_mac_info` or `bssid_info` in `--json`, and beside it in the text:
 
