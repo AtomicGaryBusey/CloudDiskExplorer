@@ -3100,6 +3100,13 @@ This is an inference too, and `timeline --clock-corrected` does not correct thes
 have written the same times rightly. On the Windows 10 desktop the MCP server examined, a jump from 19:58 to 00:58
 came after records of 00:17 and 00:46.
 
+One change logged by both logs (the System log's Kernel-General 1 and the Security log's 4616, their old and new times
+within 2 s of each other) is one row: `also_in` names the other record, whose process and account the row takes in.
+`summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
+time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a
+time recorded inside a window was written on the clock that change set. Which clock was right is what
+`wrong_since`, `already_past_old` and `stamped_early` weigh; the windows only say which times one change touched.
+
 Columns not named above: `logged`, `new_time`, `source`, `user`, `log` and `record` beside `old_time`, `reason` and `process`.
 
 ### packages

@@ -7665,7 +7665,8 @@ def run_shellbags(session, opts, log) -> Result:
 
 
 CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
-                 "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "source", "reason", "process", "user", "log", "record"]
+                 "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record"]
+CLOCK_SAME_NS = 2_000_000_000   # a change's old and new times from both logs within this of each other: one change
 STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
 
 
@@ -7792,7 +7793,7 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "jump_seconds": jump, "large": big, "wrong_since": None, "logged_again": None,
                                  "already_past_old": None, "slow_since": None, "stamped_early": None,
                                  "past_old_by": None,
-                                 "events_in_window": None,
+                                 "events_in_window": None, "also_in": None,
                                  "source": source,
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
                                  "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
@@ -7903,6 +7904,63 @@ def run_clock_changes(session, opts, log) -> Result:
                 record, at = after[0]
                 change["slow_since"] = _ns_text(at)
                 change["stamped_early"] = sum(1 for r, when in stretch if r >= record and when <= old)
+        # One change logged by both logs (Kernel-General 1 and Security 4616, within a second or two of each other):
+        # one row, the other record named in also_in and its process and account taken in (the MCP server's round
+        # r1212: the Data Leakage PC's change read as two)
+        merged = set()
+        # (old, new) in CLOCK_SAME_NS steps -> log -> its indices in order, with a pointer past those used or passed:
+        # each candidate looked at once (a log of thousands of changes stays linear: the review of 2026-11-12)
+        buckets: dict = {}
+        for i, (change, old, new) in enumerate(changes):
+            if old is not None and new is not None:
+                buckets.setdefault((old // CLOCK_SAME_NS, new // CLOCK_SAME_NS), {}).setdefault(
+                    change["log"], [[], 0])[0].append(i)
+        for i, (change, old, new) in enumerate(changes):
+            if i in merged or old is None or new is None:
+                continue
+            found_j = None
+            for bo in (-1, 0, 1):
+                for bn in (-1, 0, 1):
+                    for path, held in buckets.get((old // CLOCK_SAME_NS + bo, new // CLOCK_SAME_NS + bn), {}).items():
+                        if path == change["log"]:
+                            continue
+                        indices = held[0]
+                        while held[1] < len(indices) and (indices[held[1]] <= i or indices[held[1]] in merged):
+                            held[1] += 1
+                        if held[1] < len(indices):
+                            j = indices[held[1]]
+                            other, o2, n2 = changes[j]
+                            if abs(o2 - old) <= CLOCK_SAME_NS and abs(n2 - new) <= CLOCK_SAME_NS and (
+                                    found_j is None or j < found_j):
+                                found_j = j
+            if found_j is not None:
+                other = changes[found_j][0]
+                merged.add(found_j)
+                change["also_in"] = f"{other['source']} (record {other['record']})"
+                for key in ("process", "user", "reason"):
+                    if change.get(key) in (None, "") and other.get(key) not in (None, ""):
+                        change[key] = other[key]
+        changes = [c for k, c in enumerate(changes) if k not in merged]
+        # Each large change's window: from it to the next large change, the times written on the clock it set,
+        # moved by jump_seconds from the clock before it: which times a change touched, in wall-clock terms (the MCP
+        # server's round r1212: which of my times are shifted, and by how much)
+        bigs = sorted(((old, new, c) for c, old, new in changes if c["large"] and old is not None and new is not None),
+                      key=lambda t: (t[2]["logged"] or "", t[2]["record"] or 0))
+        windows = []
+        for k, (old, new, c) in enumerate(bigs):
+            until = bigs[k + 1][0] if k + 1 < len(bigs) else None
+            windows.append({"from": _ns_text(new), "until": _ns_text(until) if until is not None else None,
+                            "clock_moved_seconds": round((new - old) / 1e9), "change_logged": c["logged"],
+                            "change": f"{c['source']} (record {c['record']})"})
+        result.summary["affected_windows"] = windows
+        if windows:
+            result.notes.append(f"{len(windows)} window(s) of times written on a clock a large change set "
+                                f"(summary.affected_windows): from each change's new time to the next large change's "
+                                f"old time, the clock read clock_moved_seconds from the one before it; a time "
+                                f"recorded in a window was written on that clock, which of the two was right being "
+                                f"another question (wrong_since, already_past_old)")
+        if merged:
+            result.notes.append(f"{len(merged)} change(s) logged by both logs given once, the other record in also_in")
         spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:

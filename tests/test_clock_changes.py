@@ -348,3 +348,31 @@ def test_a_set_back_logged_only_in_security_explains_a_later_forward_jumps_recor
     rows = run(system, [])
     assert rows[("System.evtx", 8)]["slow_since"].startswith("2021-04-29T10:15:00")
     assert rows[("System.evtx", 8)]["past_old_by"] is None
+
+
+def test_one_change_from_both_logs_is_one_row_and_the_windows_are_given(monkeypatch):
+    """The MCP server's round r1212: the Data Leakage PC's change read as two rows (System's Kernel-General 1 and
+    Security's 4616), and the Windows 10 runs could not tell which of their times a jump touched. One change logged by
+    both is one row (also_in names the other record, its process and account taken in); summary.affected_windows
+    gives each large change's window, to the next large change, with how far the clock moved."""
+    old, new = "2021-04-29T19:58:39Z", "2021-04-30T00:58:42Z"
+    later_old, later_new = "2021-05-01T10:00:00Z", "2021-05-01T08:00:00Z"
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+                _rec(1, "Microsoft-Windows-Kernel-General", 1, {"OldTime": old, "NewTime": new, "Reason": 3}),
+                _rec(2, "Microsoft-Windows-Kernel-General", 1, {"OldTime": later_old, "NewTime": later_new})],
+            "/Windows/System32/winevt/Logs/Security.evtx": [
+                _rec(7, "Microsoft-Windows-Security-Auditing", 4616,
+                     {"PreviousTime": "2021-04-29T19:58:40Z", "NewTime": "2021-04-30T00:58:42Z",
+                      "ProcessName": "C:\\Windows\\System32\\VBoxService.exe", "SubjectUserName": "SYSTEM"})]}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = {r["record"]: r for r in result.rows}
+    assert set(rows) == {1, 2}                                   # 7 is 1's change, logged again
+    assert rows[1]["also_in"] == "Security log, 4616 (record 7)" and rows[1]["process"].endswith("VBoxService.exe")
+    assert rows[1]["reason"] == 3 and rows[2]["also_in"] is None
+    first, second = result.summary["affected_windows"]
+    assert first["from"].startswith("2021-04-30T00:58:42") and first["until"].startswith("2021-05-01T10:00:00")
+    assert first["clock_moved_seconds"] == 18003 and second["clock_moved_seconds"] == -7200 and second["until"] is None
+    assert any("given once, the other record in also_in" in n for n in result.notes)

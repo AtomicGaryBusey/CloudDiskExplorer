@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: one row per change, and the windows each touched (2026-12-12)
+- A clock change logged by both the System and the Security log is one row (`also_in`); `summary.affected_windows`
+  gives each large change's window and how far it moved the clock. Asked in the MCP server's eval round r1212.
+
 ### ext-deleted: leave out a folder, or the earlier files (2026-12-12)
 - `--exclude GLOB` leaves out deleted inodes whose folder or likely path matches (a service's churn), before reading
   their data; `--no-earlier-files` leaves out the earlier-file rows, each inode's row counting them in
