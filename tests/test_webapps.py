@@ -103,6 +103,41 @@ def test_hostile_configuration_is_read_without_error(tmp_path, monkeypatch):
     assert webapps._version("define('VERSION', '7.26');", webapps.MARKERS[0][2]) == "7.26"
 
 
+def test_packaged_applications_removed_ones_and_the_servers_packages(tmp_path, monkeypatch):
+    """The MCP server's round r1212, as the OSDFCon web server has it: phpMyAdmin and phpPgAdmin installed as packages
+    and removed (phpmyadmin's configuration left in /etc/phpmyadmin, the conf-enabled link gone), Drupal 7 packaged in
+    /usr/share/drupal7, phpPgAdmin's Apache file in Apache 2.2's conf.d, and Apache's and PHP's versions."""
+    status = (b"Package: apache2\nStatus: install ok installed\nVersion: 2.4.7-1ubuntu4.9\n\n"
+              b"Package: php5\nStatus: install ok installed\nArchitecture: all\nVersion: 5.5.9+dfsg-1ubuntu4.14\n\n"
+              b"Package: php5-json\nStatus: install ok installed\nVersion: 1.3.2-2build1\n\n"
+              b"Package: nginx\nStatus: deinstall ok config-files\nVersion: 1.4.6\n\n"
+              b"Package: phpmyadmin\nStatus: deinstall ok config-files\nVersion: 4:4.0.10-1\n\n"
+              b"Package: phppgadmin\nStatus: deinstall ok config-files\nVersion: 5.1-1\n")
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": status,
+        "/etc/phpmyadmin/apache.conf": b"Alias /phpmyadmin /usr/share/phpmyadmin\n",
+        "/etc/apache2/conf.d/pgadmin": b"Alias /pg /srv/pg\n",
+        "/srv/pg/libraries/lib.inc.php": b"<?php\n$appVersion = '5.1';\n",
+        "/usr/share/drupal7/includes/bootstrap.inc": DRUPAL})
+    rows, notes = webapps.find(session.volume, session.disk, session.index)
+    by = {(r["application"], r["folder"]): r for r in rows}
+    assert by[("Drupal", "/usr/share/drupal7")]["named_by"] == "the drupal7 package's folder, whether configured or not"
+    assert by[("phpPgAdmin", "/srv/pg")]["named_by"].startswith("Apache Alias (/etc/apache2/conf.d/pgadmin:1)")
+    gone = by[("phpMyAdmin", "/usr/share/phpmyadmin")]
+    assert gone["version"] == "4:4.0.10-1" and gone["named_by"] == "the phpmyadmin package (dpkg: deinstall ok config-files)"
+    assert gone["note"] == ("its folder is not on this volume; its configuration is left in /etc/phpmyadmin: the "
+                            "package removed, not served now (packages lists when)")
+    assert by[("phpPgAdmin", "/usr/share/phppgadmin")]["note"].startswith("its folder is not on this volume: the")
+    servers = {r["application"]: r["version"] for r in rows if r["named_by"] == webapps.SERVER_SOURCE}
+    assert servers == {"apache2": "2.4.7-1ubuntu4.9", "php5": "5.5.9+dfsg-1ubuntu4.14"}     # not nginx: removed
+    assert ("WordPress", "/usr/share/wordpress") not in by       # no package, no folder, no configuration: no row
+    result = ops.run_webapps(session, types.SimpleNamespace(), lambda m: None)
+    assert {k: result.summary[k] for k in ("applications", "server_packages", "removed_packages", "folders_without")} \
+        == {"applications": 2, "server_packages": 2, "removed_packages": 2, "folders_without": 0}
+    assert any(n.startswith("2 known application(s) by their own files, 0 folder(s)") and
+               "2 packaged application(s) removed, not served now" in n for n in result.notes)
+
+
 def test_the_api_names_the_feature(server):
     """An MCP server offers an analysis only where the cdexp it talks to names it in /api/info's features."""
     features = server.json("GET", "/api/info")["features"]

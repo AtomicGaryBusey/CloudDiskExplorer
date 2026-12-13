@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### webapps: packaged applications, removed ones, and the server's and PHP's versions (2026-12-13)
+- Packaged applications' folders are read whether configured or not; one removed is a row saying so, with dpkg's
+  version; the web server's and PHP's packages are rows with their versions; Apache 2.2's conf.d is read. Asked in
+  the MCP server's eval round r1212.
+
 ### system on Linux (2026-12-13)
 - `cdexp system` summarises a Linux root: distribution, host name, zone, the kernels installed, each boot the kernel
   logged with the kernel it ran, and dated clues to the install. Asked in the MCP server's eval round r1212.

@@ -3233,7 +3233,7 @@ cdexp webapps [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 Where it looks: every document root and alias the web server's configuration names (Apache's `sites-enabled`,
-`conf-enabled`, `apache2.conf`, `httpd.conf` and `conf.d`, links followed as Apache follows them; nginx's
+`conf-enabled`, Apache 2.2's `/etc/apache2/conf.d`, `apache2.conf`, `httpd.conf` and `conf.d`, links followed as Apache follows them; nginx's
 `sites-enabled`, `conf.d` and `nginx.conf`: `DocumentRoot`, `Alias`, `ScriptAlias`, `root`, `alias`), the usual roots
 (`/var/www`, `/var/www/html`, `/srv/www`, `/srv/http`, `/usr/share/nginx/html`) whether named or not, and a folder a
 root holds through a link. Under each, an application is found by its marker file, at most three folders down, and
@@ -3246,9 +3246,18 @@ One row per application: `application`, `version`, `folder`, `root`, `named_by` 
 or why the root was read), `marker` (the file the version came from) and `marker_modified`. Every folder directly
 under a root that holds no known application is a row too, with `application` empty and a note to read it: an
 application the table does not know, or files put there by hand. An alias names one application's folder, so its
-own subfolders are not rows. A root the configuration names that is not on the volume is said. Packaged
-applications (Debian's `phpmyadmin`, `drupal7`) are also in [`packages`](#packages); this finds the ones unpacked
-into a web root by hand.
+own subfolders are not rows. A root the configuration names that is not on the volume is said.
+
+**Packaged applications.** The folders a distribution's package puts an application in (`/usr/share/phpmyadmin`,
+`/usr/share/phppgadmin`, `/usr/share/wordpress`, `/usr/share/roundcube`, `/usr/share/mediawiki`,
+`/usr/share/drupal7`) are read whether the configuration names them or not, `named_by` saying so. Where the folder is
+gone but dpkg's status still lists the package, or its configuration folder (`/etc/phpmyadmin` and the like) is left,
+the row says the package was removed and is not served now, with the version dpkg kept (`summary.removed_packages`);
+[`packages`](#packages) says when. **The web server's and PHP's packages** installed now (`apache2`, `apache2-bin`,
+`nginx`, `lighttpd`, `php*`, `libapache2-mod-php*`) are rows too, each with its version from dpkg's status
+(`named_by` `dpkg's status: installed now`, `summary.server_packages`). On the OSDFCon 2019 web server: Apache
+2.4.7-1ubuntu4.9 and PHP 5.5.9+dfsg-1ubuntu4.14, Drupal 7.26 also in `/usr/share/drupal7`, and phpMyAdmin 4.0.10 and
+phpPgAdmin 5.1 removed. Feature `webapps-packaged`.
 
 On the OSDFCon 2019 web server (VulnOSv2): Drupal 7.26 in `/var/www/html/jabc` and OpenDocMan 1.2.7 in
 `/var/www/html/jabcd0cs`, under the `DocumentRoot` that `sites-enabled/000-default.conf` (a link to

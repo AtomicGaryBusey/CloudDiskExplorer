@@ -28,7 +28,8 @@ MAX_ROOTS = 64
 MAX_ROWS = 2000
 MAX_LINKS = 8                 # links followed to a configuration file
 
-APACHE_CONFIG = ("/etc/apache2/sites-enabled", "/etc/apache2/conf-enabled", "/etc/apache2/apache2.conf",
+APACHE_CONFIG = ("/etc/apache2/sites-enabled", "/etc/apache2/conf-enabled", "/etc/apache2/conf.d",
+                 "/etc/apache2/apache2.conf",
                  "/etc/httpd/conf/httpd.conf", "/etc/httpd/conf.d", "/etc/apache2/httpd.conf")
 NGINX_CONFIG = ("/etc/nginx/sites-enabled", "/etc/nginx/conf.d", "/etc/nginx/nginx.conf")
 USUAL_ROOTS = ("/var/www", "/var/www/html", "/srv/www", "/srv/http", "/usr/share/nginx/html")
@@ -53,6 +54,22 @@ MARKERS = [
     ("MediaWiki", "includes/DefaultSettings.php", [r"\$wgVersion\s*=\s*'([^']{1,40})'"]),
     ("Roundcube", "program/include/iniset.php", [r"define\(\s*'RCMAIL_VERSION'\s*,\s*'([^']{1,40})'"]),
 ]
+# Applications a distribution packages: (application, package, its folder, its configuration folder). A package's
+# folder is read whether the web server's configuration names it or not; a folder gone with its configuration left
+# is a removed package, said (the MCP server's round r1212: phpMyAdmin and phpPgAdmin, packaged, were not listed)
+PACKAGED = [("phpMyAdmin", "phpmyadmin", "/usr/share/phpmyadmin", "/etc/phpmyadmin"),
+            ("phpPgAdmin", "phppgadmin", "/usr/share/phppgadmin", "/etc/phppgadmin"),
+            ("WordPress", "wordpress", "/usr/share/wordpress", "/etc/wordpress"),
+            ("Roundcube", "roundcube-core", "/usr/share/roundcube", "/etc/roundcube"),
+            ("MediaWiki", "mediawiki", "/usr/share/mediawiki", "/etc/mediawiki"),
+            ("Drupal", "drupal7", "/usr/share/drupal7", "/etc/drupal")]
+# The web server's and PHP's packages, as dpkg's status lists them installed (the MCP server's round r1212: "not the
+# Apache or PHP versions")
+SERVER_PACKAGES = re.compile(r"^(?:apache2|apache2-bin|nginx|nginx-(?:core|full|light|extras)|lighttpd|"
+                             r"php\d{0,2}(?:\.\d{1,2})?(?:-(?:cli|fpm|common|cgi))?|libapache2-mod-php\d{0,2}(?:\.\d{1,2})?)$")
+SERVER_SOURCE = "dpkg's status: installed now"
+REMOVED_NOTE = ": the package removed, not served now (packages lists when)"
+MAX_STATUS = 64 << 20
 WEBMIN = ("/usr/share/webmin/version", "/usr/libexec/webmin/version", "/etc/webmin/version")
 
 APACHE_LINE = re.compile(r"^\s*(DocumentRoot|Alias|AliasMatch|ScriptAlias)\s+(.+?)\s*$", re.IGNORECASE)
@@ -162,6 +179,12 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
         if row is not None and row["kind"] == "dir":
             roots.setdefault(root, []).append("a usual web root, whether configured or not")
             aliases.discard(root)
+    packages_status = _dpkg(reader)
+    for app, package, folder, _ in PACKAGED:
+        row = reader.resolve(folder)
+        if row is not None and row["kind"] == "dir" and folder not in roots:
+            roots[folder] = [f"the {package} package's folder, whether configured or not"]
+            aliases.add(folder)
     for root in list(roots):     # a folder a root holds through a link: read where it leads, as the server does
         top = reader.resolve(root)
         if top is None or top["kind"] != "dir":
@@ -233,7 +256,44 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
                          "named_by": "its own server (port 10000 by default)", "marker": path,
                          "marker_modified": files_time(row["mtime"]), "note": None})
             break
+    for app, package, folder, config in PACKAGED:
+        if reader.resolve(folder) is not None:
+            continue
+        status, version = packages_status.get(package, (None, None))
+        left = reader.resolve(config)
+        if status is None and left is None:
+            continue
+        rows.append({"application": app, "version": version, "folder": folder, "root": None,
+                     "named_by": f"the {package} package" + (f" (dpkg: {status})" if status else ""),
+                     "marker": None, "marker_modified": None,
+                     "note": "its folder is not on this volume" + (f"; its configuration is left in {config}"
+                                                                    if left is not None else "")
+                             + REMOVED_NOTE})
+    for package in sorted(packages_status):
+        status, version = packages_status[package]
+        if SERVER_PACKAGES.match(package) and status.endswith(" installed"):
+            rows.append({"application": package, "version": version, "folder": None, "root": None,
+                         "named_by": SERVER_SOURCE, "marker": "/var/lib/dpkg/status", "marker_modified": None,
+                         "note": "the web server's or PHP's package"})
     return rows[:MAX_ROWS], notes
+
+
+def _dpkg(reader: Reader) -> dict:
+    """package -> (Status, Version) from dpkg's status, {} where there is none."""
+    from . import packages
+
+    row = reader.live("/var/lib/dpkg/status")
+    if row is None or row["kind"] != "file":
+        return {}
+    if (row["size"] or 0) > MAX_STATUS:
+        reader.notes.append(f"/var/lib/dpkg/status: {row['size']} bytes, larger than {MAX_STATUS}: not read")
+        return {}
+    try:
+        text = b"".join(files.stream(reader.volume, reader.disk, row))[:MAX_STATUS].decode("utf-8", "replace")
+    except Exception as exc:
+        reader.notes.append(f"/var/lib/dpkg/status: not read: {str(exc)[:200]}")
+        return {}
+    return {name: (status or "", version) for name, _, version, status in packages.dpkg_status(text)}
 
 
 def files_time(ns) -> str | None:

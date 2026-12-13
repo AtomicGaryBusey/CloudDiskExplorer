@@ -8091,14 +8091,21 @@ def run_webapps(session, opts, log) -> Result:
 
     log("reading the web server's configuration and its roots")
     rows, notes = webapps.find(session.volume, session.disk, session.index)
-    found = [r for r in rows if r["application"]]
+    servers = [r for r in rows if r["named_by"] == webapps.SERVER_SOURCE]
+    removed = [r for r in rows if r["application"] and (r["note"] or "").endswith(webapps.REMOVED_NOTE)]
+    found = [r for r in rows if r["application"] and r["named_by"] != webapps.SERVER_SOURCE and r not in removed]
     result = _simple_result("webapps", WEBAPP_COLUMNS, lambda result: iter(rows))
-    result.summary.update(applications=len(found), folders_without=len(rows) - len(found),
-                          roots=len({r["root"] for r in rows if r["root"]}))
+    result.summary.update(applications=len(found), folders_without=len(rows) - len(found) - len(servers) - len(removed),
+                          roots=len({r["root"] for r in rows if r["root"]}), server_packages=len(servers),
+                          removed_packages=len(removed))
     result.notes.extend(notes)
-    result.notes.append(f"{len(found)} known application(s) by their own files, {len(rows) - len(found)} folder(s) "
+    result.notes.append(f"{len(found)} known application(s) by their own files, "
+                        f"{result.summary['folders_without']} folder(s) "
                         f"under a root holding none (read them: an application the table does not know, or files "
-                        f"put there by hand); packaged ones are in `packages` too")
+                        f"put there by hand); packaged ones are in `packages` too"
+                        + (f"; {len(servers)} row(s) are the web server's and PHP's packages installed now, with "
+                           f"their versions (dpkg's status)" if servers else "")
+                        + (f"; {len(removed)} packaged application(s) removed, not served now" if removed else ""))
     return result
 
 
