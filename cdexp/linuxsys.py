@@ -44,7 +44,8 @@ def _row(index, path: str):
     return rows[0] if rows else None
 
 
-def _text(volume, disk, row, cap: int, notes: list) -> str | None:
+def _text(volume, disk, row, cap: int, notes: list, read: list | None = None) -> str | None:
+    """The file's text, at most cap bytes (a .gz's unpacked); read, when given, gets the bytes read added to it."""
     if row is None or row["kind"] != "file":
         return None
     if (row["size"] or 0) > cap:
@@ -62,6 +63,8 @@ def _text(volume, disk, row, cap: int, notes: list) -> str | None:
             if len(data) > cap:
                 notes.append(f"{row['path']}: more than {cap} bytes uncompressed; not read")
                 return None
+        if read is not None:
+            read[0] += len(data)            # bytes, before decoding: what the caps are in
         return data.decode("utf-8", "replace")
     except Exception as exc:     # a damaged or crafted file: one note, not a failure
         notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
@@ -141,13 +144,14 @@ def find_system(volume, disk, index) -> list[dict]:
     found_boots, count, journal = [], 0, _row(index, "/var/log/journal")
     logs = [row for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
                                             "parent_path = '/var/log' ORDER BY path") if LOGS.match(row["name"])]
-    read_bytes, skipped = 0, []
+    read_bytes, skipped = [0], []
     for number, row in enumerate(logs):
-        if number >= MAX_LOG_FILES or len(found_boots) >= MAX_BOOTS or read_bytes >= MAX_LOG_TOTAL:
+        if number >= MAX_LOG_FILES or len(found_boots) >= MAX_BOOTS or read_bytes[0] >= MAX_LOG_TOTAL:
             skipped.append(row["path"])
             continue
-        text = _text(volume, disk, row, min(MAX_LOG, MAX_LOG_TOTAL - read_bytes), notes)
-        read_bytes += len(text or "")       # decompressed: what was read, a .gz's unpacked size
+        # the total in bytes read, a .gz's unpacked: counted before decoding, where a character can be four bytes
+        # (the commit security review of bc22161e)
+        text = _text(volume, disk, row, min(MAX_LOG, MAX_LOG_TOTAL - read_bytes[0]), notes, read_bytes)
         if text:
             kept, in_all = boots(text, row["path"], MAX_BOOTS - len(found_boots))
             found_boots += kept

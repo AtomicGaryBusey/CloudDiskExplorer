@@ -124,3 +124,11 @@ def test_kernel_logs_are_capped_in_number_bytes_and_unpacked_size(tmp_path, monk
     (found,) = linuxsys.find_system(None, None, _volume(tmp_path / "c", monkeypatch, small))
     assert [b["kernel"] for b in found["boots"]] == ["1", "2"]
     assert linuxsys.key_values("A" * 100 + "=1\nB=" + "\"" * 3) == {"B": "\""}
+    # bytes, not characters: 4-byte characters fill the total four times as fast (the commit security review of
+    # bc22161e)
+    wide = {"/etc/os-release": b"ID=ubuntu\n",
+            "/var/log/kern.log": ("[    0.000000] Linux version 1 " + "\U0001F600" * 20 + "\n").encode(),
+            "/var/log/kern.log.1": b"[    0.000000] Linux version 2\n"}
+    monkeypatch.setattr(linuxsys, "MAX_LOG_TOTAL", len(wide["/var/log/kern.log"]))
+    (found,) = linuxsys.find_system(None, None, _volume(tmp_path / "d", monkeypatch, wide))
+    assert [b["kernel"] for b in found["boots"]] == ["1"]
