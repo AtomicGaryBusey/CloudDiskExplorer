@@ -59,3 +59,5 @@ def test_a_recovered_message_has_an_identifier_message_takes():
     alone. Each now has `unused@OFFSET`, the offset it was carved from."""
     (m,) = pstcarve.as_messages([{"offset": 123456, "how": "raw", "subject": "s", "message_class": "IPM.Note"}])
     assert m["identifier"] == "unused@123456" and m["orphan"] is True
+    from cdexp.gui import server
+    assert "mail-message-unused" in server.FEATURES          # declared, so a caller knows `message` takes it
