@@ -5923,6 +5923,16 @@ the findings, each with its offset and length on the disk, marked `!`:
 | `the MD5 (SHA-1) of the media differs from the one stored at acquisition` | The image is not the one that was hashed when it was made |
 | `N chunk table(s) failed their checksum; their table2 copy was used` | The data read through the copies; the tables themselves are damaged |
 
+`--json` gives one object: the report's lines as keys, **some with spaces in them**, and `findings`, each
+`{"offset", "length", "what", "finding", "files"}`. For an E01: `image`, `segments`, `media`, `set GUID`, the case
+details as the image stores them (examiner, case number, notes and the like, by their own names), `chunks checked`,
+`damaged chunks`, `md5` and `md5 check`, `sha1` and `sha1 check`, `sha256`, `sha384`, `modern hashes` (what the two
+mean) and `verified` (true only with no damage, no repaired table, no hash that differs, and a stored MD5 or SHA-1 to
+check). For an AFF: `image`, `pages checked`, `damaged pages`, `pages not in the file`, each hash computed and its
+`... check`, and `verified`. For an AFF4: `image`, `chunks checked`, `damaged chunks`, `bytes not read at
+acquisition`, the hashes computed and each stored one's `... check` (by stream), `stored hashes`, `seconds` and
+`verified`.
+
 Under each damaged chunk or unreadable sector range, `files:` names what was there, per volume it falls in: the files
 whose data overlaps it ([`owner`](#owner) answers the same for one offset), deleted ones marked, and on UDF the files
 only earlier versions of the directories still name ([`udf-history`](#udf-history)). When none is there it says what
