@@ -3973,7 +3973,11 @@ libpff finds outside every folder are listed with `orphan` true: these are delet
 `from_owner` says whether a message's sender is the store's own account. That is inferred per store, and a note
 gives each store's address and what it rests on: the address that sent most of the messages in its Sent Items (or
 Sent, or Outbox) folder, when it sent at least half; else, for an Outlook store named after an address (Outlook names
-an `.ost` after its account's), that address. It is empty where no address could be inferred, or the message has no
+an `.ost` after its account's), that address. For an Outlook Express store (`.dbx`), the accounts its user set up,
+mail and news, are taken instead where there are any: each `SMTP Email Address` and `NNTP Email Address` under
+`Software\Microsoft\Internet Account Manager\Accounts` in the user's `NTUSER.DAT`, so a news post (in no Sent
+folder) is the user's own when it came from one of them. On the Hacking Case laptop that is `whoknowsme@sbcglobal.net`,
+and no message in its stores came from it (feature `mail-owner-oe-accounts`). It is empty where no address could be inferred, or the message has no
 sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
 named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
 `.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's

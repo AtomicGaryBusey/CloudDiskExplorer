@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: Outlook Express messages from the user's own accounts (2026-12-13)
+- `from_owner` on an Outlook Express store takes the user's mail and news accounts from their NTUSER.DAT (Internet
+  Account Manager), so a news post is known as the user's own. Asked in the MCP server's eval round r1212.
+
 ### webapps: packaged applications, removed ones, and the server's and PHP's versions (2026-12-13)
 - Packaged applications' folders are read whether configured or not; one removed is a row saying so, with dpkg's
   version; the web server's and PHP's packages are rows with their versions; Apache 2.2's conf.d is read. Asked in

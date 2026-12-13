@@ -6788,6 +6788,51 @@ def _mail_address(m) -> str | None:
     return (found[1] or found[2]).casefold() if found else None
 
 
+OE_ACCOUNTS = "Software\\Microsoft\\Internet Account Manager\\Accounts"
+OE_ADDRESS_VALUES = ("SMTP Email Address", "NNTP Email Address")
+MAX_OE_ACCOUNTS = 200
+
+
+def _oe_accounts(session, user: str | None, cache: dict, problems: list) -> tuple[set, str | None]:
+    """(the addresses of the user's Outlook Express mail and news accounts, the hive they are from): its NTUSER.DAT's
+    Internet Account Manager (the MCP server's round r1212: from_owner was null on every OE store of the Hacking
+    Case laptop, whose news posts are in no Sent folder)."""
+    from . import registry, timezone, winsys
+
+    if not user:
+        return set(), None
+    if user in cache:
+        return cache[user]
+    cache[user] = (set(), None)
+    for base in ("/Documents and Settings", "/Users"):
+        rows = [r for r in session.index.lookup_all(f"{base}/{user}/NTUSER.DAT", case_insensitive=True)
+                if not r["deleted"] and r["kind"] == "file"]
+        if not rows:
+            continue
+        path = rows[0]["path"]
+        try:
+            hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, rows[0])
+            try:
+                root = registry.open_path(hive, OE_ACCOUNTS)
+            except KeyError:            # no Outlook Express accounts set up: none to match, not a problem
+                root = None
+            found = set()
+            for sub in list(root.subkeys())[:MAX_OE_ACCOUNTS] if root is not None else []:
+                for name in OE_ADDRESS_VALUES:
+                    try:
+                        value = registry.value(sub, name)
+                    except Exception:
+                        continue
+                    if isinstance(value, str) and "@" in value:
+                        found.add(value.strip()[:MAX_ADDRESS_TEXT].casefold())
+            cache[user] = (found, path)
+        except Exception as exc:
+            problems.append(f"{cli._printable(path)}: Outlook Express's accounts not read: "
+                            f"{cli._printable(winsys._hive_error(path, exc))}")
+        break
+    return cache[user]
+
+
 def _store_owner(items, path) -> tuple[str | None, str | None]:
     """(the address a store's own account sends from, what says so), or (None, None): the address that sent most of
     the messages in its Sent Items (or Sent, Outbox) folder, when it sent at least half of them; else, for an Outlook
@@ -7011,6 +7056,7 @@ def run_mail(session, opts, log) -> Result:
     problems = []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
     empty, owners = [], []          # stores read that hold no message; each store's own address and its basis
+    oe_cache: dict = {}             # user -> (Outlook Express account addresses, NTUSER.DAT read)
     indexed: dict = {}          # Windows Search's messages on this volume, read once when a message is recovered
 
     def rows(result):
@@ -7057,6 +7103,13 @@ def run_mail(session, opts, log) -> Result:
             if not items:
                 empty.append(path)
             owner, basis = _store_owner(items, path) if items else (None, None)
+            owned = {owner} if owner else set()
+            if items and path.lower().endswith((".dbx", ".mbx")):
+                # Outlook Express: the accounts its user set up, mail and news, in place of the inference
+                accounts, hive_path = _oe_accounts(session, shortcuts.user_of(path), oe_cache, problems)
+                if accounts:
+                    owned, owner = accounts, ", ".join(sorted(accounts))
+                    basis = f"Outlook Express's accounts in {hive_path} (Internet Account Manager)"
             if owner:
                 owners.append(f"{cli._printable(path)}: {cli._printable(owner)}, from {basis}")
             if len(per_store) < MAX_STORES_SUMMARISED:
@@ -7111,8 +7164,8 @@ def run_mail(session, opts, log) -> Result:
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),
-                       "from_owner": None if owner is None or (address := _mail_address(m)) is None
-                       else address == owner,
+                       "from_owner": None if not owned or (address := _mail_address(m)) is None
+                       else address in owned,
                        "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store)

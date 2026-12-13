@@ -397,3 +397,55 @@ def test_the_attachment_note_takes_here_are_those_documents():
     for text in ("Here is my answer to you", "The report is late. Here we are again", "Here you go"):
         assert attachment_note(text, 0) is None, text
     assert attachment_note("Here are those documents", 2) is None
+
+
+def test_outlook_express_messages_from_the_users_own_accounts(tmp_path, monkeypatch):
+    """The MCP server's round r1212 (the Hacking Case laptop): from_owner was null on every Outlook Express store,
+    whose news posts are in no Sent folder. Now the accounts the user set up, mail and news, in their NTUSER.DAT's
+    Internet Account Manager, say which messages are the user's own."""
+    import sys
+
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
+    import hivewriter as hw
+
+    from cdexp import dbx, files as cdfiles
+    from cdexp.index import Index
+
+    root = hw.Key("NTUSER")
+    accounts = root.key("Software").key("Microsoft").key("Internet Account Manager").key("Accounts")
+    accounts.key("00000001").value("Account Name", hw.REG_SZ, "news.example.net").value(
+        "NNTP Email Address", hw.REG_SZ, "WhoKnowsMe@example.net")
+    accounts.key("00000002").value("SMTP Email Address", hw.REG_SZ, "evil@example.org")
+    accounts.key("00000003").value("Account Name", hw.REG_SZ, "Active Directory")     # no address: not one
+    hive = hw.hive(root)
+    user = "/Documents and Settings/Mr. Evil"
+    oe = f"{user}/Local Settings/Application Data/Identities/{{X}}/Microsoft/Outlook Express"
+    stores = {f"{oe}/alt.2600.dbx": [
+        {"folder": "alt.2600", "subject": "mine", "header_from": "Mr. Evil <whoknowsme@example.net>",
+         "newsgroups": "alt.2600"},
+        {"folder": "alt.2600", "subject": "sent mail", "header_from": "<EVIL@example.org>"},
+        {"folder": "alt.2600", "subject": "theirs", "header_from": "Mad <madgal@example.com>"},
+        {"folder": "alt.2600", "subject": "no address", "header_from": "Tony"}],
+        "/Documents and Settings/Nobody/Local Settings/Inbox.dbx": [
+            {"folder": "Inbox", "subject": "elsewhere", "header_from": "<whoknowsme@example.net>"}]}
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/Documents and Settings", "/", "Documents and Settings", "dir", 0, 6, 0),
+            (user, "/Documents and Settings", "Mr. Evil", "dir", 0, 7, 0),
+            (f"{user}/NTUSER.DAT", user, "NTUSER.DAT", "file", len(hive), 8, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(cdfiles, "stream", lambda volume, disk, row, **_: iter([hive]))
+    found = {(p, 0): {"path": p, "deleted": 0} for p in stores}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (found, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: dbx.MAGIC + row["path"].encode())
+    monkeypatch.setattr(dbx, "read", lambda data, name, bodies=False: (
+        [dict(m) for m in stores[data[len(dbx.MAGIC):].decode()]], []))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
+    by = {r["subject"]: r["from_owner"] for r in result.rows}
+    assert by == {"mine": True, "sent mail": True, "theirs": False, "no address": None, "elsewhere": None}
+    (said,) = [n for n in result.notes if n.startswith("from_owner:")]
+    assert "evil@example.org, whoknowsme@example.net, from Outlook Express's accounts in /Documents and Settings/" \
+           "Mr. Evil/NTUSER.DAT (Internet Account Manager)" in said
