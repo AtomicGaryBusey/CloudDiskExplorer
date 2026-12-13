@@ -2911,7 +2911,7 @@ The default PATHs are `/ProgramData/Microsoft/Search/Data/Applications/Windows/W
 an ESE database) and `Windows.db` beside it (Windows 11, SQLite); a folder gives every `Windows.edb` and `Windows.db`
 under it. Windows 11's is read from the image as it is, streamed (a desktop's ran to 14 GB): each item is one
 `WorkId` of its `SystemIndex_1_PropertyStore` table, each property named by `SystemIndex_1_PropertyStore_Metadata`,
-the same properties as the older index's; a `Windows.db-wal` beside it is applied, said in a note. Its layout is as
+the same properties as the older index's; a `Windows.db-wal` beside it is applied, said in a note. One larger than 1 GiB, whose header is not a write-ahead log's or whose page size SQLite cannot have, or with which the database cannot be read, is left out and said, and the database read without it. Its layout is as
 Stroz Friedberg's sidr, dissect.target and SQLECmd's map read it; no Windows 11 image's index has been checked here
 yet (feature `search-index-windows-db`). The index holds
 files and folders (`store` `file`), Outlook folders, messages and attachments (`mapi15`), Internet Explorer history

@@ -317,3 +317,27 @@ def test_an_item_only_in_the_write_ahead_log_is_read(tmp_path, monkeypatch):
     result = ops.run_search_index(session, types.SimpleNamespace(path=None), lambda m: None)
     assert "C:\\only-in-the-wal.txt" in [r["path"] for r in result.rows]
     assert any("its write-ahead log" in n and "applied" in n for n in result.notes)
+    # a damaged one is left out, said, and the database still read (the commit security review of 136dee47)
+    for damaged, why in ((b"\x00" * 64, "no 0x377f0682 header"),
+                         (struct.pack(">III", 0x377F0682, 3007000, 1000) + bytes(52), "page size 1000")):
+        copy["wal"] = damaged
+        result = ops.run_search_index(session, types.SimpleNamespace(path=None), lambda m: None)
+        paths = [r["path"] for r in result.rows]
+        assert "C:\\Users\\alice\\plan.docx" in paths and "C:\\only-in-the-wal.txt" not in paths
+        assert any("write-ahead log not applied" in n and why in n for n in result.notes)
+    # a header that passes and frames that do not: read again without it
+    import dissect.database.sqlite3 as dsq
+
+    copy["wal"] = struct.pack(">III", 0x377F0682, 3007000, 4096) + bytes(52)
+    real = winsearch.read_sqlite
+
+    def failing(fh, notes, with_text=True, wal=None):
+        if wal is not None:
+            raise ValueError("a damaged frame")
+        yield from real(fh, notes, with_text)
+    monkeypatch.setattr(winsearch, "read_sqlite", failing)
+    monkeypatch.setattr(dsq, "WAL", lambda fh: object())
+    result = ops.run_search_index(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert "C:\\Users\\alice\\plan.docx" in [r["path"] for r in result.rows]
+    assert any("read with its write-ahead log failed (a damaged frame): read again without it" in n
+               for n in result.notes)

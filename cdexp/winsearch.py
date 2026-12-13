@@ -203,6 +203,40 @@ def _sqlite_value(raw, kind: str):
     return _value(raw, kind, "<")
 
 
+MAX_WAL = 1 << 30                # bytes of a Windows.db-wal applied: a larger one is left out, said
+WAL_MAGIC = (0x377F0682, 0x377F0683)
+
+
+def open_wal(files_module, volume, row, notes: list):
+    """dissect's WAL for a Windows.db-wal, or None with a note: one larger than MAX_WAL, with a header that is not a
+    WAL's or a page size SQLite cannot have, or that fails to open, is not applied."""
+    import struct
+
+    from dissect.database.sqlite3 import WAL
+
+    size = row["size"] or 0
+    if size > MAX_WAL:
+        notes.append(f"its write-ahead log not applied: {size} bytes, larger than {MAX_WAL}")
+        return None
+    try:
+        fh = files_module.open_entry(volume, row)[0]
+        header = fh.read(32)
+        fh.seek(0)
+        if len(header) < 32:
+            raise ValueError("shorter than a WAL header")
+        magic, _version, page_size = struct.unpack(">III", header[:12])
+        if magic not in WAL_MAGIC:
+            raise ValueError("not a write-ahead log (no 0x377f0682 header)")
+        if page_size < 512 or page_size > 65536 or page_size & (page_size - 1):
+            raise ValueError(f"page size {page_size}, not one SQLite has")
+        wal = WAL(fh)
+    except Exception as exc:
+        notes.append(f"its write-ahead log not applied: {str(exc)[:200]}; the database read as it is")
+        return None
+    notes.append(f"its write-ahead log ({size} bytes) applied")
+    return wal
+
+
 def read_sqlite(fh, notes: list, with_text: bool = True, wal=None):
     """Each item of Windows 11's index, Windows.db (SQLite): SystemIndex_1_PropertyStore's (WorkId, ColumnId, Value)
     rows, one item per WorkId, each column named by SystemIndex_1_PropertyStore_Metadata. Read with dissect's own
