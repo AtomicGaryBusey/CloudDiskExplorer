@@ -739,3 +739,12 @@ def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, 
     monkeypatch.setattr(volmeta, "read", lambda volume: {"fields": {"serial": "CA0C-7A48"}})
     (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert row["usb_volume"] is None
+
+
+def test_a_cd_burning_shell_item_is_named():
+    """The CD burning staging area's shell item (signature 0x4D677541) has no name of its own: it is said what it is,
+    not "<CDBURN>" (TODO's unnamed shell items, 2026-12-12)."""
+    data = root_item() + _item(b"\x00\x00" + struct.pack("<III", 0x4D677541, 0, 0)) + b"\x00\x00"
+    items = list(shellitems.parse_shell_item_list(data))
+    assert type(items[-1]).__name__ == "CDBURN"
+    assert items[-1].name == "CD Burning (files waiting to be written to a disc)"

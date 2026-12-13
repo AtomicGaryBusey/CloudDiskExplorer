@@ -546,11 +546,14 @@ class CONTROL_PANEL_CATEGORY(SHITEM):
 
 
 class CDBURN(SHITEM):
+    """Windows' CD burning staging area (FOLDERID_CDBurning: AppData\\Local\\Microsoft\\Windows\\Burn\\Burn, where
+    files wait to be written to a disc): the item carries no name of its own, only its signature (the TODO's unnamed
+    shell items, 2026-12-12)."""
     STRUCT = c_bag.SHITEM_CDBURN
 
     @property
     def name(self) -> str:
-        return "<CDBURN>"
+        return "CD Burning (files waiting to be written to a disc)"
 
 
 class GAME_FOLDER(SHITEM):
