@@ -1545,7 +1545,11 @@ On ext, a deleted file's name is not in the index: ext keeps it only in the slac
 where a live entry's record grew over it. `ls` of a live folder reads those blocks (up to 1,024) and lists the deleted
 names left there (up to 4,096), after the indexed entries, marked deleted, each with the inode number it named. While
 that inode is a deleted one, its size, times and a fast symlink's target are given, as the last file to hold that
-number left them (most often this name's); otherwise none are. A note on stderr counts them. `--no-deleted` leaves
+number left them (most often this name's); otherwise none are. When several deleted names of the folder give one
+inode, or the name's entry gives another file type than the inode now holds (a file's name on an inode a directory
+holds now: a later file of that number), the inode's size, times, owner and mode are given apart, as
+`inode_fields`, never as the name's own, and with a type that differs nothing is read through it. A note on stderr
+counts them. `--no-deleted` leaves
 them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, a root-owned 18-byte
 symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.
 

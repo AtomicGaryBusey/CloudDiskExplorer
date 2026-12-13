@@ -1040,6 +1040,10 @@ def test_deleted_names_that_share_an_inode_number_say_so():
             extras[name]["carved"]
     assert all("inode_fields" not in e for e in alone)
     assert all(rows[n]["mtime"] is not None for n in rows if n not in ("notes.txt", "other"))
+    # the MCP server's round r1212: the owner, mode and deletion time are the last holder's too, so withheld alike
+    for name in ("notes.txt", "other"):
+        assert extras[name]["uid"] is None and extras[name]["mode"] is None and extras[name]["dtime"] is None
+        assert extras[name]["inode_fields"]["uid"] is not None and extras[name]["inode_fields"]["mode"] is not None
     from cdexp.gui.state import entry_json
 
     shown = entry_json(rows["other"], "ext", None, False)
@@ -1205,3 +1209,32 @@ def test_the_earlier_files_name_live_or_the_latest_deleted_entry():
     assert ops._earlier_name(slack, made) == (b"ofs-lib.so", 90 * 10 ** 9, "latest-deleted-entry-before-reuse")
     assert ops._earlier_name([heard(b"a", "slack", 90), heard(b"b", "slack", 90)], made) == (None, None, None)
     assert ops._earlier_name([heard(b"later", "slack", 150)], made) == (None, None, None)
+
+
+def test_a_deleted_name_whose_inode_now_holds_another_type_is_not_given_its_fields():
+    """The MCP server's round r1212: /tmp/resolvconf.config.LHjPM6, a regular file by its directory entry, was shown
+    with a directory's times, owner and mode, its inode reused by a directory made later. A slack name whose entry's
+    file type differs from its inode's is not given that inode's fields, nor read through it."""
+    from cdexp import cli
+
+    data, facts = _deleted_image(journal=False)
+    data = bytearray(data)
+    fs = _fs(data)
+    bs = fs.block_size
+    folder_block = fs.get("/home/alice").dataruns()[0][0]
+    layout = extdeleted.Layout(fs)
+    gone = next(e for e in extdeleted.dir_entries(layout.read_block(folder_block), layout.inodes_count,
+                                                  layout.filetype) if e["name"] == b"notes.txt")
+    at = folder_block * bs + gone["offset"] + 20
+    struct.pack_into("<IHBB", data, at, facts["inode"], 16, 6, 2)       # a name typed as a directory, the inode a file
+    data[at + 8:at + 14] = b"olddir"
+    fs = _fs(data)
+    volume = types.SimpleNamespace(fs_type="ext", fs=fs)
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    rows = {r["name"]: r for r in slack}
+    extra = json.loads(rows["olddir"]["ntfs"])
+    assert rows["olddir"]["kind"] == "dir" and rows["olddir"]["ref"] is None
+    assert rows["olddir"]["mtime"] is None and rows["olddir"]["size"] is None and extra["uid"] is None
+    assert extra["inode_fields"]["kind"] == "file" and extra["inode_fields"]["modified"].startswith("20")
+    assert "names a directory, but inode" in extra["carved"] and "now holds a file" in extra["carved"]

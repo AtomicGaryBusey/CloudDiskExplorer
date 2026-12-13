@@ -1611,6 +1611,11 @@ MAX_EXT_SLACK_NAMES = 4096      # deleted names one listing gives from a folder'
 MAX_EXT_DIR_BLOCKS = 1024       # directory blocks read for them
 
 
+def _ext_kind(kind: str | None) -> str | None:
+    """A file type as one word, whether a directory entry or an inode gave it ("directory" and "dir" alike)."""
+    return "directory" if kind in ("dir", "directory") else kind
+
+
 def _ext_row(number: int | None, inode: dict, path: str, name: str, extra: dict, kind: str | None = None) -> dict:
     """`number` None: a name whose inode another file holds now, or none: no ref, so nothing reads that file's contents
     or fields as this name's (the commit security review of 26779b6)."""
@@ -1781,19 +1786,35 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         path = f"{folder['path'].rstrip('/')}/{name}"
         extra = {"carved": EXT_SLACK_NOTE + why, "inode": number, "inode_names": sharing.get(number, 1),
                  "block": block, "offset_in_block": found["offset"]}
-        if ref is not None and sharing.get(number, 0) > 1:
-            # several names, one inode's fields: kept, as the inode's, and not shown as each name's own (the MCP
-            # server's round r1204: /tmp's ccK6FJ39.s and ca-certificates.template, both on inode 1177373, read as
-            # sharing one file's times and size)
-            extra["inode_fields"] = {"size": held["size"], "created": _time_full(held["crtime"], nine=True)
+        # The entry's own type (ext4's dirent file type) against the inode's: a regular file's name whose inode a
+        # directory holds now is not that directory (the MCP server's round r1212: /tmp/resolvconf.config.LHjPM6 shown
+        # with a directory's times, owner and mode, its inode 1177366 reused by a directory made after the name)
+        mismatch = (ref is not None and found["type"] is not None and held.get("kind") is not None
+                    and _ext_kind(found["type"]) != _ext_kind(held["kind"]))
+        if mismatch:
+            extra["carved"] += (f". This entry names a {found['type']}, but inode {number} now holds a "
+                                f"{held['kind']}: a later file of that number, not this name's; its fields are given "
+                                f"as inode_fields, not as this name's, and nothing is read through it")
+        if ref is not None and (sharing.get(number, 0) > 1 or mismatch):
+            # several names, or a later file of another type, one inode's fields: kept, as the inode's, and not
+            # shown as this name's own, its owner and mode too (the MCP server's round r1204: /tmp's ccK6FJ39.s and
+            # ca-certificates.template, both on inode 1177373, read as sharing one file's times and size; round
+            # r1212: their times were withheld but their owner still given)
+            extra["inode_fields"] = {"kind": held.get("kind"), "size": held["size"],
+                                     "created": _time_full(held["crtime"], nine=True)
                                      if held.get("crtime") is not None else None,
                                      "modified": _time_full(held["mtime"], nine=True)
                                      if held.get("mtime") is not None else None,
                                      "changed": _time_full(held["ctime"], nine=True)
                                      if held.get("ctime") is not None else None,
                                      "accessed": _time_full(held["atime"], nine=True)
-                                     if held.get("atime") is not None else None}
-            held = dict(held, size=None, crtime=None, mtime=None, ctime=None, atime=None)
+                                     if held.get("atime") is not None else None,
+                                     "uid": held.get("uid"), "gid": held.get("gid"), "mode": held.get("mode_octal"),
+                                     "links": held.get("links"), "dtime": held.get("dtime")}
+            held = dict(held, size=None, crtime=None, mtime=None, ctime=None, atime=None, uid=None, gid=None,
+                        mode_octal=None, links=None, dtime=None)
+            if mismatch:
+                ref = None      # the directory's (or other file's) contents are not this name's
         _say_live_namesake(extra, named.get(found["name"]), path)
         out.append(_ext_row(ref, held, path, name, extra, found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "

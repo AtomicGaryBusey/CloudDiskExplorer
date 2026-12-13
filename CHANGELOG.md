@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext deleted names in `ls` no longer wear a later file's fields (2026-12-12)
+- A deleted name from an ext folder's slack whose inode now holds another type of file (a later directory) is given
+  that inode's fields only apart (`inode_fields`), and nothing is read through it; for names sharing an inode the
+  owner, mode and deletion time are set apart with the times. Asked in the MCP server's eval round r1212.
+
 ### Compressed RTF bodies of carved mail (2026-12-12)
 - `mail`: a message recovered from a PST or OST's unused space whose body is only compressed RTF has it decompressed
   ([MS-OXRTFCP], CRC checked) and turned into text; before, the note said it was kept and not read.

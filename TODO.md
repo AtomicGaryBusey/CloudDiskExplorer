@@ -649,7 +649,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 - **The MCP server's eval round r1212 (2026-12-12, the deployed pair stable-20261212 + mcp-stable-20261212, 3 runs of
   the 6 cases, opus-5-5; asked coverage 26/26 in all 3, unasked 2.17, no leaks, no invented facts, no hash slips; 30.8
   min a set from 48.8, the W10 index 44-48 s from 141-147 s; evidence in the server's private eval data,
-  scores/r1212/score-r1212.md section 4b).** cdexp-side friction: 1. ext slack names in `ls` carry a later file's
+  scores/r1212/score-r1212.md section 4b).** cdexp-side friction: 1. (done 2026-12-12: a type differing between entry and
+  inode, and shared inodes' owner too, given apart as inode_fields) ext slack names in `ls` carry a later file's
   size, times and owner (Linux 3/3; the server flags those rows itself); 2. ext-deleted noise across an inode's
   generations; 3. text-logs continuation lines taking the previous line's time (decided 2026-11-04 to keep, with
   time_from/time_before, unless the owner reopens it); 4. Linux coverage: persistence units in /lib, packaged
