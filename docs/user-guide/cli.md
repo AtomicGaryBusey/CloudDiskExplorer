@@ -1963,6 +1963,18 @@ B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2.
 desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
 Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
 
+In `--json` (and the API's `found`), a finding has `artifact` (the SYSTEM hive), `software` (or `software_error`),
+`setupapi`, `control_set`, `devices`, `mounted`, `volume_names`, `portable_devices`, `mount_points` and `notes`.
+Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vid`, `pid`, `serial`,
+`serial_from_device`, `friendly_name`, `installed`, `first_installed`, `last_arrival`, `last_removal`,
+`setupapi_first_install_local`. Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
+`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `device_key` (the device of that serial),
+`volume_guid` and `drive_letter`. Each volume name: `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
+`paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,
+`drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `mount_paired_by`). Each portable device: `key`,
+`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `device_key` and
+its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `share` and `drive_letter`.
+
 **macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
 
 ### system
