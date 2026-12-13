@@ -95,6 +95,32 @@ def test_not_a_linux_root_and_a_journald_only_one(tmp_path, monkeypatch):
 
 
 def test_hostile_lines_are_bounded():
-    assert linuxsys.boots("May  4 17:40:01 h kernel: [    0.000000] Linux version " + "x" * 10_000, "l") == []
-    assert linuxsys.boots("[ " + " " * 50_000 + "0.000000] Linux version 1", "l") == []
+    assert linuxsys.boots("May  4 17:40:01 h kernel: [    0.000000] Linux version " + "x" * 10_000, "l") == ([], 0)
+    assert linuxsys.boots("[ " + " " * 50_000 + "0.000000] Linux version 1", "l") == ([], 0)
+    # boots past the room counted, not kept (the commit security review of 5b293432)
+    kept, count = linuxsys.boots("[    0.000000] Linux version 1\n" * 10, "l", 3)
+    assert len(kept) == 3 and count == 10
+
+
+def test_kernel_logs_are_capped_in_number_bytes_and_unpacked_size(tmp_path, monkeypatch):
+    """The commit security review of 5b293432: every kern.log.N.gz was read, each to 64 MiB, and every boot kept."""
+    monkeypatch.setattr(linuxsys, "MAX_LOG_FILES", 2)
+    monkeypatch.setattr(linuxsys, "MAX_LOG", 1000)
+    contents = {"/etc/os-release": b"ID=ubuntu\n",
+                "/var/log/kern.log": b"[    0.000000] Linux version 1\n",
+                "/var/log/kern.log.1": b"[    0.000000] Linux version 2\n",
+                "/var/log/kern.log.2.gz": gzip.compress(b"[    0.000000] Linux version 3\n"),
+                "/var/log/kern.log.3.gz": gzip.compress(b"\n" * 5000)}       # small, unpacks past the cap
+    (found,) = linuxsys.find_system(None, None, _volume(tmp_path, monkeypatch, contents))
+    assert [b["kernel"] for b in found["boots"]] == ["1", "2"]
+    (said,) = [n for n in found["notes"] if "kernel log(s) not read" in n]
+    assert said.startswith("2 kernel log(s) not read") and "/var/log/kern.log.2.gz" in said
+    monkeypatch.setattr(linuxsys, "MAX_LOG_FILES", 64)
+    (found,) = linuxsys.find_system(None, None, _volume(tmp_path / "b", monkeypatch, contents))
+    assert any("kern.log.3.gz: more than 1000 bytes uncompressed; not read" in n for n in found["notes"])
+    # the total counts the unpacked bytes: a .gz of 31 bytes unpacked, 3 x 31 past a total of 70
+    monkeypatch.setattr(linuxsys, "MAX_LOG_TOTAL", 70)
+    small = {k: v for k, v in contents.items() if not k.endswith(".3.gz")}
+    (found,) = linuxsys.find_system(None, None, _volume(tmp_path / "c", monkeypatch, small))
+    assert [b["kernel"] for b in found["boots"]] == ["1", "2"]
     assert linuxsys.key_values("A" * 100 + "=1\nB=" + "\"" * 3) == {"B": "\""}

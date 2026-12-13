@@ -23,7 +23,9 @@ from . import files
 
 MAX_ETC_FILE = 1 << 20          # os-release, lsb-release, hostname and the like: larger is not read
 MAX_LOG = 64 << 20              # a kernel log, decompressed: larger is not read
-MAX_BOOTS = 2000
+MAX_BOOTS = 2000                # boots listed; past it they are counted, not kept
+MAX_LOG_FILES = 64              # kernel logs read, in name order (kern.log, kern.log.1, ...): the rest named in a note
+MAX_LOG_TOTAL = 512 << 20       # bytes of kernel logs read in all (the commit security review of 5b293432)
 MAX_KERNELS = 500
 MAX_LINE = 4096
 LOGS = re.compile(r"^(?:kern\.log|syslog|messages|dmesg)(?:\.\d+)?(?:\.gz)?$")
@@ -50,9 +52,16 @@ def _text(volume, disk, row, cap: int, notes: list) -> str | None:
         return None
     try:
         data = b"".join(files.stream(volume, disk, row))
-        if row["name"].endswith(".gz"):
-            from . import packages
-            data = packages.decompress(data, row["name"])[:cap]
+        if row["name"].endswith(".gz"):     # decompressed to the cap and no further: a small .gz can unpack to GBs
+            import gzip
+            import io
+
+            from . import seeking
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
+                data = seeking.read_at_most(fh, cap + 1)
+            if len(data) > cap:
+                notes.append(f"{row['path']}: more than {cap} bytes uncompressed; not read")
+                return None
         return data.decode("utf-8", "replace")
     except Exception as exc:     # a damaged or crafted file: one note, not a failure
         notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
@@ -73,15 +82,19 @@ def key_values(text: str | None) -> dict:
     return found
 
 
-def boots(text: str, source: str) -> list[dict]:
-    found = []
+def boots(text: str, source: str, room: int = MAX_BOOTS) -> tuple[list[dict], int]:
+    """The boots of one log, at most room of them kept, and how many it has in all."""
+    found, count = [], 0
     for line in text.splitlines():
         if len(line) > MAX_LINE or "Linux version" not in line:
             continue
         match = BOOT.match(line)
         if match:
-            found.append({"logged": match["when"], "host": match["host"], "kernel": match["kernel"], "log": source})
-    return found
+            count += 1
+            if len(found) < room:
+                found.append({"logged": match["when"], "host": match["host"], "kernel": match["kernel"],
+                              "log": source})
+    return found, count
 
 
 def find_system(volume, disk, index) -> list[dict]:
@@ -125,17 +138,28 @@ def find_system(volume, disk, index) -> list[dict]:
                 name = child["name"][len(prefix):]
                 kernels.setdefault(name, []).append(child["path"])
     finding["kernels"] = [{"kernel": k, "found": v} for k, v in sorted(kernels.items())]
-    found_boots, journal = [], _row(index, "/var/log/journal")
-    for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND parent_path = "
-                                "'/var/log' ORDER BY path"):
-        if LOGS.match(row["name"]):
-            text = _text(volume, disk, row, MAX_LOG, notes)
-            if text:
-                found_boots += boots(text, row["path"])
-    finding["boots_count"] = len(found_boots)
-    finding["boots"] = found_boots[:MAX_BOOTS]
-    if len(found_boots) > MAX_BOOTS:
-        notes.append(f"{len(found_boots)} boots logged: the first {MAX_BOOTS} listed")
+    found_boots, count, journal = [], 0, _row(index, "/var/log/journal")
+    logs = [row for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
+                                            "parent_path = '/var/log' ORDER BY path") if LOGS.match(row["name"])]
+    read_bytes, skipped = 0, []
+    for number, row in enumerate(logs):
+        if number >= MAX_LOG_FILES or len(found_boots) >= MAX_BOOTS or read_bytes >= MAX_LOG_TOTAL:
+            skipped.append(row["path"])
+            continue
+        text = _text(volume, disk, row, min(MAX_LOG, MAX_LOG_TOTAL - read_bytes), notes)
+        read_bytes += len(text or "")       # decompressed: what was read, a .gz's unpacked size
+        if text:
+            kept, in_all = boots(text, row["path"], MAX_BOOTS - len(found_boots))
+            found_boots += kept
+            count += in_all
+    if skipped:
+        notes.append(f"{len(skipped)} kernel log(s) not read (at most {MAX_LOG_FILES} files and {MAX_LOG_TOTAL} "
+                     f"bytes in all, or {MAX_BOOTS} boots already found): " + ", ".join(skipped[:20])
+                     + (" ..." if len(skipped) > 20 else ""))
+    finding["boots_count"] = count
+    finding["boots"] = found_boots
+    if count > len(found_boots):
+        notes.append(f"{count} boots logged in the logs read: the first {len(found_boots)} listed")
     if found_boots:
         notes.append("boots: the \"Linux version\" line each boot's kernel writes at 0.000000, as the logs have it: "
                      "syslog's time is the system's local clock without a year (the log file's own times bound it)")
