@@ -831,3 +831,19 @@ def test_prefetch_says_whether_the_program_was_on_this_volume_and_where(tmp_path
     (row,) = [r for r in ops.run_prefetch(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(path=None),
                                           lambda m: None).rows]
     assert row["executable_on_this_volume"] is False and row["executable_path_here"] is None
+
+
+def test_a_prefetch_volume_with_no_creation_time_says_what_to_do(tmp_path, monkeypatch):
+    """The MCP server's round r1212: FILEZILLA.EXE's volume 712D-AD43 had no creation time and no explanation. Such a
+    volume says the file gives none, and to match its serial against usb's and lnk's; a dated one says nothing."""
+    exe = "\\VOLUME{0000000000000000-712dad43}\\FILEZILLA.EXE"
+    contents = {"/Windows/Prefetch/FILEZILLA.EXE-00000001.pf": _scca(
+        17, "FILEZILLA.EXE", names=(exe,), pf_hash=1,
+        volumes=(("\\VOLUME{0000000000000000-712dad43}", 0x712DAD43, 0), ("\\DEVICE\\HARDDISKVOLUME1", 0x1C2D3E4F,
+                                                                         T0 - 10 ** 15)))}
+    (row,) = list(ops.run_prefetch(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(path=None),
+                                   lambda m: None).rows)
+    undated, dated = row["volumes"]
+    assert undated["serial"] == "712D-AD43" and undated["created"] is None
+    assert "no usable creation time" in undated["note"] and "`usb`'s and `lnk`'s volume serials" in undated["note"]
+    assert dated["created"] is not None and "note" not in dated

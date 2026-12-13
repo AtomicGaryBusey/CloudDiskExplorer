@@ -659,7 +659,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   every flow; 8. (done 2026-12-12, cdexp's wording; the server maps "carve" to a byte search and a range export) fat-orphans and
   check-disk messages suggest `carve`, which is no API kind (DL r1, r3); 9. exFAT diff
   moves paired without `deleted`; 10. Windows: prefetch \VOLUME{} paths (done 2026-12-12: executable_on_this_volume, executable_path_here), the
-  FileZilla volume, others. 11. (done 2026-12-12: `unused@OFFSET`) recovered messages had
+  FileZilla volume (done 2026-12-12: an undated volume's note), others. 11. (done 2026-12-12: `unused@OFFSET`) recovered messages had
   no identifier, so `mail --message` could not read one alone (the DL PC's, 3 of 3 runs).
 - **The MCP server's eval round r1205 (2026-12-03, MCP f21cfa9 on cdexp 7b1601b0; asked coverage 26 of 26 in every
   run, the first full score; no leaks, no invented facts; evidence in the server's private eval data,

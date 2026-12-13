@@ -4316,7 +4316,8 @@ within that volume), `executable_on_this_volume` (whether that serial is this vo
 either is unknown) and `executable_path_here` (the executable's path on this volume as the index has it, when it is
 there; a filter on the `\VOLUME{...}` text matches nothing across files, its first half differing), `prefetch_hash` (as in the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
 Windows 8 on, most recent first), `volumes` (each volume's `serial`, as `dir` shows it, `created` and
-`device_path`), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same
+`device_path`; one the file gives no usable creation time also a `note`: match its serial against `usb`'s and
+`lnk`'s), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same
 executable name read here did; null when there is no other), `files` (with `--files`: the files the program loaded in its first ten seconds, at most 1024;
 empty otherwise, as the lists make rows long) and `files_total` (how many),
 `file` (the `.pf` file), `compressed`, and `note` (what could not be read). In CSV, the lists are compact JSON. A file

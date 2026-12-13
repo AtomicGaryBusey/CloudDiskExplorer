@@ -5951,6 +5951,9 @@ def run_logins(session, opts, log) -> Result:
 
 # -- prefetch --------------------------------------------------------------------------------------------
 
+PREFETCH_NO_CREATED = ("the prefetch file gives no usable creation time for this volume (zero, or out of range), so "
+                       "it is not dated here; match its serial against `usb`'s and `lnk`'s volume serials to find "
+                       "which volume it was")
 PREFETCH_COLUMNS = ["executable", "executable_path", "executable_volume", "executable_volume_serial",
                     "executable_relative", "executable_on_this_volume", "executable_path_here", "prefetch_hash", "version", "run_count", "last_run", "run_times",
                     "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
@@ -6107,7 +6110,10 @@ def run_prefetch(session, opts, log) -> Result:
                    "version": pf.version,
                    "run_count": pf.run_count, "last_run": times[0] if times else None, "run_times": times,
                    "volumes": [{"serial": v.serial, "created": cli._time_full(v.created_ns)
-                                if v.created_ns is not None else None, "device_path": v.device_path}
+                                if v.created_ns is not None else None, "device_path": v.device_path,
+                                # what a volume with no creation time is, said rather than left bare (the MCP
+                                # server's round r1212: FILEZILLA.EXE's 712D-AD43 had none, and no explanation)
+                                **({"note": PREFETCH_NO_CREATED} if v.created_ns is None else {})}
                                for v in pf.volumes],
                    "loaded_only_here": only,
                    "files": pf.files if with_files else None, "files_total": pf.files_total, "file": path,
