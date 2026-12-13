@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: Forté Agent in the Analyze menu (2026-12-13)
+- Windows artifacts ▸ Forté Agent news… runs `forte-agent`, which the GUI's API served with no menu item (found by
+  the docs audit).
+
 ### diff-root: the images into_images would open, with their logical sizes (2026-12-13)
 - `GET .../diff-root?images=1` lists the disk images under the root, each with its file and logical size (read from
   its headers), so a client can size a hashed `into_images` diff. Asked by the MCP server (round r1212).

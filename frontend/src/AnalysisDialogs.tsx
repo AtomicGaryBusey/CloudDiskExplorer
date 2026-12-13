@@ -114,6 +114,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   webapps: "Web applications",
   "clock-changes": "Clock changes",
   burns: "Disc burns",
+  "forte-agent": "Forté Agent news",
   launched: "Programs run",
   "zfs-history": "ZFS pool history",
   "crypto-inventory": "Cryptography inventory",
@@ -160,6 +161,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
   { kind: "diff", label: "Compare with…", icon: <SplitVertical16Regular />, hint: "cdexp diff: files added, removed and modified" },
   { group: "Windows artifacts", kind: "evtx", label: "Event logs…", icon: <DocumentSearch16Regular />, hint: "cdexp evtx: Windows event logs (.evtx, and XP's .evt), filtered by event ID, provider and time; records the header no longer counts are recovered" },
+  { group: "Windows artifacts", kind: "forte-agent", label: "Forté Agent news…", icon: <DocumentSearch16Regular />, hint: "cdexp forte-agent: Forté Agent, the Windows newsreader: the account (a saved password said as saved, never given), the groups subscribed, its folders, and each full article kept, marked where it is the account's own post" },
   { group: "Windows artifacts", kind: "burns", label: "Disc burns…", icon: <History16Regular />, hint: "cdexp burns: disc burns that left staging files (DAT, FIL and POST#####.tmp) in the change journal, grouped into burns, with the cdrom driver's events; the burn type is not inferred" },
   { group: "Windows artifacts", kind: "clock-changes", label: "Clock changes…", icon: <History16Regular />, hint: "cdexp clock-changes: each change of the system clock Windows logged (Kernel-General 1, Security 4616), with the jump and who made it; large jumps flagged" },
   { group: "Windows artifacts", kind: "prefetch", label: "Prefetch…", icon: <History16Regular />, hint: "cdexp prefetch: each Prefetch file's executable, run count, last run times, volumes and loaded files" },
@@ -630,6 +632,7 @@ export function AnalysisDialog({
       case "webapps":
       case "clock-changes":
       case "burns":
+      case "forte-agent":
       case "launched":
       case "zfs-history":
       case "crypto-inventory":

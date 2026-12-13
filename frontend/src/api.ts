@@ -276,6 +276,7 @@ export type AnalysisKind =
   | "webapps"
   | "clock-changes"
   | "burns"
+  | "forte-agent"
   | "hashset"
   | "launched"
   | "zfs-history"
