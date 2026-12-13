@@ -616,7 +616,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   - other file systems. exFAT and FAT32 on macOS: tried by hand 2026-12-05, the option works there (the driver's
     inode numbers told folders apart and survived a detach and attach; docs/platforms.md), so it does not refuse,
     and need not. On Windows (ARM64, 2026-12-05) it is refused there: Windows gives no reparse tag or file ID for
-    a FAT or exFAT folder (error 87), now said as not supported instead of a bare error. Left: `identity_of` still
+    a FAT or exFAT folder (error 87), now said as not supported instead of a bare error. (Done 2026-12-12: `identity_of` on Windows reads the
+    folder's handle as the export does and refuses FAT and exFAT with its words; to be run on a Windows FAT drive.) Was: `identity_of` still
     answers for such a folder on Windows (lstat's numbers), so the check and the export disagree; making the check
     refuse too needs the volume's file system name (GetVolumeInformationByHandleW). Whether to support them
     instead, by the volume serial and 64-bit file index (os.lstat's numbers there), is not decided. Windows 11

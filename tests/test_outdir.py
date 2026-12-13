@@ -212,3 +212,37 @@ def test_a_file_system_with_no_file_id_is_said_not_passed_on_as_a_bare_error(tmp
     with pytest.raises(OSError) as other:
         outdir.OutputDir(tmp_path, ident)
     assert not isinstance(other.value, outdir.Unsupported) and len(closed) == 2
+
+
+def test_identity_of_on_windows_asks_as_the_export_does_and_refuses_fat_alike(monkeypatch):
+    """TODO's export-identity leftover (2026-12-12): on Windows os.lstat answers for a FAT or exFAT folder from another
+    call, while the export asks the folder's handle for its file ID and is refused (error 87): the check passed and the
+    export failed. identity_of now asks the handle too, and refuses with the export's own words; the handle is
+    closed either way."""
+    import sys
+    import types
+
+    import pytest
+
+    from cdexp import outdir
+
+    closed = []
+
+    def refused(*_):
+        error = OSError("The parameter is incorrect")
+        error.winerror = 87
+        raise error
+    fake = types.SimpleNamespace(open_root=lambda path: "handle", identity=lambda folder: (0xABCD, 1 << 70),
+                                 close_dir=closed.append)
+    monkeypatch.setitem(sys.modules, "cdexp.winat", fake)
+    import cdexp
+    monkeypatch.setattr(cdexp, "winat", fake, raising=False)
+    assert outdir.identity_of("C:/out", windows=True) == {"device": str(0xABCD), "inode": str(1 << 70)}
+    assert closed == ["handle"]
+    fake.identity = refused
+    with pytest.raises(outdir.Unsupported, match="FAT and exFAT do not"):
+        outdir.identity_of("E:/out", windows=True)
+    assert closed == ["handle", "handle"]
+    fake.open_root = refused
+    with pytest.raises(outdir.Unsupported, match="gives Windows no file ID"):
+        outdir.identity_of("E:/out", windows=True)

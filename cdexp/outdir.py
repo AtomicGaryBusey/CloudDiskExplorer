@@ -33,11 +33,37 @@ class Unsupported(OSError):
     """Folder-relative writing cannot be done here (the platform or the file system lacks what it needs)."""
 
 
-def identity_of(path) -> dict:
-    """A folder's identity as a caller records it: os.lstat's device and inode, as decimal strings (a Windows file ID
-    can pass 2^53, which JSON numbers do not carry)."""
-    found = os.lstat(path)
-    return {"device": str(found.st_dev), "inode": str(found.st_ino)}
+NO_IDENTITY = ("the file system holding {path} gives Windows no file ID or link information for a folder (FAT and "
+               "exFAT do not), so an export cannot be tied to a checked folder there: use a folder on NTFS, or export "
+               "without the option")
+
+
+def identity_of(path, windows: bool | None = None) -> dict:
+    """A folder's identity as a caller records it: its device and inode, as decimal strings (a Windows file ID can pass
+    2^53, which JSON numbers do not carry). On Windows read from the folder's handle as the export reads it (winat):
+    there os.lstat answers for a FAT or exFAT folder from another call while the export cannot, so the check passed and
+    the export refused; now both refuse, with the same words (TODO's export-identity leftover, 2026-12-12)."""
+    windows = sys.platform == "win32" if windows is None else windows
+    if not windows:
+        found = os.lstat(path)
+        return {"device": str(found.st_dev), "inode": str(found.st_ino)}
+    from . import winat
+
+    try:
+        folder = winat.open_root(os.fspath(path))
+    except OSError as exc:
+        if _no_identity(exc):
+            raise Unsupported(NO_IDENTITY.format(path=os.fspath(path))) from None
+        raise
+    try:
+        device, inode = winat.identity(folder)
+    except OSError as exc:
+        if _no_identity(exc):
+            raise Unsupported(NO_IDENTITY.format(path=os.fspath(path))) from None
+        raise
+    finally:
+        winat.close_dir(folder)
+    return {"device": str(device), "inode": str(inode)}
 
 
 def parse_identity(value) -> tuple[int, int]:
@@ -113,9 +139,7 @@ class OutputDir:
                           f"{found[1]}, not device {identity[0]} inode {identity[1]}")
 
     def _no_identity_text(self) -> str:
-        return (f"the file system holding {self.path} gives Windows no file ID or link information for a folder "
-                f"(FAT and exFAT do not), so an export cannot be tied to a checked folder there: use a folder on "
-                f"NTFS, or export without the option")
+        return NO_IDENTITY.format(path=self.path)
 
     def _folder(self, parts: tuple, make: bool):
         """The open folder at these names below the root, each step relative to the one above and never a link."""
