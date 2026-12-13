@@ -34,6 +34,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import posixpath
 import re
 import stat
 
@@ -447,9 +448,22 @@ def _systemd(reader: Reader, folders: list[str], scope: str, user: str | None) -
     for link, where in links:   # enabled units whose file is not among those listed (a package's, without --all)
         if link["name"] not in listed:
             listed.add(link["name"])
+            # The unit an enabled link names is read where it lies, a package's included: these are the units the
+            # system starts (the MCP server's round r1212: "not read here" for every unit in /lib read as a gap)
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(link["path"]), link["link"])) \
+                if link["link"] else None
+            unit = reader.live(target) if target else None
+            text = reader.text(unit) if unit is not None and unit["kind"] == "file" else None
+            if text is not None:
+                runs, runs_as, wanted = unit_settings(text)
+                reader.add(unit, "systemd unit", scope="package", user=user or runs_as, label=link["name"],
+                           program=" ; ".join(runs) or None, schedule=", ".join(wanted) or None,
+                           disabled=state(link["name"]), note=f"enabled by the link {link['path']}")
+                continue
             reader.add(link, "systemd unit", scope=scope, user=user, label=link["name"],
                        disabled=state(link["name"]),
-                       note=f"the unit file is {link['link']}, not read here" if link["link"] else None)
+                       note=(f"the unit file is {link['link']}: " + ("not on this volume" if unit is None else
+                                                                     "not a file read here")) if link["link"] else None)
 
 
 def _init(reader: Reader) -> None:
@@ -864,5 +878,16 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
         part(f"{home}/.config/systemd/user", lambda home=home, user=user: _systemd(
             reader, [f"{home}/.config/systemd/user"], "user", user))
     rows = [row for row in reader.rows if row is not None]
+    # What was looked at, found or not: an absent file reads as checked, not as forgotten (the MCP server's round
+    # r1212: "it doesn't say whether /etc/ld.so.preload and authorized_keys were checked and found absent")
+    homes = list(_homes(reader))
+    keyed = {row["user"] for row in rows if row.get("kind") == "authorized key"}
+    keys = sum(1 for row in rows if row.get("kind") == "authorized key")
+    reader.notes.append(
+        "checked: /etc/ld.so.preload " + ("present" if reader.live("/etc/ld.so.preload") is not None else "absent")
+        + f"; authorized_keys: {keys} key(s) for {len(keyed)} of {len(homes)} home(s) (root's, /home's and those /etc/passwd names)"
+        + "; systemd units: /etc/systemd/system and each enabled unit's file wherever it lies"
+        + ("" if every else " (--all lists every package unit in /lib/systemd/system and /usr/lib/systemd/system, "
+                            "enabled or not)"))
     reader.notes.append(NOT_READ)
     return rows, reader.notes, True

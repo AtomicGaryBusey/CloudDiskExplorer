@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence on Linux: enabled package units read, and what was checked (2026-12-13)
+- An enabled unit whose file is a package's, in `/lib/systemd/system`, is read where it lies without `--all`; a note
+  says what was checked (`ld.so.preload` present or absent, authorized keys for how many homes). Asked in the MCP
+  server's eval round r1212.
+
 ### packages: each package not installed now, and its last record (2026-12-13)
 - A package the logs show that dpkg's status does not list as installed gets a `state now` row: removed with its
   configuration kept, purged, or gone from the status, with the logs' last record of it. Asked in the MCP server's

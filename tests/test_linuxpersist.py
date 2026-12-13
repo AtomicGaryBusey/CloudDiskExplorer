@@ -65,6 +65,8 @@ CONTENTS = {
     "/etc/pam.d/sshd": b"auth required pam_unix.so\nauth optional pam_exec.so /usr/local/bin/log-pass\n"
                        b"session required /tmp/pam_evil.so\naccount required /lib/x86_64-linux-gnu/security/pam_nologin.so\n",
     "/etc/pam.d/su": b"auth sufficient pam_permit.so\nsession required pam_permit.so\n",
+    # a package's unit an enabled link names, by a relative link: read without --all (the MCP server's round r1212)
+    "/lib/systemd/system/cron.service": b"[Service]\nExecStart=/usr/sbin/cron -f\n[Install]\nWantedBy=multi-user.target\n",
     # Debian's stock common-auth: its closing pam_permit is not flagged
     "/etc/pam.d/common-auth": b"auth [success=1 default=ignore] pam_unix.so nullok\nauth requisite pam_deny.so\n"
                               b"auth required pam_permit.so\n",
@@ -72,6 +74,7 @@ CONTENTS = {
 LINKS = {"/etc/systemd/system/multi-user.target.wants/evil.service": "/etc/systemd/system/evil.service",
          "/etc/systemd/system/multi-user.target.wants/ssh.service": "/lib/systemd/system/ssh.service",
          "/etc/systemd/system/masked.service": "/dev/null",
+         "/etc/systemd/system/multi-user.target.wants/cron.service": "../../../../lib/systemd/system/cron.service",
          "/etc/rc2.d/S20apache2": "../init.d/apache2", "/etc/rc2.d/K01unused": "../init.d/unused"}
 
 
@@ -124,7 +127,16 @@ def test_every_start_place_of_a_linux_root(tmp_path, monkeypatch):
     assert units["evil.service"]["disabled"] == "enabled (linked from multi-user.target.wants)"
     assert units["idle.service"]["disabled"].startswith("not enabled")
     assert units["masked.service"]["disabled"].startswith("masked")
-    assert units["ssh.service"]["note"] == "the unit file is /lib/systemd/system/ssh.service, not read here"
+    assert units["ssh.service"]["note"] == "the unit file is /lib/systemd/system/ssh.service: not on this volume"
+    # an enabled package unit is read where it lies, without --all (the MCP server's round r1212)
+    cron_unit = units["cron.service"]
+    assert cron_unit["program"] == "/usr/sbin/cron -f" and cron_unit["path"] == "/lib/systemd/system/cron.service"
+    assert cron_unit["note"] == "enabled by the link /etc/systemd/system/multi-user.target.wants/cron.service"
+    assert cron_unit["disabled"] == "enabled (linked from multi-user.target.wants)"
+    # what was checked, found or absent
+    (checked,) = [n for n in notes if n.startswith("checked: ")]
+    assert checked.startswith("checked: /etc/ld.so.preload present; authorized_keys: ")
+    assert "authorized_keys: 11 key(s) for 3 of 3 home(s) (root's, /home's and those /etc/passwd names)" in checked and "each enabled unit's file wherever it lies" in checked
     scripts = {r["label"]: r for r in by["init script"]}
     assert scripts["apache2"]["schedule"] == "runlevels 2" and scripts["unused"]["disabled"].startswith("not started")
     assert "README" not in scripts
