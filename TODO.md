@@ -1057,8 +1057,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   items named (shellitems-mtp); 2. `text-logs` (Linux text logs, a syslog line's year from wtmp's boots); 3. Recycle
   Bin records only in a shadow copy; 4. BagMRU's top-level folders rooted at Desktop; 5. `reg --segment` / API
   `segments` for keys whose names hold "/"; 6. logins' uid from /etc/passwd, prefetch progress and its 29-character
-  note, system's `programs_unnamed`, and `doc-meta` (OLE property sets and OOXML docProps). Left: control panel and
-  CD-burning shell items unnamed.
+  note, system's `programs_unnamed`, and `doc-meta` (OLE property sets and OOXML docProps). (Done 2026-12-12: the CD
+  burning staging area named, and 31 more Control Panel items, from Windows 11's ControlPanel\NameSpace.) Was: control
+  panel and CD-burning shell items unnamed.
 - **The MCP server's real-world round 15 (2026-10-22; linux-webserver and Data Leakage PC, both better: ext-deleted
   put the attack's cleanup on the timeline, mail found spy.conspirator@nist.gov).** Done: 1. mail bodies from HTML
   and RTF, `--bodies`; 2. a journal name filter keeps renamed files' new names; 3. journal `--closes-only`; 4.

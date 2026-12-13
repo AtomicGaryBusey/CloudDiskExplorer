@@ -748,3 +748,19 @@ def test_a_cd_burning_shell_item_is_named():
     items = list(shellitems.parse_shell_item_list(data))
     assert type(items[-1]).__name__ == "CDBURN"
     assert items[-1].name == "CD Burning (files waiting to be written to a disc)"
+
+
+def test_a_control_panel_item_is_named_as_windows_names_it():
+    """TODO's unnamed Control Panel shell items: their CLSIDs, as Windows 11's ControlPanel\\NameSpace names them (read
+    there by the RTX session, 2026-12-12), name the item; one not in the table keeps its GUID."""
+    import uuid
+
+    def item(guid):
+        return _item(b"\x71\x00" + b"\x00" * 10 + uuid.UUID(guid).bytes_le)
+    data = root_item() + item("74246bfc-4c96-11d0-abef-0020af6b0b7a") + b"\x00\x00"
+    items = list(shellitems.parse_shell_item_list(data))
+    assert type(items[-1]).__name__ == "CONTROL_PANEL" and items[-1].name == "Device Manager"
+    data = root_item() + item("a8a91a66-3a7d-4424-8d24-04e180695c7a") + b"\x00\x00"
+    assert list(shellitems.parse_shell_item_list(data))[-1].name == "Devices and Printers"
+    data = root_item() + item("00000000-1111-2222-3333-444444444444") + b"\x00\x00"
+    assert "00000000-1111-2222-3333-444444444444" in list(shellitems.parse_shell_item_list(data))[-1].name
