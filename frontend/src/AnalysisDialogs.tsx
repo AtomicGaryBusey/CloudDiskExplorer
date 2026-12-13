@@ -114,6 +114,9 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   webapps: "Web applications",
   "clock-changes": "Clock changes",
   burns: "Disc burns",
+  launched: "Programs run",
+  "zfs-history": "ZFS pool history",
+  "crypto-inventory": "Cryptography inventory",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -136,6 +139,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "free-search": ["ext"],
   "xfs-deleted": ["xfs"],
   "xfs-log": ["xfs"],
+  "zfs-history": ["zfs"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
@@ -187,6 +191,9 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs (and mIRC's), each line's time in UTC" },
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
+  { group: "Windows artifacts", kind: "launched", label: "Programs run…", icon: <History16Regular />, hint: "cdexp launched: every program Windows recorded as run, one row each: Prefetch's run counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) and jump lists, joined by file name" },
+  { group: "Any volume", kind: "zfs-history", label: "ZFS pool history…", icon: <History16Regular />, hint: "cdexp zfs-history: a ZFS pool's history, as zpool history -il shows it: every zpool and zfs command run on it with its time, host and uid, and ZFS's own events (a ZFS dataset's volume)" },
+  { group: "Any volume", kind: "crypto-inventory", label: "Cryptography inventory…", icon: <DocumentSearch16Regular />, hint: "cdexp crypto-inventory: the cryptography a volume holds or uses (certificates, private key types, SSH, TLS settings, disk encryption, Windows certificate stores), each classed by what breaks it: broken now, quantum-vulnerable, post-quantum hybrid, post-quantum, symmetric" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
@@ -611,6 +618,9 @@ export function AnalysisDialog({
       case "webapps":
       case "clock-changes":
       case "burns":
+      case "launched":
+      case "zfs-history":
+      case "crypto-inventory":
         return {};
       case "ext-deleted":
         return { ...(hashing ? {} : { hash: false }), ...times(),

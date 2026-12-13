@@ -276,7 +276,10 @@ export type AnalysisKind =
   | "webapps"
   | "clock-changes"
   | "burns"
-  | "hashset";
+  | "hashset"
+  | "launched"
+  | "zfs-history"
+  | "crypto-inventory";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
