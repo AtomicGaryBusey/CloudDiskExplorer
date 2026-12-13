@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: leave out a folder, or the earlier files (2026-12-12)
+- `--exclude GLOB` leaves out deleted inodes whose folder or likely path matches (a service's churn), before reading
+  their data; `--no-earlier-files` leaves out the earlier-file rows, each inode's row counting them in
+  `earlier_files_count`. Asked in the MCP server's eval round r1212 (15,835 rows on the OSDFCon web server).
+
 ### ext deleted names in `ls` no longer wear a later file's fields (2026-12-12)
 - A deleted name from an ext folder's slack whose inode now holds another type of file (a later directory) is given
   that inode's fields only apart (`inode_fields`), and nothing is read through it; for names sharing an inode the

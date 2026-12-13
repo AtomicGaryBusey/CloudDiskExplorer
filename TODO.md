@@ -651,7 +651,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   min a set from 48.8, the W10 index 44-48 s from 141-147 s; evidence in the server's private eval data,
   scores/r1212/score-r1212.md section 4b).** cdexp-side friction: 1. (done 2026-12-12: a type differing between entry and
   inode, and shared inodes' owner too, given apart as inode_fields) ext slack names in `ls` carry a later file's
-  size, times and owner (Linux 3/3; the server flags those rows itself); 2. ext-deleted noise across an inode's
+  size, times and owner (Linux 3/3; the server flags those rows itself); 2. (done 2026-12-12: --exclude, --no-earlier-files, earlier_files_count) ext-deleted noise across an inode's
   generations; 3. text-logs continuation lines taking the previous line's time (decided 2026-11-04 to keep, with
   time_from/time_before, unless the owner reopens it); 4. Linux coverage: persistence units in /lib, packaged
   phpMyAdmin and phpPgAdmin, a Linux system summary, packages' removed state; 5. clock jumps: which artifact times a

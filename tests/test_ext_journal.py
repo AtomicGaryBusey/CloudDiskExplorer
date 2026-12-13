@@ -1237,3 +1237,48 @@ def test_a_deleted_name_whose_inode_now_holds_another_type_is_not_given_its_fiel
     assert rows["notes.txt"]["mtime"] is None and rows["notes.txt"]["size"] is None and extra["uid"] is None
     assert extra["inode_fields"]["kind"] == "file" and extra["inode_fields"]["modified"].startswith("20")
     assert "names a directory, but inode" in extra["carved"] and "now holds a file" in extra["carved"]
+
+
+def test_earlier_files_are_counted_and_can_be_left_out_and_a_folder_excluded():
+    """The MCP server's round r1212 (the webserver: 15,835 rows, PostgreSQL's pg_stat_tmp churn and up to 16 rows of
+    one inode's history): each inode's row counts its earlier files; --no-earlier-files leaves those rows out, said;
+    --exclude GLOB leaves out an inode whose folder or likely path matches, any case, said and counted."""
+    data, facts = _deleted_image()
+    data = bytearray(data)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (facts["inode"] - 1) * fs.sb.s_inode_size
+    generation = struct.unpack_from("<I", data, slot + 0x64)[0]
+    struct.pack_into("<I", data, slot + 0x64, generation + 1)
+    struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)          # a newer file: the journal's is earlier
+    rows, _ = _run(data, "ext-deleted")
+    assert len(rows) == 2 and rows[0]["earlier_files_count"] == 1
+    rows, result = _run(data, "ext-deleted", no_earlier_files=True)
+    assert len(rows) == 1 and rows[0]["earlier_files_count"] == 1
+    assert any("1 earlier file(s) left out by --no-earlier-files" in n for n in result.notes)
+
+
+def test_exclude_leaves_out_an_inode_by_its_folder_or_likely_path(tmp_path):
+    """--exclude GLOB (the MCP server's round r1212: exclude a parent folder, as pg_stat_tmp): matched against the
+    inode's folder and likely path, any case; the rest stay."""
+    from cdexp.index import Index
+
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 2, 0), ("/home", "/", "home", "dir", 0, fs.get("/home").inum, 0),
+                ("/home/alice", "/home", "alice", "dir", 0, fs.get("/home/alice").inum, 0)])
+    ix._finish({})
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fs=fs), index=ix)
+
+    def run(**kw):
+        result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True, **kw), lambda *_: None)
+        return [r["inode"] for r in result.rows], result
+    every, _ = run()
+    assert facts["inode"] in every
+    for glob in ("/HOME/ALICE", "/home/alice/*.TXT"):          # its folder, and its likely path, any case
+        rows, result = run(exclude=[glob])
+        assert facts["inode"] not in rows and result.summary["excluded"] >= 1
+        assert any("left out by --exclude" in n for n in result.notes)
+    rows, result = run(exclude=["/var/lib/postgresql/*"])
+    assert rows == every and result.summary["excluded"] == 0

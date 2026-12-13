@@ -7448,6 +7448,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "one in a live directory's slack (repeatable)")
     p.add_argument("--journal-volume", metavar="LABEL", help="an external journal: the volume of this disk that holds "
                                                              "it (mke2fs -O journal_dev), checked by its UUID")
+    p.add_argument("--exclude", action="append", metavar="GLOB",
+                   help="leave out an inode whose folder or likely path matches (any case), with its earlier "
+                        "files; before any of its data is read (e.g. '/var/lib/postgresql/*')")
+    p.add_argument("--no-earlier-files", action="store_true",
+                   help="leave out the earlier-file rows; each inode's row counts its own in earlier_files_count")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

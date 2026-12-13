@@ -53,7 +53,7 @@ KINDS = {
     "reiserfs-deleted": (("reiserfs",), {"no_hash": False, "format": "csv", "output": None}),
     "f2fs-deleted": (("f2fs",), {"earlier": False, "no_hash": False, "format": "csv", "output": None}),
     "ext-deleted": (("ext",), {"no_hash": False, "after": None, "before": None, "journal_volume": None, "names": None,
-                               "format": "csv", "output": None}),
+                               "exclude": None, "no_earlier_files": False, "format": "csv", "output": None}),
     "ext-journal": (("ext",), {"journal_volume": None, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"path": None, "contents_info": False, "format": "csv", "output": None}),
@@ -340,7 +340,13 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             name = body.get("name")      # one glob, or a list of them
             body = dict(body, name=[name] if isinstance(name, str) and name else None if name == "" else name)
-            opts.update(after=text("after"), before=text("before"), names=strings("name"))
+            exclude = body.get("exclude")   # one glob, or a list of them (the MCP server's round r1212)
+            body = dict(body, exclude=[exclude] if isinstance(exclude, str) and exclude else None if exclude == ""
+                        else exclude)
+            if not isinstance(body.get("earlier_files", True), bool):
+                raise ApiError(400, "earlier_files must be true or false", "bad_request")
+            opts.update(after=text("after"), before=text("before"), names=strings("name"),
+                        exclude=strings("exclude"), no_earlier_files=body.get("earlier_files", True) is False)
         elif kind == "owner":
             offsets = body.get("offsets")
             if not isinstance(offsets, list) or not 1 <= len(offsets) <= ops.MAX_OWNER_OFFSETS or not all(

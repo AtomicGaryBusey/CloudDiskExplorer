@@ -5441,8 +5441,16 @@ Columns not named above: `entries_json` (a short-form directory's entries, as JS
 ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.
 
 ```
-cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name GLOB ...] [--journal-volume LABEL] [--format csv|json] [-o FILE] DISK
+cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name GLOB ...] [--journal-volume LABEL]
+                  [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
 ```
+
+`--exclude GLOB` (repeatable) leaves out a deleted inode whose folder (`parent_dir`) or likely path matches, any
+case, with its earlier files, before any of its data is read: a service's churn, as PostgreSQL's
+`/var/lib/postgresql/*/main/pg_stat_tmp*` on the OSDFCon web server, where 15,835 rows were mostly that. A note counts
+them (`summary.excluded`). Each inode's row counts the earlier files of its number in `earlier_files_count`;
+`--no-earlier-files` leaves those rows out (up to 16 an inode), said in a note. In the API: `exclude` (a glob or a
+list) and `earlier_files: false` (feature `ext-deleted-exclude`).
 
 `--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
 checked by its UUID, as for [`ext-journal`](#ext-journal).

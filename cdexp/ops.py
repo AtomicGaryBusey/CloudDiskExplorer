@@ -9207,7 +9207,7 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
-                       "names_now"]
+                       "names_now", "earlier_files_count"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
@@ -9350,6 +9350,9 @@ def run_ext_deleted(session, opts, log) -> Result:
     fs, layout, notes = _ext_layout(session, "ext-deleted")
     hashing = not getattr(opts, "no_hash", False)
     since, until = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
+    excludes = [g.lower() for g in getattr(opts, "exclude", None) or ()]
+    no_earlier = bool(getattr(opts, "no_earlier_files", False))
+    excluded, left_out = {"count": 0}, {"count": 0}
     outside = {"count": 0}
     log("reading the inode tables")
     found = dict(extdeleted.scan(layout, log, notes))
@@ -9708,6 +9711,19 @@ def run_ext_deleted(session, opts, log) -> Result:
             blocks_heard = {block for _, block, _ in names.get(number, [])}
             parent = directory_of(likely_block) if likely_block is not None else (
                 directory_of(next(iter(blocks_heard))) if len({directory_of(b) for b in blocks_heard}) == 1 else None)
+            # --exclude GLOB: an inode whose folder, or likely path, matches is left out with its earlier files,
+            # before any of its data is read (the MCP server's round r1212: PostgreSQL's pg_stat_tmp churn filled
+            # pages, and its agents dropped those inodes by hand)
+            if excludes:
+                folder_of = parent if parent is not None or not slack_name else slack_name.rsplit("/", 1)[0] or "/"
+                path_of = None
+                if folder_of is not None and likely is not None:
+                    path_of = folder_of.rstrip("/") + "/" + extdeleted.name_text(likely)
+                elif slack_name:
+                    path_of = slack_name
+                if any(fnmatch.fnmatch(x.lower(), g) for g in excludes for x in (folder_of, path_of) if x):
+                    excluded["count"] += 1
+                    continue
             # (A file made and removed between two commits is never live in a copy: no name is marked for it. Picking
             # the name first seen near the deletion was tried on the OSDFCon webserver and chose wrongly among the
             # gcc temporaries that reused the same inodes.)
@@ -9777,6 +9793,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                     for chunk in pieces():
                         sha.update(chunk)
                     digest = sha.hexdigest()
+            # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
+            # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
+            others = list(earlier_files(number, now))
             yield {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
                    "gid": now["gid"], "size": None if size is None else now["size"], "links": now["links"],
                    # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime
@@ -9808,12 +9827,22 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "unread_bytes": unread_in_runs(session, runs) if runs else None, **kind, "sha256": digest,
                    "earlier_file": None,
                    "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
-                   if now_names.get(number) else None}
-            yield from earlier_files(number, now)
+                   if now_names.get(number) else None, "earlier_files_count": len(others)}
+            if no_earlier:
+                left_out["count"] += len(others)
+            else:
+                yield from others
         recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
         result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
                               earlier_files=other_files["rows"], earlier_files_omitted=other_files["omitted"],
                               named_now=len(now_names))
+        if excluded["count"]:
+            result.notes.append(f"{excluded['count']} deleted inode(s) left out by --exclude (their folder or likely "
+                                f"path matched), with their earlier files")
+        result.summary["excluded"] = excluded["count"]
+        if left_out["count"]:
+            result.notes.append(f"{left_out['count']} earlier file(s) left out by --no-earlier-files: each inode's row "
+                                f"counts its own in earlier_files_count")
         if other_files["omitted"]:
             result.notes.append(f"{other_files['omitted']} earlier file(s) not listed: more than {MAX_EARLIER_FILES} "
                                 f"of one inode number; the newest by the journal's order are listed")
