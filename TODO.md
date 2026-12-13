@@ -166,7 +166,9 @@ to CHANGELOG, and its line here says so.
    (CHANGELOG). (Done 2026-12-03: a job still running when its case is closed ends in that case's record, marked
    `after_case_closed`.)
 4. (Done 2026-11-25.) **Free-search skips unwritten blocks**, with the same hits (CHANGELOG). Left: a piece
-   whose stored part is mostly zeros is still read whole where it is stored.
+   whose stored part is mostly zeros is still read whole where it is stored. (Closed 2026-12-13, not done by
+   design: stored bytes are known to be zeros only by reading them; the formats that record zero blocks, VHDX's
+   zero state, qcow2's zero clusters, Ex01's zero chunks, already report them unstored and they are skipped.)
 5. (Done 2026-11-25.) **Stored-range maps for qcow2 and VMDK** (CHANGELOG; VDI, UDIF, sparse images and bundles and
    Parallels 2026-12-03; Ex01's chunks of zeros the same day). EWF 1 (E01) gives the whole range: it stores every
    chunk, so it has nothing to leave out short of decompressing; a composite VMDK snapshot has no fixture.
