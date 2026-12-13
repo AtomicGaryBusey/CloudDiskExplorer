@@ -11697,6 +11697,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                                 f"B = A {sign}{whole // 60}:{whole % 60:02} (to the minute): one offset for them all "
                                 f"is a time zone or clock between the sides (FAT keeps local time; NTFS and HFS+ keep "
                                 f"UTC), not that many edits; compare sizes or use --hash")
+    added_files = sum(1 for c in changes if c[0] == "added" and c[1]["kind"] == "file")
+    if not with_deleted and added_files and b.volume.fs_type in ("fat", "exfat"):
+        # On FAT and exFAT a move leaves the file's old entry deleted, and without --deleted no deleted entry is read,
+        # so a moved file reads as added (the MCP server's round r1212: usb-0716's four PDFs moved into a folder)
+        result.notes.append(f"{added_files} file(s) added on {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'}: "
+                            f"a move there leaves the old entry deleted, which this diff did not read; run it with "
+                            f"--deleted to pair a moved file with the entry it left")
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
     if unread:

@@ -227,6 +227,13 @@ def test_made_and_moved_between_them(tmp_path, monkeypatch):
     changes, rows, _ = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True, hash=True)
     assert ("moved", "/NGDC things/sr.pdf", "/sr.pdf") in changes
     assert ("deleted", "/brief.txt", None) in changes
+    # The MCP server's round r1212: without --deleted the moves read as added; the note says why, and how to pair them
+    changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"))
+    assert ("added", "/NGDC things/s1.pdf", None) in changes
+    assert any("2 file(s) added on exFAT: a move there leaves the old entry deleted" in n and "--deleted" in n
+               for n in result.notes)
+    changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True)
+    assert not any("a move there leaves the old entry deleted" in n for n in result.notes)
 
 
 def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
