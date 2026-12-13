@@ -3101,7 +3101,9 @@ have written the same times rightly. On the Windows 10 desktop the MCP server ex
 came after records of 00:17 and 00:46.
 
 One change logged by both logs (the System log's Kernel-General 1 and the Security log's 4616, their old and new times
-within 2 s of each other) is one row: `also_in` names the other record, whose process and account the row takes in.
+within 2 s of each other) keeps both rows, each naming the other in `also_in`; `summary.changes_distinct` counts it
+once. Neither row's process or account is taken for the other's: a record can be written by whoever controls the
+machine, so compare them.
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
 time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a
 time recorded inside a window was written on the clock that change set. Which clock was right is what

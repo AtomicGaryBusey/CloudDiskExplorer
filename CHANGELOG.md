@@ -3,7 +3,8 @@
 ## Unreleased (0.1.1.dev0)
 
 ### clock-changes: one row per change, and the windows each touched (2026-12-12)
-- A clock change logged by both the System and the Security log is one row (`also_in`); `summary.affected_windows`
+- A clock change logged by both the System and the Security log has each row name the other (`also_in`), counted
+  once in `summary.changes_distinct`; `summary.affected_windows`
   gives each large change's window and how far it moved the clock. Asked in the MCP server's eval round r1212.
 
 ### ext-deleted: leave out a folder, or the earlier files (2026-12-12)

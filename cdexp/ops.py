@@ -7934,17 +7934,19 @@ def run_clock_changes(session, opts, log) -> Result:
                                     found_j is None or j < found_j):
                                 found_j = j
             if found_j is not None:
+                # Both rows kept, each naming the other: a log's records can be written by anyone who controls the
+                # machine, so neither is dropped, and neither's process or account is taken for the other's (the
+                # commit security review of 1b7f1faa: a crafted 4616 timed to match a real change hid its fields)
                 other = changes[found_j][0]
                 merged.add(found_j)
                 change["also_in"] = f"{other['source']} (record {other['record']})"
-                for key in ("process", "user", "reason"):
-                    if change.get(key) in (None, "") and other.get(key) not in (None, ""):
-                        change[key] = other[key]
-        changes = [c for k, c in enumerate(changes) if k not in merged]
+                other["also_in"] = f"{change['source']} (record {change['record']})"
+        result.summary["changes_distinct"] = len(changes) - len(merged)
         # Each large change's window: from it to the next large change, the times written on the clock it set,
         # moved by jump_seconds from the clock before it: which times a change touched, in wall-clock terms (the MCP
         # server's round r1212: which of my times are shifted, and by how much)
-        bigs = sorted(((old, new, c) for c, old, new in changes if c["large"] and old is not None and new is not None),
+        bigs = sorted(((old, new, c) for k, (c, old, new) in enumerate(changes)
+                       if k not in merged and c["large"] and old is not None and new is not None),   # a change once
                       key=lambda t: (t[2]["logged"] or "", t[2]["record"] or 0))
         windows = []
         for k, (old, new, c) in enumerate(bigs):
@@ -7960,7 +7962,9 @@ def run_clock_changes(session, opts, log) -> Result:
                                 f"recorded in a window was written on that clock, which of the two was right being "
                                 f"another question (wrong_since, already_past_old)")
         if merged:
-            result.notes.append(f"{len(merged)} change(s) logged by both logs given once, the other record in also_in")
+            result.notes.append(f"{len(merged)} change(s) logged by both logs (old and new times within "
+                                f"{CLOCK_SAME_NS // 1_000_000_000} s): both rows kept, each naming the other in also_in "
+                                f"(summary.changes_distinct counts them once); compare their process and account")
         spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:

@@ -369,10 +369,14 @@ def test_one_change_from_both_logs_is_one_row_and_the_windows_are_given(monkeypa
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
     rows = {r["record"]: r for r in result.rows}
-    assert set(rows) == {1, 2}                                   # 7 is 1's change, logged again
-    assert rows[1]["also_in"] == "Security log, 4616 (record 7)" and rows[1]["process"].endswith("VBoxService.exe")
+    # both kept, each naming the other, neither's fields taken for the other's (the commit security review of
+    # 1b7f1faa: a crafted record timed to match a real change must not hide, or lend, a process or account)
+    assert set(rows) == {1, 2, 7} and result.summary["changes_distinct"] == 2
+    assert rows[1]["also_in"] == "Security log, 4616 (record 7)"
+    assert rows[7]["also_in"] == "System log, Kernel-General 1 (record 1)"
+    assert rows[1]["process"] is None and rows[7]["process"].endswith("VBoxService.exe")
     assert rows[1]["reason"] == 3 and rows[2]["also_in"] is None
     first, second = result.summary["affected_windows"]
     assert first["from"].startswith("2021-04-30T00:58:42") and first["until"].startswith("2021-05-01T10:00:00")
     assert first["clock_moved_seconds"] == 18003 and second["clock_moved_seconds"] == -7200 and second["until"] is None
-    assert any("given once, the other record in also_in" in n for n in result.notes)
+    assert any("both rows kept, each naming the other in also_in" in n for n in result.notes)
