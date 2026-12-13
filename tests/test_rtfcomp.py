@@ -44,3 +44,11 @@ def test_a_carved_messages_compressed_rtf_body_is_read():
     damaged = OVERLAP[:20] + bytes([OVERLAP[20] ^ 1]) + OVERLAP[21:]
     (m,) = pstcarve.as_messages([{**base, "rtf": damaged}], bodies=True)
     assert m["body"] is None and "body (kept as compressed RTF, not read: compressed RTF whose CRC" in m["note"]
+
+
+def test_decoding_stops_at_the_end_reference_whatever_follows():
+    """The reference whose offset is the write position ends the stream: bytes after it (padding, or a block written
+    over) are never decoded into the RTF, even when the header claims more."""
+    body = OVERLAP[16:] + b"\x00" + b"JUNK"                       # a control byte of literals after the end
+    blob = struct.pack("<IIII", len(body) + 12, 100, rtfcomp.LZFU, rtfcomp.crc(body)) + body
+    assert rtfcomp.decompress(blob) == b"{\\rtf1 WXYZWXYZWXYZWXYZWXYZ}"
