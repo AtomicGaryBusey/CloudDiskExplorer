@@ -174,8 +174,10 @@ expected without a named copy), `server_info` at `d6a6b10d` with tag `mcp-stable
 verified. The pair runs on all three machines.
 
 **Open at this build:** OpenZFS on OS X, FreeBSD and x64 builds not yet tried for dRAID's maps. Not verified by any run:
-the cloud commands against live accounts on Windows (a read-only check on x64 waits for the owner); ZFS pools other
-than those made for the tests; a signed or packaged build.
+ZFS pools other than those made for the tests; a signed or packaged build. (The cloud commands against live accounts
+on Windows: a read-only check on x64 passed at this build, 2026-12-12, the owner signing in: `azure tenants`, `azure
+disks`, `azure open` of a snapshot for 30 minutes, `info`, `ls`, `cat`, `azure close` revoking the SAS, `gcp
+projects`, `gcp disks`; no SAS signature in any output; nothing created. Preserving was not run.))
 
 ### stable-20261211b: 14dd905b (named 2026-12-11)
 
