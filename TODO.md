@@ -55,7 +55,13 @@ findings fixed the same day. Left, each to confirm before changing:
 - (Done 2026-12-12: no count given.) README:443 "the three tests that need a linked file" against platforms.md "the four": reconcile.
 - (Done 2026-12-12.) The manifest's `output` is "absolute" in cli.md and evidence-handling.md, but an API export with `output_identity`
   writes it relative to the held folder (`files.HELD_OUTPUT` in notes): add the exception.
-- Not covered by the audit: most analyses' column lists in cli.md, the rest of gui.md, docs outside the four paths.
+- (Column audit 2026-12-12: no stale column named; the certain omissions fixed, reiserfs-deleted's "as f2fs-deleted's"
+  corrected.) Left, low priority, each a column the code emits that its section never names: persistence's `kind`
+  and `btm_user`/`btm_flags`/`btm_name`; fat-orphans' exact names (`first_cluster`, `entry_offset`, the times) and
+  `data_offset`, `unread_bytes`; ext-deleted's `unread_bytes`; xfs-log's `entries_json`; mail's `conversation_topic`;
+  owner's `offset` and `disk_offset`; clock-changes' `new_time`, `user`, `source`; forte-agent's `server` and `note`;
+  tcc's `database`; `note` in xfs-deleted, yara, spotlight and launched. Not audited: commands with no column
+  constant (accounts, network, usb, system, stat, find, ls, check-image, cloud commands), the rest of gui.md.
 
 ## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
 

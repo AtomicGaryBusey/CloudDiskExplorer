@@ -2353,7 +2353,9 @@ cdexp tasks [-v LABEL] [--format csv|json] [-o FILE] DISK
 One row per task the files or the registry know: `path`, what its file says (`author`, `registration_date`, `user`,
 `run_level`, `enabled`, `hidden_setting`, `triggers` by kind, `actions`: each program with its arguments, or a COM
 handler), what the registry keeps (`last_run` and `last_result`, `stored`, `guid`, `tree_written`: when its Tree key
-was last written), and these findings, each in `note`:
+was last written), `xml_file` (the task's XML file) and `software_hive` (the SOFTWARE hive its registry row came
+from), `hidden` and `xml_changed` (true or false; `xml_changed` empty when not compared), and these findings, each in
+`note`:
 
 - **hidden**: its Tree entry has no `SD` value, so `schtasks` and the Task Scheduler do not list it (the "Tarrask"
   technique deletes it).
@@ -2451,7 +2453,8 @@ renamed are often only here. Works on any volume a Mac wrote to, USB sticks and 
 cdexp ds-store [-v LABEL] [--under FOLDER] [--records] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per item of each `.DS_Store` (`--under` keeps those under a folder): its `folder` and `name`, `in_folder`
+One row per item of each `.DS_Store` (`--under` keeps those under a folder), with `source` (the `.DS_Store` file),
+`source_modified` (its modification time) and `note`: its `folder` and `name`, `in_folder`
 (whether an item of that name is in the folder now: false for one deleted, moved or renamed since), `modified` (the
 item's modification time when the Finder recorded it), `physical_size` and `logical_size`, `icon_location`, the
 Finder `comment`, and in a volume's `.Trashes` the trashed item's `put_back_name` and `put_back_folder` (its
@@ -2489,7 +2492,8 @@ One row per item, for each user (and root):
 `position` 0 is the most recently used. Each item's bookmark is read without resolving it, so it says where the
 item was when it was added: `target` (the path), `target_created`, `volume_name`, `volume_uuid` and `file_id` (the
 inode), or a `url` for one that is not a file (AirDrop, a Finder tag, a server). Items have no time of their own;
-`list_modified` is when the list's file last changed. The sidebar's `FavoriteVolumes` keeps volumes long since
+`list_modified` is when the list's file last changed; `hidden` and `pinned` are the item's flags, `source` the list
+file, and `note` what reading the bookmark said. The sidebar's `FavoriteVolumes` keeps volumes long since
 ejected: on the VM, its backup disk, snapshots it mounted and three other Macintosh HD volumes, each with its UUID.
 
 Checked on the cdexp-macOS VM (macOS 27.0.1): all 34 bookmarks of its lists read the same as Foundation reads them
@@ -2764,7 +2768,7 @@ macOS quarantine: where downloaded files came from. Open the Data volume, or mac
 cdexp quarantine [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
 ```
 
-It joins three records of a download: the file's `com.apple.quarantine` attribute (`flags` in hex, the time it was
+Each row has the file's `path`, its `created` time and `size`, and a `note`. It joins three records of a download: the file's `com.apple.quarantine` attribute (`flags` in hex, the time it was
 `quarantined`, the `agent` that wrote it, the `event` UUID), its `kMDItemWhereFroms` (`where_froms`: the download's
 URL and the page it was on) and `kMDItemDownloadedDate` (`downloaded`), and the event of that UUID in the user's
 `~/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2` (`event_time`, `event_agent`, `data_url`,
@@ -3957,10 +3961,10 @@ cdexp mail-diff [-a LABEL] [-b LABEL] [--format csv|json] [-o FILE] DISK_A DISK_
 `mail` is run on each side (Outlook's `.pst` and `.ost` with what their unused space still holds, Outlook Express's
 `.dbx`, mbox files), over the PATHs given or every store, and the messages matched: by Message-ID (Outlook's own
 property, so sent and draft mail match too, else the transport headers'), and a message with none by its subject,
-sender and time, which `matched_by` says. One row per message that changed: `added` (in B only), `removed` (in A
+sender and time, which `matched_by` says. One row per message that changed, its `change` being `added` (in B only), `removed` (in A
 only), `moved` (in both, its stores or folders other), or `deleted` (live in A, in B only a deleted or orphaned copy:
 Thunderbird's expunged, Outlook's recovered from unused space); with its `message_id`, `subject`, `from`, `date`,
-and `in_a` and `in_b`, each copy's `store :: folder`. The unchanged are counted in a note, not listed. A store either
+`in_a` and `in_b`, each copy's `store :: folder`, and `detail` (what differs). The unchanged are counted in a note, not listed. A store either
 side could not read is said first: its messages are missing from the comparison. API: the analysis `mail-diff`, with
 `other_disk` and `other_volume` as `diff` takes them (feature `mail-diff`).
 
@@ -5005,7 +5009,8 @@ its name and folder from a logged directory entry, its times, and the data its l
 bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`). The journal
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
 `object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
-`leaf_block` (the block it was a copy of); `data_map` and `runs_complete` as `f2fs-deleted`'s. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
+`leaf_block` (the block it was a copy of) in place of `state`, `node_id`, `parent_inode`, `copies` and `inode_block`,
+no `created`, and `found_in`; `data_map` and `runs_complete` as `f2fs-deleted`'s. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
 
 When the tree shrinks (files deleted), the leaves it lets go of stay in their blocks until written over: the blocks
 the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
@@ -5030,6 +5035,8 @@ node ID is free`, or `deleted: its node ID is another file's now` (a different g
 | Column | Meaning |
 |---|---|
 | `path` | the live folder named by the copy's parent inode, and its own name; `(folder inode N)/name` when that folder is gone too |
+| `name`, `kind`, `size` | its own name, file or folder, and its size |
+| `unread_bytes` | how many of its bytes are not read (no block address for them) |
 | `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
 | `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
 | `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name |
@@ -5064,6 +5071,7 @@ the current tree does not reach, with:
 | Column | Meaning |
 |---|---|
 | `path` | The latest name and folder an earlier version gives |
+| `kind` | file or folder |
 | `earlier_names` | Names it had before (a rename: `design` before `de`), joined with ` \| ` |
 | `earlier_names_json` | The same as a JSON list, one item per name whatever it holds |
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
