@@ -135,10 +135,12 @@ def hash_file(path: Path) -> dict:
             "sha384": sha384.hexdigest()}
 
 
-def write_raw(fh, size: int, target: Path, log) -> None:
+def write_raw(fh, size: int, target: Path, log, keep: list[tuple[int, int]] | None = None) -> None:
     """`size` bytes of `fh` into `target`, a new sparse file: a piece the image never stored, or all zeros, is
-    skipped (a hole), so a large, mostly empty disk does not fill the output volume. Stops, deleting the file,
-    before it would leave less than files.FREE_RESERVE free."""
+    skipped (a hole), so a large, mostly empty disk does not fill the output volume. With `keep` (sorted, disjoint
+    (offset, length) ranges), only those bytes are copied and the rest left as holes, reading as zeros, at the same
+    offsets: what is carved maps back as it is. Stops, deleting the file, before it would leave less than
+    files.FREE_RESERVE free."""
     from . import files, private, sparse
 
     zero = bytes(PIECE)
@@ -146,17 +148,16 @@ def write_raw(fh, size: int, target: Path, log) -> None:
     with os.fdopen(private.open_new(target, os.O_WRONLY | os.O_EXCL), "wb") as out:
         sparse.mark_sparse(out)
         try:
-            for at in range(0, size, PIECE):
-                n = min(PIECE, size - at)
+            for at, n in (_kept(keep, size) if keep is not None else
+                          ((a, min(PIECE, size - a)) for a in range(0, size, PIECE))):
+                out.seek(at)
                 if not sparse.data_ranges(fh, at, n):
-                    out.seek(n, 1)
                     continue
                 fh.seek(at)
                 data = fh.read(n)
                 if len(data) < n:
                     raise CarveError(f"short read at byte {at + len(data)} of {size}: the image ends early")
                 if data == zero[:n]:
-                    out.seek(n, 1)
                     continue
                 out.write(data)
                 written += n
@@ -171,6 +172,33 @@ def write_raw(fh, size: int, target: Path, log) -> None:
             out.close()
             target.unlink(missing_ok=True)
             raise
+
+
+def _kept(keep, size):
+    """(offset, length) pieces of at most PIECE bytes covering `keep`, within `size`."""
+    for start, length in keep:
+        end = min(start + length, size)
+        while start < end:
+            n = min(PIECE, end - start)
+            yield start, n
+            start += n
+
+
+def free_ranges(session, notes: list) -> list[tuple[int, int]]:
+    """The volume's free space as sorted (byte offset, length) ranges: ext's block bitmaps, NTFS's $Bitmap (the
+    readers free-search uses). Another file system: CarveError."""
+    from . import freesearch
+
+    volume = session.volume
+    if volume.fs_type == "ext":
+        from . import extdeleted
+        layout = extdeleted.Layout(volume.fs, notes)
+        unit, runs = layout.block_size, freesearch.ext_free_runs(layout, notes)
+    elif volume.fs_type == "ntfs":
+        runs, unit = freesearch.ntfs_free_runs(volume, notes)
+    else:
+        raise CarveError(f"--free-only reads free space on ext and NTFS volumes; this volume is {volume.fs_type}")
+    return [(start * unit, count * unit) for start, count in runs]
 
 
 def run(session, opts, log, out_dir: Path):
@@ -191,6 +219,14 @@ def run(session, opts, log, out_dir: Path):
     else:
         fh, size, base = session.disk, session.disk.size, 0
         where = "the disk"
+    free_only = bool(getattr(opts, "free_only", False))
+    keep, free_notes = None, []
+    if free_only:
+        if volume is None:
+            raise CarveError("--free-only needs a volume (-v): free space is a file system's")
+        keep = free_ranges(session, free_notes)
+        where += ", its free space only"
+        log(f"{sum(n for _, n in keep) >> 20} MiB of free space in {len(keep)} runs, of {size >> 20} MiB")
     out_dir.mkdir(parents=True, exist_ok=True)
     before = {p.name for p in out_dir.glob("carved.*")}
     direct = volume is None and isinstance(session.disk, blob.LocalDisk)
@@ -199,7 +235,7 @@ def run(session, opts, log, out_dir: Path):
     try:
         if not direct:
             log(f"copying {where} ({size} bytes) to a temporary raw file for PhotoRec: {image}")
-            write_raw(fh, size, image, log)
+            write_raw(fh, size, image, log, keep)
         argv = command(program, image, out_dir, types)
         log(f"running {tool}: {' '.join(cli._printable(a) for a in argv)}")
         done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
@@ -239,6 +275,8 @@ def run(session, opts, log, out_dir: Path):
     result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
                         {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
                          "command": argv, "input": where, "bytes": size,
+                         **({"free_bytes": sum(n for _, n in keep), "free_runs": len(keep)} if keep is not None
+                            else {}),
                          "seconds": round(time.perf_counter() - started, 1)})
     result.rows = iter(rows)
 
@@ -253,4 +291,10 @@ def run(session, opts, log, out_dir: Path):
                         f"rules make of the bytes, as a public tool-testing program has measured on graphic carving images. Files "
                         f"not starting on a sector boundary are not found, and fragments out of order are joined "
                         f"wrongly or not at all (docs: carve)")
+    if keep is not None:
+        result.notes.append(f"--free-only: PhotoRec read the volume with only its {len(keep)} free run(s) "
+                            f"({sum(n for _, n in keep)} bytes) copied and the allocated space as zeros, at the same "
+                            f"offsets: a carved file's runs are the volume's; one that ran on into allocated space "
+                            f"has zeros there, not the allocated file's bytes")
+        result.notes.extend(free_notes)
     return result

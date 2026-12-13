@@ -4271,8 +4271,14 @@ file carving images. PhotoRec is installed apart (it comes with TestDisk: `brew 
 `testdisk` package on Linux, the TestDisk download on Windows); cdexp does no carving of its own.
 
 ```
-cdexp carve DISK [-v LABEL] --out DIR [--types jpg,png,gif,bmp,tif] [--photorec PATH] [--format csv|json] [-o FILE]
+cdexp carve DISK [-v LABEL] --out DIR [--types jpg,png,gif,bmp,tif] [--photorec PATH] [--free-only] [--format csv|json] [-o FILE]
 ```
+
+`--free-only` (with `-v`) carves only the volume's free space, as its file system says: ext's block bitmaps and
+NTFS's `$Bitmap`, as `free-search` reads them (another file system is refused). PhotoRec is given the volume with only
+the free runs copied and the allocated space as zeros, at the same offsets, so a carved file's runs are the volume's
+as they are; one that ran on into allocated space has zeros there, not the allocated file's bytes (a note says so;
+`summary.free_bytes` and `free_runs`).
 
 cdexp gives PhotoRec the bytes as cdexp reads them: a plain local raw image whole as it is, anything else (a VHD, an
 E01, a cloud disk, a volume) first copied to a temporary raw file in `DIR` (sparse: blocks the image never stored are

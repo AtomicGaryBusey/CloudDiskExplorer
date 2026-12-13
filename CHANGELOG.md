@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: the free space only (2026-12-13)
+- `--free-only` with `-v` carves only an ext or NTFS volume's free space: the allocated space is given to PhotoRec as
+  zeros, at the same offsets, so the carved files map back as they are. A self-serve item left from 2026-11-25.
+
 ### search-index: Windows 11's Windows.db (2026-12-13)
 - Windows 11's SQLite index, `Windows.db`, is read as the older `Windows.edb` is, streamed from the image, with its
   `-wal` applied. Not yet checked against a Windows 11 image's index.

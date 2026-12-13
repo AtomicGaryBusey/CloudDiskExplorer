@@ -215,8 +215,8 @@ to CHANGELOG, and its line here says so.
     published PhotoRec 7.0-WIP results on nofill, basic, braid and shifted; on simple-frag, partials and disorder it
     differs (16 vs 22, 15 vs 16, 3 vs 6 complete: NIST judged "viewable" by eye, the test by bytes, and the
     versions differ). Left: NIST's 2024 report on PhotoRec 7.2-WIP (its DHS copy is gone; an archived one was not
-    reached); carving free space only (export a volume's unallocated runs with a map back) rather than the whole
-    volume; the GUI; PhotoRec on Linux and Windows; the video carving set (images.tar.bz2, 12 GB) if wanted.
+    reached); carving free space only (done 2026-12-13: `--free-only`, ext and NTFS, the allocated space as zeros at
+    the same offsets); the GUI; PhotoRec on Linux and Windows; the video carving set (images.tar.bz2, 12 GB) if wanted.
 
 Owner decisions of 2026-11-25 on the rest: the Windows reruns wait for a more substantive batch; the Windows VM's
 Python and C:\cdexp-scratch\repro stay; the staged upstream pull requests, the unfiled upstream reports and the

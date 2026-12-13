@@ -286,3 +286,55 @@ def test_photorec_through_a_link_runs_the_program_itself(tmp_path, monkeypatch):
         pytest.skip("this machine cannot make a symbolic link to a file")
     monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
     assert carve.photorec(str(links / "photorec")) == os.path.realpath(real)
+
+
+@needs_photorec
+def test_free_only_carves_the_free_space_and_maps_back_as_it_is(env, capsys, monkeypatch):
+    """TODO's self-serve item 18: carving a volume's free space only. PhotoRec is given the volume with only its free
+    runs copied and the allocated space as zeros, at the same offsets: a picture in free space is carved with its
+    runs the volume's, one in allocated space is not."""
+    pictures = _pictures()
+    inner, at = _laid_out(pictures)
+    start = 2048 * SECTOR
+    size = len(inner) + (-len(inner) % (1 << 20))
+    mbr = bytearray(SECTOR)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x83, b"\0\0\0", start // SECTOR, size // SECTOR)
+    mbr[510:] = b"\x55\xaa"
+    disk = bytes(mbr) + bytes(start - SECTOR) + bytes(inner) + bytes(size - len(inner))
+    image = env / "disk.img"
+    image.write_bytes(disk)
+    names = list(pictures)
+    free, taken = names[0], names[1:]
+    keep = [(at[free] - SECTOR, len(pictures[free]) + 2 * SECTOR)]           # the first picture's bytes only
+    monkeypatch.setattr(carve, "free_ranges", lambda session, notes: notes.append("a test's free runs") or keep)
+    label = cli.volumes(cli.open_any(str(image)))[0].label if hasattr(cli, "volumes") else "0"
+    cli.main(["carve", str(image), "-v", label, "--out", str(env / "out"), "--free-only", "--format", "json"])
+    out = capsys.readouterr().out
+    rows = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    by_hash = {hashlib.sha256(raw).hexdigest(): name for name, raw in pictures.items()}
+    found = {by_hash[r["sha256"]]: r for r in rows if r.get("sha256") in by_hash}
+    assert set(found) == {free}, rows                                         # none of the allocated ones
+    volume_runs = [tuple(map(int, x.split("+"))) for x in found[free]["volume_runs"].split(";")]
+    assert volume_runs[0][0] == at[free]
+    assert not (env / "out" / ".cdexp-carve-input.raw").exists()
+
+
+def test_free_only_needs_a_volume_of_ext_or_ntfs_and_gives_bytes(tmp_path, monkeypatch):
+    import types
+
+    from cdexp import freesearch
+
+    with pytest.raises(carve.CarveError, match="ext and NTFS"):
+        carve.free_ranges(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="fat")), [])
+    monkeypatch.setattr(freesearch, "ntfs_free_runs", lambda volume, notes: ([(2, 3), (10, 1)], 4096))
+    ntfs = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    assert carve.free_ranges(ntfs, []) == [(8192, 12288), (40960, 4096)]
+    # only the kept bytes are written; the rest is a hole that reads as zeros, at the same offsets
+    data = bytes(range(256)) * 64                     # 16 KiB, no zeros run
+    import io as _io
+    target = tmp_path / "raw"
+    carve.write_raw(_io.BytesIO(data), len(data), target, lambda m: None, keep=[(1024, 512), (8192, 100)])
+    written = target.read_bytes()
+    assert len(written) == len(data) and written[1024:1536] == data[1024:1536]
+    assert written[8192:8292] == data[8192:8292] and written[:1024] == bytes(1024)
+    assert written[1536:8192] == bytes(6656) and written[8292:] == bytes(len(data) - 8292)

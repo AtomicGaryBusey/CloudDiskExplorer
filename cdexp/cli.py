@@ -8071,6 +8071,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="PhotoRec's file type names, comma-separated (default: jpg,png,gif,bmp,tif)")
     p.add_argument("--photorec", metavar="PATH", help="the photorec program (default: $CDEXP_PHOTOREC, or photorec "
                                                       "on the PATH)")
+    p.add_argument("--free-only", action="store_true",
+                   help="with -v, carve only the volume's free space (ext's block bitmaps, NTFS's $Bitmap): the "
+                        "allocated space is given to PhotoRec as zeros, at the same offsets")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write the rows here instead of stdout")
 
