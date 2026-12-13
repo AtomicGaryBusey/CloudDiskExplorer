@@ -44,8 +44,8 @@ findings fixed the same day. Left, each to confirm before changing:
 - (Done 2026-12-12: confirmed and fixed; the sweep's zfs_unlock step checks it.) **The GUI's Unlock dialog may call a ZFS dataset "LUKS"**: `frontend/src/Dialogs.tsx` labels any volume that is not
   BitLocker, an archive or APFS as LUKS; gui.md's "Encrypted volumes" lists only BitLocker and LUKS, though the GUI
   unlocks ZFS native encryption (`gui/state.py`). Check in the GUI (tests/gui/sweep.py), fix the label and the docs.
-- (Three done 2026-12-12: launched, zfs-history, crypto-inventory, no options; the sweep opens the first and last,
-  zfs-history's dialog not yet, its sweep volume being NTFS. Left: nonzero-map, which has five options.) **Four analyses
+- (Done 2026-12-12: launched, zfs-history, crypto-inventory, and nonzero-map with its five options; the sweep opens
+  each but zfs-history's, its sweep volume being NTFS: left, a sweep check on a ZFS dataset.) **Four analyses
   have no GUI menu item** (2026-12-12): `crypto-inventory`, `zfs-history`, `launched` and `nonzero-map` are served by the GUI's API (cdexp/gui/analysis.py) but frontend/src/AnalysisDialogs.tsx offers none:
   add them, with their options, and a sweep check each.
 - (Done 2026-12-12: the 17 menu entries missing from the table added.) gui.md's analysis menu table omits about 26 analyses the GUI offers (hashset, crypto-inventory, zfs-history, yara,

@@ -623,9 +623,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Programs run… | [`launched`](cli.md#launched) | CSV, JSON |
 | Any volume ▸ ZFS pool history… (ZFS) | [`zfs-history`](cli.md#zfs-history) | CSV, JSON |
 | Any volume ▸ Cryptography inventory… | [`crypto-inventory`](cli.md#crypto-inventory) | CSV, JSON |
-
-`nonzero-map` runs through the GUI's API (as the MCP server uses it) but has no menu item yet: use the command line
-for it.
+| Any volume ▸ Non-zero map… | [`nonzero-map`](cli.md#nonzero-map): `--start`, `--min-run`, `--granularity`, `--max-runs`, `--live` | CSV, JSON |
 
 The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any volume), so the menu fits a small window; each one's paths
 field, left empty, reads what the command reads with no PATH (the hint under it says what).

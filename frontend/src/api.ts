@@ -279,7 +279,8 @@ export type AnalysisKind =
   | "hashset"
   | "launched"
   | "zfs-history"
-  | "crypto-inventory";
+  | "crypto-inventory"
+  | "nonzero-map";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

@@ -117,6 +117,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   launched: "Programs run",
   "zfs-history": "ZFS pool history",
   "crypto-inventory": "Cryptography inventory",
+  "nonzero-map": "Non-zero map",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -194,6 +195,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "launched", label: "Programs run…", icon: <History16Regular />, hint: "cdexp launched: every program Windows recorded as run, one row each: Prefetch's run counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) and jump lists, joined by file name" },
   { group: "Any volume", kind: "zfs-history", label: "ZFS pool history…", icon: <History16Regular />, hint: "cdexp zfs-history: a ZFS pool's history, as zpool history -il shows it: every zpool and zfs command run on it with its time, host and uid, and ZFS's own events (a ZFS dataset's volume)" },
   { group: "Any volume", kind: "crypto-inventory", label: "Cryptography inventory…", icon: <DocumentSearch16Regular />, hint: "cdexp crypto-inventory: the cryptography a volume holds or uses (certificates, private key types, SSH, TLS settings, disk encryption, Windows certificate stores), each classed by what breaks it: broken now, quantum-vulnerable, post-quantum hybrid, post-quantum, symmetric" },
+  { group: "Any volume", kind: "nonzero-map", label: "Non-zero map…", icon: <DocumentSearch16Regular />, hint: "cdexp nonzero-map: the volume's non-zero blocks as runs, where data is or was (deleted or not); with --live, how much of each run is in live files" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
@@ -399,6 +401,11 @@ export function AnalysisDialog({
   const [fseFlags, setFseFlags] = useState<string[]>([]);
   const [zipOffset, setZipOffset] = useState("");
   const [zipLength, setZipLength] = useState("");
+  const [nzStart, setNzStart] = useState("");
+  const [nzMinRun, setNzMinRun] = useState("");
+  const [nzGranularity, setNzGranularity] = useState("");
+  const [nzMaxRuns, setNzMaxRuns] = useState("");
+  const [nzLive, setNzLive] = useState(false);
   const [indexStores, setIndexStores] = useState<string[]>([]);
   const [wholeText, setWholeText] = useState(false);
   const [freeTexts, setFreeTexts] = useState("");
@@ -481,6 +488,11 @@ export function AnalysisDialog({
     setFseFlags([]);
     setZipOffset("");
     setZipLength("");
+    setNzStart("");
+    setNzMinRun("");
+    setNzGranularity("");
+    setNzMaxRuns("");
+    setNzLive(false);
     setIndexStores([]);
     setWholeText(false);
     setUseFolder(false);
@@ -744,6 +756,16 @@ export function AnalysisDialog({
         if (mib && !/^\d+$/.test(mib)) return "The size limit is a whole number of MiB.";
         return { sets: chosenSets, ...withPaths(), ...(hashShow !== "matches" ? { show: hashShow } : {}),
                  ...(hashDeleted ? { deleted: true } : {}), ...(mib ? { max_size: Number(mib) * 1048576 } : {}) };
+      }
+      case "nonzero-map": {
+        const number = (x: string) => /^(\d+|0x[0-9a-fA-F]+)$/.test(x.trim());
+        const fields: [string, string, string][] = [["start", nzStart, "The start"], ["min_run", nzMinRun, "The shortest run"],
+                                                    ["granularity", nzGranularity, "The block size"],
+                                                    ["max_runs", nzMaxRuns, "The most runs"]];
+        const bad = fields.find(([, v]) => v.trim() && !number(v));
+        if (bad) return `${bad[2]} is a whole number, or hex with 0x.`;
+        return { ...Object.fromEntries(fields.filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])),
+                 ...(nzLive ? { live: true } : {}) };
       }
       case "zipscan": {
         const number = (x: string) => /^(\d+|0x[0-9a-fA-F]+)$/.test(x.trim());
@@ -1420,6 +1442,32 @@ export function AnalysisDialog({
                        hint="Only for an external journal: the label of this disk's volume that holds it (a note says so when the journal is elsewhere). Leave empty otherwise">
                   <Input className="mono" value={journalVolume} onChange={(_, d) => setJournalVolume(d.value)} />
                 </Field>
+              )}
+              {kind === "nonzero-map" && (
+                <>
+                  <span>
+                    The volume's blocks that hold anything but zeros, as runs: where data is or was, deleted or not.
+                    Each field may be left empty for the command's default.
+                  </span>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="From byte (--start)" hint="A multiple of the block size; where a scan stopped" style={{ flex: 1 }}>
+                      <Input className="mono" value={nzStart} onChange={(_, d) => setNzStart(d.value)} />
+                    </Field>
+                    <Field label="Shortest run (--min-run)" hint="Default 1 MiB" style={{ flex: 1 }}>
+                      <Input className="mono" value={nzMinRun} onChange={(_, d) => setNzMinRun(d.value)} />
+                    </Field>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Block size (--granularity)" hint="A power of two, default 4096" style={{ flex: 1 }}>
+                      <Input className="mono" value={nzGranularity} onChange={(_, d) => setNzGranularity(d.value)} />
+                    </Field>
+                    <Field label="Most runs (--max-runs)" hint="Default 1000" style={{ flex: 1 }}>
+                      <Input className="mono" value={nzMaxRuns} onChange={(_, d) => setNzMaxRuns(d.value)} />
+                    </Field>
+                  </div>
+                  <Checkbox checked={nzLive} onChange={(_, d) => setNzLive(!!d.checked)}
+                            label="Also say how much of each run is in live files' extents (--live; needs the index)" />
+                </>
               )}
               {kind === "zipscan" && (
                 <>
