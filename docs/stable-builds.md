@@ -155,7 +155,10 @@ every commit since `stable-20261212`, the last at `126445a5` (726 passed, 0 fail
 owner's confirmation there (2026-12-13): both tags verified with the release key, no lock changes, installed
 (`0.1.1.dev0+g126445a5`), `doctor` 23 ok and 2 missing (the aws and gcloud CLIs) with the dRAID maps found in
 `zfs.ko.zst`, `server_info` at `126445a5` with tag `mcp-stable-20261213`, neither dirty, an export verified 2 of 2
-(SHA-256 and SHA-384, folders 0700 and files 0600).
+(SHA-256 and SHA-384, folders 0700 and files 0600). **Deployed** on Windows 11 x64 the same way, with the owner's
+confirmation there (2026-12-13): the tag verified again, installed from the hashed lock (`0.1.1.dev0+g126445a5`),
+the tree clean, `doctor` exit 0 (23 ok, 2 missing: aws and OpenZFS), `server_info` at `126445a5` with tag
+`mcp-stable-20261213`, neither dirty, an export verified (SHA-256 and SHA-384 as on earlier deploys).
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
