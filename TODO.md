@@ -656,7 +656,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   time_from/time_before, unless the owner reopens it); 4. Linux coverage: persistence units in /lib, packaged
   phpMyAdmin and phpPgAdmin, a Linux system summary, packages' removed state; 5. clock jumps: which artifact times a
   jump affects; 6. mail: from_owner null for Outlook Express, and a chat-log parser; 7. pcap: user agents repeated on
-  every flow; 8. fat-orphans and check-disk messages suggest `carve`, which is no API kind (DL r1, r3); 9. exFAT diff
+  every flow; 8. (done 2026-12-12, cdexp's wording; the server maps "carve" to a byte search and a range export) fat-orphans and
+  check-disk messages suggest `carve`, which is no API kind (DL r1, r3); 9. exFAT diff
   moves paired without `deleted`; 10. Windows: prefetch \VOLUME{} paths, the FileZilla volume, others.
 - **The MCP server's eval round r1205 (2026-12-03, MCP f21cfa9 on cdexp 7b1601b0; asked coverage 26 of 26 in every
   run, the first full score; no leaks, no invented facts; evidence in the server's private eval data,

@@ -581,4 +581,7 @@ def test_a_wiped_root_with_no_orphans_says_recovery_is_unlikely(env, windows, tm
     cli.main(["fat-orphans", "--format", "json", str(image)])
     err = _err(capsysbinary)
     assert "recovery by directory is unlikely here: the root names nothing" in err
-    assert "3 FAT entries are overwritten" in err and "`carve` finds them by their contents" in err
+    assert "3 FAT entries are overwritten" in err and "`cdexp carve` (PhotoRec) carves them on the command line" in err
+    # the MCP server's round r1212: through the API there is no carver; the note says what to do there, and no longer
+    # points at free-search, which reads ext alone
+    assert "through the GUI's API, which has no carver" in err and "free-search" not in err
