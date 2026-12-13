@@ -1805,6 +1805,12 @@ compared), the counts `added`, `changed` and `moved`, `removed` (the accounts), 
 changed).
 
 **macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
+In `--json` a macOS finding has `system` `macos`, `artifact` (the local directory), `users`, `groups` and
+`deleted_records`; each user `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`,
+`generated_uid`, `service` (macOS's own), `hidden`, `disabled`, `secure_token`, `password_hashes`, `hint`, `created`,
+`password_set`, `failed_logins`, `last_failed_login`, `groups`, `groups_direct`, `file` and `file_written`; each group
+`name`, `gid`, `users`, `member_uids`, `other_users` and `other_users_count`, `other_member_uids_count`, `nested`,
+`nested_unknown_count`, `generated_uid` and `file`.
 
 ### network
 
