@@ -4312,7 +4312,9 @@ XPRESS Huffman). One row per file: `executable` (as the file names it, at most 2
 (its full path as recorded among the files it loaded, `\DEVICE\HARDDISKVOLUME1\...` or `\VOLUME{...}\...`; null,
 with a note, when it is not among them), `executable_volume` (the device it starts with), `executable_volume_serial`
 (that device's serial from the file's own `volumes`, to match it to a volume) and `executable_relative` (the path
-within that volume), `prefetch_hash` (as in the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
+within that volume), `executable_on_this_volume` (whether that serial is this volume's: true, false, or empty when
+either is unknown) and `executable_path_here` (the executable's path on this volume as the index has it, when it is
+there; a filter on the `\VOLUME{...}` text matches nothing across files, its first half differing), `prefetch_hash` (as in the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
 Windows 8 on, most recent first), `volumes` (each volume's `serial`, as `dir` shows it, `created` and
 `device_path`), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same
 executable name read here did; null when there is no other), `files` (with `--files`: the files the program loaded in its first ten seconds, at most 1024;

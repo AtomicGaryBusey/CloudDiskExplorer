@@ -812,3 +812,22 @@ def test_launched_names_the_uninstall_entry_or_none():
     two = [{"name": "Tool A", "install_location": None}, {"name": "Tool B", "install_location": None}]
     entry, how = ops._uninstall_of([], "tool.exe", two)
     assert entry == "Tool A | Tool B" and how.startswith("its name, by 2 entries alike")
+
+
+def test_prefetch_says_whether_the_program_was_on_this_volume_and_where(tmp_path, monkeypatch):
+    """The MCP server's round r1212: a filter on \\VOLUME{...} matched nothing across files (the GUID's first half, the
+    volume's creation time, differs). The row says whether the executable's volume serial is this volume's, and the
+    executable's path here as the index has it."""
+    from cdexp import volmeta
+
+    exe = "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\RUNDLL32.EXE"
+    contents = {"/Windows/Prefetch/RUNDLL32.EXE-00000001.pf": _scca(17, "RUNDLL32.EXE", names=(exe,), pf_hash=1),
+                "/Windows/System32/rundll32.exe": b"MZ"}
+    monkeypatch.setattr(volmeta, "read", lambda volume: {"serial": "1C2D-3E4F"})
+    (row,) = [r for r in ops.run_prefetch(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(path=None),
+                                          lambda m: None).rows]
+    assert row["executable_on_this_volume"] is True and row["executable_path_here"] == "/Windows/System32/rundll32.exe"
+    monkeypatch.setattr(volmeta, "read", lambda volume: {"serial": "AAAA-BBBB"})
+    (row,) = [r for r in ops.run_prefetch(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(path=None),
+                                          lambda m: None).rows]
+    assert row["executable_on_this_volume"] is False and row["executable_path_here"] is None

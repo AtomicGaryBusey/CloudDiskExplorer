@@ -5952,7 +5952,7 @@ def run_logins(session, opts, log) -> Result:
 # -- prefetch --------------------------------------------------------------------------------------------
 
 PREFETCH_COLUMNS = ["executable", "executable_path", "executable_volume", "executable_volume_serial",
-                    "executable_relative", "prefetch_hash", "version", "run_count", "last_run", "run_times",
+                    "executable_relative", "executable_on_this_volume", "executable_path_here", "prefetch_hash", "version", "run_count", "last_run", "run_times",
                     "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
 PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified", "run_count",
                          "last_run", "note"]
@@ -5972,6 +5972,12 @@ def run_prefetch(session, opts, log) -> Result:
     from . import files, prefetch
 
     index = session.index
+    try:
+        from . import volmeta
+
+        this_serial = volmeta.read(session.volume).get("serial")       # "XXXX-XXXX", as a prefetch file gives it
+    except Exception:
+        this_serial = None
     found, missing = {}, []
     for path in opts.path or [PREFETCH_DEFAULT]:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
@@ -6086,8 +6092,17 @@ def run_prefetch(session, opts, log) -> Result:
             device, relative = prefetch.split_device(exe_path)
             serial = next((v.serial for v in pf.volumes if device and v.device_path
                            and v.device_path.upper() == device.upper()), None)
+            # Whether that is this volume (the same serial), and the path on it as the index has it: a filter on the
+            # \VOLUME{...} text matches nothing across files, its first half (the volume's creation time) differing
+            # (the MCP server's round r1212: FILEZILLA.EXE's \VOLUME{01d73a10b8b64f80-92b8d553} against 01d74ccc...)
+            here = None if serial is None or this_serial is None else serial.upper() == this_serial.upper()
+            path_here = None
+            if here and relative:
+                hit = index.lookup_all("/" + relative.replace("\\", "/").lstrip("/"), case_insensitive=True)
+                path_here = hit[0]["path"] if hit else None
             yield {"executable": pf.executable, "executable_path": exe_path, "executable_volume": device,
                    "executable_volume_serial": serial, "executable_relative": relative if exe_path else None,
+                   "executable_on_this_volume": here, "executable_path_here": path_here,
                    "prefetch_hash": pf.prefetch_hash,
                    "version": pf.version,
                    "run_count": pf.run_count, "last_run": times[0] if times else None, "run_times": times,
