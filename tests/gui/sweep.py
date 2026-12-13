@@ -514,6 +514,32 @@ class Sweep:
         dialog.get_by_role("button", name="Cancel").click()
         page.wait_for_timeout(500)
 
+    def step_zfs_history(self, page):
+        """Any volume > ZFS pool history opens on a ZFS dataset (the menu item added 2026-12-12; on the NTFS volume the
+        analyses step uses it is disabled, as the server refuses it there)."""
+        self.open_disk(page, "zfs-enc")
+        build = page.get_by_role("button", name="Build index")
+        if build.count():                       # the dataset tank9 (0:zfs54), the pool partition's Open being disabled
+            build.first.click()
+            page.wait_for_timeout(4000)
+        page.get_by_role("button", name="Open", exact=True).nth(1).click()
+        page.wait_for_timeout(1500)
+        self.shot(page, "zfs-dataset")
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        item = page.get_by_role("menuitem", name="ZFS pool history…")
+        enabled = item.count() > 0 and item.first.is_enabled()
+        self.record("zfs-history", "ZFS pool history is offered on a ZFS dataset", enabled)
+        if enabled:
+            item.first.click()
+            page.wait_for_timeout(700)
+            self.shot(page, "dialog-zfs-pool-history")
+            self.record("zfs-history", "ZFS pool history opens its dialog", page.get_by_role("dialog").count() > 0)
+            page.keyboard.press("Escape")
+        else:
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+
     def step_apfs_unlock(self, page):
         self.open_disk(page, "mac")
         if page.get_by_text("unlocked with the saved password").count():   # by an earlier window size's run
@@ -1681,7 +1707,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
