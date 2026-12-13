@@ -455,15 +455,25 @@ def _systemd(reader: Reader, folders: list[str], scope: str, user: str | None) -
             unit = reader.live(target) if target else None
             text = reader.text(unit) if unit is not None and unit["kind"] == "file" else None
             if text is not None:
+                # The row is the link's (its path and times: when the unit was enabled), the settings the file's.
+                # Scope package only for a file in the packages' unit folders: a link can point anywhere (the
+                # commit security review of 1c587398: a link to /tmp/evil.service read as a package's unit)
                 runs, runs_as, wanted = unit_settings(text)
-                reader.add(unit, "systemd unit", scope="package", user=user or runs_as, label=link["name"],
-                           program=" ; ".join(runs) or None, schedule=", ".join(wanted) or None,
-                           disabled=state(link["name"]), note=f"enabled by the link {link['path']}")
+                vendor = target.startswith(VENDOR_UNIT_FOLDERS)
+                reader.add(link, "systemd unit", scope="package" if vendor else scope, user=user or runs_as,
+                           label=link["name"], program=" ; ".join(runs) or None, schedule=", ".join(wanted) or None,
+                           disabled=state(link["name"]),
+                           note=f"the unit file is {target}, read" + (
+                               "" if vendor else "; outside the packages' unit folders (/lib/systemd/system, "
+                                                 "/usr/lib/systemd/system): look at it"))
                 continue
             reader.add(link, "systemd unit", scope=scope, user=user, label=link["name"],
                        disabled=state(link["name"]),
                        note=(f"the unit file is {link['link']}: " + ("not on this volume" if unit is None else
                                                                      "not a file read here")) if link["link"] else None)
+
+
+VENDOR_UNIT_FOLDERS = ("/lib/systemd/system/", "/usr/lib/systemd/system/")
 
 
 def _init(reader: Reader) -> None:

@@ -65,6 +65,7 @@ CONTENTS = {
     "/etc/pam.d/sshd": b"auth required pam_unix.so\nauth optional pam_exec.so /usr/local/bin/log-pass\n"
                        b"session required /tmp/pam_evil.so\naccount required /lib/x86_64-linux-gnu/security/pam_nologin.so\n",
     "/etc/pam.d/su": b"auth sufficient pam_permit.so\nsession required pam_permit.so\n",
+    "/tmp/upd.service": b"[Service]\nExecStart=/tmp/.x/upd\n",
     # a package's unit an enabled link names, by a relative link: read without --all (the MCP server's round r1212)
     "/lib/systemd/system/cron.service": b"[Service]\nExecStart=/usr/sbin/cron -f\n[Install]\nWantedBy=multi-user.target\n",
     # Debian's stock common-auth: its closing pam_permit is not flagged
@@ -75,6 +76,7 @@ LINKS = {"/etc/systemd/system/multi-user.target.wants/evil.service": "/etc/syste
          "/etc/systemd/system/multi-user.target.wants/ssh.service": "/lib/systemd/system/ssh.service",
          "/etc/systemd/system/masked.service": "/dev/null",
          "/etc/systemd/system/multi-user.target.wants/cron.service": "../../../../lib/systemd/system/cron.service",
+         "/etc/systemd/system/multi-user.target.wants/upd.service": "/tmp/upd.service",
          "/etc/rc2.d/S20apache2": "../init.d/apache2", "/etc/rc2.d/K01unused": "../init.d/unused"}
 
 
@@ -129,9 +131,15 @@ def test_every_start_place_of_a_linux_root(tmp_path, monkeypatch):
     assert units["masked.service"]["disabled"].startswith("masked")
     assert units["ssh.service"]["note"] == "the unit file is /lib/systemd/system/ssh.service: not on this volume"
     # an enabled package unit is read where it lies, without --all (the MCP server's round r1212)
+    # the row is the link's (its path and times), the settings the file's; scope package only for a file in the
+    # packages' unit folders (the commit security review of 1c587398)
     cron_unit = units["cron.service"]
-    assert cron_unit["program"] == "/usr/sbin/cron -f" and cron_unit["path"] == "/lib/systemd/system/cron.service"
-    assert cron_unit["note"] == "enabled by the link /etc/systemd/system/multi-user.target.wants/cron.service"
+    assert cron_unit["program"] == "/usr/sbin/cron -f" and cron_unit["scope"] == "package"
+    assert cron_unit["path"] == "/etc/systemd/system/multi-user.target.wants/cron.service"
+    assert cron_unit["note"] == "the unit file is /lib/systemd/system/cron.service, read"
+    planted = units["upd.service"]
+    assert planted["program"] == "/tmp/.x/upd" and planted["scope"] == "system"
+    assert "outside the packages' unit folders" in planted["note"]
     assert cron_unit["disabled"] == "enabled (linked from multi-user.target.wants)"
     # what was checked, found or absent
     (checked,) = [n for n in notes if n.startswith("checked: ")]

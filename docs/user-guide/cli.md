@@ -2665,8 +2665,10 @@ may log in without a password, in the same columns:
   `.requires` folder enables it, or that it is masked (a link to `/dev/null`). A unit that is a link to a file
   elsewhere is a row, its file not read. **systemd drop-in**: each `UNIT.d/*.conf`, which adds settings to the unit
   of that name, a place to add a command to a package's unit. An enabled unit whose file is a
-  package's (`/lib/systemd/system`) is read where it lies, by its link, absolute or relative (scope `package`, its
-  note naming the link); a link whose file is not on the volume says so. `--all` adds every unit of the packages in
+  package's (`/lib/systemd/system`) is read by its link, absolute or relative: the row is the link's (its path and
+  times, when the unit was enabled), the settings the file's, its note naming the file. Scope `package` only for a
+  file in `/lib/systemd/system` or `/usr/lib/systemd/system`; a file elsewhere keeps the link's scope and its note
+  says it is outside them. A link whose file is not on the volume says so. `--all` adds every unit of the packages in
   `/lib/systemd/system` and `/usr/lib/systemd/system`, enabled or not (scope `package`). A note beginning `checked:`
   says what was looked at, found or not: `/etc/ld.so.preload` present or absent, how many authorized keys for how
   many of the homes looked in, and which unit folders.
