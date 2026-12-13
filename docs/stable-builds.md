@@ -125,12 +125,14 @@ mcp-stable. Commit `126445a53b3419d1e260db885c7fb9ae2ef1a7e1`.
 |---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `126445a5`, dRAID maps named (`CDEXP_ZFS_DRAID_MAPS`) | 4,500 passed, 0 failed, 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as the last run | 558 of 558 | 45 min (suite parts 33 min) |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` at `126445a5`, Postgres given | 4,498 passed, 0 failed, 0 errors, 41 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261212`'s | 558 of 558 | 36.6 min |
-| Windows 11 ARM64 (the RTX laptop) | 2 | (pending: asked) | | | | |
-| Linux ARM64 (the ZGX) | 2 | (not asked) | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run --keep 100` at `126445a5`, tag verified against its own signers file; Postgres, PhotoRec, network data and dRAID maps given | 4,500 passed, 0 failed, 0 errors, 32 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261212`'s | 558 of 558 | 71 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified against its own signers file, run unasked when the tag appeared | 4,493 passed, 0 failed, 0 errors, 46 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261212`'s | 558 of 558 | 20 min |
 
 The Mac's 39 skips are the same count as `stable-20261212`'s. Windows x64's 41 were compared reason by reason with
 `stable-20261212`'s by its own script: 41 and 41, 22 reasons and 22, nothing new or gone; only the dRAID skip's wording
-changed (`ab0effb1`: they skip only where no OpenZFS maps can be found). The per-commit set passed on Windows ARM64 for
+changed (`ab0effb1`: they skip only where no OpenZFS maps can be found). Windows ARM64's 32 are the same 32 reasons as
+`stable-20261212`'s. Linux's 46 are its 54 of `stable-20261212` less the 8 dRAID pool tests, which now run there
+unaided (the maps found in its own OpenZFS, no `CDEXP_*` set). The per-commit set passed on Windows ARM64 for
 every commit since `stable-20261212`, the last at `126445a5` (726 passed, 0 failed).
 
 **What it carries since `stable-20261212`** (all from round r1212 unless said):
@@ -149,7 +151,7 @@ every commit since `stable-20261212`, the last at `126445a5` (726 passed, 0 fail
 - Earlier in the period: RTF bodies of carved PST messages, recovered mail identifiers, prefetch's volume match,
   pcap's user agents, diff's FAT and exFAT move note, ext slack and inode notes, Control Panel names, CDBURN.
 
-Not verified: what no run covered (the cloud commands against live accounts); Linux ARM64 did not run it.
+Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261212: d6a6b10d (named 2026-12-12)
 
