@@ -1225,16 +1225,15 @@ def test_a_deleted_name_whose_inode_now_holds_another_type_is_not_given_its_fiel
     layout = extdeleted.Layout(fs)
     gone = next(e for e in extdeleted.dir_entries(layout.read_block(folder_block), layout.inodes_count,
                                                   layout.filetype) if e["name"] == b"notes.txt")
-    at = folder_block * bs + gone["offset"] + 20
-    struct.pack_into("<IHBB", data, at, facts["inode"], 16, 6, 2)       # a name typed as a directory, the inode a file
-    data[at + 8:at + 14] = b"olddir"
+    data[folder_block * bs + gone["offset"] + 7] = 2       # its own entry typed as a directory: one name, the inode a file
     fs = _fs(data)
     volume = types.SimpleNamespace(fs_type="ext", fs=fs)
     folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
     slack, _ = cli.ext_slack_entries(volume, folder)
     rows = {r["name"]: r for r in slack}
-    extra = json.loads(rows["olddir"]["ntfs"])
-    assert rows["olddir"]["kind"] == "dir" and rows["olddir"]["ref"] is None
-    assert rows["olddir"]["mtime"] is None and rows["olddir"]["size"] is None and extra["uid"] is None
+    extra = json.loads(rows["notes.txt"]["ntfs"])
+    assert extra["inode_names"] == 1                       # alone: the shared-inode rule does not apply
+    assert rows["notes.txt"]["kind"] == "dir" and rows["notes.txt"]["ref"] is None
+    assert rows["notes.txt"]["mtime"] is None and rows["notes.txt"]["size"] is None and extra["uid"] is None
     assert extra["inode_fields"]["kind"] == "file" and extra["inode_fields"]["modified"].startswith("20")
     assert "names a directory, but inode" in extra["carved"] and "now holds a file" in extra["carved"]
