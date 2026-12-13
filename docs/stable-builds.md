@@ -116,6 +116,41 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261213: 126445a5 (named 2026-12-13)
+
+The seventh named build: every ask of the MCP server's eval round r1212, paired by the owner's choice with an
+mcp-stable. Commit `126445a53b3419d1e260db885c7fb9ae2ef1a7e1`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `126445a5`, dRAID maps named (`CDEXP_ZFS_DRAID_MAPS`) | 4,500 passed, 0 failed, 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as the last run | 558 of 558 | 45 min (suite parts 33 min) |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` at `126445a5`, Postgres given | 4,498 passed, 0 failed, 0 errors, 41 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261212`'s | 558 of 558 | 36.6 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (pending: asked) | | | | |
+| Linux ARM64 (the ZGX) | 2 | (not asked) | | | | |
+
+The Mac's 39 skips are the same count as `stable-20261212`'s. Windows x64's 41 were compared reason by reason with
+`stable-20261212`'s by its own script: 41 and 41, 22 reasons and 22, nothing new or gone; only the dRAID skip's wording
+changed (`ab0effb1`: they skip only where no OpenZFS maps can be found). The per-commit set passed on Windows ARM64 for
+every commit since `stable-20261212`, the last at `126445a5` (726 passed, 0 failed).
+
+**What it carries since `stable-20261212`** (all from round r1212 unless said):
+
+- **ext-deleted**: `--exclude GLOB`, `--no-earlier-files`, and each inode's `earlier_files_count`.
+- **clock-changes**: one change both logs logged named in each row's `also_in` (both rows kept, after its commit
+  security review), `summary.changes_distinct`, and `summary.affected_windows`.
+- **packages**: a `state now` row for each package the logs show that is not installed now.
+- **persistence on Linux**: an enabled package unit read by its link (the row the link's, scope `package` only in the
+  packages' folders, after its review), and a `checked:` note.
+- **system on Linux**: distribution, host name, zone, kernels, boots and install clues (kernel logs capped in number,
+  bytes and boots kept, after three reviews).
+- **webapps**: packaged applications, removed ones, and the web server's and PHP's versions.
+- **mail**: Outlook Express's `from_owner` from the user's accounts in NTUSER.DAT.
+- **text-logs**: the identity a chat client was set up with (`summary.chat_identities`).
+- Earlier in the period: RTF bodies of carved PST messages, recovered mail identifiers, prefetch's volume match,
+  pcap's user agents, diff's FAT and exFAT move note, ext slack and inode notes, Control Panel names, CDBURN.
+
+Not verified: what no run covered (the cloud commands against live accounts); Linux ARM64 did not run it.
+
 ### stable-20261212: d6a6b10d (named 2026-12-12)
 
 The sixth named build: ZFS dRAID (its maps read from an installed OpenZFS), `--timestamp` with `--seal`, SHA-384 in
