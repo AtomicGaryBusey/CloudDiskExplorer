@@ -1753,6 +1753,11 @@ hive) both are shown, with a note. **Password hashes are never read.** On the Wi
 Virtual Summit 2023, the Microsoft account had no logon time or count in its F value; check the Security event log
 for such accounts.
 
+In `--json` (and the API's `found`), each Windows finding has `artifact` (the SAM hive), `machine_sid` and `users`;
+each user `name`, `rid`, `sid`, `full_name`, `microsoft_account`, `flag_names`, `groups`, `last_logon`,
+`logon_count`, `last_failed_logon`, `failed_logon_count`, `password_last_set`, `account_expires` and
+`names_key_written`, with `notes`, and `error` where the hive could not be read.
+
 #### Linux accounts
 
 On a volume holding a Linux root (`/etc/passwd` or `/etc/shadow`), `accounts` also shows its accounts, after any
@@ -1774,7 +1779,12 @@ where PAM allows it. Day fields are shown as dates (UTC); a last change of 0 mea
 next login. Sudoers' `#include`, `@include`, `#includedir` and `@includedir` are followed (as sudo does, an included
 folder's names that end in `~` or hold a dot are skipped), at most 8 deep and 64 files; `Defaults` lines and
 Host, Runas and Cmnd aliases are not interpreted. Lines that cannot be read, and shadow entries passwd does not
-name, are listed as notes.
+name, are listed as notes. In `--json` a Linux finding has `system` `linux`, `artifact` (`/etc/passwd`), `shadow`,
+`sudoers` and `sudo_rules`; each user `name`, `uid`, `gid`, `primary_group`, `gecos`, `home`, `shell`,
+`login_shell` (whether its shell allows a login), `groups` (`membership_incomplete` where `/etc/group` was not
+read), `password` (`source`, `set`, `algorithm`, `locked`, `empty`, and from shadow `last_change`, `must_change`,
+`min_days`, `max_days`, `warn_days`, `inactive_days` and `expires`), `sudo` (each rule's `file`, `line`, `who`, `rule`
+and `nopasswd`) and `since_backup`.
 
 `/etc/passwd-`, `shadow-` and `group-` are the copies `useradd`, `usermod`, `userdel`, `passwd`, `groupadd`, `vipw`
 and the like write of each file as it was before their change, so comparing them shows what the last such change
@@ -1788,7 +1798,11 @@ was given a password and `/bin/bash` and joined `sudo` between the backup (2019-
 moved (line N in the backup, line M now)` among its changes, and `line_moved` (`backup_line`, `line`); the backup part
 counts them (`moved`). The tools rewrite a file in its order and append new accounts, so a moved line was moved by
 hand; only the fewest accounts that explain the new order are named, so one added or removed above, which shifts
-every later line, moves none. There, `php` went from line 29 up to line 12, among the system accounts.
+every later line, moves none. There, `php` went from line 29 up to line 12, among the system accounts. The `backup`
+part's keys: `passwd` (the backup's path), `passwd_written`, `passwd_backup_written`, `shadow` and `group` (the backups
+compared), the counts `added`, `changed` and `moved`, `removed` (the accounts), and `group_changes`: each `group` with
+`change` (`added`, `removed` or `changed`), `gid`, and `members`, or `joined` and `left` (with `gid_was` where its gid
+changed).
 
 **macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
 
