@@ -62,7 +62,7 @@ findings fixed the same day. Left, each to confirm before changing:
   owner's `offset` and `disk_offset`; clock-changes' `new_time`, `user`, `source`; forte-agent's `server` and `note`;
   tcc's `database`; `note` in xfs-deleted, yara, spotlight and launched. Not audited: commands with no column
   constant (accounts, network, usb, system, stat, find, ls, check-image, cloud commands), the rest of gui.md.
-  (system, accounts, network, usb and check-image done 2026-12-13: their JSON keys named against the code.)
+  (stat, find, ls and the cloud commands print text only: no keys to name, their API forms are gui-api.md's; the API's Entry, which ls, entry and find return, checked against gui/state.entry_json 2026-12-13: fn_ctime, fn_atime, added and udf_recovery added.) system, accounts, network, usb and check-image done 2026-12-13: their JSON keys named against the code.)
 
 ## Windows 11 as a first-class platform (the owner's directive, 2026-12-02)
 
