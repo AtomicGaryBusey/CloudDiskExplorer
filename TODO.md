@@ -982,7 +982,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   from the OST's unused space, sent mail with from/to, 15 of the key's 16 (the 16th, "No problem", is only in
   Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. (done 2026-10-23: bodies, recipients, attachments and
   folders through stale node B-tree pages; 3 of 4 whole, the 4th's subnode block written over. Not done: PST
-  version 23, whose 512-byte pages and 16-byte block trailers differ, and compressed RTF bodies). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
+  version 23, whose 512-byte pages and 16-byte block trailers differ; compressed RTF bodies done 2026-12-12: rtfcomp). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
   and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. (done 2026-10-23: `explorer`, WordWheelQuery, TypedPaths
   and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. (done 2026-10-23: `sticky-notes`, StickyNotes.snt with the
   Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. (done 2026-10-23: `cdexp sqlite`) a generic SQLite

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Compressed RTF bodies of carved mail (2026-12-12)
+- `mail`: a message recovered from a PST or OST's unused space whose body is only compressed RTF has it decompressed
+  ([MS-OXRTFCP], CRC checked) and turned into text; before, the note said it was kept and not read.
+
 ### Recycled files with another name outside the bin (2026-12-12)
 - `recycle-bin`: `other_names` (and a note) for an item whose file the change journal shows had another name outside
   the bin while it lay there, a hard link, with each name's last-seen time. On the Data Leakage PC, 9 items also stood

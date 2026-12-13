@@ -520,10 +520,18 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
         form = "plain" if body is not None else None
         if body is None and isinstance(m.get("html"), (bytes, bytearray)) and m["html"]:
             body, form = mailstore.html_text(bytes(m["html"])), "html"
+        rtf_problem = None
+        if body is None and isinstance(m.get("rtf"), (bytes, bytearray)) and m["rtf"]:
+            # compressed RTF ([MS-OXRTFCP]), decompressed here: libpff does not for a carved message (rtfcomp)
+            from . import rtfcomp
+            try:
+                body, form = mailstore.rtf_text(rtfcomp.decompress(bytes(m["rtf"]))), "rtf"
+            except rtfcomp.RtfError as exc:
+                rtf_problem = str(exc)
         missing = [name for name in m.get("subnodes") or [] if name in ("display_to", "subject")]
         missing += m.get("missing") or []
         if body is None and not any("subnode block" in x for x in missing):
-            missing.append("body" + (" (kept as compressed RTF, not read here)" if m.get("rtf") else ""))
+            missing.append("body" + (f" (kept as compressed RTF, not read: {rtf_problem})" if rtf_problem else ""))
         folder = m.get("folder") or (folders or {}).get(m.get("parent"))
         # Its recipients and attachments are known only when its subnodes were read: else none can be claimed
         lost = m.get("node") is None or any("subnode block" in x for x in m.get("missing") or [])

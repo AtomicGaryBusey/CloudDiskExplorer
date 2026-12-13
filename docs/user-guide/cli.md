@@ -3887,7 +3887,9 @@ large for the block are kept in subnode blocks: in Outlook 2013's OST (version 3
 B-tree, whose pages are written anew on each change, so an older copy of a page often still names the deleted
 message's node, its subnode block and its folder. Every block is found by the footer at its end (its BID), so the
 chain is followed wherever the blocks are; the note says where the message was when that copy was written, and what
-could not be recovered (a subnode block written over).
+could not be recovered (a subnode block written over). A recovered message whose body is kept only as compressed RTF
+(Outlook's PR_RTF_COMPRESSED) has it decompressed here ([MS-OXRTFCP], its CRC checked) and turned into text,
+`body_format` `rtf`; one whose RTF does not decompress says why in its note.
 Outlook's own hidden items (configuration, navigation links) are counted, not listed. A store whose blocks are
 encrypted (usual in a PST) is not searched, and a note says so. On the Data Leakage PC's OST this finds four
 messages libpff does not list: "It's me" (iaman to spy, submitted 2015-03-23 20:38:47 UTC, in Sent Items, its HTML
