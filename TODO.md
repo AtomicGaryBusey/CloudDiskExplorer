@@ -646,6 +646,17 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   `gcloud.cmd`), which cdexp does not run with arguments (cmd.exe reads them as commands; 81cce82f). To support
   them, run each CLI's own Python entry point (the Azure CLI's `..\python.exe -IBm azure.cli`, the Cloud SDK's
   bundled Python with `lib\gcloud.py`), found from the batch file's folder; needs a Windows machine with each CLI.
+- **The MCP server's eval round r1212 (2026-12-12, the deployed pair stable-20261212 + mcp-stable-20261212, 3 runs of
+  the 6 cases, opus-5-5; asked coverage 26/26 in all 3, unasked 2.17, no leaks, no invented facts, no hash slips; 30.8
+  min a set from 48.8, the W10 index 44-48 s from 141-147 s; evidence in the server's private eval data,
+  scores/r1212/score-r1212.md section 4b).** cdexp-side friction: 1. ext slack names in `ls` carry a later file's
+  size, times and owner (Linux 3/3; the server flags those rows itself); 2. ext-deleted noise across an inode's
+  generations; 3. text-logs continuation lines taking the previous line's time (decided 2026-11-04 to keep, with
+  time_from/time_before, unless the owner reopens it); 4. Linux coverage: persistence units in /lib, packaged
+  phpMyAdmin and phpPgAdmin, a Linux system summary, packages' removed state; 5. clock jumps: which artifact times a
+  jump affects; 6. mail: from_owner null for Outlook Express, and a chat-log parser; 7. pcap: user agents repeated on
+  every flow; 8. fat-orphans and check-disk messages suggest `carve`, which is no API kind (DL r1, r3); 9. exFAT diff
+  moves paired without `deleted`; 10. Windows: prefetch \VOLUME{} paths, the FileZilla volume, others.
 - **The MCP server's eval round r1205 (2026-12-03, MCP f21cfa9 on cdexp 7b1601b0; asked coverage 26 of 26 in every
   run, the first full score; no leaks, no invented facts; evidence in the server's private eval data,
   scores/r1205/score-r1205.md section 4b).** Seen working: google-drive's lost-ino match (row 9 whole 3/3),
