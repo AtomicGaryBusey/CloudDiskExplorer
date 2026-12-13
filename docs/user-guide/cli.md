@@ -2444,6 +2444,8 @@ items were deleted files, each with its path. Its two Safari downloads' `where_f
 seen. A compressed LZFSE block is noted, not read (no decoder at hand limits its output); version 1 stores (before
 macOS 10.13) are not read. A store is read to 1 GiB decompressed and 10,000,000 items, and paths to 4,096 characters.
 
+Columns not named above: `note`.
+
 ### ds-store
 
 macOS `.DS_Store` files: what the Finder recorded about each folder's items. Names of items since deleted, moved or
@@ -2714,6 +2716,8 @@ authorized key, no `ld.so.preload`, an empty
 `rc.local`, no shell start line and no PAM line flagged (its stock Ubuntu start files and Debian PAM files have none
 of the patterns once the distributions' own lines are left out), and none written on the day of the attack.
 
+Columns not named above: `kind` (the row's source, such as **cron job** or **at job**); for Background Task Management items, `btm_user`, `btm_flags` and `btm_name`.
+
 ### fsevents
 
 macOS FSEvents: the file-system change history `fseventsd` keeps in each volume's `/.fseventsd` folder. Names of
@@ -2845,6 +2849,8 @@ one (`expired`, with `expired_at`):
 Checked on a macOS 27.0.1 VM (Parallels): its three databases' 66 grants as `sqlite3` lists them, both tccd
 containers' users named (`_mbsetupuser`, uid 248, and the user, uid 501), and every code requirement the same as
 `csreq -t` prints it (and 15 more compiled with `csreq -b`).
+
+Columns not named above: `database` (the TCC.db the grant is in).
 
 ### srum
 
@@ -3090,6 +3096,8 @@ This is an inference too, and `timeline --clock-corrected` does not correct thes
 have written the same times rightly. On the Windows 10 desktop the MCP server examined, a jump from 19:58 to 00:58
 came after records of 00:17 and 00:46.
 
+Columns not named above: `logged`, `new_time`, `source`, `user`, `log` and `record` beside `old_time`, `reason` and `process`.
+
 ### packages
 
 List a Linux system's packages: what is installed, and when each was installed, upgraded or removed.
@@ -3253,6 +3261,8 @@ flag 0x80, an inference (there its 18 groups include every group with a store, a
 groups Mr. Evil subscribed to); a store of Agent's binary overview records only is counted and said, not read. On the
 Hacking Case: the account Mr Evil, whoknowsme@sbcglobal.net on news.dallas.sbcglobal.net, 18 subscribed groups of
 35,559 listed, 38 full articles in six stores, none from the account.
+
+Columns not named above: `server` (the news or mail server) and `note`.
 
 ### google-drive
 
@@ -3949,6 +3959,8 @@ give both MFT records' sequence numbers when the copy's record is free with one 
 in use, on the volume today, and say this is consistent with such a removal (an inference: the numbers are on-disk
 values). Every other note on the file stays. Read it on the volume instead (research log 97).
 
+Columns not named above: `conversation_topic` (Outlook's; empty for mbox).
+
 ### mail-diff
 
 Compare two volumes' mail, message by message: the same machine on two dates, a shadow copy against the live
@@ -4389,6 +4401,8 @@ On the CFReDS Data Leakage PC (Windows 7): 173 rows, among them `Eraser.exe` (Pr
 2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list, and no Uninstall entry: run,
 then removed) and `CCleaner.exe` (`no run recorded`).
 
+Columns not named above: `note`.
+
 ### owner
 
 Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving
@@ -4438,6 +4452,7 @@ the note, not guessed.
 The first lookup reads where every file's data is (one pass over the index; on NTFS, every MFT record) and keeps the
 table beside the index, so later lookups are immediate; indexing the volume again builds it again.
 
+Columns not named above: `offset` (the offset asked for) and `disk_offset` (the same offset on the disk).
 
 ### cp
 
@@ -5168,6 +5183,8 @@ cdexp fat-orphans usb01
 cdexp fat-orphans usb01 --format json -o orphans.jsonl
 ```
 
+Columns not named above: for each entry, `first_cluster`, `entry_offset` (the byte offset of its directory entry), `created`, `modified` and `accessed`, `data_offset` (where its data starts on the volume) and `unread_bytes`.
+
 ### yara
 
 Scan a volume's files with YARA rules, in one job. Needs `pip install "CloudDiskExplorer[yara]"` (YARA-X,
@@ -5208,6 +5225,8 @@ holds at most 1 MiB of rules; for larger sets, use the command line.
 ```sh
 cdexp yara webserver --rules ~/rules/ --under /var/www --exclude '*/node_modules/*'
 ```
+
+Columns not named above: `note`.
 
 ### grep
 
@@ -5346,6 +5365,8 @@ every deleted file that outlived a remount was found, with the extents `xfs_bmap
 data's SHA-256 as before; the names deleted from block and leaf directories came back with their inode numbers; a
 file made and deleted within one mount left nothing.
 
+Columns not named above: `note`.
+
 ### xfs-log
 
 XFS: the log (journal) as a history of metadata changes. No file is extracted.
@@ -5401,6 +5422,8 @@ partition, with 400 attributes in an attribute fork B+tree (`tests/fixtures/make
 checks, against `xfs_logprint -l` for the external log. On the version 4 log, `xfs_logprint` 6.1 prints some
 inode cores with 64-bit extent counters, which version 2 inodes do not have (a directory with 2^48 extents): those
 copies are taken as their bytes say.
+
+Columns not named above: `entries_json` (a short-form directory's entries, as JSON).
 
 ### ext-deleted
 
@@ -5481,6 +5504,8 @@ named with `--journal-volume`; otherwise a note gives its UUID.
 cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root
 cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root --format json -o deleted.jsonl
 ```
+
+Columns not named above: `unread_bytes` (how many of the file's bytes are not read: no block address for them).
 
 ### ext-journal
 

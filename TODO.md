@@ -56,7 +56,7 @@ findings fixed the same day. Left, each to confirm before changing:
 - (Done 2026-12-12.) The manifest's `output` is "absolute" in cli.md and evidence-handling.md, but an API export with `output_identity`
   writes it relative to the held folder (`files.HELD_OUTPUT` in notes): add the exception.
 - (Column audit 2026-12-12: no stale column named; the certain omissions fixed, reiserfs-deleted's "as f2fs-deleted's"
-  corrected.) Left, low priority, each a column the code emits that its section never names: persistence's `kind`
+  corrected; the low-priority ones below named too, 2026-12-12, in a closing line of each section.) Were, each a column the code emits that its section never named: persistence's `kind`
   and `btm_user`/`btm_flags`/`btm_name`; fat-orphans' exact names (`first_cluster`, `entry_offset`, the times) and
   `data_offset`, `unread_bytes`; ext-deleted's `unread_bytes`; xfs-log's `entries_json`; mail's `conversation_topic`;
   owner's `offset` and `disk_offset`; clock-changes' `new_time`, `user`, `source`; forte-agent's `server` and `note`;
