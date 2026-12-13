@@ -603,6 +603,26 @@ cancelled). The volume must be indexed.
 | Linux ▸ Deleted inodes…, ext journal… (ext) | `ext-deleted` (reading for type and SHA-256, or `--no-hash`), `ext-journal` | CSV, JSON |
 | Any volume ▸ Document metadata… | `doc-meta`: paths, `--by-content`, `--recovered` | CSV, JSON |
 | Any volume ▸ Photo EXIF…, ZIP records… | `exif`: paths; `zipscan`: a file, `--offset`, `--length` | CSV, JSON |
+| Windows artifacts ▸ Disc burns… | [`burns`](cli.md#burns), its options as there | CSV, JSON |
+| Windows artifacts ▸ Clock changes… | [`clock-changes`](cli.md#clock-changes), its options as there | CSV, JSON |
+| Windows artifacts ▸ PowerShell history… | [`ps-history`](cli.md#ps-history), its options as there | CSV, JSON |
+| Windows artifacts ▸ Explorer history… | [`explorer`](cli.md#explorer), its options as there | CSV, JSON |
+| Windows artifacts ▸ Google Drive… | [`google-drive`](cli.md#google-drive), its options as there | CSV, JSON |
+| Windows artifacts ▸ Sticky Notes… | [`sticky-notes`](cli.md#sticky-notes), its options as there | CSV, JSON |
+| Windows artifacts ▸ Compare mail with… | [`mail-diff`](cli.md#mail-diff), its options as there | CSV, JSON |
+| Linux ▸ Packages… | [`packages`](cli.md#packages), its options as there | CSV, JSON |
+| Linux ▸ Web applications… | [`webapps`](cli.md#webapps), its options as there | CSV, JSON |
+| Linux ▸ XFS log… (XFS) | [`xfs-log`](cli.md#xfs-log), its options as there | CSV, JSON |
+| Linux ▸ Search free space… | [`free-search`](cli.md#free-search), its options as there | CSV, JSON |
+| Linux ▸ Deleted ReiserFS files… (ReiserFS) | [`reiserfs-deleted`](cli.md#reiserfs-deleted), its options as there | CSV, JSON |
+| Linux ▸ Deleted F2FS files… (F2FS) | [`f2fs-deleted`](cli.md#f2fs-deleted), its options as there | CSV, JSON |
+| Any volume ▸ Hash sets… | [`hashset`](cli.md#hashset), its options as there | CSV, JSON |
+| Any volume ▸ YARA scan… | [`yara`](cli.md#yara), its options as there | CSV, JSON |
+| Any volume ▸ Packet captures… | [`pcap`](cli.md#pcap), its options as there | CSV, JSON |
+| Any volume ▸ SQLite records… | [`sqlite`](cli.md#sqlite), its options as there | CSV, JSON |
+
+`crypto-inventory`, `zfs-history`, `launched` and `nonzero-map` run through the GUI's API (as the MCP server uses
+them) but have no menu item yet: use the command line for them.
 
 The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any volume), so the menu fits a small window; each one's paths
 field, left empty, reads what the command reads with no PATH (the hint under it says what).
