@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### packages: each package not installed now, and its last record (2026-12-13)
+- A package the logs show that dpkg's status does not list as installed gets a `state now` row: removed with its
+  configuration kept, purged, or gone from the status, with the logs' last record of it. Asked in the MCP server's
+  eval round r1212 (phpMyAdmin in apt's history, absent from the status).
+
 ### clock-changes: one row per change, and the windows each touched (2026-12-12)
 - A clock change logged by both the System and the Security log has each row name the other (`also_in`), counted
   once in `summary.changes_distinct`; `summary.affected_windows`

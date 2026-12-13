@@ -8147,6 +8147,8 @@ def run_packages(session, opts, log) -> Result:
 
     def rows(result):
         listed, times_seen = 0, set()
+        in_status: dict = {}            # package -> dpkg's Status, when dpkg's status was read
+        last_seen: dict = {}            # package -> (UTC ns, action, log, version) of the logs' latest record of it
         for path, row in sources:
             name = path.rsplit("/", 1)[1]
             try:
@@ -8168,6 +8170,12 @@ def run_packages(session, opts, log) -> Result:
                                                  times_seen)
                 for item in found:
                     commandline, when = item.get("commandline"), item.get("time")
+                    if name == "status" and item.get("package"):
+                        in_status[item["package"]] = item.get("status") or ""
+                    elif item.get("package") and when is not None and name != "rpmdb.sqlite":
+                        held = last_seen.get(item["package"])
+                        if held is None or when >= held[0]:
+                            last_seen[item["package"]] = (when, item.get("action"), path, item.get("version"))
                     if commandline and not by_hand(commandline) and when is not None and \
                             (installer_end[0] is None or when > installer_end[0]):
                         installer_end[0] = when
@@ -8192,7 +8200,34 @@ def run_packages(session, opts, log) -> Result:
                            "note": item.get("note")}
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
-        result.summary.update(files=len(sources), rows=listed, problems=len(problems), installs_by_hand=len(typed))
+        # Each package the logs show that dpkg's status does not list as installed: its state now and the logs'
+        # last record of it, so installed-then-removed is one row (the MCP server's round r1212: phpMyAdmin in apt's
+        # history, absent from the status, read as a lookup that failed)
+        gone = 0
+        if any(p == "/var/lib/dpkg/status" for p, _ in sources) and in_status:
+            for package in sorted(last_seen):
+                status = in_status.get(package)
+                if status is not None and status.endswith(" installed"):
+                    continue
+                when, action, where, version = last_seen[package]
+                state = ("not in dpkg's status (purged, or its record lost)" if status is None else
+                         "removed, its configuration files kept" if status.endswith(" config-files") else
+                         "purged" if status.endswith(" not-installed") else status)
+                gone += 1
+                listed += 1
+                if listed > packages.MAX_ROWS:
+                    problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
+                    break
+                yield {"source": "(dpkg's status and the logs)", "time": packages.utc_text(when), "time_local": None,
+                       "action": f"state now: {state}", "package": package, "arch": None, "version": version,
+                       "old_version": None, "status": status, "commandline": None, "requested_by": None,
+                       "note": f"the logs' last record of it: {action} ({where})"}
+        result.summary.update(files=len(sources), rows=listed, problems=len(problems), installs_by_hand=len(typed),
+                              not_installed_now=gone)
+        if gone:
+            result.notes.append(f"{gone} package(s) the logs show are not installed now (action \"state now: ...\", "
+                                f"source \"(dpkg's status and the logs)\"): removed, purged, or gone from dpkg's "
+                                f"status; time is the logs' last record of each")
         if typed:
             ordered = sorted(typed.items(), key=lambda kv: (kv[1][0] is None, kv[1][0] or 0))
             end = installer_end[0]

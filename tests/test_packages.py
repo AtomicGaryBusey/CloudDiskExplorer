@@ -46,6 +46,10 @@ Start-Date: 2016-04-20  10:00:00
 Commandline: apt-get upgrade
 Upgrade: bash:i386 (4.3-7ubuntu1, 4.3-7ubuntu1.5)
 End-Date: 2016-04-20  10:00:30
+Start-Date: 2016-03-01  09:00:00
+Commandline: apt-get -o APT::Status-Fd=4 -q -y install oldtool
+Install: oldtool:i386 (1.0)
+End-Date: 2016-03-01  09:00:10
 """
 ZONE = b"Europe/Brussels\n"
 
@@ -100,7 +104,7 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     assert log[0]["time"] == "2016-05-04T15:44:59Z" and log[0]["time_local"] == "2016-05-04T17:44:59"   # CEST
     assert any(r["source"].endswith(".gz") and r["package"] == "curl" for r in rows)
     apt = [r for r in rows if r["source"] == "/var/log/apt/history.log"]
-    first, dependency, installer, upgrade = apt
+    first, dependency, installer, upgrade, _ = apt
     assert (first["package"], first["commandline"], first["requested_by"], first["time"]) == (
         "eggdrop", "apt-get install eggdrop", "alice (1000)", "2016-05-04T15:44:58Z")
     assert dependency["note"] == ("installed as a dependency (automatic); by a command run outside the installer "
@@ -115,6 +119,14 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     assert (upgrade["action"], upgrade["old_version"], upgrade["version"]) == ("upgrade", "4.3-7ubuntu1",
                                                                                "4.3-7ubuntu1.5")
     assert any("Europe/Brussels" in n for n in result.notes)
+    # The MCP server's round r1212: a package the logs show but dpkg's status does not list as installed has a
+    # "state now" row, with the logs' last record of it
+    now = {r["package"]: r for r in rows if r["source"] == "(dpkg's status and the logs)"}
+    assert "eggdrop" not in now and set(now) == {"bash", "curl", "eggdrop-data", "linux-generic", "oldtool"}
+    assert now["oldtool"]["action"] == "state now: removed, its configuration files kept"
+    assert now["oldtool"]["time"] == "2016-04-21T09:00:00Z" and "remove (/var/log/dpkg.log)" in now["oldtool"]["note"]
+    assert now["curl"]["action"] == "state now: not in dpkg's status (purged, or its record lost)"
+    assert result.summary["not_installed_now"] == 5
 
 
 def test_rpm_sqlite(tmp_path, monkeypatch):

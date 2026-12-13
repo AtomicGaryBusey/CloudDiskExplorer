@@ -3138,6 +3138,12 @@ counts them). On the webserver image the last three, 31 days after the installer
 `apt-get install tcl tcl-tclreadline` and `apt-get install eggdrop`, within a minute of each other on 2016-05-04: an
 IRC server and an IRC bot, among 2,066 rows.
 
+**Packages not installed now.** Each package dpkg's log or apt's history shows that dpkg's status does not list as
+installed gets one more row, `source` `(dpkg's status and the logs)`, `action` `state now: ...`: `removed, its
+configuration files kept`, `purged`, or `not in dpkg's status (purged, or its record lost)`, with `time`, `version`
+and `note` from the logs' last record of it (`summary.not_installed_now` counts them). So a package installed and
+later removed reads as such, not as one that was never there.
+
 ### zfs-history
 
 ```
