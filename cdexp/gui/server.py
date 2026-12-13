@@ -61,7 +61,7 @@ FEATURES = ["export-output-identity", "registry-java-prefs", "reuse-unversioned-
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-hash-max-size", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
-            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-message-unused", "ext-deleted-exclude", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "ps-history", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "search-index-windows-db", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "mail-owner-oe-accounts", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "browser-clock-corrected", "writer-utc-offsets", "mail-message", "case-recent", "unix-owner", "find-mode", "webapps", "webapps-packaged", "text-logs-mirc", "text-logs-chat-identities", "persistence-setuid", "folders-hidden", "folders-new", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated", "job-source-waiting-left", "clock-changes-past-old-by", "jffs2-deleted", "posix-mode", "qnx-deleted", "xfs-log-forks", "jffs2-xattr", "info-build", "usb-mount-paired-by", "limits", "validation", "macos-system", "linux-system", "nonzero-not-stored", "case-status", "case-manage", "result-provenance", "download-hashes", "dedup-in-delete-log", "known-bad-confirm", "xfs-log-volume", "diff-root-largest", "zfs", "zpool-source", "zfs-encryption", "zfs-txg", "zfs-history", "zfs-xattrs", "hashset-rows", "manifest-sha384", "custody-sha384", "check-image-sha384", "case-record-sha384", "hashset-sha384", "archive-check-sha384", "zfs-sha512", "pcap-tls-hellos", "persistence-ssh-certs", "zfs-blake3", "zfs-skein", "zfs-edonr", "crypto-inventory"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "usb-pairing", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-message-unused", "ext-deleted-exclude", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "ps-history", "shellbags", "shellitems-named", "shellitems-mtp", "shellbags-device", "exif", "exif-default-path", "zipscan", "logins", "text-logs", "doc-meta", "doc-meta-by-content", "doc-meta-recovered", "doc-meta-pdf", "search-index", "search-index-windows-db", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "linux-accounts", "ext-owner", "ext-deleted", "ext-deleted-times", "ext-journal", "ext-likely-name", "ext-likely-from", "prefetch", "prefetch-files", "prefetch-names", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store", "spotlight", "grep", "xfs-deleted", "unified-log", "jumplist-appids", "execution", "burns", "journal-name-lifecycles", "check-archive-path", "registry-out-of-sequence", "hashset", "hashsets-list", "find-excludes", "unlock-passwords", "preserve-custody-dir", "download-ea", "installs-files", "xfs-log", "yara", "diff-roots", "read-failures", "journal-name-times", "optional-readers", "ext-likely-basis", "evtx-decoded-logons", "mail-owner", "mail-owner-oe-accounts", "browser-host-same-as", "exif-video", "journal-deleted-as", "analysis-partial", "recycle-bin-removed", "recycle-bin-paths", "fat-carved-ref", "at-ref", "on-volume-words", "diff-by-folder", "pcap-local", "check-archive-folder", "evtx-driver-packets", "ref-sequence", "ext-likely-seen", "doc-meta-text", "ext-earlier-files", "ext-names-now", "ext-external-journal", "diff-into-images", "mail-diff", "check-times-fat", "clock-corrected", "accounts-backup", "system-profiles", "fat-entries", "doc-meta-doc-text", "explorer-office-mru", "diff-sides-order", "diff-record-reuse", "find-unread-note", "read-failures-per-job", "source-unreachable", "text-logs-utc-year", "lnk-coverage", "job-outage-wait", "raw-outage-wait", "disk-source-waiting", "volume-metadata-residue", "zipscan-implausible", "prefetch-only-here", "browser-search-once", "browser-clock-corrected", "writer-utc-offsets", "mail-message", "case-recent", "unix-owner", "find-mode", "webapps", "webapps-packaged", "text-logs-mirc", "text-logs-chat-identities", "persistence-setuid", "folders-hidden", "folders-new", "journal-recycled", "clock-changes-slow", "recycle-bin-contents-info", "mail-attachment-hashes", "ext-deleted-entries", "accounts-line-moved", "network-linux", "persistence-linux", "find-allocated", "xfs-slack-names", "xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap", "fat-active-copy", "find-shared-cut", "unread-many", "recovery-unread-rows", "find-shared", "job-busy-seconds", "apfs-extents", "fat-folders-live", "nonzero-map", "doc-meta-xls-ppt-text", "raw-past-end", "raw-lock-per-chunk", "volume-source-waiting", "ls-slack-paged", "evtx-ranges", "source-waiting-retry-after", "ls-slack-counts", "unread-flag", "diff-summary-roots", "diff-root-route", "diff-root-bytes", "find-unread-anywhere", "diff-root-deleted", "download-range-to-eof", "nonzero-bytes-read", "outage-waited-seconds", "unread-any-case", "unread-unnamed", "diff-root-unread", "source-waiting-all-routes", "parse-thread-safe", "download-kind-header", "nonzero-live", "nonzero-not-live-ranges", "download-link-cut", "info-commit", "udf-history-unread-bytes", "diff-likely-older", "prefetch-list", "unread-route", "recovery-unread-bytes", "slack-live-namesake", "diff-root-allocated", "job-source-waiting-left", "clock-changes-past-old-by", "jffs2-deleted", "posix-mode", "qnx-deleted", "xfs-log-forks", "jffs2-xattr", "info-build", "usb-mount-paired-by", "limits", "validation", "macos-system", "linux-system", "nonzero-not-stored", "case-status", "case-manage", "result-provenance", "download-hashes", "dedup-in-delete-log", "known-bad-confirm", "xfs-log-volume", "diff-root-largest", "diff-root-images", "zfs", "zpool-source", "zfs-encryption", "zfs-txg", "zfs-history", "zfs-xattrs", "hashset-rows", "manifest-sha384", "custody-sha384", "check-image-sha384", "case-record-sha384", "hashset-sha384", "archive-check-sha384", "zfs-sha512", "pcap-tls-hellos", "persistence-ssh-certs", "zfs-blake3", "zfs-skein", "zfs-edonr", "crypto-inventory"]   # GET /api/info: what this server offers beyond the original API
 
 # "parse-thread-safe" is true of this process only when the fix is in place (cstructfix.py): analyses that run at the
 # same time no longer lose records to dissect.cstruct's shared expression state. A server without the feature can
@@ -84,6 +84,8 @@ MAX_NESTING = 4            # open-inner on an image open-inner opened, at most t
 LS_LIMIT = 10000  # entries per page of a directory listing
 DIFF_ROOT_ALLOCATED = 10000         # files diff-root's allocated=1 reads the runs of, by default
 DIFF_ROOT_LARGEST = 5               # diff-root's largest: the live files under the root, biggest first
+DIFF_ROOT_IMAGES = 100              # diff-root's images=1: the disk images under the root sized, biggest first
+DIFF_ROOT_IMAGES_SECONDS = 30.0     # ... for at most this long in all; the rest counted as not sized
 DIFF_ROOT_ALLOCATED_MAX = 1_000_000  # and at most, with allocated_limit
 DIFF_ROOT_ALLOCATED_BATCH = 256      # files read under one hold of the volume's lock
 TICKET_SECONDS = 60
@@ -1598,11 +1600,66 @@ class App:
         found = {"root": root, "chosen": root != "/" and not given, "files": files, "bytes": size,
                  "deleted_files": gone, "deleted_bytes": gone_size, "largest": largest, "unread_dirs": unread,
                  "unread_dirs_unnamed": unnamed}
+        if query.get("images") == "1":
+            found["images"] = self._images_under(state, label, where, args)
         if query.get("allocated") == "1":
             found["allocated"] = self._allocated_under(state, where, args,
                                                        _count(query, "allocated_limit", DIFF_ROOT_ALLOCATED, 1,
                                                               DIFF_ROOT_ALLOCATED_MAX))
         return found
+
+    @staticmethod
+    def _images_under(state, label: str, where: str, args: tuple) -> dict:
+        """diff-root's images=1: the disk images under the root a diff with into_images may open (a live file named
+        as ops.INNER_IMAGES names them; diff opens the ones changed on both sides), each with its file size and its
+        logical size, read by opening it as diff opens it (inner:SOURCE#VOLUME:PATH: headers and tables, no
+        contents). A hashed into_images diff reads up to that logical size inside each (the MCP server's round
+        r1212: one ran at 2 MB/s inside a VM image its sizing never saw). The biggest DIFF_ROOT_IMAGES files, for
+        DIFF_ROOT_IMAGES_SECONDS at most; the rest counted as not sized, with why."""
+        import time
+
+        from .. import inner as inner_mod
+        from .. import ops
+
+        like = " OR ".join("lower(name) LIKE ?" for _ in ops.INNER_IMAGES)
+        patterns = tuple("%" + suffix for suffix in ops.INNER_IMAGES)
+        with state.index_lock:
+            db = state.require_index().db
+            sql = f"FROM entries WHERE kind = 'file' AND deleted = 0 AND ({like})" + where
+            count = db.execute("SELECT COUNT(*) " + sql, (*patterns, *args)).fetchone()[0]
+            rows = [tuple(row) for row in db.execute("SELECT path, size " + sql + " ORDER BY size DESC, path LIMIT ?",
+                                                     (*patterns, *args, DIFF_ROOT_IMAGES))]
+        source = state.disk_state.source
+        listed, logical, unsized = [], 0, count - len(rows)
+        started = time.monotonic()
+        for path, size in rows:
+            entry = {"path": path, "size": size, "logical_size": None, "error": None}
+            inner = f"inner:{source}#{label}:{path}"
+            if time.monotonic() - started > DIFF_ROOT_IMAGES_SECONDS:
+                entry["error"] = f"not sized: diff-root sizes images for {DIFF_ROOT_IMAGES_SECONDS:.0f} s at most"
+            elif inner_mod.split(inner) != (source, label, path):
+                entry["error"] = "its path holds \"#/\" or \":/\", which an inner: source cannot name"
+            else:
+                disk = None
+                try:
+                    disk = cli.open_any(inner)
+                    entry["logical_size"] = int(disk.size)
+                except (SystemExit, Exception) as exc:    # a damaged or locked image: said, the rest sized
+                    message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
+                    entry["error"] = scrub(str(message))[:300]
+                finally:
+                    if disk is not None:
+                        try:
+                            disk.close()
+                        except Exception:
+                            pass
+            if entry["logical_size"] is None:
+                unsized += 1
+            else:
+                logical += entry["logical_size"]
+            listed.append(entry)
+        return {"count": count, "listed": listed, "logical_bytes": logical, "unsized": unsized,
+                "names": list(ops.INNER_IMAGES)}
 
     @staticmethod
     def _allocated_under(state, where: str, args: tuple, limit: int) -> dict:

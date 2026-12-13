@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff-root: the images into_images would open, with their logical sizes (2026-12-13)
+- `GET .../diff-root?images=1` lists the disk images under the root, each with its file and logical size (read from
+  its headers), so a client can size a hashed `into_images` diff. Asked by the MCP server (round r1212).
+
 ### carve: the free space only (2026-12-13)
 - `--free-only` with `-v` carves only an ext or NTFS volume's free space: the allocated space is given to PhotoRec as
   zeros, at the same offsets, so the carved files map back as they are. A self-serve item left from 2026-11-25.

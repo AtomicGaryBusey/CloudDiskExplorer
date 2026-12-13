@@ -811,3 +811,46 @@ def test_the_api_takes_hash_max_size():
     for bad in (0, -5, True, "100", 1.5):
         with pytest.raises(Exception, match="hash_max_size must be"):
             analysis.Analyses._options("diff", {"hash_max_size": bad})
+
+
+def test_diff_root_sizes_the_images_into_images_would_open(tmp_path, monkeypatch):
+    """The MCP server's round r1212 (USB r1): a hashed into_images diff hashed inside a VM image at 2 MB/s, sized by
+    its gate from the outer volume's bytes alone. diff-root's images=1 lists the images under the root a diff may open,
+    with each one's logical size, opened as diff opens it (inner:SOURCE#VOLUME:PATH); one that cannot be opened is
+    said and counted as not sized, never left out."""
+    import threading
+
+    from cdexp import cli
+    from cdexp.gui import server as gui_server
+
+    index = _index(tmp_path / "imgs", [("/vm", "dir", 0, 5, None, None, 0),
+                                       ("/vm/Disk.VMDK", "file", 100, 6, SEC, SEC, 0),
+                                       ("/vm/b.vhd", "file", 50, 7, SEC, SEC, 0),
+                                       ("/vm/notes.txt", "file", 9000, 8, SEC, SEC, 0),
+                                       ("/vm/old.img", "file", 70, 9, SEC, SEC, 1),
+                                       ("/other.iso", "file", 30, 10, SEC, SEC, 0)])
+    opened = []
+
+    def fake_open(source):
+        opened.append(source)
+        if source.endswith("b.vhd"):
+            raise SystemExit("VHD: a damaged footer")
+        return types.SimpleNamespace(size=10 << 30, close=lambda: None)
+    monkeypatch.setattr(cli, "open_any", fake_open)
+    state = types.SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: index,
+                                  disk_state=types.SimpleNamespace(source="/cases/usb.E01"))
+    app = types.SimpleNamespace(volume=lambda name, label: state, _images_under=gui_server.App._images_under,
+                                _allocated_under=None)
+    found = gui_server.App.diff_root(app, "d", "0", {"root": "/vm", "images": "1"})["images"]
+    assert found["count"] == 2 and found["unsized"] == 1 and found["logical_bytes"] == 10 << 30
+    assert [(i["path"], i["size"], i["logical_size"]) for i in found["listed"]] == [
+        ("/vm/Disk.VMDK", 100, 10 << 30), ("/vm/b.vhd", 50, None)]        # biggest file first; no .txt, no deleted
+    assert found["listed"][1]["error"] == "VHD: a damaged footer"
+    assert opened == ["inner:/cases/usb.E01#0:/vm/Disk.VMDK", "inner:/cases/usb.E01#0:/vm/b.vhd"]
+    assert "images" not in gui_server.App.diff_root(app, "d", "0", {"root": "/vm"})       # asked for only
+    # past the time allowed, the rest are counted as not sized, with why
+    monkeypatch.setattr(gui_server, "DIFF_ROOT_IMAGES_SECONDS", -1.0)
+    late = gui_server.App.diff_root(app, "d", "0", {"images": "1"})["images"]
+    assert late["count"] == 3 and late["unsized"] == 3 and late["logical_bytes"] == 0
+    assert all(i["error"].startswith("not sized: diff-root sizes images for") for i in late["listed"])
+    assert "diff-root-images" in gui_server.FEATURES

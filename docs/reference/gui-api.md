@@ -782,6 +782,16 @@ Machine backup's own folder, when the volume's top level has exactly one live fo
 other than `/` by itself. It is the rule `diff` uses, so the summary's `roots` of a job run on the same index says
 the same. `400 bad_request` when `root` is not a live folder on the volume; `409 not_indexed` without an index.
 
+With `images=1` (feature `diff-root-images`), `images` lists the disk images under the root that a diff with
+`into_images` may open: the live files whose names end as diff's do (`names`: `.vmdk`, `.vhd`, `.vhdx`, `.e01`,
+`.dd`, `.img`, `.raw`, `.iso`, `.dmg`; diff opens those changed on both sides). `count` is how many there are;
+`listed` gives the 100 largest, biggest first, each `{"path", "size", "logical_size", "error"}`. `logical_size` is
+the image's own disk size, read by opening it as diff opens it (`inner:SOURCE#VOLUME:PATH`: its headers and tables,
+none of its contents). A hashed `into_images` diff reads up to that much inside it, which a sparse or compressed image
+can make far larger than its file. `logical_bytes` sums the sizes read. `unsized` counts the images with none: past
+the 100, not opened once 30 seconds of sizing have passed, or failing to open (`error` says which). Size a side by
+`bytes` plus `logical_bytes`, and treat `unsized` above 0 as not known.
+
 ### GET /api/disks/{disk}/volumes/{label}/metadata
 
 What the volume records about itself: `cdexp volinfo --json`. No index is needed. Response `200`:
