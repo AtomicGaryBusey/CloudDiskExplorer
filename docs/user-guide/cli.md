@@ -2907,8 +2907,13 @@ indexed.
 cdexp search-index [-v LABEL] [--store NAME ...] [--grep REGEX] [--text] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-The default PATH is `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb` (Windows Vista to 10;
-Windows 11's SQLite index, `Windows.db`, is not read); a folder gives every `Windows.edb` under it. The index holds
+The default PATHs are `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb` (Windows Vista to 10,
+an ESE database) and `Windows.db` beside it (Windows 11, SQLite); a folder gives every `Windows.edb` and `Windows.db`
+under it. Windows 11's is read from the image as it is, streamed (a desktop's ran to 14 GB): each item is one
+`WorkId` of its `SystemIndex_1_PropertyStore` table, each property named by `SystemIndex_1_PropertyStore_Metadata`,
+the same properties as the older index's; a `Windows.db-wal` beside it is applied, said in a note. Its layout is as
+Stroz Friedberg's sidr, dissect.target and SQLECmd's map read it; no Windows 11 image's index has been checked here
+yet (feature `search-index-windows-db`). The index holds
 files and folders (`store` `file`), Outlook folders, messages and attachments (`mapi15`), Internet Explorer history
 (`iehistory`), Sticky Notes and offline files (`csc`), and keeps an item after it is deleted from the volume or the
 mail store, until the index is updated: on the Data Leakage PC it holds the message "RE: Last request" from spy

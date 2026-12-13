@@ -208,3 +208,112 @@ def test_a_drive_letter_decided_at_the_waiting_cap_is_said(monkeypatch):
     list(late.feed({"store": "file", "url": "file:D:/a.txt", "path": "x"}))
     list(late.finish())
     assert late.early == {}
+
+
+def _windows_db(path, without_rowid=True):
+    """A Windows 11 Windows.db in the shape Stroz Friedberg's sidr, dissect.target and SQLECmd read: each item's
+    properties as (WorkId, ColumnId, Value) rows, text as SQLite text, dates and sizes as little-endian bytes."""
+    import sqlite3
+
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE SystemIndex_1_PropertyStore_Metadata (Id INTEGER PRIMARY KEY, UniqueKey TEXT, "
+                "Name TEXT, StorageType INTEGER)")
+    con.execute("CREATE TABLE SystemIndex_1_PropertyStore (WorkId INTEGER NOT NULL, ColumnId INTEGER NOT NULL, "
+                "Value BLOB, PRIMARY KEY (WorkId, ColumnId))" + (" WITHOUT ROWID" if without_rowid else ""))
+    names = {1: "System.Search.Store", 2: "System.ItemPathDisplay", 3: "System.Size", 4: "System.DateModified",
+             5: "System.Search.AutoSummary", 6: "System.Subject", 7: "System.IsDeleted", 8: "System.Unknown.Thing",
+             9: "Microsoft.IE.VisitCount"}
+    con.executemany("INSERT INTO SystemIndex_1_PropertyStore_Metadata VALUES (?, ?, ?, 31)",
+                    [(i, f"{i}-{n.replace('.', '_')}", n) for i, n in names.items()])
+    modified = (1_700_000_000 * 10_000_000 + winsearch.FILETIME_EPOCH).to_bytes(8, "little")
+    con.executemany("INSERT INTO SystemIndex_1_PropertyStore VALUES (?, ?, ?)", [
+        (7, 1, "file"), (7, 2, "C:\\Users\\alice\\plan.docx"), (7, 3, (2048).to_bytes(8, "little")),
+        (7, 4, modified), (7, 5, "Deliver the storage devices."), (7, 8, b"\x01\x02"),
+        (9, 1, "mapi16"), (9, 2, "/Outlook/Inbox/Hi"), (9, 6, "Hi".encode("utf-8")), (9, 7, b"\x01\x00"),
+        (9, 9, (3).to_bytes(4, "little"))])
+    con.commit()
+    con.close()
+
+
+@pytest.mark.parametrize("without_rowid", [True, False])
+def test_windows_11s_sqlite_index(tmp_path, without_rowid):
+    """Windows 11 keeps the index in Windows.db (SQLite), not Windows.edb: an item per WorkId, its properties named by
+    the metadata table (the TODO since round 23, 2026-10-23)."""
+    db = tmp_path / "Windows.db"
+    _windows_db(db, without_rowid)
+    notes: list = []
+    with open(db, "rb") as fh:
+        items = list(winsearch.read_sqlite(fh, notes))
+    first, second = items
+    assert (first["doc_id"], first["store"], first["path"], first["size"]) == (
+        7, "file", "C:\\Users\\alice\\plan.docx", 2048)
+    assert first["modified"] == 1_700_000_000 * 10**9 and first["text"] == "Deliver the storage devices."
+    assert (second["store"], second["subject"], second["deleted"], second["text"]) == ("mapi16", "Hi", True, None)
+    assert second["ie_visit_count"] == 3                              # 4 little-endian bytes
+    assert notes == []
+    with open(db, "rb") as fh:
+        assert [i["text"] for i in winsearch.read_sqlite(fh, [], with_text=False)] == [None, None]
+
+
+def test_the_command_reads_windows_db_where_windows_edb_is_not(tmp_path, monkeypatch):
+    from cdexp.index import Index
+
+    db = tmp_path / "Windows.db"
+    _windows_db(db)
+    path = winsearch.DEFAULT_SQLITE
+    parts = path.strip("/").split("/")
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for n in range(1, len(parts)):
+        rows.append(("/" + "/".join(parts[:n]), "/" + "/".join(parts[:n - 1]) if n > 1 else "/", parts[n - 1], "dir",
+                     0, 10 + n, 0))
+    rows.append((path, path.rsplit("/", 1)[0], parts[-1], "file", db.stat().st_size, 99, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(db.read_bytes()), None, None))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, volume=None)
+    result = ops.run_search_index(session, types.SimpleNamespace(path=None, grep="storage", text=True), lambda m: None)
+    (row,) = list(result.rows)
+    assert row["database"] == path and row["path"] == "C:\\Users\\alice\\plan.docx" and row["size"] == 2048
+    assert row["text"] == "Deliver the storage devices."
+    assert result.summary["databases"] == 1 and result.summary["items"] == 2
+    assert not any(n.startswith("not found:") for n in result.notes)       # Windows.edb absent: expected on 11
+
+
+def test_an_item_only_in_the_write_ahead_log_is_read(tmp_path, monkeypatch):
+    """Windows.db-wal holds changes not yet written into Windows.db (the VM seen 2026-12-13 kept one beside it):
+    applied when it is there."""
+    import shutil
+    import sqlite3
+
+    from cdexp.index import Index
+
+    live = tmp_path / "live.db"
+    _windows_db(live)
+    con = sqlite3.connect(live)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA wal_autocheckpoint=0")
+    con.execute("INSERT INTO SystemIndex_1_PropertyStore VALUES (11, 2, 'C:\\only-in-the-wal.txt')")
+    con.commit()
+    copy = {"db": (tmp_path / "live.db").read_bytes(), "wal": (tmp_path / "live.db-wal").read_bytes()}
+    con.close()
+    shutil.rmtree(tmp_path / "unused", ignore_errors=True)
+    path = winsearch.DEFAULT_SQLITE
+    parts = path.strip("/").split("/")
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for n in range(1, len(parts)):
+        rows.append(("/" + "/".join(parts[:n]), "/" + "/".join(parts[:n - 1]) if n > 1 else "/", parts[n - 1], "dir",
+                     0, 10 + n, 0))
+    rows.append((path, path.rsplit("/", 1)[0], parts[-1], "file", len(copy["db"]), 99, 0))
+    rows.append((path + "-wal", path.rsplit("/", 1)[0], parts[-1] + "-wal", "file", len(copy["wal"]), 100, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (
+        io.BytesIO(copy["wal"] if row["path"].endswith("-wal") else copy["db"]), None, None))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, volume=None)
+    result = ops.run_search_index(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert "C:\\only-in-the-wal.txt" in [r["path"] for r in result.rows]
+    assert any("its write-ahead log" in n and "applied" in n for n in result.notes)

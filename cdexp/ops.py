@@ -2896,14 +2896,15 @@ class _OnVolume:
 
 
 def run_search_index(session, opts, log) -> Result:
-    """Windows Search's index (winsearch.py): every item Windows.edb holds, with its properties and indexed text."""
+    """Windows Search's index (winsearch.py): every item Windows.edb holds (Windows.db on Windows 11), with its
+    properties and indexed text."""
     import re as _re
 
     from . import files, winsearch
 
     index = session.index
     found, missing = {}, []
-    for path in opts.path or [winsearch.DEFAULT]:
+    for path in opts.path or [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE]:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         if not entries:
             missing.append(path)
@@ -2911,10 +2912,13 @@ def run_search_index(session, opts, log) -> Result:
         entry = entries[0]          # a live entry before a deleted one at the same path
         if entry["kind"] == "dir":
             for row in index.walk(entry["path"]):
-                if row["kind"] == "file" and not row["deleted"] and row["name"].lower() == "windows.edb":
+                if row["kind"] == "file" and not row["deleted"] and row["name"].lower() in ("windows.edb",
+                                                                                           "windows.db"):
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+    if not opts.path and found:
+        missing = []                # one of the two is expected: Windows.edb to Windows 10, Windows.db on 11
     stores = {s.lower() for s in getattr(opts, "stores", None) or []}
     try:
         grep = _re.compile(opts.grep, _re.IGNORECASE) if getattr(opts, "grep", None) else None
@@ -2933,7 +2937,20 @@ def run_search_index(session, opts, log) -> Result:
             told: list = []
             try:
                 fh, _, _ = files.open_entry(session.volume, row)
-                for item in winsearch.read(fh, told):
+                head = fh.read(16)
+                fh.seek(0)
+                if head == winsearch.SQLITE_MAGIC:
+                    wal_rows = [w for w in index.lookup_all(path + "-wal", case_insensitive=True)
+                                if not w["deleted"] and w["kind"] == "file" and w["size"]]
+                    wal = None
+                    if wal_rows:
+                        from dissect.database.sqlite3 import WAL
+                        wal = WAL(files.open_entry(session.volume, wal_rows[0])[0])
+                        told.append(f"its write-ahead log ({wal_rows[0]['size']} bytes) applied")
+                    reader = winsearch.read_sqlite(fh, told, wal=wal)
+                else:
+                    reader = winsearch.read(fh, told)
+                for item in reader:
                     items += 1
                     if stores and (item["store"] or "").lower() not in stores:
                         continue

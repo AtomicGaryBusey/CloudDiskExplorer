@@ -33,6 +33,8 @@ MAX_COMPRESSED = 16 << 20       # bytes of a value inflated
 FILETIME_EPOCH = 116_444_736_000_000_000
 TABLES = (("SystemIndex_0A", ">"), ("SystemIndex_PropertyStore", "<"))   # (table, byte order of dates and sizes)
 DEFAULT = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb"
+DEFAULT_SQLITE = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.db"     # Windows 11
+SQLITE_MAGIC = b"SQLite format 3\x00"
 
 # The properties listed, by column: (column, output name, kind); kind: text, date, size, list, int, bool
 PROPERTIES = [
@@ -182,3 +184,91 @@ def read(fh, notes: list, with_text: bool = True):
         yield row
     if undecoded:
         notes.append(f"{undecoded} item(s)' indexed text could not be decoded")
+
+
+def _sqlite_value(raw, kind: str):
+    """A Windows.db value as PROPERTIES' kinds: text stored as SQLite text or UTF-8 bytes, dates, sizes and numbers as
+    little-endian bytes (as Stroz Friedberg's sidr and dissect.target read them)."""
+    if raw is None:
+        return None
+    if kind in ("text", "list"):
+        if isinstance(raw, (bytes, bytearray)):
+            raw = bytes(raw).decode("utf-8", "replace").rstrip("\x00")
+        return _value(raw, kind) if raw != "" else None
+    if kind in ("int", "bool") and isinstance(raw, (bytes, bytearray)):
+        if len(raw) not in (1, 2, 4, 8):
+            return None
+        number = int.from_bytes(raw, "little", signed=kind == "int" and len(raw) in (2, 4, 8))
+        return bool(number) if kind == "bool" else number
+    return _value(raw, kind, "<")
+
+
+def read_sqlite(fh, notes: list, with_text: bool = True, wal=None):
+    """Each item of Windows 11's index, Windows.db (SQLite): SystemIndex_1_PropertyStore's (WorkId, ColumnId, Value)
+    rows, one item per WorkId, each column named by SystemIndex_1_PropertyStore_Metadata. Read with dissect's own
+    SQLite reader from the image's bytes, streamed: a real index runs to gigabytes (14 GB on a Windows 11 desktop
+    seen 2026-12-13). wal: the -wal file beside it, whose committed changes are applied."""
+    from dissect.database.sqlite3 import SQLite3
+
+    db = SQLite3(fh, wal=wal) if wal is not None else SQLite3(fh)
+    try:
+        meta = db.table("SystemIndex_1_PropertyStore_Metadata")
+        store = db.table("SystemIndex_1_PropertyStore")
+    except Exception as exc:
+        raise ValueError(f"no SystemIndex_1_PropertyStore table: not Windows Search's Windows.db ({str(exc)[:100]})")
+    if meta is None or store is None:
+        raise ValueError("no SystemIndex_1_PropertyStore table: not Windows Search's Windows.db")
+    names = {}
+    for n, row in enumerate(meta.rows()):
+        if n >= 100_000:
+            break
+        name = row.get("Name") or (row.get("UniqueKey") or "").split("-", 1)[-1]
+        if row.get("Id") is not None and isinstance(name, str):
+            names[row.get("Id")] = name.replace(".", "_")[:200]
+    by_name = {}
+    for logical, name, kind in PROPERTIES:
+        for candidate in logical.split("|"):
+            by_name.setdefault(candidate, (name, kind))
+    summary_name = "System_Search_AutoSummary"
+    columns = {cid: by_name[n] for cid, n in names.items() if n in by_name}
+    summary_ids = {cid for cid, n in names.items() if n == summary_name}
+    items = split = 0
+    seen_ids: set = set()
+    current, row_out = None, None
+
+    def blank(work_id):
+        out = {name: None for _, name, _ in PROPERTIES}
+        out["doc_id"], out["text"] = work_id, None
+        return out
+
+    for record in store.rows():
+        work_id = record.get("WorkId")
+        if work_id != current:
+            if row_out is not None:
+                yield row_out
+                items += 1
+                if items >= MAX_RECORDS:
+                    notes.append(f"more than {MAX_RECORDS} items: the rest are not listed")
+                    return
+            if work_id in seen_ids:
+                split += 1            # rows of one item apart: listed as they come, each part its own row
+            elif len(seen_ids) < MAX_RECORDS:
+                seen_ids.add(work_id)
+            current, row_out = work_id, blank(work_id)
+        column = record.get("ColumnId")
+        raw = record.get("Value")
+        if column in columns:
+            name, kind = columns[column]
+            if name != "doc_id":
+                try:
+                    row_out[name] = _sqlite_value(raw, kind)
+                except Exception:
+                    row_out[name] = None
+        elif with_text and column in summary_ids and raw is not None:
+            value = _sqlite_value(raw, "text")
+            row_out["text"] = value[:MAX_TEXT] if value else None
+    if row_out is not None:
+        yield row_out
+    if split:
+        notes.append(f"{split} item(s) whose rows are not together in the table: each part listed as its own row, "
+                     f"with the same doc_id")
