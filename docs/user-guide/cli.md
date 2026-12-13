@@ -4020,8 +4020,13 @@ chain is followed wherever the blocks are; the note says where the message was w
 could not be recovered (a subnode block written over). A recovered message whose body is kept only as compressed RTF
 (Outlook's PR_RTF_COMPRESSED) has it decompressed here ([MS-OXRTFCP], its CRC checked) and turned into text,
 `body_format` `rtf`; one whose RTF does not decompress says why in its note.
-Outlook's own hidden items (configuration, navigation links) are counted, not listed. A store whose blocks are
-encrypted (usual in a PST) is not searched, and a note says so. On the Data Leakage PC's OST this finds four
+Outlook's own hidden items (configuration, navigation links) are counted, not listed. A PST Outlook makes (version
+23) encodes its blocks' data with compressible encryption ([MS-PST] 5.1, `bCryptMethod` 1): each block is decoded
+where it is found, `how` `decoded`. Its recipient rows, attachments and a body too large for the block are not
+reached there (version 23's node B-tree is not read yet): what the block itself holds is given, and its subnodes
+named. A store with Outlook's high encryption (`bCryptMethod` 2) is not searched, and a note says so. On a PST
+Outlook (Microsoft 365) made on Windows 11, with 20 messages of which 4 were deleted for good, the 16 live ones are
+listed and the 4 deleted come back from its unused space, each with its HTML body. On the Data Leakage PC's OST this finds four
 messages libpff does not list: "It's me" (iaman to spy, submitted 2015-03-23 20:38:47 UTC, in Sent Items, its HTML
 body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last request" (its body: "Stop it! ...")
 and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.

@@ -2,8 +2,10 @@
 [MS-PST] lays them out; the real check was the Data Leakage PC's OST (version 36), where the store's unused space
 holds four sent and received messages that no folder points to (docs/research-log.md)."""
 
+import os
 import random
 import struct
+from pathlib import Path
 import zlib
 
 import pytest
@@ -109,11 +111,50 @@ def test_recovered_messages_reach_mail_with_their_sender_resolved(monkeypatch):
     assert any("1 message(s) recovered from the store's unused space" in n for n in result.notes)
 
 
-def test_an_encrypted_store_is_not_scanned():
+def test_a_store_with_high_encryption_is_not_scanned():
     data = bytearray(store((message("x", FT), False)))
-    data[0x201] = 1
+    data[0x201] = 2
     notes = []
-    assert pstcarve.read(bytes(data), notes) == [] and "encrypted" in notes[0]
+    assert pstcarve.read(bytes(data), notes) == [] and "high encryption" in notes[0]
+
+
+def test_a_pst_with_compressible_encryption_is_decoded_block_by_block():
+    """Outlook's own PST (version 23) encodes its blocks' data with [MS-PST] 5.1's compressible encryption
+    (bCryptMethod 1): each block is decoded where its encoded signature is found, never the whole file."""
+    data = bytearray(b"!BDN" + bytes(4) + b"SM" + struct.pack("<H", 23) + bytes(0x200 - 12) + bytes(0x400))
+    data[0x201] = 1
+    for block in (message("Encoded", FT, body="Deliver the storage devices."), message("Plain", FT)):
+        data += bytes(-len(data) % 64)
+        data += block.translate(pstcarve.ENCODE_COMPRESSIBLE) if "Encoded".encode("utf-16-le") in block else block
+    notes = []
+    found = pstcarve.read(bytes(data + bytes(64)), notes)
+    assert [(m["subject"], m["how"], m["body"]) for m in found] == [("Encoded", "decoded",
+                                                                     "Deliver the storage devices.")]
+    assert notes == []                    # the block stored as it is in an encoded store is not one of its blocks
+    assert bytes(range(256)).translate(pstcarve.ENCODE_COMPRESSIBLE).translate(pstcarve.DECODE_COMPRESSIBLE) \
+        == bytes(range(256))
+
+
+REAL_V23 = Path(os.environ.get("CDEXP_PST_V23", Path.home() / ".local/share/cdexp-research/pst-v23/cdexp-v23.pst"))
+
+
+@pytest.mark.skipif(not REAL_V23.is_file(), reason="the real version 23 PST is not here (CDEXP_PST_V23): it holds "
+                                                   "an account's address, so it is kept out of the repository")
+def test_a_real_outlook_pst_its_live_messages_and_the_four_deleted():
+    """A PST Outlook (Microsoft 365, Windows 11) made on 2026-12-13: 20 made-up messages, 3, 7, 11 and 15 deleted for
+    good. libpff lists the 16 live ones (none, before the mailstore fix of the same day), and the unused space gives
+    all 20 back, the deleted four among them."""
+    from cdexp import mailstore
+
+    data = REAL_V23.read_bytes()
+    _store, live, notes = mailstore.read(data)
+    assert sorted(int(m["subject"].rsplit(" ", 1)[1]) for m in live) == [n for n in range(1, 21)
+                                                                          if n not in (3, 7, 11, 15)]
+    assert notes == []
+    carved = pstcarve.read(data, [])
+    assert {int(m["subject"].rsplit(" ", 1)[1]) for m in carved} == set(range(1, 21))
+    deleted = next(m for m in carved if m["subject"] == "cdexp test message 7")
+    assert deleted["how"] == "decoded" and b"CDEXPV23-7" in deleted["html"]     # Outlook kept its body as HTML
 
 
 @pytest.mark.parametrize("seed", range(40))

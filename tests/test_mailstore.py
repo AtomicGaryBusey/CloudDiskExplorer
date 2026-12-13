@@ -449,3 +449,32 @@ def test_outlook_express_messages_from_the_users_own_accounts(tmp_path, monkeypa
     (said,) = [n for n in result.notes if n.startswith("from_owner:")]
     assert "evil@example.org, whoknowsme@example.net, from Outlook Express's accounts in /Documents and Settings/" \
            "Mr. Evil/NTUSER.DAT (Internet Account Manager)" in said
+
+
+def test_a_messages_own_note_does_not_make_it_a_note(monkeypatch):
+    """Found 2026-12-13 on a real PST: every message libpff read has a "note" (null, or why its attachments are not all
+    there), and the reader took each for a note of the worker's own: since f7d61f42 (2026-11-11) mail listed no live
+    PST or OST message. A row is a note only when it holds a note and nothing else."""
+    import io
+    import json as _json
+    import subprocess
+
+    lines = [{"store": {"encryption": "1"}}, {"folders": {"290": "/"}},
+             {"folder": "/Inbox", "subject": "kept", "note": None},
+             {"folder": "/Inbox", "subject": "with a note", "note": "1 of the 2 attachment(s) could not be opened"},
+             {"note": "more than 100000 messages: the rest are not listed"}]
+
+    class Worker:
+        def __init__(self, *a, **k):
+            self.stdin, self.stdout = io.BytesIO(), io.BytesIO(b"".join(_json.dumps(x).encode() + b"\n" for x in lines))
+            self.returncode = 0
+
+        def wait(self):
+            return 0
+
+        def kill(self):
+            pass
+    monkeypatch.setattr(subprocess, "Popen", Worker)
+    store, messages, notes = mailstore.read(b"!BDN")
+    assert [m["subject"] for m in messages] == ["kept", "with a note"]
+    assert notes == ["more than 100000 messages: the rest are not listed"]

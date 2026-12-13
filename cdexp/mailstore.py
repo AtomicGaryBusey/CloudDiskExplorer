@@ -556,7 +556,10 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
             store["folders"] = {int(k): v for k, v in row["folders"].items() if str(k).isdigit()}
         elif "error" in row:
             raise MailstoreError(row["error"])
-        elif "note" in row:
+        elif set(row) == {"note"}:
+            # a note of the worker's own: a row holding a note and nothing else. A message's row has a "note" too
+            # (null, or why its attachments are not all there): taken for a note, every message libpff read was
+            # dropped (f7d61f42, 2026-11-11, to 2026-12-13, found on a real PST)
             notes.append(str(row["note"]))
         else:
             messages.append(row)

@@ -36,6 +36,31 @@ FILETIME_EPOCH = 116_444_736_000_000_000
 ZLIB_HEADER = re.compile(rb"\x78[\x01\x5e\x9c\xda]")
 RAW_PC = re.compile(rb"(?s)(?=..\xec\xbc)")  # a heap-on-node holding a property context, as stored (overlapping)
 HN_SIGNATURE, PC_SIGNATURE, BTH_SIGNATURE = 0xEC, 0xBC, 0xB5
+# [MS-PST] 5.1, NDB_CRYPT_PERMUTE ("compressible encryption", bCryptMethod 1, a PST's usual): each byte of a data
+# block replaced through a fixed table. Its decoding table (mpbbCrypt's third 256 bytes; the same as libpff's
+# libpff_encryption_compressible), applied with bytes.translate. The file's own pages and block trailers are not
+# encoded, only blocks' data.
+DECODE_COMPRESSIBLE = (
+    b"\x47\xf1\xb4\xe6\x0b\x6a\x72\x48\x85\x4e\x9e\xeb\xe2\xf8\x94\x53"
+    b"\xe0\xbb\xa0\x02\xe8\x5a\x09\xab\xdb\xe3\xba\xc6\x7c\xc3\x10\xdd"
+    b"\x39\x05\x96\x30\xf5\x37\x60\x82\x8c\xc9\x13\x4a\x6b\x1d\xf3\xfb"
+    b"\x8f\x26\x97\xca\x91\x17\x01\xc4\x32\x2d\x6e\x31\x95\xff\xd9\x23"
+    b"\xd1\x00\x5e\x79\xdc\x44\x3b\x1a\x28\xc5\x61\x57\x20\x90\x3d\x83"
+    b"\xb9\x43\xbe\x67\xd2\x46\x42\x76\xc0\x6d\x5b\x7e\xb2\x0f\x16\x29"
+    b"\x3c\xa9\x03\x54\x0d\xda\x5d\xdf\xf6\xb7\xc7\x62\xcd\x8d\x06\xd3"
+    b"\x69\x5c\x86\xd6\x14\xf7\xa5\x66\x75\xac\xb1\xe9\x45\x21\x70\x0c"
+    b"\x87\x9f\x74\xa4\x22\x4c\x6f\xbf\x1f\x56\xaa\x2e\xb3\x78\x33\x50"
+    b"\xb0\xa3\x92\xbc\xcf\x19\x1c\xa7\x63\xcb\x1e\x4d\x3e\x4b\x1b\x9b"
+    b"\x4f\xe7\xf0\xee\xad\x3a\xb5\x59\x04\xea\x40\x55\x25\x51\xe5\x7a"
+    b"\x89\x38\x68\x52\x7b\xfc\x27\xae\xd7\xbd\xfa\x07\xf4\xcc\x8e\x5f"
+    b"\xef\x35\x9c\x84\x2b\x15\xd5\x77\x34\x49\xb6\x12\x0a\x7f\x71\x88"
+    b"\xfd\x9d\x18\x41\x7d\x93\xd8\x58\x2c\xce\xfe\x24\xaf\xde\xb8\x36"
+    b"\xc8\xa1\x80\xa6\x99\x98\xa8\x2f\x0e\x81\x65\x73\xe4\xc2\xa2\x8a"
+    b"\xd4\xe1\x11\xd0\x08\x8b\x2a\xf2\xed\x9a\x64\x3f\xc1\x6c\xf9\xec")
+ENCODE_COMPRESSIBLE = bytes(DECODE_COMPRESSIBLE.index(b) for b in range(256))
+# an encoded heap-on-node holding a property context: its signature bytes as they are stored once encoded
+RAW_PC_ENCODED = re.compile(b"(?s)(?=.." + re.escape(bytes([ENCODE_COMPRESSIBLE[HN_SIGNATURE],
+                                                             ENCODE_COMPRESSIBLE[PC_SIGNATURE]])) + b")")
 PT_INT16, PT_INT32, PT_BOOL, PT_INT64, PT_TIME = 0x02, 0x03, 0x0B, 0x14, 0x40
 PT_STRING, PT_STRING8, PT_BINARY = 0x1F, 0x1E, 0x102
 FIXED_INLINE = {PT_INT16: 2, PT_INT32: 4, PT_BOOL: 1, 0x04: 4, 0x0A: 4}   # values kept in the record itself
@@ -386,8 +411,10 @@ def node_parts(store: Store, bid: int) -> dict:
     return parts
 
 
-def blocks(data: bytes, notes: list):
-    """(offset, how, block) of every heap-on-node block found: inflated from zlib at 64-byte boundaries, or as it is."""
+def blocks(data: bytes, notes: list, encoded: bool = False):
+    """(offset, how, block) of every heap-on-node block found: inflated from zlib at 64-byte boundaries, or as it is;
+    `encoded` (a version 23 PST with compressible encryption): uncompressed blocks whose data is encoded, each
+    decoded on its own (never the whole file: a store is up to 2 GiB)."""
     attempts = inflated = raw = 0
     view = memoryview(data)
     for match in ZLIB_HEADER.finditer(data):
@@ -421,7 +448,7 @@ def blocks(data: bytes, notes: list):
         if not engine.eof or len(out) < 12 or out[2] != HN_SIGNATURE:
             continue
         yield at, "compressed", bytes(out)
-    for match in RAW_PC.finditer(data):
+    for match in (RAW_PC_ENCODED if encoded else RAW_PC).finditer(data):
         at = match.start()
         if at % 64 or at + 12 > len(data):
             continue
@@ -429,23 +456,28 @@ def blocks(data: bytes, notes: list):
         if raw > MAX_RAW_BLOCKS:
             notes.append("the unused-space scan stopped at its budget of uncompressed blocks")
             break
-        end = _u16(data, at)
-        if end < 12:
+        head = data[at:at + 2].translate(DECODE_COMPRESSIBLE) if encoded else data[at:at + 2]
+        end = _u16(head, 0)
+        if end < 12 or at + end + 2 > len(data):
             continue
-        count = _u16(data, at + end) if at + end + 2 <= len(data) else 0
-        yield at, "as stored", data[at:at + end + 4 + 2 * (count + 1)]
+        tail = data[at + end:at + end + 2]
+        count = _u16(tail.translate(DECODE_COMPRESSIBLE) if encoded else tail, 0)
+        block = data[at:at + end + 4 + 2 * (count + 1)]
+        yield at, "decoded" if encoded else "as stored", block.translate(DECODE_COMPRESSIBLE) if encoded else block
 
 
 def read(data: bytes, notes: list) -> list[dict]:
     """The messages whose property blocks are in the store's bytes, live or not (the caller compares)."""
     if data[:4] != b"!BDN":
         return []
-    if len(data) > 0x201 and data[0x201] not in (0,) and _u16(data, 10) >= 23:
-        notes.append(f"the store's blocks are encrypted (bCryptMethod {data[0x201]}): its unused space is not scanned")
+    crypt = data[0x201] if len(data) > 0x201 and _u16(data, 10) >= 23 else 0
+    if crypt not in (0, 1):
+        notes.append(f"the store's blocks are encrypted (bCryptMethod {crypt}, Outlook's high encryption): its unused "
+                     f"space is not scanned")
         return []
     found, hidden = [], 0
     store = Store(data, notes)
-    for at, how, block in blocks(data, notes):
+    for at, how, block in blocks(data, notes, encoded=crypt == 1):
         try:
             heap = Heap(block)
             if heap.client != PC_SIGNATURE:

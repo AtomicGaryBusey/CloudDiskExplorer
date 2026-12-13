@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: Outlook PST and OST messages were dropped; PST version 23's unused space (2026-12-13)
+- **Fixed: `mail` listed no live message of a PST or OST** read by libpff from f7d61f42 (2026-11-11) on: every
+  message carries a `note` field, and the reader took each one for a note of its own and dropped it (the 16 messages
+  of a real PST read as 16 `None` notes). Every named build has it, `stable-20261204` to `stable-20261213`. Found on a real PST
+  Outlook made on Windows 11.
+- A PST's unused space is searched when its blocks have compressible encryption (`bCryptMethod` 1, a PST's usual):
+  each block decoded where it is found. High encryption is still not searched.
+
 ### GUI: Forté Agent in the Analyze menu (2026-12-13)
 - Windows artifacts ▸ Forté Agent news… runs `forte-agent`, which the GUI's API served with no menu item (found by
   the docs audit).
