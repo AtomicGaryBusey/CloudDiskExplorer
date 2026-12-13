@@ -175,7 +175,9 @@ to CHANGELOG, and its line here says so.
    cdexp itself fixed, all archive members' temporary files; the whole suite's 216 warnings are 21.) Left: 11
    SQLite connections and 10 files, reported where the collector ran (test_squashfs 9, test_aff4_encrypted 3, the
    secreview files), so each needs PYTHONTRACEMALLOC on its own file to find its opener; where the warnings land
-   moves between runs. Done when `-W error::ResourceWarning` passes for the suite.
+   moves between runs. Done when `-W error::ResourceWarning` passes for the suite. (Met by 2026-12-13:
+   pyproject.toml makes ResourceWarning an error, and `stable-20261213`'s four whole runs, macOS, Windows x64,
+   Windows ARM64 and Linux ARM64, each counted 0 ResourceWarnings with 0 failed.)
 7. (Done 2026-11-25.) **Release: functions that import inside their body** (CHANGELOG). Left: a module
    imported by code a test runs in a subprocess (the tracer does not see that code at all).
 8. (Done 2026-11-25.) **Limits with no test**: all four have one (CHANGELOG). The live-overlap test uses
