@@ -1933,7 +1933,15 @@ From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `C
 (`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,
 the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `RegisteredOwner`,
 `RegisteredOrganization`, `SystemRoot`, and the install date: `InstallDate` (seconds since 1970, UTC) and, on
-Windows 10 and later, `InstallTime` (a FILETIME). **Windows 10 and later rewrite both at each feature update**, so
+Windows 10 and later, `InstallTime` (a FILETIME). In `--json` (and the API's `found`) they are `product_name`,
+`current_version`, `build`, `update_build`, `service_pack`, `display_version`, `edition`, `registered_owner`,
+`registered_organization`, `system_root`, `install_date` and `install_time`, with `key` the key read; the last
+shutdown is `shutdown_time` (`control_set`, `shutdown_key`), the last logon `last_logon`, the profiles `profiles`,
+the programs `programs` and those with no display name counted in `programs_unnamed`; each finding's `artifact` is
+the SOFTWARE hive, `location` where it lies (Windows' own place, or elsewhere), `system` the SYSTEM hive read beside
+it, and `error` or `system_error` says what could not be read. A macOS finding has `system` `macos` (`product`,
+`version`, `build`, `computer_name`, `setup_done`, `os_installs`, `last_user`); a Linux one `linux`, its fields as
+below. **Windows 10 and later rewrite both at each feature update**, so
 there they can be the last upgrade rather than the first installation. From the SYSTEM hive in the same folder, when
 there is one: the last shutdown, `ShutdownTime` in `ControlSetNNN\Control\Windows` of the control set
 `Select\Current` names. On an inner image (`inner:SOURCE#PATH`, a virtual disk inside another source) it is put
