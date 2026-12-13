@@ -331,7 +331,8 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
         assert midnight["host"] == "#Elite.Hackers" and "to the minute" in midnight["year_from"]
         assert next(r for r in rows_out if "glib" in r["message"])["user"] == "mrevilrulez"
         # the identity mIRC was set up with, from its mirc.ini (the MCP server's round r1212), as the Hacking Case's
-        (ident,) = result.summary["mirc_identities"]
+        (ident,) = result.summary["chat_identities"]
+        assert ident["client"] == "mIRC"
         assert {k: ident[k] for k in ("nick", "alternate_nick", "full_name", "email", "server", "network",
                                       "ident_userid", "log_folder")} == {
             "nick": "Mr", "alternate_nick": "mrevilrulez", "full_name": "Mini Me", "email": "none@of.ya",

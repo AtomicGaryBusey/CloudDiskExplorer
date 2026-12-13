@@ -3518,10 +3518,10 @@ of 20 August 2004, UnderNet, EFnet and AfterNET channels, on Central time, among
 `#ISO-WAREZ`, and Mr. Evil's own lines as `mrevilrulez`.
 
 When mIRC's logs are read, each `mirc.ini` on the volume gives the identity mIRC was set up with, in
-`summary.mirc_identities` and a note: `nick`, `alternate_nick`, `full_name` and `email` from its `[mirc]` section, the
+`summary.chat_identities` (each with `client` `mIRC` and its `file`) and a note: `nick`, `alternate_nick`, `full_name` and `email` from its `[mirc]` section, the
 server (`server`, `network`, and `server_line` as written) from its `host` line, `ident_userid` from `[ident]` and
 `log_folder` from `[dirs]`. On the Hacking Case: nick `Mr`, alternate `mrevilrulez`, full name `Mini Me`, email
-`none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-mirc-ini`.
+`none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-chat-identities`.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by

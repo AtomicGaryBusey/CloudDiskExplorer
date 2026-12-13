@@ -5628,8 +5628,8 @@ def run_text_logs(session, opts, log) -> Result:
                     problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
                     continue
                 if ident:
-                    identities.append({"file": row["path"], **ident})
-            result.summary["mirc_identities"] = identities
+                    identities.append({"client": "mIRC", "file": row["path"], **ident})
+            result.summary["chat_identities"] = identities
             for ident in identities:
                 result.notes.append(
                     f"mIRC set up in {cli._printable(ident['file'])}: nick {cli._printable(ident.get('nick') or '-')}"
@@ -5637,7 +5637,7 @@ def run_text_logs(session, opts, log) -> Result:
                     f"{cli._printable(ident.get('full_name') or '-')}, email {cli._printable(ident.get('email') or '-')}"
                     f", server {cli._printable(ident.get('server') or ident.get('server_line') or '-')}"
                     + (f" ({cli._printable(ident['network'])})" if ident.get("network") else "")
-                    + " (summary.mirc_identities; the logs' own lines say which nick each session used)")
+                    + " (summary.chat_identities; the logs' own lines say which nick each session used)")
         if mirc_capped[0]:
             result.notes.append(f"mIRC logs: the first {MAX_MIRC_LOGS} found were read and the rest were not: give a "
                                 f"mIRC/logs folder as PATH to read its logs")
