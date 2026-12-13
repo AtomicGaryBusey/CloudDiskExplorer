@@ -800,6 +800,13 @@ def find_system(volume, disk, index) -> list[dict]:
         found.append({"artifact": None, "location": "elsewhere",
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SOFTWARE; only "
                                f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    from . import linuxsys
+
+    try:   # a Linux root on the same volume (linuxsys.py; the MCP server's round r1212)
+        found += linuxsys.find_system(volume, disk, index)
+    except Exception as exc:   # crafted text can fail anywhere in the parser
+        found.append({"system": "linux", "artifact": "/etc/os-release", "location": None,
+                      "error": f"/etc/os-release: {type(exc).__name__}: {str(exc)[:200]}"})
     return found + _macos("system", volume, disk, index)
 
 

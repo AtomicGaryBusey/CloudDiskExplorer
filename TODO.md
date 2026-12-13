@@ -654,7 +654,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   size, times and owner (Linux 3/3; the server flags those rows itself); 2. (done 2026-12-12: --exclude, --no-earlier-files, earlier_files_count) ext-deleted noise across an inode's
   generations; 3. text-logs continuation lines taking the previous line's time (decided 2026-11-04 to keep, with
   time_from/time_before, unless the owner reopens it); 4. Linux coverage: persistence units in /lib (done 2026-12-13: enabled units read, checked: note), packaged
-  phpMyAdmin and phpPgAdmin, a Linux system summary, packages' removed state (done 2026-12-13: state now rows); 5. (done 2026-12-12: also_in, summary.affected_windows; the USB runs' unlogged sessions, which need outside anchors, left) clock jumps: which artifact times a
+  phpMyAdmin and phpPgAdmin, a Linux system summary (done 2026-12-13: linuxsys.py), packages' removed state (done 2026-12-13: state now rows); 5. (done 2026-12-12: also_in, summary.affected_windows; the USB runs' unlogged sessions, which need outside anchors, left) clock jumps: which artifact times a
   jump affects; 6. mail: from_owner null for Outlook Express, and a chat-log parser; 7. (done 2026-12-12: summary.user_agents) pcap: user agents repeated on
   every flow; 8. (done 2026-12-12, cdexp's wording; the server maps "carve" to a byte search and a range export) fat-orphans and
   check-disk messages suggest `carve`, which is no API kind (DL r1, r3); 9. (done 2026-12-12: a note, on FAT and exFAT, that --deleted pairs them) exFAT diff

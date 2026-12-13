@@ -1,0 +1,100 @@
+"""A Linux root's system summary (cdexp/linuxsys.py; `cdexp system`). The MCP server's round r1212, the OSDFCon
+web server: "cdexp_system returns nothing for Linux. The OS release and kernel had to be read by hand". Files
+written here, as the web server (Ubuntu 14.04, kernel 3.13.0-24) has them."""
+
+import gzip
+
+from cdexp import cli, files, linuxsys, winsys
+from cdexp.index import Index
+
+SEC = 1_000_000_000
+MKFS = 1_459_699_200 * SEC           # 2016-04-03T16:00:00Z
+INSTALLER = 1_459_700_000 * SEC      # 2016-04-03T16:13:20Z
+LATER = 1_462_376_699 * SEC          # 2016-05-04T15:44:59Z
+CONTENTS = {
+    "/etc/os-release": b'NAME="Ubuntu"\nVERSION="14.04.4 LTS, Trusty Tahr"\nID=ubuntu\nID_LIKE=debian\n'
+                       b'PRETTY_NAME="Ubuntu 14.04.4 LTS"\nVERSION_ID="14.04"\nNOT A KEY = x\n',
+    "/etc/lsb-release": b"DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=14.04\nDISTRIB_CODENAME=trusty\n"
+                        b'DISTRIB_DESCRIPTION="Ubuntu 14.04.4 LTS"\n',
+    "/etc/debian_version": b"jessie/sid\n",
+    "/etc/hostname": b"VCSA\n",
+    "/etc/timezone": b"Europe/Brussels\n",
+    "/boot/vmlinuz-3.13.0-24-generic": b"\0",
+    "/boot/vmlinuz-3.13.0-85-generic": b"\0",
+    "/boot/config-3.13.0-24-generic": b"\0",
+    "/var/log/kern.log": b"May  4 17:40:01 VCSA kernel: [    0.000000] Linux version 3.13.0-85-generic (buildd@lgw01-"
+                         b"19) (gcc version 4.8.2) #129-Ubuntu SMP\nMay  4 17:40:01 VCSA kernel: [    0.000000] "
+                         b"Command line: BOOT_IMAGE=/vmlinuz\n",
+    "/var/log/kern.log.2.gz": gzip.compress(b"Apr  3 18:20:00 VCSA kernel: [    0.000000] Linux version "
+                                            b"3.13.0-24-generic (buildd@x) #46-Ubuntu SMP\n"),
+    "/var/log/dmesg": b"[    0.000000] Linux version 3.13.0-85-generic (buildd@lgw01-19) #129-Ubuntu SMP\n",
+    "/var/log/auth.log": b"May  4 17:40:01 VCSA kernel: [    0.000000] Linux version 9.9.9 (not a kernel log)\n",
+    "/etc/machine-id": b"0123456789abcdef0123456789abcdef\n",
+    "/lib/modules/README": b"a file, not a kernel's folder\n",
+}
+DIRS_WITH_TIMES = {"/lost+found": MKFS, "/var/log/installer": INSTALLER}
+
+
+def _volume(tmp_path, monkeypatch, contents=CONTENTS):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    dirs = {"/", *DIRS_WITH_TIMES, "/lib/modules/3.13.0-85-generic"}
+    for path in list(contents) + list(dirs):
+        parts = path.split("/")
+        for n in range(2, len(parts)):
+            dirs.add("/".join(parts[:n]))
+    rows = []
+    for d in sorted(dirs):
+        when = DIRS_WITH_TIMES.get(d, LATER)
+        rows.append((d, None if d == "/" else d.rsplit("/", 1)[0] or "/", d.rsplit("/", 1)[-1], "dir", 0,
+                     len(rows) + 2, 0, when, when, when, when, None, None, None))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[-1], "file", len(data), len(rows) + 2, 0,
+                     LATER, LATER, LATER, LATER, None, None, None))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    ix.db.row_factory = __import__("sqlite3").Row
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    return ix
+
+
+def test_a_linux_roots_system_summary(tmp_path, monkeypatch):
+    ix = _volume(tmp_path, monkeypatch)
+    (found,) = [f for f in winsys.find_system(None, None, ix) if f.get("system") == "linux"]
+    assert (found["name"], found["id"], found["version_id"], found["codename"]) == (
+        "Ubuntu 14.04.4 LTS", "ubuntu", "14.04", "trusty")
+    assert found["debian_version"] == "jessie/sid" and found["hostname"] == "VCSA"
+    assert found["zone"] == "Europe/Brussels" and found["artifact"] == "/etc/os-release"
+    kernels = {k["kernel"]: k["found"] for k in found["kernels"]}
+    assert kernels == {"3.13.0-24-generic": ["/boot/vmlinuz-3.13.0-24-generic"],
+                       "3.13.0-85-generic": ["/boot/vmlinuz-3.13.0-85-generic", "/lib/modules/3.13.0-85-generic"]}
+    # each boot's "Linux version" line, from kern.log, its rotated .gz copy and dmesg; auth.log is not a kernel log
+    boots = [(b["logged"], b["kernel"], b["log"]) for b in found["boots"]]
+    assert boots == [(None, "3.13.0-85-generic", "/var/log/dmesg"),
+                     ("May  4 17:40:01", "3.13.0-85-generic", "/var/log/kern.log"),
+                     ("Apr  3 18:20:00", "3.13.0-24-generic", "/var/log/kern.log.2.gz")]
+    assert found["boots_count"] == 3
+    clues = {c["path"]: c for c in found["install_clues"]}
+    assert clues["/lost+found"]["created"] == MKFS and clues["/var/log/installer"]["created"] == INSTALLER
+    assert "/etc/machine-id" in clues and "/root/anaconda-ks.cfg" not in clues
+    text = "\n".join(cli.system_lines(found))
+    assert "distribution:    Ubuntu 14.04.4 LTS (id ubuntu, version 14.04, trusty)" in text
+    assert "kernel:          3.13.0-85-generic  (/boot/vmlinuz-3.13.0-85-generic, /lib/modules/3.13.0-85-generic)" in text
+    assert "boot:            Apr  3 18:20:00  kernel 3.13.0-24-generic  (/var/log/kern.log.2.gz)" in text
+    assert "install clue:    /lost+found  created 2016-04-03T16:00:00" in text
+
+
+def test_not_a_linux_root_and_a_journald_only_one(tmp_path, monkeypatch):
+    assert linuxsys.find_system(None, None, _volume(tmp_path / "a", monkeypatch, {"/etc/hosts": b"x\n"})) == []
+    ix = _volume(tmp_path / "b", monkeypatch, {"/usr/lib/os-release": b"ID=fedora\nVERSION_ID=40\n",
+                                               "/var/log/journal/x/system.journal": b"\0"})
+    (found,) = linuxsys.find_system(None, None, ix)
+    assert found["id"] == "fedora" and found["boots"] == [] and found["name"] is None
+    assert any("a journald system keeps them in /var/log/journal, not read here" in n for n in found["notes"])
+
+
+def test_hostile_lines_are_bounded():
+    assert linuxsys.boots("May  4 17:40:01 h kernel: [    0.000000] Linux version " + "x" * 10_000, "l") == []
+    assert linuxsys.boots("[ " + " " * 50_000 + "0.000000] Linux version 1", "l") == []
+    assert linuxsys.key_values("A" * 100 + "=1\nB=" + "\"" * 3) == {"B": "\""}

@@ -3563,6 +3563,37 @@ def _mac_header(finding: dict, what: str) -> list[str]:
     return lines
 
 
+def linux_system_lines(finding: dict) -> list[str]:
+    """A Linux `system` finding (linuxsys.py) as text lines."""
+    lines = [f"Linux system: {_printable(finding.get('artifact') or '-')}"]
+    if finding.get("error"):
+        return lines + [f"  error: {_printable(finding['error'])}"]
+    p = lambda v: _printable(str(v)) if v is not None else "-"
+    lines.append(f"distribution:    {p(finding.get('name'))}" + (f" (id {p(finding['id'])}, version "
+                                                                f"{p(finding.get('version_id'))}"
+                                                                + (f", {p(finding['codename'])}" if finding.get("codename")
+                                                                   else "") + ")" if finding.get("id") else ""))
+    if finding.get("debian_version"):
+        lines.append(f"debian_version:  {p(finding['debian_version'])}")
+    if finding.get("redhat_release"):
+        lines.append(f"redhat-release:  {p(finding['redhat_release'])}")
+    lines.append(f"host name:       {p(finding.get('hostname'))}")
+    lines.append(f"zone:            {p(finding.get('zone'))}")
+    for kernel in finding.get("kernels") or []:
+        lines.append(f"kernel:          {p(kernel['kernel'])}  ({p(', '.join(kernel['found']))})")
+    shown = finding.get("boots") or []
+    for boot in shown[-20:]:
+        lines.append(f"boot:            {p(boot['logged'])}  kernel {p(boot['kernel'])}  ({p(boot['log'])})")
+    if finding.get("boots_count", 0) > 20:
+        lines.append(f"                 ({finding['boots_count']} boots logged: the last 20 of those listed shown; "
+                     f"--format json lists them)")
+    for clue in finding.get("install_clues") or []:
+        lines.append(f"install clue:    {p(clue['path'])}  created {_time(clue.get('created'))}, modified "
+                     f"{_time(clue.get('modified'))}  ({p(clue['what'])})")
+    lines.append("packages:        cdexp packages lists every package and its history")
+    return lines + [f"note:            {_printable(n)}" for n in finding.get("notes") or []]
+
+
 def mac_system_lines(finding: dict) -> list[str]:
     """A macOS `system` finding (macsys.py) as text lines."""
     lines = _mac_header(finding, "system")
@@ -3958,6 +3989,8 @@ def system_lines(finding: dict) -> list[str]:
     """A `system` finding as text lines."""
     if finding.get("system") == "macos":
         return mac_system_lines(finding)
+    if finding.get("system") == "linux":
+        return linux_system_lines(finding)
     lines = _hive_header(finding)
     if finding.get("error"):
         return lines
@@ -4152,11 +4185,11 @@ def cmd_system(args):
         other = Session(argparse.Namespace(**{**vars(args), "volume": args.against}))
         try:
             theirs = {f.get("artifact"): f for f in winsys.find_system(other.volume, other.disk, other.index)
-                      if f.get("system") != "macos" and not f.get("error")}
+                      if f.get("system") not in ("macos", "linux") and not f.get("error")}
         finally:
             other.close()
         for finding in found:
-            if finding.get("system") == "macos" or finding.get("error"):
+            if finding.get("system") in ("macos", "linux") or finding.get("error"):
                 continue
             then = theirs.get(finding.get("artifact"))
             if then is None:
@@ -4166,7 +4199,7 @@ def cmd_system(args):
                                            **winsys.compare_programs(finding["programs"], then["programs"])}
 
     _registry_view(args, winsys.find_system, system_lines,
-                   "SOFTWARE hive (.../System32/config/SOFTWARE) or macOS SystemVersion.plist",
+                   "SOFTWARE hive (.../System32/config/SOFTWARE), macOS SystemVersion.plist or Linux /etc/os-release",
                    annotate=anchor_guest_clock)
 
 

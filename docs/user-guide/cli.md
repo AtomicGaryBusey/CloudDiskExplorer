@@ -1979,6 +1979,17 @@ On NIST's Hacking Case:
 
 **macOS.** From `/System/Library/CoreServices/SystemVersion.plist` (product, version, build), the computer and host names and the model in `/Library/Preferences/SystemConfiguration/preferences.plist`, when Setup Assistant finished (the birth time of `/private/var/db/.AppleSetupDone`, which it makes), each macOS install and update in `/Library/Receipts/InstallHistory.plist`, and the login window's last user. Installed programs are [`installs`](#installs)' (every install and package receipt). Checked on a macOS 27.0.1 virtual Mac against `sw_vers`, `scutil` and the file's own time. A Data volume alone has no SystemVersion.plist: the version is not known from it, and a note says so.
 
+**Linux.** A root with `/etc/os-release` (or `/usr/lib/os-release`), `/etc/lsb-release`, `/etc/debian_version` or
+`/etc/redhat-release` gives one finding (`system: linux`): the distribution (`name`, `id`, `version`, `version_id`,
+`codename`, and `debian_version` and `redhat_release` as those files have them), the host name (`/etc/hostname`), the
+zone (as [timezone](#timezone) reads it), each kernel installed (`/boot/vmlinuz-*` and the folders of
+`/lib/modules`), each boot a kernel logged (`boots`: the `Linux version` line a boot writes at `0.000000` in
+`/var/log/kern.log`, `syslog`, `messages` and `dmesg`, rotated and `.gz` copies too, with the kernel it ran; syslog's
+time is the local clock without a year), and `install_clues`: the created and modified times of `/lost+found` (made
+with the file system), `/var/log/installer`, `/etc/machine-id` (the first boot) and `/root/anaconda-ks.cfg`, each a
+file's own time, which whoever controls the system can set. A journald-only system keeps its boots in
+`/var/log/journal`, not read here: a note says so. `cdexp packages` lists the packages. Feature `linux-system`.
+
 ### reg
 
 A key of a registry hive file on the volume: its last-write time, subkeys and values, with the hive's transaction

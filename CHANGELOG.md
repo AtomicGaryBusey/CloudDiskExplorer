@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### system on Linux (2026-12-13)
+- `cdexp system` summarises a Linux root: distribution, host name, zone, the kernels installed, each boot the kernel
+  logged with the kernel it ran, and dated clues to the install. Asked in the MCP server's eval round r1212.
+
 ### persistence on Linux: enabled package units read, and what was checked (2026-12-13)
 - An enabled unit whose file is a package's, in `/lib/systemd/system`, is read where it lies without `--all`; a note
   says what was checked (`ld.so.preload` present or absent, authorized keys for how many homes). Asked in the MCP
