@@ -3713,7 +3713,8 @@ other machines' traffic; where nothing records an address, `local_side` is empty
 machine's addresses are not known; when the System log has the machine's address near the capture and no conversation
 has it, the note says that too. On the Hacking Case laptop, W32Time 35 has 192.168.1.111 at 15:25:14 on 2004-08-27,
 11 minutes before `interception` begins, and every conversation in it is between 192.168.254.x and the Internet: the
-laptop captured other machines' traffic (its busiest address, 192.168.254.2, is not its own). `summary.flows_local` counts the conversations with a local end. `summary.rows_by_kind` counts the rows given, by kind, and a note says the same: the names the summary counts are the rows of every kind but `flow` and `http exchange`, plus the HTTP requests kept inside their exchange rows.
+laptop captured other machines' traffic (its busiest address, 192.168.254.2, is not its own). `summary.flows_local` counts the conversations with a local end. `summary.user_agents` lists each distinct User-Agent with how many conversations sent it (the 50 sent most;
+each flow row keeps its own). `summary.rows_by_kind` counts the rows given, by kind, and a note says the same: the names the summary counts are the rows of every kind but `flow` and `http exchange`, plus the HTTP requests kept inside their exchange rows.
 
 **HTTP exchanges.** Each HTTP/1.x request and its response is also a row (`kind` `http exchange`: `name` the Host,
 `detail` `METHOD path -> status line`, and the two apart in `request` and `status`, `user_agents` the request's; an

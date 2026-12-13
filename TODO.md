@@ -655,7 +655,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   generations; 3. text-logs continuation lines taking the previous line's time (decided 2026-11-04 to keep, with
   time_from/time_before, unless the owner reopens it); 4. Linux coverage: persistence units in /lib, packaged
   phpMyAdmin and phpPgAdmin, a Linux system summary, packages' removed state; 5. clock jumps: which artifact times a
-  jump affects; 6. mail: from_owner null for Outlook Express, and a chat-log parser; 7. pcap: user agents repeated on
+  jump affects; 6. mail: from_owner null for Outlook Express, and a chat-log parser; 7. (done 2026-12-12: summary.user_agents) pcap: user agents repeated on
   every flow; 8. (done 2026-12-12, cdexp's wording; the server maps "carve" to a byte search and a range export) fat-orphans and
   check-disk messages suggest `carve`, which is no API kind (DL r1, r3); 9. exFAT diff
   moves paired without `deleted`; 10. Windows: prefetch \VOLUME{} paths (done 2026-12-12: executable_on_this_volume, executable_path_here), the

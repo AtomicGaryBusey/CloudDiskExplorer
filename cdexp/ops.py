@@ -1754,6 +1754,9 @@ def _gap_words(ns: int) -> str:
     return f"{seconds // 86400} days"
 
 
+MAX_PCAP_AGENTS = 50            # distinct User-Agents in pcap's summary, by conversations that sent each
+
+
 def run_pcap(session, opts, log) -> Result:
     """Packet captures (pcap.py): each capture named, or under each folder named, or every one on the volume; one row
     per conversation (flow), then one per name found in it (DNS questions and answers, HTTP requests' Host, TLS
@@ -1803,6 +1806,8 @@ def run_pcap(session, opts, log) -> Result:
     problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0,
                             "requests_with_bodies": 0}
     posted: list = []           # requests that carry a body (a form POST): named in a note
+    agents: Counter = Counter()     # each User-Agent, by how many conversations sent it (the MCP server's round r1212:
+                                    # one Windows CE agent repeated on every flow row; the capture's own answer wanted)
     by_kind: Counter = Counter()    # the rows given, by kind (the MCP server's round r1205, item 13: the summary said
     #                                 40 names, the rows showed 37 flows, and nothing said which rows the names were)
 
@@ -1947,6 +1952,7 @@ def run_pcap(session, opts, log) -> Result:
             for flow in sorted(capture.flows.values(), key=lambda f: (f.first is None, f.first or 0)):
                 side, why = sides(known, flow.a, flow.b, flow.a_mac, flow.b_mac)
                 marked += side is not None
+                agents.update(flow.user_agents)
                 yield counted({"local_side": side, "local_from": why, "file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
                        "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
@@ -2024,6 +2030,11 @@ def run_pcap(session, opts, log) -> Result:
             problems.append(f"{cli._printable(path)}: " + "; ".join(told + capture.problems))
         result.summary.update(counts)
         result.summary["rows_by_kind"] = dict(sorted(by_kind.items()))
+        result.summary["user_agents"] = [{"agent": agent, "flows": n}
+                                         for agent, n in agents.most_common(MAX_PCAP_AGENTS)]
+        if len(agents) > MAX_PCAP_AGENTS:
+            problems.append(f"{len(agents)} distinct User-Agents: the {MAX_PCAP_AGENTS} sent by most conversations "
+                            f"are in the summary")
         if len(found) > MAX_PCAP_FILES:
             problems.append(f"more than {MAX_PCAP_FILES} capture files: the first {MAX_PCAP_FILES} by path read")
         result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "

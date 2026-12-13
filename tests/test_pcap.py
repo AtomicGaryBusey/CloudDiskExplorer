@@ -394,3 +394,24 @@ def test_grease_values_in_a_hello_are_not_listed():
     hello[share + 6:share + 8] = bytes.fromhex("3a3a")  # its x25519 share now a GREASE one
     assert pcap.hello(bytes(hello))["key_shares"] == []
     assert [pcap._grease(c) for c in (0x0A0A, 0xFAFA, 0x0A1A, 0x001D)] == [True, True, False, False]
+
+
+def test_the_summary_counts_each_user_agent_by_conversations(monkeypatch):
+    """The MCP server's round r1212: one agent repeated on every flow row. The summary lists each distinct User-Agent
+    with how many conversations sent it, across the captures; the rows keep their own."""
+    import types
+
+    from cdexp import files, ops, winsys
+
+    raw = (FIX / "pcap-loopback.pcap").read_bytes()
+    data = {"/a.pcap": raw, "/b.pcap": raw}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **kw: iter([data[row["path"]]]))
+    monkeypatch.setattr(winsys, "find_network", lambda volume, disk, index: [])
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=False: [
+        {"path": path, "name": path[1:], "kind": "file", "deleted": 0}])
+    session = types.SimpleNamespace(index=index, case_insensitive=True, volume=None, disk=None)
+    result = ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcap", "/b.pcap"]), lambda m: None)
+    rows = list(result.rows)
+    (agent,) = result.summary["user_agents"]
+    assert agent["agent"].startswith("curl/") and agent["flows"] == 2
+    assert sum(1 for r in rows if r["kind"] == "flow" and r["user_agents"]) == 2   # the rows keep theirs
