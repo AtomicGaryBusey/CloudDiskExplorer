@@ -151,6 +151,12 @@ every commit since `stable-20261212`, the last at `126445a5` (726 passed, 0 fail
 - Earlier in the period: RTF bodies of carved PST messages, recovered mail identifiers, prefetch's volume match,
   pcap's user agents, diff's FAT and exFAT move note, ext slack and inode notes, Control Panel names, CDBURN.
 
+**Its pair** is the MCP server's `mcp-stable-20261213` (`da45328`). **Deployed** on Linux ARM64 (the ZGX) with the
+owner's confirmation there (2026-12-13): both tags verified with the release key, no lock changes, installed
+(`0.1.1.dev0+g126445a5`), `doctor` 23 ok and 2 missing (the aws and gcloud CLIs) with the dRAID maps found in
+`zfs.ko.zst`, `server_info` at `126445a5` with tag `mcp-stable-20261213`, neither dirty, an export verified 2 of 2
+(SHA-256 and SHA-384, folders 0700 and files 0600).
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261212: d6a6b10d (named 2026-12-12)
