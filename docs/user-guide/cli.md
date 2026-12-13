@@ -3946,8 +3946,9 @@ first note and `summary.missing_readers` say so. libpff is native code, so it ru
 separate process: a crash or hang there (a 600 s limit) stops that store only. A store is read into memory,
 up to 2 GiB. Bodies are shown in full only with `--bodies`, or for the messages `--message` names: mail is personal data, and
 long. `--message IDENTIFIER` (repeatable) gives only the rows whose `identifier` is that, each with its whole body,
-and no other message's text: an identifier is its store's own (a PST node, an mbox message's number), so give the
-store as PATH to name one message; one not found is said in a note.
+and no other message's text: an identifier is its store's own (a PST node, an mbox message's number; `unused@OFFSET`, the offset it was carved
+from, for a message recovered from a store's unused space), so give the store as PATH to name one message; one not
+found is said in a note.
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01

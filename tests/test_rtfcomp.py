@@ -52,3 +52,10 @@ def test_decoding_stops_at_the_end_reference_whatever_follows():
     body = OVERLAP[16:] + b"\x00" + b"JUNK"                       # a control byte of literals after the end
     blob = struct.pack("<IIII", len(body) + 12, 100, rtfcomp.LZFU, rtfcomp.crc(body)) + body
     assert rtfcomp.decompress(blob) == b"{\\rtf1 WXYZWXYZWXYZWXYZWXYZ}"
+
+
+def test_a_recovered_message_has_an_identifier_message_takes():
+    """The MCP server's round r1212: recovered messages had no identifier, so `mail --message` could not read one
+    alone. Each now has `unused@OFFSET`, the offset it was carved from."""
+    (m,) = pstcarve.as_messages([{"offset": 123456, "how": "raw", "subject": "s", "message_class": "IPM.Note"}])
+    assert m["identifier"] == "unused@123456" and m["orphan"] is True

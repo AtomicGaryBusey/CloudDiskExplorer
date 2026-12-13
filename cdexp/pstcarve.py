@@ -536,7 +536,11 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
         # Its recipients and attachments are known only when its subnodes were read: else none can be claimed
         lost = m.get("node") is None or any("subnode block" in x for x in m.get("missing") or [])
         lost_attachments = lost or any("attachments table" in x for x in m.get("missing") or [])
-        out.append({"folder": "(unused space)", "orphan": True, "identifier": None, "subject": m.get("subject"),
+        # an identifier `mail --message` takes: the offset the message was carved from, so one recovered message's
+        # whole body can be read on its own (the MCP server's round r1212: every message on the Data Leakage PC's
+        # pages was recovered, with no identifier, and the agents read every body to see one)
+        out.append({"folder": "(unused space)", "orphan": True, "identifier": f"unused@{m['offset']}",
+                    "subject": m.get("subject"),
                     "sender": m.get("sender") or m.get("sent_representing"), "sender_address": smtp or email,
                     "sender_exchange_dn": email if email and email != smtp and email.startswith("/") else None,
                     "display_to": m.get("display_to"), "display_cc": m.get("display_cc"),
