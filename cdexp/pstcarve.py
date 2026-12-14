@@ -192,6 +192,7 @@ def _subject(text):
 # -- the store's own maps, live and stale: which block a BID names, which node a block is (OST version 36) --------
 
 FOOTER = struct.Struct("<HHIQHHI")     # a 4 KiB OST block's last 24 bytes: size, signature, CRC, BID, 2, inflated, 0
+TRAILER_23 = struct.Struct("<HHIQ")     # a version 23 block's last 16 bytes ([MS-PST] 2.2.2.8.1): cb, wSig, CRC, BID
 NODE_ENTRY = struct.Struct("<QQQI")    # a node B-tree leaf entry: nid, bidData, bidSub, nidParent
 MAX_VALUE = 16 << 20                   # bytes of a value read from a subnode
 MAX_TOTAL_VALUES = 256 << 20           # and in all, for every recovered message
@@ -218,7 +219,12 @@ class Store:
         self.by_nid: dict = {}         # nid (32 bits) -> bidData
         self.inflated = 0
         self.values = 0                # bytes read through subnodes, against MAX_TOTAL_VALUES
-        if len(data) < 12 or _u16(data, 10) != 36:
+        self.version = _u16(data, 10) if len(data) >= 12 else 0
+        self.encoded = self.version == 23 and len(data) > 0x201 and data[0x201] == 1
+        if self.version == 23:
+            self._index_23(data, notes)
+            return
+        if self.version != 36:
             return
         for end in range(1024, len(data) + 1, 512):
             size, _, _, bid, two, inflated, zero = FOOTER.unpack_from(data, end - 24)
@@ -245,6 +251,37 @@ class Store:
                 self.nodes.setdefault(bid_data, (nid & 0xFFFFFFFF, bid_sub, parent))
                 self.by_nid.setdefault(nid & 0xFFFFFFFF, bid_data)
 
+    def _index_23(self, data: bytes, notes: list) -> None:
+        """A version 23 PST ([MS-PST] 2.2.2.7, 2.2.2.8): blocks of up to 8 KiB padded to 64 bytes, each ending in a
+        16-byte trailer whose wSig is the block's offset and BID folded together (so a block is known by where it is,
+        in use or not); node B-tree pages of 512 bytes (ptype 0x81), 15 leaf entries of 32 bytes at most."""
+        for end in range(64, len(data) + 1, 64):
+            size, sig, _, bid = TRAILER_23.unpack_from(data, end - 16)
+            if not size or size + 16 > 8192:
+                continue
+            start = end - (size + 16 + 63) // 64 * 64
+            mixed = start ^ bid
+            if start < 0 or sig != ((mixed >> 16) ^ mixed) & 0xFFFF:
+                continue
+            if len(self.blocks) >= MAX_BLOCKS:
+                notes.append(f"more than {MAX_BLOCKS} blocks: the rest are not indexed")
+                break
+            self.blocks.setdefault(bid, (start, size, size))
+            self.at.setdefault(start, bid)
+        for page in range(0, len(data) - 512 + 1, 512):
+            if data[page + 496] != 0x81 or data[page + 497] != 0x81:
+                continue
+            count, most, size, level = struct.unpack_from("<BBBB", data, page + 488)
+            if level or size != 32 or count > most or count * size > 488:
+                continue
+            if len(self.nodes) + len(self.by_nid) >= 2 * MAX_NODE_ENTRIES:
+                notes.append(f"more than {MAX_NODE_ENTRIES} node entries: the rest are not indexed")
+                break
+            for i in range(count):
+                nid, bid_data, bid_sub, parent = NODE_ENTRY.unpack_from(data, page + 32 * i)
+                self.nodes.setdefault(bid_data, (nid & 0xFFFFFFFF, bid_sub, parent))
+                self.by_nid.setdefault(nid & 0xFFFFFFFF, bid_data)
+
     def charge(self, size: int) -> bool:
         """Count `size` bytes read against MAX_TOTAL_VALUES; False once it is spent."""
         self.values += size
@@ -258,7 +295,8 @@ class Store:
         start, size, inflated = found
         raw = self.data[start:start + size]
         if inflated == size:
-            return raw
+            # a data block of an encoded PST is decoded; an internal one (XBLOCK, SLBLOCK: BID bit 2) never is
+            return raw.translate(DECODE_COMPRESSIBLE) if self.encoded and not bid & 2 else raw
         if self.inflated > MAX_TOTAL_INFLATED:
             return None
         engine = zlib.decompressobj()

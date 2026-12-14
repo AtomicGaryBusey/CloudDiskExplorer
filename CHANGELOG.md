@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: PST version 23's node B-tree (2026-12-13)
+- A version 23 PST's node B-tree is read by its own layout (512-byte pages, 16-byte block trailers checked by their
+  `wSig`), so a message block found in its unused space reaches its recipients, attachments, body and folder through
+  its subnodes, as in Outlook 2013's OST.
+
 ### mail: Outlook PST and OST messages were dropped; PST version 23's unused space (2026-12-13)
 - **Fixed: `mail` listed no live message of a PST or OST** read by libpff from f7d61f42 (2026-11-11) on: every
   message carries a `note` field, and the reader took each one for a note of its own and dropped it (the 16 messages

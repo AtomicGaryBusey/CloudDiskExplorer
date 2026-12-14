@@ -155,6 +155,11 @@ def test_a_real_outlook_pst_its_live_messages_and_the_four_deleted():
     assert {int(m["subject"].rsplit(" ", 1)[1]) for m in carved} == set(range(1, 21))
     deleted = next(m for m in carved if m["subject"] == "cdexp test message 7")
     assert deleted["how"] == "decoded" and b"CDEXPV23-7" in deleted["html"]     # Outlook kept its body as HTML
+    # version 23's node map: a live message's block is tied to its folder and recipient; the deleted ones' node
+    # entries are in no node page left (this small PST kept no older copy of them)
+    live = next(m for m in carved if m["subject"] == "cdexp test message 1")
+    assert live["folder"] == "cdexp test" and len(live["recipients"]) == 1
+    assert deleted["node"] is None and deleted["folder"] is None
 
 
 @pytest.mark.parametrize("seed", range(40))
@@ -341,6 +346,58 @@ def test_an_overwritten_subnode_block_is_named():
     (out,) = pstcarve.as_messages([m])
     assert out["recipients"] == [] and out["body"] is None
     assert "not recovered: its subnode block (overwritten)" in out["note"]
+
+
+def node_page_23(entries: list[tuple[int, int, int, int]]) -> bytes:
+    """A version 23 node B-tree leaf page: 512 bytes, 15 entries of 32 at most, ptype 0x81 twice at 496."""
+    page = bytearray(512)
+    for i, (nid, bid_data, bid_sub, parent) in enumerate(entries):
+        struct.pack_into("<QQQI", page, 32 * i, nid, bid_data, bid_sub, parent)
+    struct.pack_into("<BBBB", page, 488, len(entries), 15, 32, 0)
+    page[496] = page[497] = 0x81
+    return bytes(page)
+
+
+def pst23(blocks: list[tuple[int, bytes]], pages: list[bytes]) -> bytes:
+    """A PST version 23 with compressible encryption: a header, node pages at 512-byte boundaries, then each block
+    padded to 64 bytes with its trailer (cb, wSig: its offset and BID folded, CRC, BID); a data block's bytes encoded,
+    an internal block's (BID bit 2) not ([MS-PST] 2.2.2.8)."""
+    out = bytearray(b"!BDN" + bytes(4) + b"SM" + struct.pack("<H", 23) + bytes(0x200 - 12) + bytes(0x200))
+    out[0x201] = 1
+    for page in pages:
+        out += page
+    for bid, data in blocks:
+        start = len(out)
+        stored = data if bid & 2 else data.translate(pstcarve.ENCODE_COMPRESSIBLE)
+        total = (len(stored) + 16 + 63) // 64 * 64
+        mixed = start ^ bid
+        out += stored + bytes(total - len(stored) - 16) + struct.pack("<HHIQ", len(stored),
+                                                                        ((mixed >> 16) ^ mixed) & 0xFFFF, 0, bid)
+    return bytes(out + bytes(64))
+
+
+def test_a_version_23_pst_s_node_map_reaches_a_message_s_recipients_and_body():
+    """Version 23's own layout ([MS-PST]): 512-byte node pages and 16-byte block trailers. A message block found in
+    the unused space is tied to its node entry, and through its subnode block (internal, not encoded) to its
+    recipients and HTML body (data blocks, encoded)."""
+    props = {0x001A: (pstcarve.PT_STRING, "IPM.Note"), 0x0037: (pstcarve.PT_STRING, "\x01\x00It's me"),
+             0x0039: (pstcarve.PT_TIME, FT), 0x3007: (pstcarve.PT_TIME, FT), 0x1013: ("subnode", None)}
+    msg = property_block(props).replace(struct.pack("<HHI", 0x1013, pstcarve.PT_STRING, 0x2B),
+                                         struct.pack("<HHI", 0x1013, pstcarve.PT_BINARY, 0x847F))
+    data = pst23([(0x4B70, msg), (0x4A40, HTML), (0x4AE8, recipient_table([("spy", "spy@example.org", 1)])),
+                  (0x4B36, sl_block([(0x692, 0x4AE8), (0x847F, 0x4A40)]))],
+                 [node_page_23([(0x2015E4, 0x4B70, 0x4B36, 0x21C2)])])
+    (m,) = [m for m in pstcarve.read(data, []) if m["subject"] == "It's me"]
+    assert (m["how"], m["node"], m["parent"], m["missing"]) == ("decoded", 0x2015E4, 0x21C2, [])
+    assert m["html"] == HTML
+    (out,) = pstcarve.as_messages([m], bodies=True)
+    assert out["recipients"] == [{"name": "spy", "address": "spy@example.org", "type": "to"}]
+    # a trailer whose wSig is not its offset's and BID's is not a block: the message's node is not reached
+    broken = bytearray(data)
+    at = broken.index(struct.pack("<Q", 0x4B70), 0x600) - 8    # past the node page: the message block's trailer
+    broken[at + 2] ^= 0xFF
+    (m,) = [m for m in pstcarve.read(bytes(broken), []) if m["subject"] == "It's me"]
+    assert m["node"] is None
 
 
 @pytest.mark.parametrize("seed", range(30))

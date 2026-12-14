@@ -1004,7 +1004,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   about 250 claims. doc-meta --recovered: 17 of 17 on rm#2 and rm#3, titles matching the key; mail: 18 messages, 4
   from the OST's unused space, sent mail with from/to, 15 of the key's 16 (the 16th, "No problem", is only in
   Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. (done 2026-10-23: bodies, recipients, attachments and
-  folders through stale node B-tree pages; 3 of 4 whole, the 4th's subnode block written over. PST version 23's encoded blocks done 2026-12-13 (compressible encryption decoded, a real PST made in Outlook); not done: its node B-tree, for a recovered message's subnodes, nor high encryption. Not done before: PST
+  folders through stale node B-tree pages; 3 of 4 whole, the 4th's subnode block written over. PST version 23's encoded blocks done 2026-12-13 (compressible encryption decoded, a real PST made in Outlook); its node B-tree done the same day (512-byte pages, wSig-checked trailers); not done: high encryption. Not done before: PST
   version 23, whose 512-byte pages and 16-byte block trailers differ; compressed RTF bodies done 2026-12-12: rtfcomp). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
   and 10; the "No problem" message. Windows 11's SQLite Windows.db done 2026-12-13 (not yet checked on a Windows 11 image's index). Not done: the ESE database's transaction logs). 3. (done 2026-10-23: `explorer`, WordWheelQuery, TypedPaths
   and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. (done 2026-10-23: `sticky-notes`, StickyNotes.snt with the
