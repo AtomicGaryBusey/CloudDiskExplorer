@@ -413,9 +413,10 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     assert "at a boot, so the session before it most likely ran fast" in step["reason"]
     assert "record 3 is stamped" in step["reason"] and step["record"] is None
     assert result.summary["unlogged_steps"] == 1
-    assert result.summary["inferred_windows"] == [{"from": step["new_time"], "clock_moved_seconds": -7200,
-                                                   "log": "/Windows/System32/winevt/Logs/System.evtx",
-                                                   "change": step["source"]}]
+    windows = {w["from"][:16]: w for w in result.summary["inferred_windows"]}
+    assert windows["2021-07-03T10:00"]["explained_by"] is None and windows["2021-07-03T10:00"]["clock_moved_seconds"] \
+        == -7200
+    assert windows["2021-07-03T09:50"]["explained_by"].endswith("(record 6)")      # kept, said explained
     assert not any(w["change"].startswith("no change logged") for w in result.summary["affected_windows"])
     # the step the logged set-back explains is still listed, naming it (the commit security review of 1f082e16)
     (said,) = [r for r in rows if r["source"].startswith("the log's own records step back, as a logged change")]
@@ -427,6 +428,33 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
     list(result.rows)
     assert result.summary["unlogged_steps"] == 1
+    # a set-back from a clock earlier than the step's first record does not fit it (the commit security review of
+    # 3927c8b6): one to 10:00 from 11:00 does not explain records going from 12:00 to 10:00
+    early = [event(1, "EventLog", 6005, at(12)), event(2, "EventLog", 6005, at(10)),
+             event(3, "Microsoft-Windows-Kernel-General", 1, at(10, 1), {"OldTime": at(11), "NewTime": at(10)})]
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = early
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    list(result.rows)
+    assert result.summary["unlogged_steps"] == 1
+    # one change explains one step: the second step to the same time stays unexplained; a jump that differs is said
+    twice = [event(1, "EventLog", 6005, at(14)), event(2, "EventLog", 6005, at(10)),
+             event(3, "EventLog", 6005, at(14, 30)), event(4, "EventLog", 6005, at(10, 1)),
+             event(5, "Microsoft-Windows-Kernel-General", 1, at(10, 2), {"OldTime": at(15), "NewTime": at(10)})]
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = twice
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert result.summary["unlogged_steps"] == 1
+    (said,) = [r for r in rows if r["source"].startswith("the log's own records step back, as")]
+    assert "the change set the clock back 18000 s and the records step back 14400 s" in said["source"]
+    # each kind its own cap, and every unexplained step counted past it
+    monkeypatch.setattr(ops, "MAX_UNLOGGED_STEPS", 1)
+    many = [event(n, "EventLog", 6005, at(12 if n % 2 else 9, n)) for n in range(1, 8)]
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = many
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = [r for r in result.rows if r["source"].startswith("no change logged")]
+    assert len(rows) == 1 and result.summary["unlogged_steps"] == 3
+    assert any("2 more step(s) back with no change logged not listed" in n for n in result.notes)
+    monkeypatch.setattr(ops, "MAX_UNLOGGED_STEPS", 200)
     # nor does a set-back to a time an hour off the step's: only one to within two minutes of the later record
     far = [event(1, "EventLog", 6005, at(12)), event(2, "EventLog", 6005, at(10)),
            event(3, "Microsoft-Windows-Kernel-General", 1, at(10, 1), {"OldTime": at(11, 30), "NewTime": at(11)})]
