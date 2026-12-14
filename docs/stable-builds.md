@@ -152,8 +152,10 @@ owner's confirmation there (2026-12-14): both tags verified, no lock changes, in
 `mcp-stable-20261213b`, neither dirty, an export verified 2 of 2 (SHA-256 and SHA-384, folders 0700 and files 0600).
 **Deployed** on Windows 11 x64 the same way, with the owner's confirmation there: the tag verified again, installed
 from the hashed lock, the tree clean, `doctor` exit 0 (23 ok, 2 missing: aws and OpenZFS), `server_info` at `04bf731d`
-with tag `mcp-stable-20261213b`, an export verified. So the PST/OST fix is live on both; the Windows ARM64 laptop waits
-for its tier 2 on the pair.
+with tag `mcp-stable-20261213b`, an export verified. **Deployed** on Windows 11 ARM64 (the RTX laptop) after its
+tier 2, with the owner's confirmation there: the tag verified, installed with `--require-hashes`, `doctor` exit 0 (20
+ok, 2 optional missing), `server_info` at `04bf731d`, not dirty, an export verified (SHA-256). So the PST/OST fix is
+live on all three of the other machines.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
