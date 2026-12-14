@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Python 3.11 or later (2026-12-14)
+- **Python 3.10 is no longer supported** (the owner's decision): Pillow, which the tests and the GUI sweep use, is
+  fixed for 43 advisories only in 13.0, which needs Python 3.11, and the test lock kept 12.3.0 for 3.10. The locks
+  are compiled for 3.11; only the 3.10-only entries left them (`exceptiongroup`, `tomli`, Pillow 12.3.0, pycparser
+  3.11).
+
 ### tools/ci.py: a hung sweep is stopped (2026-12-13)
 - A GUI sweep whose log gains no line for 20 minutes is stopped as hung, with every process it started, and the
   verdict says so; a Mac run had waited seven hours on idle browsers.

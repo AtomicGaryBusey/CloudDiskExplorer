@@ -248,7 +248,7 @@ Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 
 What a build for each platform must keep, from the rows above:
 
 - **Windows**
-  - Python 3.10 or later, with a patched `tarfile` (3.13.6+ or 3.12.12+) preferred.
+  - Python 3.11 or later, with a patched `tarfile` (3.13.6+ or 3.12.12+) preferred.
   - The `ctypes` calls to `advapi32`, `kernel32` and `DeviceIoControl` (`private.py`, `sparse.py`) must work in
     the packaged interpreter.
   - `%SystemRoot%\System32\tar.exe` is found by its full path, not the PATH.

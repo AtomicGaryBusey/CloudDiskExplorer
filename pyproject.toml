@@ -4,7 +4,7 @@ version = "0.1.1.dev0"
 description = "Cloud Disk Explorer: browse and extract files from Azure, AWS and Google Cloud VM disk snapshots, and disk images, without downloading the disk"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "dissect.extfs>=3",
     "dissect.fat>=3",

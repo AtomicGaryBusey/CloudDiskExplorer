@@ -46,7 +46,7 @@ PQ_SIGNERS = ROOT / "release" / "pq-signers.json"
 PQ_KEY = "op://Agents/cdexp-release-mldsa/password"     # the ML-DSA-87 key's 32-byte seed, base64 (owner, 2026-12-11)
 # runtime extras in the lock; "dev" (the test tools) only in the test lock
 EXTRAS = ("aws", "apple", "yara", "mail", "zstd", "gzip", "postgres")
-LOCK_PYTHON = "3.10"                                   # the oldest Python pyproject allows
+LOCK_PYTHON = "3.11"                                   # the oldest Python pyproject allows
 
 
 def run(*args, cwd=ROOT, env=None, capture=False) -> str:

@@ -398,7 +398,7 @@ az snapshot grant-access -g RG -n evidence-snap --access-level Read \
 ## Install
 
 Cloud Disk Explorer is not on PyPI: install it from a checkout of this repository (or from a numbered release,
-below). It needs Python 3.10 or later; 3.12.12 or later, or 3.13.6 or later, is better, since their `tarfile`
+below). It needs Python 3.11 or later; 3.12.12 or later, or 3.13.6 or later, is better, since their `tarfile`
 handles a damaged tar header correctly ([docs/platforms.md](docs/platforms.md)). The GUI comes built: Node is
 needed only to change it ([frontend/README.md](frontend/README.md)).
 
