@@ -164,6 +164,11 @@ folders 0700 and files 0600).
 verified, installed with `--require-hashes`, the checkout clean at the tag, `doctor` exit 0 (20 ok, 2 optional
 missing), `server_info` at `12cb3eec`, not dirty, an export verified (SHA-256). So it is live on all three of the
 other machines.
+**Deployed** on this Mac's MCP registration with the owner's confirmation (2026-12-14), from `stable-20261204b`: both
+tags verified, installed with `--require-hashes` (`pip check` clean, `0.1.1.dev0+g12cb3eec`), `doctor` exit 0 (22 ok,
+2 missing: unrar and the dRAID maps; 1 warning: that venv's Python 3.13.2 is older than the 3.13.6 `doctor` asks for,
+for `tarfile`'s fixes), `server_info` at `12cb3eec` with tag `mcp-stable-20261214`, not dirty. So the whole fleet runs
+this pair.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
