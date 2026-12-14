@@ -154,6 +154,17 @@ def slack_name(state, path: str) -> tuple[str, dict] | None:
     return (said[0], {"inode": said[1]}) if said else None
 
 
+def _paths_ok(body: str) -> bool:
+    """A source made of paths (optical:, chain:, parents:, spaces:, md:, vg:, ldm:, zpool:): a plain space inside a
+    member is a path's own (C:\\Users\\Jo Smith\\pool, /Volumes/Evidence Drive/a.vhdx), so it is allowed; any other
+    whitespace (a tab, a line break, which would split a log or case record's line) is not, nor a member that begins
+    or ends with a space (a pasted list's separator, not a path). Refusing every space kept the GUI from opening a set
+    whose images were in a folder named with one (found 2026-12-14, the suite run from a drive named Agent Backup)."""
+    if any(c.isspace() and c != " " for c in body):
+        return False
+    return all(part == part.strip() for part in re.split(r"[+#]", body))
+
+
 class App:
     """Everything the request handlers share."""
 
@@ -552,16 +563,16 @@ class App:
                 raise ApiError(400, f"{url[1:]} does not contain a single http(s) URL", "bad_url")
         elif url.startswith("optical:"):
             body = url[len("optical:"):]
-            if not body or any(c.isspace() for c in body):
+            if not body or not _paths_ok(body):
                 raise ApiError(400, "optical:DATA[+CUE or MDS][#TRACK]: saved names, URLs or paths", "bad_url")
         elif url.startswith("chain:"):
             parts = url[len("chain:"):].split("+")
-            if len(parts) < 2 or not all(parts) or any(c.isspace() for c in url):
+            if len(parts) < 2 or not all(parts) or not _paths_ok(url):
                 raise ApiError(400, "chain:CHILD+PARENT[+...]: a differencing VHD or VHDX chain, child first; saved "
                                     "names, URLs or paths", "bad_url")
         elif url.startswith("parents:"):
             folders, sep, child = url[len("parents:"):].partition("#")
-            if not sep or not child or not all(folders.split("+")) or any(c.isspace() for c in url):
+            if not sep or not child or not all(folders.split("+")) or not _paths_ok(url):
                 raise ApiError(400, "parents:DIR[+DIR...]#CHILD: folders (paths or URLs) to look for a differencing "
                                     "disk's parents in, then the disk; saved name, URL or path", "bad_url")
         elif url.startswith("parts:"):
@@ -578,7 +589,7 @@ class App:
                 raise ApiError(400, str(exc), "bad_url") from None
         elif url.startswith(("spaces:", "md:", "vg:", "ldm:", "zpool:")):
             kind, _, body = url.partition(":")
-            if not body or any(c.isspace() for c in body):
+            if not body or not _paths_ok(body):
                 what = {"spaces": "spaces:A+B[#SPACE]", "md": "md:A+B[#ARRAY]", "vg": "vg:A+B[#VG]",
                         "ldm": "ldm:A+B[#VOLUME]", "zpool": "zpool:A+B[+...]"}[kind]
                 raise ApiError(400, f"{what}: the member disks; saved names, URLs or paths", "bad_url")

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: multi-disk sources whose paths have spaces (2026-12-14)
+- **Fixed:** the GUI refused a `spaces:`, `ldm:`, `md:`, `vg:`, `zpool:`, `chain:`, `parents:` or `optical:` source
+  whose member paths had a space (a folder such as `C:\Users\Jo Smith` or a drive named "Agent Backup"), though the
+  CLI opened it. A plain space inside a path is allowed; a tab, a line break, or a path beginning or ending with a
+  space is still refused. Found when the suite ran from such a drive.
+
 ### ls on ext: deleted names sharing an inode no longer read its last holder's file (2026-12-14)
 - A deleted name of a folder's directory blocks that shares its inode number with other such names has no `ref`:
   opened by it, every such name read the inode's last holder's file. The number stays in `inode`. Asked in the MCP

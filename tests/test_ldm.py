@@ -386,3 +386,16 @@ def test_the_gui_adds_dynamic_disk_and_raid_sources(images, env):
         httpd.shutdown()
         httpd.server_close()
         app.library.close()
+
+
+def test_a_member_path_with_a_space_is_a_path_and_other_whitespace_is_refused():
+    """Found 2026-12-14: the GUI refused every space in a spaces:/ldm:/md:/vg:/zpool:/chain:/parents:/optical: source,
+    so a set whose images were in a folder named with one (a drive named "Agent Backup", C:\\Users\\Jo Smith) could
+    not be opened there, though the CLI opened it. A plain space inside a member is the path's; a tab or line break,
+    or a member beginning or ending with a space, is still refused."""
+    from cdexp.gui.server import _paths_ok
+
+    assert _paths_ok("/Volumes/Agent Backup/a.vhdx+/Volumes/Agent Backup/b.vhdx#My Space")
+    assert _paths_ok(r"C:\Users\Jo Smith\pool\1.vhdx+C:\Users\Jo Smith\pool\2.vhdx")
+    for bad in ("/a\tb+/c", "/a\nb+/c", " /a+/b", "/a +/b", "/a+/b#Space ", "/a+/b\r"):
+        assert not _paths_ok(bad), bad
