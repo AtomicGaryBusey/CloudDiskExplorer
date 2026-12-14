@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Docs site: its build tools' advisories (2026-12-14)
+- The docs website's lockfile pins the packages Docusaurus 3.10.2 (its latest) pulls in at their fixed versions, by
+  npm `overrides` (`websocket-driver`, `tinypool`, `serialize-javascript`, `css-what`, `uuid`, `katex`): `npm audit`
+  finds 0 of its 41. The site builds as before (147 pages, no broken link); none of its pages uses KaTeX or a
+  Mermaid diagram, where the two major-version overrides would show. cdexp's package does not include the website.
+
 ### Python 3.11 or later (2026-12-14)
 - **Python 3.10 is no longer supported** (the owner's decision): Pillow, which the tests and the GUI sweep use, is
   fixed for 43 advisories only in 13.0, which needs Python 3.11, and the test lock kept 12.3.0 for 3.10. The locks
