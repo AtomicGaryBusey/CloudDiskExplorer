@@ -358,17 +358,33 @@ def node_page_23(entries: list[tuple[int, int, int, int]]) -> bytes:
     return bytes(page)
 
 
-def pst23(blocks: list[tuple[int, bytes]], pages: list[bytes]) -> bytes:
+def encode_cyclic(data: bytes, bid: int) -> bytes:
+    """pstcarve.decode_cyclic's inverse, step by step: what Outlook writes under high encryption."""
+    inverse = lambda table: bytes(table.index(b) for b in range(256))           # noqa: E731
+    h1, h2 = inverse(pstcarve.CYCLIC_HIGH1), inverse(pstcarve.CYCLIC_HIGH2)
+    key = bid & 0xFFFFFFFF
+    salt = ((key >> 16) ^ key) & 0xFFFF
+    out = bytearray()
+    for byte in data:
+        low, high = salt & 0xFF, (salt >> 8) & 0xFF
+        z = h2[(pstcarve.ENCODE_COMPRESSIBLE[(byte + low) & 0xFF] + high) & 0xFF]
+        out.append((h1[(z - high) & 0xFF] - low) & 0xFF)
+        salt = (salt + 1) & 0xFFFF
+    return bytes(out)
+
+
+def pst23(blocks: list[tuple[int, bytes]], pages: list[bytes], crypt: int = 1) -> bytes:
     """A PST version 23 with compressible encryption: a header, node pages at 512-byte boundaries, then each block
     padded to 64 bytes with its trailer (cb, wSig: its offset and BID folded, CRC, BID); a data block's bytes encoded,
     an internal block's (BID bit 2) not ([MS-PST] 2.2.2.8)."""
     out = bytearray(b"!BDN" + bytes(4) + b"SM" + struct.pack("<H", 23) + bytes(0x200 - 12) + bytes(0x200))
-    out[0x201] = 1
+    out[0x201] = crypt
     for page in pages:
         out += page
     for bid, data in blocks:
         start = len(out)
-        stored = data if bid & 2 else data.translate(pstcarve.ENCODE_COMPRESSIBLE)
+        stored = data if bid & 2 else data.translate(pstcarve.ENCODE_COMPRESSIBLE) if crypt == 1 else \
+            encode_cyclic(data, bid)
         total = (len(stored) + 16 + 63) // 64 * 64
         mixed = start ^ bid
         out += stored + bytes(total - len(stored) - 16) + struct.pack("<HHIQ", len(stored),
@@ -457,3 +473,25 @@ def test_a_block_cut_short_is_not_recovered():
         found = pstcarve.Store(raw, [])                                 # not an OST: no blocks found, set by hand
         found.blocks[4] = (0, len(raw), inflated)
         assert (found.block(4) == data) if ok else found.block(4) is None
+
+
+def test_a_pst_with_high_encryption_is_decoded_block_by_block_through_its_map():
+    """Outlook's high encryption ([MS-PST] 5.2, bCryptMethod 2): each data block's bytes keyed by its BID, so its
+    blocks are taken from the block map (known by their trailers) and decoded there; the message, its recipients and
+    its body come back as under compressible encryption."""
+    assert pstcarve.decode_cyclic(encode_cyclic(bytes(range(256)) * 3, 0xABCD1234), 0xABCD1234) == \
+        bytes(range(256)) * 3
+    props = {0x001A: (pstcarve.PT_STRING, "IPM.Note"), 0x0037: (pstcarve.PT_STRING, "\x01\x00It's me"),
+             0x0039: (pstcarve.PT_TIME, FT), 0x3007: (pstcarve.PT_TIME, FT), 0x1013: ("subnode", None)}
+    msg = property_block(props).replace(struct.pack("<HHI", 0x1013, pstcarve.PT_STRING, 0x2B),
+                                         struct.pack("<HHI", 0x1013, pstcarve.PT_BINARY, 0x847F))
+    data = pst23([(0x4B70, msg), (0x4A40, HTML), (0x4AE8, recipient_table([("spy", "spy@example.org", 1)])),
+                  (0x4B36, sl_block([(0x692, 0x4AE8), (0x847F, 0x4A40)]))],
+                 [node_page_23([(0x2015E4, 0x4B70, 0x4B36, 0x21C2)])], crypt=2)
+    assert b"spy@example.org".decode().encode("utf-16-le") not in data          # stored encoded
+    notes = []
+    (m,) = [m for m in pstcarve.read(data, notes) if m["subject"] == "It's me"]
+    assert (m["how"], m["node"], m["missing"]) == ("decoded", 0x2015E4, []) and m["html"] == HTML
+    (out,) = pstcarve.as_messages([m], bodies=True)
+    assert out["recipients"] == [{"name": "spy", "address": "spy@example.org", "type": "to"}]
+    assert not any("encrypted" in n for n in notes)

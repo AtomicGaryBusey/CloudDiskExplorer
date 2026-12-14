@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: PST high encryption (2026-12-14)
+- A version 23 PST with Outlook's high encryption ([MS-PST] 5.2, `bCryptMethod` 2) has its unused space searched:
+  each data block decoded with its BID as the key, from the block map. Checked on test-built PSTs only.
+
 ### mail: `--message STORE#IDENTIFIER` (2026-12-14)
 - An identifier is its store's own (an mbox message's number restarts in each store); `--message` also takes
   `STORE#IDENTIFIER`, naming that store's message alone. Identifiers are unchanged. Asked in the MCP server's round

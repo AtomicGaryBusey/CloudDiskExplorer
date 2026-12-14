@@ -4045,7 +4045,10 @@ Outlook's own hidden items (configuration, navigation links) are counted, not li
 where it is found, `how` `decoded`. Its node B-tree is read as version 36's is, by its own layout (512-byte pages,
 each block known by its 16-byte trailer, whose `wSig` ties it to its offset): a block a node entry names gives its
 recipient rows, attachments, large body and folder through its subnodes. A deleted message whose node entry no page
-still holds gives what its block holds, its subnodes named. A store with Outlook's high encryption (`bCryptMethod` 2) is not searched, and a note says so. On a PST
+still holds gives what its block holds, its subnodes named. A version 23 PST with Outlook's high encryption (`bCryptMethod` 2, [MS-PST] 5.2) has each block's data keyed by its
+BID, so its blocks are taken from the block map, where each is known by its trailer, and decoded there; a store of
+another version with high encryption is not searched, and a note says so. High encryption is checked on PSTs built
+by the tests only: current Outlook makes none. On a PST
 Outlook (Microsoft 365) made on Windows 11, with 20 messages of which 4 were deleted for good, the 16 live ones are
 listed and the 4 deleted come back from its unused space, each with its HTML body (their node entries were in no
 page left, so their recipients are their To line). On the Data Leakage PC's OST this finds four

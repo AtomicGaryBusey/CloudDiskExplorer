@@ -58,6 +58,59 @@ DECODE_COMPRESSIBLE = (
     b"\xc8\xa1\x80\xa6\x99\x98\xa8\x2f\x0e\x81\x65\x73\xe4\xc2\xa2\x8a"
     b"\xd4\xe1\x11\xd0\x08\x8b\x2a\xf2\xed\x9a\x64\x3f\xc1\x6c\xf9\xec")
 ENCODE_COMPRESSIBLE = bytes(DECODE_COMPRESSIBLE.index(b) for b in range(256))
+# [MS-PST] 5.2, NDB_CRYPT_CYCLIC ("high encryption", bCryptMethod 2): a block's data decoded byte by byte through the
+# three tables, with a 16-bit salt made from the block's BID (its low 32 bits) that rises by one each byte; the
+# tables and the order they are applied in are as libpff applies them (libpff_encryption.c, high1 and high2)
+CYCLIC_HIGH1 = (
+    b"\x41\x36\x13\x62\xa8\x21\x6e\xbb\xf4\x16\xcc\x04\x7f\x64\xe8\x5d"
+    b"\x1e\xf2\xcb\x2a\x74\xc5\x5e\x35\xd2\x95\x47\x9e\x96\x2d\x9a\x88"
+    b"\x4c\x7d\x84\x3f\xdb\xac\x31\xb6\x48\x5f\xf6\xc4\xd8\x39\x8b\xe7"
+    b"\x23\x3b\x38\x8e\xc8\xc1\xdf\x25\xb1\x20\xa5\x46\x60\x4e\x9c\xfb"
+    b"\xaa\xd3\x56\x51\x45\x7c\x55\x00\x07\xc9\x2b\x9d\x85\x9b\x09\xa0"
+    b"\x8f\xad\xb3\x0f\x63\xab\x89\x4b\xd7\xa7\x15\x5a\x71\x66\x42\xbf"
+    b"\x26\x4a\x6b\x98\xfa\xea\x77\x53\xb2\x70\x05\x2c\xfd\x59\x3a\x86"
+    b"\x7e\xce\x06\xeb\x82\x78\x57\xc7\x8d\x43\xaf\xb4\x1c\xd4\x5b\xcd"
+    b"\xe2\xe9\x27\x4f\xc3\x08\x72\x80\xcf\xb0\xef\xf5\x28\x6d\xbe\x30"
+    b"\x4d\x34\x92\xd5\x0e\x3c\x22\x32\xe5\xe4\xf9\x9f\xc2\xd1\x0a\x81"
+    b"\x12\xe1\xee\x91\x83\x76\xe3\x97\xe6\x61\x8a\x17\x79\xa4\xb7\xdc"
+    b"\x90\x7a\x5c\x8c\x02\xa6\xca\x69\xde\x50\x1a\x11\x93\xb9\x52\x87"
+    b"\x58\xfc\xed\x1d\x37\x49\x1b\x6a\xe0\x29\x33\x99\xbd\x6c\xd9\x94"
+    b"\xf3\x40\x54\x6f\xf0\xc6\x73\xb8\xd6\x3e\x65\x18\x44\x1f\xdd\x67"
+    b"\x10\xf1\x0c\x19\xec\xae\x03\xa1\x14\x7b\xa9\x0b\xff\xf8\xa3\xc0"
+    b"\xa2\x01\xf7\x2e\xbc\x24\x68\x75\x0d\xfe\xba\x2f\xb5\xd0\xda\x3d")
+CYCLIC_HIGH2 = (
+    b"\x14\x53\x0f\x56\xb3\xc8\x7a\x9c\xeb\x65\x48\x17\x16\x15\x9f\x02"
+    b"\xcc\x54\x7c\x83\x00\x0d\x0c\x0b\xa2\x62\xa8\x76\xdb\xd9\xed\xc7"
+    b"\xc5\xa4\xdc\xac\x85\x74\xd6\xd0\xa7\x9b\xae\x9a\x96\x71\x66\xc3"
+    b"\x63\x99\xb8\xdd\x73\x92\x8e\x84\x7d\xa5\x5e\xd1\x5d\x93\xb1\x57"
+    b"\x51\x50\x80\x89\x52\x94\x4f\x4e\x0a\x6b\xbc\x8d\x7f\x6e\x47\x46"
+    b"\x41\x40\x44\x01\x11\xcb\x03\x3f\xf7\xf4\xe1\xa9\x8f\x3c\x3a\xf9"
+    b"\xfb\xf0\x19\x30\x82\x09\x2e\xc9\x9d\xa0\x86\x49\xee\x6f\x4d\x6d"
+    b"\xc4\x2d\x81\x34\x25\x87\x1b\x88\xaa\xfc\x06\xa1\x12\x38\xfd\x4c"
+    b"\x42\x72\x64\x13\x37\x24\x6a\x75\x77\x43\xff\xe6\xb4\x4b\x36\x5c"
+    b"\xe4\xd8\x35\x3d\x45\xb9\x2c\xec\xb7\x31\x2b\x29\x07\x68\xa3\x0e"
+    b"\x69\x7b\x18\x9e\x21\x39\xbe\x28\x1a\x5b\x78\xf5\x23\xca\x2a\xb0"
+    b"\xaf\x3e\xfe\x04\x8c\xe7\xe5\x98\x32\x95\xd3\xf6\x4a\xe8\xa6\xea"
+    b"\xe9\xf3\xd5\x2f\x70\x20\xf2\x1f\x05\x67\xad\x55\x10\xce\xcd\xe3"
+    b"\x27\x3b\xda\xba\xd7\xc2\x26\xd4\x91\x1d\xd2\x1c\x22\x33\xf8\xfa"
+    b"\xf1\x5a\xef\xcf\x90\xb6\x8b\xb5\xbd\xc0\xbf\x08\x97\x1e\x6c\xe2"
+    b"\x61\xe0\xc6\xc1\x59\xab\xbb\x58\xde\x5f\xdf\x60\x79\x7e\xb2\x8a")
+
+
+def decode_cyclic(data: bytes, bid: int) -> bytes:
+    """A block's data under high encryption, decoded with its BID's low 32 bits as the key."""
+    key = bid & 0xFFFFFFFF
+    salt = ((key >> 16) ^ key) & 0xFFFF
+    out = bytearray(len(data))
+    for i, byte in enumerate(data):
+        low, high = salt & 0xFF, (salt >> 8) & 0xFF
+        byte = CYCLIC_HIGH1[(byte + low) & 0xFF]
+        byte = CYCLIC_HIGH2[(byte + high) & 0xFF]
+        byte = DECODE_COMPRESSIBLE[(byte - high) & 0xFF]
+        out[i] = (byte - low) & 0xFF
+        salt = (salt + 1) & 0xFFFF
+    return bytes(out)
+
 # an encoded heap-on-node holding a property context: its signature bytes as they are stored once encoded
 RAW_PC_ENCODED = re.compile(b"(?s)(?=.." + re.escape(bytes([ENCODE_COMPRESSIBLE[HN_SIGNATURE],
                                                              ENCODE_COMPRESSIBLE[PC_SIGNATURE]])) + b")")
@@ -220,7 +273,8 @@ class Store:
         self.inflated = 0
         self.values = 0                # bytes read through subnodes, against MAX_TOTAL_VALUES
         self.version = _u16(data, 10) if len(data) >= 12 else 0
-        self.encoded = self.version == 23 and len(data) > 0x201 and data[0x201] == 1
+        self.crypt = data[0x201] if self.version == 23 and len(data) > 0x201 else 0
+        self.encoded = self.crypt == 1
         if self.version == 23:
             self._index_23(data, notes)
             return
@@ -296,7 +350,10 @@ class Store:
         raw = self.data[start:start + size]
         if inflated == size:
             # a data block of an encoded PST is decoded; an internal one (XBLOCK, SLBLOCK: BID bit 2) never is
-            return raw.translate(DECODE_COMPRESSIBLE) if self.encoded and not bid & 2 else raw
+            if bid & 2 or not self.crypt:
+                return raw
+            return raw.translate(DECODE_COMPRESSIBLE) if self.crypt == 1 else \
+                decode_cyclic(raw, bid) if self.crypt == 2 else raw
         if self.inflated > MAX_TOTAL_INFLATED:
             return None
         engine = zlib.decompressobj()
@@ -504,18 +561,36 @@ def blocks(data: bytes, notes: list, encoded: bool = False):
         yield at, "decoded" if encoded else "as stored", block.translate(DECODE_COMPRESSIBLE) if encoded else block
 
 
+def _cyclic_blocks(store: "Store"):
+    """(offset, decoded data) of each data block of a high-encrypted store's map that decodes to a heap-on-node
+    holding a property context: the candidates the signature scan finds in the other stores."""
+    for bid, (start, size, _inflated) in sorted(store.blocks.items(), key=lambda kv: kv[1][0]):
+        if bid & 2 or size < 12:
+            continue
+        head = decode_cyclic(store.data[start:start + 4], bid)
+        if head[2] == HN_SIGNATURE and head[3] == PC_SIGNATURE:
+            block = store.block(bid)
+            if block is not None:
+                yield start, block
+
+
 def read(data: bytes, notes: list) -> list[dict]:
     """The messages whose property blocks are in the store's bytes, live or not (the caller compares)."""
     if data[:4] != b"!BDN":
         return []
     crypt = data[0x201] if len(data) > 0x201 and _u16(data, 10) >= 23 else 0
-    if crypt not in (0, 1):
-        notes.append(f"the store's blocks are encrypted (bCryptMethod {crypt}, Outlook's high encryption): its unused "
-                     f"space is not scanned")
+    if crypt not in (0, 1, 2) or crypt == 2 and _u16(data, 10) != 23:
+        notes.append(f"the store's blocks are encrypted (bCryptMethod {crypt}"
+                     + (", Outlook's high encryption, read here in a version 23 PST only" if crypt == 2 else "")
+                     + "): its unused space is not scanned")
         return []
     found, hidden = [], 0
     store = Store(data, notes)
-    for at, how, block in blocks(data, notes, encoded=crypt == 1):
+    # high encryption ([MS-PST] 5.2) is keyed by each block's BID, so its blocks cannot be found by an encoded
+    # signature: they are taken from the block map (each known by its trailer, which gives the BID) and decoded
+    found_blocks = (blocks(data, notes, encoded=crypt == 1) if crypt != 2 else
+                    ((start, "decoded", block) for start, block in _cyclic_blocks(store)))
+    for at, how, block in found_blocks:
         try:
             heap = Heap(block)
             if heap.client != PC_SIGNATURE:
