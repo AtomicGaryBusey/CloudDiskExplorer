@@ -130,7 +130,9 @@ PST or OST on `stable-20261204` to `stable-20261213` as unreliable. Commit
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `04bf731d`, dRAID maps named; the sweep rerun alone (`--skip suite,validation,docs`) after the first run's sweep hung | 4,510 passed, 0 failed, 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, passed | 560 of 560 (the rerun) | suite 33 min, sweep 10 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` at `04bf731d`, Postgres given | 4,507 passed, 0 failed, 0 errors, 42 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261213`'s | 560 of 560 | 35.6 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | (to be run on the pair) | | | | |
-| Linux ARM64 (the ZGX) | 2 | (not asked) | | | | |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5`, tag verified against its own signers file, run unasked when the tag appeared | 4,502 passed, 0 failed, 0 errors, 47 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261213`'s | 560 of 560 | 19 min |
+
+Linux's 47 skips are its 46 of `stable-20261213` and the real version 23 PST's test (its file kept on the Mac).
 
 **The Mac's first sweep hung** after its `recycle_bin` step, at both window sizes, for about seven hours: the
 browsers idle and Playwright waiting on them, its 30-second timeouts never firing. Stopped, the sweep run again alone
