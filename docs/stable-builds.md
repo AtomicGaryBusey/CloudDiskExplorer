@@ -149,6 +149,9 @@ names that share an inode (`0a01f1ac`); the GUI opening multi-disk sources whose
 `ci.py` stopping a GUI sweep silent for 20 minutes (`ae774071`); Python 3.11 or later (`cde84f0c`); the docs site's
 build tools' advisories cleared (`fcf4494f`).
 
+**Its pair** is the MCP server's `mcp-stable-20261214` (`3218f4d9`), whose tier 1 passed against this build on
+macOS and Windows x64.
+
 Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
 
 ### stable-20261213b: 04bf731d (named 2026-12-13)
