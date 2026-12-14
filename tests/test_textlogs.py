@@ -378,3 +378,28 @@ def test_a_crafted_mirc_year_does_not_stop_the_run(tmp_path, monkeypatch):
     early = next(r for r in rows_out if r["message"] == "<x> early")       # 14 hours east of UTC: before year 1
     assert early["time"] is None and early["time_local"].startswith("0001-01-01") and "no UTC" in early["note"]
     assert not any(n.startswith("mIRC logs: the first") for n in result.notes)
+
+
+def test_collapse_folds_lines_that_differ_in_a_port_but_never_in_an_address():
+    """The MCP server's round r1214: sshd's lines differing only in their port (and pid) were not folded. A whole
+    number standing on its own is masked; an address never is, so another client's lines stay rows of their own, and
+    a row folding such lines says so with the last message."""
+    def row(line, message, program="sshd"):
+        return {"file": "/var/log/auth.log", "line": line, "time": f"t{line}", "kind": "syslog", "host": "web",
+                "program": program, "message": message, "repeated": None, "collapsed": None, "last_time": None,
+                "note": None}
+    lines = [row(1, "Received disconnect from 10.0.0.5 port 51234:11: Bye"),
+             row(2, "Received disconnect from 10.0.0.5 port 51240:11: Bye"),
+             row(3, "Received disconnect from 10.0.0.5 port 51251:11: Bye"),
+             row(4, "Received disconnect from 10.0.0.6 port 51260:11: Bye"),      # another address: not folded
+             row(5, "Received disconnect from 10.0.0.6 port 51260:11: Bye")]      # the same line: folded as before
+    result = types.SimpleNamespace(summary={}, notes=[])
+    out = list(ops._collapsed(lambda _r: iter(lines))(result))
+    assert [(r["line"], r["collapsed"], r["last_time"]) for r in out] == [(1, 2, "t3"), (4, 1, "t5")]
+    assert out[0]["note"] == ("folded lines differ in their numbers alone (ports, counters); the last: Received "
+                              "disconnect from 10.0.0.5 port 51251:11: Bye")
+    assert out[1]["note"] is None                                  # identical lines need no such word
+    assert result.summary["collapsed_lines"] == 3 and result.summary["collapsed_numbers_only"] == 2
+    assert "never in an address" in result.notes[0]
+    assert ops.COLLAPSE_NUMBER.sub("#", "from fe80::1 at 10:22:33 v1.2 0x1f user42") == \
+        "from fe80::1 at 10:22:33 v1.2 0x1f user42"                # addresses, times, versions, hex, words: kept

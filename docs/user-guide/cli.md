@@ -3576,7 +3576,10 @@ Application Data later). A PATH is a log file, or a folder for the logs in it. `
 `--collapse` gives one row for a run of lines, one after another in a file, with the same host, program and
 message (a service logging one message over and over): `collapsed` counts the lines folded into it and `last_time`
 is the last one's time. Access-log lines, lines of no known form and "message repeated N times" lines are never
-folded; the summary's `collapsed_lines` counts every folded line.
+folded; the summary's `collapsed_lines` counts every folded line. Messages that differ only in a whole number
+standing on its own (sshd's `port 51234`, a counter, a session number) fold too, never ones whose address, time,
+version or hex value differs: such a row's `note` says its lines differ in their numbers alone and gives the last
+message folded (`summary.collapsed_numbers_only` counts those lines).
 
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
 out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which

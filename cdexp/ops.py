@@ -5680,32 +5680,57 @@ def run_text_logs(session, opts, log) -> Result:
                           _collapsed(rows) if getattr(opts, "collapse", False) else rows)
 
 
+# a whole number standing on its own (a port, a counter, a session number): not part of an address (1.2.3.4,
+# fe80::1, 00:11:22:..), a version, a hex value or a word; masked when --collapse compares two messages
+COLLAPSE_NUMBER = __import__("re").compile(r"(?<![\w.:/-])\d+(?![\w.:/-])|(?<=\bport )\d+")
+
+
 def _collapsed(rows):
     """--collapse: consecutive lines of one file with the same host, program and message (a service's message
     logged over and over) as one row, `collapsed` the lines folded into it and `last_time` the last one's time (the
     MCP server's round r1203). Access-log lines are never collapsed: each is a request of its own; nor are lines
-    with no form of their own, or "message repeated" lines. Every folded line is counted (collapsed_lines)."""
+    with no form of their own, or "message repeated" lines. Every folded line is counted (collapsed_lines). Messages
+    that differ only in a whole number standing on its own (sshd's port, a counter: the MCP server's round r1214)
+    fold too, never one whose address differs; such a row's note says so and gives the last message folded."""
     def wrapped(result):
-        held, folded = None, 0
+        held, folded, numbered = None, 0, [0]
+
+        def done(row):
+            if row.pop("_numbers", None):
+                last = row.pop("_last_message", None)
+                row["note"] = "; ".join(filter(None, [row.get("note"), "folded lines differ in their numbers alone "
+                                                       f"(ports, counters); the last: {last}"]))
+            return row
         for row in rows(result):
             # a "message repeated N times" line stands for N more: never folded, and it ends a run, so its count
             # stays on a row of its own
             same = held is not None and row["kind"] not in (None, "continuation", "apache-access") \
                 and not row["repeated"] and not held["repeated"] and all(
-                    row[k] == held[k] for k in ("file", "kind", "host", "program", "message"))
+                    row[k] == held[k] for k in ("file", "kind", "host", "program")) \
+                and (row["message"] == held["message"] or (
+                    isinstance(row["message"], str) and isinstance(held["message"], str)
+                    and COLLAPSE_NUMBER.sub("#", row["message"]) == COLLAPSE_NUMBER.sub("#", held["message"])))
             if same:
                 held["collapsed"] = (held["collapsed"] or 0) + 1
                 held["last_time"] = row["time"]
+                if row["message"] != held["message"] or held.get("_numbers"):
+                    held["_numbers"] = True
+                    held["_last_message"] = row["message"]
+                    numbered[0] += 1
                 folded += 1
                 continue
             if held is not None:
-                yield held
+                yield done(held)
             held = dict(row)
         if held is not None:
-            yield held
+            yield done(held)
         result.summary["collapsed_lines"] = folded
+        result.summary["collapsed_numbers_only"] = numbered[0]
         result.notes.append(f"--collapse: {folded} line(s) folded into the row before them (the same host, "
-                            "program and message, one after another): collapsed counts them, last_time is the last")
+                            "program and message, one after another): collapsed counts them, last_time is the last"
+                            + (f"; {numbered[0]} of them differ from it in a number standing alone (a port, a "
+                               f"counter), never in an address: each such row's note gives the last message"
+                               if numbered[0] else ""))
     return wrapped
 
 
