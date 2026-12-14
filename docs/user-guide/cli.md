@@ -2986,8 +2986,9 @@ an ESE database) and `Windows.db` beside it (Windows 11, SQLite); a folder gives
 under it. Windows 11's is read from the image as it is, streamed (a desktop's ran to 14 GB): each item is one
 `WorkId` of its `SystemIndex_1_PropertyStore` table, each property named by `SystemIndex_1_PropertyStore_Metadata`,
 the same properties as the older index's; a `Windows.db-wal` beside it is applied, said in a note. One larger than 1 GiB, whose header is not a write-ahead log's or whose page size SQLite cannot have, or with which the database cannot be read, is left out and said, and the database read without it. Its layout is as
-Stroz Friedberg's sidr, dissect.target and SQLECmd's map read it; no Windows 11 image's index has been checked here
-yet: a real one on a Windows 11 ARM64 laptop could not be copied for it (`esentutl /y /vss` refused it, 2026-12-13)
+Stroz Friedberg's sidr, dissect.target and SQLECmd's map read it. Checked on a real Windows 11 desktop's index
+(2026-12-14, 14 GB, read through a shadow copy, counts only): 1,345,759 items, 97% with a path, the times on nearly
+all, 242,394 from Outlook (`mapi16`) and 637,950 with indexed text, its `-wal` applied, in 48 minutes with no note
 (feature `search-index-windows-db`). The index holds
 files and folders (`store` `file`), Outlook folders, messages and attachments (`mapi15`), Internet Explorer history
 (`iehistory`), Sticky Notes and offline files (`csc`), and keeps an item after it is deleted from the volume or the

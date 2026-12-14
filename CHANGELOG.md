@@ -45,7 +45,7 @@
 
 ### search-index: Windows 11's Windows.db (2026-12-13)
 - Windows 11's SQLite index, `Windows.db`, is read as the older `Windows.edb` is, streamed from the image, with its
-  `-wal` applied. Not yet checked against a Windows 11 image's index.
+  `-wal` applied. Checked on a real 14 GB index (2026-12-14): 1,345,759 items read, with no note.
 
 ### text-logs: the identity mIRC was set up with (2026-12-13)
 - With mIRC's logs, each `mirc.ini` gives the nick, alternate nick, full name, email and server it was set up with
