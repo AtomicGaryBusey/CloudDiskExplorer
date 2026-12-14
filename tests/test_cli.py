@@ -417,3 +417,68 @@ def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_
     with open(old / "cdexp-manifest.csv", encoding="utf-8") as f:
         widths = {len(r) for r in csv.reader(f)}
     assert widths == {len(files.MANIFEST_COLUMNS) - 1}                   # its own columns, no sha384, no ragged row
+
+
+def _left_over(argv_before, extras):
+    """argparse before Python 3.12: the DISK seen, the optional positionals filled with nothing and the values written
+    after options left over. Made here on any Python, by parsing without them."""
+    parser = cli.build_parser("cdexp")
+    args, none = parser.parse_known_args(argv_before)
+    assert not none
+    return parser, args, cli.take_left_over_positionals(parser, args, extras)
+
+
+def test_values_written_after_options_are_taken_as_the_commands_positionals():
+    # Found on Python 3.11 (2026-12-03, a work Mac's deploy): `cdexp evtx IMG --id 1 /hello.txt` was refused as
+    # "unrecognized arguments", because only a single PATH was taken before. 3.12 and later parse it themselves.
+    _, args, took = _left_over(["evtx", "IMG", "--id", "1"], ["/a.evtx", "/b.evtx"])
+    assert took and args.path == ["/a.evtx", "/b.evtx"] and args.ids == [1]
+    _, args, took = _left_over(["ls", "IMG", "-v", "1"], ["/Windows"])
+    assert took and args.path == "/Windows"
+    _, args, took = _left_over(["zone", "IMG", "-v", "0"], ["UTC"])
+    assert took and args.zone == "UTC"
+    # an option among them, or a value with nowhere to go, is still refused
+    assert not _left_over(["evtx", "IMG", "--id", "1"], ["/a.evtx", "--bad"])[2]
+    assert not _left_over(["ls", "IMG", "-v", "1"], ["/a", "/b"])[2]
+    _, args, took = _left_over(["evtx", "IMG", "/a.evtx", "--id", "1"], ["/b.evtx"])
+    assert not took and args.path == ["/a.evtx"]
+
+
+def _minimum_python():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    major, minor = re.search(r'requires-python = ">=(\d+)\.(\d+)', text).groups()
+    found = shutil.which(f"python{major}.{minor}")
+    if not found and shutil.which("uv"):
+        run = subprocess.run(["uv", "python", "find", "--no-python-downloads", f"{major}.{minor}"],
+                             capture_output=True, text=True, timeout=60)
+        found = run.stdout.strip() if run.returncode == 0 else None
+    return f"{major}.{minor}", found
+
+
+def test_every_tracked_python_file_parses_on_the_minimum_python():
+    # 2026-12-03: two f-strings in cdexp (a backslash in one's expression, a quote reused across lines in another)
+    # were syntax errors on Python 3.11, which pyproject.toml allows, so every command opening an image failed there.
+    # Python 3.12 and later accept them, and ast.parse(feature_version=...) run on those does not catch it: only the
+    # minimum Python itself does.
+    import subprocess
+    from pathlib import Path
+
+    version, python = _minimum_python()
+    if not python:
+        pytest.skip(f"no Python {version} found (python{version} on PATH, or uv's)")
+    root = Path(__file__).resolve().parents[1]
+    tracked = subprocess.run(["git", "ls-files", "*.py"], cwd=root, capture_output=True, text=True, timeout=60)
+    if tracked.returncode != 0:
+        pytest.skip("not a git checkout")
+    check = ("import ast, sys\nbad = []\nfor name in sys.stdin.read().splitlines():\n"
+             "    try:\n        ast.parse(open(name, encoding='utf-8').read(), name)\n"
+             "    except SyntaxError as exc:\n        bad.append(f'{name}:{exc.lineno}: {exc.msg}')\n"
+             "print('\\n'.join(bad))\nsys.exit(1 if bad else 0)\n")
+    run = subprocess.run([python, "-I", "-c", check], input=tracked.stdout, cwd=root, capture_output=True,
+                         text=True, timeout=300)
+    assert run.returncode == 0, f"syntax errors on Python {version}:\n{run.stdout}{run.stderr}"

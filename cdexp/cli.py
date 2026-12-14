@@ -7079,8 +7079,19 @@ def fsevents_flags() -> list[str]:
     return FLAG_NAMES
 
 
+class _Parser(argparse.ArgumentParser):
+    """cdexp's parser: values written after options are its positionals' on every Python
+    (take_left_over_positionals)."""
+
+    def parse_args(self, args=None, namespace=None):
+        parsed, extras = self.parse_known_args(args, namespace)
+        if extras and not take_left_over_positionals(self, parsed, extras):
+            self.error(f"unrecognized arguments: {' '.join(extras)}")
+        return parsed
+
+
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog=prog,
         description="Cloud Disk Explorer: browse and extract files from Azure and AWS VM disk snapshots, without downloading the disk.",
     )
@@ -8486,6 +8497,41 @@ def _warn_failed_reads(prog: str, before: int) -> None:
               file=sys.stderr)
 
 
+def _command_parser(parser, args):
+    """The (sub)parser that parsed this command: `case open` is `case`'s own `open`."""
+    while True:
+        subs = [action for action in parser._actions if isinstance(action, argparse._SubParsersAction)]
+        if not subs or getattr(args, subs[0].dest, None) not in subs[0].choices:
+            return parser
+        parser = subs[0].choices[getattr(args, subs[0].dest)]
+
+
+def take_left_over_positionals(parser, args, extras: list[str]) -> bool:
+    """Before Python 3.12, argparse fills a command's optional positionals (`nargs="?"` or `"*"`: the PATH of `ls`, the
+    PATHs of `evtx`, the zone of `zone`) as soon as it has the DISK before them, with nothing, so values written after
+    options (`cdexp ls web01 -v 1 /Windows`, `cdexp evtx web01 --id 1 /a.evtx /b.evtx`) are left over. Give them, in
+    order, to those still at their defaults; none may be an option. True if every one was taken (Python 3.12 and later
+    parse these themselves, and leave nothing over)."""
+    if any(extra.startswith("-") for extra in extras):
+        return False
+    left = list(extras)
+    taking = []
+    for action in _command_parser(parser, args)._actions:
+        if action.option_strings or action.nargs not in ("?", "*") or not left:
+            continue
+        value = getattr(args, action.dest, None)
+        if action.nargs == "*" and value in ([], action.default):
+            taking.append((action.dest, left))
+            left = []
+        elif action.nargs == "?" and value == action.default:
+            taking.append((action.dest, left.pop(0)))
+    if left:
+        return False
+    for dest, value in taking:
+        setattr(args, dest, value)
+    return True
+
+
 def main(argv=None, prog: str = "cdexp"):
     _utf8_redirected_output()
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user (on Windows: the folders'
@@ -8499,14 +8545,7 @@ def main(argv=None, prog: str = "cdexp"):
                     "FAT or exFAT?): nothing private (saved disks, keys, records) is saved there; keep it on NTFS")
     _route_library_output()
     parser = build_parser(prog)
-    args, extras = parser.parse_known_args(argv)
-    if extras:
-        # Before Python 3.13, argparse fills an optional positional PATH as soon as it sees the DISK, so a
-        # PATH written after options (`cdexp ls web01 -v 1 /Windows`) is left over. Take it as the PATH.
-        if len(extras) == 1 and not extras[0].startswith("-") and getattr(args, "path", object()) in (None, "/"):
-            args.path = extras[0]
-        else:
-            parser.error(f"unrecognized arguments: {' '.join(extras)}")
+    args = parser.parse_args(argv)
     from . import blob
     from .blob import FAILED_REQUESTS
 

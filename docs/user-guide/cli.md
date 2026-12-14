@@ -35,7 +35,7 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
 
 ## Installation
 
-Cloud Disk Explorer needs Python 3.11 or later.
+Cloud Disk Explorer needs Python 3.11 to 3.14 (3.15 is not yet supported: [platforms](../platforms.md#python-and-its-libraries)).
 
 ```sh
 uv pip install -e .        # or: pip install -e .

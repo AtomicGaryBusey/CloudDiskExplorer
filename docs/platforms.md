@@ -223,6 +223,9 @@ Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 
 
 | What | Why it matters | Status |
 |---|---|---|
+| Python 3.11's f-strings | 3.12 lets an f-string's expression hold a backslash or reuse its quote (PEP 701); 3.11 does not, so two such f-strings (`evtx.py`, `vmdk.py`) made every command opening an image fail on 3.11. Found on a work Mac on 2026-12-03 (bdcce92e; still in `stable-20261214`). `ast.parse(feature_version=(3, 11))` run on a newer Python does not catch them | handled: rewritten; `test_cli`'s guard parses every tracked file with the minimum Python when one is installed (python3.11 on the PATH, or uv's) |
+| Python 3.11's argparse and values after options | before 3.12, an optional positional (a PATH, several PATHs, `zone`'s zone) is filled with nothing as soon as the DISK is read, so `cdexp evtx IMG --id 1 /a.evtx` left `/a.evtx` over as "unrecognized arguments" (only a single PATH was taken before) | handled: cdexp's parser (`cli._Parser`) gives the left-over values to those positionals, in order; a value with nowhere to go is still refused, as on 3.12 and later |
+| Python 3.15 | not yet supported (`requires-python <3.15`): dissect.cstruct 4.7's parser builds an `re.Scanner` with capturing groups, which 3.15 refuses, so every structure it reads fails (fox-it/dissect.cstruct#149, fixed in its main branch by #146 in July 2026 but not released; #186 tracks 3.15); and `libfshfs-python` 20260922 and `zstandard` 0.25.0 have no 3.15 wheel (`--no-binary libfshfs-python,zstandard` builds them from their locked sources, hashes kept). Seen on macOS with Homebrew's 3.15.1 and 3.15.2 | open: recheck when dissect.cstruct releases the fix (TODO) |
 | Python's `tarfile` from 3.13.6 and 3.12.12 | a header with a negative size ends the listing silently instead of looping; cdexp names it either way | handled (`archive/tar.py`) |
 | Python 3.14's `io.DEFAULT_BUFFER_SIZE` (128 KiB, 8 KiB before) | dissect.util reads in blocks of it: one damaged EWF chunk then hid every file in its 128 KiB window, and dissect.evidence read past an image's last segment | handled: cdexp sets `DISSECT_STREAM_BUFFER_SIZE` to 8192 before dissect is imported, unless set (found on Linux ARM64, 3.14.6; the 7 failures pass there at ed477067, with the variable unset) |
 | Btrfs Zstandard extents before Python 3.14 | dissect.btrfs decodes them only with 3.14's `compression.zstd` or `backports.zstd`, so on 3.13 such a file was not read | handled: cdexp decodes them through `zstdframe` (3.14's module, else `zstandard`), on every Python |
@@ -252,7 +255,7 @@ Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 
 What a build for each platform must keep, from the rows above:
 
 - **Windows**
-  - Python 3.11 or later, with a patched `tarfile` (3.13.6+ or 3.12.12+) preferred.
+  - Python 3.11 to 3.14, with a patched `tarfile` (3.13.6+ or 3.12.12+) preferred.
   - The `ctypes` calls to `advapi32`, `kernel32` and `DeviceIoControl` (`private.py`, `sparse.py`) must work in
     the packaged interpreter.
   - `%SystemRoot%\System32\tar.exe` is found by its full path, not the PATH.

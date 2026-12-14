@@ -2,6 +2,17 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Python 3.11 works again; 3.15 not yet (2026-12-14)
+- **Fixed:** on Python 3.11, which cdexp supports, every command opening an image failed with a `SyntaxError`: two
+  f-strings (in `evtx.py` and `vmdk.py`) used a form only 3.12 and later accept. Found by a deploy to a work Mac on
+  2026-12-03 and present in every build since, `stable-20261214` included. A test now parses every file with the
+  minimum Python, when one is installed.
+- **Fixed:** on Python 3.11, values written after options (`cdexp evtx IMG --id 1 /a.evtx /b.evtx`, `cdexp zone IMG
+  -v 0 UTC`) were refused as "unrecognized arguments"; only a single PATH was taken. They are now the command's
+  positionals on every Python, as on 3.12 and later.
+- **Changed:** Python 3.15 is refused at install (`requires-python >=3.11,<3.15`) until dissect.cstruct releases its
+  fix for 3.15's `re.Scanner` ([docs/platforms.md](docs/platforms.md#python-and-its-libraries)).
+
 ### GUI: multi-disk sources whose paths have spaces (2026-12-14)
 - **Fixed:** the GUI refused a `spaces:`, `ldm:`, `md:`, `vg:`, `zpool:`, `chain:`, `parents:` or `optical:` source
   whose member paths had a space (a folder such as `C:\Users\Jo Smith` or a drive named "Agent Backup"), though the

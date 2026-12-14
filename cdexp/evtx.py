@@ -488,9 +488,10 @@ def _tcpip_4201(strings: list[str]) -> str | None:
     has initiated normal operation over the network adapter." %2 is the adapter's device, \\DEVICE\\TCPIP_{GUID}, whose
     GUID names the adapter in the registry (`network`)."""
     device = strings[1].strip()
-    if not device.upper().startswith("\\DEVICE\\TCPIP_"):
+    prefix = "\\DEVICE\\TCPIP_"    # outside the f-string: a backslash inside one is a syntax error before Python 3.12
+    if not device.upper().startswith(prefix):
         return None
-    return f"network adapter {device[len('\\DEVICE\\TCPIP_'):]} connected to the network ({device})"
+    return f"network adapter {device[len(prefix):]} connected to the network ({device})"
 
 
 def _workstation_3260(strings: list[str]) -> str | None:

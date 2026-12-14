@@ -125,8 +125,9 @@ def _find_parent(settings: dict, source: str, opener, search=()):
             return opener(candidate)
         except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
             errors.append(f"{clip(scrub(candidate), 200)}: {clip(scrub(str(exc)), 500)}")
-    raise VmdkError(f"a VMware snapshot (delta) disk whose parent could not be opened ({'; '.join(errors) or 'no '
-                    f'name for it'}); it names {clip(hint, 200)!r}; give a folder to look in as parents:DIR#CHILD")
+    tried = "; ".join(errors) or "no name for it"
+    raise VmdkError(f"a VMware snapshot (delta) disk whose parent could not be opened ({tried}); it names "
+                    f"{clip(hint, 200)!r}; give a folder to look in as parents:DIR#CHILD")
 
 
 class VmdkDisk(io.RawIOBase):

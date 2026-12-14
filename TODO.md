@@ -7,6 +7,15 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## Python versions (from a work Mac's deploy, 2026-12-03; fixed 2026-12-14)
+
+- [ ] **Python 3.15** (the owner's choice, 2026-12-14: unsupported in docs, recheck later): refused by
+  `requires-python <3.15`. Recheck when dissect.cstruct releases the fix for 3.15's `re.Scanner` (#149, fixed on main
+  by #146; #186 tracks 3.15), and when `libfshfs-python` and `zstandard` have 3.15 wheels; then run the black-box
+  tests and the suite under 3.15 (Homebrew's is on this Mac) and lift the cap. docs/platforms.md has the detail.
+- [ ] Python 3.11 has no machine in the fleet: the guard parses every file with it where one is installed (this Mac
+  has uv's 3.11.16), but no suite runs on it. Worth a 3.11 run before each stable, or a fleet machine on 3.11?
+
 ## Post-quantum evidence review (owner's decisions, 2026-12-11)
 
 Five independent model reviews and a consensus report (kept privately by the owner) on cdexp's cryptography and a
