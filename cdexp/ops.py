@@ -5680,9 +5680,11 @@ def run_text_logs(session, opts, log) -> Result:
                           _collapsed(rows) if getattr(opts, "collapse", False) else rows)
 
 
-# a whole number standing on its own (a port, a counter, a session number): not part of an address (1.2.3.4,
-# fe80::1, 00:11:22:..), a version, a hex value or a word; masked when --collapse compares two messages
-COLLAPSE_NUMBER = __import__("re").compile(r"(?<![\w.:/-])\d+(?![\w.:/-])|(?<=\bport )\d+")
+# the client port of a connection ("from 10.0.0.5 port 51234"), the one number --collapse masks when it compares
+# two messages: any other number may be evidence (uid=0 against uid=1000, a status, a count), so it is never masked
+# (the commit security review of 4b189472: every free-standing number was, after '=' included)
+COLLAPSE_NUMBER = __import__("re").compile(r"(?<=\bport )\d{1,5}\b")
+MAX_COLLAPSED_PORTS = 50
 
 
 def _collapsed(rows):
@@ -5690,16 +5692,19 @@ def _collapsed(rows):
     logged over and over) as one row, `collapsed` the lines folded into it and `last_time` the last one's time (the
     MCP server's round r1203). Access-log lines are never collapsed: each is a request of its own; nor are lines
     with no form of their own, or "message repeated" lines. Every folded line is counted (collapsed_lines). Messages
-    that differ only in a whole number standing on its own (sshd's port, a counter: the MCP server's round r1214)
-    fold too, never one whose address differs; such a row's note says so and gives the last message folded."""
+    that differ only in a connection's port ("port 51234": sshd's, the MCP server's round r1214) fold too; such a
+    row's note lists every port folded, so no value is lost."""
     def wrapped(result):
         held, folded, numbered = None, 0, [0]
 
         def done(row):
-            if row.pop("_numbers", None):
-                last = row.pop("_last_message", None)
-                row["note"] = "; ".join(filter(None, [row.get("note"), "folded lines differ in their numbers alone "
-                                                       f"(ports, counters); the last: {last}"]))
+            ports = row.pop("_ports", None)
+            if ports:
+                distinct = list(dict.fromkeys(ports))
+                row["note"] = "; ".join(filter(None, [row.get("note"), "folded lines differ in their port alone; "
+                                                       f"the ports, in order: {', '.join(distinct[:MAX_COLLAPSED_PORTS])}"
+                                                       + (f" and {len(distinct) - MAX_COLLAPSED_PORTS} more"
+                                                          if len(distinct) > MAX_COLLAPSED_PORTS else "")]))
             return row
         for row in rows(result):
             # a "message repeated N times" line stands for N more: never folded, and it ends a run, so its count
@@ -5713,9 +5718,10 @@ def _collapsed(rows):
             if same:
                 held["collapsed"] = (held["collapsed"] or 0) + 1
                 held["last_time"] = row["time"]
-                if row["message"] != held["message"] or held.get("_numbers"):
-                    held["_numbers"] = True
-                    held["_last_message"] = row["message"]
+                if row["message"] != held["message"] or held.get("_ports"):
+                    if not held.get("_ports"):
+                        held["_ports"] = COLLAPSE_NUMBER.findall(held["message"])
+                    held["_ports"] += COLLAPSE_NUMBER.findall(row["message"])
                     numbered[0] += 1
                 folded += 1
                 continue
@@ -5728,8 +5734,8 @@ def _collapsed(rows):
         result.summary["collapsed_numbers_only"] = numbered[0]
         result.notes.append(f"--collapse: {folded} line(s) folded into the row before them (the same host, "
                             "program and message, one after another): collapsed counts them, last_time is the last"
-                            + (f"; {numbered[0]} of them differ from it in a number standing alone (a port, a "
-                               f"counter), never in an address: each such row's note gives the last message"
+                            + (f"; {numbered[0]} of them differ from it in a connection's port alone (no other "
+                               f"number is ever set aside): each such row's note lists the ports"
                                if numbered[0] else ""))
     return wrapped
 

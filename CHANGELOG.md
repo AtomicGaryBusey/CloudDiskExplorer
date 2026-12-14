@@ -2,10 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
-### text-logs: --collapse folds lines that differ only in a port or counter (2026-12-14)
-- Lines that differ only in a whole number standing on its own (sshd's port) fold into one row, which says so and
-  gives the last message; an address, time, version or hex value is never masked. Asked in the MCP server's round
-  r1214.
+### text-logs: --collapse folds lines that differ only in a connection's port (2026-12-14)
+- Lines that differ only in the port after "port " (sshd's) fold into one row, whose note lists every port folded;
+  no other number is set aside. Asked in the MCP server's round r1214; narrowed the same day by its commit security
+  review.
 
 ### mail: `--message` no longer turns other messages into index-only rows (2026-12-14)
 - With `--message`, Windows Search's index was compared with the messages asked for alone, so every other message it
