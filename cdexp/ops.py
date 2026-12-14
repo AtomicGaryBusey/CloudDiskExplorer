@@ -7949,7 +7949,11 @@ def run_clock_changes(session, opts, log) -> Result:
         # one before it means the clock was set back between them with no change logged, as a VM's time sync does at
         # boot after a session that ran fast (the MCP server's rounds r1212 and r1214: "sessions with no logged
         # correction"). An inference from record order, said as one; a logged change near it explains it.
-        logged_new = sorted(new for _, _, new in changes if new is not None)
+        # only a logged set-back to about then explains a step (the commit security review of 1f082e16: any logged
+        # change near it did, so one crafted record hid a step); and an explained step is still listed, said so
+        set_backs = sorted(((new, c) for c, old, new in changes
+                            if new is not None and old is not None and new < old and c["large"]), key=lambda t: t[0])
+        logged_new = [new for new, _ in set_backs]
         starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
         unlogged = 0
         steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
@@ -7960,20 +7964,23 @@ def run_clock_changes(session, opts, log) -> Result:
                 if t1 - t2 <= UNLOGGED_STEP_NS:
                     continue
                 at = bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS)
-                if at < len(logged_new) and logged_new[at] <= t1 + UNLOGGED_STEP_NS:
-                    continue            # a logged change set the clock to about then: explained
+                explained = set_backs[at][1] if at < len(logged_new) and logged_new[at] <= t2 + UNLOGGED_STEP_NS \
+                    else None
                 if listed_here >= MAX_UNLOGGED_STEPS:
                     problems.append(f"{cli._printable(path)}: more than {MAX_UNLOGGED_STEPS} steps back with no "
                                     f"change logged: the rest are not listed")
                     break
                 listed_here += 1
-                unlogged += 1
+                unlogged += explained is None
                 boot = any((path, n) in starts_at for n in range(r2, r2 + 5))
                 steps.append(({"logged": None, "old_time": _ns_text(t1), "new_time": _ns_text(t2),
                                  "jump_seconds": round((t2 - t1) / 1e9, 3), "large": True, "wrong_since": None,
                                  "logged_again": None, "already_past_old": None, "slow_since": None,
                                  "stamped_early": None, "past_old_by": None, "events_in_window": None,
-                                 "also_in": None, "source": "no change logged: the log's own records step back",
+                                 "also_in": None,
+                                 "source": ("the log's own records step back, as a logged change set back: "
+                                            f"{explained['source']} (record {explained['record']})") if explained
+                                 else "no change logged: the log's own records step back",
                                  "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
                                             f"{_ns_text(t2)}" + (": at a boot, so the session before it most likely "
                                                                  "ran fast and was set right as it started, with no "
@@ -8135,10 +8142,9 @@ def run_clock_changes(session, opts, log) -> Result:
         # Each large change's window: from it to the next large change, the times written on the clock it set,
         # moved by jump_seconds from the clock before it: which times a change touched, in wall-clock terms (the MCP
         # server's round r1212: which of my times are shifted, and by how much)
-        bigs = sorted([(old, new, c) for k, (c, old, new) in enumerate(changes)
-                       if k not in merged and c["large"] and old is not None and new is not None]   # a change once
-                      + [(old, new, c) for c, old, new in steps],          # and each step back no change explains
-                      key=lambda t: (t[2]["logged"] or t[2]["new_time"] or "", t[2]["record"] or 0))  # steps: no record
+        bigs = sorted(((old, new, c) for k, (c, old, new) in enumerate(changes)
+                       if k not in merged and c["large"] and old is not None and new is not None),   # a change once
+                      key=lambda t: (t[2]["logged"] or "", t[2]["record"] or 0))
         windows = []
         for k, (old, new, c) in enumerate(bigs):
             until = bigs[k + 1][0] if k + 1 < len(bigs) else None
@@ -8146,6 +8152,12 @@ def run_clock_changes(session, opts, log) -> Result:
                             "clock_moved_seconds": round((new - old) / 1e9), "change_logged": c["logged"],
                             "change": f"{c['source']} (record {c['record']})"})
         result.summary["affected_windows"] = windows
+        # the steps back no change logged, on their own: an inference, never another window's end (the commit security
+        # review of 1f082e16), by the time the clock was set back to
+        result.summary["inferred_windows"] = [
+            {"from": c["new_time"], "clock_moved_seconds": round((new - old) / 1e9), "log": c["log"],
+             "change": c["source"]}
+            for c, old, new in sorted(steps, key=lambda t: t[2]) if c["source"].startswith("no change logged")]
         if windows:
             result.notes.append(f"{len(windows)} window(s) of times written on a clock a large change set "
                                 f"(summary.affected_windows): from each change's new time to the next large change's "

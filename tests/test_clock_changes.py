@@ -89,7 +89,7 @@ def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
     monkeypatch.setattr(ops, "MAX_WINDOW_EVENTS", 40_000)
     began = time.perf_counter()
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
-    rows = list(result.rows)
+    rows = [r for r in result.rows if r["logged"]]                     # the logged changes; steps are rows too
     assert time.perf_counter() - began < 10 and len(rows) == 3000
     assert any("only the first 40000 read are checked" in n for n in result.notes)
     assert result.summary["events_in_windows"] <= 40_000
@@ -298,8 +298,8 @@ def test_logged_again_is_counted_exactly_for_every_set_back(monkeypatch):
         clock += 1
         records.append(event(n, at(clock)))
         n += 1
-    rows = [r for r in run(records).rows if r["large"]]
-    assert len(rows) == 120 and all(r["wrong_since"] for r in rows)
+    rows = [r for r in run(records).rows if r["large"] and r["logged"]]       # the logged changes (each of their
+    assert len(rows) == 120 and all(r["wrong_since"] for r in rows)       # step backs is a row too, explained)
     assert all(isinstance(r["logged_again"], int) for r in rows)              # none left uncounted
 
     def plain(found, low, high):
@@ -413,6 +413,25 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     assert "at a boot, so the session before it most likely ran fast" in step["reason"]
     assert "record 3 is stamped" in step["reason"] and step["record"] is None
     assert result.summary["unlogged_steps"] == 1
-    assert any(w["change"].startswith("no change logged") and w["clock_moved_seconds"] == -7200
-               for w in result.summary["affected_windows"])
+    assert result.summary["inferred_windows"] == [{"from": step["new_time"], "clock_moved_seconds": -7200,
+                                                   "log": "/Windows/System32/winevt/Logs/System.evtx",
+                                                   "change": step["source"]}]
+    assert not any(w["change"].startswith("no change logged") for w in result.summary["affected_windows"])
+    # the step the logged set-back explains is still listed, naming it (the commit security review of 1f082e16)
+    (said,) = [r for r in rows if r["source"].startswith("the log's own records step back, as a logged change")]
+    assert said["source"].endswith("System log, Kernel-General 1 (record 6)")
+    # a logged change that is not a set-back to about then explains nothing: a forward one stays out of it
+    forward = [event(1, "EventLog", 6005, at(12)), event(2, "EventLog", 6005, at(10)),
+               event(3, "Microsoft-Windows-Kernel-General", 1, at(10, 1), {"OldTime": at(9, 0), "NewTime": at(10)})]
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = forward
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    list(result.rows)
+    assert result.summary["unlogged_steps"] == 1
+    # nor does a set-back to a time an hour off the step's: only one to within two minutes of the later record
+    far = [event(1, "EventLog", 6005, at(12)), event(2, "EventLog", 6005, at(10)),
+           event(3, "Microsoft-Windows-Kernel-General", 1, at(10, 1), {"OldTime": at(11, 30), "NewTime": at(11)})]
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = far
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    list(result.rows)
+    assert result.summary["unlogged_steps"] == 1
     assert any("1 step(s) back in a log's own record order" in n for n in result.notes)
