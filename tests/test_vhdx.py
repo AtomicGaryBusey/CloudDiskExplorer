@@ -732,9 +732,13 @@ def test_parent_search_takes_only_file_names_from_locator_paths():
 def test_parents_source_hides_sas_tokens_and_is_checked_in_the_gui(env, server):  # noqa: F811
     shown = cli._describe("parents:https://a.blob.core.windows.net/c/?sig=SECRET+/vms#https://a.blob.core.windows.net/c/x.avhdx?sig=SECRET")
     assert "SECRET" not in shown and shown.startswith("parents:https://a.blob.core.windows.net/c/") and "#https://" in shown
-    for bad in ("parents:#x.avhdx", "parents:/vms", "parents:/a++/b#x.avhdx", "parents:/my vms#x.avhdx"):
+    for bad in ("parents:#x.avhdx", "parents:/vms", "parents:/a++/b#x.avhdx", "parents:/my\tvms#x.avhdx",
+                "parents:/my vms #x.avhdx"):
         server.json("POST", "/api/disks", {"name": "bad", "url": bad}, expect=400)
     server.json("POST", "/api/disks", {"name": "good", "url": "parents:/vms+/more#/cases/x.avhdx"}, expect=201)
+    # a folder named with a space is a folder's name (2026-12-14: every space was refused, so the GUI could not open a
+    # chain whose parents were in such a folder); a tab, or a name ending in a space, is still refused
+    server.json("POST", "/api/disks", {"name": "spaced", "url": "parents:/my vms#/cases/x.avhdx"}, expect=201)
 
 
 def test_a_local_index_is_not_reused_once_a_parent_or_the_child_changes(checkpoints, tmp_path, env):  # noqa: F811
