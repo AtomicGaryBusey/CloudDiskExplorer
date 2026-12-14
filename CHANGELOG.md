@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### tools/ci.py: a hung sweep is stopped (2026-12-13)
+- A GUI sweep whose log gains no line for 20 minutes is stopped as hung, with every process it started, and the
+  verdict says so; a Mac run had waited seven hours on idle browsers.
+
 ### mail: PST version 23's node B-tree (2026-12-13)
 - A version 23 PST's node B-tree is read by its own layout (512-byte pages, 16-byte block trailers checked by their
   `wSig`), so a message block found in its unused space reaches its recipients, attachments, body and folder through

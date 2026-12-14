@@ -46,6 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PYTHON = Path(sys.executable)
 RUNS = Path.home() / ".local" / "share" / "cdexp-ci"
 MIN_FREE = 30 << 30                 # bytes kept free; a suite part is stopped under it
+SWEEP_STALL = 20 * 60               # seconds a sweep's log may go without a line before the sweep is stopped as hung
+STALL_POLL = 15.0                   # seconds between looks at the log
 PARTS = 4
 # files that unpack the most: each in a part of its own place in the deal, so no part gets two
 HEAVY = ("test_dedup.py", "test_refs_reader.py", "test_vhdx.py", "test_history.py", "test_spaces.py",
@@ -148,13 +150,56 @@ class FreeWatch:
             time.sleep(10)
 
 
-def step(command: list, log: Path, cwd: Path = ROOT, watch: bool = False) -> dict:
+class StallWatch:
+    """A stop when a process's log has not grown for `limit` seconds: the process and everything it started (a
+    sweep's Playwright driver and its browsers) ended. The Mac's sweep of 2026-12-13 waited seven hours on idle
+    browsers, Playwright's own timeouts never firing, and the run with it."""
+
+    def __init__(self, proc: subprocess.Popen, log: Path, limit: float):
+        self.proc, self.log, self.limit, self.poll, self.stalled = proc, log, limit, STALL_POLL, False
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+        self.thread.start()
+
+    def _watch(self):
+        size, since = -1, time.monotonic()
+        while self.proc.poll() is None:
+            now = self.log.stat().st_size if self.log.exists() else 0
+            if now != size:
+                size, since = now, time.monotonic()
+            elif time.monotonic() - since > self.limit:
+                self.stalled = True
+                kill_tree(self.proc)
+                return
+            time.sleep(self.poll)
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """End a process started in its own group (or session), and every process it started."""
+    import os
+    import signal
+
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        proc.kill()
+
+
+def step(command: list, log: Path, cwd: Path = ROOT, watch: bool = False, stall: float | None = None) -> dict:
     started = time.time()
     with open(log, "w", encoding="utf-8") as out:
-        proc = subprocess.Popen([str(c) for c in command], cwd=cwd, stdout=out, stderr=subprocess.STDOUT)
+        # its own process group (session on POSIX), so a stalled one can be ended with everything it started
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else
+                 {"start_new_session": True}) if stall else {}
+        proc = subprocess.Popen([str(c) for c in command], cwd=cwd, stdout=out, stderr=subprocess.STDOUT, **group)
         watcher = FreeWatch(proc, cwd) if watch else None
+        staller = StallWatch(proc, log, stall) if stall else None
         code = proc.wait()
     result = {"exit": code, "seconds": round(time.time() - started, 1), "log": log.name}
+    if staller is not None and staller.stalled:
+        result["stalled"] = f"no line for {stall / 60:.0f} min: stopped as hung, with every process it started"
     if watcher is not None:
         result["lowest_free_gib"] = round(watcher.lowest / (1 << 30), 1)
         if watcher.stopped:
@@ -308,7 +353,8 @@ def run_sweep(run: Path) -> dict:
         log = run / f"sweep-{size}.log"
         # -u: each line written as it happens, so a log's lines carry their own times (the Linux ARM64 profile,
         # 2026-12-03: block-buffered, every line came at the end and the sweep's steps could not be timed)
-        result = step([PYTHON, "-u", "tests/gui/sweep.py", "--sizes", size, "--out", run / "sweep" / size], log)
+        result = step([PYTHON, "-u", "tests/gui/sweep.py", "--sizes", size, "--out", run / "sweep" / size], log,
+                      stall=SWEEP_STALL)
         found = re.findall(r"(\d+) of (\d+) checks passed", log.read_text(encoding="utf-8", errors="replace"))
         if found:
             result["passed"], result["checks"] = int(found[-1][0]), int(found[-1][1])
@@ -332,7 +378,9 @@ def run_sweep(run: Path) -> dict:
             "seconds": round(time.time() - started, 1),
             "passed": sum(r.get("passed", 0) for r in sizes.values()),
             "checks": sum(r.get("checks", 0) for r in sizes.values()),
-            "ok": all(r.get("ok") for r in sizes.values()), "sizes": sizes}
+            "ok": all(r.get("ok") for r in sizes.values()), "sizes": sizes,
+            **({"stalled": [size for size, r in sizes.items() if r.get("stalled")]}
+               if any(r.get("stalled") for r in sizes.values()) else {})}
 
 
 def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
@@ -388,7 +436,9 @@ def describe(folder: Path) -> str:
                             f"; differs from {r['compared_with']} (validation-compare.log)" if r.get("compared_with")
                             else "; nothing earlier to compare with"))
         elif name == "sweep":
-            lines.append(f"  sweep: {r.get('passed', '?')} of {r.get('checks', '?')} checks passed")
+            lines.append(f"  sweep: {r.get('passed', '?')} of {r.get('checks', '?')} checks passed"
+                         + (f"; stopped as hung at {', '.join(r['stalled'])} (no line for "
+                            f"{SWEEP_STALL // 60} min)" if r.get("stalled") else ""))
         elif name == "docs":
             lines.append(f"  docs: {r.get('pages', '?')} pages built" + (", broken links or anchors" if r.get("broken")
                                                                         else "") + f" ({r.get('seconds', '?')} s)")

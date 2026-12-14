@@ -210,7 +210,9 @@ no GitHub CI). One command runs every check a change should pass, and keeps a re
    disks, GUI server, configuration and cache, so they share nothing; `CDEXP_SWEEP_SERIAL=1` runs them one after the
    other on a machine short of memory). Each sweep sets up its own disks, so the 24 setup checks appear once per size:
    488 in all (on the Mac, 536 s against 1,043 s one after the other). Its contact sheets are kept with the run, in
-   `sweep/SIZE`, and each size's log as `sweep-SIZE.log`.
+   `sweep/SIZE`, and each size's log as `sweep-SIZE.log`. A sweep whose log gains no line for 20 minutes is stopped as
+   hung, with the Playwright driver and browsers it started, and the run says so (`stalled` in `summary.json`): the
+   Mac's sweep of 2026-12-13 sat seven hours on idle browsers, Playwright's own timeouts never firing.
 
 Each run is a folder in `~/.local/share/cdexp-ci` named by its time and commit (`-dirty` when the tree had
 uncommitted changes), with the logs, the reports, the sheets and `summary.json`; the last 20 are kept. The exit

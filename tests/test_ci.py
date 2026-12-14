@@ -94,7 +94,8 @@ def test_the_sweep_runs_one_whole_sweep_per_size_at_once(tmp_path, monkeypatch):
     running, peak, commands = [0], [0], []
     lock = threading.Lock()
 
-    def step(command, log, watch=False):
+    def step(command, log, watch=False, stall=None):
+        assert stall == ci.SWEEP_STALL                                  # every sweep is watched for a stall
         command = [str(c) for c in command]
         commands.append(command)
         with lock:
@@ -241,3 +242,39 @@ def test_pruning_takes_only_this_tools_old_runs_never_the_current_or_other_folde
     assert old == [runs / names[0], runs / names[1]]                # the current run and two others kept
     assert this not in ci.old_runs(runs, this, keep=1)
     assert ci.old_runs(runs, this, keep=0) == []
+
+
+def test_a_step_that_stops_writing_is_ended_with_everything_it_started(tmp_path, monkeypatch):
+    """The Mac's sweep of 2026-12-13 waited seven hours on idle browsers, and the CI run with it. A step watched for a
+    stall is ended when its log has not grown for the time allowed: it, and the processes it started."""
+    import os
+    import sys
+    import time
+
+    monkeypatch.setattr(ci, "STALL_POLL", 0.2)
+    pid_file = tmp_path / "child.pid"
+    script = ("import subprocess, sys, time\n"
+              "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+              f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+              "print('one line', flush=True)\n"
+              "time.sleep(120)\n")
+    began = time.monotonic()
+    result = ci.step([sys.executable, "-c", script], tmp_path / "log.txt", stall=1.5)
+    assert time.monotonic() - began < 30
+    assert result["exit"] != 0 and result["stalled"].startswith("no line for 0 min: stopped as hung")
+    child = int(pid_file.read_text())
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0) if sys.platform != "win32" else None
+        except ProcessLookupError:
+            break
+        if sys.platform == "win32":
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError("the child the step started was left running")
+    # a step that keeps writing is not stopped
+    quiet = ci.step([sys.executable, "-c", "import time\nfor i in range(6): print(i, flush=True); time.sleep(0.5)"],
+                    tmp_path / "log2.txt", stall=1.5)
+    assert quiet["exit"] == 0 and "stalled" not in quiet
