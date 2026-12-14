@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: `--message STORE#IDENTIFIER` (2026-12-14)
+- An identifier is its store's own (an mbox message's number restarts in each store); `--message` also takes
+  `STORE#IDENTIFIER`, naming that store's message alone. Identifiers are unchanged. Asked in the MCP server's round
+  r1214.
+
 ### clock-changes: set-backs no change logged (2026-12-14)
 - A step back in a log's own record order that no logged change explains is a row of its own; at a boot, the
   session before it most likely ran fast (a VM's time sync sets the clock right silently). Asked in the MCP server's

@@ -4105,8 +4105,9 @@ separate process: a crash or hang there (a 600 s limit) stops that store only. A
 up to 2 GiB. Bodies are shown in full only with `--bodies`, or for the messages `--message` names: mail is personal data, and
 long. `--message IDENTIFIER` (repeatable) gives only the rows whose `identifier` is that, each with its whole body,
 and no other message's text: an identifier is its store's own (a PST node, an mbox message's number; `unused@OFFSET`, the offset it was carved
-from, for a message recovered from a store's unused space; feature `mail-message-unused`), so give the store as PATH to name one message; one not
-found is said in a note.
+from, for a message recovered from a store's unused space; feature `mail-message-unused`), so an identifier alone
+names that number in every store: `STORE#IDENTIFIER` (the row's `store` and `identifier`, joined by `#`) names it in
+that store only (feature `mail-message-store`), or give the store as PATH; one not found is said in a note.
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01

@@ -81,6 +81,15 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     assert one.summary["messages_asked"] == [str(ids[0])] and any(n.startswith("--message:") for n in one.notes)
     missing = ops.run_mail(session, types.SimpleNamespace(path=None, message=["999999"]), lambda m: None)
     assert list(missing.rows) == [] and any("not found: 999999" in n for n in missing.notes)
+    # STORE#ID names one store's message alone: an mbox message's number restarts in each store (round r1214)
+    keyed = f"{found[0]['store']}#{ids[0]}"
+    exact = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[keyed]), lambda m: None).rows)
+    assert [(r["store"], r["identifier"]) for r in exact] == [(found[0]["store"], ids[0])]
+    plain = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[str(ids[0])]), lambda m: None).rows)
+    assert (found[0]["store"], ids[0]) in [(r["store"], r["identifier"]) for r in plain]   # every store's, as before
+    elsewhere = ops.run_mail(session, types.SimpleNamespace(path=None, message=[f"/no/such/store#{ids[0]}"]),
+                             lambda m: None)
+    assert list(elsewhere.rows) == [] and any(f"not found: /no/such/store#{ids[0]}" in n for n in elsewhere.notes)
 
 
 

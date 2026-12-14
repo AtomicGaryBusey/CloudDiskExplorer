@@ -7215,10 +7215,15 @@ def run_mail(session, opts, log) -> Result:
                 if is_outlook:
                     outlook.setdefault((m.get("subject") or "").casefold(), []).append(
                         (m.get("submitted"), m.get("delivered")))
-                if wanted and str(m.get("identifier")) not in wanted:
-                    continue            # --message: only the messages asked for, and no other message's text
                 if wanted:
-                    matched.add(str(m.get("identifier")))
+                    # an identifier is a store's own (an mbox message's number restarts in each store): asked for
+                    # alone it names that number in every store, and as STORE#ID in that store only (the MCP
+                    # server's round r1214)
+                    key = next((k for k in (f"{path}#{m.get('identifier')}", str(m.get("identifier")))
+                                if k in wanted), None)
+                    if key is None:
+                        continue        # --message: only the messages asked for, and no other message's text
+                    matched.add(key)
                 recipients = "; ".join(
                     f"{r.get('name') or ''} <{r.get('address') or ''}>" + (f" ({r['type']})" if r.get("type") else "")
                     for r in m.get("recipients") or [])
@@ -7322,7 +7327,7 @@ def run_mail(session, opts, log) -> Result:
             result.summary["messages_asked"] = sorted(wanted)
             result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
                                 f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
-                                f"number), so give the store as PATH to name one message"
+                                f"number), so name one message as STORE#IDENTIFIER (or give the store as PATH)"
                                 + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
