@@ -169,6 +169,8 @@ tags verified, installed with `--require-hashes` (`pip check` clean, `0.1.1.dev0
 2 missing: unrar and the dRAID maps; 1 warning: that venv's Python 3.13.2 is older than the 3.13.6 `doctor` asks for,
 for `tarfile`'s fixes), `server_info` at `12cb3eec` with tag `mcp-stable-20261214`, not dirty. So the whole fleet runs
 this pair.
+Its venv was then rebuilt on Python 3.13.9 (MacPorts) by the owner's choice, from the same lock with
+`--require-hashes` (`pip check` clean): `doctor` 23 ok, 2 missing, 0 warnings, and `server_info` the same.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
