@@ -152,7 +152,11 @@ build tools' advisories cleared (`fcf4494f`).
 **Its pair** is the MCP server's `mcp-stable-20261214` (`3218f4d9`), whose tier 1 passed against this build on
 macOS and Windows x64.
 
-Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+**Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-14): both tags verified,
+installed from the hashed lock, the tree clean (`0.1.1.dev0+g12cb3eec`), `doctor` exit 0 (23 ok, 2 missing: aws and
+the dRAID maps), `server_info` at `12cb3eec` with tag `mcp-stable-20261214`, not dirty, an export verified.
+
+Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261213b: 04bf731d (named 2026-12-13)
 
