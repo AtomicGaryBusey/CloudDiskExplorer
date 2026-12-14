@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: `--message` no longer turns other messages into index-only rows (2026-12-14)
+- With `--message`, Windows Search's index was compared with the messages asked for alone, so every other message it
+  holds was listed as "only in Windows Search's index" (13 extra rows on the Data Leakage PC). Every message of the
+  stores is compared now. Found in the MCP server's eval round r1214.
+
 ### Docs site: its build tools' advisories (2026-12-14)
 - The docs website's lockfile pins the packages Docusaurus 3.10.2 (its latest) pulls in at their fixed versions, by
   npm `overrides` (`websocket-driver`, `tinypool`, `serialize-javascript`, `css-what`, `uuid`, `katex`): `npm audit`

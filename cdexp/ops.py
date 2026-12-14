@@ -7178,13 +7178,16 @@ def run_mail(session, opts, log) -> Result:
                     "owner": owner})
             for m in items:
                 messages += 1
+                # every message of the store goes to the index cross-check, asked for or not: compared with the
+                # asked-for rows alone, every other message read as "only in Windows Search's index" (the MCP
+                # server's round r1214: 13 such rows with `message` on the Data Leakage PC)
+                if is_outlook:
+                    outlook.setdefault((m.get("subject") or "").casefold(), []).append(
+                        (m.get("submitted"), m.get("delivered")))
                 if wanted and str(m.get("identifier")) not in wanted:
                     continue            # --message: only the messages asked for, and no other message's text
                 if wanted:
                     matched.add(str(m.get("identifier")))
-                if is_outlook:
-                    outlook.setdefault((m.get("subject") or "").casefold(), []).append(
-                        (m.get("submitted"), m.get("delivered")))
                 recipients = "; ".join(
                     f"{r.get('name') or ''} <{r.get('address') or ''}>" + (f" ({r['type']})" if r.get("type") else "")
                     for r in m.get("recipients") or [])
@@ -7223,12 +7226,6 @@ def run_mail(session, opts, log) -> Result:
                        "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store)
-        if wanted:
-            result.summary["messages_asked"] = sorted(wanted)
-            result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
-                                f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
-                                f"number), so give the store as PATH to name one message"
-                                + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
         if len(found) > MAX_STORES_SUMMARISED:
             result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
         unread_clients = {}
@@ -7271,6 +7268,10 @@ def run_mail(session, opts, log) -> Result:
             if only is not None:
                 result.summary["indexed_only"] = len(only)
                 for item in only:
+                    if wanted and str(item.get("url")) not in wanted:
+                        continue        # --message: an index-only row is listed only when it is the one asked for
+                    if wanted:
+                        matched.add(str(item.get("url")))
                     yield _indexed_only_row(indexed["path"], item)
                 if only:
                     result.notes.append(
@@ -7286,6 +7287,12 @@ def run_mail(session, opts, log) -> Result:
                         f"which mail does not list and so cannot compare with the stores: "
                         + ", ".join(f"{kind} {n}" for kind, n in other.items())
                         + ". `cdexp search-index --store mapi15` lists them")
+        if wanted:     # after the index's rows, which can be asked for too
+            result.summary["messages_asked"] = sorted(wanted)
+            result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
+                                f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
+                                f"number), so give the store as PATH to name one message"
+                                + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "

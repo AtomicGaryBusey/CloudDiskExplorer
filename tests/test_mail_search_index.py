@@ -132,3 +132,31 @@ def test_outlook_items_of_other_kinds_are_counted(monkeypatch):
     found = ops._indexed_messages(session, lambda m: None)
     assert found["other"] == {"Appointment": 2, "Contact": 1}
     assert [m["doc_id"] for m in found["messages"]] == [393, 395]
+
+
+def test_asking_for_one_message_does_not_turn_the_others_into_index_only_ones(monkeypatch):
+    """The MCP server's round r1214: mail with `message` set listed 13 extra index-only rows on the Data Leakage PC,
+    because the index was compared with the asked-for rows alone. Every message of the store is compared; an
+    index-only row is listed under `message` only when it is the one asked for."""
+    from cdexp import mailstore
+
+    store = "/Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost"
+    messages = [{"folder": "/Root/Sent Items", "subject": "RE: Good job, buddy.", "submitted": SENT,
+                 "identifier": 101}, {"folder": "/Root/Inbox", "subject": "Hello", "delivered": SENT, "identifier": 102}]
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(store, 0): {"path": store,
+                                                                                                    "deleted": 0}}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"!BDN")
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [dict(m) for m in messages], []))
+    monkeypatch.setattr(pstcarve, "read", lambda data, notes: [])
+    session = _session(monkeypatch)
+    session.index.db = types.SimpleNamespace(execute=lambda query, *params: [])
+
+    def run(asked):
+        result = ops.run_mail(session, types.SimpleNamespace(path=None, message=asked), lambda m: None)
+        return list(result.rows), result
+    rows, result = run(["102"])
+    assert [r["subject"] for r in rows] == ["Hello"]               # 393 is the store's first message: not index-only
+    assert result.summary["indexed_only"] == 1                      # 395 alone, and not listed: it was not asked for
+    rows, result = run([URL + "x"])                                 # the index-only one itself, by its identifier
+    assert [(r["subject"], r["store"]) for r in rows] == [("RE: Good job, buddy.", winsearch.DEFAULT)]
+    assert not any("not found:" in n for n in result.notes)
