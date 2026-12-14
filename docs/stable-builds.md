@@ -145,6 +145,15 @@ it ran and passed on the Mac.
 Windows ARM64 laptop could not be copied for it); `carve --free-only`; `diff-root`'s `images=1` for the MCP server;
 the GUI's Forté Agent menu item; the CLI docs' JSON keys named.
 
+**Its pair** is the MCP server's `mcp-stable-20261213b` (`514bab7`). **Deployed** on Linux ARM64 (the ZGX) with the
+owner's confirmation there (2026-12-14): both tags verified, no lock changes, installed (`0.1.1.dev0+g04bf731d`),
+`doctor` 23 ok and 2 missing (the aws and gcloud CLIs) with the dRAID maps found, `server_info` at `04bf731d` with tag
+`mcp-stable-20261213b`, neither dirty, an export verified 2 of 2 (SHA-256 and SHA-384, folders 0700 and files 0600).
+**Deployed** on Windows 11 x64 the same way, with the owner's confirmation there: the tag verified again, installed
+from the hashed lock, the tree clean, `doctor` exit 0 (23 ok, 2 missing: aws and OpenZFS), `server_info` at `04bf731d`
+with tag `mcp-stable-20261213b`, an export verified. So the PST/OST fix is live on both; the Windows ARM64 laptop waits
+for its tier 2 on the pair.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261213: 126445a5 (named 2026-12-13)
