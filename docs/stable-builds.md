@@ -116,6 +116,39 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261214: 12cb3eec (named 2026-12-14)
+
+The ninth named build: the fixes of the MCP server's eval round r1214, PST high encryption, and a GUI fix found by
+this build's own tier 1. Commit `12cb3eecaad3c0558f9cbc2edd1546381434d3b6`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `a5b04b7e`, dRAID maps named; `12cb3eec` differs from it only in `tests/test_vhdx.py` | 4,517 passed, 1 failed (that test, below), 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261213b`'s | 560 of 560 | 83 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2` at `12cb3eec`, Postgres given | 4,515 passed, 0 failed, 0 errors, 42 skipped (the same 23 lines as `stable-20261213b`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 58.1 min |
+| Windows 11 ARM64 (the RTX laptop) | per-commit set | the Windows-sensitive tests and `test_vhdx` at `12cb3eec` | 753 passed, 0 failed, 10 skipped | | | 480 s |
+
+**The Mac's one failure** is `test_vhdx`'s parents test, which still asked for a path with a space to be refused:
+`a5b04b7e` (below) let a plain space through, and its lane ran `test_ldm` and `test_gui` but not `test_vhdx`.
+`12cb3eec` changes only that test, which passed there in its lane, on Windows ARM64 and in Windows x64's run.
+
+**How `a5b04b7e` was found:** the Mac's first tier 1 at `e4790b1d` ran short of disk (its first suite part stopped by
+the free-space watcher). Run again with its temp on the external drive "Agent Backup", the GUI refused the
+multi-disk sources of `test_ldm` and `test_spaces`, whose paths now had a space in them. Windows x64's first two runs
+(at `e4790b1d` and `a5b04b7e`) were stopped by its RAM guard when the shared WSL machine there grew by about 3 GB;
+neither is counted. Its suite-only run at `e4790b1d` passed 4,514 with the same 42 skips.
+
+**What it carries since `stable-20261213b`:** PST version 23's node B-tree (`7bf030f3`) and high (cyclic)
+encryption, decoded within the scan's budgets (`e6af7dc4`, `e2dddb87`); `mail --message` keeping the store's other
+messages (`5360b1aa`) and naming one store's message as `STORE#IDENTIFIER` (`80553f2e`, feature
+`mail-message-store`); `text-logs --collapse` folding lines that differ only in a port or counter, never an address
+(`4b189472`, `6c491bb5`); `clock-changes` inferring the steps back no change logged from a log's own record order,
+and naming the logged set-back that explains one (`1f082e16` to `016d8cbc`); `ls` on ext giving no ref to deleted
+names that share an inode (`0a01f1ac`); the GUI opening multi-disk sources whose paths have spaces (`a5b04b7e`);
+`ci.py` stopping a GUI sweep silent for 20 minutes (`ae774071`); Python 3.11 or later (`cde84f0c`); the docs site's
+build tools' advisories cleared (`fcf4494f`).
+
+Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+
 ### stable-20261213b: 04bf731d (named 2026-12-13)
 
 The eighth named build, for one fix: **every named build before it drops the live messages of every PST and OST
