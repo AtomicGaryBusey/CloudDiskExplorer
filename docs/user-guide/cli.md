@@ -1548,7 +1548,9 @@ that inode is a deleted one, its size, times and a fast symlink's target are giv
 number left them (most often this name's); otherwise none are. When several deleted names of the folder give one
 inode, or the name's entry gives another file type than the inode now holds (a file's name on an inode a directory
 holds now: a later file of that number), the inode's size, times, owner and mode are given apart, as
-`inode_fields`, never as the name's own, and with a type that differs nothing is read through it. A note on stderr
+`inode_fields`, never as the name's own, and nothing is read through it for that name either: such a row has no
+`ref`, its inode number in `inode`, to be read as `@N` (which gives its last holder's file; `ext-deleted`'s
+`likely_name` says which name that was). A note on stderr
 counts them. `--no-deleted` leaves
 them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, a root-owned 18-byte
 symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.

@@ -1048,6 +1048,12 @@ def test_deleted_names_that_share_an_inode_number_say_so():
 
     shown = entry_json(rows["other"], "ext", None, False)
     assert shown["ext_recovery"]["inode_fields"]["modified"].startswith("20")       # the API gives them too
+    # the MCP server's round r1214: each name was given the inode as its ref, so opening sh-thd-... read the inode's
+    # last holder (/tmp/37292.c on the web server); now none of the names sharing it has it as its own ref
+    for name in ("notes.txt", "other"):
+        assert rows[name]["ref"] is None and extras[name]["inode"] == facts["inode"]
+        assert f"read the inode as @{facts['inode']}" in extras[name]["carved"]
+    assert all(rows[n]["ref"] is not None for n in rows if n not in ("notes.txt", "other"))
 
 
 def test_a_deleted_inode_whose_size_was_cleared_has_no_size_not_zero():

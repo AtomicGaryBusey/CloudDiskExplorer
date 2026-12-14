@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ls on ext: deleted names sharing an inode no longer read its last holder's file (2026-12-14)
+- A deleted name of a folder's directory blocks that shares its inode number with other such names has no `ref`:
+  opened by it, every such name read the inode's last holder's file. The number stays in `inode`. Asked in the MCP
+  server's round r1214 (the web server's /tmp, inode 1177364).
+
 ### mail: PST high encryption (2026-12-14)
 - A version 23 PST with Outlook's high encryption ([MS-PST] 5.2, `bCryptMethod` 2) has its unused space searched:
   each data block decoded with its BID as the key, from the block map. Checked on test-built PSTs only.

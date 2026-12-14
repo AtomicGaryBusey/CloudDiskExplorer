@@ -1813,8 +1813,14 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                                      "links": held.get("links"), "dtime": held.get("dtime")}
             held = dict(held, size=None, crtime=None, mtime=None, ctime=None, atime=None, uid=None, gid=None,
                         mode_octal=None, links=None, dtime=None)
-            if mismatch:
-                ref = None      # the directory's (or other file's) contents are not this name's
+            # nor is the inode's data given as this name's: opened by ref, every name sharing the inode read its last
+            # holder's file (the MCP server's round r1214: /tmp's sh-thd-2797907191 and others on inode 1177364,
+            # whose last holder ext-deleted names /tmp/37292.c). The number stays in `inode`, to read as @N
+            ref = None
+            if sharing.get(number, 0) > 1:
+                extra["carved"] += (f". Its data is not given as this name's either: read the inode as @{number}, "
+                                    f"which gives its last holder's file; ext-deleted's likely_name says which name "
+                                    f"that was")
         _say_live_namesake(extra, named.get(found["name"]), path)
         out.append(_ext_row(ref, held, path, name, extra, found["type"]))
     note = (f"more deleted names than {MAX_EXT_SLACK_NAMES}, or directory blocks than {MAX_EXT_DIR_BLOCKS}: the "
