@@ -495,3 +495,14 @@ def test_a_pst_with_high_encryption_is_decoded_block_by_block_through_its_map():
     (out,) = pstcarve.as_messages([m], bodies=True)
     assert out["recipients"] == [{"name": "spy", "address": "spy@example.org", "type": "to"}]
     assert not any("encrypted" in n for n in notes)
+    # bounded as the other scans are (the commit security review of e6af7dc4): the bytes decoded count against the
+    # budget, and the scan stops at it, said
+
+    budget = pstcarve.MAX_TOTAL_INFLATED
+    try:
+        pstcarve.MAX_TOTAL_INFLATED = 100
+        notes = []
+        assert [m for m in pstcarve.read(data, notes) if m["subject"] == "It's me"] == []
+        assert any("budget of bytes decoded" in n for n in notes)
+    finally:
+        pstcarve.MAX_TOTAL_INFLATED = budget

@@ -352,8 +352,14 @@ class Store:
             # a data block of an encoded PST is decoded; an internal one (XBLOCK, SLBLOCK: BID bit 2) never is
             if bid & 2 or not self.crypt:
                 return raw
-            return raw.translate(DECODE_COMPRESSIBLE) if self.crypt == 1 else \
-                decode_cyclic(raw, bid) if self.crypt == 2 else raw
+            if self.crypt == 2:
+                # decoded byte by byte: counted against the bytes inflated, so a crafted store's thousands of
+                # blocks cannot make it work without end (the commit security review of e6af7dc4)
+                if self.inflated + len(raw) > MAX_TOTAL_INFLATED:
+                    return None
+                self.inflated += len(raw)
+                return decode_cyclic(raw, bid)
+            return raw.translate(DECODE_COMPRESSIBLE) if self.crypt == 1 else raw
         if self.inflated > MAX_TOTAL_INFLATED:
             return None
         engine = zlib.decompressobj()
@@ -561,17 +567,28 @@ def blocks(data: bytes, notes: list, encoded: bool = False):
         yield at, "decoded" if encoded else "as stored", block.translate(DECODE_COMPRESSIBLE) if encoded else block
 
 
-def _cyclic_blocks(store: "Store"):
+def _cyclic_blocks(store: "Store", notes: list):
     """(offset, decoded data) of each data block of a high-encrypted store's map that decodes to a heap-on-node
-    holding a property context: the candidates the signature scan finds in the other stores."""
+    holding a property context: the candidates the signature scan finds in the other stores. As bounded as that scan:
+    MAX_RAW_BLOCKS candidates, and the bytes decoded counted with the bytes inflated (MAX_TOTAL_INFLATED)."""
+    looked = 0
     for bid, (start, size, _inflated) in sorted(store.blocks.items(), key=lambda kv: kv[1][0]):
         if bid & 2 or size < 12:
             continue
+        looked += 1
+        if looked > MAX_RAW_BLOCKS:
+            notes.append("the unused-space scan stopped at its budget of uncompressed blocks")
+            return
         head = decode_cyclic(store.data[start:start + 4], bid)
         if head[2] == HN_SIGNATURE and head[3] == PC_SIGNATURE:
             block = store.block(bid)
-            if block is not None:
-                yield start, block
+            if block is None:
+                if store.inflated + size > MAX_TOTAL_INFLATED:
+                    notes.append("the unused-space scan stopped at its budget of bytes decoded: the rest was not "
+                                 "looked at")
+                    return
+                continue
+            yield start, block
 
 
 def read(data: bytes, notes: list) -> list[dict]:
@@ -589,7 +606,7 @@ def read(data: bytes, notes: list) -> list[dict]:
     # high encryption ([MS-PST] 5.2) is keyed by each block's BID, so its blocks cannot be found by an encoded
     # signature: they are taken from the block map (each known by its trailer, which gives the BID) and decoded
     found_blocks = (blocks(data, notes, encoded=crypt == 1) if crypt != 2 else
-                    ((start, "decoded", block) for start, block in _cyclic_blocks(store)))
+                    ((start, "decoded", block) for start, block in _cyclic_blocks(store, notes)))
     for at, how, block in found_blocks:
         try:
             heap = Heap(block)
