@@ -3206,6 +3206,15 @@ time (empty for the last), `clock_moved_seconds` (how far the change moved the c
 time recorded inside a window was written on the clock that change set. Which clock was right is what
 `wrong_since`, `already_past_old` and `stamped_early` weigh; the windows only say which times one change touched.
 
+**Set-backs no change logged.** A log writes its records in order, so a later record stamped more than two minutes
+before the one written just before it means the clock was set back between them, and no change says so. Where no
+logged change set the clock to about then, each such step is a row of its own, after the logged ones: `source` `no
+change logged: the log's own records step back`, `old_time` and `new_time` the two records' times, `record` empty and
+`reason` naming both records. At a boot (an `event log started` within the next few records) the reason says the
+session before it most likely ran fast and was set right as it started, which a virtual machine's time sync does
+without a change logged. Each is an inference from record order. They count in `summary.unlogged_steps` and have
+windows of their own in `summary.affected_windows`; at most 200 a log are listed.
+
 Columns not named above: `logged`, `new_time`, `source`, `user`, `log` and `record` beside `old_time`, `reason` and `process`.
 
 ### packages

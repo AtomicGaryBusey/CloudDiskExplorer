@@ -61,7 +61,8 @@ def test_logons_and_shutdowns_inside_a_jumps_window_are_flagged(monkeypatch):
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
-    rows = list(result.rows)
+    # the logged changes (record 7's 10:05 after record 6's 13:00 is a step back of its own, said apart)
+    rows = [r for r in result.rows if not r["source"].startswith("no change logged")]
     assert all(r["events_in_window"].startswith("2: ") for r in rows)          # the jump, as each log records it
     assert "event log started (6005) at 2015-03-23T09:30" in rows[0]["events_in_window"]
     assert "logon (4624) at 2015-03-23T10:00" in rows[0]["events_in_window"]
@@ -380,3 +381,38 @@ def test_one_change_from_both_logs_is_one_row_and_the_windows_are_given(monkeypa
     assert first["from"].startswith("2021-04-30T00:58:42") and first["until"].startswith("2021-05-01T10:00:00")
     assert first["clock_moved_seconds"] == 18003 and second["clock_moved_seconds"] == -7200 and second["until"] is None
     assert any("both rows kept, each naming the other in also_in" in n for n in result.notes)
+
+
+def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeypatch):
+    """The MCP server's rounds r1212 and r1214: a guest VM's sessions that ran fast with no logged correction. A log
+    writes its records in order, so a later record stamped well before the one before it is a set-back no change
+    logged; at a boot (event log started), the session before most likely ran fast. A logged change that set the
+    clock to about then explains a step, which is then not listed."""
+    def at(hour, minute=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    system = [event(1, "EventLog", 6005, at(9)), event(2, "Service Control Manager", 7036, at(11)),
+              event(3, "EventLog", 6006, at(12)),                       # the session ran to 12:00, 2 h fast
+              event(4, "EventLog", 6005, at(10)),                       # the next boot: 10:00, set right silently
+              event(5, "Service Control Manager", 7036, at(10, 5)),
+              event(6, "Microsoft-Windows-Kernel-General", 1, at(9, 50),  # a logged set-back to 09:50:
+                    {"OldTime": at(10, 6), "NewTime": at(9, 50)}),       # explains the next step
+              event(7, "Service Control Manager", 7036, at(9, 51))]
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": system}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    (step,) = [r for r in rows if r["source"] == "no change logged: the log's own records step back"]
+    assert (step["old_time"][:19], step["new_time"][:19], step["jump_seconds"]) == (
+        "2021-07-03T12:00:00", "2021-07-03T10:00:00", -7200.0)
+    assert "at a boot, so the session before it most likely ran fast" in step["reason"]
+    assert "record 3 is stamped" in step["reason"] and step["record"] is None
+    assert result.summary["unlogged_steps"] == 1
+    assert any(w["change"].startswith("no change logged") and w["clock_moved_seconds"] == -7200
+               for w in result.summary["affected_windows"])
+    assert any("1 step(s) back in a log's own record order" in n for n in result.notes)

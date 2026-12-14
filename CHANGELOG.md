@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: set-backs no change logged (2026-12-14)
+- A step back in a log's own record order that no logged change explains is a row of its own; at a boot, the
+  session before it most likely ran fast (a VM's time sync sets the clock right silently). Asked in the MCP server's
+  rounds r1212 and r1214.
+
 ### text-logs: --collapse folds lines that differ only in a connection's port (2026-12-14)
 - Lines that differ only in the port after "port " (sshd's) fold into one row, whose note lists every port folded;
   no other number is set aside. Asked in the MCP server's round r1214; narrowed the same day by its commit security

@@ -7811,6 +7811,8 @@ def run_shellbags(session, opts, log) -> Result:
 
 CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
                  "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record"]
+UNLOGGED_STEP_NS = 120_000_000_000   # a log's records stepping back this far in record order, with no change logged
+MAX_UNLOGGED_STEPS = 200             # such steps listed per log
 CLOCK_SAME_NS = 2_000_000_000   # a change's old and new times from both logs within this of each other: one change
 STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
 
@@ -7943,6 +7945,49 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
                                  "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
                                 old, new))
+        # Steps back no change explains: a log writes its records in order, so a later record stamped well before the
+        # one before it means the clock was set back between them with no change logged, as a VM's time sync does at
+        # boot after a session that ran fast (the MCP server's rounds r1212 and r1214: "sessions with no logged
+        # correction"). An inference from record order, said as one; a logged change near it explains it.
+        logged_new = sorted(new for _, _, new in changes if new is not None)
+        starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
+        unlogged = 0
+        steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
+        for path, records_times in written.items():
+            ordered_rt = sorted((rn, t) for rn, t in records_times if rn is not None and t is not None)
+            listed_here = 0
+            for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
+                if t1 - t2 <= UNLOGGED_STEP_NS:
+                    continue
+                at = bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS)
+                if at < len(logged_new) and logged_new[at] <= t1 + UNLOGGED_STEP_NS:
+                    continue            # a logged change set the clock to about then: explained
+                if listed_here >= MAX_UNLOGGED_STEPS:
+                    problems.append(f"{cli._printable(path)}: more than {MAX_UNLOGGED_STEPS} steps back with no "
+                                    f"change logged: the rest are not listed")
+                    break
+                listed_here += 1
+                unlogged += 1
+                boot = any((path, n) in starts_at for n in range(r2, r2 + 5))
+                steps.append(({"logged": None, "old_time": _ns_text(t1), "new_time": _ns_text(t2),
+                                 "jump_seconds": round((t2 - t1) / 1e9, 3), "large": True, "wrong_since": None,
+                                 "logged_again": None, "already_past_old": None, "slow_since": None,
+                                 "stamped_early": None, "past_old_by": None, "events_in_window": None,
+                                 "also_in": None, "source": "no change logged: the log's own records step back",
+                                 "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
+                                            f"{_ns_text(t2)}" + (": at a boot, so the session before it most likely "
+                                                                 "ran fast and was set right as it started, with no "
+                                                                 "change logged (a virtual machine's time sync does "
+                                                                 "so)" if boot else ": set back with no change "
+                                                                                    "logged") + "; an inference "
+                                            "from the order the log wrote its records"),
+                                 "process": None, "user": None, "log": path, "record": None}, t1, t2))
+        result.summary["unlogged_steps"] = unlogged
+        if unlogged:
+            result.notes.append(f"{unlogged} step(s) back in a log's own record order that no logged change "
+                                f"explains (source \"no change logged: ...\"): the clock was set back with no change "
+                                f"logged; at a boot, the session before most likely ran fast. Each is an inference "
+                                f"from record order")
         # A record with no record number or no time (a crafted or damaged one) takes no part in any order below: it
         # was sorted and compared, and aborted the analysis (the adversarial review of 2026-11-12)
         events = [e for e in events if e[0] is not None]
@@ -8090,9 +8135,10 @@ def run_clock_changes(session, opts, log) -> Result:
         # Each large change's window: from it to the next large change, the times written on the clock it set,
         # moved by jump_seconds from the clock before it: which times a change touched, in wall-clock terms (the MCP
         # server's round r1212: which of my times are shifted, and by how much)
-        bigs = sorted(((old, new, c) for k, (c, old, new) in enumerate(changes)
-                       if k not in merged and c["large"] and old is not None and new is not None),   # a change once
-                      key=lambda t: (t[2]["logged"] or "", t[2]["record"] or 0))
+        bigs = sorted([(old, new, c) for k, (c, old, new) in enumerate(changes)
+                       if k not in merged and c["large"] and old is not None and new is not None]   # a change once
+                      + [(old, new, c) for c, old, new in steps],          # and each step back no change explains
+                      key=lambda t: (t[2]["logged"] or t[2]["new_time"] or "", t[2]["record"] or 0))  # steps: no record
         windows = []
         for k, (old, new, c) in enumerate(bigs):
             until = bigs[k + 1][0] if k + 1 < len(bigs) else None
@@ -8122,6 +8168,8 @@ def run_clock_changes(session, opts, log) -> Result:
                     change["events_in_window"] = f"{end - start}: {shown}" + (
                         "; ..." if end - start > MAX_EVENTS_SHOWN else "")
             yield change
+        for step_row, _, _ in steps:       # after the logged changes: inferred from record order, said as such
+            yield step_row
         flagged, reach = 0, 0
         for start, end in sorted(spans):  # the union of the windows' index ranges
             if end > reach:
