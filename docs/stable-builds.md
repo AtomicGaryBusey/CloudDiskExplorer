@@ -126,6 +126,7 @@ this build's own tier 1. Commit `12cb3eecaad3c0558f9cbc2edd1546381434d3b6`.
 | macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `a5b04b7e`, dRAID maps named; `12cb3eec` differs from it only in `tests/test_vhdx.py` | 4,517 passed, 1 failed (that test, below), 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261213b`'s | 560 of 560 | 83 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2` at `12cb3eec`, Postgres given | 4,515 passed, 0 failed, 0 errors, 42 skipped (the same 23 lines as `stable-20261213b`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 58.1 min |
 | Windows 11 ARM64 (the RTX laptop) | per-commit set | the Windows-sensitive tests and `test_vhdx` at `12cb3eec` | 753 passed, 0 failed, 10 skipped | | | 480 s |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5` at the tag, verified against its own signers file | 4,510 passed, 0 failed, 0 errors, 47 skipped (the same set as `stable-20261213b`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 18.9 min |
 
 **The Mac's one failure** is `test_vhdx`'s parents test, which still asked for a path with a space to be refused:
 `a5b04b7e` (below) let a plain space through, and its lane ran `test_ldm` and `test_gui` but not `test_vhdx`.
