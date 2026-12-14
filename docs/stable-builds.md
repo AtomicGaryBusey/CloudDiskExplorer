@@ -155,6 +155,11 @@ macOS and Windows x64.
 **Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-14): both tags verified,
 installed from the hashed lock, the tree clean (`0.1.1.dev0+g12cb3eec`), `doctor` exit 0 (23 ok, 2 missing: aws and
 the dRAID maps), `server_info` at `12cb3eec` with tag `mcp-stable-20261214`, not dirty, an export verified.
+**Deployed** on Linux ARM64 (the ZGX) the same way, with the owner's confirmation there: both tags verified, the
+lock's only changes (`requires-python >=3.11`, pycparser's marker) no effect on its Python 3.14.6, installed
+(`0.1.1.dev0+g12cb3eec`), `doctor` 23 ok and 2 missing (the aws and gcloud CLIs) with the dRAID maps found,
+`server_info` at `12cb3eec` with tag `mcp-stable-20261214`, not dirty, an export verified 2 of 2 (SHA-256 and SHA-384,
+folders 0700 and files 0600).
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
