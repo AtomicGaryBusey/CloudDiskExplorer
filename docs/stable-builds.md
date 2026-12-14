@@ -116,6 +116,35 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261213b: 04bf731d (named 2026-12-13)
+
+The eighth named build, for one fix: **every named build before it drops the live messages of every PST and OST
+`mail` reads with libpff** (from f7d61f42, 2026-11-11: each message carries a `note` field, and the reader took each
+message for a note of its own; a store's messages came back as that many `None` notes, and only those recovered from
+its unused space were listed). Found on a real PST Outlook made on Windows 11. Treat a "no live mail" finding from a
+PST or OST on `stable-20261204` to `stable-20261213` as unreliable. Commit
+`04bf731db53c68dd483b4140fb55ad6607e10074`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.2) | 1 | `tools/ci.py run` at `04bf731d`, dRAID maps named; the sweep rerun alone (`--skip suite,validation,docs`) after the first run's sweep hung | 4,510 passed, 0 failed, 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, passed | 560 of 560 (the rerun) | suite 33 min, sweep 10 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 5` at `04bf731d`, Postgres given | 4,507 passed, 0 failed, 0 errors, 42 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261213`'s | 560 of 560 | 35.6 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (to be run on the pair) | | | | |
+| Linux ARM64 (the ZGX) | 2 | (not asked) | | | | |
+
+**The Mac's first sweep hung** after its `recycle_bin` step, at both window sizes, for about seven hours: the
+browsers idle and Playwright waiting on them, its 30-second timeouts never firing. Stopped, the sweep run again alone
+at the same commit passed 560 of 560, as Windows x64's did; not seen before, not understood, left in TODO. Windows
+x64's one new skip is the real version 23 PST's test, whose file is kept on the Mac (it holds an account's address);
+it ran and passed on the Mac.
+
+**What it carries since `stable-20261213`:** the mail fix above and PST version 23's encoded unused space
+(`04bf731d`); `search-index` on Windows 11's `Windows.db` (not yet checked on a real Windows 11 index: one on the
+Windows ARM64 laptop could not be copied for it); `carve --free-only`; `diff-root`'s `images=1` for the MCP server;
+the GUI's Forté Agent menu item; the CLI docs' JSON keys named.
+
+Not verified: what no run covered (the cloud commands against live accounts).
+
 ### stable-20261213: 126445a5 (named 2026-12-13)
 
 The seventh named build: every ask of the MCP server's eval round r1212, paired by the owner's choice with an

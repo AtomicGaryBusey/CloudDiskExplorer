@@ -554,6 +554,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 
 ## Feature candidates
 
+- **The Mac's GUI sweep hung for seven hours** (2026-12-13, `tools/ci.py run` at 04bf731d): after the `recycle_bin`
+  step at both sizes, the browsers idle and Playwright waiting, its timeouts never firing; run again alone it passed
+  560 of 560. Not understood. Next time, sample the process and keep Playwright's trace before stopping it.
 - **tests/test_gui.py::test_browse_download_export[False] failed once with a KeyError ('/bi...')** (2026-10-21, in a
   run of test_gui.py with test_secreview_gui.py and others), then passed in five runs of the same files: not
   understood yet; the traceback was not kept. Next time, keep it (`-x --tb=long`).

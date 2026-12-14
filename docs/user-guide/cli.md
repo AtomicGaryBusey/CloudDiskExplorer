@@ -2987,7 +2987,8 @@ under it. Windows 11's is read from the image as it is, streamed (a desktop's ra
 `WorkId` of its `SystemIndex_1_PropertyStore` table, each property named by `SystemIndex_1_PropertyStore_Metadata`,
 the same properties as the older index's; a `Windows.db-wal` beside it is applied, said in a note. One larger than 1 GiB, whose header is not a write-ahead log's or whose page size SQLite cannot have, or with which the database cannot be read, is left out and said, and the database read without it. Its layout is as
 Stroz Friedberg's sidr, dissect.target and SQLECmd's map read it; no Windows 11 image's index has been checked here
-yet (feature `search-index-windows-db`). The index holds
+yet: a real one on a Windows 11 ARM64 laptop could not be copied for it (`esentutl /y /vss` refused it, 2026-12-13)
+(feature `search-index-windows-db`). The index holds
 files and folders (`store` `file`), Outlook folders, messages and attachments (`mapi15`), Internet Explorer history
 (`iehistory`), Sticky Notes and offline files (`csc`), and keeps an item after it is deleted from the volume or the
 mail store, until the index is updated: on the Data Leakage PC it holds the message "RE: Last request" from spy
