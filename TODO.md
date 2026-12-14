@@ -654,6 +654,12 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   `gcloud.cmd`), which cdexp does not run with arguments (cmd.exe reads them as commands; 81cce82f). To support
   them, run each CLI's own Python entry point (the Azure CLI's `..\python.exe -IBm azure.cli`, the Cloud SDK's
   bundled Python with `lib\gcloud.py`), found from the batch file's folder; needs a Windows machine with each CLI.
+- **The MCP server's eval round r1214 (2026-12-14, on stable-20261213b; the Outlook fix confirmed on the Data Leakage
+  PC's OST: 14 live messages in their folders, 4 recovered, 1 index-only).** 1. (done: 5360b1aa) mail's `message` and the
+  index cross-check; 2. (done: 4b189472, narrowed in 6c491bb5) text-logs `collapse` and a connection's port; 3. ext
+  slack rows on ls showing another file's inode fields (waiting on the MCP session: which volume and path); 4. mbox
+  identifiers per store (waiting: `message` as STORE#ID, or identifiers made unique); 5. (done: 1f082e16, then
+  3927c8b6, ace078ff and 016d8cbc after four commit security reviews) clock set-backs no change logged.
 - **The MCP server's eval round r1212 (2026-12-12, the deployed pair stable-20261212 + mcp-stable-20261212, 3 runs of
   the 6 cases, opus-5-5; asked coverage 26/26 in all 3, unasked 2.17, no leaks, no invented facts, no hash slips; 30.8
   min a set from 48.8, the W10 index 44-48 s from 141-147 s; evidence in the server's private eval data,
