@@ -160,6 +160,10 @@ lock's only changes (`requires-python >=3.11`, pycparser's marker) no effect on 
 (`0.1.1.dev0+g12cb3eec`), `doctor` 23 ok and 2 missing (the aws and gcloud CLIs) with the dRAID maps found,
 `server_info` at `12cb3eec` with tag `mcp-stable-20261214`, not dirty, an export verified 2 of 2 (SHA-256 and SHA-384,
 folders 0700 and files 0600).
+**Deployed** on Windows 11 ARM64 (the RTX laptop) after its tier 2, with the owner's confirmation there: the tag
+verified, installed with `--require-hashes`, the checkout clean at the tag, `doctor` exit 0 (20 ok, 2 optional
+missing), `server_info` at `12cb3eec`, not dirty, an export verified (SHA-256). So it is live on all three of the
+other machines.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
