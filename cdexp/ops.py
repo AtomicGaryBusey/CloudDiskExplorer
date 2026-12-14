@@ -7812,6 +7812,7 @@ def run_shellbags(session, opts, log) -> Result:
 CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
                  "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record"]
 UNLOGGED_STEP_NS = 120_000_000_000   # a log's records stepping back this far in record order, with no change logged
+MAX_STEP_CANDIDATES = 64             # logged set-backs looked at for one step, at most
 MAX_UNLOGGED_STEPS = 200             # such steps listed per log
 CLOCK_SAME_NS = 2_000_000_000   # a change's old and new times from both logs within this of each other: one change
 STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
@@ -7954,7 +7955,17 @@ def run_clock_changes(session, opts, log) -> Result:
         set_backs = sorted(((new, c, old) for c, old, new in changes
                             if new is not None and old is not None and new < old and c["large"]), key=lambda t: t[0])
         logged_new = [new for new, _, _ in set_backs]
-        used: set = set()               # each logged set-back explains one step at most
+        # each logged set-back explains one step at most: following[i] leads past the used ones (path-halved), so a
+        # log of many set-backs to one time is not looked through again for every step (the commit security review
+        # of ace078ff: the used ones were rescanned, quadratic)
+        following = list(range(len(set_backs) + 1))
+
+        def unused(i):
+            while following[i] != i:
+                following[i] = following[following[i]]
+                i = following[i]
+            return i
+        capped_candidates = 0
         starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
         unlogged = 0
         steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
@@ -7968,27 +7979,29 @@ def run_clock_changes(session, opts, log) -> Result:
                 # a logged set-back explains a step only when it fits both ends: its new time within two minutes of
                 # the later record's, and the clock it set back from no earlier than the earlier record (the commit
                 # security review of 3927c8b6: the new time alone matched, so a crafted change hid a real step)
+                # ... and the change's jump matches the records' step (within two minutes): its new time near the
+                # later record's and its old one, so, near the earlier's (the review of ace078ff: an old time merely
+                # no earlier than the first record's let a jump of any size explain the step)
                 explained = None
-                at = bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS)
+                at, looked = unused(bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS)), 0
                 while at < len(logged_new) and logged_new[at] <= t2 + UNLOGGED_STEP_NS:
-                    change, old = set_backs[at][1], set_backs[at][2]
-                    if old >= t1 - UNLOGGED_STEP_NS and at not in used:
-                        used.add(at)
-                        explained = (change, old, set_backs[at][0])
+                    if looked >= MAX_STEP_CANDIDATES:
+                        capped_candidates += 1
                         break
-                    at += 1
+                    looked += 1
+                    change, old, new_at = set_backs[at][1], set_backs[at][2], set_backs[at][0]
+                    if abs((old - new_at) - (t1 - t2)) <= UNLOGGED_STEP_NS:
+                        following[at] = at + 1
+                        explained = (change, old, new_at)
+                        break
+                    at = unused(at + 1)
                 unlogged += explained is None      # every unexplained step counted, listed or not
                 kind = explained is not None
                 if listed[kind] >= MAX_UNLOGGED_STEPS:
                     unlisted[kind] += 1
                     continue
                 listed[kind] += 1
-                mismatch = None
                 if explained is not None:
-                    logged_jump, seen_jump = explained[1] - explained[2], t1 - t2
-                    if abs(logged_jump - seen_jump) > UNLOGGED_STEP_NS:
-                        mismatch = (f"; the change set the clock back {logged_jump / 1e9:.0f} s and the records "
-                                    f"step back {seen_jump / 1e9:.0f} s")
                     explained = explained[0]
                 boot = any((path, n) in starts_at for n in range(r2, r2 + 5))
                 steps.append(({"logged": None, "old_time": _ns_text(t1), "new_time": _ns_text(t2),
@@ -7997,8 +8010,7 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "stamped_early": None, "past_old_by": None, "events_in_window": None,
                                  "also_in": None,
                                  "source": ("the log's own records step back, as a logged change set back: "
-                                            f"{explained['source']} (record {explained['record']})"
-                                            + (mismatch or "")) if explained
+                                            f"{explained['source']} (record {explained['record']})") if explained
                                  else "no change logged: the log's own records step back",
                                  "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
                                             f"{_ns_text(t2)}" + (": at a boot, so the session before it most likely "
@@ -8015,6 +8027,9 @@ def run_clock_changes(session, opts, log) -> Result:
                                     + f" not listed (at most {MAX_UNLOGGED_STEPS} of each kind a log; "
                                       f"summary.unlogged_steps counts every one unexplained)")
         result.summary["unlogged_steps"] = unlogged
+        if capped_candidates:
+            problems.append(f"{capped_candidates} step(s) back had more than {MAX_STEP_CANDIDATES} logged set-backs to "
+                            f"about their time: the rest were not looked at, and such a step is counted unexplained")
         if unlogged:
             result.notes.append(f"{unlogged} step(s) back in a log's own record order that no logged change "
                                 f"explains (source \"no change logged: ...\"): the clock was set back with no change "

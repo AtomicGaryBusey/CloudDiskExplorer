@@ -3208,17 +3208,17 @@ time recorded inside a window was written on the clock that change set. Which cl
 
 **Set-backs no change logged.** A log writes its records in order, so a later record stamped more than two minutes
 before the one written just before it means the clock was set back between them, and no change says so. Where no
-logged set-back (a large change to an earlier time) fits it at both ends, setting the clock to within two minutes of
-the later record's time from a clock no earlier than the earlier record's (each change fitting one step at most),
-each such step is a row of its own, after the logged ones: `source` `no change logged: the log's own records step
+logged set-back (a large change to an earlier time) fits it, setting the clock to within two minutes of the later
+record's time by a jump within two minutes of the step's (each change fitting one step at most, and at most 64 looked
+at for one step, said when that is reached), each such step is a row of its own, after the logged ones: `source` `no change logged: the log's own records step
 back`, `old_time` and `new_time` the two records' times, `record` empty and
 `reason` naming both records. At a boot (an `event log started` within the next few records) the reason says the
 session before it most likely ran fast and was set right as it started, which a virtual machine's time sync does
 without a change logged. Each is an inference from record order. They count in `summary.unlogged_steps` and are
 listed apart in `summary.inferred_windows` (`from`, `clock_moved_seconds`, `log`, and `explained_by`), never in the
 logged changes' windows. A step a logged set-back explains is listed too, its `source` naming that change's record,
-and where the change's jump and the records' step differ by more than two minutes it says both, so a crafted change
-record cannot make a step disappear unseen. At most 200 steps of each kind a log are listed, a note counting the rest;
+so a crafted change record cannot make a step disappear unseen; a change whose jump is not the step's explains
+nothing. At most 200 steps of each kind a log are listed, a note counting the rest;
 `summary.unlogged_steps` counts every unexplained one, listed or not.
 
 Columns not named above: `logged`, `new_time`, `source`, `user`, `log` and `record` beside `old_time`, `reason` and `process`.

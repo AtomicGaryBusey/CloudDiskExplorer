@@ -436,16 +436,22 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
     list(result.rows)
     assert result.summary["unlogged_steps"] == 1
-    # one change explains one step: the second step to the same time stays unexplained; a jump that differs is said
+    # one change explains one step: the second step of the same size stays unexplained; a change whose jump differs
+    # from the step's by more than two minutes explains nothing (the commit security review of ace078ff)
     twice = [event(1, "EventLog", 6005, at(14)), event(2, "EventLog", 6005, at(10)),
-             event(3, "EventLog", 6005, at(14, 30)), event(4, "EventLog", 6005, at(10, 1)),
-             event(5, "Microsoft-Windows-Kernel-General", 1, at(10, 2), {"OldTime": at(15), "NewTime": at(10)})]
+             event(3, "EventLog", 6005, at(14, 1)), event(4, "EventLog", 6005, at(10, 1)),
+             event(5, "Microsoft-Windows-Kernel-General", 1, at(10, 2), {"OldTime": at(14), "NewTime": at(10)})]
     logs["/Windows/System32/winevt/Logs/System.evtx"] = twice
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
     rows = list(result.rows)
     assert result.summary["unlogged_steps"] == 1
-    (said,) = [r for r in rows if r["source"].startswith("the log's own records step back, as")]
-    assert "the change set the clock back 18000 s and the records step back 14400 s" in said["source"]
+    assert len([r for r in rows if r["source"].startswith("the log's own records step back, as")]) == 1
+    other_size = [event(1, "EventLog", 6005, at(14)), event(2, "EventLog", 6005, at(10)),
+                  event(3, "Microsoft-Windows-Kernel-General", 1, at(10, 2), {"OldTime": at(15), "NewTime": at(10)})]
+    logs["/Windows/System32/winevt/Logs/System.evtx"] = other_size
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    list(result.rows)
+    assert result.summary["unlogged_steps"] == 1             # a 5-hour set-back does not explain a 4-hour step
     # each kind its own cap, and every unexplained step counted past it
     monkeypatch.setattr(ops, "MAX_UNLOGGED_STEPS", 1)
     many = [event(n, "EventLog", 6005, at(12 if n % 2 else 9, n)) for n in range(1, 8)]
@@ -463,3 +469,35 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     list(result.rows)
     assert result.summary["unlogged_steps"] == 1
     assert any("1 step(s) back in a log's own record order" in n for n in result.notes)
+
+
+def test_many_set_backs_to_one_time_are_not_looked_through_again_for_every_step(monkeypatch):
+    """The commit security review of ace078ff: a crafted log of many set-backs to one time made each step look through
+    all of them again. The used ones are skipped and at most MAX_STEP_CANDIDATES are looked at for a step, said."""
+    import time
+
+    def at(minute):
+        return datetime.datetime(2021, 7, 3, 10, 0, tzinfo=UTC) + datetime.timedelta(minutes=minute)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    records, n = [], 1
+    for _ in range(3000):                 # 3,000 set-backs of an hour to 10:00, none the size of the steps below
+        records.append(event(n, "Microsoft-Windows-Kernel-General", 1, at(0),
+                             {"OldTime": at(60), "NewTime": at(0)}))
+        n += 1
+    for _ in range(3000):                 # 3,000 steps of two hours back to 10:00
+        records.append(event(n, "EventLog", 6005, at(120)))
+        records.append(event(n + 1, "EventLog", 6005, at(0)))
+        n += 2
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": records}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    began = time.perf_counter()
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    list(result.rows)
+    assert time.perf_counter() - began < 30
+    assert result.summary["unlogged_steps"] == 3000           # none of an hour explains a step of two
+    assert any(f"more than {ops.MAX_STEP_CANDIDATES} logged set-backs" in n for n in result.notes)
