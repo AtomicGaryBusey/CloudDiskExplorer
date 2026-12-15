@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### APFS/HFS+: an inline-compressed file over 64 KiB reads right past its first block (2026-12-15)
+- **Fixed:** a compressed file whose data is inline in its decmpfs attribute read its first bytes again for every
+  64 KiB block after the first, and a read of two blocks gave double the length. It is decompressed once and read from
+  the offset asked. The engineering review's D-514.
+
 ### A composite source's URLs are redacted whole: no signature in manifests or messages (2026-12-15)
 - **Fixed (security):** a disk source such as `inner:https://...?sig=...` or `chain:URL+URL` could show part or all
   of its SAS signature: the GUI's export wrote it unredacted into every manifest row (only a source starting with

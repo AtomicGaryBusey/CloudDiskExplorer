@@ -183,3 +183,24 @@ def test_the_python_decoder_holds_a_crafted_block_to_its_size_while_decoding():
     with pytest.raises(ValueError, match="larger than LZFSE writes"):
         lzfsepy.decompress(b"bvxn" + struct.pack("<II", 1 << 20, 16) + bytes(16))
     assert lzfsepy.DEFAULT_LIMIT == 64 << 20
+
+
+def test_an_inline_file_over_one_block_reads_from_where_it_is_asked():
+    """The engineering review's D-514 (2026-12-15): for an inline compressed file (decmpfs data in the attribute, no
+    resource fork) every block's turn appended the whole decompressed data from its start, so a read of the second
+    64 KiB gave the first bytes again and a two-block read gave double the length. It is decompressed once and read
+    from the offset asked."""
+    import types
+
+    from dissect.apfs import stream
+    from dissect.apfs.c_apfs import c_apfs
+
+    applecompress.patch()
+    payload = bytes(random.Random(14).getrandbits(8) for _ in range(70400))       # not periodic
+    fake = types.SimpleNamespace(_header=types.SimpleNamespace(algorithm=c_apfs.DECMPFS_LZVN_ATTR,
+                                                               uncompressed_size=len(payload)),
+                                 _fork=None, _data=b"\x06" + payload, align=65536)
+    read = stream.DecmpfsStream._read
+    assert read(fake, 65536, 65536) == payload[65536:]
+    assert read(fake, 0, 131072) == payload
+    assert read(fake, 0, 65536) == payload[:65536]

@@ -103,27 +103,34 @@ def patch() -> None:
         if algorithm not in lzvn_kinds and algorithm not in lzfse_kinds:
             return original(self, offset, length)
         total = self._header.uncompressed_size
+
+        def decoded(chunk: bytes, size: int) -> bytes:
+            if algorithm in lzvn_kinds:
+                data = chunk[1:] if chunk[0] == 0x06 else lzvn(chunk, size)
+                return data if data is not None else py_lzvn.decompress(chunk)
+            data = chunk[1:] if chunk[0] == 0xFF else lzfse(chunk, size)
+            return data if data is not None else py_lzfse.decompress(chunk)
+
+        if self._fork is None:
+            # inline: one compressed whole in the attribute, decompressed once and read from where asked (each
+            # block's turn appended the whole of it from its start: the engineering review's D-514, a read past the
+            # first 64 KiB of an inline file over that size gave its first bytes again)
+            if not self._data:
+                raise stream.Error("empty compressed data")
+            whole = getattr(self, "_cdexp_inline", None)
+            if whole is None:
+                whole = self._cdexp_inline = decoded(self._data, total)
+            return whole[offset:offset + length]
         result = []
         block = offset // self.align
         while length > 0:
-            if self._fork is not None:
-                entry_offset, entry_length = self._entries[block]
-                self._fork.seek(entry_offset)
-                chunk = self._fork.read(entry_length)
-            else:
-                chunk = self._data
+            entry_offset, entry_length = self._entries[block]
+            self._fork.seek(entry_offset)
+            chunk = self._fork.read(entry_length)
             size = min(self.align, total - block * self.align)
             if not chunk:
                 raise stream.Error(f"empty compressed chunk {block}")
-            if algorithm in lzvn_kinds:
-                data = chunk[1:] if chunk[0] == 0x06 else lzvn(chunk, size)
-                if data is None:
-                    data = py_lzvn.decompress(chunk)
-            else:
-                data = chunk[1:] if chunk[0] == 0xFF else lzfse(chunk, size)
-                if data is None:
-                    data = py_lzfse.decompress(chunk)
-            result.append(data)
+            result.append(decoded(chunk, size))
             offset += self.align
             length -= min(self.align, length)
             block += 1
