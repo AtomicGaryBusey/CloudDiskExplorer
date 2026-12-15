@@ -415,3 +415,19 @@ def test_the_summary_counts_each_user_agent_by_conversations(monkeypatch):
     (agent,) = result.summary["user_agents"]
     assert agent["agent"].startswith("curl/") and agent["flows"] == 2
     assert sum(1 for r in rows if r["kind"] == "flow" and r["user_agents"]) == 2   # the rows keep theirs
+
+
+def test_a_dns_answer_cut_short_keeps_the_answers_before_it():
+    """The engineering review's D-406 (2026-12-15): an A record whose four address bytes were cut short (a capture's
+    snap length) raised AddressValueError, and the whole capture file was 'not read'. The answers before the cut are
+    kept; the cut one is not read."""
+    import struct
+
+    from cdexp import pcap
+
+    name = b"\x07example\x03com\x00"
+    header = struct.pack(">HHHHHH", 1, 0x8180, 1, 2, 0, 0)
+    question = name + struct.pack(">HH", 1, 1)
+    first = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([192, 0, 2, 1])
+    cut = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([192, 0])          # 2 of its 4 bytes
+    assert pcap.dns(header + question + first + cut) == [("dns answer", "example.com -> 192.0.2.1")]

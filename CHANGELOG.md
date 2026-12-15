@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### pcap: a DNS answer cut short no longer loses the whole capture (2026-12-15)
+- **Fixed:** an A or AAAA answer whose address was cut short (a capture's snap length, or damage) raised an error and
+  the whole capture file was reported not read. The answers before it are kept. The engineering review's D-406.
+
 ### browser-history: a time before 1970 no longer loses an index.dat on Windows (2026-12-15)
 - **Fixed:** on Windows, an Internet Explorer `index.dat` with any time between 1601 and 1970 lost all its events:
   Windows refuses such times in `fromtimestamp`, and the None that followed was sliced. Times are now made from the

@@ -325,6 +325,11 @@ def dns(payload: bytes) -> list[tuple[str, str]]:
             if name is None or at + 10 > len(payload):
                 break
             rtype, _class, _ttl, length = struct.unpack_from(">HHIH", payload, at)
+            if at + 10 + length > len(payload):
+                # an answer cut short (a capture's snap length, or damage): the answers before it are kept, this one
+                # and the rest are not read, never an error that loses the whole capture (the engineering review's
+                # D-406: a cut A record raised AddressValueError and the file was "not read")
+                break
             value = payload[at + 10:at + 10 + length]
             at += 10 + length
             if rtype == 1 and length == 4:
