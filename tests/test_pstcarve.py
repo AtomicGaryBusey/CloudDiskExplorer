@@ -506,3 +506,22 @@ def test_a_pst_with_high_encryption_is_decoded_block_by_block_through_its_map():
         assert any("budget of bytes decoded" in n for n in notes)
     finally:
         pstcarve.MAX_TOTAL_INFLATED = budget
+
+
+def test_carved_messages_with_odd_senders_or_no_times_are_neither_lost_nor_merged():
+    """The engineering review's D-415 (2026-12-15): a sender address of another property kind (bytes) made
+    as_messages raise; carved messages with the same subject and no times were merged into one row; and a carved
+    message with no creation time was hidden by any live message with its subject and none either. A time matches
+    only when it is there."""
+    from cdexp import pstcarve
+
+    (real,) = [m for m in pstcarve.read(deleted_message(), []) if m["subject"] == "It's me"]
+    (row,) = pstcarve.as_messages([dict(real, sender_email=b"/o=x", sender_smtp=b"x@y")])
+    assert row["sender"] is None or isinstance(row["sender"], (str, list, dict))
+    a = {"subject": "Hi", "created": None, "submitted": None, "offset": 100}
+    b = {"subject": "Hi", "created": None, "submitted": None, "offset": 900}
+    assert [m["offset"] for m in pstcarve.unaccounted([a, b], [])] == [100, 900]
+    live = [{"subject": "Hi", "created": None, "submitted": None}]
+    assert [m["offset"] for m in pstcarve.unaccounted([a], live)] == [100]
+    timed = {"subject": "Hi", "created": 5, "submitted": None, "offset": 300}
+    assert pstcarve.unaccounted([timed], [{"subject": "Hi", "created": 5, "submitted": None}]) == []

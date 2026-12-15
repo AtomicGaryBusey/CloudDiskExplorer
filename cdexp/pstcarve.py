@@ -677,7 +677,11 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
 
     out = []
     for m in carved:
-        email, smtp = m.get("sender_email"), m.get("sender_smtp") or m.get("sent_representing_smtp")
+        # text only: a crafted or damaged property of another kind decodes to bytes, and .startswith("/") on them
+        # raised (the engineering review's D-415)
+        text_of = lambda v: v if isinstance(v, str) else None   # noqa: E731
+        email = text_of(m.get("sender_email"))
+        smtp = text_of(m.get("sender_smtp")) or text_of(m.get("sent_representing_smtp"))
         body = m.get("body") if isinstance(m.get("body"), str) and m.get("body") else None
         form = "plain" if body is not None else None
         if body is None and isinstance(m.get("html"), (bytes, bytearray)) and m["html"]:
@@ -728,16 +732,21 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
 def unaccounted(carved: list[dict], live: list[dict]) -> list[dict]:
     """The carved messages no live message accounts for (by subject and creation or submit time), each once (the
     copy with the most properties)."""
+    # A time matches only when it is there: two messages with no time are not the same message for it. Matched on a
+    # missing creation time, a carved message was hidden by any live one of its subject with none; carved ones with
+    # neither time were one row (the engineering review's D-415). Those are each kept, by where they were found.
     def key_of(m):
+        if m.get("created") is None and m.get("submitted") is None:
+            return (m.get("subject") or "", "offset", m.get("offset"))
         return (m.get("subject") or "", m.get("created"), m.get("submitted"))
     live_keys = set()
     for m in live:
-        live_keys.add((m.get("subject") or "", m.get("created")))
-        live_keys.add((m.get("subject") or "", m.get("submitted")))
+        for when in (m.get("created"), m.get("submitted")):
+            if when is not None:
+                live_keys.add((m.get("subject") or "", when))
     best: dict = {}
     for m in carved:
-        if (m.get("subject") or "", m.get("created")) in live_keys or \
-                (m.get("subject") or "", m.get("submitted")) in live_keys and m.get("submitted") is not None:
+        if any((m.get("subject") or "", when) in live_keys for when in (m.get("created"), m.get("submitted"))):
             continue
         key = key_of(m)
         filled = sum(v is not None for v in m.values())

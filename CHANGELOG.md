@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: carved PST/OST messages with no times are neither hidden nor merged (2026-12-15)
+- **Fixed:** carved messages with the same subject and no times were merged into one row; one with no creation time
+  was hidden by any live message of its subject with none either; and a sender address of another property kind
+  stopped the conversion. A time now matches only when it is there, timeless messages are kept apart by where they
+  were found, and only text addresses are used. The engineering review's D-415.
+
 ### Export: a name too long to check no longer stops it on Python 3.11-3.13 (2026-12-15)
 - **Fixed:** on Python 3.11-3.13, checking whether a long output name was already taken raised "File name too long"
   where 3.14 answers no; it is now taken as not there (the copy is still created exclusively, never over a file).
