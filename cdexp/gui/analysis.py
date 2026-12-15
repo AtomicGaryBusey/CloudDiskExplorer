@@ -143,13 +143,19 @@ DIFF_CHANGES = {"added", "removed", "modified", "moved", "deleted"}
 
 
 def _carve(session, opts, log):
-    """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused)."""
+    """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused), a
+    held folder that changed as export's 409 output_changed."""
     from .. import carve
 
     try:
         return carve.run(session, opts, log, Path(opts.out))
     except carve.CarveError as exc:
+        if "the output folder changed" in str(exc):
+            raise ApiError(409, scrub(str(exc)), "output_changed") from None
         raise ApiError(400, f"carve: {scrub(str(exc))}", "bad_request") from None
+    finally:
+        if getattr(opts, "anchor", None) is not None:
+            opts.anchor.close()
 
 
 class GuiSession(cli.Session):
@@ -309,7 +315,7 @@ class Analyses:
                 raise ApiError(400, "out (an absolute folder for the carved files and their manifest) is required",
                                "bad_output")
             types = text("types")
-            if types is not None and not re.fullmatch(r"[a-z0-9]{1,16}(?:,[a-z0-9]{1,16}){0,63}", types.lower()):
+            if types is not None and not re.fullmatch(r"[a-z0-9]{1,12}(?:,[a-z0-9]{1,12}){0,63}", types.lower()):
                 raise ApiError(400, "types must be PhotoRec file type names, comma-separated (jpg,png,...)",
                                "bad_request")
             if not isinstance(body.get("free_only", False), bool):
@@ -838,6 +844,7 @@ class Analyses:
                                  lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
             opts = self._options(kind, body)
             if kind == "carve":
+                opts.anchor = app._output_anchor(Path(opts.out), body)     # output_identity, as export's
                 if opts.free_only:
                     raise ApiError(400, "free_only carves a volume's free space: ask it of a volume", "bad_request")
                 whole = types.SimpleNamespace(disk=DiskView(disk_state.disk), source=disk_state.source, volume=None)
@@ -872,6 +879,8 @@ class Analyses:
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)
         opts = self._options(kind, body)
+        if kind == "carve":
+            opts.anchor = app._output_anchor(Path(opts.out), body)        # output_identity, as export's
         title = {"carve": "Carve", "check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",

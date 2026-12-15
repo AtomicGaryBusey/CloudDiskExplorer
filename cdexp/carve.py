@@ -227,7 +227,23 @@ def run(session, opts, log, out_dir: Path):
         keep = free_ranges(session, free_notes)
         where += ", its free space only"
         log(f"{sum(n for _, n in keep) >> 20} MiB of free space in {len(keep)} runs, of {size >> 20} MiB")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # With `anchor` (outdir.OutputDir: the folder a caller checked, held open; feature carve-output-identity) the
+    # folder must be there already, the manifest is appended through it, and its path must still name it before and
+    # after PhotoRec runs. PhotoRec is a program given a path, so its files and the raw copy are written by path: a
+    # weaker hold than export's, said in the note
+    anchor = getattr(opts, "anchor", None)
+
+    def still_there():
+        if anchor is None:
+            return
+        from . import outdir
+        try:
+            outdir.OutputDir(out_dir, anchor.identity).close()
+        except outdir.Changed as exc:
+            raise CarveError(f"the output folder changed: {exc}") from None
+    if anchor is None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    still_there()
     before = {p.name for p in out_dir.glob("carved.*")}
     direct = volume is None and isinstance(session.disk, blob.LocalDisk)
     image = Path(session.disk.name) if direct else out_dir / ".cdexp-carve-input.raw"
@@ -245,11 +261,12 @@ def run(session, opts, log, out_dir: Path):
     finally:
         if not direct:
             image.unlink(missing_ok=True)
+    still_there()
     made = sorted((p for p in out_dir.glob("carved.*") if p.name not in before and p.is_dir()),
                   key=lambda p: int(p.name.split(".")[1]) if p.name.split(".")[1].isdigit() else 0)
     carved = [c for folder in made if (folder / "report.xml").is_file() for c in report(folder)]
     source = blob.redact(session.source) if session.source.startswith("http") else session.source
-    manifest, write_row = files.open_manifest(out_dir / "cdexp-manifest.csv")
+    manifest, write_row = files.open_manifest(out_dir / "cdexp-manifest.csv", anchor=anchor)
     rows = []
     try:
         for c in carved:

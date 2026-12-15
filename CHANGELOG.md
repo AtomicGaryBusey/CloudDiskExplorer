@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: carve into a held folder (2026-12-15)
+- **Added:** carve takes `output_identity` as export does (feature `carve-output-identity`): the folder must already
+  exist and be the object named, checked before any work and again after PhotoRec ends (`409 output_changed`), with
+  the manifest appended through the held folder. PhotoRec, an outside program given a path, writes its own files and
+  the input copy by path, so the hold is weaker than export's. `types` names are held to PhotoRec's 12 characters.
+
 ### GUI API: carve (2026-12-15)
 - **Added:** `carve` as an analysis of the disk or of a volume (feature `carve`): PhotoRec over it, the carved files and
   `cdexp-manifest.csv` written to the absolute folder `out` names, with `types` and `free_only` as the CLI's. PhotoRec

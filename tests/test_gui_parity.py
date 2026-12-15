@@ -614,8 +614,22 @@ def test_carve_over_the_api_takes_a_folder_and_never_a_program(gui, images, tmp_
     response, raw = gui.request("POST", "/api/disks/history/analysis/carve", {"out": str(tmp_path / "c"),
                                                                              "free_only": True})
     assert response.status == 400 and b"ask it of a volume" in raw          # free space is a volume's
+    # with output_identity (feature carve-output-identity), as export's: a folder that is not the one named is
+    # refused before any work
+    from cdexp import outdir
+    held, other = tmp_path / "held", tmp_path / "other"
+    held.mkdir()
+    other.mkdir()
+    response, raw = gui.request("POST", "/api/disks/history/analysis/carve",
+                                {"out": str(held), "output_identity": outdir.identity_of(other)})
+    assert response.status == 409 and b"output_changed" in raw
+    assert "carve-output-identity" in gui.json("GET", "/api/info")["features"]
     if not (os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec") or shutil.which("photorec_win")):
         return
+    job = _run(gui, "history", "carve", {"out": str(held), "types": "jpg", "output_identity": outdir.identity_of(held)},
+               label=False)
+    assert job["status"] == "done", job["message"]
+    assert (held / "cdexp-manifest.csv").exists()
     job = _run(gui, "history", "carve", {"out": str(tmp_path / "whole"), "types": "jpg"}, label=False)
     assert job["status"] == "done", job["message"]
     assert (tmp_path / "whole" / "cdexp-manifest.csv").exists()
