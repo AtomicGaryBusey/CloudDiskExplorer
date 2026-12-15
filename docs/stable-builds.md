@@ -157,7 +157,11 @@ and its free-space floor on the run's disk.
 **Its pair** is the MCP server's `mcp-stable-20261215` (`8a16e098`), whose tier 1 passed against this build on macOS and
 Windows x64; it carries the engineering review's MCP fixes and the display form.
 
-Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+**Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-15): both tags verified,
+installed clean (`0.1.1.dev0+gb5d092d2`), `doctor` 23 ok and 2 missing, `server_info` at `b5d092d2` with tag
+`mcp-stable-20261215`, not dirty, an export verified.
+
+Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261214b: 131d72eb (named 2026-12-14)
 
