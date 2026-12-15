@@ -154,6 +154,9 @@ it); `--clock-corrected` on `evtx` and `prefetch`; the claims audit's fixes (ins
 doc example parsed, PowerShell's encoding, the tested platforms said); `tools/ci.py`'s `pythons` and `install` steps
 and its free-space floor on the run's disk.
 
+**Its pair** is the MCP server's `mcp-stable-20261215` (`8a16e098`), whose tier 1 passed against this build on macOS and
+Windows x64; it carries the engineering review's MCP fixes and the display form.
+
 Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
 
 ### stable-20261214b: 131d72eb (named 2026-12-14)
