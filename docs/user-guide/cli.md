@@ -81,9 +81,10 @@ writes what it receives as UTF-16 with a byte-order mark and CRLF line ends. A b
 mactime, CSV readers and grep. Worse, it first decodes cdexp's UTF-8 with the console's code page, so **any name
 outside ASCII is corrupted** (`café-日本.txt` became `caf├⌐-µùÑµ£¼.txt` under code page 437), and `| Out-File -Encoding
 utf8` does not repair it. In Windows PowerShell, use `-o FILE` where a command has it (timeline, collect, owner, the
-CSV outputs). For `ls`, `find` and `tree`, use `cmd.exe`, whose `>` and pipes pass the bytes through unchanged
-(checked on Windows 11 x64, 2026-12-14: `>`, a pipe and `-o FILE` gave the same bytes). PowerShell 7.4 and later
-are documented to pass native commands' bytes through too; not yet checked here.
+CSV outputs). For `ls`, `find` and `tree`, use `cmd.exe`, whose `>` and pipes pass the bytes through unchanged,
+or PowerShell 7.4 or later, whose `>` does too; but even there a pipe into a cmdlet (`| Out-File`, `| Set-Content`,
+`| Select-String`) decodes with the console's code page, and corrupts non-ASCII names as above. (Checked on Windows
+11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes, as did PowerShell 7.7.1's `>`.)
 
 ## Command summary
 
