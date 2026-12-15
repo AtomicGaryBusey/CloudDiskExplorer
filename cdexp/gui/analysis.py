@@ -902,7 +902,7 @@ class Analyses:
                 return ops.run_mail_diff(a, b, opts, log) if kind == "mail-diff" else ops.run_diff(a, b, opts, log)
             return self._run(title, kind, name, label, work)
         if kind == "collect" and not opts.dry_run:
-            return self._collect(state, name, label, opts)
+            return self._collect(state, name, label, opts, body)
 
         def work(job, log):
             session = GuiSession(state)
@@ -1132,17 +1132,26 @@ class Analyses:
         job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
         return {"job": job.to_json()}
 
-    def _collect(self, state: VolumeState, name: str, label: str, opts) -> dict:
+    def _collect(self, state: VolumeState, name: str, label: str, opts, body=None) -> dict:
         from .export import export
 
         output = Path(opts.output)
+        # output_identity, as the export route takes it: the folder held open and written relative to, never by path
+        # (the engineering review's D-301: collect, an export too, had none of that protection)
+        anchor = self.app._output_anchor(output, body if isinstance(body, dict) else {})
 
         def work(job: Job) -> str:
             session = GuiSession(state)
             try:
                 names, selected, _total, warning = ops.select_collect(session, opts)
             except SystemExit as exc:
+                if anchor is not None:      # export, which closes it, is not reached
+                    anchor.close()
                 raise ApiError(400, str(exc.code), "analysis_failed") from None
+            except BaseException:
+                if anchor is not None:
+                    anchor.close()
+                raise
             finally:
                 session.close()
             targets = [{**dict(entry), "_explicit": True, **({"_stream": stream} if stream else {})}
@@ -1150,11 +1159,17 @@ class Analyses:
             job.title = f"Collect {', '.join(names)} from {name} / {label}"
             if warning:     # shown while the copy runs, and kept in the job's final message
                 job.update(f"Warning: {warning}", None)
-            done = export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}")
+            done = export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}",
+                          anchor=anchor)
             return f"{done} Warning: {warning}" if warning else done
 
-        job = self.app.jobs.start("export", f"Collect from {name} / {label}", work, disk=name, volume=label,
-                                  output=str(output), analysis="collect")
+        try:
+            job = self.app.jobs.start("export", f"Collect from {name} / {label}", work, disk=name, volume=label,
+                                      output=str(output), analysis="collect")
+        except BaseException:
+            if anchor is not None:
+                anchor.close()
+            raise
         return {"job": job.to_json()}
 
     # -- results ------------------------------------------------------------------------------------

@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: extracted files private; the GUI's collect holds its folder (2026-12-15)
+- **Fixed:** the files `check-volume --extract-bad/--extract-slack`, the unowned-cluster extraction, `udf-history`,
+  `dedup` and ReFS `index-slack` extract (and their manifests) were opened as plain files, so on Windows they were
+  made without cdexp's private access list or the long path form; they go through cdexp's private file creation now,
+  their folders made by the long form too (macOS and Linux were already private by the umask). The GUI's `collect`,
+  an export too, now takes `output_identity` as the export route does: its folder is held open and written relative
+  to. The engineering review's D-301.
+
 ### crypto-inventory: each TLS cipher directive read by its own syntax (2026-12-15)
 - **Fixed:** the first word of a cipher list was dropped wherever the value held a space, so a quoted, spaced list
   (`ssl_ciphers "RC4-SHA DES-CBC3-SHA";`) lost its first suite, often the broken one; Apache's `SSLOpenSSLConfCmd

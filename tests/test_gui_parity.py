@@ -636,3 +636,39 @@ def test_carve_over_the_api_takes_a_folder_and_never_a_program(gui, images, tmp_
     job = _run(gui, "history", "carve", {"out": str(tmp_path / "vol"), "types": "jpg"})
     assert job["status"] == "done", job["message"]
     assert (tmp_path / "vol" / "cdexp-manifest.csv").exists()
+
+
+def test_collect_holds_its_folder_as_export_does(gui, images, tmp_path):
+    """The engineering review's D-301 (2026-12-15): the GUI's collect, an export too, called export() with no held
+    folder, so output_identity was not taken and the copy went by path. It takes it now, as the export route does:
+    a folder that is not the one named is refused before any work, and the named one is written relative to."""
+    from cdexp import outdir
+
+    held, other = tmp_path / "held", tmp_path / "other"
+    held.mkdir()
+    other.mkdir()
+    base = f"/api/disks/ntfs-slack/volumes/{quote(_label(gui, 'ntfs-slack'), safe='')}/analysis/collect"
+    response, raw = gui.request("POST", base, {"targets": ["windows"], "output": str(held),
+                                               "output_identity": outdir.identity_of(other)})
+    assert response.status == 409 and b"output_changed" in raw and not any(held.iterdir())
+    job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(held),
+                                              "output_identity": outdir.identity_of(held)})
+    assert job["status"] == "done", job["message"]
+    assert (held / "cdexp-manifest.csv").exists()
+
+
+def test_extracted_files_are_made_through_private_create(monkeypatch, tmp_path):
+    """The engineering review's D-301: volcheck's, allocation's, udf-history's, dedup's and ReFS index slack's
+    extracted files were opened with open(path, "xb"), which on Windows skips the private access list and the long
+    path form that private.create gives. They go through private.create now."""
+    import types
+
+    from cdexp import private, volcheck
+
+    made = []
+    real = private.create
+    monkeypatch.setattr(private, "create", lambda path: made.append(str(path)) or real(path))
+    volume = types.SimpleNamespace(size=4096 * 4, fh=io.BytesIO(b"\x11" * (4096 * 4)), cluster_size=4096)
+    rows = volcheck.extract_slack(volume, [{"kind": "file slack", "offset": 0, "length": 4096}], tmp_path / "out")
+    assert len(rows) == 1 and made == [str(tmp_path / "out" / "file-slack-0-4096.bin")]
+    assert (tmp_path / "out" / "file-slack-0-4096.bin").read_bytes() == b"\x11" * 4096

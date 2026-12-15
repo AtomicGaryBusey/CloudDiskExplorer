@@ -19,6 +19,9 @@ import hashlib
 import struct
 from pathlib import Path
 
+from . import private
+from .winpath import io_path
+
 CHUNK = 4 << 20
 REGIONS = ((0x00, 0x03, "jump instruction"), (0x03, 0x0B, "OEM ID"), (0x0B, 0x54, "BIOS parameter block (sizes, "
            "$MFT and $MFTMirr locations, serial number)"), (0x54, 0x1FE, "boot code"), (0x1FE, 0x200, "signature"))
@@ -77,7 +80,7 @@ def bad_clusters(volume) -> list[tuple[int, int]]:
 
 def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> list[dict]:
     """Write each bad-cluster run to OUT/badclus-LCN-COUNT.bin; returns its size and hashes."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    io_path(out_dir).mkdir(parents=True, exist_ok=True)    # a long path on Windows (D-301)
     cluster = volume.fs.cluster_size
     written = []
     for lcn, count in runs:
@@ -86,7 +89,7 @@ def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> lis
         count = max(0, min(count, volume.size // cluster - lcn))
         path = out_dir / f"badclus-{lcn}-{count}.bin"
         md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
-        with open(path, "xb") as out:
+        with private.create(path) as out:    # Windows: private access list, long form (D-301)
             for _, data in _chunks(volume.fh, lcn * cluster, (lcn + count) * cluster):
                 out.write(data)
                 md5.update(data)
@@ -138,14 +141,14 @@ def slack_regions(volume) -> list[dict]:
 
 
 def extract_slack(volume, regions: list[dict], out_dir: Path) -> list[dict]:
-    out_dir.mkdir(parents=True, exist_ok=True)
+    io_path(out_dir).mkdir(parents=True, exist_ok=True)    # a long path on Windows (D-301)
     written = []
     for r in regions:
         if not r["length"]:
             continue
         path = out_dir / f"{r['kind'].replace(' ', '-')}-{r['offset']}-{r['length']}.bin"
         md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
-        with open(path, "xb") as out:
+        with private.create(path) as out:    # Windows: private access list, long form (D-301)
             for _, data in _chunks(volume.fh, r["offset"], r["offset"] + r["length"]):
                 out.write(data)
                 md5.update(data)

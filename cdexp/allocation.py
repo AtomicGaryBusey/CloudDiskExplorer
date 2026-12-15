@@ -21,6 +21,8 @@ import re
 import struct
 from dataclasses import dataclass, field
 
+from . import private
+from .winpath import io_path
 from .mftfast import apply_fixups
 
 DATA = 0x80
@@ -228,7 +230,7 @@ def extract_clusters(volume, runs: list[tuple[int, int]], out_dir, prefix: str) 
     from pathlib import Path
 
     out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    io_path(out).mkdir(parents=True, exist_ok=True)      # a long path on Windows (D-301)
     cs = volume.fs.cluster_size
     written = []
     limit = volume.size // cs if getattr(volume, "size", None) else None
@@ -237,7 +239,7 @@ def extract_clusters(volume, runs: list[tuple[int, int]], out_dir, prefix: str) 
             count = max(0, min(count, limit - lcn))  # a run is never read past the volume's end
         path = out / f"{prefix}-{lcn}-{count}.bin"
         md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
-        with open(path, "xb") as fh:
+        with private.create(path) as fh:     # Windows: private access list, long form (D-301)
             position, end = lcn * cs, (lcn + count) * cs
             while position < end:  # in chunks: a run of unowned clusters can be as large as the volume
                 volume.fh.seek(position)

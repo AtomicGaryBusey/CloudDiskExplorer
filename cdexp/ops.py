@@ -28,8 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import cli, rawread, registry
-from .winpath import sqlite_path
+from . import cli, private, rawread, registry
+from .winpath import io_path, sqlite_path
 
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
@@ -9739,8 +9739,8 @@ def run_udf_history(session, opts, log) -> Result:
                     from .files import safe_destination
 
                     target = safe_destination(extract, {"path": item.path, "deleted": 1, "ref": item.unique_id}, taken)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    out = open(target, "xb")
+                    io_path(target.parent).mkdir(parents=True, exist_ok=True)
+                    out = private.create(target)        # private on Windows too (D-301)
                 try:
                     for data in udfhistory.chunks(fs, version):
                         sha.update(data)
@@ -9801,7 +9801,7 @@ def run_udf_history(session, opts, log) -> Result:
                                 f"row's contents and sha256 are of the image, with those zeros in them, whatever "
                                 f"runs_complete says. {unread_rows[0]} row(s) have some")
         if extract is not None:
-            with open(manifest, "x", encoding="utf-8", newline="") as f:
+            with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")
                 for path, file, size, digest in written:
                     f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")
@@ -10791,7 +10791,7 @@ def run_dedup(session, opts, log) -> Result:
             return None, f"{stored.size} bytes, over the --max-size limit of {opts.max_size}"
         sha = hashlib.sha256()
         try:
-            with open(target, "xb") if target is not None else contextlib.nullcontext() as out:
+            with private.create(target) if target is not None else contextlib.nullcontext() as out:
                 fh = store.open_stream(stored)
                 while data := fh.read(4 << 20):
                     sha.update(data)
@@ -10841,7 +10841,7 @@ def run_dedup(session, opts, log) -> Result:
                             f"(files deleted or rewritten since, kept until garbage collection runs), "
                             f"{counts['unused']} that no file names and the log does not list")
         if extract is not None:
-            with open(manifest, "x", encoding="utf-8", newline="") as f:
+            with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
                 f.write("store,container,sequence,size,sha256,files,file\n")
                 for row, file in written:
                     f.write(_csv_line([row["store"], row["container"], row["sequence"], row["size"], row["sha256"],
@@ -10899,7 +10899,7 @@ def _refs_index_slack(session, opts, log) -> Result:
         through a symlink). (sha256, size), or (None, None) if its clusters cannot be read."""
         sha, size = hashlib.sha256(), 0
         try:
-            with open(target, "xb") if target is not None else contextlib.nullcontext() as out:
+            with private.create(target) if target is not None else contextlib.nullcontext() as out:
                 for chunk in chunks(fs, hit):
                     sha.update(chunk)
                     size += len(chunk)
@@ -10959,7 +10959,7 @@ def _refs_index_slack(session, opts, log) -> Result:
                                 f"they lie inside a live file's data (that file's content, not an old copy)")
         if extract is not None:
             manifest.parent.mkdir(parents=True, exist_ok=True)
-            with open(manifest, "x", encoding="utf-8", newline="") as f:
+            with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")
                 for path, file, size, digest in written:
                     f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")
