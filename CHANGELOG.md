@@ -4,7 +4,7 @@
 
 ### mail: stores numbered; N#IDENTIFIER; mail, news and owner counts (2026-12-15)
 - **Changed:** each store read gets a number (per_store's `index`, in a sorted order), and `--message` takes
-  `N#IDENTIFIER` beside `STORE#IDENTIFIER`, so naming one message needs no long store path. The per-store notes name
+  `N#IDENTIFIER` beside `STORE#IDENTIFIER` (feature `mail-message-store-index`), so naming one message needs no long store path. The per-store notes name
   "store N", with the numbers and paths given once in a note, rather than repeating each store's whole path (the
   path made up most of a job's message). `summary.kinds` counts mail and news messages and `summary.from_owner` the
   messages from the store's own account (yes, no, unknown). From the MCP server's evaluation round r1216.

@@ -95,6 +95,8 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     by_number = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[f"{number}#{ids[0]}"]),
                                   lambda m: None).rows)
     assert [(r["store"], r["identifier"]) for r in by_number] == [(found[0]["store"], ids[0])]
+    from cdexp.gui.server import FEATURES
+    assert "mail-message-store-index" in FEATURES          # the MCP server sends N#IDENTIFIER only where declared
     plain = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[str(ids[0])]), lambda m: None).rows)
     assert (found[0]["store"], ids[0]) in [(r["store"], r["identifier"]) for r in plain]   # every store's, as before
     elsewhere = ops.run_mail(session, types.SimpleNamespace(path=None, message=[f"/no/such/store#{ids[0]}"]),
