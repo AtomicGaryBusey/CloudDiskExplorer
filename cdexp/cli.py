@@ -2228,10 +2228,13 @@ def _describe(value: str, hide_paths: bool = False) -> str:
     """A disk source as it may be shown: URLs without their query or user:password@; with `hide_paths` (a disk
     opened for the session, whose whole URL is held as a secret), a URL as neither host nor path: a path can carry a
     token (a share link), and a host can name an account or bucket (Azure storage, S3)."""
+    from .blob import redact_source
+
     def again(part: str) -> str:
         return _describe(part, hide_paths)
     if value.startswith("@"):
         return f"URL in {value[1:]}"
+    value = redact_source(value)        # every URL's query and user:password@ out before any split on +
     if value.startswith("inner:"):
         from .inner import split_outer
 

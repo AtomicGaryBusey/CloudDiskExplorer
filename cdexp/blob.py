@@ -238,12 +238,15 @@ def _remote_error(message: str, target: str, status: int | None = None) -> Remot
     return error
 
 
-_BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\b(?:sig|token)=[^\s'\"<>)]*", re.I)
+# a query with a signature or token in it: Azure's sig, a token, AWS's X-Amz-Signature and Signature, Google's
+# X-Goog-Signature, OAuth's access_token (the engineering review's D-304: only sig and token were seen)
+_BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*(?<![a-z0-9])(?:sig|token|signature|x-amz-signature|x-goog-signature"
+                             r"|access_token)=[^\s'\"<>)]*", re.I)
 _SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
 
 
 # user:password@ up to the LAST "@" before the authority ends (a password may hold "@"), as urlsplit splits it
-_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s'\"<>?#]*@")
+_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s'\"<>?]*@")      # a password may hold # (D-304)
 _ANY_URL = re.compile(r"\bhttps?://[^\s'\"<>)]+")
 _QUOTED_PATH = re.compile(r"\burl: \S+")
 
@@ -264,6 +267,20 @@ def where(url: str) -> str:
     if len(segments) <= 1:
         return f"{parts.scheme}://{host}{parts.path}"
     return f"{parts.scheme}://{host}/…/{segments[-1]}"
+
+
+# a URL inside a disk source (chain:A+B, inner:URL#N, parts:..., spaces:...): its user:password@ and its whole query,
+# which ends only where another part begins (+ before another URL, a path or a drive) or at # (an inner selector):
+# a SAS signature holds + itself (base64), so a split on + before redacting kept part of it (the engineering
+# review's D-304). An odd source this cuts short is shown with less, never with a secret.
+_SOURCE_URL = re.compile(r"(?P<scheme>\bhttps?://)(?:[^\s/?@]*@)?(?P<rest>[^\s?#]*)"
+                         r"(?:\?(?:(?!\+(?:[a-zA-Z][a-zA-Z0-9.-]*://|/|~|[A-Za-z]:[\\/]))[^\s#])*)?")   # no + in a scheme here
+
+
+def redact_source(text: str) -> str:
+    """A disk source (one URL, or a composite of names, paths and URLs) with every URL's user:password@ and query
+    taken out, before any split on +."""
+    return _SOURCE_URL.sub(lambda m: m["scheme"] + m["rest"], text)
 
 
 def redact(url: str) -> str:

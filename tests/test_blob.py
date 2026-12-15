@@ -947,3 +947,27 @@ def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_composite_sources_urls_are_redacted_whole_before_any_split():
+    """The engineering review's D-304 (2026-12-15): cli._describe split chain:, parts: and the like on + before
+    redacting, and a SAS signature holds + itself (base64), so part of it was shown; the GUI's export redacted only a
+    source starting with http, so inner:https://...?sig= reached every manifest row; scrub missed X-Amz-Signature,
+    access_token and a password holding #."""
+    from cdexp import blob, cli
+
+    cases = {
+        "chain:https://a.blob.core.windows.net/c/d.vhd?sv=1&sig=AB+CD%2F+EF+https://b/e.vhd?sig=Q+R":
+            "chain:https://a.blob.core.windows.net/c/d.vhd+https://b/e.vhd",
+        "inner:https://u:pa#ss@host/x.vhd?sig=AB+C#2": "inner:https://host/x.vhd#2",
+        "chain:https://a/x.vhd?sig=A+B+/local/child.avhdx": "chain:https://a/x.vhd+/local/child.avhdx",
+        "md:https://a/m1?sig=Z+C:\\\\cases\\\\m2.img": "md:https://a/m1+C:\\\\cases\\\\m2.img",
+        "parts:/x/a.001+/x/a.002": "parts:/x/a.001+/x/a.002",
+    }
+    for source, shown in cases.items():
+        assert cli._describe(source) == shown, source
+        for secret in ("sig=", "AB+", "pa#ss", "Q+R"):
+            assert secret not in cli._describe(source)
+    assert blob.scrub("url: /disk.vhd?X-Amz-Signature=abc") == "url: /disk.vhd?<redacted>"
+    assert blob.scrub("/disk?access_token=abc") == "/disk?<redacted>"
+    assert "pa#ss" not in blob.scrub("https://user:pa#ss@host/x")

@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A composite source's URLs are redacted whole: no signature in manifests or messages (2026-12-15)
+- **Fixed (security):** a disk source such as `inner:https://...?sig=...` or `chain:URL+URL` could show part or all
+  of its SAS signature: the GUI's export wrote it unredacted into every manifest row (only a source starting with
+  `http` was redacted), and the CLI split such sources on `+` before redacting, though a signature holds `+`. Every
+  URL in a source now loses its user:password@ and whole query before any split; error-message scrubbing also takes
+  out AWS's and Google's signatures, `access_token`, and a password holding `#`. The engineering review's D-304.
+
 ### The case report finds an exported file whose name starts with - = + @ (2026-12-15)
 - **Fixed:** the export manifest's formula guard writes such a name with a `'` before it, and the case report looked
   for that name, reporting the intact copy as missing. It now takes the guard's quote off (`ops.uncell`). The

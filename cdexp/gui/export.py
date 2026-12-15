@@ -104,7 +104,12 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
     taken = {(root / manifest_path.name if anchor is not None else manifest_path.resolve()): "cdexp's own manifest"}
     placed: dict = {}   # each file's evidence path: (its output path, whether it was renamed), for its streams
-    source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
+    # every URL in the source redacted, a composite's (chain:, inner:, parts:, spaces:...) too: only a source starting
+    # with http was, so an inner:https://...?sig= wrote its signature into every manifest row (the engineering
+    # review's D-304)
+    from ..cli import _describe
+
+    source = _describe(disk_state.source)
 
     wanted = [entry for entry in targets
               if not entry["deleted"] or deleted or (isinstance(entry, dict) and entry.get("_explicit"))]
