@@ -17,8 +17,16 @@ and an order.
   to 3.14), and the README's locked install (`install`), the owner's choice of 2026-12-14. Still open: the whole
   suite runs only on 3.13 and 3.14; the README's unpinned install (`pip install -e .`, the newest of everything) is
   not run (the claims audit).
-- [ ] **Claims audit** (the owner's choice, 2026-12-14): every claim in README and docs (Pythons, systems, CPUs,
-  extras, command examples) with the run that proves it; a report for the owner, then one commit per fix.
+- [x] **Claims audit** (the owner's choice, 2026-12-14), done the same day: CONTRIBUTING's Python 3.10 and a test
+  of every stated Python range; 13 error messages and 5 doc lines naming a PyPI project cdexp is not (a squatting
+  risk) and a guard; cli.md's extras table and a test; all 178 runnable doc examples parsed by a test (found `cdexp
+  volumes`, never a command); README's locked install first and ci's `install` reading doctor's report and trying
+  the unpinned install; the tested and untested platforms stated; the cloud tools' platforms as recorded (Linux
+  session); PowerShell 5.1 and 7.7 re-checked (Windows x64 session: non-ASCII names corrupted through 5.1's `>` and
+  any pipe into a cmdlet); the Node version stated.
+- [ ] Left from the audit: the `[apple]`, `[zstd]`, `[gzip]` and `[yara]` wheels per platform are "check per
+  release" by hand (could be read from the locks' markers and PyPI per platform); README's timings and the reproduce
+  table are one-off measurements (dated in docs/benchmarks.md); the doc examples are parsed, not run.
 - [ ] The GitHub workflow (manual only) has not run since 2026-10-13; its matrix now matches pyproject. Running it
   once costs Actions minutes: the owner's call.
 
