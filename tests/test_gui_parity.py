@@ -593,3 +593,32 @@ def test_a_requests_line_is_in_the_record_before_its_reply_is_complete(gui, env,
     line = next(e for e in lines if e.get("action") == "GET download" and e.get("event") == "gui")
     if status == 200:
         assert line["sent"]["complete"] is True and line["sent"]["size"] == len(body)
+
+
+def test_carve_over_the_api_takes_a_folder_and_never_a_program(gui, images, tmp_path):
+    """The MCP server's round r1216: fat-orphans and check-disk point at `cdexp carve`, which the API did not offer.
+    It does now, for the disk or a volume, its folder absolute as export's; PhotoRec comes only from CDEXP_PHOTOREC or
+    the PATH, never the request, and its file types are names, nothing else."""
+    import os
+    import shutil
+
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    opts = analysis.Analyses._options("carve", {"out": str(tmp_path / "c"), "photorec": "/bin/sh", "types": "jpg,png"})
+    assert opts.photorec is None and opts.types == "jpg,png" and opts.out == str(tmp_path / "c")
+    for body in ({}, {"out": "relative/c"}, {"out": str(tmp_path / "c"), "types": "jpg;rm -rf"},
+                 {"out": str(tmp_path / "c"), "free_only": "yes"}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("carve", body)
+    response, raw = gui.request("POST", "/api/disks/history/analysis/carve", {"out": str(tmp_path / "c"),
+                                                                             "free_only": True})
+    assert response.status == 400 and b"ask it of a volume" in raw          # free space is a volume's
+    if not (os.environ.get("CDEXP_PHOTOREC") or shutil.which("photorec") or shutil.which("photorec_win")):
+        return
+    job = _run(gui, "history", "carve", {"out": str(tmp_path / "whole"), "types": "jpg"}, label=False)
+    assert job["status"] == "done", job["message"]
+    assert (tmp_path / "whole" / "cdexp-manifest.csv").exists()
+    job = _run(gui, "history", "carve", {"out": str(tmp_path / "vol"), "types": "jpg"})
+    assert job["status"] == "done", job["message"]
+    assert (tmp_path / "vol" / "cdexp-manifest.csv").exists()

@@ -14,6 +14,7 @@ import re
 import secrets
 import threading
 import time
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -38,6 +39,10 @@ KINDS = {
     "check-volume": (("ntfs", "refs", "fat", "exfat", "udf"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
+    # PhotoRec over the disk, or a volume (carve.py); its program only from CDEXP_PHOTOREC or the PATH, never the
+    # request (the MCP server's round r1216: fat-orphans and check-disk point at `cdexp carve`, which the API lacked)
+    "carve": (None, {"out": None, "types": None, "free_only": False, "volume": None, "photorec": None,
+                     "format": "csv", "output": None}),
     "check-image": (None, {"json": False}),
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False, "path": None}),
     "check-times": (("ntfs", "apfs", "fat", "exfat"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
@@ -135,6 +140,16 @@ KINDS = {
 }
 TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}
 DIFF_CHANGES = {"added", "removed", "modified", "moved", "deleted"}
+
+
+def _carve(session, opts, log):
+    """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused)."""
+    from .. import carve
+
+    try:
+        return carve.run(session, opts, log, Path(opts.out))
+    except carve.CarveError as exc:
+        raise ApiError(400, f"carve: {scrub(str(exc))}", "bad_request") from None
 
 
 class GuiSession(cli.Session):
@@ -288,6 +303,18 @@ class Analyses:
             opts["integrity"] = bool(body.get("integrity"))
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
+        elif kind == "carve":
+            out = folder("out")
+            if out is None:
+                raise ApiError(400, "out (an absolute folder for the carved files and their manifest) is required",
+                               "bad_output")
+            types = text("types")
+            if types is not None and not re.fullmatch(r"[a-z0-9]{1,16}(?:,[a-z0-9]{1,16}){0,63}", types.lower()):
+                raise ApiError(400, "types must be PhotoRec file type names, comma-separated (jpg,png,...)",
+                               "bad_request")
+            if not isinstance(body.get("free_only", False), bool):
+                raise ApiError(400, "free_only must be true or false", "bad_request")
+            opts.update(out=out, types=types, free_only=body.get("free_only") is True, photorec=None)
         elif kind == "check-archive":
             opts.update(path=text("path"), all=bool(body.get("all", True)))   # path: an archive file in the volume
         elif kind == "check-times":
@@ -802,7 +829,7 @@ class Analyses:
     def start(self, name: str, label: str | None, kind: str, body: dict) -> dict:
         app = self.app
         if label is None:
-            if kind not in ("pageranges", "check-disk", "check-image"):
+            if kind not in ("pageranges", "check-disk", "check-image", "carve"):
                 raise ApiError(404, "no such analysis", "no_route")
             app.disk_info(name)  # 404 for unknown disks
             disk_state = app.library.disk(name)
@@ -810,6 +837,12 @@ class Analyses:
                 return self._run(f"Page ranges of {name}", "pageranges", name, None,
                                  lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
             opts = self._options(kind, body)
+            if kind == "carve":
+                if opts.free_only:
+                    raise ApiError(400, "free_only carves a volume's free space: ask it of a volume", "bad_request")
+                whole = types.SimpleNamespace(disk=DiskView(disk_state.disk), source=disk_state.source, volume=None)
+                return self._run(f"Carve {name}", "carve", name, None,
+                                 lambda job, log: _carve(whole, opts, log))
             if kind == "check-image":
                 return self._run(f"Check image {name}", "check-image", name, None,
                                  lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log,
@@ -817,7 +850,7 @@ class Analyses:
             return self._run(f"Check disk {name}", "check-disk", name, None,
                              lambda job, log: ops.run_check_disk(DiskView(disk_state.disk), opts, log,
                                                                      self._indexed_volumes(disk_state)))
-        if kind not in KINDS or kind in ("check-disk", "check-image"):  # disk-level
+        if kind not in KINDS or kind in ("check-disk", "check-image"):  # disk-level (carve: either)
             raise ApiError(404, f"no analysis {kind!r} for a volume", "no_route")
         state = app.volume(name, label)
         allowed, _ = KINDS[kind]
@@ -833,12 +866,13 @@ class Analyses:
             listed = " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
             raise ApiError(400, f"{kind} works on {listed} volumes only", "bad_request")
         # (nonzero-map reads no index, but for its `live`)
-        needs_index = kind != "nonzero-map" or (isinstance(body, dict) and body.get("live") is True)
+        needs_index = kind not in ("nonzero-map", "carve") or (isinstance(body, dict) and body.get("live") is True
+                                                                and kind == "nonzero-map")
         if needs_index and (not state.is_indexed() or self.app.index_running(state)):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)
         opts = self._options(kind, body)
-        title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
+        title = {"carve": "Carve", "check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
@@ -864,6 +898,9 @@ class Analyses:
         def work(job, log):
             session = GuiSession(state)
             job.sessions = [session]
+            if kind == "carve":
+                opts.volume = label
+                return _carve(session, opts, log)
             if kind == "check-volume":
                 return ops.run_check_volume(session, opts, log)
             if kind == "check-times":

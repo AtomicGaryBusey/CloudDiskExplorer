@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: carve (2026-12-15)
+- **Added:** `carve` as an analysis of the disk or of a volume (feature `carve`): PhotoRec over it, the carved files and
+  `cdexp-manifest.csv` written to the absolute folder `out` names, with `types` and `free_only` as the CLI's. PhotoRec
+  is `CDEXP_PHOTOREC` or the one on the PATH, never named in the request, and `types` takes file type names only.
+  fat-orphans and check-disk point at carving, which the API did not offer. From the MCP server's evaluation round
+  r1216.
+
 ### system: guest_clock says it measures the last session only (2026-12-15)
 - **Changed:** `guest_clock` compares a virtual machine's last shutdown with the host's last write of its disk, so a
   small offset there was read as the guest's clock having been right throughout. Its note now says it measures the
