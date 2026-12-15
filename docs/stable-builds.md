@@ -122,6 +122,30 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261215: b5d092d2 (named 2026-12-15)
+
+The eleventh named build: the MCP server's round r1215 fixes, the claims audit's, and two new tier-1 steps. Commit
+`b5d092d2f50ec0548a70d7d8cbe32801912ad555`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --runs` on the external drive "Agent Backup" (the internal disk was under 30 GiB), dRAID maps named | 4,540 passed, 1 failed (below), 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 560 of 560 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 183 passed each; locked and unpinned installs passed | 3 h 18 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, Postgres given; the suite rerun alone after the first run's parts 1-2 were stopped by its RAM guard (the shared WSL VM grew) | 4,538 passed, 0 failed, 0 errors, 42 skipped (the same 23 lines as `stable-20261214b`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 182 passed, 1 skipped each; both installs passed | 42 min (suite rerun) |
+
+**The Mac's one failure** is `test_windows_platform`'s hole-punch test: the drive's APFS volume keeps the gaps a seek
+leaves sparse, so there is nothing to punch. It passed on the internal disk at 131d72eb; the test now skips on such a
+volume (90d56d2c, after this build).
+
+**What it carries since `stable-20261214b`:** `ls`, `tree` and `find` write a file with `-o`; a BOM on CSV files
+written with `-o` (Excel); an archive name's drive letter only before a separator; names in every script tested;
+`grep` progress and cancel; STORE#IDENTIFIER with a long store path; forte-agent's note naming no answer key;
+`--collapse` folding "message repeated" (which does not fire on real logs in this build: fixed in c24ae209, after
+it); `--clock-corrected` on `evtx` and `prefetch`; the claims audit's fixes (install hints, the extras table, every
+doc example parsed, PowerShell's encoding, the tested platforms said); `tools/ci.py`'s `pythons` and `install` steps
+and its free-space floor on the run's disk.
+
+Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+
 ### stable-20261214b: 131d72eb (named 2026-12-14)
 
 The tenth named build, for one fix: **every named build before it fails on Python 3.11**, which they all claimed to
