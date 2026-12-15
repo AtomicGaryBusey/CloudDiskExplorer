@@ -119,7 +119,9 @@ def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) 
             freed = False
             length = min(int.from_bytes(data[at + 8:at + 10], "little"), BLOCK)
             piece = data[at + 16:at + 16 + length]
-        elif _u32(data, at + 8) == _u32(data, at + 4) + 0x14 and freed is not False:
+        # a freed text block only: its length is the block less the 4 bytes lost. Any freed object of another size
+        # passed, and the 508 bytes after it were shown as the message's text (the engineering review's D-440)
+        elif _u32(data, at + 4) == BLOCK - 4 and _u32(data, at + 8) == BLOCK - 4 + 0x14 and freed is not False:
             freed = True
             piece = data[at + 20:at + 16 + BLOCK]
         else:
@@ -163,7 +165,9 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
         key = _text(data, props.get(0x07)) or (props.get(0x00), _text(data, props.get(0x08)))
         if key in known:
             continue                        # an older copy of a record still live
-        if key not in gone or not isinstance(gone[key][1].get(0x04), int) and isinstance(props.get(0x04), int):
+        # a pointer at the text is a positive offset: a copy with 0 shadowed a later one that had the body (D-440)
+        points = lambda p: isinstance(p.get(0x04), int) and p[0x04] > 0   # noqa: E731
+        if key not in gone or not points(gone[key][1]) and points(props):
             gone[key] = (at, props)         # one copy each, one that points at the text if any does
     deleted = list(gone.values())
     out = []

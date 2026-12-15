@@ -153,3 +153,21 @@ def test_empty_blocks_are_charged_to_the_budget():
     text, freed, cost = dbx._chain(_file([(blocks, chain)]), blocks, None)
     assert text == b"" and cost == 16 * n
     assert dbx._chain(_file([(blocks, chain)]), blocks, None, limit=160)[2] <= 160 + 16
+
+
+def test_a_small_freed_object_is_not_text_and_a_zero_pointer_does_not_shadow_the_body():
+    """The engineering review's D-440 (2026-12-15): _chain took any freed object as a freed text block and returned
+    the 508 bytes after it as the message's text; and read's dedup counted a text pointer of 0 as pointing at the
+    text, so a freed copy with 0 shadowed a later one that had the body."""
+    small = 0x3000
+    obj = struct.pack("<IIII", small, 0x20, 0x34, 0) + b"unrelated bytes here".ljust(0x20, b"\0") + b"Z" * 600
+    assert dbx._chain(_file([(small, obj)]), small, None)[0] == b""
+    gone_blocks, created = 0x4000, struct.pack("<Q", FT)
+    data = _file([
+        (0x2600, _record(0x2600, 8, [(0x02, created), (0x04, 0), (0x07, b"<2@x>\0"), (0x08, b"old news\0")],
+                         freed=True)),
+        (0x2800, _record(0x2800, 8, [(0x02, created), (0x04, gone_blocks), (0x07, b"<2@x>\0"),
+                                     (0x08, b"old news\0"), (0x11, len(GONE))], freed=True)),
+        (gone_blocks, _blocks(gone_blocks, GONE, freed=True))])
+    (row,) = [r for r in dbx.read(data, "x", bodies=True)[0] if r["subject"] == "old news"]
+    assert "but here" in (row["body"] or "")

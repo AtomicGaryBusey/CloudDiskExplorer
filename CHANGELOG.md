@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: a deleted Outlook Express message shows only its own text (2026-12-15)
+- **Fixed:** in a .dbx folder, a deleted message whose record pointed at a small freed object of another kind was
+  shown with the unrelated bytes after it as its recovered text; and a freed copy of its record with no text pointer
+  could hide a later copy that had one, losing the body. Only a freed text block is read now, and a copy that points
+  at the text wins. The engineering review's D-440.
+
 ### quarantine and tcc (macOS): an infinite time no longer loses the data (2026-12-15)
 - **Fixed:** an infinite timestamp in a QuarantineEventsV2 database lost every event in it, and one in a TCC database
   ended the whole `tcc` analysis. Such a time is now no time, and the rest is read. The engineering review's D-423.
