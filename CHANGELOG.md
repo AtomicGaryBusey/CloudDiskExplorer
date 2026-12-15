@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### `ls`, `tree` and `find` write a file with `-o` (2026-12-14)
+- **Added:** `-o FILE` on `ls`, `tree` and `find`, as `timeline` has: the bytes cdexp prints, UTF-8 with LF line
+  ends, and `FILE.provenance.json` beside them. On Windows, PowerShell 5.1's `>` and any pipe into a cmdlet in 7.x
+  corrupt names outside ASCII (measured by the Windows x64 session), so the CLI guide now says to use `-o` in every
+  shell. The owner's choice.
+
 ### README leads with the locked install; ci checks what doctor says and tries the unpinned install (2026-12-14)
 - **Changed:** README's install gives the locked install first (what every stable build is tested with); the unpinned
   `pip install -e .` follows, said to take untested newest versions.

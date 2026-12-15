@@ -80,11 +80,12 @@ tools.
 writes what it receives as UTF-16 with a byte-order mark and CRLF line ends. A bodyfile or CSV made that way breaks
 mactime, CSV readers and grep. Worse, it first decodes cdexp's UTF-8 with the console's code page, so **any name
 outside ASCII is corrupted** (`café-日本.txt` became `caf├⌐-µùÑµ£¼.txt` under code page 437), and `| Out-File -Encoding
-utf8` does not repair it. In Windows PowerShell, use `-o FILE` where a command has it (timeline, collect, owner, the
-CSV outputs). For `ls`, `find` and `tree`, use `cmd.exe`, whose `>` and pipes pass the bytes through unchanged,
-or PowerShell 7.4 or later, whose `>` does too; but even there a pipe into a cmdlet (`| Out-File`, `| Set-Content`,
-`| Select-String`) decodes with the console's code page, and corrupts non-ASCII names as above. (Checked on Windows
-11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes, as did PowerShell 7.7.1's `>`.)
+utf8` does not repair it. PowerShell 7.4 and later keep the bytes with `>`, but a pipe into a cmdlet (`| Out-File`,
+`| Set-Content`, `| Select-String`) still decodes with the console's code page and corrupts them the same way. So on
+Windows, **write output files with `-o FILE`**, in any shell: every command that writes a listing or a report has it
+(`ls`, `tree`, `find`, `timeline`, `collect`, `owner`, the CSV and JSON outputs), and it writes cdexp's own bytes
+with OUTPUT.provenance.json beside them. `cmd.exe`'s `>` and pipes also pass the bytes through unchanged. (Checked on
+Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes, as did PowerShell 7.7.1's `>`.)
 
 ## Command summary
 
@@ -1507,7 +1508,7 @@ You only need `index` to force a rebuild. Other commands build the index on dema
 List a directory, or show one entry if `PATH` is a file.
 
 ```
-cdexp ls [-v LABEL] [-l] [--times utc|local|both] [--no-deleted] DISK [PATH]
+cdexp ls [-v LABEL] [-l] [--times utc|local|both] [--no-deleted] [-o FILE] DISK [PATH]
 ```
 
 | Option | Meaning |
@@ -1517,6 +1518,7 @@ cdexp ls [-v LABEL] [-l] [--times utc|local|both] [--no-deleted] DISK [PATH]
 | `-l`, `--long` | Long format |
 | `--times utc\|local\|both` | With `-l`: UTC (the default), the local time of the volume's zone of record (see [`zone`](#zone)), or both; a FAT time with no zone of record is shown as its wall clock, without a `Z` |
 | `--no-deleted` | Hide deleted entries |
+| `-o`, `--output FILE` | Write the listing to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
 
 Directories come first, then other entries, sorted by name without regard to case. The short format
 prints one name per line, with `/` after directories. The long format prints:
@@ -1575,13 +1577,14 @@ recorded before the deletion.
 Print a directory tree.
 
 ```
-cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
+cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] [-o FILE] DISK [PATH]
 ```
 
 | Option | Meaning |
 |---|---|
 | `PATH` | Root of the tree (default `/`) |
 | `-d`, `--depth DEPTH` | Levels to show. `1` shows only the immediate children. Default: unlimited. |
+| `-o`, `--output FILE` | Write the listing to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
 | `--no-deleted` | Hide deleted entries |
 
 Directories have a trailing `/`. Deleted entries end with ` (deleted)`. Entries with NTFS alternate
@@ -2115,7 +2118,7 @@ stream name matches it.
 cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
            [--exclude PATTERN ...] [--with WHAT ...] [--mode BITS] [--utc-offset OFFSET] [--type-mismatch]
            [--created-after TIME] [--created-before TIME] [--modified-after TIME] [--modified-before TIME]
-           [--changed-after TIME] [--changed-before TIME] [--allocated] [--shared]
+           [--changed-after TIME] [--changed-before TIME] [--allocated] [--shared] [-o FILE]
            DISK PATTERN
 ```
 
@@ -2130,6 +2133,7 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--mode BITS` | Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): entries with every one of these mode bits, by word (`setuid`, `setgid`, `sticky`, `world-writable`) or in octal (`4000`, `2000`, `0002`). Refused on a file system that keeps no mode (NTFS, FAT, exFAT, ...). ext and XFS indexes built before 2026-12-06 kept no mode: they are built again once, on next use |
 | `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
 | `--created-after TIME`, `--created-before TIME`, `--modified-after TIME`, `--modified-before TIME`, `--changed-after TIME`, `--changed-before TIME` | Entries created (modified; changed: the inode change time on ext, XFS, HFS+ and APFS, the MFT entry's modified time on NTFS, none on FAT) at or after, or before, an ISO 8601 time (UTC unless it gives an offset: `2012-07-10T16:00Z`); an entry without that time is left out. Applied as the index is read, before any limit. FAT times, and exFAT times recorded without an offset, are the writer's local time and are compared as if UTC (a note says so) |
+| `-o`, `--output FILE` | Write the list to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not

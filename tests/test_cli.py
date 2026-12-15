@@ -482,3 +482,26 @@ def test_every_tracked_python_file_parses_on_the_minimum_python():
     run = subprocess.run([python, "-I", "-c", check], input=tracked.stdout, cwd=root, capture_output=True,
                          text=True, timeout=300)
     assert run.returncode == 0, f"syntax errors on Python {version}:\n{run.stdout}{run.stderr}"
+
+
+def test_ls_tree_and_find_write_their_output_file_as_utf8_with_provenance(tmp_path, capsys):
+    # The owner's choice (2026-12-14), from the Windows x64 session's measurements: PowerShell 5.1's `>`, and any pipe
+    # into a cmdlet in 7.x, corrupt names outside ASCII, so ls, tree and find write the file themselves, as timeline
+    # does: the same bytes as stdout, UTF-8 with LF line ends, and OUTPUT.provenance.json beside it.
+    import json
+    import zipfile
+
+    archive = tmp_path / "names.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("dir/café-日本.txt", "x")
+    for command in (["ls", str(archive), "/dir"], ["tree", str(archive), "/"], ["find", str(archive), "*.txt"]):
+        cli.main(command)
+        shown = capsys.readouterr().out
+        out = tmp_path / f"{command[0]}.txt"
+        cli.main(command + ["-o", str(out)])
+        assert capsys.readouterr().out == ""
+        written = out.read_bytes()
+        assert "café-日本.txt".encode("utf-8") in written and b"\r\n" not in written
+        assert written == shown.encode("utf-8")
+        side = json.loads((tmp_path / f"{command[0]}.txt.provenance.json").read_text(encoding="utf-8"))
+        assert side["analysis"] == command[0] and side["sha256"] == __import__("hashlib").sha256(written).hexdigest()

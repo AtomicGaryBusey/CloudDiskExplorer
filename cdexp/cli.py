@@ -5733,6 +5733,25 @@ def write_provenance(path: Path, analysis: str, fmt: str) -> Path | None:
     return side
 
 
+def _listing_to_file(command, analysis: str):
+    """`command` (ls, tree, find), writing to --output when given: UTF-8 with LF line ends as cdexp wrote it, and
+    OUTPUT.provenance.json beside it, as _emit's outputs have. The shell is not trusted with it: on Windows, PowerShell
+    5.1's `>`, and any pipe into a cmdlet in 7.x, decode cdexp's UTF-8 with the console's code page and corrupt every
+    name outside ASCII (measured on Windows 11 x64, 2026-12-14; the owner's choice to add -o)."""
+    import contextlib
+
+    def run(args):
+        output = getattr(args, "output", None)
+        if not output:
+            return command(args)
+        with open(output, "w", newline="", encoding="utf-8") as out, contextlib.redirect_stdout(out):
+            command(args)
+        write_provenance(Path(output), analysis, "txt")
+
+    run.__name__, run.__doc__ = command.__name__, command.__doc__
+    return run
+
+
 def _emit(result, fmt: str, output: str | None = None) -> None:
     """Write an ops.Result in one of its formats to stdout or a file, then log its notes.
 
@@ -7193,21 +7212,26 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     disk_command("index", cmd_index, "(re)build the file index for a volume")
     disk_command("pageranges", cmd_pageranges, "list the ranges of the disk that were ever written", volume=False)
 
-    p = disk_command("ls", cmd_ls, "list a directory")
+    output_help = ("write here instead of stdout (UTF-8, LF line ends, OUTPUT.provenance.json beside it): on Windows, "
+                   "use it rather than PowerShell's > or a pipe into a cmdlet, which corrupt names outside ASCII")
+    p = disk_command("ls", _listing_to_file(cmd_ls, "ls"), "list a directory")
     p.add_argument("path", nargs="?", default="/")
+    p.add_argument("-o", "--output", metavar="FILE", help=output_help)
     p.add_argument("-l", "--long", action="store_true", help="show size, modified and created times")
     p.add_argument("--times", choices=["utc", "local", "both"], default="utc",
                    help="with -l: UTC (the default), the local time of the volume's zone of record (see `zone`), or "
                         "both; a FAT time with no zone of record is shown as its wall clock, without a Z")
     p.add_argument("--no-deleted", action="store_true", help="hide deleted entries")
 
-    p = disk_command("tree", cmd_tree, "show a directory tree")
+    p = disk_command("tree", _listing_to_file(cmd_tree, "tree"), "show a directory tree")
     p.add_argument("path", nargs="?", default="/")
+    p.add_argument("-o", "--output", metavar="FILE", help=output_help)
     p.add_argument("-d", "--depth", type=int)
     p.add_argument("--no-deleted", action="store_true")
 
-    p = disk_command("find", cmd_find, "find entries by name (wildcards * and ?)")
+    p = disk_command("find", _listing_to_file(cmd_find, "find"), "find entries by name (wildcards * and ?)")
     p.add_argument("pattern")
+    p.add_argument("-o", "--output", metavar="FILE", help=output_help)
     which = p.add_mutually_exclusive_group()
     which.add_argument("--no-deleted", action="store_true", help="leave out deleted entries")
     which.add_argument("--deleted-only", action="store_true", help="only deleted entries")
