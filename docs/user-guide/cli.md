@@ -60,6 +60,9 @@ Optional extras:
 | `apple` | `lzfse`, `libfshfs-python`, `dissect.apfs` | LZFSE-compressed DMGs, HFS+ and APFS volumes |
 | `zstd` | `zstandard` | Zstandard archives (`.tar.zst`, `.zst`, Zstandard members of zip and 7z), qcow2's zstd clusters, and F2FS's and EROFS's Zstandard clusters, on Python before 3.14 |
 | `gzip` | `indexed_gzip` | Large `.tar.gz` and `.gz` files (32 MiB and up): their seek points are kept in the cache, so reopening one does not decompress it again |
+| `yara` | `yara-x` (VirusTotal's YARA-X) | `cdexp yara`: YARA rules over a volume's files |
+| `mail` | `libpff-python` (LGPL-3.0, run in a separate process) | Outlook PST and OST stores in `cdexp mail` |
+| `postgres` | `psycopg` (with its bundled libpq where a wheel has one) | hash sets kept in PostgreSQL (`cdexp hashsets`) |
 
 ```sh
 pip install -e ".[aws,apple]"

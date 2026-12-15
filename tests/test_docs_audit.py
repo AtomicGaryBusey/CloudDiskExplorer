@@ -248,3 +248,17 @@ def test_no_install_hint_names_a_package_index_project():
              for n, line in enumerate((ROOT / name).read_text(encoding="utf-8", errors="replace").splitlines(), 1)
              if hint.search(line)]
     assert not found, "an install hint naming a package index project: " + ", ".join(found)
+
+
+def test_the_cli_guides_extras_table_lists_every_extra():
+    # The claims audit (2026-12-14): cli.md's table listed aws, apple, zstd and gzip; README named yara, mail and
+    # postgres too. The table has every extra pyproject.toml defines except the test tools (dev).
+    import tomllib
+
+    extras = set(tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+                 ["optional-dependencies"]) - {"dev"}
+    text = (ROOT / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
+    table = text[text.index("| Extra | Installs | Needed for |"):]
+    table = table[:table.index("\n\n")]
+    rows = {m.group(1) for m in re.finditer(r"^\| `([\w-]+)` \|", table, re.M)}
+    assert rows == extras
