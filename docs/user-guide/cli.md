@@ -764,7 +764,7 @@ read back itself.
 ```sh
 cdexp info Base-Linear.aff4              # the device, the acquisition, each stream's stored hashes
 cdexp check-image Base-Linear.aff4       # every chunk, and each stream's hashes against the stored ones
-cdexp volumes Base-Linear_2.aff4         # a striped set, from any of its files
+cdexp info Base-Linear_2.aff4            # a striped set, from any of its files
 ```
 
 ### AD1 images

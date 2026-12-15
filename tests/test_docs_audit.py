@@ -262,3 +262,70 @@ def test_the_cli_guides_extras_table_lists_every_extra():
     table = table[:table.index("\n\n")]
     rows = {m.group(1) for m in re.finditer(r"^\| `([\w-]+)` \|", table, re.M)}
     assert rows == extras
+
+
+EXAMPLE_DOCS = ("README.md", "docs/user-guide")
+EXAMPLE_LANGS = ("", "sh", "bash", "shell", "console", "powershell", "ps1", "pwsh", "cmd", "bat")
+EXAMPLE_START = re.compile(r"^(?:\$ |PS> |> )?(?:cdexp|\.venv[/\\](?:bin|Scripts)[/\\]cdexp(?:\.exe)?|CloudDiskExplorer) ")
+# a syntax summary, not a command: [optional], A|B alternatives, (groups), ..., <PLACEHOLDERS>
+EXAMPLE_SUMMARY = re.compile(r"[\[\]()…]|\.\.\.|\S\|\S|<[A-Za-z]")
+SHELL_OPERATORS = re.compile(r"\s(?:\|\|?|&&|>>?|<|2>&1|2>)\s.*$")
+
+
+def doc_examples() -> list[tuple[str, int, str]]:
+    """Every cdexp command in a README or user-guide code block: (file, line, command), continuation lines joined,
+    syntax summaries left out."""
+    found = []
+    for name in EXAMPLE_DOCS:
+        path = ROOT / name
+        for doc in sorted(path.rglob("*.md")) if path.is_dir() else [path]:
+            fence, joined, start = None, "", 0
+            for n, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith("```"):
+                    fence = None if fence is not None else stripped[3:].strip()
+                    continue
+                if fence is None or fence not in EXAMPLE_LANGS:
+                    continue
+                if joined:
+                    joined += " " + stripped
+                elif EXAMPLE_START.match(stripped):
+                    joined, start = re.sub(r"^(?:\$ |PS> |> )", "", stripped), n
+                else:
+                    continue
+                if joined.endswith(("\\", "`", "^")):
+                    joined = joined[:-1].rstrip()
+                    continue
+                command, joined = joined, ""
+                command = re.sub(r"\s#.*$", "", command)              # a comment
+                command = SHELL_OPERATORS.sub("", command)            # what the shell does with the output
+                if not EXAMPLE_SUMMARY.search(command):
+                    found.append((str(doc.relative_to(ROOT)), start, command))
+    return found
+
+
+def test_every_command_example_in_the_docs_parses():
+    # The claims audit (2026-12-14): none of the ~310 examples in README and the user guide was ever run or parsed.
+    # Each runnable one is parsed by cdexp's own parser (no disk is opened): a renamed command or option, or a wrong
+    # argument, fails here. Found at once: cli.md's `cdexp volumes`, a command cdexp never had.
+    import contextlib
+    import io
+    import shlex
+
+    examples = doc_examples()
+    assert len(examples) > 150, "the examples are no longer found: the extractor needs a look"
+    wrong = []
+    for doc, line, command in examples:
+        try:
+            argv = shlex.split(command, posix=True)[1:]
+        except ValueError as exc:
+            wrong.append(f"{doc}:{line}: {command} ({exc})")
+            continue
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                cli.build_parser("cdexp").parse_args(argv)
+        except SystemExit as exc:
+            if exc.code:
+                wrong.append(f"{doc}:{line}: {command}\n    {err.getvalue().strip().splitlines()[-1]}")
+    assert not wrong, "examples cdexp's parser refuses:\n" + "\n".join(wrong)

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Docs: every command example is parsed (2026-12-14)
+- **Fixed:** the CLI guide's AFF4 section showed `cdexp volumes`, a command cdexp never had: it is `cdexp info`.
+- **Added:** a test parses all 178 runnable command examples in README and the user guide with cdexp's own parser
+  (syntax summaries left out); a renamed command or option fails it. Found by the claims audit.
+
 ### Install hints name the checkout's extras, not a package index (2026-12-14)
 - **Fixed:** 13 error messages, the docs site's optional-readers page and 4 lines of the CLI guide and GUI API told
   users to `pip install "CloudDiskExplorer[EXTRA]"` (or `"cdexp[EXTRA]"`), though cdexp is not published to PyPI:
