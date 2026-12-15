@@ -7,6 +7,32 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## The MCP server's round r1216 (the owner's choices, 2026-12-15)
+
+Evidence (run, case, call numbers) is in the MCP session's score r1216, section 4b. Agent-visible wording names no
+evaluation case. The owner chose to fix now, ahead of the review's remaining mediums:
+- **Defects:** text-logs continuation rows take the line before's time (leave it empty or give a bound); mail.log's
+  inferred year below the file's mtime; a zone named "Central Standard Time" while UTC-5 daylight is applied;
+  browser-history reading a dirty WebCache without its logs and not saying what it skipped; recycle-bin's
+  contents_sha256 null for a present $R; IE history twice (local and UTC) and as three rows (index.dat, MSHist daily
+  and weekly); a file listed twice with different modified times.
+- **Additions:** rows in a clock window inferred from record order flagged, with a short verdict per affected window,
+  and guest_clock not reading as "accurate" from its last session alone; a carver over the GUI API (fat-orphans and
+  check-disk point at `cdexp carve`); mail per_store taking a store's index, a from_owner count and a mail/news
+  split, and job messages giving a count rather than each store's path.
+
+Left for later (the owner's choice): ext-deleted earlier generations of one inode as one row, or an exclude by uid or
+inode; ls slack rows reading as another live file's; logins' event as prose; boots duplicated across kern.log and
+syslog with no year; launched's mixed path forms and ran-yes rows with no source; cdexp_usb volume_names empty and
+no device for an unpaired volume; journal file_now read as a path; exif's note naming its non-image files, and MP4
+make and model; a "programs removed" view; shellbags' FAT times without a basis; burn with no queued files and no
+word why; a writer label per entry for mixed offsets; a note on macOS atimes before btime; diff's noise categories,
+deeper by_folder, and hashing only changed files; doc-meta's "clusters in use again" on a moved file; exFAT first
+cluster on a live stat; EWF media type 0x11 unnamed; fat-orphans' parent-child ids and contiguity check;
+check-volume's 0 rows with no coverage line; nonzero-map runs overlapping a listed volume; UDF deletion times; find
+marking a renamed UDF folder's two names; lnk's tracker MAC as a column; pcap's gateway MAC against the WZC BSSID.
+Already fixed on main: syslog "message repeated" lines (c24ae209, after stable-20261215).
+
 ## The MCP server's round r1215: left for later (the owner's choice, 2026-12-14)
 
 Evidence (run, case, call numbers) is in the MCP session's score, section 4b. Done from r1215: forte-agent's
