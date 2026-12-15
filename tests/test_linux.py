@@ -571,7 +571,11 @@ def test_a_sudo_rule_excluding_an_account_is_not_its_and_odd_passwd_digits_do_no
     ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": sudoers, "/etc/passwd": passwd.encode()})
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     users = {u["name"]: u for u in finding["users"]}
-    rules = lambda name: [r["rule"] for r in users[name]["sudo"]]   # noqa: E731
+    rules = lambda name: [r["rule"] for r in users[name]["sudo"] if not r["excluded"]]   # noqa: E731
+    # an excluded rule stays in the account's list, said to exclude it (never removed: the commit security review)
+    alice_everyone = [r for r in users["alice"]["sudo"] if r["rule"] == "ALL=(ALL) /bin/everyone"]
+    assert len(alice_everyone) == 1 and alice_everyone[0]["excluded"] == "!alice"
+    assert "but this account is excluded (!alice)" in "\n".join(cli.accounts_lines(finding))
     assert "ALL=(ALL) /bin/everyone" not in rules("alice") and "ALL=(ALL) /bin/everyone" in rules("bob")
     assert "ALL=(ALL) /bin/bobtoo" in rules("bob") and "ALL=(ALL) /bin/bobtoo" in rules("alice")
     assert "/etc/sudoers.d/90-dave" in finding["sudoers"] and "ALL=(ALL) NOPASSWD: ALL" in rules("dave")

@@ -245,8 +245,9 @@ def sudo_index(rules: list[dict], aliases: dict, notes: list[str]) -> dict[str, 
         rule["_who_order"] = []
         for who in rule["who"]:
             negated, token = who.startswith("!"), who.lstrip("!")
-            stands_for = {token} | (expand(token)[0] if token in aliases else set())
-            rule["_who_order"].append((negated, stands_for))
+            members, cut = expand(token) if token in aliases else (set(), False)
+            # (excludes?, the names it stands for, through an alias?, its list cut at a cap?, as written)
+            rule["_who_order"].append((negated, {token} | members, token in aliases, cut, who))
         where = f"{rule['file']} line {rule['line']}"
         literal = [who for who in dict.fromkeys(rule["who"]) if not who.startswith("!")]
         # The rule's own names (users, %groups, #uids, ALL, alias names) are always indexed, never capped: an alias
@@ -295,12 +296,17 @@ def sudo_for(user: dict, groups: list[str], rules: list[dict], index: dict[str, 
         numbers.update(index.get(name, ()))
     out = []
     for n in sorted(numbers):
-        decided = None
-        for negated, stands_for in rules[n].get("_who_order", ()):
-            if stands_for & names:
-                decided = not negated            # sudo: the last item naming the account decides
-        if decided is not False:
-            out.append(rules[n])
+        rule, deciding = rules[n], None
+        for item in rule.get("_who_order", ()):
+            if item[1] & names:
+                deciding = item                  # sudo: the last item naming the account decides
+        if deciding is not None and deciding[0]:
+            # excluded: kept in the list and said, never removed (an exclusion reached through an alias, or an alias
+            # cut at a cap, is not evaluated as sudo would, and a sudoers file is the examined system's own: the
+            # commit security review of 46e456af)
+            sure = not deciding[2] and not deciding[3] and not rule.get("membership_incomplete")
+            rule = dict(rule, _excluded=deciding[4] + ("" if sure else ", through an alias or a cut list: not sure"))
+        out.append(rule)
     return out
 
 
@@ -558,7 +564,8 @@ def find_accounts(volume, disk, index) -> list[dict]:
             applying = []
             user["notes"].append(f"sudo rules not matched: more than {MAX_WORK} account and rule pairs in all")
         user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"],
-                         "membership_incomplete": r.get("membership_incomplete", False)} for r in applying]
+                         "membership_incomplete": r.get("membership_incomplete", False),
+                         "excluded": r.get("_excluded")} for r in applying]
     backup = compare_backups(volume, disk, index, users, passwd, shadow_text, groups, notes) if passwd is not None \
         else None
     if backup is not None:

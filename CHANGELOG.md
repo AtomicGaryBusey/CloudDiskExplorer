@@ -3,8 +3,9 @@
 ## Unreleased (0.1.1.dev0)
 
 ### accounts (Linux): a sudo rule excluding an account is not listed as its (2026-12-15)
-- **Fixed:** `ALL, !alice ALL=...` was listed among alice's sudo rules: exclusions were dropped. A rule's list is now
-  read as sudo reads it, in order, the last item naming the account deciding. A uid with a non-ASCII digit no longer
+- **Fixed:** `ALL, !alice ALL=...` was listed among alice's sudo rules as a plain grant: exclusions were dropped. A
+  rule's list is now read as sudo reads it, in order, the last item naming the account deciding, and a rule that
+  excludes the account stays in its list marked `excluded` (and "not sure" where an alias decides), never hidden. A uid with a non-ASCII digit no longer
   ends the read of `/etc/passwd`, and `#include ./x` or `../x` is found. The engineering review's D-409.
 
 ### clock-changes: wrong_since is a boot before the change in the log's record order (2026-12-15)

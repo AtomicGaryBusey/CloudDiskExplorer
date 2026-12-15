@@ -3539,6 +3539,8 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             lines.append(f"  sudo:             {_printable(rule['rule'])}  ({_printable(rule['file'])}:{rule['line']}"
                          + (", NOPASSWD" if rule["nopasswd"] else "")
                          + (", membership incomplete: an alias was cut at a cap" if rule.get("membership_incomplete")
+                            else "")
+                         + (f", but this account is excluded ({_printable(rule['excluded'])})" if rule.get("excluded")
                             else "") + ")")
         since = user.get("since_backup")
         if since:
