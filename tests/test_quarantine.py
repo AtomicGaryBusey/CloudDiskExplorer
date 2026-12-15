@@ -85,3 +85,26 @@ def test_cli_and_gui_registration():
     assert args.func is cli.cmd_quarantine and args.all is True
     assert analysis.KINDS["quarantine"][0] is None and "quarantine" in server.FEATURES
     assert analysis.Analyses._options("quarantine", {"all": True}).all is True
+
+
+def test_an_infinite_time_loses_neither_the_database_nor_the_tcc_analysis():
+    """The engineering review's D-423 (2026-12-15): a REAL of infinity in LSQuarantineTimeStamp raised OverflowError
+    and lost every event of that database; ops._seconds_text did int(inf), which raised inside tcc's row generator
+    and ended the analysis. Such a time is no time; the event is kept."""
+    from cdexp import ops
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE LSQuarantineEvent (LSQuarantineEventIdentifier TEXT, LSQuarantineTimeStamp REAL, "
+               "LSQuarantineAgentName TEXT)")
+    a, b = "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-AAAAAAAAAAAA"
+    db.execute("INSERT INTO LSQuarantineEvent VALUES (?, 9e999, 'Safari')", (a,))      # 9e999 is stored as infinity
+    db.execute("INSERT INTO LSQuarantineEvent VALUES (?, 814236700.0, 'Mail')", (b,))
+    db.commit()
+    data = db.serialize()
+    db.close()
+    from cdexp import browsers
+
+    found = quarantine.events(browsers.open_database(data, None, []), [])
+    assert found[a]["event_time"] is None and found[b]["event_time"] is not None
+    assert ops._seconds_text(float("inf")) is None and ops._seconds_text(float("nan")) is None
+    assert ops._seconds_text(1_700_000_000) is not None

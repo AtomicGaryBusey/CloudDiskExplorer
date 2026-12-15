@@ -5393,7 +5393,10 @@ def run_tcc(session, opts, log) -> Result:
 
 
 def _seconds_text(seconds):
-    return _ns_text(int(seconds) * 1_000_000_000) if isinstance(seconds, (int, float)) and seconds > 0 else None
+    # finite and within datetime's years: int(inf) raised inside tcc's row generator and ended the analysis (D-423);
+    # NaN fails both comparisons
+    return _ns_text(int(seconds) * 1_000_000_000) if isinstance(seconds, (int, float)) and 0 < seconds < 3e11 \
+        else None
 
 
 SRUM_COLUMNS = ["database", "table", "time", "app", "app_kind", "user", "bytes_sent", "bytes_received", "interface",

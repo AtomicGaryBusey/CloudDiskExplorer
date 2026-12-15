@@ -85,7 +85,10 @@ def events(db, notes: list) -> dict[str, dict]:
         stamp = r.get("LSQuarantineTimeStamp")
         kind = r.get("LSQuarantineTypeNumber")
         found[uuid.upper()] = {
-            "event_time": round((stamp + COCOA_EPOCH) * 1_000_000) * 1000 if isinstance(stamp, (int, float)) else None,
+            # a finite time within datetime's years only: an infinite REAL raised and lost the database's every event
+            # (the engineering review's D-423)
+            "event_time": round((stamp + COCOA_EPOCH) * 1_000_000) * 1000
+            if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and abs(stamp) < 3e11 else None,
             "event_agent": r.get("LSQuarantineAgentBundleIdentifier") or r.get("LSQuarantineAgentName"),
             "data_url": r.get("LSQuarantineDataURLString") or None,
             "origin_url": r.get("LSQuarantineOriginURLString") or None,

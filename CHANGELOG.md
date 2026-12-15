@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### quarantine and tcc (macOS): an infinite time no longer loses the data (2026-12-15)
+- **Fixed:** an infinite timestamp in a QuarantineEventsV2 database lost every event in it, and one in a TCC database
+  ended the whole `tcc` analysis. Such a time is now no time, and the rest is read. The engineering review's D-423.
+
 ### persistence (macOS): an app with a space is not reported gone; odd stores are read (2026-12-15)
 - **Fixed:** Background Task Management stores percent-encode their file URLs, so `/Applications/My%20App.app` was
   looked up as written and the app reported gone; URLs are now unquoted. A store whose file name holds a non-hex UUID
