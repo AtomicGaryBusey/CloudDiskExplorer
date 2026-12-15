@@ -53,12 +53,18 @@ def regex_risky(pattern: str) -> bool:
                     return True
                 if any(walk(b, inside_repeat) for b in av[1]):
                     return True
-            elif name in ("SUBPATTERN", "ATOMIC_GROUP", "ASSERT", "ASSERT_NOT"):
+            elif name == "ATOMIC_GROUP":       # its body is the argument itself, not a tuple's last item
+                if walk(av, inside_repeat):
+                    return True
+            elif name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT"):
                 if walk(av[-1], inside_repeat):
                     return True
         return False
 
-    return walk(parsed, False)
+    try:
+        return walk(parsed, False)
+    except Exception:          # a parse shape not walked here: risky, never an error out of a check (fail closed)
+        return True
 
 
 def compile_search(texts: list[str], hexes: list[str], regexes: list[str], ignore_case: bool):

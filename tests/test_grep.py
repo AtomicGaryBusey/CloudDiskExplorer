@@ -155,6 +155,9 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
             analysis.Analyses._options("grep", {"regex": [bad]})
         with pytest.raises(ApiError, match="nested repetition"):
             analysis.Analyses._options("unified-log", {"grep": bad})
+    # atomic groups (a body that is not a tuple's last item) were a TypeError out of the check: the commit security
+    # review of d801da9e
+    assert grep.regex_risky("(?>a+)+b") and not grep.regex_risky("(?>ab)c")
     for good in (r"https?://[^\s]+", r"\d{3}-\d{4}", "password|passwd", "(ab){2}c"):
         assert not grep.regex_risky(good), good
         assert analysis.Analyses._options("grep", {"regex": [good]}).regex == [good]
