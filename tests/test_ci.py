@@ -325,3 +325,19 @@ def test_the_install_step_reads_what_doctor_reports():
     assert ci.doctor_problems(report(libs="missing")) == (["doctor: 22 required libraries missing"], [])
     assert ci.doctor_problems(report(cannot=True))[0] == ["doctor: cdexp cannot work"]
     assert ci.doctor_problems("not json")[0] == ["doctor's JSON could not be read"]
+
+
+def test_the_free_space_floor_is_the_run_disks_and_the_checkouts_keeps_a_smaller_one(tmp_path, monkeypatch):
+    # 2026-12-14: the Mac's disk was under 30 GiB, so a run with --runs on an external drive could not even start:
+    # the floor was read on the checkout's disk, not the one the suite's files go to. The run's disk keeps MIN_FREE;
+    # the checkout's, when it is another, MIN_FREE_ELSEWHERE (some files still go there).
+    import os
+    import types
+
+    assert ci.floors(tmp_path) in ([(tmp_path, ci.MIN_FREE)], [(tmp_path, ci.MIN_FREE), (ci.ROOT, ci.MIN_FREE_ELSEWHERE)])
+    real = os.stat
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=1 if Path(p) == tmp_path else 2)
+                        if Path(p) in (tmp_path, ci.ROOT) else real(p, *a, **k))
+    assert ci.floors(tmp_path) == [(tmp_path, ci.MIN_FREE), (ci.ROOT, ci.MIN_FREE_ELSEWHERE)]
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=1))
+    assert ci.floors(tmp_path) == [(tmp_path, ci.MIN_FREE)]

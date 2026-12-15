@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Local CI: the free-space floor is the run's disk's (2026-12-14)
+- **Changed:** `tools/ci.py` keeps 30 GiB free on the disk a run writes to (`--runs`), not the checkout's; when they
+  differ, the checkout's disk keeps 10 GiB. A run on an external drive could not start while the Mac's own disk was
+  under 30 GiB.
+
 ### evtx and prefetch take --clock-corrected (2026-12-14)
 - **Added:** `--clock-corrected` on `evtx` and `prefetch` (and `clock_corrected` in the API, feature
   `clock-corrected-evtx-prefetch`), as `browser-history` and `timeline` have it: beside a time Windows wrote on a wrong

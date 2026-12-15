@@ -50,7 +50,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # run died there in its first step, 2026-12-03).
 PYTHON = Path(sys.executable)
 RUNS = Path.home() / ".local" / "share" / "cdexp-ci"
-MIN_FREE = 30 << 30                 # bytes kept free; a suite part is stopped under it
+MIN_FREE = 30 << 30                 # bytes kept free on the disk a run writes to; a suite part is stopped under it
+MIN_FREE_ELSEWHERE = 10 << 30       # on the checkout's disk, when the run is written to another (--runs on a drive)
 SWEEP_STALL = 20 * 60               # seconds a sweep's log may go without a line before the sweep is stopped as hung
 STALL_POLL = 15.0                   # seconds between looks at the log
 PARTS = 4
@@ -136,22 +137,40 @@ def counts(log: str) -> dict:
     return found
 
 
+def floors(where: Path) -> list[tuple[Path, int]]:
+    """(disk, bytes to keep free) for a run written to `where`: MIN_FREE there, and where that is not the checkout's
+    disk (a run on an external drive, 2026-12-14, when the Mac's own disk was too full), MIN_FREE_ELSEWHERE on the
+    checkout's, which some tests still write to (the system's temporary folder, caches)."""
+    import os
+
+    out = [(where, MIN_FREE)]
+    try:
+        if os.stat(where).st_dev != os.stat(ROOT).st_dev:
+            out.append((ROOT, MIN_FREE_ELSEWHERE))
+    except OSError:
+        pass
+    return out
+
+
 class FreeWatch:
-    """The disk's lowest free space while a process runs, and a stop when it falls under MIN_FREE."""
+    """The run's disk's lowest free space while a process runs, and a stop when a disk falls under its floor."""
 
     def __init__(self, proc: subprocess.Popen, where: Path):
-        self.proc, self.where, self.lowest, self.stopped = proc, where, shutil.disk_usage(where).free, False
+        self.proc, self.floors, self.stopped = proc, floors(where), False
+        self.lowest = shutil.disk_usage(where).free
         self.thread = threading.Thread(target=self._watch, daemon=True)
         self.thread.start()
 
     def _watch(self):
         while self.proc.poll() is None:
-            free = shutil.disk_usage(self.where).free
-            self.lowest = min(self.lowest, free)
-            if free < MIN_FREE:
-                self.stopped = True
-                self.proc.terminate()
-                return
+            for n, (disk, floor) in enumerate(self.floors):
+                free = shutil.disk_usage(disk).free
+                if n == 0:
+                    self.lowest = min(self.lowest, free)
+                if free < floor:
+                    self.stopped = True
+                    self.proc.terminate()
+                    return
             time.sleep(10)
 
 
@@ -199,7 +218,7 @@ def step(command: list, log: Path, cwd: Path = ROOT, watch: bool = False, stall:
         group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else
                  {"start_new_session": True}) if stall else {}
         proc = subprocess.Popen([str(c) for c in command], cwd=cwd, stdout=out, stderr=subprocess.STDOUT, **group)
-        watcher = FreeWatch(proc, cwd) if watch else None
+        watcher = FreeWatch(proc, log.parent) if watch else None
         staller = StallWatch(proc, log, stall) if stall else None
         code = proc.wait()
     result = {"exit": code, "seconds": round(time.time() - started, 1), "log": log.name}
@@ -208,7 +227,7 @@ def step(command: list, log: Path, cwd: Path = ROOT, watch: bool = False, stall:
     if watcher is not None:
         result["lowest_free_gib"] = round(watcher.lowest / (1 << 30), 1)
         if watcher.stopped:
-            result["stopped"] = f"free disk under {MIN_FREE >> 30} GiB"
+            result["stopped"] = "free disk under its floor (" + ", ".join(f"{d}: {f >> 30} GiB" for d, f in floors(log.parent)) + ")"
     return result
 
 
@@ -556,9 +575,10 @@ def run_sweep(run: Path) -> dict:
 def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     commit = git("rev-parse", "--short=8", "HEAD")
     dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
-    if shutil.disk_usage(ROOT).free < MIN_FREE:
-        raise SystemExit(f"under {MIN_FREE >> 30} GiB free: not started (docs/testing.md)")
     runs.mkdir(parents=True, exist_ok=True)
+    for disk, floor in floors(runs):
+        if shutil.disk_usage(disk).free < floor:
+            raise SystemExit(f"under {floor >> 30} GiB free on {disk}: not started (docs/testing.md)")
     with_datasets()
     folder = runs / (dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{commit}" + ("-dirty" if dirty else ""))
     folder.mkdir()
