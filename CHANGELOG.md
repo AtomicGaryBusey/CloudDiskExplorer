@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### system: guest_clock says it measures the last session only (2026-12-15)
+- **Changed:** `guest_clock` compares a virtual machine's last shutdown with the host's last write of its disk, so a
+  small offset there was read as the guest's clock having been right throughout. Its note now says it measures the
+  last session only, and points to clock-changes for earlier ones. From the MCP server's evaluation round r1216.
+
 ### clock-changes: a verdict per stretch (2026-12-15)
 - **Added:** `summary.verdicts`, one line per stretch written on a wrong clock, in a report's words: "times between X
   and Y were written on a clock N s fast (set back by ...): each reads that much later than the real time", with the

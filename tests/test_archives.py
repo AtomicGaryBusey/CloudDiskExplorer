@@ -1407,6 +1407,8 @@ def test_a_guest_clock_is_anchored_to_the_hosts_last_write(tmp_path, monkeypatch
     ahead = cli.guest_clock(host + 3_725 * 10 ** 9, outer)
     assert ahead["offset_seconds"] == 3725 and "ahead by that much" in ahead["note"]
     assert "archive member's (a ZIP's)" in ahead["note"]                 # its local clock, said
+    # the MCP server's round r1216: a small offset read as "the clock was right"; it says it covers the last session
+    assert "It measures the last session only" in ahead["note"]
     assert cli.guest_clock(host - 90 * 10 ** 9, outer)["offset_seconds"] == -90
     assert cli.guest_clock(None, outer) is None
     lines = cli.guest_clock_lines(ahead)
