@@ -24,6 +24,11 @@ and an order.
   the unpinned install; the tested and untested platforms stated; the cloud tools' platforms as recorded (Linux
   session); PowerShell 5.1 and 7.7 re-checked (Windows x64 session: non-ASCII names corrupted through 5.1's `>` and
   any pipe into a cmdlet); the Node version stated.
+- [ ] **Wall-clock bounds in tests** (found 2026-12-14): 28 asserts in 17 files bound a call's time (`perf_counter() -
+  started < N`). One (forteagent's) failed under load on Windows ARM64 and could not fail on what it guarded (0.39 s
+  with its cap, 0.42 s without): replaced by a count in 2da68830. Check each of the others: does removing what it
+  guards fail it, and how close is it on the slowest machine? Replace with counts (reads, lines looked at) where it
+  can be done.
 - [ ] Left from the audit: the `[apple]`, `[zstd]`, `[gzip]` and `[yara]` wheels per platform are "check per
   release" by hand (could be read from the locks' markers and PyPI per platform); README's timings and the reproduce
   table are one-off measurements (dated in docs/benchmarks.md); the doc examples are parsed, not run.
