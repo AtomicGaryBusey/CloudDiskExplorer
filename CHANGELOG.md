@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Tests: names in every script (2026-12-14)
+- **Added:** `tests/test_i18n.py`: 36 names (Windows x64's set: accents, right-to-left scripts, CJK with Ext-B,
+  Korean and "cafe" in NFC and NFD, combining marks, a bidi override and invisible characters, emoji of every
+  construction, names Windows refuses) and a nested emoji folder, in a zip built at test time. Each is listed and found
+  as cdexp shows it (controls escaped), reads back its own contents, and exports with them on every platform. The
+  owner's goal: forensic work meets every script.
+
 ### Archives: a leading letter and colon is a drive only before a separator (2026-12-14)
 - **Fixed:** a zip member a Unix tool stored as `a:b.txt` was listed as `/b.txt`, its `a:` taken for a drive letter and
   kept only as a note. A drive is now a letter, a colon and a separator (`C:/x`, or `C:\x` written on Windows); other
