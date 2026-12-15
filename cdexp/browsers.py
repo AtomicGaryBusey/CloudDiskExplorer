@@ -841,7 +841,7 @@ def _webcache(db, notes, kinds):
         cid, name = _int(c["ContainerId"]), _text(c["Name"]) or ""
         lower = name.lower()
         history = lower == "history" or lower.startswith("mshist")
-        if cid is None or not (history and "visit" in kinds or lower == "iedownload" and "download" in kinds):
+        if cid is None or not (history and {"visit", "host"} & set(kinds) or lower == "iedownload" and "download" in kinds):
             continue
         if cid in read:         # a crafted Containers table can name one container many times: read it once
             continue
@@ -872,7 +872,12 @@ def _webcache(db, notes, kinds):
                     stated = filetime_ns(r["ModifiedTime"])
                     modified = iso_ns(stated)
                     state = f"modified {modified[:-1]} (local time)" if modified else None
-                yield Event("visit", accessed, url=url, title=property_title(r["ResponseHeaders"]),
+                # a ":Host:" record is a site's, not a page's visit, as in an index.dat (the MCP server's round r1216:
+                # a WebCache's were counted as visits)
+                host = url.startswith(":Host: ")
+                if host:
+                    state = "; ".join(filter(None, ["a host entry, not a page", state]))
+                yield Event("host" if host else "visit", accessed, url=url, title=property_title(r["ResponseHeaders"]),
                             visit_count=r["AccessCount"], transition=where, visit_id=r["EntryId"], state=state,
                             user=user, state_local_ns=stated if lower != "history" and modified else None)
             else:

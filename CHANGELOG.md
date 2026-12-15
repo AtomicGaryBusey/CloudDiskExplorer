@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: a WebCache's copies and host records marked (2026-12-15)
+- **Fixed:** a WebCache (Internet Explorer 10 and 11) keeps a visit in its History container and again in its daily
+  and weekly MSHist containers, in one file, and each copy was listed as another visit with nothing to say so; and
+  its `:Host:` records were counted as visits. The copies now carry `same_as`, naming the History container, as an
+  index.dat's copies do, and `:Host:` records are kind `host`. From the MCP server's evaluation round r1216.
+
 ### recycle-bin: empty content hashes say why (2026-12-15)
 - **Changed:** an item's `contents_type` and `contents_sha256` are worked out only with `--contents-info`, which reads
   each item whole, and without it they were empty with no word why, so they read as unreadable contents. A note now

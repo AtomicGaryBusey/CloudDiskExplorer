@@ -358,7 +358,11 @@ def test_internet_explorer_webcache():
     assert kind == "webcache" and notes == []
     visits = [e for e in events if e.kind == "visit"]
     assert len([e for e in visits if e.transition.startswith("History ")]) == 41
-    assert len([e for e in visits if e.transition.startswith("MSHist01")]) == 18
+    # its 18 MSHist01 entries: 10 visits and 8 ":Host:" records, a site's and not a page's (the MCP server's round
+    # r1216: a WebCache's were counted as visits)
+    assert len([e for e in visits if e.transition.startswith("MSHist01")]) == 10
+    hosts = [e for e in events if e.kind == "host"]
+    assert len(hosts) == 8 and all(e.url.startswith(":Host: ") and e.state.startswith("a host entry") for e in hosts)
     assert {e.user for e in visits} == {"John"} and all(not e.url.startswith("Visited:") for e in visits)
     search = next(e for e in visits if e.visit_id == 22 and e.transition.startswith("History (container 2,"))
     assert search.url == ("https://www.bing.com/search?q=download+archlinux+iso&src=IE-SearchBox&FORM=IESR4A"
@@ -461,6 +465,11 @@ def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
          "2023-02-24T13:38:04.225983Z")]
     rows = list(ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None).rows)
     assert len(rows) == 60 + 6 and {r["browser"] for r in rows} == {"Internet Explorer"}
+    # The MCP server's round r1216: the History container's visits are also in the daily MSHist one, in the same
+    # file, and were listed twice with nothing to say so. The MSHist copies name the History container
+    copies = [r for r in rows if r["same_as"]]
+    assert len(copies) == 10 and all(r["same_as"] == f"{WEBCACHE} (History)" for r in copies)
+    assert all(r["kind"] == "visit" for r in copies)
     assert browsers.browser_of(WEBCACHE) == "Internet Explorer"
 
 

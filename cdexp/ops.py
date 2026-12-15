@@ -2279,9 +2279,32 @@ def run_browser_history(session, opts, log) -> Result:
                 events = browsers.searches_once(events)
                 merged["searches"] += before_once
                 merged["kept"] += sum(e.kind == "search" for e in events)
+            # One WebCache keeps a visit in its History container and in its daily and weekly MSHist ones: copies in one
+            # file, which the matching below (by file) never saw (the MCP server's round r1216). Marked here, History's
+            # taken as the one first listed, the others naming it
+            webcache_copies: dict = {}
+            if kind == "webcache":
+                held: dict = {}
+                for e in sorted(events, key=lambda e: (not (e.transition or "").lower().startswith("history "),
+                                                       e.time_ns or 0)):
+                    if e.time_ns is None or e.kind not in ("visit", "host"):
+                        continue
+                    container = (e.transition or "?").split(" (", 1)[0]
+                    who, second = (e.user, e.kind, e.url), e.time_ns // IE_SAME_VISIT_NS
+                    first = next((where for near in (second - 1, second, second + 1)
+                                  for when, where in held.get((*who, near), ())
+                                  if abs(when - e.time_ns) <= IE_SAME_VISIT_NS and where != container), None)
+                    if first is not None:
+                        webcache_copies[id(e)] = f"{path} ({first})"
+                    else:
+                        bucket = held.setdefault((*who, second), [])
+                        if len(bucket) < 64:
+                            bucket.append((e.time_ns, container))
             for e in events:
                 counts["shown"] += 1
-                same_as = None
+                same_as = webcache_copies.get(id(e))
+                if same_as is not None:
+                    duplicates[e.kind] += 1
                 if kind == "index.dat" and e.time_ns is not None:
                     # within a second: XP writes each copy's time apart (10 to 151 ms later in the weekly MSHist files
                     # on the Hacking Case, where 19 copies had been missed by an exact match)
@@ -2340,9 +2363,9 @@ def run_browser_history(session, opts, log) -> Result:
             result.summary["same_as"] = dict(duplicates)
             result.notes.append(f"{sum(duplicates.values())} Internet Explorer event(s) are taken as copies of the same visit (the same "
                                 f"user, URL and time, to within a second: XP writes each copy's time apart) another "
-                                f"index.dat listed first (XP keeps a visit in History.IE5's "
-                                f"index.dat and in its daily and weekly MSHist files): same_as names that file. Keep "
-                                f"the rows with no same_as to count each visit once")
+                                f"index.dat or WebCache container listed first (Internet Explorer keeps a visit in its "
+                                f"History index.dat or container and in its daily and weekly MSHist ones): same_as "
+                                f"names that file or container. Keep the rows with no same_as to count each visit once")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
         if other_index:
