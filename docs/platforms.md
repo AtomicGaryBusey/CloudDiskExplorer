@@ -251,7 +251,7 @@ Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 
 
 | Program | Used for | Platforms |
 |---|---|---|
-| `az`, `aws`, `gcloud` | the cloud commands | the user installs and signs in. Used by cdexp's cloud commands on macOS ARM64 (the project's own Azure, AWS and GCP runs) and run on Windows 11 x64 and ARM64 (az and gcloud through their own Python, above). Linux ARM64 (Ubuntu 24.04): `az` 2.94.1 installed (Microsoft's apt arm64 package) but no cloud command run; `aws` and `gcloud` not installed, though both vendors publish Linux ARM64 builds (checked 2026-12-14). Elsewhere untested |
+| `az`, `aws`, `gcloud` | the cloud commands | the user installs and signs in. Used by cdexp's cloud commands on macOS ARM64 (the project's own Azure, AWS and GCP runs) and run on Windows 11 x64 and ARM64 (az and gcloud through their own Python, above). Linux ARM64 (Ubuntu 24.04, 2026-12-14): all three installed from their vendors' arm64 builds (`az` 2.94.1 from Microsoft's apt repository, `aws` 2.44.0, `gcloud` 595.0.0), `doctor` finding each; with no sign-in, `aws accounts` and `gcp projects` ran the real CLIs and ended in cdexp's own sign-in messages, and `azure tenants` listed tenants and subscriptions read-only through an existing `az login`. No snapshot read there. Elsewhere untested |
 | bsdtar, 7-Zip | members in methods cdexp does not decode | see above |
 | `hdiutil` | rebuilding test fixtures (the FAT images, `make-fat-images.sh`; the Apple images) | macOS only; the images are committed, so the tests that read them run everywhere |
 
