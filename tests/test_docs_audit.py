@@ -329,3 +329,23 @@ def test_every_command_example_in_the_docs_parses():
             if exc.code:
                 wrong.append(f"{doc}:{line}: {command}\n    {err.getvalue().strip().splitlines()[-1]}")
     assert not wrong, "examples cdexp's parser refuses:\n" + "\n".join(wrong)
+
+
+def test_no_message_cdexp_prints_names_a_datasets_answer():
+    # The MCP server's round r1215 (2026-12-14): forte-agent's note said its inference agreed "with a published answer
+    # for that machine", in every Hacking Case transcript since r1212, and an agent flagged it. What cdexp prints, to
+    # a person or an agent, says what the evidence shows, never that a dataset's answer key agrees. Comments and
+    # docstrings may cite where a reading was checked; string literals that reach output may not.
+    answer = re.compile(r"published answer|answer key|answer sheet|expected answer|CFReDS'?s? answers?", re.I)
+    found = []
+    for path in sorted((ROOT / "cdexp").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {id(node.body[0].value) for node in ast.walk(tree)
+                      if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                      and node.body and isinstance(node.body[0], ast.Expr)
+                      and isinstance(node.body[0].value, ast.Constant)}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+                    and answer.search(node.value)):
+                found.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+    assert not found, "output text naming a dataset's answer: " + ", ".join(found)

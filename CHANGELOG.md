@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### forte-agent's note names no answer key (2026-12-14)
+- **Fixed:** forte-agent's summary note said its subscribed-group inference agreed "with a published answer for that
+  machine", text every agent saw in the Hacking Case (the MCP server's round r1215). Removed; a test keeps output
+  strings from naming a dataset's answer.
+
 ### CSV files written with `-o` open correctly in Excel (2026-12-14)
 - **Changed:** a CSV written to a file with `-o` starts with a UTF-8 byte-order mark: Excel, opening it with a double
   click, read names outside ASCII as the ANSI code page (Windows x64's check). Stdout, pipes, JSON and the export
