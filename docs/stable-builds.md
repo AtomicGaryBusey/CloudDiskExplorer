@@ -132,6 +132,14 @@ The eleventh named build: the MCP server's round r1215 fixes, the claims audit's
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --runs` on the external drive "Agent Backup" (the internal disk was under 30 GiB), dRAID maps named | 4,540 passed, 1 failed (below), 0 errors, 39 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 560 of 560 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 183 passed each; locked and unpinned installs passed | 3 h 18 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, Postgres given; the suite rerun alone after the first run's parts 1-2 were stopped by its RAM guard (the shared WSL VM grew) | 4,538 passed, 0 failed, 0 errors, 42 skipped (the same 23 lines as `stable-20261214b`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 182 passed, 1 skipped each; both installs passed | 42 min (suite rerun) |
 
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5` at the tag, verified against its own signers file | 4,533 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.14.6: 183 passed; 3.11.15, 3.12.3, 3.13.14: 182 passed, 1 failed (below); both installs passed | 30 min |
+
+**Linux's `pythons` failure**, on 3.11-3.13 only: `test_a_name_longer_than_the_examiners_file_system_takes_is_
+shortened_and_kept_apart[True]`. Checking Windows' 255 UTF-16 units on ext4 makes a name ext4 will not stat, and
+`Path.exists()` raises that error on 3.11-3.13 where 3.14 returns False. A Linux or macOS export does not take
+Windows' rules, so a real export there does not reach it; fixed after this build (c9978737). The new step found it;
+the Mac's own `pythons` runs did not (APFS took the stat).
+
 **The Mac's one failure** is `test_windows_platform`'s hole-punch test: the drive's APFS volume keeps the gaps a seek
 leaves sparse, so there is nothing to punch. It passed on the internal disk at 131d72eb; the test now skips on such a
 volume (90d56d2c, after this build).
