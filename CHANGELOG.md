@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: a WebCache not shut down cleanly names the logs it was read without (2026-12-15)
+- **Changed:** a WebCache database copied while it was open is read without its transaction logs, and the note said
+  only that its newest changes may be missing. It now names the `V01*.log` files beside it, their size, and when the
+  newest was last written, which is how far the missing changes may reach; or says that none are on the volume.
+  From the MCP server's evaluation round r1216.
+
 ### zone of record: a Windows zone says both its offsets (2026-12-15)
 - **Changed:** Windows names a zone by its standard time, so "Central Standard Time" is also the name in the months
   it is on daylight time, and readers took it for UTC-06:00 where UTC-05:00 was applied. Wherever cdexp names the

@@ -2122,6 +2122,22 @@ def _state_in_utc(event, zone) -> None:
         event.state += f"; = {browsers.iso_ns(stated)} in UTC, by the zone of record, {zone.label} ({zone.source})"
 
 
+def _ese_logs_beside(session, path: str) -> str:
+    """What a WebCache not shut down cleanly may lack: its transaction logs beside it, how many and when the newest
+    was written (changes up to then can be in them, not in the database). The note only said its newest changes may
+    be missing, and a reader could not tell how much (the MCP server's round r1216)."""
+    folder = path.rsplit("/", 1)[0]
+    logs = [r for r in session.index.children(folder, include_deleted=False, limit=10_000)
+            if r["kind"] == "file" and re.fullmatch(r"(?i)V01[0-9A-F]*\.log", r["name"] or "")]
+    if not logs:
+        return "no transaction logs (V01*.log) beside it: its changes since the last checkpoint are not on this volume"
+    newest = max(logs, key=lambda r: r["mtime"] or 0)
+    size = sum(r["size"] or 0 for r in logs)
+    when = cli._time_full(newest["mtime"]) if newest["mtime"] else "no time"
+    return (f"its {len(logs)} transaction log(s) beside it (V01*.log, {size} bytes), not read: the changes in them, "
+            f"up to the newest's last write ({cli._printable(newest['name'])}, {when}), may be missing from these rows")
+
+
 def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
     history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
@@ -2231,6 +2247,8 @@ def run_browser_history(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
+            if kind == "webcache" and any(t.startswith("ESE database state") for t in told):
+                told.append(_ese_logs_beside(session, path))
             browser = browsers.browser_of(path) or {"chromium": "Chromium-based", "firefox": "Firefox",
                                                     "safari": "Safari", "webcache": "Internet Explorer",
                                                     "index.dat": "Internet Explorer"}.get(kind)

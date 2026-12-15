@@ -917,3 +917,25 @@ def test_a_time_before_1970_is_written_on_every_platform():
         assert browsers.iso_ns(-1_000_000_000) == "1969-12-31T23:59:59.000000Z"
     finally:
         browsers.datetime.datetime = real
+
+
+def test_a_dirty_webcache_names_its_logs_and_how_recent_they_are(tmp_path, monkeypatch):
+    """The MCP server's round r1216: a WebCache not shut down cleanly was read without its transaction logs, and the
+    note said only that its newest changes may be missing. It now names the logs beside it and when the newest was
+    written, so a reader can tell how far the missing changes may reach."""
+    data = bytearray(_webcache())
+    data[52:56] = (2).to_bytes(4, "little")         # DBFILEHDR.dbstate: dirty shutdown
+    folder = WEBCACHE.rsplit("/", 1)[0]
+    session = _session(tmp_path, monkeypatch, {WEBCACHE: bytes(data), folder + "/V01.log": bytes(4096),
+                                               folder + "/V0100003.log": bytes(4096), folder + "/V01.chk": b"x"})
+    session.index.db.execute("UPDATE entries SET mtime = ? WHERE name = 'V0100003.log'", (1_700_000_000 * 10 ** 9,))
+    result = ops.run_browser_history(session, _opts(kinds=["download"]), lambda m: None)
+    list(result.rows)
+    said = " ".join(result.notes)
+    assert "its 2 transaction log(s) beside it (V01*.log, 8192 bytes), not read" in said
+    assert "V0100003.log, 2023-11-14T22:13:20" in said
+    (tmp_path / "b").mkdir()
+    clean = _session(tmp_path / "b", monkeypatch, {WEBCACHE: bytes(data)})
+    result = ops.run_browser_history(clean, _opts(kinds=["download"]), lambda m: None)
+    list(result.rows)
+    assert "no transaction logs (V01*.log) beside it" in " ".join(result.notes)
