@@ -375,15 +375,17 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
     state = {"length": 0, "tokens": 0, "unreadable": 0, "forms": 0}
     shared = {"maps": {}, "allowance": [MAX_CMAP_TOTAL]}     # ToUnicode maps by stream, and the work left for them
 
-    def font_of(font_dict: dict, name: str):
+    def font_of(font_dict: dict, name: str, keys: dict):
         """A font by the resource name a content stream gives it, cached by its object (a name means a different
         font on another page or in another form)."""
         value = font_dict.get(name)
         # an inline font by what it says, not the id() of the dict holding it: that dict is freed after its page or
         # form, and an id can be reused for a later one's, which would then decode with this font's map (the
         # engineering review's D-405). Two identical inline fonts decode the same, so sharing one is right
-        key = tuple(value) if isinstance(value, Ref) else \
-            ("inline", hashlib.sha256(_typed(value).encode("utf-8", "replace")).hexdigest())
+        if name not in keys:    # worked out once per name in a content stream, not at each Tf (our commit review)
+            keys[name] = tuple(value) if isinstance(value, Ref) else \
+                ("inline", hashlib.sha256(_typed(value).encode("utf-8", "replace")).hexdigest())
+        key = keys[name]
         if key not in fonts:
             if len(fonts) >= MAX_FONTS:
                 notes.add(f"more than {MAX_FONTS} fonts: the text of the rest is not read")
@@ -405,6 +407,7 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
         resources = resources if isinstance(resources, dict) else {}
         font_dict = _resolve(resources.get("Font"), body_of)
         font_dict = font_dict if isinstance(font_dict, dict) else {}
+        keys: dict = {}         # this stream's font names to their cache keys
         font = None
         operands: list = []
         i = 0
@@ -423,7 +426,7 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
                 end = re.compile(rb"\sEI(?=[\s]|$)").search(data, i)
                 i = end.end() if end else len(data)
             elif op == "Tf" and len(operands) >= 2 and isinstance(operands[-2], Name):
-                font = font_of(font_dict, str(operands[-2]))
+                font = font_of(font_dict, str(operands[-2]), keys)
             elif op in ("Tj", "'", '"') and operands and isinstance(operands[-1], bytes):
                 if op != "Tj":
                     newline()

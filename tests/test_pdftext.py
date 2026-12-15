@@ -191,3 +191,16 @@ def test_inline_fonts_in_two_forms_are_two_fonts():
     finally:
         builtins.id = builtins_id
     assert pdftext._typed({"Encoding": pdftext.Name("X")}) != pdftext._typed({"Encoding": "X"})
+    # our commit security review: the key is worked out once per font name in a stream, not at each Tf
+    calls = []
+    real = pdftext._typed
+    try:
+        pdftext._typed = lambda value, depth=0: (depth == 0 and calls.append(1)) or real(value, depth)
+        many = dict(objects)
+        many[4] = _stream(b"/X0 Do")
+        many[10] = _stream(b"BT " + b"/F1 9 Tf <01> Tj " * 500 + b"ET", extra=b" /Type /XObject /Subtype /Form "
+                           b"/Resources << /Font << /F1 << /Type /Font /Subtype /Type0 /ToUnicode 11 0 R >> >> >>")
+        pdfmeta.read(_pdf(many))
+    finally:
+        pdftext._typed = real
+    assert len(calls) == 1
