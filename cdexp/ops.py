@@ -3231,12 +3231,21 @@ QUARANTINE_COLUMNS = ["kind", "user", "path", "quarantined", "agent", "flags", "
 def _one_copy(rows) -> list:
     """Index rows less the copies a merged macOS view shows a second time: the Data volume appears both at its
     firmlinked folders and under /System/Volumes/Data, so a query by path found each file twice, and Biome, quarantine
-    and TCC listed it twice (the engineering review's D-420). A copy under /System/Volumes/Data is dropped only when
-    its firmlinked twin was found too."""
+    and TCC listed it twice (the engineering review's D-420). A copy is dropped only when it is provably the same
+    entry: its ref carries the merged view's MOUNT_TAG and a row at the path without /System/Volumes/Data carries
+    DATA_TAG on the same inode. By path alone, a file on the system volume and a different one on the Data volume
+    (outside the firmlinks) would have hidden each other (our commit security review)."""
+    from .apple import DATA_TAG, MOUNT_TAG
+
     rows = list(rows)
-    paths = {r["path"] for r in rows}
     prefix = "/System/Volumes/Data/"
-    return [r for r in rows if not (r["path"].startswith(prefix) and r["path"][len(prefix) - 1:] in paths)]
+    shown = {(r["path"], r["ref"]) for r in rows if isinstance(r["ref"], int)}
+
+    def twin(r):
+        ref = r["ref"]
+        return isinstance(ref, int) and ref & MOUNT_TAG and not ref & DATA_TAG and r["path"].startswith(prefix) \
+            and (r["path"][len(prefix) - 1:], ref & ~MOUNT_TAG | DATA_TAG) in shown
+    return [r for r in rows if not twin(r)]
 
 
 def run_quarantine(session, opts, log) -> Result:

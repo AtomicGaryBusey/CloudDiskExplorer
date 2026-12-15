@@ -6,7 +6,8 @@
 - **Fixed:** a merged macOS view shows the Data volume at its firmlinked folders and again under
   `/System/Volumes/Data`, so `biome`, `quarantine` and `tcc` listed each file twice (each TCC grant, each quarantined
   file, each Biome segment, whose second copy was also given the wrong owner). A copy under `/System/Volumes/Data` is
-  now left out when its firmlinked twin is there. The engineering review's D-420.
+  now left out when it is provably the same entry as its firmlinked twin (the same inode, with the merged
+  view's two tags); two different files at those paths are both kept. The engineering review's D-420.
 
 ### forte-agent: a stray header line no longer costs the next newsgroup post its author (2026-12-15)
 - **Fixed:** a stray header-like line (such as `Subject:`) just before an article made the reader skip the article's

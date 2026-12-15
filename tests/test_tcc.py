@@ -168,12 +168,26 @@ def test_a_merged_views_second_copy_is_read_once(tmp_path, monkeypatch):
     db = _database([("kTCCServiceCamera", "us.zoom.xos", 0, 2, 6, None, None, "UNUSED", T, T)])
     contents = {tcc.SYSTEM_DB: db, "/System/Volumes/Data" + tcc.SYSTEM_DB: db}
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+    from cdexp.apple import DATA_TAG, MOUNT_TAG
+
+    index = _index(tmp_path, contents)
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = ?", (77 | DATA_TAG, tcc.SYSTEM_DB))
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = ?", (77 | MOUNT_TAG, "/System/Volumes/Data" + tcc.SYSTEM_DB))
+    session = types.SimpleNamespace(index=index, case_insensitive=False, disk=None,
                                     volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
     result = ops.run_tcc(session, types.SimpleNamespace(), lambda m: None)
     rows = list(result.rows)                   # (the summary is counted as the rows are read)
     assert result.summary["databases"] == 1 and len(rows) == 1
-    alone = [{"path": "/System/Volumes/Data/Users/a/x"}]
-    assert ops._one_copy(alone) == alone       # kept when its twin is not there
+    # Our commit security review: by path alone, two different files would hide each other. Kept unless the same
+    # inode carries both tags
+    alone = [{"path": "/System/Volumes/Data/Users/a/x", "ref": 5 | MOUNT_TAG}]
+    assert ops._one_copy(alone) == alone       # no twin
+    other = [{"path": "/System/Library/x", "ref": 9}, {"path": "/System/Volumes/Data/System/Library/x",
+                                                       "ref": 8 | MOUNT_TAG}]
+    assert ops._one_copy(other) == other       # the system volume's file and a different Data volume one
+    plain = [{"path": "/Users/a/x", "ref": 5}, {"path": "/System/Volumes/Data/Users/a/x", "ref": 5}]
+    assert ops._one_copy(plain) == plain       # not a merged view's tags
+    untagged = [{"path": "/Users/a/x", "ref": 5 | DATA_TAG}, {"path": "/System/Volumes/Data/Users/a/x", "ref": 5}]
+    assert ops._one_copy(untagged) == untagged   # the copy itself must carry MOUNT_TAG
     segment = "/Library/Biome/streams/restricted/App.InFocus/local/7"
     assert biome.place("/System/Volumes/Data/Users/alice" + segment)[1] == "alice"
