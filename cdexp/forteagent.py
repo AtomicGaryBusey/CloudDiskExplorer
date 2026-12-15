@@ -112,7 +112,9 @@ def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
                 break
             j += 1
         if "message-id" not in headers or len(headers) < 3:
-            i = j + 1
+            # not an article: look again at the line that ended it, which may be the next article's first header
+            # behind a record's binary bytes. Skipping it lost that article's From: (the engineering review's D-443)
+            i = max(j, i + 1)
             continue
         # a running count, each line's end included (the commit security review: an empty line added nothing to a
         # sum re-taken each line), and at most MAX_BODY_LINES lines

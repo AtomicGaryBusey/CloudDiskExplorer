@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### forte-agent: a stray header line no longer costs the next newsgroup post its author (2026-12-15)
+- **Fixed:** a stray header-like line (such as `Subject:`) just before an article made the reader skip the article's
+  first header line, so the post lost its `From:` (or its Message-ID). The line is now read again. The engineering
+  review's D-443.
+
 ### mail: a deleted Outlook Express message shows only its own text (2026-12-15)
 - **Fixed:** in a .dbx folder, a deleted message whose record pointed at a small freed object of another kind was
   shown with the unrelated bytes after it as its recovered text; and a freed copy of its record with no text pointer

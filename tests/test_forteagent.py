@@ -171,3 +171,16 @@ def test_a_store_named_again_and_the_folder_cap(tmp_path, monkeypatch):
         "its store not read: the folder's article cap was reached"
     assert "00000159.DAT" not in reads and "0000015A.DAT" not in reads
     assert sum("later groups' stores not read" in n for n in result.notes) == 1
+
+
+def test_a_stray_header_line_does_not_cost_the_next_article_its_author():
+    """The engineering review's D-443 (2026-12-15): a false header block (a stray Subject: line) that ended on a line
+    HEADER_LINE does not match skipped that line; it can be the next article's first header behind a record's
+    binary bytes, which only the outer loop strips, so the real article lost its From:."""
+    from cdexp import forteagent
+
+    data = (b"Subject: a stray line\n"
+            b"\x01\x02From: spy@example.org\n"
+            b"Subject: the drop\nMessage-ID: <9@x>\nNewsgroups: alt.test\n\nmeet at noon\n")
+    (article,) = forteagent.articles(data)
+    assert (article["from"], article["message_id"], article["body"]) == ("spy@example.org", "<9@x>", "meet at noon")
