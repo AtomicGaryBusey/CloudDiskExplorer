@@ -362,7 +362,7 @@ def find_python(version: str) -> str | None:
         return found
     if shutil.which("uv"):
         run = subprocess.run(["uv", "python", "find", "--no-python-downloads", version], capture_output=True,
-                             text=True, timeout=60)
+                             text=True, encoding="utf-8", errors="replace", timeout=60)
         if run.returncode == 0 and run.stdout.strip():
             return run.stdout.strip()
     return None
@@ -416,7 +416,7 @@ def run_pythons(run: Path) -> dict:
             with open(log, "a", encoding="utf-8") as out:
                 out.write(tested.stdout + tested.stderr)
             version_line = subprocess.run([str(venv_bin(venv, "python")), "-c", "import sys; print(sys.version.split()[0])"],
-                                          capture_output=True, text=True).stdout.strip()
+                                          capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
             result.update({"exit": tested.returncode, "version": version_line, **counts(tested.stdout)})
             remove_tree(temp)
         remove_tree(venv)
