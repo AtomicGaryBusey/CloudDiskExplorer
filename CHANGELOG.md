@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### README leads with the locked install; ci checks what doctor says and tries the unpinned install (2026-12-14)
+- **Changed:** README's install gives the locked install first (what every stable build is tested with); the unpinned
+  `pip install -e .` follows, said to take untested newest versions.
+- **Added:** `tools/ci.py`'s `install` step reads `doctor --format json` (cdexp unable to work, or a required library
+  not ok, fails it; missing extras are listed), and also does the unpinned install with the same checks, reported as
+  a warning only. From the claims audit (the owner's choices).
+
 ### Docs: where cdexp is tested, and the cloud tools' platforms as recorded (2026-12-14)
 - **Changed:** README and docs/platforms.md say where cdexp is tested (macOS 27 on Apple silicon, Windows 11 x64 and
   ARM64, Ubuntu 24.04 ARM64) and that Intel Macs, Linux on x86-64, other distributions and Windows 10 are untested.

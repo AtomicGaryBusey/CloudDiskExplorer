@@ -21,7 +21,8 @@ On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step ru
 5. every Python pyproject.toml allows (`pythons`): a fresh venv from both locks on each, then the black-box tests and
    test_cli; a version with no interpreter here fails it (`uv python install X.Y`);
 6. the README's locked install (`install`): a fresh venv on this Python with `requirements.lock` alone, then
-   `--version`, `doctor`, and an image opened, listed and checked.
+   `--version`, `doctor` (what it reports), and an image opened, listed and checked; then the README's unpinned
+   install with the same checks, reported as a warning only.
 
 Each run is a folder RUNS/YYYYMMDD-HHMMSS-COMMIT[-dirty] holding the logs, the validation reports, the sweep's
 sheets and summary.json (the commit, whether the tree had changes, each step's outcome and counts, the free disk
@@ -428,37 +429,83 @@ INSTALL_IMAGE = "tests/fixtures/floppies/dos1-160k.img"
 INSTALL_E01 = "tests/fixtures/ewf/encase6-best.E01"
 
 
+def doctor_problems(text: str) -> tuple[list[str], list[str]]:
+    """From `doctor --format json`: what fails the install (cdexp cannot work, or a required library is not ok), and
+    the extras it reports missing (listed, not failing: some have no build for a platform, docs/platforms.md)."""
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return ["doctor's JSON could not be read"], []
+    problems = ["doctor: cdexp cannot work"] if found.get("cannot_work") else []
+    problems += [f"doctor: {f['item']} {f['status']}" for f in found.get("findings", [])
+                 if f.get("area") == "libraries" and f.get("status") != "ok"]
+    missing = [f["item"] for f in found.get("findings", []) if f.get("area") == "extras" and f.get("status") == "missing"]
+    return problems, missing
+
+
+def _install_checks(run: Path, venv: Path, log: Path, result: dict) -> None:
+    """--version (this build), doctor, and an image opened, listed and checked, with cdexp's folders in the run."""
+    import os
+
+    env = {**os.environ, "CDEXP_CONFIG": str(run / "install-config"), "CDEXP_CACHE": str(run / "install-cache")}
+    cdexp = str(venv_bin(venv, "cdexp"))
+    commit = git("rev-parse", "--short=8", "HEAD")
+    checks = {"version": [cdexp, "--version"], "doctor": [cdexp, "doctor", "--format", "json"],
+              "info": [cdexp, "info", INSTALL_IMAGE], "ls": [cdexp, "ls", INSTALL_IMAGE, "/"],
+              "check-image": [cdexp, "check-image", INSTALL_E01]}
+    with open(log, "a", encoding="utf-8") as out:
+        for name, command in checks.items():
+            done = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace")
+            out.write(f"$ {' '.join(command)}\n{done.stdout}{done.stderr}exit {done.returncode}\n")
+            ok = done.returncode == 0
+            if name == "version":
+                ok = ok and f"g{commit}" in done.stdout
+            if name == "doctor":
+                problems, missing = doctor_problems(done.stdout)
+                result["doctor_problems"], result["extras_missing"] = problems, missing
+                ok = ok and not problems
+            if name == "check-image":
+                ok = ok and "verified: True" in done.stdout + done.stderr
+            result["checks"][name] = ok
+    for folder in ("install-config", "install-cache"):
+        remove_tree(run / folder)
+
+
 def run_install(run: Path) -> dict:
     """The README's locked install, exactly, on this Python: a fresh venv, `requirements.lock` alone (what a user
     installs: no test tools, which could hide a missing dependency), this checkout; then `--version` (this build),
-    `doctor`, and an image opened, listed and checked, with cdexp's folders kept in the run, not the user's."""
-    import os
-
+    `doctor` (what it reports, not only its exit status), and an image opened, listed and checked. Then the README's
+    unpinned install (`pip install -e .`, the newest of every dependency) with the same checks: reported, never
+    failing the step, since what it installs changes under us (the owner's choice, 2026-12-14)."""
     venv = run / "venv-install"
     log = run / "install.log"
     made = fresh_venv(sys.executable, venv, ["requirements.lock"], log)
     result = {"install": made, "checks": {}}
     if made["exit"] == 0:
-        env = {**os.environ, "CDEXP_CONFIG": str(run / "install-config"), "CDEXP_CACHE": str(run / "install-cache")}
-        cdexp = str(venv_bin(venv, "cdexp"))
-        commit = git("rev-parse", "--short=8", "HEAD")
-        checks = {"version": [cdexp, "--version"], "doctor": [cdexp, "doctor"], "info": [cdexp, "info", INSTALL_IMAGE],
-                  "ls": [cdexp, "ls", INSTALL_IMAGE, "/"], "check-image": [cdexp, "check-image", INSTALL_E01]}
-        with open(log, "a", encoding="utf-8") as out:
-            for name, command in checks.items():
-                done = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
-                                      errors="replace")
-                out.write(f"$ {' '.join(command)}\n{done.stdout}{done.stderr}exit {done.returncode}\n")
-                ok = done.returncode == 0
-                if name == "version":
-                    ok = ok and f"g{commit}" in done.stdout
-                if name == "check-image":
-                    ok = ok and "verified: True" in done.stdout + done.stderr
-                result["checks"][name] = ok
-        for folder in ("install-config", "install-cache"):
-            remove_tree(run / folder)
+        _install_checks(run, venv, log, result)
     remove_tree(venv)
     result["ok"] = made["exit"] == 0 and bool(result["checks"]) and all(result["checks"].values())
+    unpinned = {"checks": {}}
+    venv = run / "venv-unpinned"
+    log = run / "install-unpinned.log"
+    commands = [[sys.executable, "-m", "venv", str(venv)],
+                [str(venv_bin(venv, "python")), "-m", "pip", "install", "--disable-pip-version-check", "-q", "-e", "."]]
+    with open(log, "a", encoding="utf-8") as out:
+        for command in commands:
+            out.write(f"$ {' '.join(command)}\n")
+            out.flush()
+            code = subprocess.run(command, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT).returncode
+            if code:
+                unpinned["install"] = {"exit": code, "failed": " ".join(command[-3:])}
+                break
+        else:
+            unpinned["install"] = {"exit": 0}
+    if unpinned["install"]["exit"] == 0:
+        _install_checks(run, venv, log, unpinned)
+    remove_tree(venv)
+    unpinned["ok"] = unpinned["install"]["exit"] == 0 and bool(unpinned["checks"]) and all(unpinned["checks"].values())
+    result["unpinned"] = unpinned
     return result
 
 
@@ -578,7 +625,17 @@ def describe(folder: Path) -> str:
             else:
                 bad = [k for k, ok in r.get("checks", {}).items() if not ok]
                 lines.append("  install: requirements.lock alone, then " + ", ".join(r.get("checks", {}))
-                             + (f": FAILED {', '.join(bad)} (install.log)" if bad else ": all passed"))
+                             + (f": FAILED {', '.join(bad)} (install.log)" if bad else ": all passed")
+                             + (f"; doctor: {'; '.join(r['doctor_problems'])}" if r.get("doctor_problems") else "")
+                             + (f"; extras missing: {', '.join(r['extras_missing'])}" if r.get("extras_missing")
+                                else ""))
+            u = r.get("unpinned")
+            if u:
+                lines.append("  install, unpinned (a warning only): " + (
+                    "passed" if u.get("ok") else f"install failed ({u['install'].get('failed')})"
+                    if u["install"]["exit"] else
+                    "FAILED " + ", ".join(k for k, ok in u.get("checks", {}).items() if not ok)
+                    + " (install-unpinned.log)"))
     return "\n".join(lines)
 
 

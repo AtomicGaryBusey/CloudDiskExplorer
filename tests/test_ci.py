@@ -53,6 +53,7 @@ def test_steps_run_under_this_interpreter_and_one_that_cannot_start_is_recorded(
     assert ci.PYTHON == Path(sys.executable)
     monkeypatch.setattr(ci, "git", lambda *a: "abcdef12" * 5 if a[:1] == ("rev-parse",) else "")
     monkeypatch.setattr(ci, "with_datasets", lambda: None)
+    monkeypatch.setattr(ci, "MIN_FREE", 0)     # this machine's free disk is not what is tested here
     monkeypatch.setattr(ci, "run_suite", lambda folder, *a: (_ for _ in ()).throw(FileNotFoundError("no interpreter")))
     monkeypatch.setattr(ci, "run_validation", lambda folder, runs: {"ok": True, "verdicts": {}})
     monkeypatch.setattr(ci, "run_sweep", lambda folder: {"ok": True, "passed": 1, "checks": 1})
@@ -306,3 +307,21 @@ def test_the_python_range_needs_both_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(ci, "ROOT", tmp_path)
     with pytest.raises(ValueError):
         ci.python_range()
+
+
+def test_the_install_step_reads_what_doctor_reports():
+    # The claims audit (2026-12-14): the step checked only doctor's exit status. A required library not ok, or cdexp
+    # unable to work, fails it; a missing extra is listed (some have no build for a platform).
+    import json
+
+    def report(**kw):
+        found = [{"area": "libraries", "item": "22 required libraries", "status": kw.get("libs", "ok")},
+                 {"area": "extras", "item": "mail", "status": kw.get("mail", "ok")},
+                 {"area": "programs", "item": "unrar", "status": "missing"}]
+        return json.dumps({"findings": found, "cannot_work": kw.get("cannot", False)})
+
+    assert ci.doctor_problems(report()) == ([], [])
+    assert ci.doctor_problems(report(mail="missing")) == ([], ["mail"])
+    assert ci.doctor_problems(report(libs="missing")) == (["doctor: 22 required libraries missing"], [])
+    assert ci.doctor_problems(report(cannot=True))[0] == ["doctor: cdexp cannot work"]
+    assert ci.doctor_problems("not json")[0] == ["doctor's JSON could not be read"]

@@ -404,26 +404,29 @@ needed only to change it ([frontend/README.md](frontend/README.md)).
 
 ```sh
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git && cd CloudDiskExplorer
-uv venv                                   # or: python -m venv .venv
-uv pip install -e .                       # or: .venv/bin/pip install -e .   (Windows: .venv\Scripts\pip)
-uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, mail, zstd, gzip, postgres
-```
-
-The commands are then in `.venv/bin`: activate the venv, or give that path. Then run `cdexp doctor`: it checks the Python
-build, the libraries and extras, and the helper programs (7-Zip, unrar, PhotoRec), and says what each missing one costs. Which extras have packages for which
-platform is in [docs/platforms.md](docs/platforms.md).
-
-To install the exact versions a release was tested with, every package pinned and checked by its SHA-256, use the
-lock files instead (`requirements.lock`, every extra; `requirements-test.lock` adds the test tools). From wheels
-only, so nothing is built on your machine; packages a platform has no wheel for are left out by marker:
-
-```sh
 python -m venv .venv
 .venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock      # Windows: .venv\Scripts\pip
 .venv/bin/pip install --no-deps -e .
 ```
 
-(Checked with `requirements-test.lock` on Windows 11 x64 and ARM64, 2026-12-02 and 03.)
+This installs the exact versions the stable builds are tested with, every package pinned and checked by its SHA-256,
+every extra included (`requirements-test.lock` adds the test tools); from wheels only, so nothing is built on your
+machine, and packages a platform has no wheel for are left out by marker. Every stable build runs exactly these
+steps on a fresh venv (`tools/ci.py`'s `install` step); `requirements-test.lock` was also checked on Windows 11 x64
+and ARM64 (2026-12-02 and 03).
+
+The commands are then in `.venv/bin`: activate the venv, or give that path. Then run `cdexp doctor`: it checks the Python
+build, the libraries and extras, and the helper programs (7-Zip, unrar, PhotoRec), and says what each missing one costs. Which extras have packages for which
+platform is in [docs/platforms.md](docs/platforms.md).
+
+Without the locks, pip or uv takes the newest version of every dependency, which no stable build has been tested
+with (`tools/ci.py` tries it and reports, but does not hold a build back for it):
+
+```sh
+uv venv                                   # or: python -m venv .venv
+uv pip install -e .                       # or: .venv/bin/pip install -e .   (Windows: .venv\Scripts\pip)
+uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, mail, zstd, gzip, postgres
+```
 
 cdexp is tested on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). Intel Macs, Linux on
 x86-64, other distributions and Windows 10 are untested ([docs/platforms.md](docs/platforms.md)).
