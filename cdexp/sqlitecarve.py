@@ -14,7 +14,8 @@ The write-ahead log ([the SQLite file format] 4) holds whole pages, a frame each
 [checksums][page]), each a later version of a page than the database file's; frames whose salts are not the header's
 are left over from before a checkpoint and not read. A record is `live` in the newest copy of its page, an `older
 copy` in an earlier one (a version the database has since replaced), `deleted` when carved from a page's free space.
-Overflow pages are not followed: a value that continues on one is cut where the page ends, and the record says so.
+Overflow pages are not followed: a value that continues on one is cut where the page's part of the record ends, the
+columns after it are None, and the record says so.
 A deleted record is looked for only where its header's length fits in one byte (127 bytes of serial types: about 60
 columns or more need two), and the search is bounded: MAX_TABLES tables, MAX_CARVED bytes of free space,
 MAX_SCHEMA_BYTES for the schema, MAX_TREE_STEPS pointers walked.
@@ -258,22 +259,44 @@ def _decode(page: bytes, at: int, table: Table, end: int) -> tuple[dict, int, li
     return _decode_body(page, serials, at + length, table, end)
 
 
+def _local_size(payload: int, usable: int) -> int:
+    """The bytes of a table-leaf cell's payload kept on its page ([the SQLite file format] 1.6: X = U - 35; past it,
+    M = ((U - 12) * 32 / 255) - 23 and K = M + ((P - M) % (U - 4)), K if K <= X else M); the rest is on overflow
+    pages, the 4-byte number of the first one after the local part."""
+    most = usable - 35
+    if payload <= most:
+        return payload
+    least = (usable - 12) * 32 // 255 - 23
+    k = least + (payload - least) % (usable - 4)
+    return k if k <= most else least
+
+
 def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int) -> tuple[dict, int, list] | None:
     """The values a record's serial types give, read from `body` on: (values, the offset after them, notes), or None
-    when they are not a row of `table`."""
-    values, notes = {}, []
+    when they are not a row of `table`. A value that runs past `end` (onto an overflow page, not followed) is cut
+    there and said to be; the columns after it are not on the page: None, and said to be, the row kept (the
+    engineering review's D-401: the whole row was dropped)."""
+    values, notes, unread = {}, [], []
+    cut = False
     for name, kind, serial, index in zip(table.columns, table.kinds, serials, range(len(serials))):
         size = _size(serial)
         if size is None or not _allowed(kind, serial):
             return None
         if index == table.alias and serial != 0:
             return None
-        raw = page[body:body + size]
-        if len(raw) < size or body + size > end:
+        if cut:
+            if size == 0:
+                values[name] = _value(serial, b"")
+            else:
+                values[name] = None
+                unread.append(name)
+            continue
+        raw = page[body:min(body + size, end)]
+        if len(raw) < size:
             if serial >= 12 and raw:            # running onto an overflow page (not followed), or past the space
                 notes.append(f"{name} cut at the page's end ({len(raw)} of {size} bytes)")
                 values[name] = raw.decode("utf-8", "replace") if serial % 2 else bytes(raw)
-                body = end
+                body, cut = end, True
                 continue
             return None
         try:
@@ -286,6 +309,8 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int) 
             return None                         # NaN, infinities and the like: bytes that are no float a row holds
         values[name] = value
         body += size
+    if unread:
+        notes.append(f"{', '.join(unread)} not read: on overflow pages, which are not followed")
     return values, body, notes
 
 
@@ -413,13 +438,15 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
             rowid, at = varint(page, after)
         except IndexError:
             continue
+        local = _local_size(payload, len(page))
+        cell_end = min(len(page), at + local + (4 if local < payload else 0))     # the overflow page's number
         for table in tables:
-            decoded = _decode(page, at, table, min(len(page), at + payload))
+            decoded = _decode(page, at, table, min(len(page), at + local))
             if decoded is not None:
                 values, end, notes = decoded
                 if table.alias is not None:
                     values[table.columns[table.alias]] = rowid
-                live_spans.append((pointer, max(end, at + payload)))
+                live_spans.append((pointer, max(end, cell_end)))
                 yield values, table, rowid, True, pointer, notes
                 found += 1
                 break

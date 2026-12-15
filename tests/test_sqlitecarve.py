@@ -364,3 +364,29 @@ def test_quoted_names_as_sqlite_reads_them():
         want = [row[1] for row in con.execute("PRAGMA table_info(t)")]
         con.close()
         assert sqlitecarve.parse_create(sql).columns == want, sql
+
+
+def test_a_live_row_whose_value_runs_onto_an_overflow_page_is_kept_and_cut(tmp_path):
+    """The engineering review's D-401 (2026-12-15): a live row whose text ran onto an overflow page was dropped whole,
+    with no note, though the module says such a value is cut at the page's end and the record says so. The record's
+    end was the whole payload's, not the part on the page, so the next column read the overflow page's number and
+    beyond. Now: the value is cut where the page's part ends, the columns after it are None and named in the note,
+    and the rows after it on the page are read too."""
+    db = sqlite3.connect(tmp_path / "u.db", isolation_level=None)
+    db.execute("PRAGMA page_size = 4096")
+    db.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT)")
+    for i, url in enumerate(["http://one.example/", "http://two.example/" + "x" * 5000, "http://three.example/"], 1):
+        db.execute("INSERT INTO urls VALUES (?, ?, ?)", (i, url, f"title {i}"))
+    db.close()
+    notes = []
+    _, records = sqlitecarve.read((tmp_path / "u.db").read_bytes(), None, "u.db", notes)
+    live = {r.values["id"]: r for r in records if r.table == "urls" and r.state == "live"}
+    assert sorted(live) == [1, 2, 3]
+    two = live[2]
+    full = "http://two.example/" + "x" * 5000
+    # the page's part of the value and nothing past it (the overflow page's number, the next cell)
+    assert full.startswith(two.values["url"]) and 100 < len(two.values["url"]) < len(full)   # 934 bytes here
+    assert two.values["title"] is None
+    said = "; ".join(two.notes)
+    assert "url cut at the page's end" in said and "title not read: on overflow pages" in said
+    assert live[3].values == {"id": 3, "url": "http://three.example/", "title": "title 3"} and not live[3].notes

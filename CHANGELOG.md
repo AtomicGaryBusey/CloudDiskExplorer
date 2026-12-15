@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### SQLite carving keeps a live row whose value runs onto an overflow page (2026-12-15)
+- **Fixed:** a live row with a value too long for its page (a long URL) was dropped whole, with no note. The value is
+  now cut where the page's part ends, the columns after it are None and named in the record's note, and the row is
+  kept. The engineering review's D-401.
+
 ### A name that is not UTF-8 no longer fails a whole index build (2026-12-15)
 - **Fixed:** on squashfs, QNX and UFS volumes (and any other reader the optical/archive build path lists), one file
   name with a byte that is not UTF-8 made SQLite refuse the row and the whole volume's index build failed. Every
