@@ -276,7 +276,10 @@ def test_a_punched_hole_is_given_back_and_reads_as_zeros(tmp_path):
             f.write(b"x" * 4096)
         f.flush()
         os.fsync(f.fileno())
-        assert path.stat().st_blocks * 512 > 32 << 20
+        if path.stat().st_blocks * 512 <= 32 << 20:
+            # some APFS volumes (an external drive's, 2026-12-15) keep the gaps a seek leaves sparse: nothing is
+            # allocated there, so there is nothing to give back and this cannot be shown here
+            pytest.skip("this volume keeps the gaps a seek leaves sparse: no allocated space to punch out")
         for k in range(16):
             assert punch_hole(f, k * (4 << 20) + 4096, (4 << 20) - 4096)
     assert path.stat().st_blocks * 512 < 1 << 20
