@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Install hints name the checkout's extras, not a package index (2026-12-14)
+- **Fixed:** 13 error messages, the docs site's optional-readers page and 4 lines of the CLI guide and GUI API told
+  users to `pip install "CloudDiskExplorer[EXTRA]"` (or `"cdexp[EXTRA]"`), though cdexp is not published to PyPI:
+  the command failed, and would have installed whatever someone later published under that name. They now say
+  `pip install -e ".[EXTRA]"` in the checkout. A test keeps any such hint out. Found by the claims audit.
+
 ### Local CI: every allowed Python, and the README's install (2026-12-14)
 - **Added:** `tools/ci.py run` has two more steps. `pythons` makes a fresh venv from the locks on each Python
   `requires-python` allows (3.11 to 3.14) and runs the black-box tests and `test_cli` there. `install` follows the

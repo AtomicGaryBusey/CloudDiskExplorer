@@ -25,7 +25,7 @@ def _call(func, *args, **kwargs):
     except Exception as exc:
         name = type(exc).__name__
         if name == "MissingDependencyException":
-            raise AwsError(f"{exc} (pip install \"CloudDiskExplorer[aws]\" includes it)") from None
+            raise AwsError(f"{exc} (pip install -e \".[aws]\" in the checkout includes it)") from None
         if name in ("NoCredentialsError", "TokenRetrievalError", "UnauthorizedSSOTokenError", "LoginRefreshRequired"):
             raise AwsError("no AWS credentials: sign in with `aws login --profile PROFILE` (or `aws sso login`) "
                            "and pass --profile") from None

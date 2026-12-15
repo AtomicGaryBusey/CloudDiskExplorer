@@ -48,7 +48,7 @@ def _connect(url: str):
     except ImportError as exc:
         # psycopg itself, or its libpq: Windows on Arm gets psycopg without psycopg-binary (no wheel there), so it
         # needs PostgreSQL's libpq on the PATH ("no pq wrapper available", Windows 11 ARM64, 2026-12-02)
-        raise HashSetError('Postgres hash sets need psycopg and libpq: pip install "CloudDiskExplorer[postgres]"'
+        raise HashSetError('Postgres hash sets need psycopg and libpq: pip install -e ".[postgres]" in the checkout'
                            f" ({' '.join(str(exc).split())[:200]})") from None
     try:
         return psycopg.connect(conninfo, connect_timeout=CONNECT_SECONDS, autocommit=True), table

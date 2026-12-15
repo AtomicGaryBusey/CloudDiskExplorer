@@ -4,7 +4,7 @@ HFS+ (and HFS) is read with libfshfs by Joachim Metz (LGPL-3.0, "experimental");
 for it. APFS is read with dissect.apfs by Fox-IT (AGPL-3.0). An APFS container usually holds several volumes
 (a Mac's system disk: Macintosh HD, Data, Preboot, Recovery, VM); each is listed as its own volume.
 
-Both are optional (`pip install "CloudDiskExplorer[apple]"`). Not yet: APFS snapshots.
+Both are optional (`pip install -e ".[apple]"` in the checkout). Not yet: APFS snapshots.
 """
 
 from __future__ import annotations
@@ -401,7 +401,7 @@ class HfsFS:
         try:
             import pyfshfs
         except ImportError:
-            raise AppleError('HFS+ needs libfshfs (pip install "CloudDiskExplorer[apple]")') from None
+            raise AppleError('HFS+ needs libfshfs (pip install -e ".[apple]" in the checkout)') from None
         self.fh = fh
         self.volume = pyfshfs.volume()
         try:   # the catalog and its companions in one parallel batch, before libfshfs walks them (planners.py)
@@ -613,7 +613,7 @@ def apfs_volumes(fh) -> list[tuple[int, str, str | None, bool, str | None]]:
     try:
         from dissect.apfs import APFS
     except ImportError:
-        return [(0, "", 'APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")', False, None)]
+        return [(0, "", 'APFS needs dissect.apfs (pip install -e ".[apple]" in the checkout)', False, None)]
     fh.seek(0)
     container = APFS(fh)
     out = []
@@ -726,7 +726,7 @@ class ApfsFS:
         try:
             from dissect.apfs import APFS
         except ImportError:
-            raise AppleError('APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")') from None
+            raise AppleError('APFS needs dissect.apfs (pip install -e ".[apple]" in the checkout)') from None
         from . import apfsfix
 
         apfsfix.patch()   # dissect.apfs 1.1 misreads a read that crosses from one extent into the next

@@ -12,7 +12,7 @@ class ZstdUnavailable(Exception):
     """Neither Python 3.14's compression.zstd nor the zstandard package is here."""
 
 
-MISSING = "Zstandard needs Python 3.14, or the zstandard package (pip install \"CloudDiskExplorer[zstd]\")"
+MISSING = "Zstandard needs Python 3.14, or the zstandard package (pip install -e \".[zstd]\" in the checkout)"
 
 
 def decompress(data: bytes, limit: int) -> bytes:

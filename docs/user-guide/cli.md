@@ -600,7 +600,7 @@ a solid archive holds many files; the whole tar of a tar.gz).
 | Format | Read here | Through bsdtar or 7-Zip (when installed) | Listed only |
 |---|---|---|---|
 | zip, Zip64, self-extracting, split | stored, deflate, bzip2, LZMA, xz, Zstandard; ZipCrypto, WinZip AES and PKWARE strong encryption with AES (the file list too) with a password ([unlock](#unlock)) | Deflate64, PPMd (not under encryption) | PKWARE strong encryption with 3DES, RC2, RC4 or certificates; members on parts that are not there |
-| tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install "CloudDiskExplorer[zstd]"`) | | |
+| tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install -e ".[zstd]"` in the checkout) | | |
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
 | 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
 | cab, sets | none, MSZIP, LZX, Quantum (with a caution: checked on one 59-byte sample only, and a cabinet has no checksum of decompressed data) | | files continuing in a cabinet that is not there |
@@ -3059,7 +3059,7 @@ it under NAME, so several machines or agents look up one set. `hashsets add NAME
 table imported elsewhere. The URL never holds a password: one there is refused, so none is kept in `hashsets.json`;
 give it as PostgreSQL's own tools take it (`~/.pgpass`, `PGPASSWORD`). An import that finds no hashes leaves no
 table; `--replace` drops an existing one first. As with NIST's SQLite, where every row has a SHA-256, MD5 and SHA-1
-are not looked up when SHA-256 is. Needs `pip install "CloudDiskExplorer[postgres]"` (psycopg). A million rows of
+are not looked up when SHA-256 is. Needs `pip install -e ".[postgres]"` in the checkout (psycopg). A million rows of
 NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a lookup takes 6 ms. The whole set, 94 million rows, imports in 4 minutes as 32,588,475 hashes (NIST's own count of its distinct SHA-256 values), 5.7 GB with its index, and 2,000 hashes are looked up in about 30 ms.
 
 **NIST's whole modern set, as one shared table.** Measured on the Windows 11 ARM64 laptop (2026-12-04, cdexp
@@ -4104,7 +4104,7 @@ counted in `summary.stores_not_read` and said in the first note. `summary.per_st
 messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
 time, and the owner's address where one was worked out; the GUI's and the MCP server's job results carry it.
 
-Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
+Needs `pip install -e ".[mail]"` in the checkout (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
 first note and `summary.missing_readers` say so. libpff is native code, so it runs in a
 separate process: a crash or hang there (a 600 s limit) stops that store only. A store is read into memory,
 up to 2 GiB. Bodies are shown in full only with `--bodies`, or for the messages `--message` names: mail is personal data, and
@@ -5367,7 +5367,7 @@ Columns not named above: for each entry, `first_cluster`, `entry_offset` (the by
 
 ### yara
 
-Scan a volume's files with YARA rules, in one job. Needs `pip install "CloudDiskExplorer[yara]"` (YARA-X,
+Scan a volume's files with YARA rules, in one job. Needs `pip install -e ".[yara]"` in the checkout (YARA-X,
 VirusTotal's YARA engine, BSD-3-Clause).
 
 ```

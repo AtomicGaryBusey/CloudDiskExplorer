@@ -233,3 +233,18 @@ def test_python_claims_are_found_in_their_forms():
     assert python_claims("It needs Python 3.10 or later; you need Python 3.11 to 3.14") == [("3.10", None),
                                                                                            ("3.11", "3.14")]
     assert python_claims("On Python 3.14 or later, zstd is the standard library's") == []
+
+
+def test_no_install_hint_names_a_package_index_project():
+    # The claims audit (2026-12-14): 13 error messages and 5 doc lines said `pip install "CloudDiskExplorer[EXTRA]"`,
+    # though cdexp is not on PyPI (README, "Install"). The name was free there, so a hint like that installs whatever
+    # someone later publishes under it. Every hint is the checkout's own extra: pip install -e ".[EXTRA]".
+    tracked = subprocess.run(["git", "ls-files", "*.py", "*.md", "*.ts", "*.tsx", "*.json"], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+    # a project name, not a file (a built wheel, dist/clouddiskexplorer-...whl, is a path)
+    hint = re.compile(r"pip install[^\n`]{0,20}(?<![/\w.-])[\"']?(?:CloudDiskExplorer|clouddiskexplorer|cdexp)\b(?!-\d)")
+    skip = ("CHANGELOG.md", "docs/design/", "tests/test_docs_audit.py")
+    found = [f"{name}:{n}" for name in tracked if not name.startswith(skip)
+             for n, line in enumerate((ROOT / name).read_text(encoding="utf-8", errors="replace").splitlines(), 1)
+             if hint.search(line)]
+    assert not found, "an install hint naming a package index project: " + ", ".join(found)

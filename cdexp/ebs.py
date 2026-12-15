@@ -47,7 +47,7 @@ def client(service: str, region: str | None, profile: str | None):
         import boto3
         from botocore.config import Config
     except ImportError:
-        raise RemoteError('AWS support needs boto3: pip install "CloudDiskExplorer[aws]"') from None
+        raise RemoteError('AWS support needs boto3: pip install -e ".[aws]" in the checkout') from None
     session = boto3.Session(profile_name=profile, region_name=region)
     return session.client(service, config=Config(retries={"max_attempts": 6, "mode": "adaptive"},
                                                   max_pool_connections=DEFAULT_WORKERS * 2))

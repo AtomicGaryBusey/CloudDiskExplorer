@@ -282,7 +282,7 @@ def optional_page() -> str:
                                                                     "change that table"),
            "# Optional readers", "",
            "A plain install reads most evidence. These readers come from packages a plain install leaves out; each "
-           "row says what it reads, the extra that installs it (`pip install \"cdexp[EXTRA]\"`), and what cdexp does "
+           "row says what it reads, the extra that installs it (`pip install -e \".[EXTRA]\"` in the checkout), and what cdexp does "
            "without it. `cdexp doctor` says which of them this machine has; the GUI warns before an analysis that "
            "needs one that is missing.", "",
            "| Reads | Extra | Package | Without it |", "|---|---|---|---|"]

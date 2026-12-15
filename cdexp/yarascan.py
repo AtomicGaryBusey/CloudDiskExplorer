@@ -1,5 +1,5 @@
-"""YARA rules over a volume's files, with YARA-X (VirusTotal's YARA engine, BSD-3-Clause; `pip install
-"CloudDiskExplorer[yara]"`).
+"""YARA rules over a volume's files, with YARA-X (VirusTotal's YARA engine, BSD-3-Clause; `pip install -e
+".[yara]"` in the checkout).
 
 Each selected file is read whole, as the file system gives it, and scanned once: a rule's condition can look anywhere
 in it (`filesize`, `uint16(0)`, the pe and elf modules), so files are not cut into pieces. A file larger than the
@@ -35,7 +35,7 @@ def engine():
     try:
         import yara_x
     except ImportError:
-        raise RulesError('YARA scanning needs YARA-X: pip install "CloudDiskExplorer[yara]" (or yara-x)') from None
+        raise RulesError('YARA scanning needs YARA-X: pip install -e ".[yara]" in the checkout (or yara-x)') from None
     return yara_x
 
 

@@ -505,7 +505,7 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
     try:
         import pypff  # noqa: F401  (installed? the worker would fail less clearly)
     except ImportError:
-        raise ReaderMissing('libpff-python is not installed (pip install "CloudDiskExplorer[mail]")') from None
+        raise ReaderMissing('libpff-python is not installed (pip install -e ".[mail]" in the checkout)') from None
     import threading
 
     process = subprocess.Popen([sys.executable, "-I", "-m", "cdexp.mailstore"] + (["--bodies"] if bodies else []),

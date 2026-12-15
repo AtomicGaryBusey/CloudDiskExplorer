@@ -266,7 +266,7 @@ class _Zstd:
             import zstandard
         except ImportError:
             raise ArchiveError("Zstandard data needs Python 3.14, or the zstandard package "
-                               "(pip install \"CloudDiskExplorer[zstd]\")") from None
+                               "(pip install -e \".[zstd]\" in the checkout)") from None
         self.obj = zstandard.ZstdDecompressor().decompressobj()
         self.pending = b""
         self.buffer = b""

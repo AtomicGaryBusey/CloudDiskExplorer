@@ -7348,7 +7348,7 @@ def run_mail(session, opts, log) -> Result:
             result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
                                    f"missing from these results (the notes below name each store and why)"
                                    + (f"; {len(no_reader)} of them Outlook stores, because libpff-python is not "
-                                      f'installed: pip install "CloudDiskExplorer[mail]" and run it again'
+                                      f'installed: pip install -e ".[mail]" in the checkout and run it again'
                                       if no_reader else ""))
 
     return _simple_result("mail", MAIL_COLUMNS, rows)
