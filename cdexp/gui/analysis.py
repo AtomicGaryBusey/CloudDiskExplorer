@@ -644,10 +644,14 @@ class Analyses:
             for key in ("path", "after", "before", "grep", "process", "subsystem"):
                 opts[key] = text(key)
             if opts["grep"]:
+                from ..grep import RISKY, regex_risky
+
                 try:
                     re.compile(opts["grep"])
                 except re.error as exc:
                     raise ApiError(400, f"grep: {exc}", "bad_request")
+                if regex_risky(opts["grep"]):          # D-308: the job cannot be cancelled inside one match
+                    raise ApiError(400, f"grep: {RISKY}", "bad_request")
             for key in ("after", "before"):
                 if opts[key] and cli._when(opts[key]) is None:
                     raise ApiError(400, f"{key}: not an ISO 8601 time", "bad_request")
@@ -677,6 +681,9 @@ class Analyses:
                 opts[key] = value
             if body.get("deleted", "include") not in ("include", "exclude", "only"):
                 raise ApiError(400, "deleted must be include, exclude or only", "bad_request")
+            risky = [r for r in regexes if isinstance(r, str) and grep.regex_risky(r)]
+            if risky:                                   # D-308: each checked alone, before anything is compiled
+                raise ApiError(400, f"regex {risky[0]!r}: {grep.RISKY}", "bad_request")
             try:
                 grep.compile_search(texts, hexes, regexes, body.get("ignore_case") is True)
             except ValueError as exc:

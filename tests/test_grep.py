@@ -140,3 +140,21 @@ def test_a_grep_says_how_far_it_is_and_a_cancel_stops_it_inside_a_file(tmp_path,
     with pytest.raises(Cancelled):
         list(ops.run_grep(session, opts, cancel).rows)
     assert 0 < len(read) < 64                    # stopped inside the big file, not after it
+
+
+def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
+    """The engineering review's D-308 (2026-12-15): grep's regexes and unified-log's grep ran with no complexity check,
+    and a GUI job cannot be cancelled inside one match, so (a+)+b could hold a worker. The API refuses nested
+    repetition, an alternation inside a repeat and back-references (the MCP server's check); plain patterns pass."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    for bad in ("(a+)+b", "(a|aa)*c", r"(\w+)\1", "(x{1,9})+", "(?:a*)*"):
+        assert grep.regex_risky(bad), bad
+        with pytest.raises(ApiError, match="nested repetition"):
+            analysis.Analyses._options("grep", {"regex": [bad]})
+        with pytest.raises(ApiError, match="nested repetition"):
+            analysis.Analyses._options("unified-log", {"grep": bad})
+    for good in (r"https?://[^\s]+", r"\d{3}-\d{4}", "password|passwd", "(ab){2}c"):
+        assert not grep.regex_risky(good), good
+        assert analysis.Analyses._options("grep", {"regex": [good]}).regex == [good]

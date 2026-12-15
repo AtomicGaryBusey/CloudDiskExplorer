@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: a regex that could run without end is refused (2026-12-15)
+- **Fixed (security):** `grep`'s `regex` and `unified-log`'s `grep` ran any pattern, and a GUI job cannot be
+  cancelled inside one match, so `(a+)+b` could hold a worker. The API now refuses nested repetition, an alternation
+  inside a repeat and back-references (the MCP server's check). The CLI still runs the examiner's own pattern, and a
+  back-reference there gets a clear error (it never worked: the patterns are joined into one search). The engineering
+  review's D-308.
+
 ### accounts (Linux): a sudo rule excluding an account is not listed as its (2026-12-15)
 - **Fixed:** `ALL, !alice ALL=...` was listed among alice's sudo rules as a plain grant: exclusions were dropped. A
   rule's list is now read as sudo reads it, in order, the last item naming the account deciding, and a rule that
