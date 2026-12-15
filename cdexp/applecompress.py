@@ -77,7 +77,8 @@ def patch() -> None:
     global _patched
     if _patched:
         return
-    if _lzfse() is None:
+    library = _lzfse() is not None
+    if not library:
         # No library (Windows on Arm has no wheel): dissect.util's Python decoder then reads LZFSE files, and it
         # refuses a match that reaches into an earlier block of a stream. cdexp's stream loop is given in its place
         # (lzfsepy.py: the same tables, one output buffer).
@@ -88,8 +89,8 @@ def patch() -> None:
         # dissect.apfs gives the decoder a chunk and no size: lzfsepy holds each block to its header and the whole
         # to DEFAULT_LIMIT (64 MiB; a file kept whole in its attribute may be larger than a 64 KiB chunk)
         py_lzfse.decompress = lzfsepy.decompress
-        _patched = True
-        return
+    # _read is replaced with or without the library: the inline fix below is needed by every algorithm (the
+    # engineering review's verdict on D-514: returning here left it unfixed where there is no library)
     from dissect.apfs import stream
     from dissect.apfs.c_apfs import c_apfs
     from dissect.util.compression import lzfse as py_lzfse, lzvn as py_lzvn
@@ -100,8 +101,7 @@ def patch() -> None:
 
     def _read(self, offset: int, length: int) -> bytes:
         algorithm = self._header.algorithm
-        if algorithm not in lzvn_kinds and algorithm not in lzfse_kinds:
-            return original(self, offset, length)
+        ours = library and (algorithm in lzvn_kinds or algorithm in lzfse_kinds)
         total = self._header.uncompressed_size
 
         def decoded(chunk: bytes, size: int) -> bytes:
@@ -119,8 +119,12 @@ def patch() -> None:
                 raise stream.Error("empty compressed data")
             whole = getattr(self, "_cdexp_inline", None)
             if whole is None:
-                whole = self._cdexp_inline = decoded(self._data, total)
+                # dissect.apfs decodes the whole attribute at each block's turn: one turn (a length of 1) gives it
+                # once, for zlib, plain and LZBITMAP too
+                whole = self._cdexp_inline = decoded(self._data, total) if ours else original(self, 0, 1)
             return whole[offset:offset + length]
+        if not ours:
+            return original(self, offset, length)
         result = []
         block = offset // self.align
         while length > 0:
@@ -136,5 +140,6 @@ def patch() -> None:
             block += 1
         return b"".join(result)
 
+    _read._cdexp_original = original    # dissect.apfs's own, for a test to patch again from
     stream.DecmpfsStream._read = _read
     _patched = True

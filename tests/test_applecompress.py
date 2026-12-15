@@ -62,7 +62,8 @@ def _lzvn_stream(data: bytes) -> bytes:
 
 
 def test_the_end_of_an_lzvn_stream_is_found_past_copies_of_its_opcode():
-    data = bytes(random.Random(1).choice(b"abcdefgh ") for _ in range(3000))
+    rng = random.Random(1)          # made once: Random(1) in the loop gave one byte 3000 times
+    data = bytes(rng.choice(b"abcdefgh ") for _ in range(3000))
     stream = _lzvn_stream(data)
     junk = b"".join(bytes([n]) * 3 + applecompress.EOS for n in range(20))   # 20 false ends after the real one
     assert applecompress.lzvn(stream + junk, len(data)) == data
@@ -183,24 +184,3 @@ def test_the_python_decoder_holds_a_crafted_block_to_its_size_while_decoding():
     with pytest.raises(ValueError, match="larger than LZFSE writes"):
         lzfsepy.decompress(b"bvxn" + struct.pack("<II", 1 << 20, 16) + bytes(16))
     assert lzfsepy.DEFAULT_LIMIT == 64 << 20
-
-
-def test_an_inline_file_over_one_block_reads_from_where_it_is_asked():
-    """The engineering review's D-514 (2026-12-15): for an inline compressed file (decmpfs data in the attribute, no
-    resource fork) every block's turn appended the whole decompressed data from its start, so a read of the second
-    64 KiB gave the first bytes again and a two-block read gave double the length. It is decompressed once and read
-    from the offset asked."""
-    import types
-
-    from dissect.apfs import stream
-    from dissect.apfs.c_apfs import c_apfs
-
-    applecompress.patch()
-    payload = bytes(random.Random(14).getrandbits(8) for _ in range(70400))       # not periodic
-    fake = types.SimpleNamespace(_header=types.SimpleNamespace(algorithm=c_apfs.DECMPFS_LZVN_ATTR,
-                                                               uncompressed_size=len(payload)),
-                                 _fork=None, _data=b"\x06" + payload, align=65536)
-    read = stream.DecmpfsStream._read
-    assert read(fake, 65536, 65536) == payload[65536:]
-    assert read(fake, 0, 131072) == payload
-    assert read(fake, 0, 65536) == payload[:65536]

@@ -8,7 +8,7 @@ import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
-
+import pytest
 from dissect.apfs import stream
 from dissect.apfs.objects import btree
 from dissect.util.stream import AlignedStream
@@ -110,3 +110,45 @@ def test_clones_and_sparse_files_read_as_macos_read_them(tmp_path):
     entries = {e.path: e for e in fs.entries()}
     assert fs.volume.get("/clone.bin").private_id != fs.volume.get("/clone.bin").oid
     assert {name: hashlib.sha256(fs.open(entries["/" + name]).read()).hexdigest() for name in expected} == expected
+
+
+@pytest.mark.parametrize("library", [True, False])
+@pytest.mark.parametrize("kind", ["lzvn", "zlib", "plain"])
+def test_an_inline_file_over_one_block_reads_from_where_it_is_asked(monkeypatch, library, kind):
+    """The engineering review's D-514 (2026-12-15): for a compressed file kept whole in its attribute (no resource
+    fork) dissect.apfs appended the whole decompressed data at each block's turn, so a read of the second 64 KiB gave
+    the first bytes again and a two-block read gave double the length. Its verdict on the first fix: without Apple's
+    library (Windows on Arm) patch() returned before replacing _read, and zlib, plain and LZBITMAP still went to
+    dissect.apfs's loop; and this test sat behind the lzfse skip with a payload of one repeated byte."""
+    import random
+    import types
+    import zlib
+
+    from dissect.apfs import stream
+    from dissect.apfs.c_apfs import c_apfs
+    from dissect.util.compression import lzfse as py_lzfse
+
+    from cdexp import applecompress
+
+    upstream = getattr(stream.DecmpfsStream._read, "_cdexp_original", stream.DecmpfsStream._read)
+    monkeypatch.setattr(stream.DecmpfsStream, "_read", upstream)
+    monkeypatch.setattr(py_lzfse, "decompress", py_lzfse.decompress)
+    monkeypatch.setattr(applecompress, "_patched", False)
+    if not library:
+        monkeypatch.setattr(applecompress, "_lzfse", lambda: None)
+    elif applecompress._lzfse() is None:
+        pytest.skip("Apple's lzfse library is not installed")
+    applecompress.patch()
+    payload = random.Random(14).randbytes(70400)                    # not periodic
+    algorithm, data = {"lzvn": (c_apfs.DECMPFS_LZVN_ATTR, b"\x06" + payload),
+                       "zlib": (c_apfs.DECMPFS_ZLIB_ATTR, zlib.compress(payload)),
+                       "plain": (c_apfs.DECMPFS_PLAIN_ATTR, b"\xff" + payload)}[kind]
+    def read(offset, length):       # each read a first one: the decoded data is kept on the stream
+        fake = types.SimpleNamespace(_header=types.SimpleNamespace(algorithm=algorithm,
+                                                                   uncompressed_size=len(payload)),
+                                     _fork=None, _data=data, align=65536)
+        return stream.DecmpfsStream._read(fake, offset, length)
+
+    assert read(65536, 65536) == payload[65536:]
+    assert read(0, 131072) == payload
+    assert read(0, 65536) == payload[:65536]

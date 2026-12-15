@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### APFS: compressed files over 64 KiB kept in their attribute read right everywhere (2026-12-15)
+- **Fixed:** the earlier fix for compressed files stored whole in their attribute (a read past the first 64 KiB gave
+  the first bytes again) did not apply where Apple's lzfse library is missing, such as Windows on Arm, nor to zlib,
+  plain or LZBITMAP files. It now applies on every platform and to every algorithm. Found by the engineering
+  review's verification of D-514.
+
 ### doc-meta (PDF): each inline font decodes its own text (2026-12-15)
 - **Fixed:** a font written inline in a page's or form's resources was cached by Python's id of the dictionary
   holding it. Once that dictionary is freed the id can be reused, and a later page or form would then decode its
