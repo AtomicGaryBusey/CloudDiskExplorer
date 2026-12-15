@@ -52,6 +52,7 @@ SOURCES = {0x1: "DATA_MANAGEMENT", 0x2: "AUXILIARY_DATA", 0x4: "REPLICATION_MANA
            0x8: "CLIENT_REPLICATION_MANAGEMENT"}
 DIRECTORY = 0x10
 
+READ_CHUNK = 16 << 20       # bytes of $J parsed at once: whole 4 KiB pages
 _V2 = struct.Struct("<IHHQQQQIIIIHH")
 _V3 = struct.Struct("<IHH16s16sQQIIIIHH")
 
@@ -94,6 +95,11 @@ def parse(buf: bytes, counts: Counter, id128: bool = False, directory_low: bool 
         counts[major] += 1
         if major in (2, 3):
             layout = _V2 if major == 2 else _V3
+            if length < layout.size:
+                # a record that says it is shorter than its version's fixed part: not one read (a 60-75 byte
+                # version 3 record raised struct.error and ended the analysis: the engineering review's D-411)
+                off += 8
+                continue
             (_, _, _, fref, pref, usn, ts, reason, source, sec, attrs, nlen, noff) = layout.unpack_from(buf, off)
             name = buf[off + noff:off + noff + nlen].decode("utf-16-le", "replace") if noff + nlen <= length else ""
             if major == 3 and id128:  # ReFS: (directory object ID, ordinal)
@@ -120,13 +126,28 @@ def read(volume, disk, log, counts: Counter):
         log(f"prefetching the USN journal ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
         disk.prefetch_ranges(ranges)
     fh = record.open("$J")
-    position = 0
+    # Each stretch of allocated clusters (adjacent runs joined), read from its 4 KiB USN page boundary in chunks of
+    # whole pages: a record never spans a page, so none is split. Run by run, a page across two runs (clusters under
+    # 4 KiB, a fragmented $J) lost its records there, and parse's page arithmetic counted from the run's start, not
+    # the page's (the engineering review's D-411)
+    spans, position = [], 0
     for lcn, count in runs:
         size = count * fs.cluster_size
         if lcn is not None:
-            fh.seek(position)
-            yield from parse(fh.read(size), counts)
+            if spans and spans[-1][1] == position:
+                spans[-1][1] += size
+            else:
+                spans.append([position, position + size])
         position += size
+    for start, end in spans:
+        at = start - start % 4096
+        while at < end:
+            fh.seek(at)
+            chunk = fh.read(min(READ_CHUNK, end - at + (-(end - at) % 4096)))
+            if not chunk:
+                break
+            yield from parse(chunk, counts)
+            at += READ_CHUNK
 
 
 def refs_journal(fs):

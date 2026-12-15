@@ -705,3 +705,27 @@ def test_lifecycle_reason_counts_only_the_lifecycles_it_keeps():
     none = types.SimpleNamespace(summary={"deleted_as": {"recycled": 1}}, notes=[])
     list(ops._lifecycles_with(iter(lives[2:3]), none, ["file_create"]))
     assert "deleted_as" not in none.summary
+
+
+def test_a_short_v3_record_and_a_page_across_two_runs_are_handled():
+    """The engineering review's D-411 (2026-12-15): parse unpacked a version 3 record's 76-byte fixed part when its
+    length said 60-75 (struct.error, the analysis ended); and read() parsed each cluster run alone, so with clusters
+    under 4 KiB a record across two runs was lost. A short record is skipped; runs are read as one stretch."""
+    import types
+
+    v2 = _record(2, "a" * 1966, 1, 1, 0x100)                     # 4032 bytes
+    short_v3 = struct.pack("<IHH", 64, 3, 0) + b"\0" * 56         # says 64 bytes: shorter than version 3's 76
+    counts = Counter()
+    assert [r.name for r in journal.parse(v2 + short_v3, counts)] == ["a" * 1966]
+    # $J of 8 KiB in 1 KiB clusters, two runs (3 + 5 clusters); a record at 3000 runs across the boundary at 3072
+    data = bytearray(8192)
+    first = _record(2, "f" * 1470, 6, 5, 0x100)                  # 3000 bytes: records are packed from the page's start
+    across = _record(2, "across.txt", 7, 5, 0x100)
+    assert len(first) == 3000
+    data[:3000] = first
+    data[3000:3000 + len(across)] = across
+    record = types.SimpleNamespace(dataruns=lambda name: [(100, 3), (500, 5)], open=lambda name: io.BytesIO(bytes(data)))
+    fs = types.SimpleNamespace(cluster_size=1024, mft=types.SimpleNamespace(get=lambda path: record))
+    volume = types.SimpleNamespace(fs=fs, is_contiguous=False)
+    found = [r.name for r in journal.read(volume, None, lambda m: None, Counter())]
+    assert found == ["f" * 1470, "across.txt"]

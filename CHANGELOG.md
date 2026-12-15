@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### journal: a short record no longer ends the read, and a fragmented $J loses no record (2026-12-15)
+- **Fixed:** a version 3 USN record that said it was 60-75 bytes long raised an error that ended the analysis; it is
+  skipped. With clusters under 4 KiB and a fragmented `$J`, a record across two cluster runs was lost; adjacent runs
+  are now read as one stretch, from its page boundary, in whole 4 KiB pages. The engineering review's D-411.
+
 ### pcap: a DNS answer cut short no longer loses the whole capture (2026-12-15)
 - **Fixed:** an A or AAAA answer whose address was cut short (a capture's snap length, or damage) raised an error and
   the whole capture file was reported not read. The answers before it are kept. The engineering review's D-406.
