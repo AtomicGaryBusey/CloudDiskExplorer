@@ -129,6 +129,11 @@ def test_the_command_over_an_index(tmp_path, monkeypatch):
     # A $I record keeps no purged flag: inferred from its $R (the cdexp MCP server's round 32: null though gone)
     assert doc["purged"] is True and "purged inferred from the $R contents" in doc["note"]
     assert any("not read: /$Recycle.Bin/x/$Inot-a-record" in n for n in result.notes)
+    # The MCP server's round r1216: contents_sha256 was empty for a $R on the volume with no word why (only
+    # --contents-info hashes): the one item whose contents are a live file here is counted in a note
+    assert first["contents_sha256"] is None
+    assert any(n.startswith("1 item(s) have their contents on the volume") and "--contents-info" in n
+               for n in result.notes)
     assert json.loads("".join(result.renderers["json"]([doc], {})))["original_path"] == r"F:\NGDCblank.doc"
 
 

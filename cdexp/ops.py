@@ -1164,9 +1164,9 @@ def run_recycle_bin(session, opts, log) -> Result:
                                                                  "restored, or deleted since)"))
 
     with_info = bool(getattr(opts, "contents_info", False))
-    info_counts = {"read": 0, "from_shadow": 0, "unread": 0}
+    info_counts = {"read": 0, "from_shadow": 0, "unread": 0, "not_asked": 0}
 
-    def contents_info(contents, original_path) -> dict:
+    def contents_info(contents, original_path, kind=None) -> dict:
         """--contents-info: the contents' file type, whether the original name's extension fits it, and SHA-256,
         read from the volume, or else from the first shadow copy that has them (the MCP server's round r1110, carried
         over: the Data Leakage PC's items only in 1@vss1 were named, and typed and hashed by hand)."""
@@ -1176,6 +1176,8 @@ def run_recycle_bin(session, opts, log) -> Result:
 
         none = dict.fromkeys(("contents_type", "contents_type_mismatch", "contents_sha256", "contents_read_from"))
         if not with_info or not contents:
+            if not with_info and kind == "file":
+                info_counts["not_asked"] += 1   # said in a note: its columns are empty because not asked for
             return none
         name = (original_path or contents).replace("\\", "/").rsplit("/", 1)[-1]
         fh = size = where = None
@@ -1347,7 +1349,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "drive": item.drive, "purged": purged,
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
-                       "contents_kind": kind, **contents_info(contents, item.original_path),
+                       "contents_kind": kind, **contents_info(contents, item.original_path, kind),
                        "members": None, "members_total": None, "other_names": elsewhere,
                        "record_file": f"{labels[0]}:{path}",
                        "record_file_deleted": False,
@@ -1382,7 +1384,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "drive": item.drive, "purged": purged,
                        "removed": cli._time_full(when) if when is not None else None, "removed_how": removed_how,
                        "contents": contents,
-                       "contents_kind": kind, **contents_info(contents, item.original_path),
+                       "contents_kind": kind, **contents_info(contents, item.original_path, kind),
                        **dict(zip(("members", "members_total"), members_of(contents, kind))),
                        "other_names": elsewhere,
                        "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
@@ -1399,6 +1401,12 @@ def run_recycle_bin(session, opts, log) -> Result:
                             f"are gone left the bin, from the change journal while it still holds the record "
                             f"(NTFS): removed_how says whether it was purged (its contents' FILE_DELETE) or renamed "
                             f"out (restored, or moved), and where to; empty when the journal no longer holds it")
+        if not with_info and info_counts["not_asked"]:
+            # the columns were empty with no word why, and readers took the contents for unreadable (the MCP server's
+            # round r1216)
+            result.notes.append(f"{info_counts['not_asked']} item(s) have their contents on the volume (contents_kind "
+                                f"file); contents_type and contents_sha256 are empty because they are only worked "
+                                f"out when asked: --contents-info types and hashes them")
         if with_info:
             result.summary["contents_read"] = info_counts["read"]
             result.notes.append(f"--contents-info: {info_counts['read']} item(s)' contents typed and hashed "

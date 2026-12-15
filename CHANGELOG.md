@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### recycle-bin: empty content hashes say why (2026-12-15)
+- **Changed:** an item's `contents_type` and `contents_sha256` are worked out only with `--contents-info`, which reads
+  each item whole, and without it they were empty with no word why, so they read as unreadable contents. A note now
+  counts the items whose contents are on the volume and says how to have them typed and hashed. From the MCP
+  server's evaluation round r1216.
+
 ### browser-history: a WebCache not shut down cleanly names the logs it was read without (2026-12-15)
 - **Changed:** a WebCache database copied while it was open is read without its transaction logs, and the note said
   only that its newest changes may be missing. It now names the `V01*.log` files beside it, their size, and when the
