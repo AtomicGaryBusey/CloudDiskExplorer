@@ -7,6 +7,25 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## The MCP server's round r1215: left for later (the owner's choice, 2026-12-14)
+
+Evidence (run, case, call numbers) is in the MCP session's score, section 4b. Done from r1215: forte-agent's
+answer wording (fcf73865), grep progress and cancel (35055cfe), STORE#IDENTIFIER with a long store path (11640546);
+next: text-logs "message repeated N times", the clock windows' shifts onto browser, Prefetch and evtx times.
+
+- [ ] ext: slack rows in `ls` still read as another file's; `ext-deleted` grouping by inode, or excluding by uid.
+- [ ] IE `browser-history`: each visit appears twice (local and UTC); `:Host:` rows add noise.
+- [ ] Windows: `launched` merges copies by name and cuts names; `recycle-bin`'s contents_sha256 null for an item still
+  present; `exif` gives no source path; `usb` does not join device names to LNK volume serials; `ps-history` repeats
+  Prefetch times on every line; `journal` placeholder swaps; Dhcp 1007's adapter; a list for `diff --under`.
+- [ ] USB/exFAT: the default `diff` reports moves as added; Sent mail with attachments null and no reason; `doc-meta`
+  says "main text is empty" beside 7 words; macOS-written access times.
+- [ ] FAT/UDF/raw: EWF media type 0x11 unnamed; `fat-orphans`' contiguity assumed; `nonzero-map` runs against listed
+  partitions; `doc-meta` reusing a recovery job; UDF root times null.
+- [ ] Linux: `kern.log` boots have no year; a swap volume shows fs_type null with no word; `persistence`'s modified
+  range; `webapps` not linked to access-log requests.
+- [ ] pcap: the capturing interface, and a link from the gateway MAC to the wireless BSSID.
+
 ## Python versions (from a work Mac's deploy, 2026-12-03; fixed 2026-12-14)
 
 - [ ] **Python 3.15** (the owner's choice, 2026-12-14: unsupported in docs, recheck later): refused by
