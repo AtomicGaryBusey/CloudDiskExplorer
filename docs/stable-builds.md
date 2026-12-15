@@ -134,6 +134,8 @@ The eleventh named build: the MCP server's round r1215 fixes, the claims audit's
 
 | Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5` at the tag, verified against its own signers file | 4,533 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.14.6: 183 passed; 3.11.15, 3.12.3, 3.13.14: 182 passed, 1 failed (below); both installs passed | 30 min |
 
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run --keep 100 --skip pythons` at the tag, verified against its own signers file (Python 3.13 only there) | 4,539 passed, 0 failed, 0 errors, 34 skipped (the same set as `stable-20261214b`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | `pythons` left out; both installs passed (the locked one needed no source build on ARM64) | 65 min |
+
 **Linux's `pythons` failure**, on 3.11-3.13 only: `test_a_name_longer_than_the_examiners_file_system_takes_is_
 shortened_and_kept_apart[True]`. Checking Windows' 255 UTF-16 units on ext4 makes a name ext4 will not stat, and
 `Path.exists()` raises that error on 3.11-3.13 where 3.14 returns False. A Linux or macOS export does not take
