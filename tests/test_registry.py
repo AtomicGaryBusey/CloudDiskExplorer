@@ -716,3 +716,18 @@ def test_a_loop_asking_one_key_for_many_values_reads_it_once(monkeypatch):
     before = calls.count("RunMRU")
     assert [registry.value(key, c) for c in letters][0] == "cmd a\\1"
     assert calls.count("RunMRU") - before <= 1
+
+
+def test_two_tasks_keys_naming_one_path_are_both_kept():
+    """The engineering review's D-418: a second TaskCache\\Tasks key naming the same path replaced the first."""
+    from cdexp import schedtasks
+
+    root = hw.Key("ROOT")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    tasks_key = cache.key("Tasks")
+    tasks_key.key("{AAAA}").value("Path", hw.REG_SZ, "\\Evil")
+    tasks_key.key("{BBBB}").value("Path", hw.REG_SZ, "\\Evil")
+    hive, _ = registry.open_hive(hw.hive(root))
+    tasks, _ = schedtasks.registry_tasks(hive, [])
+    first = tasks["\\evil"]
+    assert {first["guid"], *(t["guid"] for t in first.get("others", []))} == {"{AAAA}", "{BBBB}"}

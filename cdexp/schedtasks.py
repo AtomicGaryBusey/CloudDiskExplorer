@@ -95,8 +95,14 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
             continue
         path = values.get("Path")
         if isinstance(path, str) and path:
-            tasks[path.lower()] = {"guid": key.name, "path": path, "hash": values.get("Hash"),
-                                   **dynamic_info(values.get("DynamicInfo"))}
+            found = {"guid": key.name, "path": path, "hash": values.get("Hash"),
+                     **dynamic_info(values.get("DynamicInfo"))}
+            if path.lower() in tasks:
+                # a second Tasks key naming the same path: kept beside the first, never in its place (the engineering
+                # review's D-418: one replaced the other, the registry trick these rows exist to show)
+                tasks[path.lower()].setdefault("others", []).append(found)
+            else:
+                tasks[path.lower()] = found
 
     def walk(key, path, depth):
         if depth > 32 or len(tree) >= MAX_TASKS:
@@ -122,12 +128,16 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
 def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
     """One row per task the files, the Tasks keys or the Tree entries know, with what they say and disagree on.
     `xml_files`: {path in the Tasks folder, as \\A\\B (lower case): (path, raw bytes)}."""
-    guids = {t["guid"].lower() for t in tasks.values()}
+    guids = {t["guid"].lower() for first in tasks.values() for t in [first, *first.get("others", [])]}
     rows = []
     for key in sorted(set(xml_files) | set(tasks) | set(tree)):
         xml_path, raw = xml_files.get(key, (None, None))
         task, entry = tasks.get(key), tree.get(key)
+        others = (task or {}).get("others", [])
         notes = []
+        if others:
+            notes.append(f"{len(others) + 1} TaskCache\\Tasks keys name this path ({', '.join(t['guid'] for t in [task, *others])}): "
+                         "a task registered twice, which can hide one behind the other; each has a row")
         fields = {}
         if raw is not None:
             try:
@@ -137,11 +147,15 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
         hidden = entry is not None and not entry["sd"]
         if hidden:
             notes.append("hidden: its Tree entry has no SD value, so schtasks and the Task Scheduler do not list it")
+        # each said on its own: one never hides another (D-418)
         if entry is not None and entry["id"].lower() not in guids:
             notes.append("a Tree entry whose task is gone: a task removed, its name left")
-        elif raw is None and task is not None:
+        elif entry is not None and task is not None and entry["id"].lower() not in {
+                t["guid"].lower() for t in [task, *others]}:
+            notes.append(f"its Tree entry's Id ({entry['id']}) is another task's, not this path's ({task['guid']})")
+        if raw is None and task is not None:
             notes.append("registered, but its XML file is not in the Tasks folder")
-        elif raw is not None and task is None:
+        if raw is not None and task is None:
             notes.append("an XML file the Task Scheduler has not registered")
         changed = None
         if raw is not None and task is not None and isinstance(task.get("hash"), (bytes, bytearray)):
@@ -158,4 +172,12 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
                      "actions": " | ".join(fields.get("actions") or []) or None,
                      "tree_written": (entry or {}).get("written"), "xml_file": xml_path, "guid": (task or {}).get("guid"),
                      "note": "; ".join(notes) or None})
+        for other in others:            # each other Tasks key of the path: a row of its own, what it stores
+            rows.append({"path": other["path"], "hidden": hidden, "xml_changed": None, "enabled": None,
+                         "hidden_setting": None, "author": None, "registration_date": None,
+                         "stored": other.get("stored"), "last_run": other.get("last_run"),
+                         "last_result": other.get("last_result"), "user": None, "run_level": None, "triggers": None,
+                         "actions": None, "tree_written": (entry or {}).get("written"), "xml_file": None,
+                         "guid": other["guid"],
+                         "note": f"another TaskCache\\Tasks key naming this path (the first is {task['guid']})"})
     return rows

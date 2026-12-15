@@ -129,3 +129,29 @@ def test_no_task_matching_its_hash_is_not_read_as_editing(tmp_path, monkeypatch)
     assert compared >= 3 and all(r["xml_changed"] for r in rows if r["xml_changed"] is not None)
     assert any(f"no task's file matches the hash the Task Scheduler stored ({compared} compared)" in n
                for n in result.notes)
+
+
+def test_a_path_two_tasks_keys_name_and_a_tree_id_of_another_task_are_both_said():
+    """The engineering review's D-418 (2026-12-15): a second TaskCache\\Tasks key naming a path replaced the first,
+    a Tree entry pointing at another task's GUID was not flagged, and the Tree note hid the 'registered but no XML'
+    and 'XML not registered' notes. These are the registry tricks (Tarrask) the command exists to show."""
+    def task(guid, path):
+        return {"guid": guid, "path": path, "hash": None, "stored": None, "last_run": None, "last_result": None}
+
+    first = task("{A}", "\\Evil")
+    first["others"] = [task("{B}", "\\Evil")]
+    tasks = {"\\evil": first, "\\other": task("{C}", "\\Other")}
+    tree = {"\\evil": {"id": "{A}", "sd": b"x", "path": "\\Evil", "written": None},
+            "\\other": {"id": "{A}", "sd": b"x", "path": "\\Other", "written": None},      # names \\Evil's task
+            "\\gone": {"id": "{Z}", "sd": b"x", "path": "\\Gone", "written": None}}
+    xml = {"\\gone": ("\\Gone", b"<Task/>")}
+    rows = schedtasks.combine(xml, tasks, tree)
+    evil = [r for r in rows if r["path"] == "\\Evil"]
+    assert sorted(r["guid"] for r in evil) == ["{A}", "{B}"]
+    assert "2 TaskCache\\Tasks keys name this path ({A}, {B})" in evil[0]["note"]
+    other = next(r for r in rows if r["path"] == "\\Other")
+    assert "its Tree entry's Id ({A}) is another task's, not this path's ({C})" in other["note"]
+    assert "registered, but its XML file is not in the Tasks folder" in other["note"]      # said beside it
+    gone = next(r for r in rows if r["path"] == "\\Gone")
+    assert "a Tree entry whose task is gone" in gone["note"] and "an XML file the Task Scheduler has not registered" \
+        in gone["note"]

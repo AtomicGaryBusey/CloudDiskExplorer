@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### tasks: a path registered twice, and a Tree entry naming another task, are both shown (2026-12-15)
+- **Fixed:** a second TaskCache\Tasks key for the same path replaced the first, a Tree entry whose Id named another
+  task's GUID was not flagged, and the Tree note hid the "registered but no XML" and "XML not registered" notes: the
+  registry tricks (Tarrask) the command exists to show. Each Tasks key now has a row, the mismatch is said, and each
+  note stands on its own. The engineering review's D-418.
+
 ### APFS/HFS+: an inline-compressed file over 64 KiB reads right past its first block (2026-12-15)
 - **Fixed:** a compressed file whose data is inline in its decmpfs attribute read its first bytes again for every
   64 KiB block after the first, and a read of two blocks gave double the length. It is decompressed once and read from
