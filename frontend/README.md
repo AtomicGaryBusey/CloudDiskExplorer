@@ -9,6 +9,9 @@ The production build is written to `../cdexp/gui/static/` and **committed**, so 
 
 ## Build
 
+Needs Node 20.19 or later, or 22.12 or later (Vite 8's own requirement, its `engines`). The committed build is made
+with Node 26 on the Mac; no other Node version is checked.
+
 ```sh
 cd frontend
 npm ci            # or: npm install
