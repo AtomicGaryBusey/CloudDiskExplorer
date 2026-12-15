@@ -7348,7 +7348,14 @@ def run_mail(session, opts, log) -> Result:
         messages = 0
         per_store: list[dict] = []  # the summary's stores: one line each (the MCP server's round r1205, item 9)
         outlook: dict = {}          # subject (casefolded) -> [(submitted, delivered)] of every Outlook message listed
+        # Each store numbered, in this order (sorted, so the same run numbers them alike): per_store gives the number,
+        # a message can be named N#IDENTIFIER, and the per-store notes name "store N" rather than its whole path, which
+        # filled a job's message (the MCP server's round r1216: 12 KB of a 13 KB status was paths)
+        numbered: list = []
+        kinds, from_owner = Counter(), Counter()
         for (path, deleted), row in sorted(found.items()):
+            numbered.append(path)
+            number = len(numbered)
             bodies = bool(getattr(opts, "bodies", False)) or bool(wanted)
             is_outlook = False
             try:
@@ -7384,7 +7391,7 @@ def run_mail(session, opts, log) -> Result:
                 if isinstance(exc, mailstore.ReaderMissing):
                     no_reader.append(path)
                 continue
-            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in notes)
+            problems.extend(f"store {number}: {cli._printable(n)}" for n in notes)
             if not items:
                 empty.append(path)
             owner, basis = _store_owner(items, path) if items else (None, None)
@@ -7396,12 +7403,12 @@ def run_mail(session, opts, log) -> Result:
                     owned, owner = accounts, ", ".join(sorted(accounts))
                     basis = f"Outlook Express's accounts in {hive_path} (Internet Account Manager)"
             if owner:
-                owners.append(f"{cli._printable(path)}: {cli._printable(owner)}, from {basis}")
+                owners.append(f"store {number}: {cli._printable(owner)}, from {basis}")
             if len(per_store) < MAX_STORES_SUMMARISED:
                 times = [t for m in items for t in (m.get("delivered") or m.get("submitted"),)
                          if isinstance(t, int)]
                 per_store.append({
-                    "store": path, "deleted": bool(deleted), "messages": len(items),
+                    "index": number, "store": path, "deleted": bool(deleted), "messages": len(items),
                     "folders": len({m.get("folder") for m in items}),
                     "orphans": sum(1 for m in items if m.get("orphan")),
                     "news": sum(1 for m in items if m.get("newsgroups")),
@@ -7409,6 +7416,9 @@ def run_mail(session, opts, log) -> Result:
                     "owner": owner})
             for m in items:
                 messages += 1
+                kinds["news" if m.get("newsgroups") else "mail"] += 1
+                address = _mail_address(m) if owned else None
+                from_owner["unknown" if address is None else "yes" if address in owned else "no"] += 1
                 # every message of the store goes to the index cross-check, asked for or not: compared with the
                 # asked-for rows alone, every other message read as "only in Windows Search's index" (the MCP
                 # server's round r1214: 13 such rows with `message` on the Data Leakage PC)
@@ -7419,8 +7429,8 @@ def run_mail(session, opts, log) -> Result:
                     # an identifier is a store's own (an mbox message's number restarts in each store): asked for
                     # alone it names that number in every store, and as STORE#ID in that store only (the MCP
                     # server's round r1214)
-                    key = next((k for k in (f"{path}#{m.get('identifier')}", str(m.get("identifier")))
-                                if k in wanted), None)
+                    key = next((k for k in (f"{path}#{m.get('identifier')}", f"{number}#{m.get('identifier')}",
+                                            str(m.get("identifier"))) if k in wanted), None)
                     if key is None:
                         continue        # --message: only the messages asked for, and no other message's text
                     matched.add(key)
@@ -7461,7 +7471,12 @@ def run_mail(session, opts, log) -> Result:
                        else address in owned,
                        "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
-                              stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store)
+                              stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store,
+                              kinds=dict(kinds), from_owner=dict(from_owner))
+        if numbered:
+            result.notes.append("stores by number (per_store's index; name a message N#IDENTIFIER): "
+                                + "; ".join(f"{n} = {cli._printable(p)}" for n, p in enumerate(numbered[:50], 1))
+                                + (f"; {len(numbered) - 50} more in per_store" if len(numbered) > 50 else ""))
         if len(found) > MAX_STORES_SUMMARISED:
             result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
         unread_clients = {}
@@ -7527,7 +7542,8 @@ def run_mail(session, opts, log) -> Result:
             result.summary["messages_asked"] = sorted(wanted)
             result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
                                 f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
-                                f"number), so name one message as STORE#IDENTIFIER (or give the store as PATH)"
+                                f"number), so name one message as STORE#IDENTIFIER or N#IDENTIFIER (N its store's "
+                                f"number in per_store), or give the store as PATH"
                                 + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "

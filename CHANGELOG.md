@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: stores numbered; N#IDENTIFIER; mail, news and owner counts (2026-12-15)
+- **Changed:** each store read gets a number (per_store's `index`, in a sorted order), and `--message` takes
+  `N#IDENTIFIER` beside `STORE#IDENTIFIER`, so naming one message needs no long store path. The per-store notes name
+  "store N", with the numbers and paths given once in a note, rather than repeating each store's whole path (the
+  path made up most of a job's message). `summary.kinds` counts mail and news messages and `summary.from_owner` the
+  messages from the store's own account (yes, no, unknown). From the MCP server's evaluation round r1216.
+
 ### GUI API: carve into a held folder (2026-12-15)
 - **Added:** carve takes `output_identity` as export does (feature `carve-output-identity`): the folder must already
   exist and be the object named, checked before any work and again after PhotoRec ends (`409 output_changed`), with

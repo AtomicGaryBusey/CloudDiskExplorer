@@ -69,7 +69,13 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     # one line per store read (the MCP server's round r1205, item 9): its count, folders, deleted rows, dates
     (inbox,) = [s for s in result.summary["per_store"] if s["store"].endswith("/Inbox")]
     assert inbox["messages"] == 2 and inbox["folders"] == 1 and inbox["orphans"] == 1 and inbox["deleted"] is False
-    assert set(inbox) == {"store", "deleted", "messages", "folders", "orphans", "news", "first", "last", "owner"}
+    assert set(inbox) == {"index", "store", "deleted", "messages", "folders", "orphans", "news", "first", "last",
+                          "owner"}
+    # The MCP server's round r1216: each store numbered, the number usable as N#IDENTIFIER; the kinds and from_owner
+    # counted; the per-store notes name "store N", the paths given once
+    assert result.summary["kinds"] == {"mail": 2} and sum(result.summary["from_owner"].values()) == 2
+    assert any(n.startswith("stores by number (per_store's index") and f"{inbox['index']} = {inbox['store']}" in n
+               for n in result.notes)
     named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
     assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf
     # --message: one message by its identifier, with its whole body, and no other message's text (round r1203)
@@ -85,6 +91,10 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     keyed = f"{found[0]['store']}#{ids[0]}"
     exact = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[keyed]), lambda m: None).rows)
     assert [(r["store"], r["identifier"]) for r in exact] == [(found[0]["store"], ids[0])]
+    number = next(st["index"] for st in result.summary["per_store"] if st["store"] == found[0]["store"])
+    by_number = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[f"{number}#{ids[0]}"]),
+                                  lambda m: None).rows)
+    assert [(r["store"], r["identifier"]) for r in by_number] == [(found[0]["store"], ids[0])]
     plain = list(ops.run_mail(session, types.SimpleNamespace(path=None, message=[str(ids[0])]), lambda m: None).rows)
     assert (found[0]["store"], ids[0]) in [(r["store"], r["identifier"]) for r in plain]   # every store's, as before
     elsewhere = ops.run_mail(session, types.SimpleNamespace(path=None, message=[f"/no/such/store#{ids[0]}"]),
