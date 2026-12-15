@@ -361,3 +361,22 @@ def test_windows_certificate_stores_machine_user_and_files(tmp_path, monkeypatch
     cryptoinv._store_entry(inv, "y", "Disallowed", _blob(der_root))
     assert inv.rows == [{"source": "x", "kind": "certificate", "algorithm": "RSA", "size": 2048,
                          "class": "quantum-vulnerable", "detail": "the row before", "note": None}]
+
+
+def test_each_cipher_directive_is_read_by_its_own_syntax():
+    """The engineering review's D-216 (2026-12-15): the first word of a cipher value was dropped wherever it held a
+    space, so a quoted space-separated list lost its first suite (often the broken one); Apache's SSLOpenSSLConfCmd
+    CipherString was not read; and any ssl_conf_command but Groups was read as suites."""
+    from types import SimpleNamespace
+
+    def found(text):
+        inv = cryptoinv.Inventory(SimpleNamespace())
+        cryptoinv._tls_file(inv, "/x.conf", text)
+        return {r["algorithm"] for r in inv.rows if r["kind"].startswith("tls-config")}
+
+    assert "RC4-SHA" in found('ssl_ciphers "RC4-SHA DES-CBC3-SHA";\n')                       # quoted, spaced
+    assert "RC4-SHA" in found('SSLCipherSuite "RC4-SHA DES-CBC3-SHA"\n')
+    assert "TLS_AES_128_GCM_SHA256" in found("SSLCipherSuite TLSv1.3 TLS_AES_128_GCM_SHA256\n")
+    assert "TLSv1.3" not in found("SSLCipherSuite TLSv1.3 TLS_AES_128_GCM_SHA256\n")        # the protocol, dropped
+    assert "RC4-SHA" in found('SSLOpenSSLConfCmd CipherString "RC4-SHA:ECDHE-RSA-AES128-GCM-SHA256"\n')
+    assert "ServerPreference" not in found("ssl_conf_command Options ServerPreference;\n")   # not a cipher list

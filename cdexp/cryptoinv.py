@@ -500,11 +500,20 @@ def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = Non
             if key == "sslprotocol" and "all" in value.lower() and "-sslv3" not in value.lower():
                 inv.add(where, f"tls-config {words[0]}", "SSLv3", cls="unknown",
                         note="`all` includes SSLv3 where the server's OpenSSL still has it (most no longer do)")
-        elif key in ("ssl_ciphers", "sslciphersuite", "ssl_conf_command") and not value.lower().startswith(
-                ("groups", "curves")):
+        elif key in ("ssl_ciphers", "sslciphersuite") or key in ("ssl_conf_command", "sslopensslconfcmd") and \
+                value.split(None, 1)[0].lower() in ("cipherstring", "ciphersuites"):
             tls_on = True
+            # what each takes (the engineering review's D-216: the first word was always dropped where the value had
+            # a space, so a quoted list lost its first suite, and Apache's SSLOpenSSLConfCmd CipherString was not
+            # read): a conf command (nginx's ssl_conf_command, Apache's SSLOpenSSLConfCmd) its value after the command
+            # name; SSLCipherSuite an optional protocol first (SSL, TLSv1.3); ssl_ciphers the whole value
             parts = value.split(None, 1)
-            suites = parts[-1] if key != "ssl_conf_command" else value.split(None, 1)[-1]
+            if key in ("ssl_conf_command", "sslopensslconfcmd"):
+                suites = parts[1].strip().strip("\"'") if len(parts) == 2 else ""
+            elif key == "sslciphersuite" and len(parts) == 2 and parts[0].lower() in ("ssl", "tlsv1.3"):
+                suites = parts[1]
+            else:
+                suites = value
             for token in suites.replace(",", ":").replace(" ", ":").split(":"):
                 token = token.strip().lstrip("+")
                 if not token or token[0] in "!-":

@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### crypto-inventory: each TLS cipher directive read by its own syntax (2026-12-15)
+- **Fixed:** the first word of a cipher list was dropped wherever the value held a space, so a quoted, spaced list
+  (`ssl_ciphers "RC4-SHA DES-CBC3-SHA";`) lost its first suite, often the broken one; Apache's `SSLOpenSSLConfCmd
+  CipherString` was not read; and any nginx `ssl_conf_command` but `Groups` was read as suites. `SSLCipherSuite` now
+  drops only a protocol word (`SSL`, `TLSv1.3`), the conf commands are read for `CipherString` and `Ciphersuites`,
+  and `ssl_ciphers` is read whole. The engineering review's D-216.
+
 ### reproduce: a difference past the kept part of multi-byte output is not expected (2026-12-15)
 - **Fixed:** `reproduce --compare` keeps 256 KiB of each command's output but judged whether it had cut it by the
   kept text's characters, fewer than that in multi-byte output, so two runs differing only after the cut compared
