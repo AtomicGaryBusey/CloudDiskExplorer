@@ -347,7 +347,12 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
     said("the seal parses and its statement is canonical", body.get("format") == FORMAT and isinstance(body, dict)
          and set(body) <= FIELDS, f"format {body.get('format')!r}" + (
              f"; fields this format does not have: {sorted(set(body) - FIELDS)}" if set(body) - FIELDS else ""))
-    public = {a: _unb64(keys.get(a, ""), f"the {a} public key") for a in ("ml-dsa-87", "ed25519")}
+    try:
+        public = {a: _unb64(keys.get(a, ""), f"the {a} public key") for a in ("ml-dsa-87", "ed25519")}
+    except (SealError, TypeError, ValueError) as exc:
+        # a key that is not base64: a seal that does not hold, from verify itself (the reviewer's note on D-203)
+        said("its public keys decode", False, str(exc)[:200])
+        return {"ok": False, "checks": checks}
     prints = [fingerprint(a, public[a]) for a in ("ml-dsa-87", "ed25519")]
     said("its signers are the keys it names", body.get("signers") == prints)
     said("both keys are trusted", all(p in trusted for p in prints),

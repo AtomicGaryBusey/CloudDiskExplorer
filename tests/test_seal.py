@@ -322,13 +322,16 @@ def test_a_crafted_seal_does_not_hold_and_never_raises(exported, env):
     short = base64.b64encode(deep).decode()
     cases = {"statement": [1, 2], "public_keys": [], "signatures": "x",
              "subject": {**good["statement"], "subject": {}},
-             "timestamp": {"token": short, "nonce": "1"}, "timestamp-list": [1]}
+             "timestamp": {"token": short, "nonce": "1"}, "timestamp-list": [1],
+             "public_keys-bad": {"ml-dsa-87": "not base64 at all!", "ed25519": 7}}
     for what, value in cases.items():
         crafted = dict(good)
         if what == "subject":
             crafted["statement"] = value
         elif what == "timestamp-list":
             crafted["timestamp"] = value
+        elif what == "public_keys-bad":
+            crafted["public_keys"] = value
         else:
             crafted[what] = value
         path = env / "out" / f"cdexp-manifest.csv.{what}.seal.json"
