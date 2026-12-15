@@ -466,3 +466,14 @@ def test_collapse_folds_real_repeat_lines_as_parse_gives_them(tmp_path, monkeypa
     assert [(r["line"], r["collapsed"], r["repeated"]) for r in out] == [(1, 1, 5), (3, 1, 3)]
     assert result.summary["collapsed_repeat_lines"] == 2
     assert "the row stands for 6 event(s)" in out[0]["note"] and "the row stands for 4 event(s)" in out[1]["note"]
+
+
+def test_a_boot_in_another_year_on_the_same_date_does_not_date_the_file():
+    """The MCP server's round r1216: a boot matches a line by month, day and time of day only. A machine with boots on
+    5 October in 2016 and in 2019 had mail.log, last written in 2019, dated 2016 from the older boot. A last anchor
+    whose year does not fit the file's last write is not used."""
+    lines, notes = textlogs.parse('Oct  5 11:41:55 web rsyslogd: [origin software="rsyslogd"] start\n'
+                                  "Oct  5 13:00:01 web postfix/pickup[1]: 1A2B: uid=0 from=<root>\n"), set()
+    textlogs.assign_years(lines, _boots("2016-10-05T09:41:55"), datetime.datetime(2019, 10, 5, 13, 24), notes)
+    assert [ln.year for ln in lines] == [2019, 2019]
+    assert lines[0].year_from == "the file's last-write time" and any("does not fit" in n for n in notes)

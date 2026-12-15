@@ -345,12 +345,44 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
         for i, ln in enumerate(syslog):
             if (i == 0 or syslog[i - 1].local[:4] != ln.local[:4]) and (found := near(ln, NEAR_BOOT)):
                 candidates[i] = found
+    key = [(ln.local[0], ln.local[1], ln.local[2], ln.local[3], ln.local[4]) for ln in syslog]
+
+    def last_line_year(i, year):
+        """The year the file's last line comes to, counted forward from line i in `year`."""
+        for j in range(i + 1, len(syslog)):
+            if key[j] < key[j - 1] and (key[j - 1][0] - key[j][0]) >= 6:
+                year += 1
+        return year
+
+    def agrees(i, year) -> bool:
+        """Whether a boot's year fits the file's last write: its last line no later than it, nor a year before. A boot
+        matches by month, day and time of day only, so a machine with boots on one date in two years matched the
+        older one, and a file last written in 2019 was dated 2016 (the MCP server's round r1216)."""
+        if mtime_local is None:
+            return True
+        end = last_line_year(i, year)
+        month, day = key[-1][0], key[-1][1]
+        try:
+            last = datetime.datetime(end, month, day, key[-1][2], key[-1][3])
+        except ValueError:
+            return False
+        stamp = mtime_local.replace(tzinfo=None)
+        return stamp - datetime.timedelta(days=366) <= last <= stamp + datetime.timedelta(days=1)
+
     anchors, last_year = {}, None
     for i in sorted(candidates):                # years only go forward through a file
         _, year, label = candidates[i]
         if last_year is None or year >= last_year:
             anchors[i], last_year = (year, f"a boot wtmp records at {label}"), year
-    key = [(ln.local[0], ln.local[1], ln.local[2], ln.local[3], ln.local[4]) for ln in syslog]
+    # The last anchor sets the year of every line after it, the file's last line among them: dropped while that
+    # does not fit the file's last write (earlier anchors place earlier parts of a file that spans years)
+    rejected = 0
+    while anchors and not agrees(max(anchors), anchors[max(anchors)][0]):
+        del anchors[max(anchors)]
+        rejected += 1
+    if rejected:
+        notes.add(f"{rejected} boot(s) in wtmp matching a line by date and time of day were not used for its year: "
+                  f"the year they give does not fit the file's last-write time")
     years: list = [None] * len(syslog)
     basis: list = [None] * len(syslog)
     order = sorted(anchors)

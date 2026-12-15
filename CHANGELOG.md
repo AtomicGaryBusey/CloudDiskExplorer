@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: a boot from another year no longer dates a log (2026-12-15)
+- **Fixed:** the year of a syslog line is anchored on a boot that `wtmp` records, matched by date and time of day.
+  On a machine with boots on the same date in two years, the older boot could date a log last written years later
+  (mail.log last written in 2019 came out as 2016). The last anchor must now fit the file's last-write time; if it
+  does not, the year is counted back from that time and a note says so. From the MCP server's evaluation round
+  r1216.
+
 ### text-logs: a line with no time of its own is given none (2026-12-15)
 - **Changed:** a continuation line (the rest of an entry, or output written while it ran) showed the line before's
   time in its `time` column, which misdated it. Its `time` and `time_local` are now empty, a new `time_after` column
