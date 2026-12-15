@@ -347,12 +347,15 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
                 candidates[i] = found
     key = [(ln.local[0], ln.local[1], ln.local[2], ln.local[3], ln.local[4]) for ln in syslog]
 
+    # the December-to-January turns after each line, in one pass from the end: a line's year to the file's last line
+    # is then one addition (our commit security review: a walk per anchor was quadratic in a crafted file's lines)
+    turns_after = [0] * len(syslog)
+    for j in range(len(syslog) - 2, -1, -1):
+        turns_after[j] = turns_after[j + 1] + (key[j + 1] < key[j] and (key[j][0] - key[j + 1][0]) >= 6)
+
     def last_line_year(i, year):
         """The year the file's last line comes to, counted forward from line i in `year`."""
-        for j in range(i + 1, len(syslog)):
-            if key[j] < key[j - 1] and (key[j - 1][0] - key[j][0]) >= 6:
-                year += 1
-        return year
+        return year + turns_after[i]
 
     def agrees(i, year) -> bool:
         """Whether a boot's year fits the file's last write: its last line no later than it, nor a year before. A boot
@@ -377,8 +380,9 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
     # The last anchor sets the year of every line after it, the file's last line among them: dropped while that
     # does not fit the file's last write (earlier anchors place earlier parts of a file that spans years)
     rejected = 0
-    while anchors and not agrees(max(anchors), anchors[max(anchors)][0]):
-        del anchors[max(anchors)]
+    placed = sorted(anchors)
+    while placed and not agrees(placed[-1], anchors[placed[-1]][0]):
+        del anchors[placed.pop()]
         rejected += 1
     if rejected:
         notes.add(f"{rejected} boot(s) in wtmp matching a line by date and time of day were not used for its year: "

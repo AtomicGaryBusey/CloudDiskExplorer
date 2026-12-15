@@ -477,3 +477,12 @@ def test_a_boot_in_another_year_on_the_same_date_does_not_date_the_file():
     textlogs.assign_years(lines, _boots("2016-10-05T09:41:55"), datetime.datetime(2019, 10, 5, 13, 24), notes)
     assert [ln.year for ln in lines] == [2019, 2019]
     assert lines[0].year_from == "the file's last-write time" and any("does not fit" in n for n in notes)
+
+
+def test_an_anchor_before_new_year_fits_a_file_last_written_after_it():
+    """Our commit security review: the year turns after each line are counted once, from the end. An anchor in
+    December whose file runs into January is counted to the right year, so it fits a January last write."""
+    lines, notes = textlogs.parse('Dec 30 11:41:55 web rsyslogd: [origin software="rsyslogd"] start\n'
+                                  "Jan  5 13:00:01 web cron[1]: (root) CMD (true)\n"), set()
+    textlogs.assign_years(lines, _boots("2018-12-30T10:41:55"), datetime.datetime(2019, 1, 20, 9, 0), notes)
+    assert [ln.year for ln in lines] == [2018, 2019] and lines[0].year_from.startswith("a boot wtmp records")
