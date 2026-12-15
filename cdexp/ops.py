@@ -2127,15 +2127,23 @@ def _ese_logs_beside(session, path: str) -> str:
     was written (changes up to then can be in them, not in the database). The note only said its newest changes may
     be missing, and a reader could not tell how much (the MCP server's round r1216)."""
     folder = path.rsplit("/", 1)[0]
-    logs = [r for r in session.index.children(folder, include_deleted=False, limit=10_000)
-            if r["kind"] == "file" and re.fullmatch(r"(?i)V01[0-9A-F]*\.log", r["name"] or "")]
+    # asked of the index by name, with no cap, deleted ones too: a page of the folder could miss them in a folder of
+    # many files, and a deleted log was then called absent (our commit security review)
+    found = [r for r in session.index.db.execute(
+        "SELECT * FROM entries WHERE parent_path = ? AND kind = 'file' AND name LIKE 'V01%.log'", (folder,))
+        if re.fullmatch(r"(?i)V01[0-9A-F]*\.log", r["name"] or "")]
+    logs = [r for r in found if not r["deleted"]]
+    gone = len(found) - len(logs)
+    also = f"; {gone} deleted one(s) listed there too" if gone else ""
     if not logs:
-        return "no transaction logs (V01*.log) beside it: its changes since the last checkpoint are not on this volume"
+        return (f"no transaction log (V01*.log) beside it in the index{also}: its changes since the last checkpoint "
+                f"are not read")
     newest = max(logs, key=lambda r: r["mtime"] or 0)
     size = sum(r["size"] or 0 for r in logs)
     when = cli._time_full(newest["mtime"]) if newest["mtime"] else "no time"
     return (f"its {len(logs)} transaction log(s) beside it (V01*.log, {size} bytes), not read: the changes in them, "
-            f"up to the newest's last write ({cli._printable(newest['name'])}, {when}), may be missing from these rows")
+            f"up to the newest's last write ({cli._printable(newest['name'])}, {when}), may be missing from these rows"
+            f"{also}")
 
 
 def run_browser_history(session, opts, log) -> Result:

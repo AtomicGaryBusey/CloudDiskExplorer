@@ -938,4 +938,13 @@ def test_a_dirty_webcache_names_its_logs_and_how_recent_they_are(tmp_path, monke
     clean = _session(tmp_path / "b", monkeypatch, {WEBCACHE: bytes(data)})
     result = ops.run_browser_history(clean, _opts(kinds=["download"]), lambda m: None)
     list(result.rows)
-    assert "no transaction logs (V01*.log) beside it" in " ".join(result.notes)
+    assert "no transaction log (V01*.log) beside it in the index" in " ".join(result.notes)
+    # our commit security review: found by name in a folder of many files, and a deleted log is said, not hidden
+    (tmp_path / "c").mkdir()
+    many = {WEBCACHE: bytes(data), **{f"{folder}/A{n:05d}.tmp": b"" for n in range(10_050)},
+            folder + "/V01.log": bytes(10)}
+    crowded = _session(tmp_path / "c", monkeypatch, many)
+    crowded.index.db.execute("UPDATE entries SET deleted = 1 WHERE name = 'V01.log'")
+    result = ops.run_browser_history(crowded, _opts(kinds=["download"]), lambda m: None)
+    list(result.rows)
+    assert "1 deleted one(s) listed there too" in " ".join(result.notes)
