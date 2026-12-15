@@ -501,3 +501,43 @@ def test_many_set_backs_to_one_time_are_not_looked_through_again_for_every_step(
     assert time.perf_counter() - began < 30
     assert result.summary["unlogged_steps"] == 3000           # none of an hour explains a step of two
     assert any(f"more than {ops.MAX_STEP_CANDIDATES} logged set-backs" in n for n in result.notes)
+
+
+def test_evtx_and_prefetch_times_are_clock_corrected_as_browser_history_is(monkeypatch):
+    """The MCP server's round r1215 (the owner's choice, 2026-12-14): agents wrote each clock window's caveat by hand
+    for evtx and Prefetch times, which had no --clock-corrected. Both now take it: the first time keeps what was
+    recorded, time_corrected beside it, clock_note each correction, a Prefetch row's run times checked one by one.
+    Off NTFS it is refused, and with --ranges or --list, which read no records."""
+    import pytest
+
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change]))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    result = types.SimpleNamespace(summary={}, notes=[])
+    rows = [{"time_created": "2024-03-01T12:00:00.0000000Z"}, {"time_created": "2024-03-02T12:00:00.0000000Z"},
+            {"last_run": "2024-03-01T12:00:00.0000000Z",
+             "run_times": ["2024-03-01T12:00:00.0000000Z", "2024-02-01T00:00:00.0000000Z"]}]
+    out = list(ops.clock_corrected(session, rows[:2], ("time_created",), result, lambda m: None, "the log"))
+    assert out[0]["time_corrected"].startswith("2024-03-01T11:00:00") and out[0]["time_created"].startswith(
+        "2024-03-01T12:00:00")
+    assert out[0]["clock_note"].startswith("time_created -3600 s (clock change, record 7)")
+    assert out[1]["time_corrected"] is None and out[1]["clock_note"] is None
+    pf = list(ops.clock_corrected(session, rows[2:], ("last_run", "run_times"), result, lambda m: None, "it"))[0]
+    assert pf["time_corrected"].startswith("2024-03-01T11:00:00")
+    assert "run_times 2024-03-01T12:00:00.0000000Z: -3600 s" in pf["clock_note"] and "2024-02-01" not in pf["clock_note"]
+    assert result.summary["clock_corrected"]["corrected"] == 2 and "--clock-corrected" in result.notes[-1]   # last_run, one run time
+    session.volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        list(ops.clock_corrected(session, rows[:1], ("time_created",), result, lambda m: None, "the log"))
+    assert analysis.Analyses._options("evtx", {"clock_corrected": True}).clock_corrected is True
+    assert analysis.Analyses._options("prefetch", {"clock_corrected": True}).clock_corrected is True
+    with pytest.raises(ApiError, match="clock_corrected"):
+        analysis.Analyses._options("evtx", {"ranges": True, "clock_corrected": True})
+    with pytest.raises(ApiError, match="clock_corrected"):
+        analysis.Analyses._options("prefetch", {"list": True, "clock_corrected": True})
+    with pytest.raises(ApiError, match="true or false"):
+        analysis.Analyses._options("evtx", {"clock_corrected": "yes"})

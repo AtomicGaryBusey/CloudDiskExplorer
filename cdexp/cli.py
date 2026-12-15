@@ -8035,6 +8035,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--ranges", action="store_true",
                    help="one row per log instead: its oldest and newest record's number and written time, read "
                         "from the log's headers with no record decoded (an .evt is read whole)")
+    p.add_argument("--clock-corrected", action="store_true",
+                   help="NTFS: beside each record Windows wrote on a wrong clock that a large clock change later set "
+                        "right, the corrected time (time_corrected) and by how much (clock_note), as timeline "
+                        "--clock-corrected does")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8153,6 +8157,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "one, to choose --name patterns from")
     p.add_argument("--run-counts", action="store_true",
                    help="with --list: also read each file for its run count and last run (rows stay a list's)")
+    p.add_argument("--clock-corrected", action="store_true",
+                   help="NTFS: beside each run time Windows wrote on a wrong clock that a large clock change later "
+                        "set right, the corrected last run (time_corrected) and each run time's correction "
+                        "(clock_note), as timeline --clock-corrected does")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

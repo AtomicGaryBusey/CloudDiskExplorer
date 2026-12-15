@@ -747,3 +747,25 @@ def test_ranges_and_offsets_refuse_what_they_would_misread():
     with pytest.raises(ApiError, match="offset must be from 0 up"):      # was a 500 (OverflowError in SQLite)
         gui_server._count({"offset": str(10**30)}, "offset", 0, 0, None)
     assert gui_server._count({"offset": "7"}, "offset", 0, 0, None) == 7
+
+
+def test_clock_corrected_marks_the_records_written_on_a_wrong_clock(tmp_path, monkeypatch):
+    """The MCP server's round r1215: evtx had no --clock-corrected. Through run_evtx itself: the columns gain
+    time_corrected and clock_note, a record inside the wrong clock's stretch is corrected beside its recorded time,
+    and without the option the rows are as before."""
+    data = WINDOWS_LOG.read_bytes()
+    session = _session(tmp_path, monkeypatch, {f"{LOGS}/Application.evtx": data})
+    first = next(iter(ops.run_evtx(session, _opts(), lambda m: None).rows))
+    assert "time_corrected" not in first
+    at = ops.cli._when(first["time_created"])
+    change = {"large": True, "wrong_since": ops._ns_text(at - 60_000_000_000), "old_time": ops._ns_text(at + 60_000_000_000),
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 9, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change]))
+    opts = _opts()
+    opts.clock_corrected = True
+    result = ops.run_evtx(session, opts, lambda m: None)
+    marked = next(iter(result.rows))
+    assert marked["time_created"] == first["time_created"]
+    assert ops.cli._when(marked["time_corrected"]) == at - 3_600_000_000_000
+    assert marked["clock_note"].startswith("time_created -3600 s (clock change, record 9)")
+    assert "time_corrected,clock_note" in next(iter(result.renderers["csv"](iter(()), {})))

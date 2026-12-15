@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### evtx and prefetch take --clock-corrected (2026-12-14)
+- **Added:** `--clock-corrected` on `evtx` and `prefetch` (and `clock_corrected` in the API, feature
+  `clock-corrected-evtx-prefetch`), as `browser-history` and `timeline` have it: beside a time Windows wrote on a wrong
+  clock that a large change later set right, `time_corrected` and `clock_note`; the recorded time is kept, and a
+  stretch the clock ran twice is not corrected. The MCP server's round r1215: agents wrote each window's caveat by hand.
+
 ### text-logs --collapse folds "message repeated N times" lines (2026-12-14)
 - **Changed:** a syslog "message repeated N times" line (rsyslog's, or sysklogd's "last message repeated N times")
   joins the row it repeats under `--collapse`: N is added to `repeated`, and the row's note says how many events it

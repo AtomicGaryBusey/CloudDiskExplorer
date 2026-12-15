@@ -63,7 +63,7 @@ KINDS = {
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "collapse": False, "format": "csv",
                          "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
-                    "free": False, "ranges": False, "format": "csv", "output": None}),
+                    "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
                                "clock_corrected": False, "format": "csv",
                                "output": None}),
@@ -97,7 +97,7 @@ KINDS = {
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
                        "output": None}),
     "prefetch": (None, {"path": None, "files": False, "names": None, "list_only": False, "run_counts": False,
-                        "format": "csv",
+                        "clock_corrected": False, "format": "csv",
                         "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "srum": (None, {"path": None, "tables": None, "format": "csv", "output": None}),
@@ -432,10 +432,14 @@ class Analyses:
             if not isinstance(body.get("ranges", False), bool):     # "true" or 1 ran the whole read in silence
                 raise ApiError(400, "ranges must be true or false", "bad_request")
             opts["ranges"] = body.get("ranges") is True
+            if not isinstance(body.get("clock_corrected", False), bool):
+                raise ApiError(400, "clock_corrected must be true or false", "bad_request")
+            opts["clock_corrected"] = body.get("clock_corrected") is True
             if opts["ranges"] and (body.get("ids") or body.get("providers") or body.get("events") or body.get("after")
-                                   or body.get("before") or opts["free"] or opts["sort"] != "record"):
+                                   or body.get("before") or opts["free"] or opts["sort"] != "record"
+                                   or opts["clock_corrected"]):
                 raise ApiError(400, "ranges gives one row per log, from its headers: it takes no ids, providers, "
-                                    "events, after, before, sort or free", "bad_request")
+                                    "events, after, before, sort, free or clock_corrected", "bad_request")
             try:
                 from ..ops import evtx_pairs
 
@@ -621,6 +625,11 @@ class Analyses:
             if opts["run_counts"] and not opts["list_only"]:
                 raise ApiError(400, "run_counts adds run counts to list; without list every row has them",
                                "bad_request")
+            if not isinstance(body.get("clock_corrected", False), bool):
+                raise ApiError(400, "clock_corrected must be true or false", "bad_request")
+            opts["clock_corrected"] = body.get("clock_corrected") is True
+            if opts["clock_corrected"] and opts["list_only"]:
+                raise ApiError(400, "list reads no prefetch file: it takes no clock_corrected", "bad_request")
         elif kind == "execution":
             opts["sources"] = strings("sources", set(ops.EXECUTION_SOURCES))
         elif kind == "srum":

@@ -1599,7 +1599,13 @@ def run_evtx(session, opts, log) -> Result:
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
     if getattr(opts, "ranges", False):
+        if getattr(opts, "clock_corrected", False):
+            raise SystemExit("--ranges gives one row per log, from its headers: it takes no --clock-corrected")
         return _evtx_ranges(session, found, missing, default, log)
+    corrected = getattr(opts, "clock_corrected", False)
+    if corrected and session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+    columns = EVTX_COLUMNS + (["time_corrected", "clock_note"] if corrected else [])
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
     by_event: Counter = Counter()      # (provider, event ID) -> records read
@@ -1719,12 +1725,12 @@ def run_evtx(session, opts, log) -> Result:
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):
-        yield _csv_line(EVTX_COLUMNS)
+        yield _csv_line(columns)
         for r in rows:
-            yield _csv_line([r[c] if r[c] is not None else "" for c in EVTX_COLUMNS])
+            yield _csv_line([r[c] if r[c] is not None else "" for c in columns])
 
-    result = Result("evtx", [(c, c.replace("_", " ")) for c in EVTX_COLUMNS], [], {})
-    result.rows = rows()
+    result = Result("evtx", [(c, c.replace("_", " ")) for c in columns], [], {})
+    result.rows = clock_corrected(session, rows(), ("time_created",), result, log, "the log") if corrected else rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
@@ -6147,6 +6153,12 @@ def run_prefetch(session, opts, log) -> Result:
             return stem.rsplit("-", 1)[0] if "-" in stem else stem
         kept = {p: r for p, r in found.items() if any(fnmatch.fnmatchcase(executable_of(p).lower(), w) for w in wanted)}
         skipped, found = len(found) - len(kept), kept
+    corrected = getattr(opts, "clock_corrected", False)
+    if corrected and getattr(opts, "list_only", False):
+        raise SystemExit("--list reads no prefetch file: it takes no --clock-corrected")
+    if corrected and session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+    columns = PREFETCH_COLUMNS + (["time_corrected", "clock_note"] if corrected else [])
     if getattr(opts, "list_only", False):
         # --list: which programs have a prefetch file, from the files' own names and times in the index, with no
         # file read (the cdexp MCP server's rounds to r1113: a whole read of Windows 10's Prefetch was refused for
@@ -6296,12 +6308,13 @@ def run_prefetch(session, opts, log) -> Result:
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):
-        yield _csv_line(PREFETCH_COLUMNS)
+        yield _csv_line(columns)
         for r in rows:
-            yield _csv_line(_json_cells(r, PREFETCH_COLUMNS))
+            yield _csv_line(_json_cells(r, columns))
 
-    result = Result("prefetch", [(c, c.replace("_", " ")) for c in PREFETCH_COLUMNS], [], {})
-    result.rows = rows()
+    result = Result("prefetch", [(c, c.replace("_", " ")) for c in columns], [], {})
+    result.rows = (clock_corrected(session, rows(), ("last_run", "run_times"), result, log, "the prefetch file")
+                   if corrected else rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 
@@ -12249,6 +12262,38 @@ def clock_fix(windows: list, ns):
                 return None, f"may be on a clock {w['error'] / 1e9:+.0f} s off, then {_ns_text(ns - w['error'])}"
             return ns - w["error"], f"{-w['error'] / 1e9:+.0f} s (clock change, record {w['record']})"
     return ns, None
+
+
+def clock_corrected(session, rows, keys: tuple, result, log, what: str):
+    """`rows` with time_corrected (the first of `keys`, corrected) and clock_note (each of `keys` inside a stretch
+    Windows wrote on a wrong clock), as browser-history and timeline --clock-corrected give them (the MCP server's
+    rounds r1204 and r1215: agents wrote each window's caveat by hand for Prefetch and evtx times). A key whose value
+    is a list (Prefetch's run_times) is checked time by time. The recorded times are never changed."""
+    if session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+    windows = clock_windows(session, log)
+    tally = collections.Counter()
+    for r in rows:
+        notes = []
+        r["time_corrected"] = None
+        for key in keys:
+            values = r.get(key)
+            for value in values if isinstance(values, list) else [values]:
+                ns = cli._when(value) if isinstance(value, str) and value else None
+                fixed, said = clock_fix(windows, ns)
+                if said:
+                    notes.append(f"{key} {value}: {said}" if isinstance(values, list) else f"{key} {said}")
+                    tally["ambiguous" if fixed is None else "corrected"] += 1
+                if key == keys[0] and not isinstance(values, list) and fixed is not None and said:
+                    r["time_corrected"] = cli._time_full(fixed)
+        r["clock_note"] = "; ".join(notes) or None
+        yield r
+    result.summary["clock_corrected"] = dict(tally)
+    result.notes.append(
+        f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
+        f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran the same "
+        f"stretch twice; {keys[0]} keeps what {what} recorded, time_corrected the corrected time, clock_note each "
+        f"correction (" + ", ".join(keys) + ")")
 
 
 def run_timeline(session, opts, log=lambda message: None) -> Result:

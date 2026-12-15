@@ -3716,8 +3716,13 @@ record on the same `line`.
 List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
 
 ```
-cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--event PROVIDER:ID ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--ranges] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--event PROVIDER:ID ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--ranges] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected` and `clock_note` to each record Windows wrote on a wrong clock that
+a large clock change later set right, as `timeline --clock-corrected` and `browser-history --clock-corrected` do:
+`time_created` keeps what the log recorded; where the clock ran the same stretch twice, nothing is corrected and
+`clock_note` says why. It reads `clock-changes` first. Not with `--ranges`.
 
 Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
 the default is `/Windows/System32/winevt/Logs`. `--id` and `--provider` (any case) can be given more than once;
@@ -4487,8 +4492,12 @@ List what Windows Prefetch files say about the programs that ran: the executable
 volumes and files it loaded.
 
 ```
-cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--list [--run-counts]] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--list [--run-counts]] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected` (the last run, corrected) and `clock_note` (each run time Windows wrote
+on a wrong clock that a large clock change later set right, with its correction), as `timeline --clock-corrected`
+does; `last_run` and `run_times` keep what the file recorded. It reads `clock-changes` first. Not with `--list`.
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
 default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
