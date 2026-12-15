@@ -195,3 +195,23 @@ def test_a_label_two_volume_serials_share_is_flagged():
     assert [v["label_shared_with"] for v in names] == [["B4D8-5399"], ["9E6A-5B82"], None, None]
     assert notes == ["a volume label more than one volume serial number has (EMDMgmt): two volumes, or one formatted "
                      "again with the same label (a new serial number): 'IAMAN $_@': 9E6A-5B82, B4D8-5399"]
+
+
+def test_a_gpt_volume_takes_its_own_letter_never_another_gpt_volumes():
+    """The engineering review's D-403 (2026-12-15): the letter was matched on disk signature, partition offset and
+    device, which a GPT volume's MountedDevices entry (DMIO:ID:) leaves all None, so a GPT USB volume took the first
+    other GPT entry's letter: the system disk's C:. partition_guid is compared too, and an entry naming nothing
+    matches nothing."""
+    def mount(letter, guid, part):
+        return {"name": f"\\\\DosDevices\\\\{letter}" if letter else f"\\\\??\\\\Volume{{{guid}}}", "volume_guid":
+                None if letter else guid, "drive_letter": letter, "kind": "gpt", "partition_guid": part}
+
+    for mounted, letter in (([mount("C:", None, "p-system"), mount(None, "{usb}", "p-usb")], None),
+                            ([mount("C:", None, "p-system"), mount(None, "{usb}", "p-usb"), mount("F:", None, "p-usb")],
+                             "F:"),
+                            # entries naming nothing (MountedDevices data cdexp could not read): no letter, not C:'s
+                            ([mount("C:", None, None), mount(None, "{usb}", None)], None)):
+        names = [_volume("STICK", 9000 * S)]
+        points = [{"volume_guid": "{usb}", "user": "u", "written": 9000 * S}]
+        usb.pair_volumes(names, [], [], points, mounted)
+        assert names[0]["volume_guid"] == "{usb}" and names[0]["drive_letter"] == letter

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### usb: a GPT USB volume no longer takes another volume's drive letter (2026-12-15)
+- **Fixed:** a USB volume on a GPT disk could be given the system disk's `C:`: its letter was matched on disk
+  signature, partition offset and device, all unset for GPT volumes. The partition GUID is now compared too, and an
+  entry that names none of them matches nothing. The engineering review's D-403.
+
 ### SQLite carving keeps a live row whose value runs onto an overflow page (2026-12-15)
 - **Fixed:** a live row with a value too long for its page (a long URL) was dropped whole, with no note. The value is
   now cut where the page's part ends, the columns after it are None and named in the record's note, and the row is

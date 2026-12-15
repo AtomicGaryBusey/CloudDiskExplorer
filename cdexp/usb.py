@@ -338,10 +338,13 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
             entry = by_guid.get(guid)
             if entry is not None:
                 v.update(disk_signature=entry.get("disk_signature"), partition_offset=entry.get("partition_offset"))
+                # the same volume under a letter: every identifying field the same, partition_guid included (a GPT
+                # volume has no signature or offset), and at least one of them known: two volumes that name nothing
+                # are not the same one (the engineering review's D-403: a GPT USB volume took the system disk's C:)
+                fields = ("disk_signature", "partition_offset", "partition_guid", "device")
                 letter = next((m["drive_letter"] for m in mounted if m["drive_letter"] and m is not entry
-                               and m.get("disk_signature") == entry.get("disk_signature")
-                               and m.get("partition_offset") == entry.get("partition_offset")
-                               and m.get("device") == entry.get("device")), None)
+                               and any(entry.get(f) is not None for f in fields)
+                               and all(m.get(f) == entry.get(f) for f in fields)), None)
                 v["drive_letter"] = letter
                 if v["device_serial"] is None and entry.get("serial"):
                     v["device_serial"] = entry["serial"]
