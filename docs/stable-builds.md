@@ -136,12 +136,19 @@ command opening an image failed; and values written after options (`cdexp evtx I
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run` at `131d72eb`, dRAID maps named; the minimum-Python guard ran with uv's 3.11.16 | 4,520 passed, 0 failed, 0 errors, 39 skipped (as `stable-20261214`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 55 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2` at `131d72eb`, Postgres given; the guard ran with uv's 3.11.18 | 4,517 passed, 0 failed, 0 errors, 42 skipped (the same 23 lines as `stable-20261214`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 57.7 min |
 | Windows 11 ARM64 (the RTX laptop) | per-commit set | the Windows-sensitive tests and `test_cli` at `131d72eb` (no 3.11 there: the guard skipped) | 695 passed, 0 failed, 11 skipped | | | 452 s |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 5` at the tag, verified against its own signers file; the guard ran with uv's 3.11.15 (installed with the owner's confirmation there) | 4,512 passed, 0 failed, 0 errors, 47 skipped (the same set as `stable-20261214`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 18.8 min |
 
 On Python 3.11.16 itself (uv's, from the hashed locks), before the commit: the black-box tests 161 passed;
 `test_cli`, `test_evtx`, `test_vmdk` and `test_vmdk_esxi` 83 passed; every command's `--help` parsed. No whole suite
 has run on 3.11, and nothing on 3.12 (TODO; the owner chose a Python-version step for each stable, 2026-12-14).
 
-Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+**Its pair** is the MCP server's `mcp-stable-20261214b` (`3218f4d9`, the same server code as `mcp-stable-20261214`),
+whose tier 1 passed against this build on macOS and Windows x64. **Deployed** on Windows 11 x64 with its pair, with
+the owner's confirmation there (2026-12-14): both tags verified, installed from the hashed lock, the tree clean
+(`0.1.1.dev0+g131d72eb`), `doctor` exit 0 (23 ok, 2 missing: aws and the dRAID maps), `server_info` at `131d72eb` with
+tag `mcp-stable-20261214b`, not dirty, an export verified.
+
+Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261214: 12cb3eec (named 2026-12-14)
 
