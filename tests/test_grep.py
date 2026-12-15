@@ -95,3 +95,48 @@ def test_cli_and_gui_registration():
         with pytest.raises(Exception):
             analysis.Analyses._options("grep", bad)
     assert re.compile(grep.compile_search(["x"], [], [], False)[0].pattern)
+
+
+def test_a_grep_says_how_far_it_is_and_a_cancel_stops_it_inside_a_file(tmp_path, monkeypatch):
+    """The MCP server's round r1215: a grep of a Windows 10 volume said nothing for about 14 minutes and ran on after
+    its GUI job was cancelled (the log, where a cancel is taken, was called only at the start). It now says "checked N
+    of M files, B bytes searched" (a job's progress) at least every PROGRESS_SECONDS, between a large file's pieces
+    too, so a cancel raised from the log stops it mid-file."""
+    from cdexp.gui.analysis import progress_of
+    from cdexp.gui.jobs import Cancelled
+
+    contents = {"/big.bin": None, "/small.txt": b"x"}
+    index = _index(tmp_path, {"/big.bin": b"", "/small.txt": b"x"})
+    read = []
+
+    def stream(volume, disk, row):
+        if row["path"] == "/big.bin":
+            for n in range(64):
+                read.append(n)
+                yield bytes(64 << 10)
+        else:
+            yield contents[row["path"]]
+
+    monkeypatch.setattr(files, "stream", stream)
+    clock = iter(range(0, 100_000, ops.PROGRESS_SECONDS))
+    monkeypatch.setattr(ops.time, "monotonic", lambda: next(clock))
+    session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    opts = types.SimpleNamespace(text=["needle"], max_size=1 << 40)
+    said = []
+    list(ops.run_grep(session, opts, said.append).rows)
+    lines = [line for line in said if line.startswith("checked ")]
+    assert lines[-1] == f"checked 2 of 2 files, {64 * (64 << 10) + 1} bytes searched"
+    assert progress_of(lines[-1]) == 1.0 and progress_of(lines[0]) is not None
+    searched = [int(line.split(", ")[1].split()[0]) for line in lines]
+    assert searched == sorted(searched) and len(lines) > 10            # it moves inside the big file
+
+    def cancel(line):
+        if line.startswith("checked ") and not line.endswith(", 0 bytes searched"):
+            raise Cancelled()
+    read.clear()
+    clock = iter(range(0, 100_000, ops.PROGRESS_SECONDS))
+    monkeypatch.setattr(ops.time, "monotonic", lambda: next(clock))
+    with pytest.raises(Cancelled):
+        list(ops.run_grep(session, opts, cancel).rows)
+    assert 0 < len(read) < 64                    # stopped inside the big file, not after it

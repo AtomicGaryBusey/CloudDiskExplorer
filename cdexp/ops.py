@@ -4298,11 +4298,31 @@ def run_grep(session, opts, log) -> Result:
     selected = _selected_files(index, opts)
     log(f"searching {len(selected)} file(s), {sum(r['size'] or 0 for r in selected) >> 20} MiB")
 
+    total = len(selected)
+    said = {"at": time.monotonic(), "done": 0, "bytes": 0}
+
+    def progress(force: bool = False) -> None:
+        # "checked N of M files" at least every PROGRESS_SECONDS, also between a large file's pieces: a GUI job's
+        # progress, and where its cancel is taken (the MCP server's round r1215: a grep said nothing for 14 minutes
+        # and ran on after its cancel)
+        now = time.monotonic()
+        if force or now - said["at"] >= PROGRESS_SECONDS:
+            said["at"] = now
+            log(f"checked {said['done']} of {total} files, {said['bytes']} bytes searched")
+
+    def counted(stream):
+        for piece in stream:
+            said["bytes"] += len(piece)
+            progress()
+            yield piece
+
     def rows(result):
         counts: Counter = Counter()
         unreadable: list = []
         read_bytes, hits = 0, 0
         for row in selected:
+            progress()
+            said["done"] += 1
             size = row["size"] or 0
             if size > max_size:
                 counts["too_big"] += 1
@@ -4314,7 +4334,7 @@ def run_grep(session, opts, log) -> Result:
             read_bytes += size
             first = True
             try:
-                for hit in grep.search(files.stream(session.volume, session.disk, row), regex, names, overlap,
+                for hit in grep.search(counted(files.stream(session.volume, session.disk, row)), regex, names, overlap,
                                        min(max_file_hits, max_hits - hits)):
                     hits += 1
                     counts["files_with_hits"] += first
@@ -4330,6 +4350,7 @@ def run_grep(session, opts, log) -> Result:
             if hits >= max_hits:
                 result.notes.append(f"{max_hits} matches: the search stopped at {cli._printable(row['path'])}")
                 break
+        progress(force=True)
         result.summary.update(selected=len(selected), hits=hits, bytes_searched=read_bytes, **counts)
         result.notes.append(
             "offset is the match's place in the file; context shows the bytes around it as text, the match in "

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### grep says how far it is, and stops on cancel (2026-12-14)
+- **Fixed:** `grep` said nothing after its first line and, as a GUI job, ran on after it was cancelled (the MCP
+  server's round r1215: about 14 minutes on a Windows 10 volume). It now logs `checked N of M files, B bytes searched`
+  at least every 5 seconds, between a large file's pieces too, which is the job's progress and where a cancel stops it.
+
 ### forte-agent's note names no answer key (2026-12-14)
 - **Fixed:** forte-agent's summary note said its subscribed-group inference agreed "with a published answer for that
   machine", text every agent saw in the Hacking Case (the MCP server's round r1215). Removed; a test keeps output
