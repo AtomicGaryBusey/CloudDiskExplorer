@@ -98,7 +98,8 @@ def test_emit_writes_the_provenance_beside_its_output(tmp_path):
     out = tmp_path / "x.csv"
     cli._emit(result, "csv", str(out))
     record = json.loads((tmp_path / "x.csv.provenance.json").read_text(encoding="utf-8"))
-    assert record["analysis"] == "example" and record["sha256"] == hashlib.sha256(b"a\n1\n").hexdigest()
+    # the file's own bytes, the byte-order mark a CSV file starts with (for Excel, 2026-12-14) included
+    assert record["analysis"] == "example" and record["sha256"] == hashlib.sha256(b"\xef\xbb\xbfa\n1\n").hexdigest()
 
 
 def test_an_analysis_output_names_the_disk_and_volume_it_read(tmp_path, monkeypatch, capsys, fat_image):

@@ -505,3 +505,29 @@ def test_ls_tree_and_find_write_their_output_file_as_utf8_with_provenance(tmp_pa
         assert written == shown.encode("utf-8")
         side = json.loads((tmp_path / f"{command[0]}.txt.provenance.json").read_text(encoding="utf-8"))
         assert side["analysis"] == command[0] and side["sha256"] == __import__("hashlib").sha256(written).hexdigest()
+
+
+def test_a_csv_report_written_to_a_file_starts_with_a_bom_for_excel(tmp_path, capsysbinary):
+    # Windows x64's check (2026-12-14): Excel, opening a CSV with a double click, reads UTF-8 without a byte-order
+    # mark as the ANSI code page, so cafe with an accent came out wrong. A CSV written with -o has the mark (the
+    # owner's choice); stdout has none, nor a JSON file, and the provenance's SHA-256 is of the bytes written.
+    import hashlib
+    import json
+
+    class Result:
+        analysis, notes = "test", []
+
+        def render(self, fmt):
+            yield "name,size\n" if fmt == "csv" else "["
+            yield "caf\u00e9.txt,1\n" if fmt == "csv" else '"caf\u00e9.txt"]\n'
+
+    out = tmp_path / "report.csv"
+    cli._emit(Result(), "csv", str(out))
+    written = out.read_bytes()
+    assert written == b"\xef\xbb\xbf" + "name,size\ncaf\u00e9.txt,1\n".encode("utf-8")
+    side = json.loads((tmp_path / "report.csv.provenance.json").read_text(encoding="utf-8"))
+    assert side["sha256"] == hashlib.sha256(written).hexdigest()
+    cli._emit(Result(), "csv")
+    assert capsysbinary.readouterr().out == written[3:]
+    cli._emit(Result(), "json", str(tmp_path / "report.json"))
+    assert not (tmp_path / "report.json").read_bytes().startswith(b"\xef\xbb\xbf")

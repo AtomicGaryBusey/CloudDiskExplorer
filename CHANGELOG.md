@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### CSV files written with `-o` open correctly in Excel (2026-12-14)
+- **Changed:** a CSV written to a file with `-o` starts with a UTF-8 byte-order mark: Excel, opening it with a double
+  click, read names outside ASCII as the ANSI code page (Windows x64's check). Stdout, pipes, JSON and the export
+  manifest (the evidence record) are unchanged; the CLI guide says how to open the manifest in Excel. The owner's
+  choice. Also: the guide said the manifest had no formula guard; it has had one since 2026-10-15.
+
 ### Tests: names in every script (2026-12-14)
 - **Added:** `tests/test_i18n.py`: 36 names (Windows x64's set: accents, right-to-left scripts, CJK with Ext-B,
   Korean and "cafe" in NFC and NFD, combining marks, a bidi override and invisible characters, emoji of every

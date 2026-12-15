@@ -1077,7 +1077,12 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   `index-slack` and its `--extract` manifest, `check-archive --csv`), a text cell that starts with `=`,
   `+`, `-`, `@`, a tab, a carriage return or `'` gets one `'` in front, so a spreadsheet shows it as text
   instead of running it as a formula. Drop the first `'` of such a cell to get the exact value. JSON is
-  never changed. The export manifest (`cdexp-manifest.csv`) has no such guard.
+  never changed. The export manifest (`cdexp-manifest.csv`) has the same guard (since 2026-10-15).
+- **A CSV file written with `-o`** starts with a UTF-8 byte-order mark, so Excel, opened with a double click, reads
+  its names correctly (without one it takes UTF-8 for the ANSI code page: `café` becomes `cafÃ©`). Stdout and pipes
+  get no mark. The export manifest has none either: it is the evidence record that `seal` and the case report read,
+  so in Excel open it with **Data > From Text/CSV**, file origin UTF-8. The provenance file's SHA-256 is of the
+  bytes written, the mark included.
 - **Names that are not valid Unicode** are kept as text: half of a UTF-16 surrogate pair (NTFS, exFAT,
   FAT and UDF allow any 16-bit unit) as `\uD83D`, and bytes that are not UTF-8 (ext, XFS, Rock Ridge)
   as `\xff`. These file systems cannot hold a `\` in a name, so the text cannot be mistaken for

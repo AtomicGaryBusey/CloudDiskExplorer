@@ -5758,8 +5758,14 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
     Files and pipes get the renderer's text unchanged (CSV and JSON keep names exactly as stored). A terminal
     gets it through _terminal, so a name in a CSV row cannot send escape sequences to it. A file written with
     --output gets OUTPUT.provenance.json beside it: the exact build and parser versions that wrote it, and its
-    SHA-256 (provenance_of), so the CSV or JSON itself keeps its format."""
-    out = open(output, "w", newline="", encoding="utf-8") if output else sys.stdout
+    SHA-256 (provenance_of), so the CSV or JSON itself keeps its format.
+
+    A CSV written to a file starts with a UTF-8 byte-order mark: Excel, opening one with a double click, reads UTF-8
+    without it as the ANSI code page, and every name outside ASCII comes out wrong (cafe with an accent as cafÃ©; the
+    Windows x64 session's check, 2026-12-14; the owner's choice). Stdout and pipes get no mark, and nor does the export
+    manifest (files.open_manifest), the evidence record that the seal and the case report read."""
+    encoding = "utf-8-sig" if fmt == "csv" else "utf-8"
+    out = open(output, "w", newline="", encoding=encoding) if output else sys.stdout
     tty = not output and getattr(out, "isatty", lambda: False)()
     try:
         for chunk in result.render(fmt):
