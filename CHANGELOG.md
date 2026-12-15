@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail (mbox): a forwarded message is an attachment, never the body (2026-12-15)
+- **Fixed:** a message attached as `message/rfc822` (a forwarded `.eml`) was not listed as an attachment, and where
+  the outer message had only HTML its inner text became the body. It is now one attachment, its bytes hashed, and the
+  body is the outer message's. A message with no `From:` had the sender "None"; it now has none. The engineering
+  review's D-414.
+
 ### tasks: a path registered twice, and a Tree entry naming another task, are both shown (2026-12-15)
 - **Fixed:** a second TaskCache\Tasks key for the same path replaced the first, a Tree entry whose Id named another
   task's GUID was not flagged, and the Tree note hid the "registered but no XML" and "XML not registered" notes: the

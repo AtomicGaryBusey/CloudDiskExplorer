@@ -210,3 +210,24 @@ def test_the_api_takes_message_and_refuses_what_is_not_an_identifier():
                 [f"{store}#"], ["/" + "a" * 4096 + "#7"]):
         with pytest.raises(ApiError, match="message must be an identifier"):
             analysis.Analyses._options("mail", {"message": bad})
+
+
+def test_a_forwarded_message_is_an_attachment_and_never_the_body():
+    """The engineering review's D-414 (2026-12-15): a message/rfc822 part is multipart under compat32, so the forwarded
+    .eml was no attachment and, where the outer message had only HTML, its inner text became the body; a message with
+    no From gave the sender "None". Now the forwarded message is one attachment (its bytes hashed), the body is the
+    outer message's, and no From is no sender."""
+    import hashlib
+
+    from cdexp import mbox
+
+    inner = b"From: a@x\r\nSubject: inner one\r\nContent-Type: text/plain\r\n\r\ninner text\r\n"
+    raw = (b"From a@x Mon Jan  1 00:00:00 2024\n"
+           b"Subject: outer\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=B\n\n"
+           b"--B\nContent-Type: text/html\n\n<p>outer html</p>\n"
+           b"--B\nContent-Type: message/rfc822\n\n" + inner + b"\n--B--\n")
+    row = mbox.message(raw, "Inbox", 1, 0, bodies=True)
+    (attached,) = row["attachments"]
+    assert attached["name"] == "inner one.eml" and attached["size"] and len(attached["sha256"]) == 64
+    assert row["body_format"] == "html" and "outer html" in row["body"] and "inner text" not in row["body"]
+    assert not row["sender"]                                  # no From: no sender, never the word "None"

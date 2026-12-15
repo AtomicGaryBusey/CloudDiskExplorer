@@ -44,6 +44,8 @@ def bounds(data: bytes) -> list[tuple[int, int]]:
 
 
 def _addresses(value) -> list[dict]:
+    if value is None:                   # no such header: no one (str(None) was parsed as an address "None")
+        return []
     try:
         pairs = email.utils.getaddresses([str(value)])
     except Exception:
@@ -76,6 +78,18 @@ def _text(part) -> str:
         return payload.decode("cp1252", "replace")
 
 
+def _parts(msg):
+    """The message's parts in order, as walk() gives them, but a forwarded message (message/rfc822) is one part, an
+    attachment, never entered: its own text is not this message's body (the engineering review's D-414: under
+    compat32 it is multipart, so it was skipped as an attachment and its text became the body)."""
+    yield msg
+    if msg.get_content_type() == "message/rfc822" or not msg.is_multipart():
+        return
+    for sub in msg.get_payload():
+        if hasattr(sub, "get_content_type"):
+            yield from _parts(sub)
+
+
 def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None) -> dict:
     """One message's row, as mailstore.py makes them for Outlook. `raw` may be cut short (`size` is its whole
     length): at most the "From " line and MAX_MESSAGE bytes after it are given."""
@@ -93,12 +107,17 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     # the file's (the adversarial review of 2026-11-12)
     cut_short = (size if size is not None else len(raw)) > len(head) + 1 + MAX_MESSAGE
     unhashed = []
-    for count, part in enumerate(msg.walk()):
+    for count, part in enumerate(_parts(msg)):
         if count >= MAX_PARTS:
             break
-        if part.is_multipart():
+        forwarded = part is not msg and part.get_content_type() == "message/rfc822"
+        if part.is_multipart() and not forwarded:
             continue
         name = part.get_filename()
+        if forwarded and not name:
+            inner = part.get_payload(0) if isinstance(part.get_payload(), list) and part.get_payload() else None
+            subject = " ".join(str((inner or {}).get("Subject") or "").split())[:200] if inner is not None else ""
+            name = f"{subject or 'forwarded message'}.eml"
         external = part.get("X-Mozilla-External-Attachment-URL")
         if part.get_content_type() == "text/x-moz-deleted":
             altered.append(f"{name or 'an attachment'} deleted in Thunderbird (text/x-moz-deleted: its name kept, "
@@ -106,9 +125,13 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         elif external:
             altered.append(f"{name or 'an attachment'} detached by Thunderbird, saved outside the message at "
                            f"{str(external)[:300]}")
-        if name or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
+        if name or forwarded or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
             try:
-                payload = part.get_payload(decode=True) or b""
+                if forwarded:           # the forwarded message as it was attached: its bytes, an .eml
+                    inner = part.get_payload(0)
+                    payload = inner.as_bytes(policy=email.policy.compat32) if inner is not None else b""
+                else:
+                    payload = part.get_payload(decode=True) or b""
                 length = len(payload)
             except Exception:
                 payload, length = None, None
