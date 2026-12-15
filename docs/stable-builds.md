@@ -116,6 +116,27 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261214b: 131d72eb (named 2026-12-14)
+
+The tenth named build, for one fix: **every named build before it fails on Python 3.11**, which they all claimed to
+support. Two f-strings (`vmdk.py` since 2026-10-23, `evtx.py` since 2026-11-04) were syntax errors there, so every
+command opening an image failed; and values written after options (`cdexp evtx IMG --id 1 /a.evtx`, `cdexp zone IMG
+-v 0 UTC`) were refused. Found by a deploy to the owner's work Mac (2026-12-03, six Pythons); no fleet machine runs
+3.11 (they run 3.13 and 3.14). It also refuses Python 3.15 at install until dissect.cstruct releases its fix. Commit
+`131d72eb4287a1c8df7f20321f8ab7e04b5c716a`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Time |
+|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run` at `131d72eb`, dRAID maps named; the minimum-Python guard ran with uv's 3.11.16 | 4,520 passed, 0 failed, 0 errors, 39 skipped (as `stable-20261214`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 55 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2` at `131d72eb`, Postgres given; the guard ran with uv's 3.11.18 | 4,517 passed, 0 failed, 0 errors, 42 skipped (the same 23 lines as `stable-20261214`'s), 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 57.7 min |
+| Windows 11 ARM64 (the RTX laptop) | per-commit set | the Windows-sensitive tests and `test_cli` at `131d72eb` (no 3.11 there: the guard skipped) | 695 passed, 0 failed, 11 skipped | | | 452 s |
+
+On Python 3.11.16 itself (uv's, from the hashed locks), before the commit: the black-box tests 161 passed;
+`test_cli`, `test_evtx`, `test_vmdk` and `test_vmdk_esxi` 83 passed; every command's `--help` parsed. No whole suite
+has run on 3.11, and nothing on 3.12 (TODO; the owner chose a Python-version step for each stable, 2026-12-14).
+
+Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+
 ### stable-20261214: 12cb3eec (named 2026-12-14)
 
 The ninth named build: the fixes of the MCP server's eval round r1214, PST high encryption, and a GUI fix found by
