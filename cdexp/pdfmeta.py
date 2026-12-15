@@ -140,12 +140,13 @@ def date(text: str):
         return text[:64]
 
 
-def _object_streams(data: bytes, budget: list) -> dict:
-    """{(number, 0): body} of the objects inside FlateDecode object streams (bounded)."""
+def _object_streams(data: bytes, budget: list, reserve: int = 0) -> dict:
+    """{(number, 0): [(where, body), ...]} of the objects inside FlateDecode object streams (bounded), each copy with
+    its object stream's position in the file, in file order: an incremental update can pack a newer copy."""
     found = {}
     count = 0
     for match in re.finditer(rb"/Type\s*/ObjStm\b", data):
-        if count >= MAX_OBJECT_STREAMS or budget[0] <= 0:
+        if count >= MAX_OBJECT_STREAMS or budget[0] <= reserve:
             break
         count += 1
         head_start = data.rfind(b"obj", max(0, match.start() - 4096), match.start())
@@ -161,7 +162,8 @@ def _object_streams(data: bytes, budget: list) -> dict:
         start += 2 if data[start:start + 2] == b"\r\n" else 1 if data[start:start + 1] in (b"\n", b"\r") else 0
         engine = zlib.decompressobj()
         try:
-            out = engine.decompress(memoryview(data)[start:start + MAX_INFLATED], min(MAX_INFLATED, budget[0]))
+            out = engine.decompress(memoryview(data)[start:start + MAX_INFLATED],
+                                    max(1, min(MAX_INFLATED, budget[0] - reserve)))
         except zlib.error:
             continue
         budget[0] -= len(out)
@@ -172,7 +174,10 @@ def _object_streams(data: bytes, budget: list) -> dict:
         for i, (number, at) in enumerate(offsets):
             end = offsets[i + 1][1] if i + 1 < len(offsets) else len(out)
             if 0 <= at <= end <= len(out):
-                found[(number, 0)] = out[at:end]
+                copies = found.setdefault((number, 0), [])
+                copies.append((match.start(), out[at:end]))
+                if len(copies) > MAX_COPIES:
+                    del copies[0]
     return found
 
 
@@ -262,21 +267,24 @@ def read(data: bytes, preview_chars: int | None = None) -> dict:
     packed: dict | None = None
 
     def copies_of(ref) -> list:
-        """An object's plain copies (bytes, sliced only now), oldest first."""
-        return [data[a:b] for a, b in spans.get(ref, [])]
+        """An object's copies, plain and packed in object streams, oldest first by where they are in the file. The
+        current one is the last: an update that packed a newer copy lost to the older plain one, and was not even
+        listed as a revision (the engineering review's D-404)."""
+        nonlocal packed
+        if packed is None:
+            # read whenever the file has any (a newer copy may be packed), so part of the budget is kept back for
+            # the XMP and the text preview read after them
+            packed = _object_streams(data, budget, reserve=MAX_TOTAL_INFLATED // 4) if b"/ObjStm" in data else {}
+        placed = [(a, a, b) for a, b in spans.get(ref, [])] + [(at, body, None) for at, body in packed.get(ref, [])]
+        placed.sort(key=lambda item: item[0])
+        return [data[x:y] if y is not None else x for _, x, y in placed]
 
     def body_of(ref):
-        """The current copy of an object: its last plain copy, else its copy in an object stream."""
-        nonlocal packed
-        if ref in spans:
-            a, b = spans[ref][-1]
-            return data[a:b]
-        if packed is None:
-            packed = _object_streams(data, budget)
-        return packed.get(ref)
+        """The current copy of an object: the last in the file, plain or packed."""
+        copies = copies_of(ref)
+        return copies[-1] if copies else None
 
-    current_copies = (copies_of(current) or ([body_of(current)] if body_of(current) is not None else [])) \
-        if current is not None else []
+    current_copies = copies_of(current) if current is not None else []
     encrypted = re.search(rb"/Encrypt\s+\d+\s+\d+\s+R", data) is not None
     if current_copies and not encrypted:
         found.update(info_values(current_copies[-1]))

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### doc-meta (PDF): an update that packs a newer Info or catalog wins (2026-12-15)
+- **Fixed:** a PDF updated in place, whose update put a newer Info dictionary (or catalog, and so XMP) in an object
+  stream, was reported with the older plain values, and the newer ones were not listed at all. Plain and packed
+  copies are now taken together in file order: the last is current and the earlier ones are reported as earlier
+  revisions. The engineering review's D-404.
+
 ### unified-log: one bad record loses only itself; hexadecimal floats as macOS prints them (2026-12-15)
 - **Fixed:** a log record with a cut-short UUID ended the rest of its tracev3 file; it is now skipped and noted like
   other damaged records. A truncated shared-cache (dsc) or uuidtext file is read once and remembered as missing,

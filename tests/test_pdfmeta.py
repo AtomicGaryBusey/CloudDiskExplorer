@@ -144,3 +144,17 @@ def test_overlapping_objects_and_open_xmp_tags_are_cheap():
     start = time.time()
     pdfmeta.read(data)
     assert time.time() - start < 5
+
+
+def test_an_update_that_packs_a_newer_info_wins_over_the_older_plain_one():
+    """The engineering review's D-404 (2026-12-15): body_of took the last plain copy whenever there was one, and
+    looked in object streams only when there was none, so an incremental update that rewrote Info into an /ObjStm
+    lost to the older plain object, which copies_of did not even list as a revision."""
+    head = b"4 0 "
+    stream = zlib.compress(head + b"<< /Author (Second Writer) >>")
+    update = (b"6 0 obj\n<< /Type /ObjStm /N 1 /First %d /Filter /FlateDecode /Length %d >>\nstream\n"
+              % (len(head), len(stream)) + stream + b"\nendstream\nendobj\n"
+              b"xref\n0 0\ntrailer\n<< /Root 1 0 R /Info 4 0 R >>\n%%EOF\n")
+    found = docmeta.read(pdf(b"/Author (First Writer)") + update)
+    assert found["author"] == "Second Writer" and found["revision"] == 2
+    assert "an earlier revision's Info says author 'First Writer'" in found["pdf_note"]
