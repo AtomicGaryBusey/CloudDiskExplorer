@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: --visits-once (2026-12-15)
+- **Added:** `--visits-once` (GUI API `visits_once`, feature `browser-visits-once`) lists each Internet Explorer
+  visit once: the copies its daily and weekly MSHist files or containers keep of a visit listed first (`same_as`)
+  are left out, and a note says how many. Without it every copy is listed, marked. From the MCP server's evaluation
+  round r1216.
+
 ### browser-history: a WebCache's copies and host records marked (2026-12-15)
 - **Fixed:** a WebCache (Internet Explorer 10 and 11) keeps a visit in its History container and again in its daily
   and weekly MSHist containers, in one file, and each copy was listed as another visit with nothing to say so; and

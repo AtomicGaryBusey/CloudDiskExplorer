@@ -8063,6 +8063,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--search-once", action="store_true", help="one search row per terms in each database, at the "
                                                               "first time, with times_seen and last_time, instead of "
                                                               "one per page load of the results")
+    p.add_argument("--visits-once", action="store_true",
+                   help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
+                        "keep of a visit listed first (same_as) are left out, and counted in a note")
     p.add_argument("--clock-corrected", action="store_true",
                    help="NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set "
                         "right, the corrected time (time_corrected) and by how much (clock_note), as timeline "

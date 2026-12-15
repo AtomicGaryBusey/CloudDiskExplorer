@@ -266,8 +266,9 @@ def _session(tmp_path, monkeypatch, contents):
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
-def _opts(path=None, kinds=None, after=None, before=None, search_once=False):
-    return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before, search_once=search_once)
+def _opts(path=None, kinds=None, after=None, before=None, search_once=False, visits_once=False):
+    return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before, search_once=search_once,
+                                 visits_once=visits_once)
 
 
 CHROME = "/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History"
@@ -957,3 +958,17 @@ def test_a_dirty_webcache_names_its_logs_and_how_recent_they_are(tmp_path, monke
     result = ops.run_browser_history(crowded, _opts(kinds=["download"]), lambda m: None)
     list(result.rows)
     assert "1 deleted one(s) listed there too" in " ".join(result.notes)
+
+
+def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
+    """The MCP server's round r1216: each IE visit was listed up to three times (History and the daily and weekly
+    MSHist copies) with no switch to see each once. --visits-once leaves the rows marked same_as out, and says how
+    many; without it every copy is listed, marked."""
+    session = _session(tmp_path, monkeypatch, {WEBCACHE: _webcache()})
+    every = ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None)
+    all_rows = list(every.rows)
+    once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True), lambda m: None)
+    rows = list(once.rows)
+    assert len(all_rows) - len(rows) == 10 and not any(r["same_as"] for r in rows)
+    assert any("visits_once: 10 of them left out" in n for n in once.notes)
+    assert any("(visits_once leaves them out)" in n for n in every.notes)

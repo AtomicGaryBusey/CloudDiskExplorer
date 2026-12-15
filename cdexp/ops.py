@@ -2237,7 +2237,9 @@ def run_browser_history(session, opts, log) -> Result:
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
     once = bool(getattr(opts, "search_once", False))
-    merged = {"searches": 0, "kept": 0, "copies": 0}
+    # each IE visit once: the copies marked same_as left out, counted (the MCP server's round r1216: no switch for it)
+    visits_once = bool(getattr(opts, "visits_once", False))
+    merged = {"searches": 0, "kept": 0, "copies": 0, "copies_out": 0}
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
 
@@ -2324,6 +2326,10 @@ def run_browser_history(session, opts, log) -> Result:
                     counts["shown"] -= 1        # the same visit as a row given already, from another index.dat
                     merged["copies"] += 1
                     continue
+                if visits_once and same_as:
+                    counts["shown"] -= 1
+                    merged["copies_out"] += 1
+                    continue
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
@@ -2365,7 +2371,9 @@ def run_browser_history(session, opts, log) -> Result:
                                 f"user, URL and time, to within a second: XP writes each copy's time apart) another "
                                 f"index.dat or WebCache container listed first (Internet Explorer keeps a visit in its "
                                 f"History index.dat or container and in its daily and weekly MSHist ones): same_as "
-                                f"names that file or container. Keep the rows with no same_as to count each visit once")
+                                f"names that file or container. Keep the rows with no same_as to count each visit once"
+                                + (f"; visits_once: {merged['copies_out']} of them left out" if visits_once else
+                                   " (visits_once leaves them out)"))
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
         if other_index:

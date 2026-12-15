@@ -65,7 +65,7 @@ KINDS = {
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
-                               "clock_corrected": False, "format": "csv",
+                               "visits_once": False, "clock_corrected": False, "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "format": "csv", "output": None}),
@@ -463,12 +463,12 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("search_once", "clock_corrected"):
+            for key in ("search_once", "visits_once", "clock_corrected"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True,
-                        clock_corrected=body.get("clock_corrected") is True)
+                        visits_once=body.get("visits_once") is True, clock_corrected=body.get("clock_corrected") is True)
         elif kind in ("lnk", "jumplists", "ps-history", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
