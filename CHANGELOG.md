@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: encrypted dnode blocks with a spill pointer and several block pointers decrypt (2026-12-15)
+- **Fixed:** a dnode's bonus area was 128 or 256 bytes too long when it had a spill block pointer and two or three
+  block pointers, so the block's authenticated data was wrong and the block failed its tag. It is now OpenZFS's
+  DN_MAX_BONUS_LEN. The engineering review's D-204.
+
 ### text-logs --collapse folds real "message repeated" lines (2026-12-15)
 - **Fixed:** the folding of "message repeated N times" lines added on 2026-12-14 never fired on real logs: it
   matched the bare forms, while the parser keeps rsyslog's whole `message repeated N times: [MSG]` and adds the line

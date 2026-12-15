@@ -428,3 +428,20 @@ def test_the_cli_and_gui_open_a_dataset_with_its_key_file(tank9, env, server, ca
     vols = {v["label"]: v for v in server.json("GET", "/api/disks/gui-nine")["volumes"]}
     assert not vols[labels["hex"]]["locked"] and vols[labels["hex"]]["fs_type"] == "zfs"
     assert server.json("POST", f"{base}/unlock", {"keyfile_base64": "%%%"}, expect=400)["code"] == "bad_request"
+
+
+def test_a_dnodes_bonus_room_is_openzfs_dn_max_bonus_len():
+    """The engineering review's D-204 (2026-12-15): with a spill block pointer the room left out every block pointer
+    but one, so a dnode with a spill pointer and two or three block pointers had 128 or 256 bytes too many, the AEAD
+    input was wrong and the block failed. OpenZFS: from DN_BONUS (after nblkptr block pointers) to DN_SPILL_BLKPTR
+    (the slots' last 128 bytes) with the spill flag, else to the slots' end."""
+    from cdexp.zfs.crypt import bonus_room
+
+    for slots in (1, 2, 4):
+        for nblkptr in (1, 2, 3):
+            if 64 + nblkptr * 128 > slots * 512 - 128:
+                continue                       # no room left: not a dnode OpenZFS writes
+            end = slots * 512
+            assert bonus_room(slots, nblkptr, 0) == end - (64 + nblkptr * 128)
+            assert bonus_room(slots, nblkptr, 4) == (end - 128) - (64 + nblkptr * 128)
+    assert bonus_room(1, 1, 0) == 320 and bonus_room(1, 1, 4) == 192 and bonus_room(1, 2, 4) == 64

@@ -252,6 +252,14 @@ def _bp_auth(raw: bytes, little: bool) -> bytes:
     return struct.pack("<Q", prop) + mac + bytes(8)
 
 
+def bonus_room(slots: int, nblkptr: int, flags: int) -> int:
+    """A dnode's bonus area, as OpenZFS's DN_MAX_BONUS_LEN gives it: from after its block pointers (64 + nblkptr * 128)
+    to its spill block pointer when it has one (flag 4, the last 128 bytes of its slots), else to the end of its slots.
+    (The engineering review's D-204: with a spill pointer and two or three block pointers it was 128 or 256 bytes too
+    long, so the block's authenticated data was wrong and an encrypted dnode block with such a dnode failed its tag.)"""
+    return slots * 512 - 64 - nblkptr * 128 - (128 if flags & 4 else 0)
+
+
 def _dnode_block(block_key: bytes, iv: bytes, tag: bytes, data: bytes, little: bool, suite: int = 8) -> bytes:
     """The dnodes with their encrypted bonus areas decrypted, the block's GCM tag checked over them and the
     authenticated data OpenZFS builds from the rest (zio_crypt_init_uios_dnode): each dnode's core with only its spill
@@ -279,7 +287,7 @@ def _dnode_block(block_key: bytes, iv: bytes, tag: bytes, data: bytes, little: b
         end = at + slots * 512
         if flags & 4:
             aad += _bp_auth(data[end - 128:end], little)
-        room = slots * 512 - 64 - 128 - (128 if flags & 4 else (nblkptr - 1) * 128)
+        room = bonus_room(slots, nblkptr, flags)
         bonus_at = at + 64 + nblkptr * 128
         if room > 0:
             if kind and is_encrypted_type(bonustype) and bonuslen:
