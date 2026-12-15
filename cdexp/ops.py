@@ -4720,8 +4720,11 @@ def run_recent(session, opts, log) -> Result:
         if home["path"].startswith("/private/var") and home["name"] != "root":
             continue
         folder = f"{home['path']}/{recent.FOLDER}"
+        # its subfolders by an exact prefix: LIKE took a user's "_" as any character and ignored case, so a home
+        # a_b took a1b's lists too (the engineering review's D-424)
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
-                                    "(parent_path = ? OR parent_path LIKE ?)", (folder, folder + "/%")):
+                                    "(parent_path = ? OR substr(parent_path, 1, ?) = ?)",
+                                    (folder, len(folder) + 1, folder + "/")):
             if row["name"].lower().endswith(recent.EXTENSIONS):
                 sources.append((home["name"], recent.list_name(row["path"][len(folder) + 1:]), row))
         finder = next((r for r in index.lookup_all(f"{home['path']}/{recent.FINDER}",
@@ -4747,7 +4750,8 @@ def run_recent(session, opts, log) -> Result:
             counts["lists"] += 1
             for item in items:
                 counts["items"] += 1
-                out = {"user": user, "list": name or item["list"], "position": item["position"],
+                out = {"user": user, "list": name if name is not None else item.get("list"),
+                       "position": item["position"],
                        "name": item["name"], "target": item["target"], "url": item["url"],
                        "target_created": _ns_text(item["target_created"]), "volume_name": item["volume_name"],
                        "volume_uuid": item["volume_uuid"], "file_id": item["file_id"], "hidden": item["hidden"],

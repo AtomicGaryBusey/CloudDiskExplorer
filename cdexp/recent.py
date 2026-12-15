@@ -30,6 +30,8 @@ def list_name(relative: str) -> str:
     app's Open Recent "ApplicationRecentDocuments: BUNDLE-ID"."""
     folder, _, name = relative.rpartition("/")
     stem = name.rsplit(".", 1)[0]
+    if not stem.removeprefix(PREFIX):
+        return relative         # a file named only its extension: named by its path, never "" (the review's D-424)
     if folder.endswith(PREFIX + "ApplicationRecentDocuments"):
         return f"ApplicationRecentDocuments: {stem}"
     return stem.removeprefix(PREFIX)

@@ -151,3 +151,19 @@ def test_cli_and_gui_registration():
 
     assert cli.build_parser().parse_args(["recent", "d"]).func is cli.cmd_recent
     assert analysis.KINDS["recent"][0] is None and "recent" in server.FEATURES
+
+
+def test_a_nameless_list_and_a_lookalike_user_name(tmp_path, monkeypatch):
+    """The engineering review's D-424 (2026-12-15): a list file named only its extension (.sfl4) had the name "",
+    and `name or item["list"]` raised KeyError outside the per-file guard, ending the run; and the subfolder query
+    used LIKE, where a user's "_" matches any character, so a_b was given a1b's lists as well."""
+    item = [{"Bookmark": CALCULATOR, "Name": "Calculator", "visibility": 0, "CustomItemProperties": {}}]
+    contents = {"/Users/a_b/" + recent.FOLDER + "/.sfl4": _list(item),
+                "/Users/a1b/" + recent.FOLDER + "/com.apple.LSSharedFileList.ApplicationRecentDocuments/x.sfl4":
+                    _list(item)}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    rows = list(ops.run_recent(session, types.SimpleNamespace(), lambda m: None).rows)
+    assert sorted((r["user"], r["list"]) for r in rows) == [("a1b", "ApplicationRecentDocuments: x"),
+                                                             ("a_b", ".sfl4")]

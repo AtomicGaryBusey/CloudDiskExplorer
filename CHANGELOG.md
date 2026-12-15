@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### recent (macOS): a nameless list is read; a user's lists are only theirs (2026-12-15)
+- **Fixed:** a recent-items list file named only `.sfl4` ended the whole `recent` analysis; it is now read and named
+  by its path. A user whose name holds `_` (such as `a_b`) was also given the lists of a user it matched as a
+  wildcard (`a1b`); folders are now matched exactly. The engineering review's D-424.
+
 ### macOS: biome, quarantine and tcc list a merged view's files once (2026-12-15)
 - **Fixed:** a merged macOS view shows the Data volume at its firmlinked folders and again under
   `/System/Volumes/Data`, so `biome`, `quarantine` and `tcc` listed each file twice (each TCC grant, each quarantined
