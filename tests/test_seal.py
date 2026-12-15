@@ -315,7 +315,11 @@ def test_a_crafted_seal_does_not_hold_and_never_raises(exported, env):
     short) where it should only fail to hold. Each now gives a verdict: ok False, the failed check named."""
     manifest, trusted = exported
     good = json.loads(seal.seal(env / "config", manifest, PASS).read_text(encoding="utf-8"))
-    short = base64.b64encode(bytes.fromhex("3003020101")).decode()      # a SEQUENCE holding one small INTEGER
+    # a CMS SignedData well formed outside, its TSTInfo one field long: the outer parse passes, the TSTInfo's fields
+    # are read past their end
+    deep = bytes.fromhex("303306092a864886f70d010702a026302402010331003016060b2a864886f70d0109100104a0070405300302010131"
+                         "053003020101")
+    short = base64.b64encode(deep).decode()
     cases = {"statement": [1, 2], "public_keys": [], "signatures": "x",
              "subject": {**good["statement"], "subject": {}},
              "timestamp": {"token": short, "nonce": "1"}, "timestamp-list": [1]}
@@ -332,3 +336,15 @@ def test_a_crafted_seal_does_not_hold_and_never_raises(exported, env):
         result = seal.verify(path, trusted)
         failed = [w for w, held, _ in result["checks"] if held is False]
         assert not result["ok"] and failed, (what, result["checks"])
+
+
+
+def test_a_timestamp_token_cut_short_inside_is_a_failed_check():
+    """D-203: tsp.verify_token read the TSTInfo's and signer info's fields outside its guard, so a token well formed
+    outside raised IndexError. Now that is a check that fails."""
+    from cdexp import tsp
+
+    deep = bytes.fromhex("303306092a864886f70d010702a026302402010331003016060b2a864886f70d0109100104a0070405300302010131"
+                         "053003020101")
+    result = tsp.verify_token(deep, b"x" * 48, 1, None)
+    assert result["ok"] is False and ("its TSTInfo and signer info parse", False) in [c[:2] for c in result["checks"]]

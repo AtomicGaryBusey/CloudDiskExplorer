@@ -194,68 +194,75 @@ def verify_token(token: bytes, digest: bytes, nonce: int, roots: list | None = N
         out["ok"] = False
         return out
     said("the token parses", True)
-    # the TSTInfo: version, policy, messageImprint, serialNumber, genTime, [accuracy], [ordering], [nonce]
-    t_tag, t_cs, t_ce, _ = _tlv(tst)
-    fields = _children(tst, t_cs, t_ce)
-    imprint = _children(tst, fields[2][1], fields[2][2])
-    alg = _oid(tst[_children(tst, imprint[0][1], imprint[0][2])[0][1]:_children(tst, imprint[0][1], imprint[0][2])[0][2]])
-    said("its digest is the seal's (SHA-384)", alg == SHA384 and tst[imprint[1][1]:imprint[1][2]] == digest)
-    gen = tst[fields[4][1]:fields[4][2]].decode("ascii", "replace")
+    # every field below read inside one guard: a token whose TSTInfo or signer info is cut short or shaped otherwise
+    # is a check that fails, never an IndexError or StopIteration (the engineering review's D-203)
     try:
-        when = dt.datetime.strptime(gen.rstrip("Z").split(".")[0], "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
-        out["time"] = when.strftime("%Y-%m-%dT%H:%M:%SZ")
-    except ValueError:
-        when = None
-    said("its time reads", when is not None, gen)
-    ints_after = [f for f in fields[5:] if f[0] == 0x02]
-    said("its nonce is the one asked with", bool(ints_after) and
-         int.from_bytes(tst[ints_after[-1][1]:ints_after[-1][2]], "big") == nonce)
-    # the signer info: version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature
-    sid = si[1]
-    dalg = DIGESTS.get(_oid(token[_children(token, si[2][1], si[2][2])[0][1]:_children(token, si[2][1], si[2][2])[0][2]]))
-    attrs_el = next((c for c in si if c[0] == 0xA0), None)
-    sig_el = next(c for c in reversed(si) if c[0] == 0x04)
-    cert = None
-    if sid[0] == 0x30:                       # issuerAndSerialNumber
-        parts = _children(token, sid[1], sid[2])
-        issuer_der, serial = token[parts[0][3]:parts[0][2]], int.from_bytes(token[parts[1][1]:parts[1][2]], "big")
-        cert = next((c for c in certs if c.serial_number == serial and c.issuer.public_bytes() == issuer_der), None)
-    said("the certificate it names is in it", cert is not None, "the TSA's certificate was not sent (certReq)")
-    if cert is None or attrs_el is None or dalg is None:
+        # the TSTInfo: version, policy, messageImprint, serialNumber, genTime, [accuracy], [ordering], [nonce]
+        t_tag, t_cs, t_ce, _ = _tlv(tst)
+        fields = _children(tst, t_cs, t_ce)
+        imprint = _children(tst, fields[2][1], fields[2][2])
+        alg = _oid(tst[_children(tst, imprint[0][1], imprint[0][2])[0][1]:_children(tst, imprint[0][1], imprint[0][2])[0][2]])
+        said("its digest is the seal's (SHA-384)", alg == SHA384 and tst[imprint[1][1]:imprint[1][2]] == digest)
+        gen = tst[fields[4][1]:fields[4][2]].decode("ascii", "replace")
+        try:
+            when = dt.datetime.strptime(gen.rstrip("Z").split(".")[0], "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
+            out["time"] = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            when = None
+        said("its time reads", when is not None, gen)
+        ints_after = [f for f in fields[5:] if f[0] == 0x02]
+        said("its nonce is the one asked with", bool(ints_after) and
+             int.from_bytes(tst[ints_after[-1][1]:ints_after[-1][2]], "big") == nonce)
+        # the signer info: version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature
+        sid = si[1]
+        dalg = DIGESTS.get(_oid(token[_children(token, si[2][1], si[2][2])[0][1]:_children(token, si[2][1], si[2][2])[0][2]]))
+        attrs_el = next((c for c in si if c[0] == 0xA0), None)
+        sig_el = next(c for c in reversed(si) if c[0] == 0x04)
+        cert = None
+        if sid[0] == 0x30:                       # issuerAndSerialNumber
+            parts = _children(token, sid[1], sid[2])
+            issuer_der, serial = token[parts[0][3]:parts[0][2]], int.from_bytes(token[parts[1][1]:parts[1][2]], "big")
+            cert = next((c for c in certs if c.serial_number == serial and c.issuer.public_bytes() == issuer_der), None)
+        said("the certificate it names is in it", cert is not None, "the TSA's certificate was not sent (certReq)")
+        if cert is None or attrs_el is None or dalg is None:
+            out["ok"] = False
+            return out
+        attrs = {}
+        for a in _children(token, attrs_el[1], attrs_el[2]):
+            pair = _children(token, a[1], a[2])
+            values = _children(token, pair[1][1], pair[1][2])
+            attrs[_oid(token[pair[0][1]:pair[0][2]])] = token[values[0][1]:values[0][2]] if values else b""
+        said("its signed attributes name a TSTInfo and its digest",
+             _oid(attrs.get(ATTR_CONTENT_TYPE, b"\x00")) == TST_INFO and
+             attrs.get(ATTR_MESSAGE_DIGEST) == hashlib.new(dalg, tst).digest())
+        signed = b"\x31" + token[attrs_el[3] + 1:attrs_el[2]]      # signed as a SET, not as the [0] it is stored as
+        signature = token[sig_el[1]:sig_el[2]]
+        algorithm = {"sha256": hashes.SHA256(), "sha384": hashes.SHA384(), "sha512": hashes.SHA512()}[dalg]
+        key = cert.public_key()
+        try:
+            if isinstance(key, rsa.RSAPublicKey):
+                key.verify(signature, signed, padding.PKCS1v15(), algorithm)
+            elif isinstance(key, ec.EllipticCurvePublicKey):
+                key.verify(signature, signed, ec.ECDSA(algorithm))
+            else:
+                raise InvalidSignature()
+            said("the TSA's signature holds", True, type(key).__name__)
+        except (InvalidSignature, ValueError) as exc:
+            said("the TSA's signature holds", False, type(exc).__name__)
+        out["tsa"] = cert.subject.rfc4514_string()
+        out["tsa_sha256"] = hashlib.sha256(cert.public_bytes(_der())).hexdigest()
+        said("its certificate is for timestamping only", for_timestamping(cert))
+        said("its time is within the certificate's validity", when is not None and
+             cert.not_valid_before_utc <= when <= cert.not_valid_after_utc)
+        if roots:
+            said("its certificate chains to a trusted root", _chains(cert, certs, roots, when))
+        else:
+            said("its certificate chains to a trusted root", False, "no roots given (--tsa-roots): not checked")
+            checks[-1] = (checks[-1][0], None, checks[-1][2])
+    except (TspError, IndexError, StopIteration, KeyError, ValueError, TypeError) as exc:
+        said("its TSTInfo and signer info parse", False, f"{type(exc).__name__}: {str(exc)[:200]}")
         out["ok"] = False
         return out
-    attrs = {}
-    for a in _children(token, attrs_el[1], attrs_el[2]):
-        pair = _children(token, a[1], a[2])
-        values = _children(token, pair[1][1], pair[1][2])
-        attrs[_oid(token[pair[0][1]:pair[0][2]])] = token[values[0][1]:values[0][2]] if values else b""
-    said("its signed attributes name a TSTInfo and its digest",
-         _oid(attrs.get(ATTR_CONTENT_TYPE, b"\x00")) == TST_INFO and
-         attrs.get(ATTR_MESSAGE_DIGEST) == hashlib.new(dalg, tst).digest())
-    signed = b"\x31" + token[attrs_el[3] + 1:attrs_el[2]]      # signed as a SET, not as the [0] it is stored as
-    signature = token[sig_el[1]:sig_el[2]]
-    algorithm = {"sha256": hashes.SHA256(), "sha384": hashes.SHA384(), "sha512": hashes.SHA512()}[dalg]
-    key = cert.public_key()
-    try:
-        if isinstance(key, rsa.RSAPublicKey):
-            key.verify(signature, signed, padding.PKCS1v15(), algorithm)
-        elif isinstance(key, ec.EllipticCurvePublicKey):
-            key.verify(signature, signed, ec.ECDSA(algorithm))
-        else:
-            raise InvalidSignature()
-        said("the TSA's signature holds", True, type(key).__name__)
-    except (InvalidSignature, ValueError) as exc:
-        said("the TSA's signature holds", False, type(exc).__name__)
-    out["tsa"] = cert.subject.rfc4514_string()
-    out["tsa_sha256"] = hashlib.sha256(cert.public_bytes(_der())).hexdigest()
-    said("its certificate is for timestamping only", for_timestamping(cert))
-    said("its time is within the certificate's validity", when is not None and
-         cert.not_valid_before_utc <= when <= cert.not_valid_after_utc)
-    if roots:
-        said("its certificate chains to a trusted root", _chains(cert, certs, roots, when))
-    else:
-        said("its certificate chains to a trusted root", False, "no roots given (--tsa-roots): not checked")
-        checks[-1] = (checks[-1][0], None, checks[-1][2])
     out["ok"] = all(held is not False for _, held, _ in checks)
     return out
 
