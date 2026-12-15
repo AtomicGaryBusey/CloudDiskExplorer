@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: a verdict per stretch (2026-12-15)
+- **Added:** `summary.verdicts`, one line per stretch written on a wrong clock, in a report's words: "times between X
+  and Y were written on a clock N s fast (set back by ...): each reads that much later than the real time", with the
+  part the clock ran twice; a slow clock's the same way; and a step back no change logged as an inference whose start
+  is not known. From the MCP server's evaluation rounds r1215 and r1216.
+
 ### --clock-corrected: stretches with no change logged are flagged (2026-12-15)
 - **Changed:** `--clock-corrected` (browser-history, timeline, evtx, Prefetch) used only the clock changes Windows
   logged, so a session whose clock was set back with nothing logged (a step back clock-changes infers from a log's

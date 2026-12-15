@@ -8424,6 +8424,39 @@ def run_clock_changes(session, opts, log) -> Result:
              "change": c["source"],
              "explained_by": None if c["source"].startswith("no change logged") else c["source"]}
             for c, old, new in sorted(steps, key=lambda t: t[2])]
+        # A short verdict per stretch, in the words a report needs (the MCP server's rounds r1215 and r1216: still
+        # asked, after both rounds turned wrong_since, slow_since and already_past_old into it by hand)
+        verdicts = []
+        for c, old, new in changes:
+            if not c["large"] or old is None or new is None:
+                continue
+            by = f"{c['source']}, record {c['record']}"
+            if c.get("wrong_since") and new < old:
+                again = c.get("logged_again")
+                verdicts.append(
+                    f"times between {c['wrong_since']} and {c['old_time']} were written on a clock "
+                    f"{round((old - new) / 1e9)} s fast (set back by {by}): each reads that much later than the "
+                    f"real time" + ("" if again == 0 else
+                                    f"; except from {_ns_text(max(cli._when(c['wrong_since']), new))} to "
+                                    f"{c['old_time']}, which the clock ran again after the change"
+                                    + (f" ({again} record(s) logged then)" if again else "")
+                                    + ": a time there may be either"))
+            elif c.get("slow_since") and new > old:
+                verdicts.append(f"times between {c['slow_since']} and {c['old_time']} were written on a clock "
+                                f"{round((new - old) / 1e9)} s slow (set forward by {by}): each reads that much "
+                                f"earlier than the real time")
+        for c, old, new in sorted(steps, key=lambda t: t[2]):
+            if c["source"].startswith("no change logged"):
+                verdicts.append(f"times between {c['new_time']} and {c['old_time']} may have been written on a "
+                                f"clock {round((old - new) / 1e9)} s fast: {c['log']}'s records step back there with "
+                                f"no change logged (an inference from record order; when that clock began is not "
+                                f"known, and the session before may have run fast throughout)")
+        if verdicts:
+            result.summary["verdicts"] = verdicts[:MAX_UNLOGGED_STEPS * 2]
+            result.notes.append(f"{len(verdicts)} stretch(es) with a verdict (summary.verdicts): which times were "
+                                f"written on a clock how far off, in a line each"
+                                + (f"; the first {MAX_UNLOGGED_STEPS * 2} given" if len(verdicts) >
+                                   MAX_UNLOGGED_STEPS * 2 else ""))
         if windows:
             result.notes.append(f"{len(windows)} window(s) of times written on a clock a large change set "
                                 f"(summary.affected_windows): from each change's new time to the next large change's "

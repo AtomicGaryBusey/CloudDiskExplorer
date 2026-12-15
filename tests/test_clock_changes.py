@@ -137,6 +137,14 @@ def test_wrong_since_and_the_timeline_corrected(monkeypatch, tmp_path):
     changes = {r["record"]: r for r in ops.run_clock_changes(session, None, lambda m: None).rows}
     assert changes[2]["wrong_since"].startswith("2015-03-23T06:00:00") and changes[2]["logged_again"] == 1
     assert changes[4]["large"] and changes[4]["wrong_since"] is None
+    # The MCP server's rounds r1215 and r1216: a short verdict per stretch, as a report needs it
+    result = ops.run_clock_changes(session, None, lambda m: None)
+    list(result.rows)
+    (verdict,) = result.summary["verdicts"]
+    assert verdict.startswith("times between 2015-03-23T06:00:00") and "were written on a clock 10800 s fast" in verdict
+    assert "each reads that much later than the real time; except from 2015-03-23T09:00:00" in verdict
+    assert "(1 record(s) logged then): a time there may be either" in verdict
+    assert any("summary.verdicts" in n for n in result.notes)
 
     def timeline():
         result = ops.run_timeline(session, types.SimpleNamespace(no_deleted=False, clock_corrected=True))
@@ -423,6 +431,10 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
         == -7200
     assert windows["2021-07-03T09:50"]["explained_by"].endswith("(record 6)")      # kept, said explained
     assert not any(w["change"].startswith("no change logged") for w in result.summary["affected_windows"])
+    # its verdict (the MCP server's round r1216): an inference, the start of the fast clock not known
+    inferred = [v for v in result.summary["verdicts"] if "may have been written" in v]
+    assert len(inferred) == 1 and inferred[0].startswith("times between 2021-07-03T10:00:00")
+    assert "clock 7200 s fast: /Windows/System32/winevt/Logs/System.evtx's records step back" in inferred[0]
     # the step the logged set-back explains is still listed, naming it (the commit security review of 1f082e16)
     (said,) = [r for r in rows if r["source"].startswith("the log's own records step back, as a logged change")]
     assert said["source"].endswith("System log, Kernel-General 1 (record 6)")
