@@ -46,7 +46,9 @@ def _lines(text: str):
 
 def _int(text: str) -> int | None:
     text = text.strip()
-    return int(text) if text.isdigit() and len(text) <= 12 else None
+    # ASCII digits only: str.isdigit accepts superscripts ("1²"), which int() refuses, and one such uid ended the read
+    # of /etc/passwd (the engineering review's D-409)
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 12 else None
 
 
 def parse_passwd(text: str, notes: list[str]) -> list[dict]:
@@ -237,6 +239,14 @@ def sudo_index(rules: list[dict], aliases: dict, notes: list[str]) -> dict[str, 
     index: dict[str, list[int]] = {}
     capped = False
     for number, rule in enumerate(rules):
+        # the rule's list as sudo reads it: in order, each item (an exclusion when it starts with !) with the names
+        # it stands for, aliases expanded; the last item that names an account decides (sudo_for). An exclusion was
+        # dropped here, so "ALL, !alice" was listed as alice's (the engineering review's D-409)
+        rule["_who_order"] = []
+        for who in rule["who"]:
+            negated, token = who.startswith("!"), who.lstrip("!")
+            stands_for = {token} | (expand(token)[0] if token in aliases else set())
+            rule["_who_order"].append((negated, stands_for))
         where = f"{rule['file']} line {rule['line']}"
         literal = [who for who in dict.fromkeys(rule["who"]) if not who.startswith("!")]
         # The rule's own names (users, %groups, #uids, ALL, alias names) are always indexed, never capped: an alias
@@ -283,7 +293,15 @@ def sudo_for(user: dict, groups: list[str], rules: list[dict], index: dict[str, 
     numbers = set()
     for name in names:
         numbers.update(index.get(name, ()))
-    return [rules[n] for n in sorted(numbers)]
+    out = []
+    for n in sorted(numbers):
+        decided = None
+        for negated, stands_for in rules[n].get("_who_order", ()):
+            if stands_for & names:
+                decided = not negated            # sudo: the last item naming the account decides
+        if decided is not False:
+            out.append(rules[n])
+    return out
 
 
 # -- from a volume --------------------------------------------------------------------------------------------------
@@ -332,7 +350,7 @@ def read_sudoers(volume, disk, index, notes: list[str]) -> tuple[list[dict], dic
                 continue
             target = target.replace("%h", "")   # sudo's host-name escape: not known offline
             if not target.startswith("/"):
-                target = path.rsplit("/", 1)[0] + "/" + target
+                target = __import__("posixpath").normpath(path.rsplit("/", 1)[0] + "/" + target)   # ./x, ../x (D-409)
             if directive == "include":
                 queue.append((target, depth + 1))
             else:

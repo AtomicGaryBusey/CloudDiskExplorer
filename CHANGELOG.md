@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### accounts (Linux): a sudo rule excluding an account is not listed as its (2026-12-15)
+- **Fixed:** `ALL, !alice ALL=...` was listed among alice's sudo rules: exclusions were dropped. A rule's list is now
+  read as sudo reads it, in order, the last item naming the account deciding. A uid with a non-ASCII digit no longer
+  ends the read of `/etc/passwd`, and `#include ./x` or `../x` is found. The engineering review's D-409.
+
 ### clock-changes: wrong_since is a boot before the change in the log's record order (2026-12-15)
 - **Fixed:** for a clock set back, `wrong_since` took the last boot (or earlier change) whose time was before the old
   time, wherever it was in the log, so a reboot logged just after the change could be taken for the boot that set the

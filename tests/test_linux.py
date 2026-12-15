@@ -556,3 +556,23 @@ def test_a_name_on_two_lines_is_said_and_makes_no_false_move(tmp_path, monkeypat
     assert any("/etc/passwd: bob is on 2 lines (1, 5)" in n for n in finding["notes"])
     second = next(u for u in finding["users"] if u["name"] == "bob" and u.get("line") == 5)
     assert second["since_backup"] == ["duplicate name: line 5; the system uses line 1"]
+
+
+def test_a_sudo_rule_excluding_an_account_is_not_its_and_odd_passwd_digits_do_not_stop_the_read(tmp_path,
+                                                                                                    monkeypatch):
+    """The engineering review's D-409 (2026-12-15): "ALL, !alice ALL=(ALL) ALL" was listed as alice's (the exclusion
+    was dropped, and ALL matched); a uid "1²" (str.isdigit accepts it, int() does not) ended the read of /etc/passwd;
+    "#include ./x" was looked up unnormalised. Sudo reads a rule's list in order, the last item naming an account
+    deciding: "!bob, ALL" is bob's again."""
+    sudoers = (b"ALL, !alice ALL=(ALL) /bin/everyone\n"
+               b"!bob, ALL ALL=(ALL) /bin/bobtoo\n"
+               b"#include ./sudoers.d/90-dave\n")
+    passwd = PASSWD + "odd:x:1²:1::/home/odd:/bin/sh\n"
+    ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": sudoers, "/etc/passwd": passwd.encode()})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    users = {u["name"]: u for u in finding["users"]}
+    rules = lambda name: [r["rule"] for r in users[name]["sudo"]]   # noqa: E731
+    assert "ALL=(ALL) /bin/everyone" not in rules("alice") and "ALL=(ALL) /bin/everyone" in rules("bob")
+    assert "ALL=(ALL) /bin/bobtoo" in rules("bob") and "ALL=(ALL) /bin/bobtoo" in rules("alice")
+    assert "/etc/sudoers.d/90-dave" in finding["sudoers"] and "ALL=(ALL) NOPASSWD: ALL" in rules("dave")
+    assert "odd" in users and users["odd"]["uid"] is None
