@@ -102,12 +102,26 @@ def test_the_command(tmp_path, monkeypatch):
 def test_the_commit_security_reviews_cases(tmp_path, monkeypatch):
     """A body of empty lines is bounded by lines, not only characters, and a folded header by its cap; a store many
     GROUPS.IDX records name is read and parsed once."""
-    import time
-
     blank = ARTICLE.split(b"\r\n\r\n")[0] + b"\r\n\r\n" + b"\r\n" * 1_000_000 + b"x"
-    started = time.perf_counter()
+
+    class Counting:          # each body line looked at is searched once for a binary byte: count them
+        def __init__(self, pattern):
+            self.pattern, self.searched = pattern, 0
+
+        def search(self, chunk):
+            self.searched += 1
+            return self.pattern.search(chunk)
+
+        def finditer(self, line):
+            return self.pattern.finditer(line)
+
+    counting = Counting(forteagent.BINARY)
+    monkeypatch.setattr(forteagent, "BINARY", counting)
     (only,) = forteagent.articles(blank)
-    assert time.perf_counter() - started < 2 and only["body"] is None
+    # A count, not a time: the 2-second bound this was (until 2026-12-14) could not fail on a missing cap (0.42 s
+    # without it, 0.39 s with it, on the Mac) and failed under load on Windows ARM64 (2.02 s)
+    assert counting.searched <= forteagent.MAX_BODY_LINES + 1 and only["body"] is None
+    monkeypatch.setattr(forteagent, "BINARY", counting.pattern)
     short = ARTICLE.split(b"\r\n\r\n")[0] + b"\r\n\r\n" + b"a\r\n" * 300 + b"\x00"
     assert forteagent.articles(short)[0]["body"].count("a") == forteagent.MAX_BODY_LINES     # cut by lines
     folded = ARTICLE.replace(b"Subject: Lost fosi link\r\n", b"Subject: s\r\n" + (b" " + b"m" * 100 + b"\r\n") * 100)
