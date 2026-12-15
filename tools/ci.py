@@ -429,7 +429,7 @@ def run_pythons(run: Path) -> dict:
         result = {"python": python, "install": made}
         if made["exit"] == 0:
             temp = run / f"python-{version}-temp"
-            tested = subprocess.run([str(venv_bin(venv, "python")), "-m", "pytest", "-q", "-p", "no:cacheprovider",
+            tested = subprocess.run([str(venv_bin(venv, "python")), "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
                                      "--basetemp", str(temp), *PYTHONS_TESTS], cwd=ROOT, capture_output=True,
                                     text=True, encoding="utf-8", errors="replace")
             with open(log, "a", encoding="utf-8") as out:
@@ -651,7 +651,7 @@ def describe(folder: Path) -> str:
                                 else ""))
             u = r.get("unpinned")
             if u:
-                lines.append("  install, unpinned (a warning only): " + (
+                lines.append("  install, unpinned (a warning only; no extras, so doctor lists them missing): " + (
                     "passed" if u.get("ok") else f"install failed ({u['install'].get('failed')})"
                     if u["install"]["exit"] else
                     "FAILED " + ", ".join(k for k, ok in u.get("checks", {}).items() if not ok)
