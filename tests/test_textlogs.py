@@ -418,13 +418,18 @@ def test_collapse_folds_message_repeated_lines_into_the_row_they_repeat():
                 "note": None}
     failed = "Failed password for root from 10.0.0.9 port 4000 ssh2"
     lines = [row(1, failed), row(2, failed, repeated=5),                 # rsyslog: 5 more of line 1
-             row(3, "Accepted publickey for bob"), row(4, "last message repeated 3 times", repeated=3),   # sysklogd
+             row(3, "Accepted publickey for bob"),
+             row(4, "last message repeated 3 times [the line before, of h: Accepted publickey for bob]", repeated=3),
              row(5, "Accepted publickey for bob", host="other"),
-             row(6, "something else", repeated=2)]                       # repeats a message not before it: alone
+             row(6, "something else", repeated=2),                      # repeats a message not before it: alone
+             row(7, "Accepted publickey for carol", host="other"),
+             # sysklogd's repeat of a line a filter left out: it quotes another message, so it is not folded here
+             row(8, "last message repeated 2 times [the line before, of other: Failed password for x]", repeated=2,
+                 host="other")]
     result = types.SimpleNamespace(summary={}, notes=[])
     out = list(ops._collapsed(lambda _r: iter(lines))(result))
     assert [(r["line"], r["collapsed"], r["repeated"]) for r in out] == [(1, 1, 5), (3, 1, 3), (5, None, None),
-                                                                        (6, None, 2)]
+                                                                        (6, None, 2), (7, None, None), (8, None, 2)]
     assert "the row stands for 6 event(s)" in out[0]["note"] and "the row stands for 4 event(s)" in out[1]["note"]
     assert result.summary["collapsed_repeat_lines"] == 2 and "2 of them are" in result.notes[0]
 
