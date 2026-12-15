@@ -958,15 +958,17 @@ def test_a_composite_sources_urls_are_redacted_whole_before_any_split():
 
     cases = {
         "chain:https://a.blob.core.windows.net/c/d.vhd?sv=1&sig=AB+CD%2F+EF+https://b/e.vhd?sig=Q+R":
-            "chain:https://a.blob.core.windows.net/c/d.vhd+https://b/e.vhd",
+            "chain:https://a.blob.core.windows.net/c/d.vhd",
         "inner:https://u:pa#ss@host/x.vhd?sig=AB+C#2": "inner:https://host/x.vhd#2",
-        "chain:https://a/x.vhd?sig=A+B+/local/child.avhdx": "chain:https://a/x.vhd+/local/child.avhdx",
-        "md:https://a/m1?sig=Z+C:\\\\cases\\\\m2.img": "md:https://a/m1+C:\\\\cases\\\\m2.img",
+        # a signed URL's query runs to the end: the parts after it are left out with it, never part of a signature
+        "chain:https://a/x.vhd?sig=A+B+/local/child.avhdx": "chain:https://a/x.vhd",
+        "chain:https://a/x.vhd?sig=AB+/CD+https://b/y.vhd": "chain:https://a/x.vhd",
+        "chain:/local/base.vhd+https://a/x.vhd?sig=A+B": "chain:/local/base.vhd+https://a/x.vhd",
         "parts:/x/a.001+/x/a.002": "parts:/x/a.001+/x/a.002",
     }
     for source, shown in cases.items():
         assert cli._describe(source) == shown, source
-        for secret in ("sig=", "AB+", "pa#ss", "Q+R"):
+        for secret in ("sig=", "AB+", "pa#ss", "Q+R", "/CD", "CD%2F"):
             assert secret not in cli._describe(source)
     assert blob.scrub("url: /disk.vhd?X-Amz-Signature=abc") == "url: /disk.vhd?<redacted>"
     assert blob.scrub("/disk?access_token=abc") == "/disk?<redacted>"

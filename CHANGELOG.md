@@ -6,7 +6,8 @@
 - **Fixed (security):** a disk source such as `inner:https://...?sig=...` or `chain:URL+URL` could show part or all
   of its SAS signature: the GUI's export wrote it unredacted into every manifest row (only a source starting with
   `http` was redacted), and the CLI split such sources on `+` before redacting, though a signature holds `+`. Every
-  URL in a source now loses its user:password@ and whole query before any split; error-message scrubbing also takes
+  URL in a source now loses its user:password@ and its whole query (to the end of the source or an inner `#`; the
+  parts after a signed URL go with it) before any split; error-message scrubbing also takes
   out AWS's and Google's signatures, `access_token`, and a password holding `#`. The engineering review's D-304.
 
 ### The case report finds an exported file whose name starts with - = + @ (2026-12-15)

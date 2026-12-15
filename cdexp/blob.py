@@ -270,11 +270,11 @@ def where(url: str) -> str:
 
 
 # a URL inside a disk source (chain:A+B, inner:URL#N, parts:..., spaces:...): its user:password@ and its whole query,
-# which ends only where another part begins (+ before another URL, a path or a drive) or at # (an inner selector):
-# a SAS signature holds + itself (base64), so a split on + before redacting kept part of it (the engineering
-# review's D-304). An odd source this cuts short is shown with less, never with a secret.
-_SOURCE_URL = re.compile(r"(?P<scheme>\bhttps?://)(?:[^\s/?@]*@)?(?P<rest>[^\s?#]*)"
-                         r"(?:\?(?:(?!\+(?:[a-zA-Z][a-zA-Z0-9.-]*://|/|~|[A-Za-z]:[\\/]))[^\s#])*)?")   # no + in a scheme here
+# up to whitespace or # (an inner selector). A SAS signature holds + and / (base64), so neither can be taken as the
+# query's end: a split on + before redacting kept part of one (the engineering review's D-304), and so did guessing
+# the end from what follows a + (the commit security review of 7a05232a: sig=AB+/CD). The parts after a signed URL in
+# a composite are left out with its query: a source is shown with less, never with a secret.
+_SOURCE_URL = re.compile(r"(?P<scheme>\bhttps?://)(?:[^\s/?@]*@)?(?P<rest>[^\s?#]*)(?:\?[^\s#]*)?")
 
 
 def redact_source(text: str) -> str:
