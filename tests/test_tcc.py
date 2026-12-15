@@ -157,3 +157,23 @@ def test_cli_and_gui_registration():
 @pytest.mark.parametrize("path", ["/Library/Other/TCC.db", "/Users/x/TCC.db"])
 def test_only_tccs_own_files_are_read(path):
     assert not tcc.is_tcc_db(path)
+
+
+def test_a_merged_views_second_copy_is_read_once(tmp_path, monkeypatch):
+    """The engineering review's D-420 (2026-12-15): a merged macOS view shows the Data volume at its firmlinked folders
+    and again under /System/Volumes/Data, so each TCC.db was read twice and every grant listed twice (and Biome's
+    segments and quarantined files the same; Biome named the second copy's owner by its whole folder)."""
+    from cdexp import biome
+
+    db = _database([("kTCCServiceCamera", "us.zoom.xos", 0, 2, 6, None, None, "UNUSED", T, T)])
+    contents = {tcc.SYSTEM_DB: db, "/System/Volumes/Data" + tcc.SYSTEM_DB: db}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    result = ops.run_tcc(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)                   # (the summary is counted as the rows are read)
+    assert result.summary["databases"] == 1 and len(rows) == 1
+    alone = [{"path": "/System/Volumes/Data/Users/a/x"}]
+    assert ops._one_copy(alone) == alone       # kept when its twin is not there
+    segment = "/Library/Biome/streams/restricted/App.InFocus/local/7"
+    assert biome.place("/System/Volumes/Data/Users/alice" + segment)[1] == "alice"

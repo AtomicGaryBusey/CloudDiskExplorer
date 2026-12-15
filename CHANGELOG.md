@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### macOS: biome, quarantine and tcc list a merged view's files once (2026-12-15)
+- **Fixed:** a merged macOS view shows the Data volume at its firmlinked folders and again under
+  `/System/Volumes/Data`, so `biome`, `quarantine` and `tcc` listed each file twice (each TCC grant, each quarantined
+  file, each Biome segment, whose second copy was also given the wrong owner). A copy under `/System/Volumes/Data` is
+  now left out when its firmlinked twin is there. The engineering review's D-420.
+
 ### forte-agent: a stray header line no longer costs the next newsgroup post its author (2026-12-15)
 - **Fixed:** a stray header-like line (such as `Subject:`) just before an article made the reader skip the article's
   first header line, so the post lost its `From:` (or its Message-ID). The line is now read again. The engineering

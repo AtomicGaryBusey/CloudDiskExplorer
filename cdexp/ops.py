@@ -3228,6 +3228,17 @@ QUARANTINE_COLUMNS = ["kind", "user", "path", "quarantined", "agent", "flags", "
                       "created", "size", "note"]
 
 
+def _one_copy(rows) -> list:
+    """Index rows less the copies a merged macOS view shows a second time: the Data volume appears both at its
+    firmlinked folders and under /System/Volumes/Data, so a query by path found each file twice, and Biome, quarantine
+    and TCC listed it twice (the engineering review's D-420). A copy under /System/Volumes/Data is dropped only when
+    its firmlinked twin was found too."""
+    rows = list(rows)
+    paths = {r["path"] for r in rows}
+    prefix = "/System/Volumes/Data/"
+    return [r for r in rows if not (r["path"].startswith(prefix) and r["path"][len(prefix) - 1:] in paths)]
+
+
 def run_quarantine(session, opts, log) -> Result:
     """macOS quarantine (quarantine.py): each downloaded file's com.apple.quarantine and where-from attributes, joined
     to its user's quarantine event; events no file names (deleted or moved); with `all`, every marked file."""
@@ -3262,8 +3273,8 @@ def run_quarantine(session, opts, log) -> Result:
             told.append(f"not read: {str(exc)[:200]}")
         notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told
                      if not t.startswith("write-ahead log applied"))
-    marked = list(index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND streams LIKE ?",
-                                   (f'%"{quarantine.ATTRIBUTE}"%',)))
+    marked = _one_copy(index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND streams LIKE ?",
+                                        (f'%"{quarantine.ATTRIBUTE}"%',)))
     log(f"reading {len(marked)} marked file(s) and {len(by_user)} quarantine event database(s)")
 
     def rows(result):
@@ -3336,8 +3347,9 @@ def run_biome(session, opts, log) -> Result:
     index = session.index
     wanted = {s.lower() for s in (getattr(opts, "streams", None) or [])}
     found = []
-    for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
-                                "(path LIKE '%/Biome/streams/%' OR path LIKE '/private/var/db/biome/streams/%')"):
+    for row in _one_copy(index.db.execute(
+            "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
+            "(path LIKE '%/Biome/streams/%' OR path LIKE '/private/var/db/biome/streams/%')")):
         where = biome.place(row["path"])
         if where is not None and (not wanted or where[0].lower() in wanted):
             found.append((where, row))
@@ -5321,8 +5333,8 @@ def run_tcc(session, opts, log) -> Result:
         return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
                      if r["kind"] == "file" and not r["deleted"]), None)
 
-    found = {row["path"]: row for row in index.db.execute(
-        "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = 'TCC.db'") if tcc.is_tcc_db(row["path"])}
+    found = {row["path"]: row for row in _one_copy(index.db.execute(
+        "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = 'TCC.db'")) if tcc.is_tcc_db(row["path"])}
     users, notes = {}, []
     folder = index.lookup_all("/private/var/db/dslocal/nodes/Default/users", case_insensitive=session.case_insensitive)
     if folder and folder[0]["kind"] == "dir":

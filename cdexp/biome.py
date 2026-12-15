@@ -239,7 +239,7 @@ def place(path: str) -> tuple[str, str, str, bool] | None:
         parts = path[at + len(root):].split("/")
         if len(parts) not in (4, 5) or parts[2] != "local" or (len(parts) == 5 and parts[3] != "tombstone"):
             return None
-        head = path[:at]
+        head = path[:at].removeprefix("/System/Volumes/Data")   # a merged view's second copy (D-420)
         owner = "system" if root.startswith("/private") else \
             (head.split("/")[2] if head.startswith("/Users/") and head.count("/") == 2 else head or "?")
         return parts[1], owner, parts[0], len(parts) == 5
