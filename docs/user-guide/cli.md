@@ -632,7 +632,9 @@ cdexp stat tests/fixtures/archives/solid.7z /docs/notes.txt
 ```
 
 Names are kept as stored. A `..` component is shown as `\x2E\x2E` and never climbs out of the tree; a
-leading `/` or drive letter is dropped from the path and shown as a note (`stored with an absolute path`).
+leading `/` or drive letter is dropped from the path and shown as a note (`stored with an absolute path`, `stored
+with drive C:`). A drive letter is one followed by a separator (`C:/x`, or `C:\x` in an archive written on Windows):
+`a:b.txt`, a name a Unix tool stored, is listed as it is.
 When the archive stores one path several times, the last copy (the one an extraction keeps) has the name
 and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
 the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no

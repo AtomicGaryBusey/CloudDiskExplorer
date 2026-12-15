@@ -12,8 +12,8 @@ restart close by).
 
 Member names come from the evidence and may be hostile. They are kept as stored where possible: "/" (and
 "\\" for formats written on Windows) separate components, empty and "." components are dropped, a ".."
-component is shown as "\\x2E\\x2E" (it never climbs out of the tree), and a leading "/" or drive letter is
-kept as a note in the member's details. When the same path is stored more than once, the last copy (the one an
+component is shown as "\\x2E\\x2E" (it never climbs out of the tree), and a leading "/" or drive letter (only
+before a separator: "C:/x" or "C:\\x", not "a:b.txt") is kept as a note in the member's details. When the same path is stored more than once, the last copy (the one an
 extraction keeps) has the name and earlier copies are named "NAME;1", "NAME;2", ... in archive order.
 Directories that have no entry of their own are made up from the paths below them.
 """
@@ -104,7 +104,9 @@ def split_name(stored: str, backslash: bool) -> tuple[list[str], str | None]:
     note = None
     if name.startswith("/"):
         note = "stored with an absolute path"
-    elif len(name) >= 2 and name[1] == ":" and name[0].isalpha():
+    elif len(name) >= 3 and name[1] == ":" and name[0].isalpha() and name[2] == "/":
+        # a drive only before a separator (C:/x, C:\x): "a:b.txt", a name a Unix tool stored, is a name (the owner's
+        # choice, 2026-12-14, after Windows x64 saw it listed as /b.txt)
         note = f"stored with drive {name[:2]}"
         name = name[2:]
     parts = []

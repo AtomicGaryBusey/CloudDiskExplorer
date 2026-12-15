@@ -1452,3 +1452,15 @@ def test_rar_2_0_compression_is_named_and_read_through_unrar(monkeypatch):
     for path, digest in want.items():
         with fs.open(members[path]) as out:
             assert hashlib.sha256(out.read()).hexdigest() == digest, path
+
+
+def test_a_leading_letter_and_colon_is_a_drive_only_before_a_separator():
+    # Windows x64's Unicode check (2026-12-14): a zip member a:b?c*d<e>f|g.txt, stored by a Unix tool, listed as
+    # /b?c*d<e>f|g.txt (drive a: in a note). A drive is a letter, a colon and a separator; anything else is the name.
+    from cdexp.archive import split_name
+
+    assert split_name("a:b.txt", False) == (["a:b.txt"], None)
+    assert split_name("C:", False) == (["C:"], None)
+    assert split_name("C:/win/path.txt", False) == (["win", "path.txt"], "stored with drive C:")
+    assert split_name("C:\\win\\path.txt", True) == (["win", "path.txt"], "stored with drive C:")
+    assert split_name("C:\\win\\path.txt", False) == (["C:\\win\\path.txt"], None)     # a backslash is a name's, on Unix

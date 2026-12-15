@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Archives: a leading letter and colon is a drive only before a separator (2026-12-14)
+- **Fixed:** a zip member a Unix tool stored as `a:b.txt` was listed as `/b.txt`, its `a:` taken for a drive letter and
+  kept only as a note. A drive is now a letter, a colon and a separator (`C:/x`, or `C:\x` written on Windows); other
+  names are listed as stored. Found by Windows x64's Unicode check; the owner's choice.
+
 ### `ls`, `tree` and `find` write a file with `-o` (2026-12-14)
 - **Added:** `-o FILE` on `ls`, `tree` and `find`, as `timeline` has: the bytes cdexp prints, UTF-8 with LF line
   ends, and `FILE.provenance.json` beside them. On Windows, PowerShell 5.1's `>` and any pipe into a cmdlet in 7.x
