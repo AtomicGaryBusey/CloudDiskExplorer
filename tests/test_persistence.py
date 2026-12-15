@@ -914,3 +914,17 @@ def test_members_that_are_not_records_count_toward_the_stores_bound():
     assert any(n.startswith(f"{P.MAX_BTM_RECORDS - 1 + 2} member(s) of the store's records are not records")
                for n in notes)
     assert any(n.startswith("5 more different record(s) NOT GIVEN") for n in notes)
+
+
+def test_a_btm_store_with_an_odd_name_a_spaced_url_or_an_infinite_date_is_read():
+    """The engineering review's D-421 (2026-12-15): a store named BackgroundItems-v4-...-AAAAZZZZZZZZ.btm raised out of
+    store_uid's int(), ending the whole analysis; a file URL was not unquoted, so an app with a space in its name
+    (My%20App.app) was then reported gone; and an infinite or NaN date raised and lost the whole store."""
+    assert P.store_uid("BackgroundItems-v4-FFFFEEEE-DDDD-CCCC-BBBB-AAAAZZZZZZZZ.btm") is None
+    spaced = _record(container="Someone", disposition=3, identifier="2.com.example.myapp", name="My App", type=2,
+                     url=("url", "file:///Applications/My%20App.app/"), lastUseDate=("date", float("inf")),
+                     uuid=("uuid", "99999999222233334444555555555555"))
+    (record,) = [r for r in P.btm_records(_store([spaced], "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE"))
+                 if r.get("identifier") == "2.com.example.myapp"]
+    assert record["path"] == "/Applications/My App.app"
+    assert P.cocoa_ns(float("inf")) is None and P.cocoa_ns(float("nan")) is None and P.cocoa_ns(1.0) is not None

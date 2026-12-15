@@ -23,6 +23,7 @@ hidden, alerted) are in its BackgroundTaskManagement framework, without their va
 
 from __future__ import annotations
 
+import math
 import plistlib
 import shlex
 
@@ -299,7 +300,9 @@ def _resolver(objects: list, cut: list | None, deep: list | None, work: list, sp
 def cocoa_ns(value) -> int | None:
     if isinstance(value, tuple) and value[:1] == ("date",):
         value = value[1]
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value:
+    # finite and within datetime's years: a crafted NaN or infinity raised and lost the whole store (D-421)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value and math.isfinite(value) \
+            and abs(value) < 3e11:
         return round((value + COCOA_EPOCH) * 1_000_000) * 1000
     return None
 
@@ -331,8 +334,10 @@ def disposition(value) -> str | None:
 def store_uid(name: str) -> int | None:
     """The uid a BackgroundItems-vN-UUID.btm file names by Apple's well-known UUID form (uid 0, -2), else None."""
     uuid = name.rsplit(".", 1)[0].split("-", 2)[-1].upper()
-    if uuid.startswith(WELL_KNOWN) and len(uuid) == len(WELL_KNOWN) + 8:
-        n = int(uuid[len(WELL_KNOWN):], 16)
+    tail = uuid[len(WELL_KNOWN):]
+    # hex only: a crafted file name (...AAAAZZZZZZZZ.btm) raised out of int() and ended the whole analysis (D-421)
+    if uuid.startswith(WELL_KNOWN) and len(tail) == 8 and all(c in "0123456789ABCDEF" for c in tail):
+        n = int(tail, 16)
         return n - (1 << 32) if n >= 1 << 31 else n
     return None
 
@@ -438,7 +443,10 @@ def btm_records(raw: bytes, notes: list | None = None) -> list[dict]:
             not_records += 1
             continue
         url = _text(r.get("url")) if isinstance(r.get("url"), str) else None
-        path = url[len("file://"):] if url and url.startswith("file://") else None
+        # a file URL is percent-encoded: /Applications/My%20App.app is "My App.app", which was then reported gone
+        # (the engineering review's D-421)
+        path = __import__("urllib.parse").parse.unquote(url[len("file://"):]) if url and url.startswith("file://") \
+            else None
         args = r.get("programArguments")
         out.append({
             "identifier": _text(r.get("identifier")), "name": _text(r.get("name")),

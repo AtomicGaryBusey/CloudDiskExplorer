@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence (macOS): an app with a space is not reported gone; odd stores are read (2026-12-15)
+- **Fixed:** Background Task Management stores percent-encode their file URLs, so `/Applications/My%20App.app` was
+  looked up as written and the app reported gone; URLs are now unquoted. A store whose file name holds a non-hex UUID
+  ended the whole analysis, and an infinite or NaN date lost its store; both are now read. The engineering review's
+  D-421.
+
 ### mail: carved PST/OST messages with no times are neither hidden nor merged (2026-12-15)
 - **Fixed:** carved messages with the same subject and no times were merged into one row; one with no creation time
   was hidden by any live message of its subject with none either; and a sender address of another property kind
