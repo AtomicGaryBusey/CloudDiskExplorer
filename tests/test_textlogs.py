@@ -253,14 +253,14 @@ def test_last_message_repeated_takes_the_line_before():
 
 def test_collapse_folds_a_run_of_one_message_and_nothing_else():
     """The MCP server's round r1203: a service logging one message over and over. A run of lines with the same file,
-    host, program and message is one row; access-log lines, lines with no form and "message repeated" lines are
-    never folded; every folded line is counted."""
+    host, program and message is one row; access-log lines and lines with no form are never folded; a "message
+    repeated" line joins the row it repeats, its N added to `repeated` (round r1215); every folded line is counted."""
     def row(line, message, kind="syslog", host="web", program="cron", repeated=None, file="/var/log/syslog"):
         return {"file": file, "line": line, "time": f"t{line}", "kind": kind, "host": host, "program": program,
                 "message": message, "repeated": repeated, "collapsed": None, "last_time": None}
     lines = [row(1, "tick"), row(2, "tick"), row(3, "tick"),
              row(4, "tick", host="other"),                       # another host: a run of its own
-             row(5, "tick", host="other", repeated=2),            # stands for 2 more: kept whole
+             row(5, "tick", host="other", repeated=2),            # stands for 2 more: joins line 4's row
              row(6, "tick", host="other"),
              row(7, "GET /", kind="apache-access"), row(8, "GET /", kind="apache-access"),
              row(9, "x", kind=None), row(10, "x", kind=None),
@@ -268,9 +268,10 @@ def test_collapse_folds_a_run_of_one_message_and_nothing_else():
     result = types.SimpleNamespace(summary={}, notes=[])
     out = list(ops._collapsed(lambda _r: iter(lines))(result))
     assert [(r["line"], r["collapsed"], r["last_time"]) for r in out] == [
-        (1, 2, "t3"), (4, None, None), (5, None, None), (6, None, None), (7, None, None), (8, None, None),
+        (1, 2, "t3"), (4, 2, "t6"), (7, None, None), (8, None, None),
         (9, None, None), (10, None, None), (11, None, None)]
-    assert result.summary["collapsed_lines"] == 2 and "2 line(s) folded" in result.notes[0]
+    assert out[1]["repeated"] == 2 and "the row stands for 4 event(s)" in out[1]["note"]    # lines 4 and 6, 2 more
+    assert result.summary["collapsed_lines"] == 4 and "4 line(s) folded" in result.notes[0]
     assert lines[0]["collapsed"] is None                          # the rows given are not changed
 
 
@@ -404,3 +405,25 @@ def test_collapse_folds_lines_that_differ_in_a_port_but_never_in_any_other_numbe
     assert out[1]["note"] is None                                  # identical lines need no such word
     assert result.summary["collapsed_lines"] == 3 and result.summary["collapsed_numbers_only"] == 2
     assert "no other number is ever set aside" in result.notes[0]
+
+
+
+def test_collapse_folds_message_repeated_lines_into_the_row_they_repeat():
+    """The MCP server's round r1215: on the Linux case's auth.log, 216 collapsed rows stood for 1,064 events, since
+    "message repeated N times" lines were never folded. Both forms now join the row they repeat: rsyslog's (holding
+    the message) and sysklogd's "last message repeated N times" (which repeats the line before, whatever it says)."""
+    def row(line, message, repeated=None, program="sshd", host="h"):
+        return {"file": "/var/log/auth.log", "line": line, "time": f"t{line}", "kind": "syslog", "host": host,
+                "program": program, "message": message, "repeated": repeated, "collapsed": None, "last_time": None,
+                "note": None}
+    failed = "Failed password for root from 10.0.0.9 port 4000 ssh2"
+    lines = [row(1, failed), row(2, failed, repeated=5),                 # rsyslog: 5 more of line 1
+             row(3, "Accepted publickey for bob"), row(4, "last message repeated 3 times", repeated=3),   # sysklogd
+             row(5, "Accepted publickey for bob", host="other"),
+             row(6, "something else", repeated=2)]                       # repeats a message not before it: alone
+    result = types.SimpleNamespace(summary={}, notes=[])
+    out = list(ops._collapsed(lambda _r: iter(lines))(result))
+    assert [(r["line"], r["collapsed"], r["repeated"]) for r in out] == [(1, 1, 5), (3, 1, 3), (5, None, None),
+                                                                        (6, None, 2)]
+    assert "the row stands for 6 event(s)" in out[0]["note"] and "the row stands for 4 event(s)" in out[1]["note"]
+    assert result.summary["collapsed_repeat_lines"] == 2 and "2 of them are" in result.notes[0]

@@ -5712,13 +5712,24 @@ def _collapsed(rows):
     """--collapse: consecutive lines of one file with the same host, program and message (a service's message
     logged over and over) as one row, `collapsed` the lines folded into it and `last_time` the last one's time (the
     MCP server's round r1203). Access-log lines are never collapsed: each is a request of its own; nor are lines
-    with no form of their own, or "message repeated" lines. Every folded line is counted (collapsed_lines). Messages
-    that differ only in a connection's port ("port 51234": sshd's, the MCP server's round r1214) fold too; such a
-    row's note lists every port folded, so no value is lost."""
+    with no form of their own. Every folded line is counted (collapsed_lines). Messages that differ only in a
+    connection's port ("port 51234": sshd's, the MCP server's round r1214) fold too; such a row's note lists every
+    port folded, so no value is lost. A syslog "message repeated N times" line (rsyslog's, holding the message, or
+    sysklogd's "last message repeated N times") folds into the row it repeats: `repeated` adds its N, `collapsed`
+    counts it as a line, and the row's note says how many such lines it took, so the events it stands for are
+    1 + collapsed - those lines + repeated (the MCP server's round r1215: 216 rows stood for 1,064 events)."""
+    from .textlogs import LAST_REPEATED
+
     def wrapped(result):
-        held, folded, numbered = None, 0, [0]
+        held, folded, numbered, repeats = None, 0, [0], [0]
 
         def done(row):
+            row.pop("_was_repeat", None)
+            took = row.pop("_repeat_lines", 0)
+            if took:
+                row["note"] = "; ".join(filter(None, [row.get("note"), (
+                    f"{took} \"message repeated\" line(s) folded in: repeated is the more events they stood for; the "
+                    f"row stands for {1 + row['collapsed'] - took + row['repeated']} event(s)")]))
             ports = row.pop("_ports", None)
             if ports:
                 distinct = list(dict.fromkeys(ports))
@@ -5728,10 +5739,21 @@ def _collapsed(rows):
                                                           if len(distinct) > MAX_COLLAPSED_PORTS else "")]))
             return row
         for row in rows(result):
-            # a "message repeated N times" line stands for N more: never folded, and it ends a run, so its count
-            # stays on a row of its own
+            alike = held is not None and row["kind"] not in (None, "continuation", "apache-access") and all(
+                row[k] == held[k] for k in ("file", "kind", "host", "program"))
+            if alike and row["repeated"] and not held["_was_repeat"] and (
+                    row["message"] == held["message"]
+                    or isinstance(row["message"], str) and LAST_REPEATED.match(row["message"].strip())):
+                # N more of the row before: its count joins that row's, never lost
+                held["repeated"] = (held["repeated"] or 0) + row["repeated"]
+                held["collapsed"] = (held["collapsed"] or 0) + 1
+                held["last_time"] = row["time"]
+                held["_repeat_lines"] = held.get("_repeat_lines", 0) + 1
+                folded += 1
+                repeats[0] += 1
+                continue
             same = held is not None and row["kind"] not in (None, "continuation", "apache-access") \
-                and not row["repeated"] and not held["repeated"] and all(
+                and not row["repeated"] and not held["_was_repeat"] and all(
                     row[k] == held[k] for k in ("file", "kind", "host", "program")) \
                 and (row["message"] == held["message"] or (
                     isinstance(row["message"], str) and isinstance(held["message"], str)
@@ -5748,16 +5770,19 @@ def _collapsed(rows):
                 continue
             if held is not None:
                 yield done(held)
-            held = dict(row)
+            held = dict(row, _was_repeat=bool(row["repeated"]))
         if held is not None:
             yield done(held)
         result.summary["collapsed_lines"] = folded
         result.summary["collapsed_numbers_only"] = numbered[0]
+        result.summary["collapsed_repeat_lines"] = repeats[0]
         result.notes.append(f"--collapse: {folded} line(s) folded into the row before them (the same host, "
                             "program and message, one after another): collapsed counts them, last_time is the last"
                             + (f"; {numbered[0]} of them differ from it in a connection's port alone (no other "
                                f"number is ever set aside): each such row's note lists the ports"
-                               if numbered[0] else ""))
+                               if numbered[0] else "")
+                            + (f"; {repeats[0]} of them are \"message repeated N times\" lines, whose N joins the row's "
+                               f"repeated" if repeats[0] else ""))
     return wrapped
 
 

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs --collapse folds "message repeated N times" lines (2026-12-14)
+- **Changed:** a syslog "message repeated N times" line (rsyslog's, or sysklogd's "last message repeated N times")
+  joins the row it repeats under `--collapse`: N is added to `repeated`, and the row's note says how many events it
+  stands for. Before, each stayed on a row of its own (the MCP server's round r1215: 216 rows for 1,064 events).
+  Feature `text-logs-collapse-repeated`.
+
 ### The GUI takes a mail `message` as STORE#IDENTIFIER with a long store path (2026-12-14)
 - **Fixed:** the API refused any `message` over 64 characters, so a `STORE#IDENTIFIER` naming its store by a full
   path was refused (the MCP server's round r1215). The identifier keeps its 64-character cap; the store may be a path

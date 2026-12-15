@@ -3610,8 +3610,11 @@ Application Data later). A PATH is a log file, or a folder for the logs in it. `
 (any case); `--after` (inclusive) and `--before` (exclusive) keep lines by their UTC time.
 `--collapse` gives one row for a run of lines, one after another in a file, with the same host, program and
 message (a service logging one message over and over): `collapsed` counts the lines folded into it and `last_time`
-is the last one's time. Access-log lines, lines of no known form and "message repeated N times" lines are never
-folded; the summary's `collapsed_lines` counts every folded line. Messages that differ only in a connection's
+is the last one's time. Access-log lines and lines of no known form are never folded; the summary's
+`collapsed_lines` counts every folded line. A "message repeated N times" line (rsyslog's, holding the message, or
+sysklogd's "last message repeated N times") joins the row it repeats: its N is added to that row's `repeated`, it
+counts as one of `collapsed`, and the row's `note` says how many such lines it took and how many events the row
+stands for (`summary.collapsed_repeat_lines` counts them). Messages that differ only in a connection's
 port (`from 10.0.0.5 port 51234`, as sshd writes it) fold too; no other number is ever set aside, since any may be
 evidence (`uid=0` against `uid=1000`). Such a row's `note` lists every port folded, in order
 (`summary.collapsed_numbers_only` counts those lines).
