@@ -233,3 +233,31 @@ def test_cli_and_gui_registration():
     assert args.func is cli.cmd_spotlight and args.deleted_only and args.attributes and args.grep == "x"
     assert analysis.KINDS["spotlight"][0] is None and "spotlight" in server.FEATURES
     assert analysis.Analyses._options("spotlight", {"deleted_only": True}).deleted_only is True
+
+
+def test_a_merged_mac_views_data_volume_items_are_found_by_their_bare_inode(tmp_path, monkeypatch):
+    """The engineering review's D-419 (2026-12-15): in a merged Mac view (apple.MergedMacFS) a Data volume entry's
+    ref carries DATA_TAG or MOUNT_TAG, while a Spotlight store's item IDs are bare inodes, so every Data volume item
+    was "missing". The lookup is now by volume and bare inode: the Data volume's store finds its items, and a system
+    volume file with the same inode number is not taken for one."""
+    from cdexp.apple import DATA_TAG, MOUNT_TAG
+
+    folder = "/System/Volumes/Data/.Spotlight-V100/Store-V2/1FC61EF9-D9E4-4142-B263-1D18B314890C"
+    contents = {folder + "/store.db": _store(ITEMS), "/Users/picture.jpg": b"jpeg", "/bin/other": b"x"}
+    for n, (data, offs) in MAPS.items():
+        contents[f"{folder}/dbStr-{n}.map.data"], contents[f"{folder}/dbStr-{n}.map.offsets"] = data, offs
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    index = _index(tmp_path, contents)
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = '/'", (2,))
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = '/Users'", (DATA_TAG | 16,))
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = '/Users/picture.jpg'", (DATA_TAG | 500,))
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = ?", (MOUNT_TAG | 9000, folder + "/store.db"))
+    session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    rows = {r["id"]: r for r in ops.run_spotlight(session, types.SimpleNamespace(), lambda m: None).rows}
+    assert rows[500]["on_volume"] == "live"
+    # the same bare inode on the system volume, under another name, is not the Data volume's item
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = '/Users/picture.jpg'", (DATA_TAG | 501,))
+    index.db.execute("UPDATE entries SET ref = ? WHERE path = '/bin/other'", (500,))
+    rows = {r["id"]: r for r in ops.run_spotlight(session, types.SimpleNamespace(), lambda m: None).rows}
+    assert rows[500]["on_volume"] == "missing"

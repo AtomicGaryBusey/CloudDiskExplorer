@@ -4435,10 +4435,19 @@ def run_spotlight(session, opts, log) -> Result:
 
         counts: Counter = Counter()
         notes: list = []
-        on_volume: dict = {}             # inode -> its names (NFC), read once
+        from .apple import DATA_TAG, MOUNT_TAG
+
+        tags = DATA_TAG | MOUNT_TAG
+        # (the Data volume's?, inode) -> its names (NFC), read once. A merged Mac view (apple.MergedMacFS) keeps a
+        # Data volume entry's inode with a tag bit, and a Spotlight store's item IDs are the bare inodes of the volume
+        # the store is on, so both are keyed by volume and bare inode (the engineering review's D-419: on a merged
+        # view every Data volume item was "missing")
+        on_volume: dict = {}
         if by_folder:
             for r in index.db.execute("SELECT ref, name FROM entries WHERE deleted = 0 AND ref IS NOT NULL"):
-                on_volume.setdefault(r["ref"], set()).add(unicodedata.normalize("NFC", r["name"]))
+                ref = r["ref"]
+                key = (bool(ref & tags), ref & ~tags) if isinstance(ref, int) else (False, ref)
+                on_volume.setdefault(key, set()).add(unicodedata.normalize("NFC", r["name"]))
         for folder, copies in sorted(by_folder.items()):
             if "store.db" not in copies and ".store.db" not in copies:
                 continue
@@ -4458,6 +4467,7 @@ def run_spotlight(session, opts, log) -> Result:
                 row = copies.get(copy)
                 if row is None:
                     continue
+                data_side = isinstance(row["ref"], int) and bool(row["ref"] & tags)    # the store on the Data volume
                 told: list = []
                 try:
                     store = SP.Store(read(row, SP.MAX_STORE))
@@ -4495,7 +4505,7 @@ def run_spotlight(session, opts, log) -> Result:
                     name = v.get("_kMDItemFileName") or v.get("kMDItemDisplayName")
                     name = name if isinstance(name, str) else None
                     path = places.get(it["id"])
-                    live = on_volume.get(it["id"])
+                    live = on_volume.get((data_side, it["id"]))
                     if not here or it["id"] == 1:
                         state = None
                     elif not live:

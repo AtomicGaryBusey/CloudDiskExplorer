@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### spotlight: a merged Mac view's Data volume items are found (2026-12-15)
+- **Fixed:** in a merged macOS view, `spotlight` reported nearly every item of the Data volume's store as `missing`,
+  since the view tags Data volume inodes and the store names them bare. Items are now matched by volume and bare
+  inode. The engineering review's D-419.
+
 ### usb: a GPT USB volume no longer takes another volume's drive letter (2026-12-15)
 - **Fixed:** a USB volume on a GPT disk could be given the system disk's `C:`: its letter was matched on disk
   signature, partition offset and device, all unset for GPT volumes. The partition GUID is now compared too, and an
