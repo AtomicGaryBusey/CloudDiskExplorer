@@ -390,3 +390,32 @@ def test_a_live_row_whose_value_runs_onto_an_overflow_page_is_kept_and_cut(tmp_p
     said = "; ".join(two.notes)
     assert "url cut at the page's end" in said and "title not read: on overflow pages" in said
     assert live[3].values == {"id": 3, "url": "http://three.example/", "title": "title 3"} and not live[3].notes
+
+
+def test_no_alignment_at_the_overflow_boundary_drops_a_live_row(tmp_path):
+    """The reviewer's follow-up to D-401 (2026-12-15): a column starting exactly where the page's part of an overflowing
+    cell ends (nothing of it on the page), or an integer straddling that end, still dropped the whole row. Every
+    alignment across the boundary keeps the row: its id, the columns whole on the page as they were, the rest None
+    and named in the note."""
+    def live(schema, row):
+        path = tmp_path / "x.db"
+        path.unlink(missing_ok=True)
+        db = sqlite3.connect(path, isolation_level=None)
+        db.execute("PRAGMA page_size = 4096")
+        db.execute(schema)
+        db.execute(f"INSERT INTO t VALUES ({', '.join('?' * len(row))})", row)
+        db.close()
+        _, records = sqlitecarve.read(path.read_bytes(), None, "x.db", [])
+        return [r for r in records if r.table == "t" and r.state == "live"]
+
+    (edge,) = live("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)", (1, "A" * 906, "B" * 4092))
+    assert (edge.values["id"], edge.values["a"], edge.values["b"]) == (1, "A" * 906, None)
+    assert any("b not read: on overflow pages" in n for n in edge.notes)
+    number = 0x1122334455667788
+    for alen in range(880, 920):
+        (row,) = live("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, c INTEGER, b TEXT)",
+                      (1, "A" * alen, number, "B" * (4990 - alen)))
+        assert row.values["id"] == 1 and row.values["a"] and ("A" * alen).startswith(row.values["a"]), alen
+        b = row.values["b"]
+        assert row.values["c"] in (number, None) and (b is None or ("B" * (4990 - alen)).startswith(b)), alen
+        assert row.values["c"] is not None or any("c" in n and "not read" in n for n in row.notes), alen

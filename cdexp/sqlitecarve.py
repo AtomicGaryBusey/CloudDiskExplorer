@@ -238,7 +238,7 @@ MASTER = Table("sqlite_master", ["type", "name", "tbl_name", "rootpage", "sql"],
                                                                                     "text"])
 
 
-def _decode(page: bytes, at: int, table: Table, end: int) -> tuple[dict, int, list] | None:
+def _decode(page: bytes, at: int, table: Table, end: int, overflow: bool = False) -> tuple[dict, int, list] | None:
     """The record whose header starts at `at` read as a row of `table`: (values, the offset after it, notes), or None
     when it is not one."""
     try:
@@ -256,7 +256,7 @@ def _decode(page: bytes, at: int, table: Table, end: int) -> tuple[dict, int, li
         serials.append(serial)
     if cursor != at + length or len(serials) != len(table.columns):
         return None
-    return _decode_body(page, serials, at + length, table, end)
+    return _decode_body(page, serials, at + length, table, end, overflow)
 
 
 def _local_size(payload: int, usable: int) -> int:
@@ -271,7 +271,8 @@ def _local_size(payload: int, usable: int) -> int:
     return k if k <= most else least
 
 
-def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int) -> tuple[dict, int, list] | None:
+def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
+                 overflow: bool = False) -> tuple[dict, int, list] | None:
     """The values a record's serial types give, read from `body` on: (values, the offset after them, notes), or None
     when they are not a row of `table`. A value that runs past `end` (onto an overflow page, not followed) is cut
     there and said to be; the columns after it are not on the page: None, and said to be, the row kept (the
@@ -296,6 +297,14 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int) 
             if serial >= 12 and raw:            # running onto an overflow page (not followed), or past the space
                 notes.append(f"{name} cut at the page's end ({len(raw)} of {size} bytes)")
                 values[name] = raw.decode("utf-8", "replace") if serial % 2 else bytes(raw)
+                body, cut = end, True
+                continue
+            if overflow:
+                # a live cell whose payload goes on onto an overflow page: this column starts at the page's part's end,
+                # or is a number cut by it, so it and the rest are not on the page; the row is kept (the reviewer's
+                # D-401 follow-up: a column ending exactly at the boundary, or an integer straddling it, dropped it)
+                values[name] = None
+                unread.append(name)
                 body, cut = end, True
                 continue
             return None
@@ -441,7 +450,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         local = _local_size(payload, len(page))
         cell_end = min(len(page), at + local + (4 if local < payload else 0))     # the overflow page's number
         for table in tables:
-            decoded = _decode(page, at, table, min(len(page), at + local))
+            decoded = _decode(page, at, table, min(len(page), at + local), local < payload)
             if decoded is not None:
                 values, end, notes = decoded
                 if table.alias is not None:
