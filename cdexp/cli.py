@@ -5460,9 +5460,6 @@ def cmd_unlock(args):
         if getattr(vol.fh, "cdexp_encrypted", None) != "zfs":
             raise SystemExit(f"volume {args.volume} is a ZFS dataset without native encryption")
         return _unlock_zfs(args, disk, vol)
-    if args.password_file or args.password_stdin:
-        raise SystemExit("--password-file and --password-stdin are for archives and encrypted Apple disk images "
-                         "(-v image); this volume is neither")
     vol.encryption = detect_encryption(vol.fh)
     header_ref = None
     if vol.encryption == "bitlocker":
@@ -5479,6 +5476,18 @@ def cmd_unlock(args):
     if not vol.encryption:
         raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted")
 
+    # The recovery password or passphrase from a file, standard input or a hidden prompt too: on the command line
+    # it is in the process list, which other users of the machine can read (the engineering review's D-310)
+    if args.recovery_password or args.passphrase:
+        log("warning: a secret given on the command line can be read by other users of this machine (ps) and stays "
+            "in the shell's history; --password-file FILE or --password-stdin keeps it out of both")
+    if args.password_file or args.password_stdin:
+        what = "BitLocker recovery" if vol.encryption == "bitlocker" else "LUKS"
+        secret = _read_password(args, what)[0]
+        if vol.encryption == "bitlocker":
+            args.recovery_password = secret
+        else:
+            args.passphrase = secret
     if args.bek:
         key = {"bek": Path(args.bek).read_bytes()}
     elif args.recovery_password:
@@ -7408,10 +7417,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--password-file", metavar="FILE",
                    help="archives (zip, 7z, RAR), encrypted Apple disk images (-v image) and encrypted APFS volumes: a file holding the "
                         "password, or several, one per line (without these two options, one password is asked for at "
-                        "a prompt)")
+                        "a prompt); a BitLocker volume's recovery password or a LUKS passphrase, its first line, kept "
+                        "out of the process list that --recovery-password and --passphrase are in")
     p.add_argument("--password-stdin", action="store_true",
                    help="archives, encrypted Apple disk images and encrypted APFS volumes: read the password (or several, one per line) "
-                        "from standard input")
+                        "from standard input; a BitLocker recovery password or a LUKS passphrase, its first line")
     p.add_argument("--keyfile", help="LUKS key file; with -v image, the certificate's private key of an image "
                                      "encrypted to a certificate (an encrypted AFF4 container, or an Apple disk image "
                                      "made with hdiutil -certificate; PEM or DER, not itself encrypted)")

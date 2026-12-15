@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### unlock: a BitLocker recovery password or a LUKS passphrase from a file or standard input (2026-12-15)
+- **Changed:** `unlock` took a BitLocker recovery password and a LUKS passphrase only as `--recovery-password` and
+  `--passphrase`, on the command line, where other users of the machine can read them in the process list, and
+  refused `--password-file` and `--password-stdin` for them. Both are taken now (the first line); the argument forms
+  still work, with a warning. The engineering review's D-310.
+
 ### Windows: extracted files private; the GUI's collect holds its folder (2026-12-15)
 - **Fixed:** the files `check-volume --extract-bad/--extract-slack`, the unowned-cluster extraction, `udf-history`,
   `dedup` and ReFS `index-slack` extract (and their manifests) were opened as plain files, so on Windows they were

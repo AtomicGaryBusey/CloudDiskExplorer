@@ -6311,13 +6311,18 @@ Verify a key for a BitLocker or LUKS volume, the password of an archive, the pas
 image, or the password of an encrypted APFS volume, and save it, so other commands (and the GUI) can read the volume.
 
 ```
-cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
+cdexp unlock -v LABEL (--bek FILE | --password-file FILE | --password-stdin
+                       | --recovery-password PASSWORD | --passphrase PASSPHRASE
                        | --keyfile FILE | --keyvault [--snapshot SNAPSHOT] | --vault VAULT)
                        [--header LABEL:PATH] DISK
 cdexp unlock -v 0 [--password-file FILE | --password-stdin] ARCHIVE
 cdexp unlock -v image [--password-file FILE | --password-stdin] DISK
 cdexp unlock -v LABEL [--password-file FILE | --password-stdin | --passphrase PASSWORD] DISK   # an APFS volume
 ```
+
+**A BitLocker recovery password or a LUKS passphrase** is best given with `--password-file FILE` (its first line)
+or `--password-stdin`: given as `--recovery-password` or `--passphrase`, it is on the command line, which other users
+of the machine can read in the process list and which the shell keeps in its history, and `unlock` warns of it.
 
 **A LUKS-encrypted qcow2 image** (qemu's `encrypt.format=luks`) takes its password with `-v image`, as an encrypted
 Apple image does: it is checked by unlocking the LUKS header qemu keeps in the image (the key derivation takes a few

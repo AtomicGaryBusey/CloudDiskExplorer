@@ -96,3 +96,24 @@ def test_gui_unlocks_a_volume_at_an_offset(luks_image, tmp_path, env, server):  
     assert server.wait_job(job["id"])["status"] == "done"
     listed = server.json("GET", vol_url("atluks", "at:65536", "ls", path="/"))
     assert "luks-known.txt" in json.dumps(listed)
+
+
+def test_a_luks_passphrase_is_taken_from_a_file_or_stdin_kept_out_of_the_process_list(luks_image, tmp_path, env,
+                                                                                         capsysbinary, monkeypatch):  # noqa: F811
+    """The engineering review's D-310 (2026-12-15): a BitLocker recovery password and a LUKS passphrase were taken
+    only as arguments (--recovery-password, --passphrase), which other users read through ps, and --password-file and
+    --password-stdin were refused for them. Both are taken now; the argument form still works, with a warning."""
+    from cdexp import cli
+
+    disk = tmp_path / "offset.img"
+    disk.write_bytes(bytes(range(256)) * 256 + luks_image.read_bytes())
+    secret = tmp_path / "passphrase.txt"
+    secret.write_text(PASSPHRASE + "\n", encoding="utf-8")
+    cli.main(["unlock", str(disk), "-v", "at:65536", "--password-file", str(secret)])
+    assert b"unlocked luks volume at:65536" in capsysbinary.readouterr().err
+    monkeypatch.setattr("sys.stdin", io.StringIO("wrong\n"))
+    with pytest.raises(SystemExit, match="No valid keyslot found"):
+        cli.main(["unlock", str(disk), "-v", "at:65536", "--password-stdin"])
+    with pytest.raises(SystemExit):
+        cli.main(["unlock", str(disk), "-v", "at:65536", "--passphrase", "wrong"])
+    assert b"can be read by other users of this machine (ps)" in capsysbinary.readouterr().err
