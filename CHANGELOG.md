@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### The GUI takes a mail `message` as STORE#IDENTIFIER with a long store path (2026-12-14)
+- **Fixed:** the API refused any `message` over 64 characters, so a `STORE#IDENTIFIER` naming its store by a full
+  path was refused (the MCP server's round r1215). The identifier keeps its 64-character cap; the store may be a path
+  of up to 4,096. Feature `mail-message-store-path`.
+
 ### grep says how far it is, and stops on cancel (2026-12-14)
 - **Fixed:** `grep` said nothing after its first line and, as a GUI job, ran on after it was cancelled (the MCP
   server's round r1215: about 14 minutes on a Windows 10 volume). It now logs `checked N of M files, B bytes searched`

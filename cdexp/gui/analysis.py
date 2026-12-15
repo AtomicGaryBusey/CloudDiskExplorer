@@ -169,6 +169,16 @@ class GuiSession(cli.Session):
         return self._index
 
 
+def _message_ok(value: str) -> bool:
+    """A mail `message` option: an identifier of up to 64 characters, or STORE#IDENTIFIER, its store a path of up to
+    4,096 (the MCP server's round r1215: a STORE#IDENTIFIER, keyed on the store's full path, was refused by a 64-character
+    cap on the whole value)."""
+    store, sep, identifier = value.rpartition("#")
+    if not sep:
+        return len(value) <= 64
+    return 0 < len(store) <= 4096 and 0 < len(identifier) <= 64
+
+
 def progress_of(message: str) -> float | None:
     """A job's progress (0 to 1) from a log line that begins "checked N of M" or "read N of M"; None for any other.
     At the line's start only, and never past 1: a line can quote evidence (diff's "opening the image PATH"), and a
@@ -480,9 +490,10 @@ class Analyses:
                 if isinstance(message, (str, int)) and not isinstance(message, bool):
                     message = [message]
                 if message is not None and (not isinstance(message, list) or len(message) > 1000 or not all(
-                        isinstance(m, (str, int)) and not isinstance(m, bool) and len(str(m)) <= 64 for m in message)):
+                        isinstance(m, (str, int)) and not isinstance(m, bool) and _message_ok(str(m)) for m in message)):
                     raise ApiError(400, "message must be an identifier or a list of them (as rows give "
-                                        "`identifier`)", "bad_request")
+                                        "`identifier`), each up to 64 characters, or STORE#IDENTIFIER with the "
+                                        "store's path (up to 4,096 characters)", "bad_request")
                 opts["message"] = [str(m) for m in message] if message else None
             if kind == "doc-meta":
                 if not isinstance(body.get("by_content", False), bool):

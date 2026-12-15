@@ -202,6 +202,11 @@ def test_the_api_takes_message_and_refuses_what_is_not_an_identifier():
     assert analysis.Analyses._options("mail", {"message": 7}).message == ["7"]
     assert analysis.Analyses._options("mail", {"message": ["7", "8"]}).message == ["7", "8"]
     assert analysis.Analyses._options("mail", {}).message is None
-    for bad in (True, {"a": 1}, ["x" * 65], [None], list(range(1001))):
+    # STORE#IDENTIFIER names its store by the full path: the MCP server's round r1215 had one refused by the 64-character
+    # cap on the whole value (USB r1 #46). The identifier keeps its cap; the store gets a path's
+    store = "/Users/someone/AppData/Local/Microsoft/Outlook/" + "deep/" * 20 + "archive.pst"
+    assert analysis.Analyses._options("mail", {"message": f"{store}#2097188"}).message == [f"{store}#2097188"]
+    for bad in (True, {"a": 1}, ["x" * 65], [None], list(range(1001)), [f"{store}#" + "1" * 65], ["#7"],
+                [f"{store}#"], ["/" + "a" * 4096 + "#7"]):
         with pytest.raises(ApiError, match="message must be an identifier"):
             analysis.Analyses._options("mail", {"message": bad})
