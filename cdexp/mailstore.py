@@ -242,8 +242,12 @@ def _headers(text) -> dict:
             out[name.lower().replace("-", "_")] = _text(" ".join(str(value).split()), 2048)
     if out.get("date"):
         try:
-            out["date_utc"] = email.utils.parsedate_to_datetime(out["date"]).astimezone(
-                __import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            when = email.utils.parsedate_to_datetime(out["date"])
+            # a Date: with no offset (or -0000, "zone unknown" in RFC 5322) names no instant: astimezone would read it
+            # in the examiner's own zone and write that as UTC (the engineering review's D-413); left without
+            # date_utc, as mbox._date leaves it, the Date: itself kept as written
+            if when.tzinfo is not None:
+                out["date_utc"] = when.astimezone(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:
             pass
     return out

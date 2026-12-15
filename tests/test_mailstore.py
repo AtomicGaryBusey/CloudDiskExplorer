@@ -478,3 +478,25 @@ def test_a_messages_own_note_does_not_make_it_a_note(monkeypatch):
     store, messages, notes = mailstore.read(b"!BDN")
     assert [m["subject"] for m in messages] == ["kept", "with a note"]
     assert notes == ["more than 100000 messages: the rest are not listed"]
+
+
+def test_a_date_with_no_offset_gives_no_utc_time_on_any_machine(monkeypatch):
+    """The engineering review's D-413 (2026-12-15): a Date: with no offset (or -0000) parses to a time with no zone,
+    and astimezone read it in the examiner's own zone and wrote that as UTC: 12:00 became 17:00Z on a New York
+    machine. It names no instant, so it gets no date_utc, as mbox's reader already did; one with an offset does."""
+    import time
+
+    from cdexp import mailstore
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    if hasattr(time, "tzset"):
+        time.tzset()
+    try:
+        headers = "Date: Mon, 01 Jan 2024 12:00:00\r\nFrom: a@x\r\n\r\n"
+        assert "date_utc" not in mailstore._headers(headers)
+        assert "date_utc" not in mailstore._headers("Date: Mon, 01 Jan 2024 12:00:00 -0000\r\n\r\n")
+        assert mailstore._headers("Date: Mon, 01 Jan 2024 12:00:00 +0200\r\n\r\n")["date_utc"] == "2024-01-01T10:00:00Z"
+    finally:
+        monkeypatch.delenv("TZ")
+        if hasattr(time, "tzset"):
+            time.tzset()

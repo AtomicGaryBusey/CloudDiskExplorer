@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail (PST/OST): a Date with no zone no longer takes the examiner's zone (2026-12-15)
+- **Fixed:** a transport header's `Date:` with no offset (or `-0000`) was converted to UTC in the examining
+  machine's own time zone, so `date_utc` depended on where cdexp ran. It is now left without `date_utc`, the Date as
+  written kept, as the mbox reader already did. The engineering review's D-413.
+
 ### mail (mbox): a forwarded message is an attachment, never the body (2026-12-15)
 - **Fixed:** a message attached as `message/rfc822` (a forwarded `.eml`) was not listed as an attachment, and where
   the outer message had only HTML its inner text became the body. It is now one attachment, its bytes hashed, and the
