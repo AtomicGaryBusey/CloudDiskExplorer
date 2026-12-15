@@ -199,3 +199,37 @@ def test_the_documented_index_schema_is_the_current_one():
     text = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
     stated = re.findall(r"has the current schema version \((\d+)", text)
     assert stated == [index.SCHEMA_VERSION]
+
+
+PYTHON_CLAIM_DOCS = ("README.md", "CONTRIBUTING.md", "docs/user-guide", "docs/platforms.md", "docs/testing.md",
+                     "frontend/README.md")
+# what cdexp needs ("It needs Python 3.11 to 3.14", "You need Python ..."), not what a version does ("on Python 3.14
+# or later, zstd is ...")
+PYTHON_CLAIM = re.compile(r"(?:[Nn]eeds?|[Rr]equires?|[Ss]upports?) Python (3\.\d+) (?:or later|or newer|and later|to (3\.\d+))")
+
+
+def python_claims(text: str) -> list[tuple[str, str | None]]:
+    """Each "Python 3.N or later" (None for no upper end) or "Python 3.N to 3.M" a text makes."""
+    return [(m.group(1), m.group(2)) for m in PYTHON_CLAIM.finditer(text)]
+
+
+def test_every_python_range_the_docs_state_is_pyprojects():
+    # 2026-12-14: cde84f0c dropped Python 3.10 but CONTRIBUTING still said "3.10 or later" (found by the claims audit),
+    # and README had said "3.11 or later" with 3.15 refused. The range a reader is told is requires-python's.
+    spec = re.search(r'^requires-python = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+    low = "3." + re.search(r">=\s*3\.(\d+)", spec).group(1)
+    high = re.search(r"<\s*3\.(\d+)", spec)
+    last = f"3.{int(high.group(1)) - 1}" if high else None
+    wrong = []
+    for name in PYTHON_CLAIM_DOCS:
+        for path in sorted((ROOT / name).rglob("*.md")) if (ROOT / name).is_dir() else [ROOT / name]:
+            for first, upto in python_claims(path.read_text(encoding="utf-8")):
+                if (first, upto) != (low, last):
+                    wrong.append(f"{path.relative_to(ROOT)}: Python {first}" + (f" to {upto}" if upto else " or later"))
+    assert not wrong, f"requires-python is {spec!r} (Python {low} to {last}): " + "; ".join(wrong)
+
+
+def test_python_claims_are_found_in_their_forms():
+    assert python_claims("It needs Python 3.10 or later; you need Python 3.11 to 3.14") == [("3.10", None),
+                                                                                           ("3.11", "3.14")]
+    assert python_claims("On Python 3.14 or later, zstd is the standard library's") == []

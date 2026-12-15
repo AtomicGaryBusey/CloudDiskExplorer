@@ -16,7 +16,7 @@ safe when the evidence is hostile.
 
 ## Development setup
 
-You need Python 3.10 or later and [uv](https://docs.astral.sh/uv/) (or `pip` and `venv`).
+You need Python 3.11 to 3.14 (as `requires-python` in pyproject.toml says) and [uv](https://docs.astral.sh/uv/) (or `pip` and `venv`).
 
 ```sh
 git clone <repository URL>
