@@ -5734,7 +5734,18 @@ def _collapsed(rows):
     sysklogd's "last message repeated N times") folds into the row it repeats: `repeated` adds its N, `collapsed`
     counts it as a line, and the row's note says how many such lines it took, so the events it stands for are
     1 + collapsed - those lines + repeated (the MCP server's round r1215: 216 rows stood for 1,064 events)."""
-    from .textlogs import LAST_REPEATED
+    import re as _re
+
+    from .textlogs import REPEATED
+
+    # what parse() leaves in a repeat line's message: rsyslog's whole "message repeated N times: [MSG]", and
+    # sysklogd's "last message repeated N times" with " [the line before, of HOST: ...]" after it (the engineering
+    # review's D-436: matched against the bare forms, neither ever folded)
+    last_repeated = _re.compile(r"^last message repeated \d{1,9} times?(?: \[the line before, of .*\])?$", _re.S)
+
+    def repeated_message(message):
+        found = REPEATED.match(message) if isinstance(message, str) else None
+        return found["inner"] if found else message
 
     def wrapped(result):
         held, folded, numbered, repeats = None, 0, [0], [0]
@@ -5758,8 +5769,8 @@ def _collapsed(rows):
             alike = held is not None and row["kind"] not in (None, "continuation", "apache-access") and all(
                 row[k] == held[k] for k in ("file", "kind", "host", "program"))
             if alike and row["repeated"] and not held["_was_repeat"] and (
-                    row["message"] == held["message"]
-                    or isinstance(row["message"], str) and LAST_REPEATED.match(row["message"].strip())):
+                    repeated_message(row["message"]) == held["message"]
+                    or isinstance(row["message"], str) and last_repeated.match(row["message"].strip())):
                 # N more of the row before: its count joins that row's, never lost
                 held["repeated"] = (held["repeated"] or 0) + row["repeated"]
                 held["collapsed"] = (held["collapsed"] or 0) + 1

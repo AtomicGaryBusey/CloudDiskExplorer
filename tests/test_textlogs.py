@@ -427,3 +427,32 @@ def test_collapse_folds_message_repeated_lines_into_the_row_they_repeat():
                                                                         (6, None, 2)]
     assert "the row stands for 6 event(s)" in out[0]["note"] and "the row stands for 4 event(s)" in out[1]["note"]
     assert result.summary["collapsed_repeat_lines"] == 2 and "2 of them are" in result.notes[0]
+
+
+def test_collapse_folds_real_repeat_lines_as_parse_gives_them(tmp_path, monkeypatch):
+    """The engineering review's D-436 (2026-12-15): d6131f1e's folding never fired on real logs. parse() keeps
+    rsyslog's whole "message repeated N times: [MSG]" as the message, and adds "[the line before, of HOST: ...]" to
+    sysklogd's "last message repeated N times", and the test built rows by hand with the bare forms. Through
+    run_text_logs on real lines, both now join the row they repeat."""
+    auth = ("Dec 14 10:00:00 web sshd[10]: Failed password for root from 10.0.0.9 port 4000 ssh2\n"
+            "Dec 14 10:00:05 web sshd[10]: message repeated 5 times: [ Failed password for root from 10.0.0.9 port 4000 "
+            "ssh2]\n"
+            "Dec 14 10:01:00 web sudo: alice : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/ls\n"
+            "Dec 14 10:01:30 web last message repeated 3 times\n")
+    contents = {"/var/log/auth.log": auth.encode()}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
+            ("/var/log", "/var", "log", "dir", 0, 3, 0), ("/var/log/auth.log", "/var/log", "auth.log", "file",
+                                                          len(auth), 4, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], collapse=True),
+                               lambda m: None)
+    out = list(result.rows)
+    assert [(r["line"], r["collapsed"], r["repeated"]) for r in out] == [(1, 1, 5), (3, 1, 3)]
+    assert result.summary["collapsed_repeat_lines"] == 2
+    assert "the row stands for 6 event(s)" in out[0]["note"] and "the row stands for 4 event(s)" in out[1]["note"]

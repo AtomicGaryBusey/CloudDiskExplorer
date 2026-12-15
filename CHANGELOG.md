@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs --collapse folds real "message repeated" lines (2026-12-15)
+- **Fixed:** the folding of "message repeated N times" lines added on 2026-12-14 never fired on real logs: it
+  matched the bare forms, while the parser keeps rsyslog's whole `message repeated N times: [MSG]` and adds the line
+  before to sysklogd's. Both now fold, checked through the parser. The engineering review's D-436.
+
 ### spotlight: a merged Mac view's Data volume items are found (2026-12-15)
 - **Fixed:** in a merged macOS view, `spotlight` reported nearly every item of the Data volume's store as `missing`,
   since the view tags Data volume inodes and the store names them bare. Items are now matched by volume and bare
