@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Docs: where cdexp is tested, and the cloud tools' platforms as recorded (2026-12-14)
+- **Changed:** README and docs/platforms.md say where cdexp is tested (macOS 27 on Apple silicon, Windows 11 x64 and
+  ARM64, Ubuntu 24.04 ARM64) and that Intel Macs, Linux on x86-64, other distributions and Windows 10 are untested.
+- **Changed:** `az`, `aws` and `gcloud` were said to work on "all" platforms; the row now says where each has run
+  (macOS, Windows 11) and what is only installed or untested (Linux ARM64). From the claims audit.
+
 ### Docs: every command example is parsed (2026-12-14)
 - **Fixed:** the CLI guide's AFF4 section showed `cdexp volumes`, a command cdexp never had: it is `cdexp info`.
 - **Added:** a test parses all 178 runnable command examples in README and the user guide with cdexp's own parser

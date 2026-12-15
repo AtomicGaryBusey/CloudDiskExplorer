@@ -425,6 +425,9 @@ python -m venv .venv
 
 (Checked with `requirements-test.lock` on Windows 11 x64 and ARM64, 2026-12-02 and 03.)
 
+cdexp is tested on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). Intel Macs, Linux on
+x86-64, other distributions and Windows 10 are untested ([docs/platforms.md](docs/platforms.md)).
+
 ### Windows
 
 Windows 11 is a supported platform, x64 and ARM64: the test suite, the GUI and the MCP server run there

@@ -9,6 +9,11 @@ The code that asks which operating system it runs on lives only in the files `te
 each with its reason (the owner's choice, 2026-12-04): a check in any other file fails that test, so the platform
 layer cannot spread. A new difference goes in one of those files, or adds its file there and a row here.
 
+**Where cdexp is tested:** macOS 27 on Apple silicon (ARM64), Windows 11 on x64 and ARM64, and Ubuntu 24.04 on
+ARM64: the fleet's machines, which run the whole suite for every stable build (docs/stable-builds.md). **Untested:**
+Intel (x86-64) Macs, Linux on x86-64, other Linux distributions, and Windows 10. Nothing known stops them, but no run
+shows they work (the owner's choice, 2026-12-14, after the claims audit).
+
 Status words: **handled** (in the code, with a test that runs on that platform), **handled, untested on
 Windows** (written for Windows, checked on the Mac by imitating Windows; waiting for a run on Windows), **open**
 (known, not done).
@@ -246,7 +251,7 @@ Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 
 
 | Program | Used for | Platforms |
 |---|---|---|
-| `az`, `aws`, `gcloud` | the cloud commands | all; the user installs and signs in |
+| `az`, `aws`, `gcloud` | the cloud commands | the user installs and signs in. Used by cdexp's cloud commands on macOS ARM64 (the project's own Azure, AWS and GCP runs) and run on Windows 11 x64 and ARM64 (az and gcloud through their own Python, above). Linux ARM64 (Ubuntu 24.04): `az` 2.94.1 installed (Microsoft's apt arm64 package) but no cloud command run; `aws` and `gcloud` not installed, though both vendors publish Linux ARM64 builds (checked 2026-12-14). Elsewhere untested |
 | bsdtar, 7-Zip | members in methods cdexp does not decode | see above |
 | `hdiutil` | rebuilding test fixtures (the FAT images, `make-fat-images.sh`; the Apple images) | macOS only; the images are committed, so the tests that read them run everywhere |
 
