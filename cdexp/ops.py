@@ -12422,7 +12422,10 @@ def clock_windows(session, log=lambda message: None) -> list[dict]:
         # the clock ran the stretch again only if a record says so; else nothing in it was written after the change
         # (an unknown count is taken as run again: nothing is corrected on a count that was not made)
         w["both"] = (1, 0) if w["again"] == 0 else (max(w["since"], w["old"] - w["error"]), w["old"])
-    return sorted(windows.values(), key=lambda w: w["since"])
+    # the logged windows first: a time is checked against them before any inferred one, so a step back from record
+    # order (one crafted record can make one) never keeps a logged change's correction from a time (our commit
+    # security review of 495e3a57)
+    return sorted(windows.values(), key=lambda w: (bool(w.get("inferred")), w["since"]))
 
 
 def clock_fix(windows: list, ns):

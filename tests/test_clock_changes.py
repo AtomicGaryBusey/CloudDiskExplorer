@@ -5,7 +5,7 @@ import dataclasses
 import datetime
 import types
 
-from cdexp import evtx, ops
+from cdexp import cli, evtx, ops
 
 UTC = datetime.timezone.utc
 
@@ -598,3 +598,19 @@ def test_a_step_back_no_change_logged_flags_the_times_it_ran_twice(monkeypatch):
     assert out[1]["clock_note"] is None
     assert result.summary["clock_corrected"] == {"ambiguous": 1}
     assert "1 of them inferred from a log's record order" in result.notes[-1]
+
+
+def test_a_logged_window_is_applied_before_an_inferred_one(monkeypatch):
+    """Our commit security review of 495e3a57: windows were taken in time order, so an inferred step back (one crafted
+    record stamped far off makes one) covering a logged change's window kept its times from being corrected. The
+    logged windows are checked first."""
+    logged = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    crafted = {"logged": None, "large": True, "wrong_since": None, "old_time": "2024-03-05T00:00:00.0000000Z",
+               "new_time": "2024-02-25T00:00:00.0000000Z", "jump_seconds": -777600.0, "logged_again": None,
+               "record": None, "log": "System", "source": "no change logged: the log's own records step back"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[crafted, logged]))
+    windows = ops.clock_windows(types.SimpleNamespace())
+    fixed, said = ops.clock_fix(windows, cli._when("2024-03-01T12:00:00Z"))
+    assert said.startswith("-3600 s (clock change, record 7)") and fixed == cli._when("2024-03-01T11:00:00Z")
+    assert ops.clock_fix(windows, cli._when("2024-02-28T00:00:00Z"))[1].startswith("may be on a clock +777600 s fast")
