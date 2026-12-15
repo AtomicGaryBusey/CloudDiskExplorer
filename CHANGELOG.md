@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### unified-log: one bad record loses only itself; hexadecimal floats as macOS prints them (2026-12-15)
+- **Fixed:** a log record with a cut-short UUID ended the rest of its tracev3 file; it is now skipped and noted like
+  other damaged records. A truncated shared-cache (dsc) or uuidtext file is read once and remembered as missing,
+  rather than re-read for every record that needs it. `%a` and `%A` now print C's hexadecimal float (`0x1.8p+0`, as
+  macOS's printf does) rather than Python's ascii() or a decode error. The engineering review's D-427.
+
 ### recent (macOS): a nameless list is read; a user's lists are only theirs (2026-12-15)
 - **Fixed:** a recent-items list file named only `.sfl4` ended the whole `recent` analysis; it is now read and named
   by its path. A user whose name holds `_` (such as `a_b`) was also given the lists of a user it matched as a

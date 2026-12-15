@@ -382,3 +382,24 @@ def test_a_catalog_that_lies_about_times_hides_nothing_unless_fast():
     assert any("1 chunkset(s) not read" in n for n in notes)
     mismatched = _header() + _catalog([(day, day + 10), (day, day + 10)]) + _chunkset(_firehose(point))
     assert [e["thread"] for e in ul.events(mismatched, boots, strings, window=window)] == [42]
+
+
+def test_a_short_uuid_a_truncated_cache_and_hex_floats():
+    """The engineering review's D-427 (2026-12-15): a log record whose UUID-relative string reference (flags 0xA) has
+    too few bytes raised ValueError from uuid.UUID, which the per-record guard did not catch, so the rest of the file
+    was lost; a truncated dsc raised struct.error, which Strings did not cache, so it was re-read for each record;
+    and %a printed Python's ascii() rather than C's hexadecimal float."""
+    pc = struct.pack("<I", 0x1100)
+    short = _firehose([(4, 0, 0xA, 0x100, 41, 1, pc + b"\x01\x02"), (4, 0, 0x2, 0x100, 42, 2, pc + b"\x00\x00")])
+    data = _header() + _catalog() + _chunkset(short)
+    got = [e["thread"] for e in ul.events(data, {}, ul.Strings(lambda rel: None), [])]
+    assert 42 in got
+    reads = []
+    lib = uuid.UUID(int=9)
+    truncated = _dsc([(0x200, b"shared %s\0", 0)], [(lib, b"/usr/lib/libdemo.dylib")])[:40]
+    strings = ul.Strings(lambda rel: reads.append(rel) or truncated)
+    assert strings.dsc(str(lib).upper()) is None and strings.dsc(str(lib).upper()) is None and len(reads) == 1
+    assert ul.format_message("%a %A %a", [ul.Item(0x00, struct.unpack("<q", struct.pack("<d", 1.5))[0], size=8),
+                                         ul.Item(0x00, struct.unpack("<q", struct.pack("<d", 1.5))[0], size=8),
+                                         ul.Item(0x00, struct.unpack("<q", struct.pack("<d", 0.1))[0], size=8)]) \
+        == "0x1.8p+0 0X1.8P+0 0x1.999999999999ap-4"      # as macOS's own printf writes them

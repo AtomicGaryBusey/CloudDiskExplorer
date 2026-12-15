@@ -494,7 +494,7 @@ class Strings:
             raw = self._read(f"{flat[:2]}/{flat[2:]}")
             try:
                 self._texts[uuid] = read_uuidtext(raw) if raw else None
-            except LogError:
+            except (LogError, struct.error, IndexError, ValueError):     # cached as missing: never re-read (D-427)
                 self._texts[uuid] = None
             if self._texts[uuid] is None:
                 self.missing.add(f"uuidtext {uuid}")
@@ -507,7 +507,7 @@ class Strings:
             raw = self._read(f"dsc/{uuid.replace('-', '')}")
             try:
                 self._caches[uuid] = read_dsc(raw) if raw else None
-            except LogError:
+            except (LogError, struct.error, IndexError, ValueError):     # a truncated dsc was re-read for each record
                 self._caches[uuid] = None
             if self._caches[uuid] is None:
                 self.missing.add(f"dsc {uuid}")
@@ -724,13 +724,28 @@ def _render_value(spec, item: Item | None, width, precision) -> str:
     elif conv in "eEfgGaA":
         number = struct.unpack("<d", struct.pack("<q", value))[0] if item_size == 8 else \
             struct.unpack("<f", struct.pack("<i", value & 0xFFFFFFFF if value >= 0 else value))[0]
-        text = ("%" + ("." + str(precision) if isinstance(precision, int) else "") + conv) % number
+        if conv in "aA":        # C's hexadecimal float (0x1.8p+0); Python's %a is ascii() (the review's D-427)
+            text = _hex_float(number)
+            text = text.upper() if conv == "A" else text
+        else:
+            text = ("%" + ("." + str(precision) if isinstance(precision, int) else "") + conv) % number
     else:
         text = str(value)
     if isinstance(width, int) and len(text) < width:
         text = text.rjust(width, "0" if "0" in flags and "-" not in flags else " ") if "-" not in flags \
             else text.ljust(width)
     return text
+
+
+def _hex_float(number: float) -> str:
+    """A float as C's %a writes it on macOS: 0x1.8p+0, trailing zeros of the fraction dropped."""
+    text = number.hex()
+    if "p" not in text:
+        return text             # inf, nan
+    mantissa, exponent = text.split("p")
+    if "." in mantissa:
+        mantissa = mantissa.rstrip("0").rstrip(".")
+    return f"{mantissa}p{exponent}"
 
 
 def format_message(fmt: str | None, values: list) -> str | None:
@@ -1182,7 +1197,9 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
                         elif tp.kind == "loss":
                             start, end, count = struct.unpack_from("<QQQ", tp.data)
                             event.update(message=f"lost {count} message(s) between these times")
-                    except (LogError, struct.error, IndexError) as exc:
+                    # ValueError too: uuid.UUID on a short slice raises it, and one crafted record ended the file
+                    # (the engineering review's D-427)
+                    except (LogError, struct.error, IndexError, ValueError) as exc:
                         event["message"] = f"<not read: {exc}>"[:300]
                     yield event
             elif tag in (STATEDUMP, SIMPLEDUMP):
