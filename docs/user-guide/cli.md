@@ -3921,7 +3921,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--visits-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -3939,7 +3939,10 @@ within `--after` and `--before`): the first, with `times_seen` (how many rows it
 latest of their times), in place of one per page load of the results, which lists the address bar's search and the
 results page's, and every reload, as near-duplicates. A search made again days later is merged into the first too:
 `times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
-`index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out.
+`index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out. `--visits-once`
+lists each Internet Explorer visit once: the copies its daily and weekly MSHist files (or a WebCache's MSHist
+containers) keep of a visit listed first, which `same_as` marks, are left out, and the copies note says how many.
+Without it every copy is listed, marked.
 `--clock-corrected` (NTFS) adds two columns: where Windows wrote a time on a wrong clock that a large clock change
 later set right (as `clock-changes` finds them), `time_corrected` gives the corrected `time` and `clock_note` each
 correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser recorded. Where the clock ran the
