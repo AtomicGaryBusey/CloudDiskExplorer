@@ -307,3 +307,28 @@ def test_timestamp_with_seal_on_cp_and_case_close(env, capsys, monkeypatch, fat_
     monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
     run(capsys, "case", "close", "--seal", "--timestamp", "--passphrase-stdin")
     assert json.loads((env / "case" / (case.RECORD + seal.SUFFIX)).read_text())["timestamp"]["nonce"] == "9"
+
+
+def test_a_crafted_seal_does_not_hold_and_never_raises(exported, env):
+    """The engineering review's D-203 (2026-12-15): a seal file shaped otherwise raised (AttributeError for a list in
+    the statement's or the keys' place, ValueError for a subject with no name, IndexError for a timestamp token cut
+    short) where it should only fail to hold. Each now gives a verdict: ok False, the failed check named."""
+    manifest, trusted = exported
+    good = json.loads(seal.seal(env / "config", manifest, PASS).read_text(encoding="utf-8"))
+    short = base64.b64encode(bytes.fromhex("3003020101")).decode()      # a SEQUENCE holding one small INTEGER
+    cases = {"statement": [1, 2], "public_keys": [], "signatures": "x",
+             "subject": {**good["statement"], "subject": {}},
+             "timestamp": {"token": short, "nonce": "1"}, "timestamp-list": [1]}
+    for what, value in cases.items():
+        crafted = dict(good)
+        if what == "subject":
+            crafted["statement"] = value
+        elif what == "timestamp-list":
+            crafted["timestamp"] = value
+        else:
+            crafted[what] = value
+        path = env / "out" / f"cdexp-manifest.csv.{what}.seal.json"
+        path.write_text(json.dumps(crafted), encoding="utf-8")
+        result = seal.verify(path, trusted)
+        failed = [w for w, held, _ in result["checks"] if held is False]
+        assert not result["ok"] and failed, (what, result["checks"])

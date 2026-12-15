@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### seal verify: a crafted seal fails to hold, never crashes (2026-12-15)
+- **Fixed:** a seal file shaped otherwise (a list where an object belongs, a subject with no name, a timestamp token
+  cut short) raised a traceback; it now fails to hold, naming the failed check. The engineering review's D-203.
+
 ### ZFS: encrypted dnode blocks with a spill pointer and several block pointers decrypt (2026-12-15)
 - **Fixed:** a dnode's bonus area was 128 or 256 bytes too long when it had a spill block pointer and two or three
   block pointers, so the block's authenticated data was wrong and the block failed its tag. It is now OpenZFS's

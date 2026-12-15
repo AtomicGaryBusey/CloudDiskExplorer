@@ -336,6 +336,14 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
     except (ValueError, KeyError, TypeError, UnicodeDecodeError, SealError) as exc:
         said("the seal parses", False, str(exc)[:200])
         return {"ok": False, "checks": checks}
+    # each part the shape this format gives it: a crafted seal with a list or a number in one's place is a seal that
+    # does not hold, never a traceback (the engineering review's D-203)
+    shapes = {"statement": body, "signatures": sigs, "public_keys": keys}
+    shapes.update(subject=body.get("subject") if isinstance(body, dict) else None, timestamp=data.get("timestamp"))
+    wrong = [k for k, v in shapes.items() if not isinstance(v, dict) and not (k in ("subject", "timestamp") and v is None)]
+    if wrong:
+        said("the seal parses", False, "not an object: " + ", ".join(wrong))
+        return {"ok": False, "checks": checks}
     said("the seal parses and its statement is canonical", body.get("format") == FORMAT and isinstance(body, dict)
          and set(body) <= FIELDS, f"format {body.get('format')!r}" + (
              f"; fields this format does not have: {sorted(set(body) - FIELDS)}" if set(body) - FIELDS else ""))
@@ -358,10 +366,9 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
         said("the Ed25519 signature holds", False, type(exc).__name__)
     subject = body.get("subject") or {}
     name = str(subject.get("name", ""))
-    beside = seal_path.with_name(name)
     if not name or "/" in name or "\\" in name or name in (".", "..") or not _names(seal_path.name, name):
         said("its subject is the file beside it", False, f"the seal names {name!r}")
-    elif not beside.is_file():
+    elif not (beside := seal_path.with_name(name)).is_file():
         said("its subject is the file beside it", False, f"{name} not found")
     else:
         now = _digests(beside)
@@ -387,7 +394,9 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
             # review of 746e9ad5)
             timestamp.update(established=all(held is True for _, held, _ in result["checks"]),
                              time=result["time"], authority=result["tsa"])
-        except (SealError, ValueError, AttributeError) as exc:
-            said("timestamp: it parses", False, str(exc)[:200])
+        except (SealError, tsp.TspError, ValueError, AttributeError, TypeError, IndexError, KeyError,
+                StopIteration) as exc:
+            # a token whose ASN.1 is cut short or shaped otherwise: a timestamp that does not hold (D-203)
+            said("timestamp: it parses", False, f"{type(exc).__name__}: {str(exc)[:200]}")
     return {"ok": all(held is not False for _, held, _ in checks), "checks": checks, "statement": body,
             "timestamp": timestamp}
