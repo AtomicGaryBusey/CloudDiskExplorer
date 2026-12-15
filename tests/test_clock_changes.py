@@ -1,6 +1,7 @@
 """clock-changes: the System log's Kernel-General 1 and the Security log's 4616, with the jump and large ones flagged
 (the cdexp MCP server's round 26: guest clock-set events surfaced)."""
 
+import dataclasses
 import datetime
 import types
 
@@ -111,9 +112,13 @@ def test_wrong_since_and_the_timeline_corrected(monkeypatch, tmp_path):
         return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
                            computer=None, user_sid=None, data={}, chunk=0)
     boot = event(1, "EventLog", 6005, at(6))
+    # each change's record stamped at its new time, as Windows writes it just after the change (stamped 19:08, they
+    # made the log step back 19:08 -> 10:30 with no change logged, which is now a window of its own: r1216)
     change = _rec(2, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(12), "NewTime": at(9)})
+    change = dataclasses.replace(change, time_created=at(9))
     later = event(3, "User32", 1074, at(10, 30))
     forward = _rec(4, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(14), "NewTime": at(15)})
+    forward = dataclasses.replace(forward, time_created=at(15))
     logs = {"/Windows/System32/winevt/Logs/System.evtx": [boot, change, later, forward]}
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
@@ -571,3 +576,25 @@ def test_wrong_since_is_a_boot_before_the_change_in_record_order(monkeypatch, tm
     session = types.SimpleNamespace(index=ix, volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
     changes = {r["record"]: r for r in ops.run_clock_changes(session, None, lambda m: None).rows}
     assert changes[2]["wrong_since"].startswith("2015-03-23T06:00:00")
+
+
+def test_a_step_back_no_change_logged_flags_the_times_it_ran_twice(monkeypatch):
+    """The MCP server's round r1216: --clock-corrected used only logged changes, so a session whose clock was set
+    back with nothing logged (a step back in a log's record order) left its rows unflagged. The stretch the clock ran
+    twice is now a window of its own: its times are flagged, never corrected (when the wrong clock began is not
+    known), and the summary note counts such windows."""
+    step = {"logged": None, "large": True, "wrong_since": None, "old_time": "2024-03-01T18:00:00.0000000Z",
+            "new_time": "2024-03-01T17:00:00.0000000Z", "jump_seconds": -3600.0, "logged_again": None, "record": None,
+            "log": "/Windows/System32/winevt/Logs/System.evtx",
+            "source": "no change logged: the log's own records step back"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[step]))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    result = types.SimpleNamespace(summary={}, notes=[])
+    rows = [{"time": "2024-03-01T17:30:00.0000000Z"}, {"time": "2024-03-01T19:00:00.0000000Z"}]
+    out = list(ops.clock_corrected(session, rows, ("time",), result, lambda m: None, "the history"))
+    assert out[0]["time_corrected"] is None and out[0]["time"].startswith("2024-03-01T17:30")
+    assert out[0]["clock_note"].startswith("time may be on a clock +3600 s fast, then 2024-03-01T16:30")
+    assert "inferred from /Windows/System32/winevt/Logs/System.evtx's record order" in out[0]["clock_note"]
+    assert out[1]["clock_note"] is None
+    assert result.summary["clock_corrected"] == {"ambiguous": 1}
+    assert "1 of them inferred from a log's record order" in result.notes[-1]

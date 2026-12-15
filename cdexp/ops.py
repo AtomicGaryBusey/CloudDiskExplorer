@@ -12393,6 +12393,17 @@ def clock_windows(session, log=lambda message: None) -> list[dict]:
     is one stretch."""
     windows: dict = {}
     for change in run_clock_changes(session, None, log).rows:
+        if change.get("logged") is None and str(change.get("source") or "").startswith("no change logged") \
+                and change.get("old_time") and change.get("new_time"):
+            # A step back no change explains, inferred from a log's record order: the clock read old_time and was
+            # set back to new_time, so it ran that stretch twice. When the wrong clock began is not known, so its
+            # times are flagged, never corrected (the MCP server's round r1216: such sessions' rows had no flag)
+            high, low = cli._when(change["old_time"]), cli._when(change["new_time"])
+            if high is not None and low is not None and high > low:
+                windows[("inferred", high, low)] = {
+                    "since": low, "old": high, "error": high - low, "record": None, "again": None,
+                    "log": change["log"], "inferred": True, "both": (low, high)}
+            continue
         if not change.get("large") or not change.get("wrong_since") or not change.get("old_time"):
             continue
         since, old = cli._when(change["wrong_since"]), cli._when(change["old_time"])
@@ -12406,6 +12417,8 @@ def clock_windows(session, log=lambda message: None) -> list[dict]:
         windows[key] = {"since": since, "old": old, "error": error, "record": change["record"], "again": again,
                         "log": change["log"]}
     for w in windows.values():
+        if w.get("inferred"):
+            continue
         # the clock ran the stretch again only if a record says so; else nothing in it was written after the change
         # (an unknown count is taken as run again: nothing is corrected on a count that was not made)
         w["both"] = (1, 0) if w["again"] == 0 else (max(w["since"], w["old"] - w["error"]), w["old"])
@@ -12419,6 +12432,10 @@ def clock_fix(windows: list, ns):
         return None, None
     for w in windows:
         if w["since"] <= ns <= w["old"]:
+            if w.get("inferred"):
+                return None, (f"may be on a clock {w['error'] / 1e9:+.0f} s fast, then {_ns_text(ns - w['error'])}: "
+                              f"a set-back with no change logged, inferred from {w['log']}'s record order (the session "
+                              f"before it may have run fast throughout)")
             if w["both"][0] <= ns <= w["both"][1]:
                 return None, f"may be on a clock {w['error'] / 1e9:+.0f} s off, then {_ns_text(ns - w['error'])}"
             return ns - w["error"], f"{-w['error'] / 1e9:+.0f} s (clock change, record {w['record']})"
@@ -12451,7 +12468,9 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         yield r
     result.summary["clock_corrected"] = dict(tally)
     result.notes.append(
-        f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
+        f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes), "
+        f"{sum(1 for w in windows if w.get('inferred'))} of them inferred from a log's record order (no change logged: "
+        f"flagged, never corrected); "
         f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran the same "
         f"stretch twice; {keys[0]} keeps what {what} recorded, time_corrected the corrected time, clock_note each "
         f"correction (" + ", ".join(keys) + ")")

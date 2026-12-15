@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### --clock-corrected: stretches with no change logged are flagged (2026-12-15)
+- **Changed:** `--clock-corrected` (browser-history, timeline, evtx, Prefetch) used only the clock changes Windows
+  logged, so a session whose clock was set back with nothing logged (a step back clock-changes infers from a log's
+  record order) left its rows with no flag. The stretch such a clock ran twice is now a window of its own: its times
+  get a clock_note saying they may be on a clock N s fast, with the time if so, and are never corrected, as when the
+  wrong clock began is not known. From the MCP server's evaluation round r1216.
+
 ### browser-history: --visits-once (2026-12-15)
 - **Added:** `--visits-once` (GUI API `visits_once`, feature `browser-visits-once`) lists each Internet Explorer
   visit once: the copies its daily and weekly MSHist files or containers keep of a visit listed first (`same_as`)
