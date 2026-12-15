@@ -146,7 +146,11 @@ has run on 3.11, and nothing on 3.12 (TODO; the owner chose a Python-version ste
 whose tier 1 passed against this build on macOS and Windows x64. **Deployed** on Windows 11 x64 with its pair, with
 the owner's confirmation there (2026-12-14): both tags verified, installed from the hashed lock, the tree clean
 (`0.1.1.dev0+g131d72eb`), `doctor` exit 0 (23 ok, 2 missing: aws and the dRAID maps), `server_info` at `131d72eb` with
-tag `mcp-stable-20261214b`, not dirty, an export verified.
+tag `mcp-stable-20261214b`, not dirty, an export verified. **Deployed** on Linux ARM64 (the ZGX) the same way, with
+the owner's confirmation there: both tags verified, `requirements.lock` unchanged, installed (`0.1.1.dev0+g131d72eb`,
+Python 3.14.6), `doctor` 23 ok and 2 missing (the aws and gcloud CLIs) with the dRAID maps found, `server_info` at
+`131d72eb` with tag `mcp-stable-20261214b`, not dirty, an export verified 2 of 2 (SHA-256 and SHA-384, folders 0700
+and files 0600).
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
