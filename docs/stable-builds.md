@@ -98,6 +98,25 @@ platform engineer on each machine does it (`TEAM.md`): one session for both prod
    knew when it started (found on Windows x64, 2026-12-04).
 7. **Report** to both principals: the two tags, doctor's summary line, and any failure by name.
 
+**Running sessions move to the new pair without `/mcp`.** Claude Code starts a registered stdio server again when a
+tool of it is called and its process is gone. So the deployed pair reaches every live session with nothing typed by
+the owner (the platform sessions, after more than eight deploys; written down at the owner's request, 2026-12-15):
+
+1. **Stop the old processes** by the full path of their executables: every process running from the stable
+   checkouts' environments (the MCP server's executable, its Python, and any `cdexp` there). This also ends the
+   servers of other sessions using that path, so the owner's deploy pop-up says so. They start again on their own
+   at their next call.
+2. **Install both builds completely** (step 4 here, and the MCP repository's install from its lock), with **no MCP
+   call in between**: a call before the install is finished starts a half-updated server.
+3. **Call any MCP tool** (`cdexp_server_info`). Claude Code starts the server on the new build, and the call answers
+   the first time. Check its commit and `mcp_server.tag`, then export one file (step 6).
+4. **If the connector shows "failed"**, reconnect it from the session (the Claude app's connector reconnect tool).
+   `/mcp` by the owner is the last resort, only if this fails.
+
+Caveats: stop the processes between calls, since a call in flight fails. A first registration still needs a new
+session (step 6). Seen to work in the Claude app over stdio on Windows x64, Windows ARM64 and Linux ARM64; not tried
+with the plain CLI or over Remote Control, and not yet on macOS (its first deploy, 2026-12-04, used `/mcp`).
+
 **A machine that already runs the MCP server from its test checkouts** (the Windows ARM64 laptop and the ZGX, on
 2026-12-04) keeps that registration until the first named pair exists, then moves it: steps 1 to 7, with the
 registration removed and added again as the MCP procedure says. The test checkouts then go back to testing only.
