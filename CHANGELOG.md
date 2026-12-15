@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: wrong_since is a boot before the change in the log's record order (2026-12-15)
+- **Fixed:** for a clock set back, `wrong_since` took the last boot (or earlier change) whose time was before the old
+  time, wherever it was in the log, so a reboot logged just after the change could be taken for the boot that set the
+  clock wrong. Where the change's own log has boots or changes, only those before it in record order count. The
+  engineering review's D-402.
+
 ### journal: a short record no longer ends the read, and a fragmented $J loses no record (2026-12-15)
 - **Fixed:** a version 3 USN record that said it was 60-75 bytes long raised an error that ended the analysis; it is
   skipped. With clusters under 4 KiB and a fragmented `$J`, a record across two cluster runs was lost; adjacent runs

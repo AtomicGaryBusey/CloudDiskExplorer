@@ -541,3 +541,33 @@ def test_evtx_and_prefetch_times_are_clock_corrected_as_browser_history_is(monke
         analysis.Analyses._options("prefetch", {"list": True, "clock_corrected": True})
     with pytest.raises(ApiError, match="true or false"):
         analysis.Analyses._options("evtx", {"clock_corrected": "yes"})
+
+
+def test_wrong_since_is_a_boot_before_the_change_in_record_order(monkeypatch, tmp_path):
+    """The engineering review's D-402 (2026-12-15): wrong_since took the last boot whose time was at or before the old
+    time, whatever its place in the log, so a reboot logged just after a fast clock was set back (its real time below
+    the old one) was taken for the boot that set the clock wrong. The boots counted are those before the change in
+    its own log's record order."""
+    from cdexp.index import Index
+
+    def at(hour, minute=0):
+        return datetime.datetime(2015, 3, 23, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data={}, chunk=0)
+    boot = event(1, "EventLog", 6005, at(6))                  # booted 3 h fast
+    change = _rec(2, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(12), "NewTime": at(9)})
+    reboot = event(3, "EventLog", 6005, at(10))                # after the change: a real 10:00, below the old 12:00
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [boot, change, reboot]}
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0)])
+    ix._finish({})
+    real_lookup = ix.lookup
+    ix.lookup = lambda p: {"path": p, "kind": "file"} if p in logs else real_lookup(p)
+    session = types.SimpleNamespace(index=ix, volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    changes = {r["record"]: r for r in ops.run_clock_changes(session, None, lambda m: None).rows}
+    assert changes[2]["wrong_since"].startswith("2015-03-23T06:00:00")

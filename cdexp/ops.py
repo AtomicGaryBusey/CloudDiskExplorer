@@ -8179,9 +8179,29 @@ def run_clock_changes(session, opts, log) -> Result:
                 reach.append(best)
             if backs:
                 set_backs[path] = ([n for n, _, _ in backs], reach)
+        # each log's large changes by record number, with the time each set the clock to
+        set_to: dict = {}
+        for c, o, n in changes:
+            if c["large"] and c["record"] is not None and n is not None:
+                set_to.setdefault(c["log"], []).append((c["record"], n))
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None and new < old:
-                since = [at for at in boots if at <= old] + [at for at in corrected_to if at <= old and at != new]
+                # before the change in its own log's record order where that log has boots or large changes: a
+                # reboot just after a fast clock was set back has a real time below old, and by time alone it was
+                # taken for one before the change (the engineering review's D-402). A log with neither (another log's
+                # numbers are not comparable) keeps the time-only rule
+                record = change["record"]
+                own_boots = boot_records.get(change["log"])
+                own_sets = set_to.get(change["log"])
+                if own_boots is not None and record is not None:
+                    from_boots = [at for r, at in own_boots if r < record and at <= old]
+                else:
+                    from_boots = [at for at in boots if at <= old]
+                if own_sets is not None and record is not None:
+                    from_sets = [at for r, at in own_sets if r < record and at <= old and at != new]
+                else:
+                    from_sets = [at for at in corrected_to if at <= old and at != new]
+                since = from_boots + from_sets
                 if since and change["record"] is not None:
                     start_at = max(since)
                     change["wrong_since"] = _ns_text(start_at)
