@@ -47,6 +47,23 @@ class Zone:
     _tz: object = None              # a zoneinfo.ZoneInfo, or a fixed timezone
     _windows: dict | None = None    # standard_offset, daylight_offset, rules
 
+    @property
+    def label(self) -> str:
+        """The zone's name as a reader should take it. A Windows zone is named by its standard time ("Central Standard
+        Time") even in the months it is on daylight time, and readers took that name for UTC-06:00 while UTC-05:00
+        was applied (the MCP server's round r1216): its two offsets and that each time takes its date's are said."""
+        windows = self._windows
+        if windows is None or not isinstance(windows.get("standard_offset"), int):
+            return self.name
+
+        def utc(minutes: int) -> str:
+            sign = "+" if minutes >= 0 else "-"
+            return f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+        if windows.get("daylight_offset") is None:
+            return f"{self.name} (Windows' name for the zone: {utc(windows['standard_offset'])}, no daylight saving)"
+        return (f"{self.name} (Windows' name for the zone: {utc(windows['standard_offset'])}, "
+                f"{utc(windows['daylight_offset'])} in daylight saving time; each time takes the offset of its date)")
+
     def offset_at_utc(self, ns: int) -> int:
         """Minutes east of UTC on this clock at the UTC instant `ns`."""
         if self._windows is not None:
@@ -257,12 +274,12 @@ def _pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None,
         if zone is None:
             return {"utc": _utc(ns), "local": None, "basis": "UTC recorded; no zone of record for a local time"}
         return {"utc": _utc(ns), "local": _iso(ns, zone.offset_at_utc(ns)),
-                "basis": f"UTC recorded; local in {zone.name} ({zone.source})"}
+                "basis": f"UTC recorded; local in {zone.label} ({zone.source})"}
     if zone is None:
         return {"utc": None, "local": _iso(ns, None),
                 "basis": "the writer's wall clock recorded, no zone: UTC unknown (set one with cdexp zone)"}
     offsets = zone.offsets_at_wall(ns)
-    found = {"basis": f"the writer's wall clock recorded; UTC from {zone.name} ({zone.source})"}
+    found = {"basis": f"the writer's wall clock recorded; UTC from {zone.label} ({zone.source})"}
     def at(offset):   # (UTC, local) of the wall clock read at this offset
         utc = ns - offset * 60 * NS
         return _utc(utc), _iso(utc, offset)

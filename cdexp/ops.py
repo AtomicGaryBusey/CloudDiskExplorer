@@ -2119,7 +2119,7 @@ def _state_in_utc(event, zone) -> None:
     if stated is None:
         event.state += "; = no UTC given: the volume has no zone of record to put that local time on"
     else:
-        event.state += f"; = {browsers.iso_ns(stated)} in UTC, by the zone of record, {zone.name} ({zone.source})"
+        event.state += f"; = {browsers.iso_ns(stated)} in UTC, by the zone of record, {zone.label} ({zone.source})"
 
 
 def run_browser_history(session, opts, log) -> Result:
@@ -2200,7 +2200,7 @@ def run_browser_history(session, opts, log) -> Result:
             offset = f"{'+' if minutes >= 0 else '-'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
             offsets[offset] += 1
             e.state = "; ".join(filter(None, [e.state, f"time: that local time on the zone of record, "
-                                                       f"{zone.name} ({zone.source}), UTC{offset} then"]))
+                                                       f"{zone.label} ({zone.source}), UTC{offset} then"]))
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
@@ -2295,7 +2295,7 @@ def run_browser_history(session, opts, log) -> Result:
         if local_only["converted"]:
             result.summary["local_offsets"] = dict(offsets)
             result.notes.append(f"{local_only['converted']} event(s) from weekly MSHist files, which record only the "
-                                f"machine's local time, put on UTC with the zone of record, {zone.name} ({zone.source}): "
+                                f"machine's local time, put on UTC with the zone of record, {zone.label} ({zone.source}): "
                                 + ", ".join(f"UTC{o} for {n}" for o, n in sorted(offsets.items()))
                                 + "; each one's state says which")
         if local_only["left"]:
@@ -5620,7 +5620,7 @@ def run_text_logs(session, opts, log) -> Result:
             notes_set.add("mIRC lines: no zone of record for this volume (set one with `cdexp zone`), so their times "
                           "are left local (time_local), with no UTC time")
             return
-        notes_set.add(f"mIRC lines: the machine's local clock, put on UTC with the zone of record {rz.name} "
+        notes_set.add(f"mIRC lines: the machine's local clock, put on UTC with the zone of record {rz.label} "
                       f"({rz.source}); a line's [HH:MM] stamp is to the minute, its date its session's start line's "
                       f"(a day added where the clock passes midnight)")
 
@@ -12481,7 +12481,7 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                                          if windows else "no large clock change with a known start: nothing corrected"))
         if wall_seen[0]:
             result.notes.append(
-                f"{wall_seen[0]} times are the writer's wall clock: put on UTC with {zone.name} ({zone.source})"
+                f"{wall_seen[0]} times are the writer's wall clock: put on UTC with {zone.label} ({zone.source})"
                 if zone else f"{wall_seen[0]} times are the writer's wall clock with no zone of record: written as "
                              f"if UTC (set one with `cdexp zone`)")
     result.rows = noted()

@@ -446,3 +446,14 @@ def test_resolve_closes_the_other_indexes_it_opened(monkeypatch, tmp_path):
     others = [lambda: ("1", None, None, fake("opened")), ("2", None, None, fake("given"))]
     assert zoneofrecord.resolve(tmp_path, "d", "0", None, None, None, others) is None
     assert closed == ["opened"]
+
+
+def test_a_windows_zone_says_its_two_offsets():
+    """The MCP server's round r1216: Windows names a zone by its standard time ("Central Standard Time") in daylight
+    months too, and readers took it for UTC-06:00 while UTC-05:00 was applied. Its label says both offsets."""
+    assert WIN_CENTRAL.label == ("Central Standard Time (Windows' name for the zone: UTC-06:00, UTC-05:00 in daylight "
+                                 "saving time; each time takes the offset of its date)")
+    fixed = z.Zone("India Standard Time", "test", _windows={"standard_offset": 330, "daylight_offset": None,
+                                                            "rules": None})
+    assert fixed.label == "India Standard Time (Windows' name for the zone: UTC+05:30, no daylight saving)"
+    assert z.parse("America/Chicago", "test").label == "America/Chicago"

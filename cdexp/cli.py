@@ -2852,7 +2852,7 @@ def cmd_stat(args):
             if both.get("flag"):
                 mark = ", ".join(filter(None, [mark, "! " + both["flag"]]))
             fields.append((label, shown + (f"  ({mark})" if mark else "")))
-    fields.append(("zone", f"{zone.name} ({zone.source})" if zone else
+    fields.append(("zone", f"{zone.label} ({zone.source})" if zone else
                            "none: " + ("FAT records the writer's local time with no zone, so UTC is unknown"
                                        if session.volume.fs_type == "fat" else "local times are not shown")
                            + f"; set one with `cdexp zone {_printable(session.disk_name)} -v "
@@ -3478,7 +3478,7 @@ def cmd_zone(args):
             log("note: no -v given: set for every volume of the disk")
     session = Session(args)
     zone = session.zone()
-    print(f"volume {_printable(session.volume.label)}: " + (f"{zone.name} ({zone.source})" if zone else
+    print(f"volume {_printable(session.volume.label)}: " + (f"{zone.label} ({zone.source})" if zone else
                                                            "no zone of record (local times not shown; UTC of a FAT "
                                                            "time unknown)"))
     session.close()

@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### zone of record: a Windows zone says both its offsets (2026-12-15)
+- **Changed:** Windows names a zone by its standard time, so "Central Standard Time" is also the name in the months
+  it is on daylight time, and readers took it for UTC-06:00 where UTC-05:00 was applied. Wherever cdexp names the
+  zone it converted a time with (`zone`, `stat`, text-logs' mIRC note, browser and event times), a Windows zone now
+  reads "Central Standard Time (Windows' name for the zone: UTC-06:00, UTC-05:00 in daylight saving time; each time
+  takes the offset of its date)". From the MCP server's evaluation round r1216.
+
 ### text-logs: a boot from another year no longer dates a log (2026-12-15)
 - **Fixed:** the year of a syslog line is anchored on a boot that `wtmp` records, matched by date and time of day.
   On a machine with boots on the same date in two years, the older boot could date a log last written years later
