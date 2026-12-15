@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: a time before 1970 no longer loses an index.dat on Windows (2026-12-15)
+- **Fixed:** on Windows, an Internet Explorer `index.dat` with any time between 1601 and 1970 lost all its events:
+  Windows refuses such times in `fromtimestamp`, and the None that followed was sliced. Times are now made from the
+  epoch by arithmetic on every platform. The engineering review's D-412.
+
 ### mail (PST/OST): a Date with no zone no longer takes the examiner's zone (2026-12-15)
 - **Fixed:** a transport header's `Date:` with no offset (or `-0000`) was converted to UTC in the examining
   machine's own time zone, so `date_utc` depended on where cdexp ran. It is now left without `date_utc`, the Date as

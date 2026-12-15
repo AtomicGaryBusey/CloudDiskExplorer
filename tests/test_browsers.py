@@ -889,3 +889,31 @@ def test_clock_corrected_puts_the_corrected_time_beside_the_recorded_one(tmp_pat
     session.volume.fs_type = "fat"
     with pytest.raises(SystemExit, match="NTFS"):
         ops.run_browser_history(session, opts, lambda m: None)
+
+
+def test_a_time_before_1970_is_written_on_every_platform():
+    """The engineering review's D-412 (2026-12-15): iso_ns used datetime.fromtimestamp, which Windows refuses before
+    1970 (OSError), so a FILETIME between 1601 and 1970 came back None, and read_index_dat sliced that None: one
+    such time lost the whole index.dat on Windows. Times are now made from the epoch by arithmetic, on every
+    platform, and None is never sliced."""
+    from cdexp import browsers
+
+    assert browsers.iso_ns(-86_400 * 10**9) == "1969-12-31T00:00:00.000000Z"
+    assert browsers.iso_ns(browsers.filetime_ns(1)) == "1601-01-01T00:00:00.000000Z"
+    assert browsers.iso_ns(0) == "1970-01-01T00:00:00.000000Z"
+    import datetime
+
+    real = datetime.datetime
+
+    class Windows(real):                 # Windows' fromtimestamp before 1970
+        @classmethod
+        def fromtimestamp(cls, t, tz=None):
+            if t < 0:
+                raise OSError(22, "Invalid argument")
+            return real.fromtimestamp(t, tz)
+
+    browsers.datetime.datetime = Windows
+    try:
+        assert browsers.iso_ns(-1_000_000_000) == "1969-12-31T23:59:59.000000Z"
+    finally:
+        browsers.datetime.datetime = real

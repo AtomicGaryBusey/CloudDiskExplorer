@@ -197,7 +197,9 @@ def iso_ns(ns: int | None) -> str | None:
         return None
     seconds, rest = divmod(ns, 1_000_000_000)
     try:
-        when = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
+        # from the epoch by arithmetic, not fromtimestamp: Windows' raises OSError before 1970, and a FILETIME of
+        # 1601-1970 made one index.dat's whole read fail there (the engineering review's D-412)
+        when = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(seconds=seconds)
     except (OverflowError, OSError, ValueError):
         return None
     return when.strftime("%Y-%m-%dT%H:%M:%S") + f".{rest // 1000:06d}Z"
@@ -686,7 +688,8 @@ def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
         title = _index_title(record[offset:offset + length]) if offset and length and offset < len(record) else None
         when = filetime_ns(int.from_bytes(record[0x10:0x18], "little"))
         other = filetime_ns(int.from_bytes(record[0x08:0x10], "little"))
-        local = iso_ns(other)[:-1] if other is not None else None
+        local = iso_ns(other)
+        local = local[:-1] if local else None
         raw = record[where:where + 18].decode("ascii", "replace")
         span = MSHIST_URL.match(raw)
         local_ns = None
