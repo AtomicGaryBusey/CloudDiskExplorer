@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### The case report finds an exported file whose name starts with - = + @ (2026-12-15)
+- **Fixed:** the export manifest's formula guard writes such a name with a `'` before it, and the case report looked
+  for that name, reporting the intact copy as missing. It now takes the guard's quote off (`ops.uncell`). The
+  engineering review's D-205 (cdexp's part; the MCP server's export check has the same, its own to fix).
+
 ### seal verify: a crafted seal fails to hold, never crashes (2026-12-15)
 - **Fixed:** a seal file shaped otherwise (a list where an object belongs, a subject with no name, a timestamp token
   cut short) raised a traceback; it now fails to hold, naming the failed check. The engineering review's D-203.

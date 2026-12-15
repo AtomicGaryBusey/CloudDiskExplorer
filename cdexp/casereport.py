@@ -195,7 +195,10 @@ def _check_row(row: dict, manifest: Path, out: dict) -> None:
         return
     from .files import HELD_OUTPUT
 
-    where = (_copy_path(row["output"], manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
+    from .ops import uncell
+
+    # the output as the export wrote it: the manifest's formula guard put a ' before a name starting with - = + @
+    where = (_copy_path(uncell(row["output"]), manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
              if row.get("output") else None)
     found = _digests(where) if where is not None else None
     # A manifest with the sha384 column (from 2026-12-11) has one in every copied row: the copy is checked by both,

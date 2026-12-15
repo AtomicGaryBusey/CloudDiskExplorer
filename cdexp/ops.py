@@ -68,6 +68,15 @@ def _cell(value):
     return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_START) and value != "-" else value
 
 
+def uncell(value):
+    """The value _cell was given, from the cell it wrote: its one added ' taken off (a name that itself starts with '
+    was written with two). For a reader of cdexp's own CSV that needs the exact value: an export manifest's output
+    names a file (the engineering review's D-205: an export of '-dash.txt' was reported missing)."""
+    if isinstance(value, str) and value[:1] == "'" and value[1:].startswith(_FORMULA_START) and value[1:] != "-":
+        return value[1:]
+    return value
+
+
 def _csv_line(values: list) -> str:
     buffer = io.StringIO()
     csv.writer(buffer).writerow([_cell(v) for v in values])

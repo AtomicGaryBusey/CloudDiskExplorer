@@ -263,3 +263,29 @@ def test_the_draft_justifies_sha256_by_second_preimage_resistance(worked):
     text = casereport.markdown(casereport.draft(worked / "case"))
     assert "second-preimage resistance" in text and "have been published" not in text
     assert "each copy (" in text and "was then hashed again for this draft" in text
+
+
+def test_an_exported_name_starting_with_a_formula_character_is_found(tmp_path):
+    """The engineering review's D-205 (2026-12-15): the manifest's formula guard writes an output of '-dash.txt' as
+    "'-dash.txt", and the case report looked for that name, calling the intact copy missing. The reader takes off the
+    guard's one quote; a name that itself starts with ' (written with two) keeps its own."""
+    import hashlib
+
+    from cdexp import files, ops
+
+    folder = tmp_path / "export"
+    folder.mkdir()
+    manifest = folder / "cdexp-manifest.csv"
+    handle, write_row = files.open_manifest(manifest)
+    for name in ("-dash.txt", "=sum.txt", "'quoted.txt", "plain.txt"):
+        data = name.encode()
+        (folder / name).write_bytes(data)
+        row = dict.fromkeys(files.ROW_COLUMNS, "")
+        row.update(path=f"/{name}", size=len(data), sha256=hashlib.sha256(data).hexdigest(), output=name,
+                   notes=files.HELD_OUTPUT)
+        write_row([row[c] for c in files.ROW_COLUMNS], sha384=hashlib.sha384(data).hexdigest())
+    handle.close()
+    checked = casereport._check_export({"manifest": str(manifest)}, tmp_path)
+    assert (checked["rows_total"], checked["copies_checked"], checked["copies_missing"], checked["copies_differing"]) \
+        == (4, 4, 0, 0)
+    assert ops.uncell(ops._cell("-x")) == "-x" and ops.uncell(ops._cell("'x")) == "'x" and ops.uncell("-") == "-"
