@@ -224,6 +224,9 @@ def run(temp: Path | None = None, only: list[str] | None = None, log=print, fixt
                             "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
                             "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
                             "stdout": _text(stdout), "stderr": _text(stderr), "files": files,
+                            # whether each was cut, by its bytes (the engineering review's D-213: a cut was judged by
+                            # the kept text's characters, fewer than the bytes cut at in multi-byte output)
+                            "stdout_cut": len(stdout) > TEXT_CAP, "stderr_cut": len(stderr) > TEXT_CAP,
                             "file_text": {name: _text(_normalize((out / name).read_bytes(), work))
                                           for name in files if (out / name).stat().st_size <= TEXT_CAP}})
             log(f"{probe.id}: exit {done.returncode}, {len(files)} file(s)")
@@ -236,6 +239,15 @@ def run(temp: Path | None = None, only: list[str] | None = None, log=print, fixt
 def _diff(a: str, b: str, label_a: str, label_b: str, lines: int = 12) -> list[str]:
     out = list(difflib.unified_diff(a.splitlines(), b.splitlines(), label_a, label_b, lineterm="", n=0))
     return out[:lines] + ([f"... {len(out) - lines} more line(s)"] if len(out) > lines else [])
+
+
+def _cut(probe: dict, stream: str) -> bool:
+    """Whether a probe's kept stream is only the start of it: then a difference past the cut cannot be ruled out, and
+    equal kept texts prove nothing. A run saved before `stdout_cut` was recorded: any text of a quarter of the cap or
+    more may have been cut (UTF-8 takes up to four bytes a character)."""
+    if f"{stream}_cut" in probe:
+        return bool(probe[f"{stream}_cut"])
+    return len(probe[stream]) >= TEXT_CAP // 4
 
 
 def compare(runs: list[dict], names: list[str]) -> dict:
@@ -259,7 +271,7 @@ def compare(runs: list[dict], names: list[str]) -> dict:
             for stream in ("stdout", "stderr"):
                 if p[f"{stream}_sha256"] != mine[f"{stream}_sha256"]:
                     a, b = _masked_stream(mine[stream]), _masked_stream(p[stream])
-                    if a == b and len(mine[stream]) < TEXT_CAP and len(p[stream]) < TEXT_CAP:
+                    if a == b and not _cut(mine, stream) and not _cut(p, stream):
                         parts.append((stream, [], "only in " + STREAM_MASK))
                     else:
                         parts.append((stream, _diff(a, b, base_name, name), None))

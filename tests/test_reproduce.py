@@ -107,3 +107,25 @@ def test_an_installed_cdexp_takes_the_images_from_a_folder_given(tmp_path):
     with pytest.raises(SystemExit, match="lacks"):
         cli.main(["reproduce", "--output", str(tmp_path / "x.json"), "--fixtures", str(tmp_path)])
     assert not (tmp_path / "x.json").exists()
+
+
+def test_a_difference_past_the_cut_of_multibyte_output_is_not_expected():
+    """The engineering review's D-213 (2026-12-15): a stream is kept to TEXT_CAP bytes, but a cut was judged by the
+    kept text's characters, fewer than that in multi-byte output; two runs differing only past the cut had equal
+    kept texts and the difference was taken as expected. Each run now records whether it cut a stream, by bytes."""
+    def run(tail: bytes) -> dict:
+        data = "€".encode() * 90_000 + tail              # 270,000 bytes, over the 256 KiB kept
+        probe = {"id": "p", "args": [], "note": "", "exit": 0, "stdout_sha256": __import__("hashlib").sha256(
+            data).hexdigest(), "stderr_sha256": "0" * 64, "stdout": reproduce._text(data), "stderr": "",
+                 "stdout_cut": len(data) > reproduce.TEXT_CAP, "stderr_cut": False, "files": {}, "file_text": {}}
+        return {"build": {"version": "x", "commit": "c", "libraries": {}}, "platform": {"system": "s", "python": "3",
+                                                                                      "zone": "UTC"},
+                "images": {}, "probes": [probe]}
+    a, b = run(b"same"), run(b"DIFFERENT")
+    assert a["probes"][0]["stdout"] == b["probes"][0]["stdout"]                   # the kept text is the same
+    assert len(a["probes"][0]["stdout"]) < reproduce.TEXT_CAP                     # fewer characters than the cap
+    result = reproduce.compare([a, b], ["a", "b"])
+    assert result["unexpected"] == 1 and result["differences"][0]["part"] == "stdout"
+    for r in (a, b):                    # a run saved before the field: judged possibly cut by its length
+        del r["probes"][0]["stdout_cut"]
+    assert reproduce.compare([a, b], ["a", "b"])["unexpected"] == 1

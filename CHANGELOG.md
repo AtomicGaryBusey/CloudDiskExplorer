@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### reproduce: a difference past the kept part of multi-byte output is not expected (2026-12-15)
+- **Fixed:** `reproduce --compare` keeps 256 KiB of each command's output but judged whether it had cut it by the
+  kept text's characters, fewer than that in multi-byte output, so two runs differing only after the cut compared
+  equal and the difference was counted as expected. Each run now records whether it cut a stream, and a cut stream's
+  difference is never taken as expected. The engineering review's D-213.
+
 ### mail: stores numbered; N#IDENTIFIER; mail, news and owner counts (2026-12-15)
 - **Changed:** each store read gets a number (per_store's `index`, in a sorted order), and `--message` takes
   `N#IDENTIFIER` beside `STORE#IDENTIFIER` (feature `mail-message-store-index`), so naming one message needs no long store path. The per-store notes name
