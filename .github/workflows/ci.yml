@@ -1,7 +1,9 @@
 name: ci
 
 # Runs only when started by hand (Actions tab > ci > Run workflow, or `gh workflow run ci`): the project
-# owner chose not to run CI on every push.
+# owner chose not to run CI on every push. The checks a stable build must pass are tools/ci.py's, run on the fleet's
+# own machines (docs/stable-builds.md); this workflow is an extra, and its last run is the only evidence of what it
+# shows. Its Python matrix is pyproject.toml's range (requires-python), as tools/ci.py's `pythons` step reads it.
 on:
   workflow_dispatch:
 
@@ -12,12 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.10", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python ${{ matrix.python }} .venv
-      - run: uv pip install --python .venv -e ".[dev]"
+      - run: uv pip install --python .venv --only-binary :all: --require-hashes -r requirements.lock -r requirements-test.lock
+      - run: uv pip install --python .venv --no-deps -e .
       - name: Tests (no Azure access needed; FAT-image tests need macOS hdiutil and are skipped elsewhere)
         run: uv run --python .venv -- python -m pytest -q
 

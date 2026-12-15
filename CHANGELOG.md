@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Local CI: every allowed Python, and the README's install (2026-12-14)
+- **Added:** `tools/ci.py run` has two more steps. `pythons` makes a fresh venv from the locks on each Python
+  `requires-python` allows (3.11 to 3.14) and runs the black-box tests and `test_cli` there. `install` follows the
+  README's locked install with `requirements.lock` alone, then runs `--version`, `doctor` and an image read. A stable
+  build needs both on the Mac (docs/stable-builds.md).
+- **Changed:** the GitHub workflow's matrix is pyproject's range (3.11 to 3.14, not 3.10, 3.12 and 3.13) and it
+  installs from the locks; a test keeps the two the same.
+
 ### Python 3.11 works again; 3.15 not yet (2026-12-14)
 - **Fixed:** on Python 3.11, which cdexp supports, every command opening an image failed with a `SyntaxError`: two
   f-strings (in `evtx.py` and `vmdk.py`) used a form only 3.12 and later accept. Found by a deploy to a work Mac on

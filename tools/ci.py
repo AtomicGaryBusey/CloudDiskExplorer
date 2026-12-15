@@ -17,7 +17,11 @@ On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step ru
    when the build is the same, a list of what changed otherwise;
 3. the GUI sweep (tests/gui/sweep.py) at both window sizes, its screenshots kept with the run;
 4. the documentation site (docs/design/docs-site-plan.md): staged, its packages installed from the lockfile, and
-   built, a broken link or anchor failing it. It needs Node 20 or later.
+   built, a broken link or anchor failing it. It needs Node 20 or later;
+5. every Python pyproject.toml allows (`pythons`): a fresh venv from both locks on each, then the black-box tests and
+   test_cli; a version with no interpreter here fails it (`uv python install X.Y`);
+6. the README's locked install (`install`): a fresh venv on this Python with `requirements.lock` alone, then
+   `--version`, `doctor`, and an image opened, listed and checked.
 
 Each run is a folder RUNS/YYYYMMDD-HHMMSS-COMMIT[-dirty] holding the logs, the validation reports, the sweep's
 sheets and summary.json (the commit, whether the tree had changes, each step's outcome and counts, the free disk
@@ -339,6 +343,125 @@ def run_docs(run: Path) -> dict:
     return result
 
 
+def python_range() -> list[str]:
+    """Every minor version pyproject.toml allows: `>=3.11,<3.15` is 3.11 to 3.14."""
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    spec = re.search(r'^requires-python = "([^"]+)"', text, re.M).group(1)
+    low = re.search(r">=\s*3\.(\d+)", spec)
+    high = re.search(r"<\s*3\.(\d+)", spec)
+    if not low or not high:
+        raise ValueError(f"requires-python {spec!r} names no lowest and no first refused minor version")
+    return [f"3.{minor}" for minor in range(int(low.group(1)), int(high.group(1)))]
+
+
+def find_python(version: str) -> str | None:
+    """pythonX.Y on the PATH, else uv's (never downloaded here: `uv python install X.Y` does that)."""
+    found = shutil.which(f"python{version}")
+    if found:
+        return found
+    if shutil.which("uv"):
+        run = subprocess.run(["uv", "python", "find", "--no-python-downloads", version], capture_output=True,
+                             text=True, timeout=60)
+        if run.returncode == 0 and run.stdout.strip():
+            return run.stdout.strip()
+    return None
+
+
+def venv_bin(venv: Path, name: str) -> Path:
+    return venv / ("Scripts" if sys.platform == "win32" else "bin") / (name + (".exe" if sys.platform == "win32" else ""))
+
+
+def fresh_venv(python: str, venv: Path, locks: list[str], log: Path) -> dict:
+    """A new venv from `python`, the locks installed as the README says (wheels only, every hash checked), then this
+    checkout without its dependencies. The log has every command's output."""
+    commands = [[python, "-m", "venv", str(venv)]]
+    pip = [str(venv_bin(venv, "python")), "-m", "pip", "install", "--disable-pip-version-check", "-q"]
+    commands.append(pip + ["--only-binary", ":all:", "--require-hashes"] + [x for lock in locks for x in ("-r", lock)])
+    commands.append(pip + ["--no-deps", "-e", "."])
+    started = time.time()
+    with open(log, "a", encoding="utf-8") as out:
+        for command in commands:
+            out.write(f"$ {' '.join(command)}\n")
+            out.flush()
+            code = subprocess.run(command, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT).returncode
+            if code:
+                return {"exit": code, "failed": " ".join(command[-4:]), "seconds": round(time.time() - started, 1)}
+    return {"exit": 0, "seconds": round(time.time() - started, 1)}
+
+
+PYTHONS_TESTS = ["tests/blackbox", "tests/test_cli.py"]
+
+
+def run_pythons(run: Path) -> dict:
+    """Every Python pyproject.toml allows (the owner's choice, 2026-12-14, after a work Mac found 3.11 broken in a
+    build every fleet machine passed on 3.13 and 3.14): a fresh venv from both locks on each, then the black-box tests
+    and test_cli (its guard parses every file with the lowest of them; its option-order test). Each venv is deleted
+    after. A version with no interpreter here fails the step: `uv python install X.Y` gives one."""
+    versions = {}
+    for version in python_range():
+        python = find_python(version)
+        if python is None:
+            versions[version] = {"ok": False, "missing": f"no Python {version}: `uv python install {version}`"}
+            continue
+        venv = run / f"venv-{version}"
+        log = run / f"python-{version}.log"
+        made = fresh_venv(python, venv, ["requirements.lock", "requirements-test.lock"], log)
+        result = {"python": python, "install": made}
+        if made["exit"] == 0:
+            temp = run / f"python-{version}-temp"
+            tested = subprocess.run([str(venv_bin(venv, "python")), "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                     "--basetemp", str(temp), *PYTHONS_TESTS], cwd=ROOT, capture_output=True,
+                                    text=True, encoding="utf-8", errors="replace")
+            with open(log, "a", encoding="utf-8") as out:
+                out.write(tested.stdout + tested.stderr)
+            version_line = subprocess.run([str(venv_bin(venv, "python")), "-c", "import sys; print(sys.version.split()[0])"],
+                                          capture_output=True, text=True).stdout.strip()
+            result.update({"exit": tested.returncode, "version": version_line, **counts(tested.stdout)})
+            remove_tree(temp)
+        remove_tree(venv)
+        result["ok"] = made["exit"] == 0 and result.get("exit") == 0 and result.get("failed", 0) == 0
+        versions[version] = result
+    return {"ok": bool(versions) and all(v["ok"] for v in versions.values()), "versions": versions}
+
+
+INSTALL_IMAGE = "tests/fixtures/floppies/dos1-160k.img"
+INSTALL_E01 = "tests/fixtures/ewf/encase6-best.E01"
+
+
+def run_install(run: Path) -> dict:
+    """The README's locked install, exactly, on this Python: a fresh venv, `requirements.lock` alone (what a user
+    installs: no test tools, which could hide a missing dependency), this checkout; then `--version` (this build),
+    `doctor`, and an image opened, listed and checked, with cdexp's folders kept in the run, not the user's."""
+    import os
+
+    venv = run / "venv-install"
+    log = run / "install.log"
+    made = fresh_venv(sys.executable, venv, ["requirements.lock"], log)
+    result = {"install": made, "checks": {}}
+    if made["exit"] == 0:
+        env = {**os.environ, "CDEXP_CONFIG": str(run / "install-config"), "CDEXP_CACHE": str(run / "install-cache")}
+        cdexp = str(venv_bin(venv, "cdexp"))
+        commit = git("rev-parse", "--short=8", "HEAD")
+        checks = {"version": [cdexp, "--version"], "doctor": [cdexp, "doctor"], "info": [cdexp, "info", INSTALL_IMAGE],
+                  "ls": [cdexp, "ls", INSTALL_IMAGE, "/"], "check-image": [cdexp, "check-image", INSTALL_E01]}
+        with open(log, "a", encoding="utf-8") as out:
+            for name, command in checks.items():
+                done = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+                                      errors="replace")
+                out.write(f"$ {' '.join(command)}\n{done.stdout}{done.stderr}exit {done.returncode}\n")
+                ok = done.returncode == 0
+                if name == "version":
+                    ok = ok and f"g{commit}" in done.stdout
+                if name == "check-image":
+                    ok = ok and "verified: True" in done.stdout + done.stderr
+                result["checks"][name] = ok
+        for folder in ("install-config", "install-cache"):
+            remove_tree(run / folder)
+    remove_tree(venv)
+    result["ok"] = made["exit"] == 0 and bool(result["checks"]) and all(result["checks"].values())
+    return result
+
+
 SWEEP_SIZES = ("1400x900", "1100x750")
 
 
@@ -395,7 +518,8 @@ def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     summary = {"commit": git("rev-parse", "HEAD"), "dirty": dirty, "started": dt.datetime.now().isoformat(timespec="seconds"),
                "platform": sys.platform, "steps": {}}
     for name, function in (("suite", lambda: run_suite(folder, jobs, runs)), ("validation", lambda: run_validation(folder, runs)),
-                           ("sweep", lambda: run_sweep(folder)), ("docs", lambda: run_docs(folder))):
+                           ("sweep", lambda: run_sweep(folder)), ("docs", lambda: run_docs(folder)),
+                           ("pythons", lambda: run_pythons(folder)), ("install", lambda: run_install(folder))):
         if name in skip:
             summary["steps"][name] = {"left_out": True}
             continue
@@ -442,6 +566,19 @@ def describe(folder: Path) -> str:
         elif name == "docs":
             lines.append(f"  docs: {r.get('pages', '?')} pages built" + (", broken links or anchors" if r.get("broken")
                                                                         else "") + f" ({r.get('seconds', '?')} s)")
+        elif name == "pythons":
+            each = [f"{v}: " + (p["missing"] if p.get("missing") else
+                                f"install failed ({p['install'].get('failed')})" if p["install"]["exit"] else
+                                f"{p.get('version', v)} {p.get('passed', 0)} passed, {p.get('failed', 0)} failed")
+                    for v, p in r.get("versions", {}).items()]
+            lines.append("  pythons: " + ("; ".join(each) or "none in pyproject's range"))
+        elif name == "install":
+            if r["install"]["exit"]:
+                lines.append(f"  install: the locked install failed ({r['install'].get('failed')}); install.log")
+            else:
+                bad = [k for k, ok in r.get("checks", {}).items() if not ok]
+                lines.append("  install: requirements.lock alone, then " + ", ".join(r.get("checks", {}))
+                             + (f": FAILED {', '.join(bad)} (install.log)" if bad else ": all passed"))
     return "\n".join(lines)
 
 
@@ -449,7 +586,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--skip", default="", help="steps to leave out: suite, validation, sweep, docs (comma-separated)")
+    r.add_argument("--skip", default="", help="steps to leave out: suite, validation, sweep, docs, pythons, install "
+                                              "(comma-separated)")
     r.add_argument("--runs", type=Path, default=RUNS)
     r.add_argument("--keep", type=int, default=20, help="how many runs to keep (default 20)")
     r.add_argument("--jobs", type=int, default=1, help="suite parts run at once (default 1: one after another); "
@@ -458,7 +596,7 @@ def main() -> int:
     last.add_argument("--runs", type=Path, default=RUNS)
     args = parser.parse_args()
     if args.command == "run":
-        unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep", "docs"}
+        unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep", "docs", "pythons", "install"}
         if unknown:
             raise SystemExit(f"no step {', '.join(sorted(unknown))}")
         return run(args.runs, {s for s in args.skip.split(",") if s}, max(1, args.keep), max(1, args.jobs))

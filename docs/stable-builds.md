@@ -22,12 +22,18 @@ The owner chose the tiers on 2026-12-04: macOS and Windows x64 are the two prima
    (`~/.local/share/cdexp-lanes/lane.sh`). Platform sessions test commits in a worktree that touches nothing live
    (docs/testing.md), and report failures by name.
 2. **A candidate.** The principal picks a commit and asks the tier-1 platforms for a whole run at it:
-   `tools/ci.py run`, which covers the suite, every validation report and the GUI sweep. The request states the
-   baseline: the Mac's own counts and times at that commit.
+   `tools/ci.py run`, which covers the suite, every validation report, the GUI sweep, the docs site, every Python
+   pyproject.toml allows (`pythons`) and the README's locked install (`install`). The request states the baseline:
+   the Mac's own counts and times at that commit.
 3. **The verdict.** A tier-1 run passes when:
    - the suite has 0 failed and 0 errors, with each skip having its known reason;
    - every validation report is met, or partly met as before;
-   - every GUI sweep check passes.
+   - every GUI sweep check passes;
+   - on the Mac at least: `pythons` passes on every Python pyproject.toml allows (a fresh venv from the locks on
+     each, the black-box tests and `test_cli`), and `install` passes (`requirements.lock` alone, then `--version`,
+     `doctor` and an image read). These came after `stable-20261214`, which failed on Python 3.11, a version it
+     claimed: no fleet machine runs 3.11 (the owner's choice, 2026-12-14). A machine with no interpreter for a
+     version gets one with `uv python install X.Y`.
 
    A failure is fixed in a new commit, which becomes the next candidate.
 4. **The name.** When both tier-1 platforms pass, the principal names the build `stable-YYYYMMDD` (a letter after

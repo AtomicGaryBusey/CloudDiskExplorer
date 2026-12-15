@@ -4,6 +4,8 @@ from pytest's and the sweep's output."""
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location("ci_tool", Path(__file__).parents[1] / "tools" / "ci.py")
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
@@ -55,12 +57,17 @@ def test_steps_run_under_this_interpreter_and_one_that_cannot_start_is_recorded(
     monkeypatch.setattr(ci, "run_validation", lambda folder, runs: {"ok": True, "verdicts": {}})
     monkeypatch.setattr(ci, "run_sweep", lambda folder: {"ok": True, "passed": 1, "checks": 1})
     monkeypatch.setattr(ci, "run_docs", lambda folder: {"ok": True, "pages": 1, "seconds": 1})
+    monkeypatch.setattr(ci, "run_pythons", lambda folder: {"ok": True, "versions": {"3.11": {
+        "ok": True, "install": {"exit": 0}, "version": "3.11.16", "passed": 1, "failed": 0}}})
+    monkeypatch.setattr(ci, "run_install", lambda folder: {"ok": True, "install": {"exit": 0}, "checks": {"doctor": True}})
     assert ci.run(tmp_path, set(), 5) == 1
     (folder,) = [p for p in tmp_path.iterdir() if p.is_dir()]
     steps = json.loads((folder / "summary.json").read_text(encoding="utf-8"))["steps"]
     assert steps["suite"] == {"ok": False, "did_not_run": "FileNotFoundError: no interpreter"}
     assert steps["validation"]["ok"] and steps["sweep"]["ok"]
     assert "suite: DID NOT RUN (FileNotFoundError: no interpreter)" in ci.describe(folder)
+    assert "pythons: 3.11: 3.11.16 1 passed, 0 failed" in ci.describe(folder)
+    assert "install: requirements.lock alone, then doctor: all passed" in ci.describe(folder)
 
 
 def test_each_suite_part_keeps_its_test_times(tmp_path, monkeypatch):
@@ -278,3 +285,24 @@ def test_a_step_that_stops_writing_is_ended_with_everything_it_started(tmp_path,
     quiet = ci.step([sys.executable, "-c", "import time\nfor i in range(6): print(i, flush=True); time.sleep(0.5)"],
                     tmp_path / "log2.txt", stall=1.5)
     assert quiet["exit"] == 0 and "stalled" not in quiet
+
+
+def test_the_python_range_is_pyprojects_and_the_workflow_matrix_is_the_same():
+    # 2026-12-14: pyproject said >=3.10, then >=3.11, while GitHub's matrix still listed 3.10 and no run anywhere used
+    # the lowest; a work Mac found 3.11 broken. ci.py's `pythons` step and the workflow both take pyproject's range.
+    import re
+
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    spec = re.search(r'^requires-python = "([^"]+)"', text, re.M).group(1)
+    low, high = int(re.search(r">=\s*3\.(\d+)", spec).group(1)), int(re.search(r"<\s*3\.(\d+)", spec).group(1))
+    assert ci.python_range() == [f"3.{m}" for m in range(low, high)]
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    matrix = re.search(r"^\s*python: \[([^\]]*)\]", workflow, re.M).group(1)
+    assert [v.strip().strip('"') for v in matrix.split(",")] == ci.python_range()
+
+
+def test_the_python_range_needs_both_ends(tmp_path, monkeypatch):
+    (tmp_path / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.11"\n', encoding="utf-8")
+    monkeypatch.setattr(ci, "ROOT", tmp_path)
+    with pytest.raises(ValueError):
+        ci.python_range()

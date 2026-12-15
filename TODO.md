@@ -13,8 +13,14 @@ and an order.
   `requires-python <3.15`. Recheck when dissect.cstruct releases the fix for 3.15's `re.Scanner` (#149, fixed on main
   by #146; #186 tracks 3.15), and when `libfshfs-python` and `zstandard` have 3.15 wheels; then run the black-box
   tests and the suite under 3.15 (Homebrew's is on this Mac) and lift the cap. docs/platforms.md has the detail.
-- [ ] Python 3.11 has no machine in the fleet: the guard parses every file with it where one is installed (this Mac
-  has uv's 3.11.16), but no suite runs on it. Worth a 3.11 run before each stable, or a fleet machine on 3.11?
+- [x] Every allowed Python in each stable: `tools/ci.py`'s `pythons` step (the black-box tests and `test_cli` on 3.11
+  to 3.14), and the README's locked install (`install`), the owner's choice of 2026-12-14. Still open: the whole
+  suite runs only on 3.13 and 3.14; the README's unpinned install (`pip install -e .`, the newest of everything) is
+  not run (the claims audit).
+- [ ] **Claims audit** (the owner's choice, 2026-12-14): every claim in README and docs (Pythons, systems, CPUs,
+  extras, command examples) with the run that proves it; a report for the owner, then one commit per fix.
+- [ ] The GitHub workflow (manual only) has not run since 2026-10-13; its matrix now matches pyproject. Running it
+  once costs Actions minutes: the owner's call.
 
 ## Post-quantum evidence review (owner's decisions, 2026-12-11)
 
