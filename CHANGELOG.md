@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A name that is not UTF-8 no longer fails a whole index build (2026-12-15)
+- **Fixed:** on squashfs, QNX and UFS volumes (and any other reader the optical/archive build path lists), one file
+  name with a byte that is not UTF-8 made SQLite refuse the row and the whole volume's index build failed. Every
+  path, name and link is now escaped where the index stores it (`\uDCFF`), as NTFS and the other walked readers
+  already were. The engineering review's D-1004.
+
 ### Local CI: the free-space floor is the run's disk's (2026-12-14)
 - **Changed:** `tools/ci.py` keeps 30 GiB free on the disk a run writes to (`--runs`), not the checkout's; when they
   differ, the checkout's disk keeps 10 GiB. A run on an external drive could not start while the Mac's own disk was

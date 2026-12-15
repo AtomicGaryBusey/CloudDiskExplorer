@@ -157,6 +157,9 @@ class _Names:
         return info
 
 
+_NAME_COLUMNS = (0, 1, 2, 13)       # path, parent_path, name, link: escaped in Index._insert
+
+
 class Index:
     def __init__(self, path: Path):
         self.path = path
@@ -312,10 +315,16 @@ class Index:
         self.db.executescript(SCHEMA)
 
     def _insert(self, rows):
+        # Path, parent, name and link: a lone surrogate (a reader's surrogateescape of a byte that is not UTF-8)
+        # cannot be stored, and one such name failed the whole volume's build (squashfs, qnxfs, ufs, through
+        # _build_optical: the engineering review's D-1004, 2026-12-15). Escaped here, where every build's rows pass,
+        # as _walk already did for its own.
         # Times are ns since 1970 in SQLite's signed 64-bit INTEGER, which covers 1678-2262 only.
         # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
         # are stored exactly as decimal TEXT; readers accept both.
-        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 else v for i, v in enumerate(row)) for row in rows]
+        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18
+                      else escape_lone_surrogates(v) if i in _NAME_COLUMNS and isinstance(v, str) else v
+                      for i, v in enumerate(row)) for row in rows]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
             " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime, added)"
