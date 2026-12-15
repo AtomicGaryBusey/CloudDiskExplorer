@@ -180,15 +180,20 @@ def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeyp
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     found = {r["line"]: r for r in result.rows}
     assert found[1]["time"] is None and found[1]["kind"] is None               # nothing timed before it
-    assert found[3]["time"] == found[4]["time"] == found[2]["time"] == "2019-10-05T13:17:48.1234560Z"
+    # The MCP server's round r1216: a continuation's time column held the line before's, which misdated it. It has
+    # none; time_after and time_before bound it
+    assert found[2]["time"] == "2019-10-05T13:17:48.1234560Z"
+    assert found[3]["time"] is None and found[4]["time"] is None and found[3]["time_local"] is None
+    assert found[3]["time_after"] == found[4]["time_after"] == found[2]["time"] and found[2]["time_after"] is None
+    assert any("no time of their own" in n for n in result.notes)
     assert found[3]["kind"] == "continuation" and found[3]["year_from"] == "line 2's time (this line has none of its own)"
     assert found[4]["message"] == "#0 /var/www/html/index.php(3): f()"
     assert result.summary["continued"] == 2 and result.summary["without_time"] == 3
     # The cdexp MCP server's round 33: whose time each row has, said in a column of its own
-    assert [found[n]["time_from"] for n in (1, 2, 3, 4)] == [None, "this line", "previous line", "previous line"]
+    assert [found[n]["time_from"] for n in (1, 2, 3, 4)] == [None, "this line", "none of its own", "none of its own"]
     # and in words in the row's note (round 37)
-    assert found[3]["note"].startswith("time of the previous line (line 2): this line has none of its own; "
-                                       "written between it and line 5 (2019-10-05T13:17:50")
+    assert found[3]["note"].startswith("no time of its own: written after line 2 (2019-10-05T13:17:48.1234560Z) and "
+                                       "before line 5 (2019-10-05T13:17:50")
     assert "a CGI script's or child process's own output" in found[3]["note"]
     assert found[1]["note"] is None and found[2]["note"] is None
     # The MCP server's round r1203: the interval it was written in, as data too

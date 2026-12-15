@@ -5484,16 +5484,17 @@ def run_srum(session, opts, log) -> Result:
     return _simple_result("srum", SRUM_COLUMNS, rows)
 
 
-TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "time_before", "year_from", "kind", "host",
+TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "time_after", "time_before", "year_from", "kind",
+                    "host",
                     "program", "pid", "address", "user", "request", "status", "size", "referrer", "agent", "message",
                     "repeated", "collapsed", "last_time", "note"]
 def _continuation_note(ln) -> str:
     """A continuation line's note: whose time it has, and the interval it was written in."""
-    said = f"time of the previous line (line {ln.continued_from}): this line has none of its own"
+    said = f"no time of its own: written after line {ln.continued_from} ({cli._time_full(ln.time_ns)})"
     before = getattr(ln, "before", None)
     if before is None:
-        return said + "; written after it, no later bound in this file"
-    said += f"; written between it and line {before.number} ({cli._time_full(before.time_ns)})"
+        return said + ", no later bound in this file"
+    said += f" and before line {before.number} ({cli._time_full(before.time_ns)})"
     if getattr(ln, "after_kind", None) == "apache-error":
         said += (": in an Apache error log a line with no time is either the rest of the entry before it (a PHP "
                  "stack trace) or a CGI script's or child process's own output, written when it ran")
@@ -5689,12 +5690,17 @@ def run_text_logs(session, opts, log) -> Result:
                 if f.get("repeated"):
                     counts["repeated_lines"] = counts.get("repeated_lines", 0) + 1
                     counts["repeated_events"] = counts.get("repeated_events", 0) + f["repeated"]
+                # A continuation has no time of its own: it is given none, only the bounds it was written between
+                # (the MCP server's round r1216: the line before's time in its time column misdated it). It keeps
+                # that time inside, so a time window still finds it
+                own = ln.time_ns is not None and ln.kind != "continuation"
                 yield {"file": path, "line": ln.number,
-                       "time": cli._time_full(ln.time_ns) if ln.time_ns is not None else None,
-                       "time_local": ln.time_local,
-                       # whose time it is: a continuation's is the line before's (the cdexp MCP server's round 33)
-                       "time_from": None if ln.time_ns is None else "previous line" if ln.kind == "continuation"
+                       "time": cli._time_full(ln.time_ns) if own else None,
+                       "time_local": ln.time_local if ln.kind != "continuation" else None,
+                       # whose time it is (the cdexp MCP server's round 33)
+                       "time_from": None if ln.time_ns is None else "none of its own" if ln.kind == "continuation"
                        else "this line",
+                       "time_after": cli._time_full(ln.time_ns) if ln.kind == "continuation" else None,
                        "time_before": cli._time_full(ln.before.time_ns)
                        if ln.kind == "continuation" and getattr(ln, "before", None) is not None else None,
                        "year_from": ln.year_from, "kind": ln.kind,
@@ -5712,6 +5718,10 @@ def run_text_logs(session, opts, log) -> Result:
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
                             f"in the volume's zone, {zone_name or 'unknown'}); year_from says what the year rests on")
+        if counts.get("continued"):
+            result.notes.append(f"{counts['continued']} line(s) with no time of their own (the rest of the entry "
+                                f"before, or output written while it ran) have none in time: time_after and "
+                                f"time_before give the times they were written between")
         if counts.get("repeated_lines"):
             result.notes.append(f"{counts['repeated_lines']} line(s) shown are syslog's \"last message repeated N "
                                 f"times\" (the line before it, whose program and names such a row is given) or "

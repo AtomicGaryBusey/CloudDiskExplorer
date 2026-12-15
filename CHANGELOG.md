@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: a line with no time of its own is given none (2026-12-15)
+- **Changed:** a continuation line (the rest of an entry, or output written while it ran) showed the line before's
+  time in its `time` column, which misdated it. Its `time` and `time_local` are now empty, a new `time_after` column
+  gives the time it was written after (beside `time_before`), and `time_from` says "none of its own". A time window
+  still finds it. From the MCP server's evaluation round r1216.
+
 ### APFS: compressed files over 64 KiB kept in their attribute read right everywhere (2026-12-15)
 - **Fixed:** the earlier fix for compressed files stored whole in their attribute (a read past the first 64 KiB gave
   the first bytes again) did not apply where Apple's lzfse library is missing, such as Windows on Arm, nor to zlib,
