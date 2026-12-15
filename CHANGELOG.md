@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Export: a name too long to check no longer stops it on Python 3.11-3.13 (2026-12-15)
+- **Fixed:** on Python 3.11-3.13, checking whether a long output name was already taken raised "File name too long"
+  where 3.14 answers no; it is now taken as not there (the copy is still created exclusively, never over a file).
+  Found by the Linux session's tier 2 of stable-20261215, in the `pythons` step.
+
 ### GUI API: a regex that could run without end is refused (2026-12-15)
 - **Fixed (security):** `grep`'s `regex` and `unified-log`'s `grep` ran any pattern, and a GUI job cannot be
   cancelled inside one match, so `(a+)+b` could hold a worker. The API now refuses nested repetition, an alternation

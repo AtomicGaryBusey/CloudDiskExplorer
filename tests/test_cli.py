@@ -531,3 +531,24 @@ def test_a_csv_report_written_to_a_file_starts_with_a_bom_for_excel(tmp_path, ca
     assert capsysbinary.readouterr().out == written[3:]
     cli._emit(Result(), "json", str(tmp_path / "report.json"))
     assert not (tmp_path / "report.json").read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_a_name_too_long_to_stat_is_not_there_on_every_python(tmp_path, monkeypatch):
+    """The Linux session's tier 2 of stable-20261215: on Python 3.11-3.13, Path.exists() raises ENAMETOOLONG (3.14
+    says False), so checking Windows' 255 UTF-16 units on ext4 raised out of safe_destination. A name the file system
+    will not stat is not there; the copy is still created exclusively."""
+    import errno
+    import pathlib
+
+    from cdexp import files
+
+    real = pathlib.Path.exists
+
+    def exists_as_311(self, *args, **kwargs):          # 3.11-3.13: only ENOENT, ENOTDIR, EBADF, ELOOP give False
+        if len(self.name.encode("utf-8")) > 255:
+            raise OSError(errno.ENAMETOOLONG, "File name too long", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "exists", exists_as_311)
+    path = files.safe_destination(tmp_path, _entry("/" + "Ж" * 300 + "a.docx"), {}, windows=True)
+    assert files._name_length(path.name, True) <= 255 and path.suffix == ".docx"

@@ -1174,7 +1174,14 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
     def there(candidate: Path) -> bool:
         if anchor is not None:
             return anchor.kind(candidate.relative_to(root).parts) is not None
-        return io_path(candidate).exists()
+        try:
+            return io_path(candidate).exists()
+        except OSError:
+            # a name this file system refuses to stat (too long: Windows' 255 UTF-16 units checked on ext4 or APFS)
+            # is not there. Python 3.14's exists() says False for any OSError, 3.11-3.13's only for four, so the same
+            # export raised on those (the Linux session's tier 2 of stable-20261215). Nothing is overwritten on this
+            # say-so: the copy is created exclusively (private.create, O_EXCL)
+            return False
     if windows is None:
         windows = os.name == "nt"
     original = [p for p in str(entry["path"]).split("/") if p]
