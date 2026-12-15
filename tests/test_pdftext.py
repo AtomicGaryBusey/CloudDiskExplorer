@@ -164,3 +164,30 @@ def test_cmap_work_is_counted_per_document_and_codes_are_short(monkeypatch):
     monkeypatch.setattr(pdftext, "MAX_FONTS", 2)
     meta = pdfmeta.read(_pdf(objects))
     assert meta["text_preview"] == "XX" and "more than 2 fonts" in meta["text_note"]
+
+
+def test_inline_fonts_in_two_forms_are_two_fonts():
+    """The engineering review's D-405 (2026-12-15): a font written inline in a form's resources was cached by the
+    id() of its parsed dict, which is freed when the form has been read; CPython reuses the id for the next form's,
+    so the next form got the earlier one's font and decoded its text with the earlier ToUnicode map."""
+    objects = {1: b"<< /Type /Catalog /Pages 2 0 R >>", 2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"}
+    names = []
+    for n, letter in enumerate((b"0041", b"0042", b"0043", b"0044", b"0045", b"0046")):
+        form, cmap = 10 + 2 * n, 11 + 2 * n
+        names.append(b"/X%d %d 0 R" % (n, form))
+        objects[form] = _stream(b"BT /F1 9 Tf <01> Tj ET", extra=b" /Type /XObject /Subtype /Form /Resources << "
+                                b"/Font << /F1 << /Type /Font /Subtype /Type0 /ToUnicode %d 0 R >> >> >>" % cmap)
+        objects[cmap] = _stream(b"1 beginbfchar <01> <" + letter + b"> endbfchar")
+    objects[3] = b"<< /Type /Page /Contents 4 0 R /Resources << /XObject << " + b" ".join(names) + b" >> >> >>"
+    objects[4] = _stream(b" ".join(b"/X%d Do" % n for n in range(6)))
+    assert pdfmeta.read(_pdf(objects))["text_preview"].split() == ["A", "B", "C", "D", "E", "F"]
+    # CPython seldom reuses the id here (each form's dict is still held while the next is parsed), so the reuse is
+    # forced: with every id the same, a key by id would give every form the first font
+    import builtins
+    from cdexp import pdftext
+    try:
+        builtins_id, builtins.id = builtins.id, lambda obj: 1
+        assert pdfmeta.read(_pdf(objects))["text_preview"].split() == ["A", "B", "C", "D", "E", "F"]
+    finally:
+        builtins.id = builtins_id
+    assert pdftext._typed({"Encoding": pdftext.Name("X")}) != pdftext._typed({"Encoding": "X"})

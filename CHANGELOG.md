@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### doc-meta (PDF): each inline font decodes its own text (2026-12-15)
+- **Fixed:** a font written inline in a page's or form's resources was cached by Python's id of the dictionary
+  holding it. Once that dictionary is freed the id can be reused, and a later page or form would then decode its
+  text with the earlier font's character map. Inline fonts are now cached by their content. The engineering
+  review's D-405 (not seen to happen in our runs, so the test forces the id reuse).
+
 ### doc-meta (PDF): an update that packs a newer Info or catalog wins (2026-12-15)
 - **Fixed:** a PDF updated in place, whose update put a newer Info dictionary (or catalog, and so XMP) in an object
   stream, was reported with the older plain values, and the newer ones were not listed at all. Plain and packed

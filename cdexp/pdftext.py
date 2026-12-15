@@ -16,6 +16,7 @@ characters are found.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import zlib
 
@@ -323,6 +324,17 @@ class _Font:
         return "".join(out)
 
 
+def _typed(value, depth: int = 0) -> str:
+    """An object as text that keeps its type: a name /X and a string (X) differ, as they do to a font."""
+    if depth > MAX_DEPTH:
+        return "..."
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{_typed(k, depth + 1)}:{_typed(v, depth + 1)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_typed(v, depth + 1) for v in value) + "]"
+    return f"{type(value).__name__}{value!r}"
+
+
 def _pages(catalog: dict, body_of):
     """(page dictionary, its resources) in page order, each node once, inherited resources passed down."""
     root = _resolve(catalog.get("Pages"), body_of)
@@ -367,7 +379,11 @@ def text(catalog_body: bytes, body_of, budget: list, want: int) -> tuple[str | N
         """A font by the resource name a content stream gives it, cached by its object (a name means a different
         font on another page or in another form)."""
         value = font_dict.get(name)
-        key = tuple(value) if isinstance(value, Ref) else ("inline", id(font_dict), name)
+        # an inline font by what it says, not the id() of the dict holding it: that dict is freed after its page or
+        # form, and an id can be reused for a later one's, which would then decode with this font's map (the
+        # engineering review's D-405). Two identical inline fonts decode the same, so sharing one is right
+        key = tuple(value) if isinstance(value, Ref) else \
+            ("inline", hashlib.sha256(_typed(value).encode("utf-8", "replace")).hexdigest())
         if key not in fonts:
             if len(fonts) >= MAX_FONTS:
                 notes.add(f"more than {MAX_FONTS} fonts: the text of the rest is not read")
