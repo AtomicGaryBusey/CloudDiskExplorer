@@ -366,7 +366,9 @@ def test_parent_found_next_to_a_url_keeps_the_query(windows, env):  # noqa: F811
     finally:
         server.shutdown()
         server.server_close()
-    assert cli._describe(f"chain:{url}+x") == f"chain:http://127.0.0.1:{server.server_port}/disks/vhd-child.vhd+x"
+    # a signed URL's query runs to the end of the source as shown: what follows it (+x) goes with it, as a signature
+    # can hold + and / (the engineering review's D-304, 7a05232a; this line, older, was missed then)
+    assert cli._describe(f"chain:{url}+x") == f"chain:http://127.0.0.1:{server.server_port}/disks/vhd-child.vhd"
 
 
 def test_gui_opens_a_chain(windows, env, server):  # noqa: F811
