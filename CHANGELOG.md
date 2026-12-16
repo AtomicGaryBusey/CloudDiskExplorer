@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### validate: a test pytest cannot find is not mistaken for another of a longer name (2026-12-16)
+- **Fixed:** `cdexp validate` matched the tests pytest reported it could not find by part of their name, so
+  `test_x_2` missing also marked `test_x` as not run. Names are matched whole. The engineering review's D-214 (a low).
+
 ### Case record: a line's number and link are read exactly as cdexp writes them (2026-12-16)
 - **Fixed:** `case verify` (and the next line written) took a line numbered `true`, `1.0` or `"1"` for line 1, and did
   not check that a line's link to the one before is a SHA-256 hash. The chain itself was always checked, so no line

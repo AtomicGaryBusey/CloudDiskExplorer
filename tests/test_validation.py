@@ -219,3 +219,18 @@ def test_a_test_that_cannot_be_collected_costs_its_requirement_not_the_run(tmp_p
     assert any("not collected on this platform" in a and "no collectors" in a for a in report["anomalies"])
     assert list(report["procedure"]["not_collected"]) == [f"tests/{skipped_file.name}::test_never_collected"]
     assert any("could not be collected" in line for line in said)
+
+
+def test_an_uncollectable_node_is_matched_whole():
+    """The engineering review's D-214 (2026-12-15): _uncollectable matched with a plain substring, so pytest saying it
+    could not find test_x_2 marked test_x uncollectable too. A node matches only whole, at the end of the path pytest
+    shows (either separator), with or without a note after it."""
+    output = "\n".join([
+        "ERROR: not found: /repo/tests/test_a.py::test_x_2",
+        "(no match in any of [<Module test_a.py>])",
+        "ERROR: found no collectors for C:\\repo\\tests\\test_b.py::test_y (the module is not there)",
+    ])
+    nodes = ["tests/test_a.py::test_x", "tests/test_a.py::test_x_2", "tests/test_b.py::test_y",
+             "tests/test_b.py::test_y_extra"]
+    found = validation._uncollectable(output, nodes)
+    assert set(found) == {"tests/test_a.py::test_x_2", "tests/test_b.py::test_y"}, found

@@ -981,7 +981,9 @@ def _uncollectable(output: str, nodes: list[str]) -> dict[str, str]:
             continue
         shown = line.replace("\\", "/")
         for node in nodes:
-            if node in shown and node not in found:
+            # the node whole, at the end of the path pytest shows: a plain "in" took test_x for test_x_2 (the
+            # engineering review's D-214)
+            if node not in found and re.search(r"(?:^|[\s/])" + re.escape(node) + r"(?=$|\s|\()", shown):
                 found[node] = " ".join(line.split())[:300]
     return found
 
