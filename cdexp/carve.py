@@ -86,6 +86,55 @@ def command(program: str, image: Path, out: Path, types) -> list[str]:
     return [program, "/log", "/d", str(out / "carved"), "/cmd", str(image), ",".join(options + ["search"])]
 
 
+OUTPUT_KEPT = 64 << 10     # the end of PhotoRec's output kept, for a failure's message
+POLL_SECONDS = 0.5
+
+
+def run_photorec(argv: list[str], cwd: Path, stop, log) -> tuple[int, str]:
+    """PhotoRec run to its end, or stopped: (its exit status, the last OUTPUT_KEPT characters it printed). `stop` (a
+    threading.Event, the GUI job's cancel request) is polled while it runs; when it is set, PhotoRec is terminated,
+    then killed if it does not end, and reaped, and `log` is called, which ends the job as cancelled (Codex's carve
+    review, C2: a blocking run could not be cancelled, and a cancelled job could finish as done)."""
+    import collections
+    import threading
+
+    proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            env=_environment())
+    kept: collections.deque = collections.deque()
+    size = [0]
+
+    def drain():            # its output read as it comes, only the end kept: never an unbounded buffer
+        for chunk in iter(lambda: proc.stdout.read(4096), b""):
+            kept.append(chunk)
+            size[0] += len(chunk)
+            while size[0] > OUTPUT_KEPT and len(kept) > 1:
+                size[0] -= len(kept.popleft())
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        while proc.poll() is None:
+            if stop is not None and stop.is_set():
+                break
+            try:
+                proc.wait(timeout=POLL_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        reader.join(timeout=10)
+        proc.stdout.close()
+    if stop is not None and stop.is_set():
+        log("PhotoRec stopped: the carve was cancelled")     # the GUI's log ends a cancelled job here
+        raise CarveError("cancelled while PhotoRec ran")
+    return proc.returncode, b"".join(kept).decode("utf-8", "replace")
+
+
 def report(folder: Path) -> list[Carved]:
     """The files PhotoRec carved into `folder`, from its report.xml (DFXML): each one's name, size and byte runs in
     PhotoRec's input. Names are PhotoRec's own (f0000001.jpg); a name of another form is refused, not used."""
@@ -254,10 +303,9 @@ def run(session, opts, log, out_dir: Path):
             write_raw(fh, size, image, log, keep)
         argv = command(program, image, out_dir, types)
         log(f"running {tool}: {' '.join(cli._printable(a) for a in argv)}")
-        done = subprocess.run(argv, cwd=out_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-                              stdin=subprocess.DEVNULL, env=_environment())
-        if done.returncode != 0:
-            raise CarveError(f"PhotoRec exited with status {done.returncode}: {cli._printable(done.stderr[-500:])}")
+        returncode, tail = run_photorec(argv, out_dir, getattr(opts, "stop", None), log)
+        if returncode != 0:
+            raise CarveError(f"PhotoRec exited with status {returncode}: {cli._printable(tail[-500:])}")
     finally:
         if not direct:
             image.unlink(missing_ok=True)

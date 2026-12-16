@@ -142,11 +142,12 @@ TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}
 DIFF_CHANGES = {"added", "removed", "modified", "moved", "deleted"}
 
 
-def _carve(session, opts, log):
+def _carve(session, opts, log, job=None):
     """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused), a
     held folder that changed as export's 409 output_changed."""
     from .. import carve
 
+    opts.stop = job.cancel_requested if job is not None else None    # PhotoRec polled, and stopped on a cancel
     try:
         return carve.run(session, opts, log, Path(opts.out))
     except carve.CarveError as exc:
@@ -844,12 +845,14 @@ class Analyses:
                                  lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
             opts = self._options(kind, body)
             if kind == "carve":
-                opts.anchor = app._output_anchor(Path(opts.out), body)     # output_identity, as export's
+                # every refusal before the folder is opened, and the folder closed if the job never takes it
+                # (Codex's carve review, C3: a disk-level free_only refusal left it open)
                 if opts.free_only:
                     raise ApiError(400, "free_only carves a volume's free space: ask it of a volume", "bad_request")
                 whole = types.SimpleNamespace(disk=DiskView(disk_state.disk), source=disk_state.source, volume=None)
-                return self._run(f"Carve {name}", "carve", name, None,
-                                 lambda job, log: _carve(whole, opts, log))
+                opts.anchor = app._output_anchor(Path(opts.out), body)     # output_identity, as export's
+                return self._run_holding(opts, f"Carve {name}", "carve", name, None,
+                                         lambda job, log: _carve(whole, opts, log, job))
             if kind == "check-image":
                 return self._run(f"Check image {name}", "check-image", name, None,
                                  lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log,
@@ -879,8 +882,6 @@ class Analyses:
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)
         opts = self._options(kind, body)
-        if kind == "carve":
-            opts.anchor = app._output_anchor(Path(opts.out), body)        # output_identity, as export's
         title = {"carve": "Carve", "check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
@@ -909,7 +910,7 @@ class Analyses:
             job.sessions = [session]
             if kind == "carve":
                 opts.volume = label
-                return _carve(session, opts, log)
+                return _carve(session, opts, log, job)
             if kind == "check-volume":
                 return ops.run_check_volume(session, opts, log)
             if kind == "check-times":
@@ -1039,7 +1040,19 @@ class Analyses:
             if kind == "timeline":
                 return ops.run_timeline(session, opts, log)
             return ops.run_collect_dry(session, opts)
+        if kind == "carve":
+            opts.anchor = app._output_anchor(Path(opts.out), body)        # output_identity, as export's
+            return self._run_holding(opts, title, kind, name, label, work)
         return self._run(title, kind, name, label, work)
+
+    def _run_holding(self, opts, *args) -> dict:
+        """_run, the held output folder (opts.anchor) closed if the job is not started: _carve closes it once it is."""
+        try:
+            return self._run(*args)
+        except BaseException:
+            if getattr(opts, "anchor", None) is not None:
+                opts.anchor.close()
+            raise
 
     def _run(self, title: str, kind: str, name: str, label: str | None, build) -> dict:
         def work(job: Job) -> str:

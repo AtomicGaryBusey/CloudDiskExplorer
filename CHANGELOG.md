@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: a cancel stops PhotoRec; its output capped; refusals before the folder is held (2026-12-16)
+- **Fixed:** a carve could not be cancelled while PhotoRec ran, and a cancelled job could finish as done. PhotoRec is
+  now polled, and stopped and reaped on a cancel; only the last 64 KiB of its output is kept. Through the GUI API a
+  disk-level `free_only` carve is refused before its output folder is opened, and the folder is closed if the job
+  does not start. From Codex's review of carving (C2, C3).
+
 ### Windows: dedup's and ReFS index slack's folders and removals by the long path form (2026-12-15)
 - **Fixed:** the folders `dedup` and ReFS `index-slack` make for their extractions, and the partial files they remove,
   were still named by plain paths, so they failed past 260 characters on Windows; they go through the long form now,

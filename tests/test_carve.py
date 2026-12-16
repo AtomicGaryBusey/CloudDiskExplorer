@@ -12,6 +12,7 @@ import os
 import shutil
 import struct
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -338,3 +339,45 @@ def test_free_only_needs_a_volume_of_ext_or_ntfs_and_gives_bytes(tmp_path, monke
     assert len(written) == len(data) and written[1024:1536] == data[1024:1536]
     assert written[8192:8292] == data[8192:8292] and written[:1024] == bytes(1024)
     assert written[1536:8192] == bytes(6656) and written[8292:] == bytes(len(data) - 8292)
+
+
+def test_photorec_is_stopped_on_a_cancel_and_its_output_is_capped(tmp_path):
+    """Codex's carve review (C2, 2026-12-15): PhotoRec ran in a blocking subprocess.run, so cancelling a carve did not
+    stop it and the job could finish as done, and its whole output was held. It is polled now: on a cancel it is
+    terminated and reaped, the log is told (the GUI's ends the job as cancelled), and only the end of its output is
+    kept. A stand-in that sleeps, and one that prints far more than is kept."""
+    import sys
+    import threading
+    import time
+
+    sleeper = tmp_path / "sleeper.py"
+    sleeper.write_text("import time\nprint('started', flush=True)\ntime.sleep(600)\n", encoding="utf-8")
+    stop, told = threading.Event(), []
+    threading.Timer(1.0, stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(carve.CarveError, match="cancelled"):
+        carve.run_photorec([sys.executable, str(sleeper)], tmp_path, stop, told.append)
+    assert time.monotonic() - started < 30 and told == ["PhotoRec stopped: the carve was cancelled"]
+    loud = tmp_path / "loud.py"
+    loud.write_text("import sys\nfor _ in range(4000): sys.stdout.write('x' * 1023 + '\\n')\nsys.exit(3)\n",
+                    encoding="utf-8")
+    code, tail = carve.run_photorec([sys.executable, str(loud)], tmp_path, None, told.append)
+    assert code == 3 and 0 < len(tail) <= carve.OUTPUT_KEPT + 4096 and tail.endswith("x\n")
+
+
+def test_a_disk_level_free_only_carve_is_refused_before_its_folder_is_opened(monkeypatch, tmp_path):
+    """Codex's carve review (C3): the disk-level free_only refusal came after the output folder was opened, which
+    was then never closed. The refusal now comes first; the folder is opened only for a job that will start."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    opened = []
+    app = types.SimpleNamespace(_output_anchor=lambda path, body: opened.append(path),
+                                disk_info=lambda name: {"volumes": []},
+                                library=types.SimpleNamespace(disk=lambda name: types.SimpleNamespace(disk=None,
+                                                                                                      source="x")))
+    analyses = analysis.Analyses.__new__(analysis.Analyses)
+    analyses.app = app
+    with pytest.raises(ApiError, match="ask it of a volume"):
+        analyses.start("d", None, "carve", {"out": str(tmp_path), "free_only": True, "output_identity": {}})
+    assert opened == []
