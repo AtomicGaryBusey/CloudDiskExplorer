@@ -4874,18 +4874,10 @@ def cmd_reg(args):
     # by path, the live logs were taken for a deleted hive named @REF, and an old-format log's pages are applied
     # with no sequence check, so another hive's pages could patch it (the engineering review's D-711). The logs used
     # are named in the output.
-    logs, used, log_notes = [], [], []
-    for suffix in (".LOG", ".LOG1", ".LOG2"):
-        found = [r for r in session.index.lookup_all(row["path"] + suffix, case_insensitive=session.case_insensitive)
-                 if r["kind"] == "file" and bool(r["deleted"]) == bool(row["deleted"]) and r["size"]]
-        if len(found) > 1:
-            log_notes.append(f"{len(found)} {'deleted ' if row['deleted'] else ''}{suffix} files share this hive's "
-                             f"path: none replayed, as which belongs to it cannot be told (refs "
-                             f"{', '.join(str(r['ref']) for r in found)})")
-            continue
-        if found:
-            logs.append(b"".join(files.stream(session.volume, session.disk, found[0])))
-            used.append({"path": found[0]["path"], "ref": found[0]["ref"], "deleted": bool(found[0]["deleted"])})
+    # capped as the hive is (2 GiB): a crafted log's size, read whole, could exhaust memory (our commit security review)
+    log_rows, log_notes = registry.log_entries(session.index, row, session.case_insensitive, 2 << 30)
+    logs = [b"".join(files.stream(session.volume, session.disk, r)) for r in log_rows]
+    used = [{"path": r["path"], "ref": r["ref"], "deleted": bool(r["deleted"])} for r in log_rows]
     try:
         hive, replayed = registry.open_hive(primary, logs, bool(getattr(args, "apply_unordered_logs", False)))
         key = registry.key_json(hive, args.key or "", segments=getattr(args, "segments", None))

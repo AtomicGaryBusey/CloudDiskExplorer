@@ -558,3 +558,26 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
     if segments is not None:
         found["segments"] = parts
     return found
+
+
+def log_entries(index, row, case_insensitive: bool = True, max_size: int | None = None) -> tuple[list, list[str]]:
+    """The index entries of a hive's transaction logs (.LOG, .LOG1, .LOG2), each taken only in the hive's own state
+    (a deleted hive's deleted ones, a live hive's live ones), and notes. By path, the live logs were taken for a deleted
+    hive, and an old-format log's pages are applied with no sequence check, so another hive's pages could patch it (the
+    engineering review's D-711). Two candidates for one suffix: none taken, said."""
+    found_rows, notes = [], []
+    for suffix in (".LOG", ".LOG1", ".LOG2"):
+        found = [r for r in index.lookup_all(row["path"] + suffix, case_insensitive=case_insensitive)
+                 if r["kind"] == "file" and bool(r["deleted"]) == bool(row["deleted"]) and r["size"]]
+        large = [r for r in found if max_size is not None and r["size"] > max_size]
+        if large:       # said, never left out in silence (our commit security review of 328976f7)
+            notes.append(f"{suffix} ({large[0]['size']} bytes) not replayed: larger than the {max_size} bytes a log "
+                         f"is read to")
+            found = [r for r in found if r not in large]
+        if len(found) > 1:
+            notes.append(f"{len(found)} {'deleted ' if row['deleted'] else ''}{suffix} files share this hive's path: "
+                         f"none replayed, as which belongs to it cannot be told (refs "
+                         f"{', '.join(str(r['ref']) for r in found)})")
+        elif found:
+            found_rows.append(found[0])
+    return found_rows, notes

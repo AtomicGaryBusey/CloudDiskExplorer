@@ -147,13 +147,11 @@ def location(path: str) -> str:
 def load_hive(volume, disk, index, row):
     """(dissect.regf hive, registry.Replay, the paths of the logs used) for a hive file and its transaction logs."""
     primary = _read(volume, disk, row, MAX_HIVE_READ)
-    logs, log_paths = [], []
-    for suffix in (".LOG", ".LOG1", ".LOG2"):
-        log_row = _lookup(index, row["path"] + suffix)
-        if log_row is not None and log_row["kind"] == "file" and log_row["size"]:
-            logs.append(_read(volume, disk, log_row, MAX_HIVE_READ))
-            log_paths.append(log_row["path"])
+    log_rows, log_notes = registry.log_entries(index, row, True, MAX_HIVE_READ)     # its own state's (D-711)
+    logs = [_read(volume, disk, r, MAX_HIVE_READ) for r in log_rows]
+    log_paths = [r["path"] for r in log_rows]
     hive, replayed = registry.open_hive(primary, logs)
+    replayed.notes[:0] = log_notes
     return hive, replayed, log_paths
 
 

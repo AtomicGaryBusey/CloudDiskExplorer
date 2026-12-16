@@ -1844,13 +1844,11 @@ class App:
                 disk = state.disk_state.disk
                 try:
                     primary = b"".join(files.stream(volume, disk, row))
-                    logs = []
-                    for suffix in (".LOG", ".LOG1", ".LOG2"):
-                        found = [r for r in index.lookup_all(row["path"] + suffix, case_insensitive=True)
-                                 if not r["deleted"] and r["kind"] == "file" and 0 < r["size"] <= MAX_HIVE]
-                        if found:
-                            logs.append(b"".join(files.stream(volume, disk, found[0])))
+                    # the hive's own logs, in its own state (a deleted hive's deleted ones: D-711)
+                    log_rows, log_notes = registry.log_entries(index, row, True, MAX_HIVE)
+                    logs = [b"".join(files.stream(volume, disk, r)) for r in log_rows]
                     cached = registry.open_hive(primary, logs, unordered)
+                    cached[1].notes[:0] = log_notes
                 except (registry.HiveError, files.ContentsUnavailable) as exc:
                     raise ApiError(422, scrub(str(exc)), "unreadable") from None
             self._hives[cache_key] = cached

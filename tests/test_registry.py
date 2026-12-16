@@ -774,3 +774,7 @@ def test_a_deleted_hives_logs_are_its_own_deleted_ones_and_named(monkeypatch, ca
     assert streamed == [90, 92] and given == [1]                        # the hive, and its own deleted .LOG1 only
     assert out["replay"]["logs"] == [{"path": "/NTUSER.DAT.LOG1", "ref": 92, "deleted": True}]
     assert any(".LOG2 files share this hive's path: none replayed" in n for n in out["replay"]["notes"])
+    big = {"kind": "file", "size": 3 << 30, "path": "/NTUSER.DAT.LOG", "deleted": 1, "ref": 95}
+    rows, notes = registry.log_entries(SimpleNamespace(lookup_all=lambda p, case_insensitive=True:
+                                                       [big] if p.endswith(".LOG") else []), primary, True, 2 << 30)
+    assert rows == [] and notes and "not replayed: larger than" in notes[0]       # left out, and said
