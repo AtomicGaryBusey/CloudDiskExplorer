@@ -483,7 +483,9 @@ def test_image_block_map_hashes_in_several_algorithms_each_their_own_verdict(set
              f"    aff4:dependentStream <{stream.urn}> .\n"
              f'<{image_urn}> aff4:hash "{block_map}"^^aff4:blockMapHashSHA512 ;\n'
              f'    aff4:hash "{hashlib.md5(parts).hexdigest()}"^^aff4:blockMapHashMD5 ;\n'
-             f'    aff4:hash "{"0" * 64}"^^aff4:blockMapHashWHIRLPOOL .\n')
+             f'    aff4:hash "{"0" * 64}"^^aff4:blockMapHashWHIRLPOOL ;\n'
+             f'    aff4:hash "{"1" * 128}"^^aff4:blockMapHashSHA512 ;\n'      # a wrong one, then a right one again
+             f'    aff4:hash "{block_map.upper()}"^^aff4:blockMapHashSHA512 .\n')
     path = tmp_path / "several.aff4"
     with zipfile.ZipFile(path, "w") as out:
         for info in src.infolist():
@@ -495,6 +497,8 @@ def test_image_block_map_hashes_in_several_algorithms_each_their_own_verdict(set
     src.close()
     summary = _check_summary(path, "several")
     found = {k: v for k, v in summary.items() if k.startswith("image hash (block-map")}
-    assert sum(v == "matches" for v in found.values()) == 2, found                 # SHA-512 and MD5, each its own
+    assert sum(v == "matches" for v in found.values()) == 3, found                 # SHA-512 twice and MD5
     assert any(v.startswith("not checked") and "WHIRLPOOL" in v for v in found.values()), found
-    assert not any(v.startswith("DIFFERS") for v in found.values()), found
+    # our commit security review of d355197b: each value its own verdict, so a later "matches" hides no DIFFERS
+    assert sum(v.startswith("DIFFERS") for v in found.values()) == 1 and len(found) == 5, found
+    assert summary["verified"] is False

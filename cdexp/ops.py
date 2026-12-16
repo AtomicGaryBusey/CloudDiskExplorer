@@ -13004,30 +13004,34 @@ def _check_aff4(image, log, volumes) -> Result:
     # Each image-level block-map hash in its own algorithm, under its own verdict: an unknown algorithm raised
     # KeyError and ended the check, and a second value in another algorithm was compared with the first one's hash,
     # a false DIFFERS overwriting the shared verdict (the engineering review's D-721)
-    seen_algos: set = set()
-    for value in [v for v in image.image.get(AFF4 + "hash", []) if isinstance(v, Literal)
-                  and "blockmaphash" in str(v.datatype or "").lower()]:
-        if not block_maps:
-            continue
+    # Each key its own (a running number): a later value under a shared key overwrote an earlier verdict, a "matches"
+    # able to hide a DIFFERS; each algorithm's hash made once and reused; at most MAX_IMAGE_HASHES values checked
+    # (our commit security review of d355197b)
+    computed_by_algo: dict = {}
+    values = [v for v in image.image.get(AFF4 + "hash", []) if isinstance(v, Literal)
+              and "blockmaphash" in str(v.datatype or "").lower()] if block_maps else []
+    for number, value in enumerate(values[:MAX_IMAGE_HASHES]):
         algo = kind(value)
-        key = "image hash (block-map)" if not seen_algos else f"image hash (block-map, {algo or 'unknown'})"
+        key = "image hash (block-map)" if number == 0 else f"image hash (block-map, {algo or 'unknown'}, {number + 1})"
         if algo is None:
             verdicts[key] = (f"not checked (its algorithm, "
                              f"{cli._printable(str(getattr(value, 'datatype', '')).rpartition('#')[2])[:40]}, is not one "
                              f"cdexp computes)")
             continue
-        if algo in seen_algos:
-            key = f"image hash (block-map, {algo}, another value)"
-        seen_algos.add(algo)
-        parts = [block_map_hash(local, node, names[algo]) for _, (local, node) in sorted(block_maps.items())]
-        if len(parts) == 1:
-            got = parts[0].hexdigest()
-        else:                           # a striped set: over each container's, ordered by map URN (as pyaff4)
-            top = hashlib.new(names[algo], usedforsecurity=False)
-            for part in parts:
-                top.update(part.digest())
-            got = top.hexdigest()
+        if algo not in computed_by_algo:
+            parts = [block_map_hash(local, node, names[algo]) for _, (local, node) in sorted(block_maps.items())]
+            if len(parts) == 1:
+                computed_by_algo[algo] = parts[0].hexdigest()
+            else:                       # a striped set: over each container's, ordered by map URN (as pyaff4)
+                top = hashlib.new(names[algo], usedforsecurity=False)
+                for part in parts:
+                    top.update(part.digest())
+                computed_by_algo[algo] = top.hexdigest()
+        got = computed_by_algo[algo]
         verdicts[key] = "matches" if got == str(value).lower() else f"DIFFERS (stored {str(value).lower()})"
+    if len(values) > MAX_IMAGE_HASHES:
+        verdicts["image hash (block-map), the rest"] = (f"not checked: {len(values) - MAX_IMAGE_HASHES} more value(s) "
+                                                        f"past the first {MAX_IMAGE_HASHES}")
     unreadable = 0
     if isinstance(image.data, _Map):
         for start, n, _, target in image.data.entries:
@@ -13070,6 +13074,9 @@ def _check_aff4(image, log, volumes) -> Result:
 
 PROGRESS_SECONDS = 5           # check-image's progress (and a GUI job's cancel) at least this often
 CHECK_BATCH = 1024             # chunks fetched ahead at once by check-image
+
+
+MAX_IMAGE_HASHES = 32        # an AFF4 image's image-level block-map hash values checked (a crafted one can hold many)
 
 
 def run_check_image(disk, opts, log, volumes=None) -> Result:
