@@ -141,6 +141,39 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261215b: b94497f7 (named 2026-12-15)
+
+The twelfth named build: the MCP server's evaluation round r1216 (the owner's picks: continuation times, the zone
+label, the WebCache and Recycle Bin notes, IE copies and `--visits-once`, clock verdicts and inferred windows, carve
+over the GUI API, mail store numbers) and the engineering review's fixes since `stable-20261215`. Commit
+`b94497f7a18edc7c148c8328a693f61e855dd274`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --runs` on the external drive "Agent Backup" (the internal disk was under 30 GiB), dRAID maps named | 4,590 passed, 1 failed (below), 0 errors, 40 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261215`'s | 560 of 560 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 184 passed each; locked and unpinned installs passed | 2 h 2 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, Postgres given | 4,588 passed, 1 failed (below), 0 errors, skips the same 23 lines as `stable-20261215`'s, 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 183 passed, 1 skipped each (a POSIX-modes test); both installs passed | 90 min |
+
+**The one failure, on both machines, is a stale test, not a defect.** `test_vhdx.py::test_parent_found_next_to_a_url_keeps_the_query`
+asserted that `_describe("chain:URL?QUERY+x")` keeps `+x`. `7a05232a` (the engineering review's D-304) redacts a
+signed URL's query to the end of the source on purpose, a signature holding `+` and `/`, and that commit's lane did
+not run `test_vhdx.py`. The code is right; the test is corrected after the tag (`f5c9e2e4`). The owner chose to name
+this commit with it (2026-12-15).
+
+**Windows checks of this build's security changes** (Windows x64, direct probes): extracted files and their manifests
+(D-301) get the private access list, at 353 and 359 characters too; folders made for them inherit the output folder's
+list (made private after this build, the owner's choice). D-310's `--password-file` and `--password-stdin` work for
+ASCII secrets; UTF-16 files, a byte order mark and non-ASCII standard input did not, fixed after this build
+(`27ae1f40`). Windows 11 ARM64's per-commit set passed at this commit (753 passed, 0 failed).
+
+**Carving over the API is in this build with open gaps** (Codex's review, 20261215T2337Z, needs changes): PhotoRec
+cannot be cancelled while it runs, and its files and the input copy are written by path between the folder checks.
+Only the local GUI client reaches cdexp's carve route; the MCP pair refuses carving unless `CDEXP_MCP_CARVE=1`.
+The fixes (cancellation, a private staging folder, free space and an output cap) come in a later build.
+
+**Its pair** is the MCP server's candidate tested against it (macOS: 7,730 passed, 39 skipped); named by the MCP lead.
+
+Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+
 ### stable-20261215: b5d092d2 (named 2026-12-15)
 
 The eleventh named build: the MCP server's round r1215 fixes, the claims audit's, and two new tier-1 steps. Commit
