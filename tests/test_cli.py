@@ -552,3 +552,22 @@ def test_a_name_too_long_to_stat_is_not_there_on_every_python(tmp_path, monkeypa
     monkeypatch.setattr(pathlib.Path, "exists", exists_as_311)
     path = files.safe_destination(tmp_path, _entry("/" + "Ж" * 300 + "a.docx"), {}, windows=True)
     assert files._name_length(path.name, True) <= 255 and path.suffix == ".docx"
+
+
+def test_an_also_item_is_split_at_the_longest_source_it_names(tmp_path, monkeypatch):
+    """The engineering review's D-718 (2026-12-15): check-times --also SOURCE[:VOLUME] was split at the last colon, so
+    a Windows path (C:\\img.vhd), a saved name or a volume label with a colon was cut in the wrong place. The longest
+    part that names a source (a saved name, a path that exists) is the disk now, the rest its volume."""
+    from cdexp import ops
+
+    image = tmp_path / "x.vhd"
+    image.write_bytes(b"")
+    monkeypatch.setattr(cli, "_load_sources", lambda: {"case:one": "x"})
+    assert ops.split_also(f"{image}:1@vss2") == (str(image), "1@vss2")
+    assert ops.split_also(str(image)) == (str(image), "")
+    assert ops.split_also("case:one") == ("case:one", "")                        # a saved name with a colon in it
+    assert ops.split_also("case:one:apfs:0") == ("case:one", "apfs:0")          # and a label with one
+    assert ops.split_also("unknown:2") == ("unknown", "2")                       # nothing known: the last colon
+    monkeypatch.setattr(cli, "_load_sources", lambda: {"case": "x", "case:one": "y"})
+    assert ops.split_also("case:one:0") == ("case:one", "0")                     # the longer of two names wins
+    assert ops.split_also("https://h/d.vhd") == ("https://h/d.vhd", "")

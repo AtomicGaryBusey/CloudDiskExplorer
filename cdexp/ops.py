@@ -19,6 +19,7 @@ import dataclasses
 import fnmatch
 import io
 import json
+import os
 import re
 import time
 import struct
@@ -11464,9 +11465,26 @@ def run_check_times(session, opts, log) -> Result:
 
 
 def split_also(spec: str) -> tuple[str, str]:
-    """A check-times --also item, NAME[:VOLUME], as (disk, volume or ""). An http(s) URL is taken whole."""
+    """A check-times --also item, SOURCE[:VOLUME], as (disk, volume or ""). The longest part before a colon that names a
+    source (a saved name, a path that exists) is the disk, the rest its volume: split at the last colon, a Windows path
+    (C:\\img.vhd), a saved name or a volume label with a colon in it was cut in the wrong place (the engineering
+    review's D-718). An http(s) URL is taken whole; with nothing recognised, the last colon splits it, as before."""
     if ":" not in spec or spec.startswith(("http:", "https:")):
         return spec, ""
+    from . import cli
+
+    try:
+        saved = set(cli._load_sources())
+    except Exception:
+        saved = set()
+
+    def names_one(text: str) -> bool:
+        return bool(text) and (text in saved or os.path.exists(text))
+    if names_one(spec):
+        return spec, ""
+    for at in range(len(spec) - 1, 0, -1):          # the longest prefix first
+        if spec[at] == ":" and names_one(spec[:at]):
+            return spec[:at], spec[at + 1:]
     name, _, label = spec.rpartition(":")
     return (name, label) if name else (spec, "")
 

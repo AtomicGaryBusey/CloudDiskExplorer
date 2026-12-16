@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-times: --also SOURCE[:VOLUME] split where the source ends (2026-12-16)
+- **Fixed:** an `--also` item was split at its last colon, so a Windows path (`C:\img.vhd`), a saved name with a colon
+  in it, or a volume label with one (`apfs:0`) was cut in the wrong place and refused. The longest part that names a
+  source (a saved name or a path that exists) is now the disk, and the rest its volume. The engineering review's
+  D-718.
+
 ### ext-deleted: an earlier file's orphan-list link is not a deletion time (2026-12-16)
 - **Fixed:** for an earlier file of an inode number, found in the journal's copies, an inode on the orphan list (whose
   deletion-time field holds the next orphan's number) was read as deleted a few seconds after 1970, and its likely
