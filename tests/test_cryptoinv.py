@@ -387,7 +387,8 @@ def test_an_empty_conf_command_value_is_skipped():
     `SSLOpenSSLConfCmd "";`) reached value.split(None, 1)[0] with nothing to split: IndexError, ending the file's read."""
     from types import SimpleNamespace
 
-    for line in ('ssl_conf_command "";\n', 'SSLOpenSSLConfCmd ""\n', "ssl_ciphers '';\n"):
+    for line in ('ssl_conf_command "";\n', 'SSLOpenSSLConfCmd ""\n', "ssl_ciphers '';\n", 'ssl_conf_command " ";\n',
+                 "SSLOpenSSLConfCmd '\t'\n"):
         inv = cryptoinv.Inventory(SimpleNamespace())
         cryptoinv._tls_file(inv, "/x.conf", line + "ssl_ciphers RC4-SHA;\n")
         assert "RC4-SHA" in {r["algorithm"] for r in inv.rows}          # the next line still read

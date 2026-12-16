@@ -477,7 +477,9 @@ def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = Non
         words = line.split(None, 1)
         if len(words) < 2:
             continue
-        key, value = words[0].lower(), words[1].strip().strip("\"'")
+        # stripped again after the quotes: a value of quoted spaces (" ") was not empty yet had nothing to split
+        # (our commit security review of 527f6bdc)
+        key, value = words[0].lower(), words[1].strip().strip("\"'").strip()
         if not value:
             continue        # an empty quoted value (ssl_conf_command "";): nothing set, and nothing to split
         where = f"{path}:{number}"
