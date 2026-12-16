@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### reg: a hive's transaction logs are its own (2026-12-16)
+- **Fixed:** `reg` found a hive's `.LOG`, `.LOG1` and `.LOG2` by path, preferring the live files, so a deleted hive
+  named by `@REF` that shares a path with a live one had the live hive's logs replayed onto it, and an old-format log's
+  pages are applied with no sequence check. Logs are now taken only in the hive's own state (deleted or live); where
+  two match, none is replayed and a note says so; and the logs read are named in the output (`replay.logs`). The
+  engineering review's D-711.
+
 ### cat: --tail of an NTFS attribute is its own end (2026-12-16)
 - **Fixed:** `cat --tail N` on an NTFS attribute (a directory's `::$DATA`, `$EA`, `$I30`, ...) counted back from the
   file's size rather than the attribute's, so for a directory it gave the attribute's first bytes as its last.

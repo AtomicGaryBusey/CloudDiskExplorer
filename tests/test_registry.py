@@ -391,15 +391,14 @@ def test_the_reg_command_prints_java_names_beside_the_stored_ones(monkeypatch, c
 
     class Session:
         volume = disk = None
+        case_insensitive = False
+        index = SimpleNamespace(lookup_all=lambda path, case_insensitive=False: [])     # no logs
 
         def __init__(self, args):
             pass
 
         def entry(self, path):
-            return {"kind": "file", "size": len(raw), "path": path}
-
-        def _exists(self, path):
-            return False
+            return {"kind": "file", "size": len(raw), "path": path, "deleted": 0, "ref": 5}
 
         def close(self):
             pass
@@ -731,3 +730,47 @@ def test_two_tasks_keys_naming_one_path_are_both_kept():
     tasks, _ = schedtasks.registry_tasks(hive, [])
     first = tasks["\\evil"]
     assert {first["guid"], *(t["guid"] for t in first.get("others", []))} == {"{AAAA}", "{BBBB}"}
+
+
+def test_a_deleted_hives_logs_are_its_own_deleted_ones_and_named(monkeypatch, capsys):
+    """The engineering review's D-711 (2026-12-15): reg found a hive's logs by path, preferring the live entries, so a
+    deleted hive given as @REF had the live hive's logs replayed onto it, and an old-format log's pages are applied
+    with no sequence check. Logs are now taken in the hive's own state, one each (two such: none, said), and named."""
+    import json as _json
+    from types import SimpleNamespace
+
+    from cdexp import cli, files
+
+    root = hw.Key("ROOT")
+    root.key("Software")
+    raw = hw.hive(root)
+    primary = {"kind": "file", "size": len(raw), "path": "/NTUSER.DAT", "deleted": 1, "ref": 90}
+    logs = {"/NTUSER.DAT.LOG1": [{"kind": "file", "size": 10, "path": "/NTUSER.DAT.LOG1", "deleted": 0, "ref": 91},
+                                 {"kind": "file", "size": 10, "path": "/NTUSER.DAT.LOG1", "deleted": 1, "ref": 92}],
+            "/NTUSER.DAT.LOG2": [{"kind": "file", "size": 10, "path": "/NTUSER.DAT.LOG2", "deleted": 1, "ref": 93},
+                                 {"kind": "file", "size": 10, "path": "/NTUSER.DAT.LOG2", "deleted": 1, "ref": 94}]}
+
+    class Session:
+        volume = disk = None
+        case_insensitive = False
+        index = SimpleNamespace(lookup_all=lambda path, case_insensitive=False: logs.get(path, []))
+
+        def __init__(self, args):
+            pass
+
+        def entry(self, path):
+            return primary
+
+        def close(self):
+            pass
+
+    streamed, given = [], []
+    original = registry.open_hive
+    monkeypatch.setattr(cli, "Session", Session)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: streamed.append(row["ref"]) or [raw])
+    monkeypatch.setattr(registry, "open_hive", lambda p, l, unordered=False: (given.append(len(l)), original(p, []))[1])
+    cli.cmd_reg(SimpleNamespace(hive="@90", key="", segments=None, json=True, apply_unordered_logs=False))
+    out = _json.loads(capsys.readouterr().out)
+    assert streamed == [90, 92] and given == [1]                        # the hive, and its own deleted .LOG1 only
+    assert out["replay"]["logs"] == [{"path": "/NTUSER.DAT.LOG1", "ref": 92, "deleted": True}]
+    assert any(".LOG2 files share this hive's path: none replayed" in n for n in out["replay"]["notes"])

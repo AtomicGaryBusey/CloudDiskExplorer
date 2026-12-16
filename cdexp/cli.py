@@ -4870,12 +4870,22 @@ def cmd_reg(args):
     if row["size"] > 2 << 30:
         raise SystemExit(f"{_printable(args.hive)} is too large to be a registry hive")
     primary = b"".join(files.stream(session.volume, session.disk, row))
-    logs = []
+    # Its logs from entries in the same state as it (a deleted hive's deleted ones, a live hive's live ones), one each:
+    # by path, the live logs were taken for a deleted hive named @REF, and an old-format log's pages are applied
+    # with no sequence check, so another hive's pages could patch it (the engineering review's D-711). The logs used
+    # are named in the output.
+    logs, used, log_notes = [], [], []
     for suffix in (".LOG", ".LOG1", ".LOG2"):
-        if session._exists(row["path"] + suffix):
-            log_row = session.entry(row["path"] + suffix)
-            if log_row["kind"] == "file" and log_row["size"]:
-                logs.append(b"".join(files.stream(session.volume, session.disk, log_row)))
+        found = [r for r in session.index.lookup_all(row["path"] + suffix, case_insensitive=session.case_insensitive)
+                 if r["kind"] == "file" and bool(r["deleted"]) == bool(row["deleted"]) and r["size"]]
+        if len(found) > 1:
+            log_notes.append(f"{len(found)} {'deleted ' if row['deleted'] else ''}{suffix} files share this hive's "
+                             f"path: none replayed, as which belongs to it cannot be told (refs "
+                             f"{', '.join(str(r['ref']) for r in found)})")
+            continue
+        if found:
+            logs.append(b"".join(files.stream(session.volume, session.disk, found[0])))
+            used.append({"path": found[0]["path"], "ref": found[0]["ref"], "deleted": bool(found[0]["deleted"])})
     try:
         hive, replayed = registry.open_hive(primary, logs, bool(getattr(args, "apply_unordered_logs", False)))
         key = registry.key_json(hive, args.key or "", segments=getattr(args, "segments", None))
@@ -4883,8 +4893,12 @@ def cmd_reg(args):
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
         raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
+    replayed.notes[:0] = log_notes
+    if used:
+        replayed.notes.append("logs read: " + "; ".join(f"{_printable(u['path'])} (ref {u['ref']}"
+                                                        f"{', deleted' if u['deleted'] else ''})" for u in used))
     key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
-                     "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes}
+                     "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes, "logs": used}
     if args.json:
         print(json.dumps(key, indent=2, default=str))
     else:
