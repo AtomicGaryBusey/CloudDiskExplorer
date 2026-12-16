@@ -440,3 +440,14 @@ def test_a_carve_is_refused_where_free_space_is_unknown_or_short_and_photorec_st
         carve.run_photorec([sys.executable, str(sleeper)], env, None, lambda m: None,
                            lambda: "stopped: only 5 bytes free where PhotoRec writes")
     assert time.monotonic() - started < 30           # stopped at once, not run to its end
+
+
+def test_photorecs_crlf_output_is_kept_with_plain_line_ends(tmp_path):
+    """The Windows x64 session's run (2026-12-16): output read as raw bytes kept Windows' CRLF, so its end, shown in a
+    failure's message, ended "\\r\\n". Line ends are made one."""
+    import sys
+
+    crlf = tmp_path / "crlf.py"
+    crlf.write_text("import sys\nsys.stdout.buffer.write(b'line one\\r\\nline two\\r\\n')\n", encoding="utf-8")
+    code, tail = carve.run_photorec([sys.executable, str(crlf)], tmp_path, None, lambda m: None)
+    assert code == 0 and tail == "line one\nline two\n"

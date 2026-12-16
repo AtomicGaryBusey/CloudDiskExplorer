@@ -148,7 +148,9 @@ def run_photorec(argv: list[str], cwd: Path, stop, log, watch=None) -> tuple[int
         raise CarveError("cancelled while PhotoRec ran")
     if halted:
         raise CarveError(f"PhotoRec {halted}: the carve is incomplete, and nothing of it was copied out")
-    return proc.returncode, b"".join(kept).decode("utf-8", "replace")
+    # line ends as one: PhotoRec's output on Windows (and a stand-in's through a text-mode stdout) is CRLF, read here
+    # as raw bytes (the Windows x64 session's run of the carve tests, 2026-12-16)
+    return proc.returncode, b"".join(kept).decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def report(folder: Path) -> list[Carved]:

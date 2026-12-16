@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: PhotoRec's output read with plain line ends on Windows (2026-12-16)
+- **Fixed:** the end of PhotoRec's output, shown when it fails, kept Windows' CRLF line ends. They are made plain.
+  Found by the Windows x64 session's run of the carve tests.
+
 ### carve: PhotoRec in a private staging folder; free space known and watched (2026-12-16)
 - **Changed:** PhotoRec now works in a private staging folder cdexp makes in its cache, never in the output folder:
   the input copy, PhotoRec's log and what it carves stay there, each carved file is hashed and then copied into the
