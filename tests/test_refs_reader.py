@@ -643,3 +643,28 @@ def test_no_live_page_of_a_directory_is_an_old_page(volume):
     assert any(store.parse_node(store.read_page(store.objects()[oid].root)).level for oid in directories)
     old = [lcn for _table, _page, lcn in fs.old_table_pages(directories)]
     assert old and not set(old) & live
+
+
+def test_a_live_table_page_that_cannot_be_read_stays_an_old_one(volume, monkeypatch):
+    """Our commit security review of f41b9170: a page was counted live when the walk reached it, before it was read,
+    so one whose cluster could not be translated ended the history scan with RefsError, and one whose read failed
+    was never scanned. Only pages read through the walk count as live now."""
+    from cdexp.refs.minstore import RefsError as StoreError
+
+    name, path, manifest = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    store = fs.store
+    directories = list(store.objects())
+    whole = fs.live_table_pages(directories)
+    real_read = store.read_page
+    failed = []
+
+    def failing(ref, physical=False):           # every page below a root, read through the walk, fails once
+        if not physical and not failed and ref.lcns[0] not in {o.root.lcns[0] for o in store.objects().values()}:
+            failed.append(store.translate(ref.lcns[0]))
+            raise StoreError("a page that cannot be read")
+        return real_read(ref, physical)
+
+    monkeypatch.setattr(store, "read_page", failing)
+    partial = fs.live_table_pages(directories)                  # no RefsError out of it
+    assert failed and failed[0] in whole and failed[0] not in partial

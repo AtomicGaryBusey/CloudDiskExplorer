@@ -240,21 +240,35 @@ class RefsFS:
         """The physical cluster of every page of these directories' live tables, index and leaf pages alike. Only each
         root's was taken before, so in a table of more than one level every live leaf page was yielded as an old one,
         its live names reported as stale copies from old pages (on the test volumes about 70% of the old pages: the
-        engineering review's D-510). A table that cannot be walked keeps its root's."""
+        engineering review's D-510). A table that cannot be walked keeps the pages read before the fault.
+
+        A page counts as live only once it was read through the walk (its clusters translated, its checksum checked),
+        recorded as it is read: one the walk reached but could not read stays an old page to be scanned, and a cluster
+        that cannot be translated never ends the scan (our commit security review of f41b9170). A page the walk reads
+        is the live table's: its names are listed as live entries, and its node slack is what deleted() reports."""
         store = self.store
-        live = set()
-        for oid in directories:
-            obj = store.objects().get(oid)
-            if not obj:
-                continue
-            live.update(store.translate(lcn) for lcn in obj.root.lcns[:store.slots] if lcn)
-            seen: set = set()
-            try:
-                for _page in store.leaf_pages(obj.root, seen=seen):
-                    pass
-            except (RefsError, struct.error):
-                pass                                          # the pages reached before the fault are still live
-            live.update(store.translate(lcn) for physical, lcn in seen if not physical and lcn)
+        live: set = set()
+        read_page = store.read_page
+
+        def recording(ref, physical=False):
+            page = read_page(ref, physical)
+            if not physical:
+                live.update(store.translate(lcn) for lcn in ref.lcns[:store.slots] if lcn)
+            return page
+
+        store.read_page = recording
+        try:
+            for oid in directories:
+                obj = store.objects().get(oid)
+                if not obj:
+                    continue
+                try:
+                    for _page in store.leaf_pages(obj.root):
+                        pass
+                except (RefsError, struct.error):
+                    pass                                      # the pages read before the fault are still live
+        finally:
+            store.read_page = read_page
         return live
 
     def old_table_pages(self, directories: list[int], log=lambda *_: None):
