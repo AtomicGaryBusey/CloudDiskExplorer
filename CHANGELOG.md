@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Google Cloud reader: a refused request ends its connection (2026-12-16)
+- **Fixed:** the reader VM's server refused a write request (POST, PUT, ...) without reading its body, and the body
+  was then read as the next request on the same connection. Every request still had to be signed, fresh and from
+  Google's proxy range, so nothing was gained; the connection now closes after a refusal. The engineering review's
+  D-306 (a low).
+
 ### GUI API: the change-journal analysis takes its built-in rules only (2026-12-16)
 - **Fixed:** the GUI's API let a caller give the change-journal analysis a rules file by its path on the examiner's
   computer, which cdexp then opened. The API takes the built-in rules ("default") only, as it already does for hash

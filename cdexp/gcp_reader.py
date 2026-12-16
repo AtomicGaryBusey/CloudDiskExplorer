@@ -169,8 +169,12 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0",
                                     "Content-Type": "application/octet-stream"})
 
         def _refuse(self):
+            # The connection closed after it: a refused request's body is never read, so on HTTP/1.1 its bytes were
+            # taken for the next request on the connection (still signed, fresh and from the IAP range, so nothing
+            # was gained; the engineering review's D-306)
             self.nonce = None
-            self._reply(405)
+            self.close_connection = True
+            self._reply(405, headers={"Connection": "close"})
 
         do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _refuse
 

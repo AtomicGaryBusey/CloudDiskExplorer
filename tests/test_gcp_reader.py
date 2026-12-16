@@ -110,3 +110,23 @@ def test_nothing_but_reads(served):
     port, token, _ = served
     for method in ("PUT", "POST", "DELETE"):
         assert _request(port, method, "/disk", token=token)[0].status == 405
+
+
+def test_a_refused_requests_body_is_not_read_as_another_request(served):
+    """The engineering review's D-306 (2026-12-15): _refuse answered 405 without reading the body, and on HTTP/1.1
+    the body's bytes were parsed as the next request on the connection. The connection is closed after it."""
+    import socket
+
+    port, _token, _ = served
+    inner = b"GET /disk HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+    raw = (b"POST /disk HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: " + str(len(inner)).encode() + b"\r\n\r\n"
+           + inner)
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+        conn.sendall(raw)
+        answer = b""
+        try:
+            while chunk := conn.recv(65536):
+                answer += chunk
+        except TimeoutError:
+            pass
+    assert answer.count(b"HTTP/1.1 ") == 1 and answer.startswith(b"HTTP/1.1 405"), answer[:300]
