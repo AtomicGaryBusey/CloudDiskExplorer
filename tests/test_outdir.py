@@ -263,3 +263,33 @@ def test_an_export_of_many_folders_holds_only_some_open(tmp_path):
             f.write(b"y")
         assert held.folders == 301 and held.files == 301
     assert (out / "a" / "d000" / "g.bin").read_bytes() == b"y" and (out / "a" / "d299" / "f.bin").exists()
+
+
+def test_an_export_through_the_output_folder_keeps_its_free_space_guard(tmp_path, monkeypatch):
+    """The engineering review's D-603 (2026-12-15): Windows has no os.fstatvfs, so _free_space asked for the folder of
+    out.name; a file OutputDir makes is opened from its descriptor (os.fdopen), named by that number, and abspath of
+    it raised TypeError, answered None: the free-space guard was off for every such export on Windows. The path is
+    asked of the handle (GetFinalPathNameByHandleW) instead. Here as Windows takes it, the handle's answer stood in."""
+    from cdexp import files
+
+    out = tmp_path / "export"
+    out.mkdir()
+    monkeypatch.delattr(os, "fstatvfs", raising=False)
+    monkeypatch.setattr(files, "_path_of_descriptor", lambda fd: str(out / "d" / "f.bin"))
+    with outdir.OutputDir(out, _identity(out)) as held:
+        with held.create(["d", "f.bin"]) as f:
+            assert isinstance(f.name, int)
+            free = files._free_space(f)
+    assert isinstance(free, int) and free > 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own handle: GetFinalPathNameByHandleW")
+def test_the_path_of_a_descriptor_on_windows(tmp_path):
+    from cdexp import files
+
+    out = tmp_path / "export"
+    out.mkdir()
+    with outdir.OutputDir(out, _identity(out)) as held:
+        with held.create(["f.bin"]) as f:
+            path = files._path_of_descriptor(f.fileno())
+            assert path.lower().endswith("\\export\\f.bin") and files._free_space(f) > 0

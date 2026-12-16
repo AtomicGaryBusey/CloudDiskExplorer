@@ -965,6 +965,29 @@ FREE_RESERVE = 1 << 30      # an export stops before it leaves less than this fr
 SPACE_CHECK = 64 << 20      # bytes written between checks of the free space
 
 
+def _path_of_descriptor(fd: int) -> str:
+    """The path of the file open as descriptor `fd`, from its Windows handle (GetFinalPathNameByHandleW); OSError
+    where it cannot be had."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_path = kernel32.GetFinalPathNameByHandleW
+    get_path.argtypes = (wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD)
+    get_path.restype = wintypes.DWORD
+    handle = msvcrt.get_osfhandle(fd)
+    size = 1024
+    while True:
+        buffer = ctypes.create_unicode_buffer(size)
+        got = get_path(handle, buffer, size, 0)
+        if not got:
+            raise ctypes.WinError(ctypes.get_last_error())
+        if got < size:
+            return buffer.value
+        size = got + 1
+
+
 def _free_space(out) -> int | None:
     """Free bytes on the file system `out` is written to, or None where that cannot be known (a pipe, stdout)."""
     try:
@@ -972,7 +995,13 @@ def _free_space(out) -> int | None:
         return stats.f_bavail * stats.f_frsize
     except AttributeError:      # Windows has no fstatvfs: ask for the folder the file is in
         try:
-            return shutil.disk_usage(os.path.dirname(os.path.abspath(out.name))).free
+            name = getattr(out, "name", None)
+            if not isinstance(name, str):
+                # a file opened from its descriptor (os.fdopen: every export through OutputDir) is named by that number,
+                # and abspath of it raised TypeError, answered None: the free-space guard was off for every such export
+                # on Windows (the engineering review's D-603). Its path is asked of the handle instead.
+                name = _path_of_descriptor(out.fileno())
+            return shutil.disk_usage(os.path.dirname(os.path.abspath(name))).free
         except (AttributeError, TypeError, ValueError, OSError):
             return None
     except (OSError, ValueError, io.UnsupportedOperation):

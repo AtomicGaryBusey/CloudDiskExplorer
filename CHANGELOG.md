@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Export on Windows: the free-space guard works for every export (2026-12-16)
+- **Fixed (Windows):** a copy out of an image stops before it would leave the destination nearly full, so a file
+  that expands far past its size (a decompression bomb) cannot fill the disk. On Windows that check was silently off
+  for every export through the GUI, the MCP server and carving: their files are opened in a way that gave no path to
+  ask about. The path is now asked of the open file itself. The engineering review's D-603.
+
 ### diff: thousands of removed and added files compared in seconds (2026-12-16)
 - **Fixed:** looking for moved files, `diff` compared every removed file with every added file, so a diff of many
   changes (8,000 each way) all but hung. Added files are grouped by size first. The engineering review's D-602.
