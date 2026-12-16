@@ -122,3 +122,10 @@ export function stampedFolder(home: string, disk: string, what?: string): string
   const name = [disk.replace(/[^\w.-]+/g, "_"), what, stamp].filter(Boolean).join("-");
   return [home.replace(/[\\/]+$/, ""), "cdexp-export", name].join(sep);
 }
+
+/** What an opened Azure disk reads: its snapshot's name, or ACCOUNT/CONTAINER/BLOB for a page blob opened, which has
+ *  no snapshot (the engineering review's D-804: o.snapshot.split crashed the whole app). Here, with the other pure
+ *  helpers, so it runs under node in the tests. */
+export const azureOpenedName = (o: { snapshot?: string; blob?: { account: string; container: string; blob: string } }) =>
+  o.snapshot ? o.snapshot.split("/").pop() ?? o.snapshot
+    : o.blob ? `${o.blob.account}/${o.blob.container}/${o.blob.blob}` : "(not known)";

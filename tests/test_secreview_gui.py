@@ -731,3 +731,25 @@ def test_a_flood_of_idle_connections_keeps_the_threads_bounded_and_a_request_sti
         for sock in socks:
             sock.close()
         _stop(httpd, app, worker)
+
+
+def test_an_opened_azure_blob_is_named_without_a_snapshot():
+    """The engineering review's D-804 (2026-12-15): an opened page blob is saved with no snapshot, and the Azure
+    panel's row read o.snapshot.split, a TypeError that unmounted the whole app (no error boundary). The name comes
+    from the snapshot or the blob now; checked against the built app in Chromium too (it listed the blob, and the
+    unfixed one threw 'Cannot read properties of undefined (reading 'split')')."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node to run frontend/src/format.ts")
+    driver = ("import { pathToFileURL } from 'node:url';"
+              "const m = await import(pathToFileURL(process.argv[1]).href);"
+              "process.stdout.write(JSON.stringify(["
+              "m.azureOpenedName({blob: {account: 'acct', container: 'vhds', blob: 'disk.vhd'}, expires: 0}),"
+              "m.azureOpenedName({snapshot: '/subscriptions/s/snapshots/snap1', expires: 0}),"
+              "m.azureOpenedName({expires: 0})]));")
+    done = subprocess.run([node, "--input-type=module", "-e", driver, str(FRONTEND / "format.ts")],
+                          capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0 and ("Unknown file extension" in done.stderr or "strip" in done.stderr):
+        pytest.skip("this node cannot run TypeScript directly")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == ["acct/vhds/disk.vhd", "snap1", "(not known)"]

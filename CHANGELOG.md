@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: an opened Azure page blob no longer blanks the app (2026-12-16)
+- **Fixed:** a page blob opened with `azure open` is saved with no snapshot, and the Azure panel read its snapshot's
+  name for every opened disk: the error unmounted the whole GUI, leaving a blank page. The row now names the snapshot
+  or the blob (`ACCOUNT/CONTAINER/BLOB`). The Azure, AWS and Google Cloud panels each now sit in an error boundary,
+  so a fault in one shows in its place rather than taking the app down. The engineering review's D-804.
+
 ### check-image (AFF4): each image-level block-map hash in its own algorithm (2026-12-16)
 - **Fixed:** an AFF4 image's block-map hashes were checked whatever their algorithm: one cdexp does not compute ended
   the whole check with an error, and a second one in another algorithm was compared with a hash made in the first's,

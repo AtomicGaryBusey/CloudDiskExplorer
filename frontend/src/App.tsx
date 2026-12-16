@@ -1,3 +1,4 @@
+import { PanelBoundary } from "./ErrorBoundary";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import {
@@ -523,6 +524,7 @@ function Explorer() {
           </Tooltip>
         </div>
         {sidebar === "gcp" ? (
+          <PanelBoundary name="Google Cloud" width={explorerWidth}>
           <GcpPanel
             width={explorerWidth}
             jobs={jobs}
@@ -532,7 +534,9 @@ function Explorer() {
             }}
             notify={notify}
           />
+          </PanelBoundary>
         ) : sidebar === "aws" ? (
+          <PanelBoundary name="AWS" width={explorerWidth}>
           <AwsPanel
             width={explorerWidth}
             jobs={jobs}
@@ -543,7 +547,9 @@ function Explorer() {
             onChanged={loadDisks}
             notify={notify}
           />
+          </PanelBoundary>
         ) : sidebar === "azure" ? (
+          <PanelBoundary name="Azure" width={explorerWidth}>
           <AzurePanel
             width={explorerWidth}
             jobs={jobs}
@@ -554,6 +560,7 @@ function Explorer() {
             onChanged={loadDisks}
             notify={notify}
           />
+          </PanelBoundary>
         ) : (
         <ExplorerTree
           width={explorerWidth}

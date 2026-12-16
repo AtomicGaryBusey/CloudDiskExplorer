@@ -19,6 +19,7 @@ import {
   Tooltip,
 } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ArrowSync16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
+import { azureOpenedName } from "./format";
 import { api, type AzureOpened, type AzureResource, type AzureSubscription, type Job } from "./api";
 
 type Dialogs =
@@ -132,7 +133,7 @@ export function AzurePanel({
               <div className="azure-row" key={name}>
                 <span className="name">{name}</span>
                 <span className="meta">
-                  {o.snapshot.split("/").pop()} · SAS expires {new Date(o.expires * 1000).toLocaleString()}
+                  {azureOpenedName(o)} · SAS expires {new Date(o.expires * 1000).toLocaleString()}
                   {o.created_by_cdexp ? " · snapshot made by Cloud Disk Explorer" : ""}
                 </span>
                 <span className="actions">
@@ -508,7 +509,7 @@ function CloseDialog({
             <DialogTitle>Close {name}</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <span>
-                Revokes the SAS on <span className="mono">{opened.snapshot.split("/").pop()}</span> and removes {name} from the
+                Revokes the SAS on <span className="mono">{azureOpenedName(opened)}</span> and removes {name} from the
                 list (<span className="mono">cdexp azure close</span>). The local cache is kept.
               </span>
               <Checkbox

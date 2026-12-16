@@ -367,11 +367,15 @@ export interface AzureBlob {
   type: string | null;
 }
 
+/** A disk opened with `azure open`: a snapshot's, or a page blob's (which has no snapshot: the engineering review's
+ *  D-804, its row's snapshot.split crashed the whole app). */
 export interface AzureOpened {
-  snapshot: string;
+  snapshot?: string;
+  blob?: { subscription: string; account: string; container: string; blob: string };
   created_by_cdexp: boolean;
   expires: number;
 }
+
 
 export interface AwsIdentity {
   account: string;
