@@ -15,12 +15,15 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import private
+from .winpath import remove_tree
 
 TYPES = ("jpg", "png", "gif", "bmp", "tif")      # PhotoRec's names for the picture types asked by default
 NAME = re.compile(r"[ft]\d{7,}(?:_[A-Za-z0-9]+)*\.[A-Za-z0-9]{1,8}")   # PhotoRec's own output names
@@ -90,15 +93,17 @@ def command(program: str, image: Path, out: Path, types) -> list[str]:
 
 OUTPUT_KEPT = 64 << 10     # the end of PhotoRec's output kept, for a failure's message
 POLL_SECONDS = 0.5
+WATCH_SECONDS = 5           # how often the space left is looked at while PhotoRec runs
 
 
-def run_photorec(argv: list[str], cwd: Path, stop, log) -> tuple[int, str]:
+def run_photorec(argv: list[str], cwd: Path, stop, log, watch=None) -> tuple[int, str]:
     """PhotoRec run to its end, or stopped: (its exit status, the last OUTPUT_KEPT characters it printed). `stop` (a
     threading.Event, the GUI job's cancel request) is polled while it runs; when it is set, PhotoRec is terminated,
     then killed if it does not end, and reaped, and `log` is called, which ends the job as cancelled (Codex's carve
     review, C2: a blocking run could not be cancelled, and a cancelled job could finish as done)."""
     import collections
     import threading
+    import time
 
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=_environment())
@@ -113,10 +118,17 @@ def run_photorec(argv: list[str], cwd: Path, stop, log) -> tuple[int, str]:
                 size[0] -= len(kept.popleft())
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
+    halted = None           # what `watch` said stopped it (the space left), if it did
+    checked = 0.0
     try:
         while proc.poll() is None:
             if stop is not None and stop.is_set():
                 break
+            if watch is not None and time.monotonic() - checked >= WATCH_SECONDS:
+                checked = time.monotonic()
+                halted = watch()
+                if halted:
+                    break
             try:
                 proc.wait(timeout=POLL_SECONDS)
             except subprocess.TimeoutExpired:
@@ -134,6 +146,8 @@ def run_photorec(argv: list[str], cwd: Path, stop, log) -> tuple[int, str]:
     if stop is not None and stop.is_set():
         log("PhotoRec stopped: the carve was cancelled")     # the GUI's log ends a cancelled job here
         raise CarveError("cancelled while PhotoRec ran")
+    if halted:
+        raise CarveError(f"PhotoRec {halted}: the carve is incomplete, and nothing of it was copied out")
     return proc.returncode, b"".join(kept).decode("utf-8", "replace")
 
 
@@ -279,9 +293,8 @@ def run(session, opts, log, out_dir: Path):
         where += ", its free space only"
         log(f"{sum(n for _, n in keep) >> 20} MiB of free space in {len(keep)} runs, of {size >> 20} MiB")
     # With `anchor` (outdir.OutputDir: the folder a caller checked, held open; feature carve-output-identity) the
-    # folder must be there already, the manifest is appended through it, and its path must still name it before and
-    # after PhotoRec runs. PhotoRec is a program given a path, so its files and the raw copy are written by path: a
-    # weaker hold than export's, said in the note
+    # folder must be there already, the carved files are created and the manifest appended through it, and its path
+    # must still name it before and after the copying out
     anchor = getattr(opts, "anchor", None)
 
     def still_there():
@@ -295,50 +308,99 @@ def run(session, opts, log, out_dir: Path):
     if anchor is None:
         private.make_dirs(out_dir)
     still_there()
-    before = {p.name for p in out_dir.glob("carved.*")}
+    # PhotoRec, its input copy and its output in a private staging folder cdexp makes and alone uses, never in the
+    # output folder: a program given a path writes by path, so it is kept where no one else's path leads. Each carved
+    # file is then hashed there and copied into the output folder, through the held folder where there is one, and
+    # the copy checked against that hash; the staging folder, cdexp's own, is removed at the end (Codex's carve
+    # review, C1: the owner chose this custody, 2026-12-15)
     direct = volume is None and isinstance(session.disk, blob.LocalDisk)
-    image = Path(session.disk.name) if direct else out_dir / ".cdexp-carve-input.raw"
+    root = Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
+    private.make_dirs(root)
+    staging = Path(tempfile.mkdtemp(prefix="cdexp-carve-", dir=root))
     started = time.perf_counter()
     try:
+        # Free space known and enough for the copy before any of it is written, else no carve (C4: fail closed)
+        needed = (0 if direct else size) + files.FREE_RESERVE
+        try:
+            free = shutil.disk_usage(staging).free
+        except OSError as exc:
+            raise CarveError(f"the free space where the carve is staged ({staging}) cannot be read: {exc}") from None
+        if free < needed:
+            raise CarveError(f"{free} bytes free where the carve is staged ({root}), {needed} needed: the copy of "
+                             f"{where} and 1 GiB to spare (set the staging folder elsewhere with CDEXP_CACHE)")
+        image = Path(session.disk.name) if direct else staging / "input.raw"
         if not direct:
-            log(f"copying {where} ({size} bytes) to a temporary raw file for PhotoRec: {image}")
+            log(f"copying {where} ({size} bytes) to a private staging copy for PhotoRec")
             write_raw(fh, size, image, log, keep)
-        argv = command(program, image, out_dir, types)
+
+        def watch():            # PhotoRec's output bounded by the space left: stopped under 1 GiB free (C4)
+            try:
+                left = shutil.disk_usage(staging).free
+            except OSError:
+                left = None
+            if left is None or left < files.FREE_RESERVE:
+                return f"stopped: {'free space unknown' if left is None else f'only {left} bytes free'} where " \
+                       f"PhotoRec writes"
+            return None
+        argv = command(program, image, staging, types)
         log(f"running {tool}: {' '.join(cli._printable(a) for a in argv)}")
-        returncode, tail = run_photorec(argv, out_dir, getattr(opts, "stop", None), log)
+        returncode, tail = run_photorec(argv, staging, getattr(opts, "stop", None), log, watch)
         if returncode != 0:
             raise CarveError(f"PhotoRec exited with status {returncode}: {cli._printable(tail[-500:])}")
-    finally:
         if not direct:
-            image.unlink(missing_ok=True)
-    still_there()
-    made = sorted((p for p in out_dir.glob("carved.*") if p.name not in before and p.is_dir()),
-                  key=lambda p: int(p.name.split(".")[1]) if p.name.split(".")[1].isdigit() else 0)
-    carved = [c for folder in made if (folder / "report.xml").is_file() for c in report(folder)]
-    source = blob.redact(session.source) if session.source.startswith("http") else session.source
-    manifest, write_row = files.open_manifest(out_dir / "cdexp-manifest.csv", anchor=anchor)
-    rows = []
-    try:
-        for c in carved:
-            if not c.path.is_file():
-                continue
-            c.hashes = hash_file(c.path)
-            disk_runs = ";".join(f"{base + o}+{n}" for o, n in c.runs) if base is not None and c.runs else None
-            volume_runs = ";".join(f"{o}+{n}" for o, n in c.runs) if volume is not None and c.runs else None
-            thumbnail = c.name.startswith("t")
-            note = (f"carved by {tool} from {where}" + (f", disk bytes {disk_runs}" if disk_runs else "")
-                    + ("; a thumbnail embedded in the carved file f" + c.name[1:].split(".")[0] if thumbnail else ""))
-            size_on_disk = c.path.stat().st_size
-            write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
-                       c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
-                       dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(c.path), "", "carve",
-                       note], sha384=c.hashes["sha384"])
-            rows.append({"file": c.name, "type": c.name.rsplit(".", 1)[-1].lower(), "size": size_on_disk,
-                         "sha256": c.hashes["sha256"], "md5": c.hashes["md5"], "sha1": c.hashes["sha1"],
-                         "disk_runs": disk_runs, "volume_runs": volume_runs, "thumbnail": thumbnail,
-                         "output": str(c.path)})
+            image.unlink(missing_ok=True)       # before the files are copied out: its room is theirs
+        made = sorted((p for p in staging.glob("carved.*") if p.is_dir()),
+                      key=lambda p: int(p.name.split(".")[1]) if p.name.split(".")[1].isdigit() else 0)
+        carved = [c for folder in made if (folder / "report.xml").is_file() for c in report(folder)]
+        total = sum(c.path.stat().st_size for c in carved if c.path.is_file())
+        try:
+            room = shutil.disk_usage(out_dir).free
+        except OSError as exc:
+            raise CarveError(f"the free space in the output folder cannot be read: {exc}") from None
+        if room < total + files.FREE_RESERVE:
+            raise CarveError(f"{total} bytes carved, {room} free in the output folder: not copied (1 GiB kept free)")
+        still_there()
+        source = blob.redact(session.source) if session.source.startswith("http") else session.source
+        manifest, write_row = files.open_manifest(out_dir / "cdexp-manifest.csv", anchor=anchor)
+        rows = []
+        try:
+            for c in carved:
+                if not c.path.is_file():
+                    continue
+                c.hashes = hash_file(c.path)
+                parts = (c.path.parent.name, c.path.name)      # carved.N/NAME, as PhotoRec named them
+                target = out_dir.joinpath(*parts)
+                copy = hashlib.sha256()
+                if anchor is not None:
+                    out = anchor.create(parts)
+                else:
+                    private.make_dirs(target.parent)
+                    out = private.create(target)
+                with out, open(c.path, "rb") as src:
+                    while chunk := src.read(PIECE):
+                        copy.update(chunk)
+                        out.write(chunk)
+                if copy.hexdigest() != c.hashes["sha256"]:
+                    raise CarveError(f"{c.name} changed while it was copied from the staging folder")
+                disk_runs = ";".join(f"{base + o}+{n}" for o, n in c.runs) if base is not None and c.runs else None
+                volume_runs = ";".join(f"{o}+{n}" for o, n in c.runs) if volume is not None and c.runs else None
+                thumbnail = c.name.startswith("t")
+                note = (f"carved by {tool} from {where}" + (f", disk bytes {disk_runs}" if disk_runs else "")
+                        + ("; a thumbnail embedded in the carved file f" + c.name[1:].split(".")[0]
+                           if thumbnail else ""))
+                size_on_disk = c.path.stat().st_size
+                write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
+                           c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
+                           dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(target), "",
+                           "carve", note], sha384=c.hashes["sha384"])
+                rows.append({"file": c.name, "type": c.name.rsplit(".", 1)[-1].lower(), "size": size_on_disk,
+                             "sha256": c.hashes["sha256"], "md5": c.hashes["md5"], "sha1": c.hashes["sha1"],
+                             "disk_runs": disk_runs, "volume_runs": volume_runs, "thumbnail": thumbnail,
+                             "output": str(target)})
+        finally:
+            manifest.close()
     finally:
-        manifest.close()
+        remove_tree(staging)        # cdexp's own folder, made above: nothing else is in it
     result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
                         {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
                          "command": argv, "input": where, "bytes": size,

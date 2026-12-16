@@ -381,3 +381,62 @@ def test_a_disk_level_free_only_carve_is_refused_before_its_folder_is_opened(mon
     with pytest.raises(ApiError, match="ask it of a volume"):
         analyses.start("d", None, "carve", {"out": str(tmp_path), "free_only": True, "output_identity": {}})
     assert opened == []
+
+
+@needs_photorec
+def test_photorec_works_in_a_private_staging_folder_and_its_files_are_copied_out(env, capsys, monkeypatch):
+    """Codex's carve review (C1; the owner chose this custody, 2026-12-15): PhotoRec wrote into the output folder by
+    path, its log and the input copy beside the carved files. It works in a private staging folder now; each carved
+    file is hashed there and copied into the output folder, checked against that hash, and the staging folder goes."""
+    staging = env / "staging"
+    monkeypatch.setattr(cli, "CACHE", staging)
+    pictures = _pictures()
+    data, _ = _laid_out(pictures)
+    image = env / "raw.img"
+    image.write_bytes(bytes(data))
+    cli.main(["carve", str(image), "--out", str(env / "out")])
+    rows = _rows(capsys)
+    by_hash = {hashlib.sha256(raw).hexdigest() for raw in pictures.values()}
+    assert by_hash <= {r["sha256"] for r in rows}
+    for r in rows:
+        assert Path(r["output"]).parent.parent == env / "out" and Path(r["output"]).is_file()
+    top = {p.name for p in (env / "out").iterdir()}
+    assert "cdexp-manifest.csv" in top and all(n.startswith("carved.") or n == "cdexp-manifest.csv" for n in top)
+    assert not any((env / "out").rglob("photorec.*")) and not any((env / "out").rglob("*.raw"))
+    assert list((staging / "carve-staging").iterdir()) == []                  # the staging folder removed
+
+
+def test_a_carve_is_refused_where_free_space_is_unknown_or_short_and_photorec_stopped_when_it_runs_low(
+        env, monkeypatch):
+    """Codex's carve review (C4): the reserve was checked during the copy only, and PhotoRec's own output had no
+    bound. Free space must be known, and enough for the copy and 1 GiB, before anything is written; while PhotoRec
+    runs the space left is watched, and under 1 GiB it is stopped and the carve said incomplete."""
+    import shutil as _shutil
+    import sys
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    disk = types.SimpleNamespace(size=10 << 20, name="x", read=lambda n: b"", seek=lambda *a: 0)
+    session = types.SimpleNamespace(disk=disk, volume=None, source="x")
+    opts = types.SimpleNamespace(types=None, volume=None, free_only=False, staging=str(env / "st"))
+    real = _shutil.disk_usage
+
+    def unknown(path):
+        raise OSError("no such device")
+    monkeypatch.setattr(carve.shutil, "disk_usage", unknown)
+    with pytest.raises(carve.CarveError, match="cannot be read"):
+        carve.run(session, opts, lambda m: None, env / "out")
+    monkeypatch.setattr(carve.shutil, "disk_usage", lambda path: real(path)._replace(free=1 << 20))
+    with pytest.raises(carve.CarveError, match="needed"):
+        carve.run(session, opts, lambda m: None, env / "out")
+    assert not list((env / "st").iterdir())                                  # nothing left behind
+    monkeypatch.setattr(carve, "WATCH_SECONDS", 0)
+    sleeper = env / "sleeper.py"
+    sleeper.write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
+    import time
+
+    started = time.monotonic()
+    with pytest.raises(carve.CarveError, match="incomplete"):
+        carve.run_photorec([sys.executable, str(sleeper)], env, None, lambda m: None,
+                           lambda: "stopped: only 5 bytes free where PhotoRec writes")
+    assert time.monotonic() - started < 30           # stopped at once, not run to its end

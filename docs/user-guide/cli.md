@@ -4418,9 +4418,13 @@ as they are; one that ran on into allocated space has zeros there, not the alloc
 `summary.free_bytes` and `free_runs`).
 
 cdexp gives PhotoRec the bytes as cdexp reads them: a plain local raw image whole as it is, anything else (a VHD, an
-E01, a cloud disk, a volume) first copied to a temporary raw file in `DIR` (sparse: blocks the image never stored are
-not written), deleted after. PhotoRec runs with no prompts (`/cmd`), with only the types asked enabled. Each carved
-file is in `DIR/carved.N`, with a row in `DIR/cdexp-manifest.csv` (command `carve`, path `carved:NAME`, its MD5,
+E01, a cloud disk, a volume) first copied to a raw file (sparse: blocks the image never stored are not written). PhotoRec
+works in a private staging folder cdexp makes in its cache (`carve-staging`), never in `DIR`: the copy, PhotoRec's log
+and what it carves stay there, each carved file is hashed there and then copied into `DIR` (through the held folder
+when one is held) and checked against that hash, and the staging folder is removed. A carve needs its free space known
+and room for the copy and 1 GiB before anything is written; while PhotoRec runs, it is stopped under 1 GiB free and the
+carve said incomplete, with nothing copied out. PhotoRec runs with no prompts (`/cmd`), with only the types asked
+enabled; a cancel stops it. Each carved file is in `DIR/carved.N`, with a row in `DIR/cdexp-manifest.csv` (command `carve`, path `carved:NAME`, its MD5,
 SHA-1 and SHA-256, and in its notes the PhotoRec version and the disk bytes it came from), so `case report` lists it
 as an export. One row per carved file on stdout: `file`, `type`, `size`, `sha256`, `md5`, `sha1`, `disk_runs` and
 `volume_runs` (`OFFSET+LENGTH;...`: the file's own bytes on the disk and in the volume, read from PhotoRec's

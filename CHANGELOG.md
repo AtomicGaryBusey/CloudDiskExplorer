@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: PhotoRec in a private staging folder; free space known and watched (2026-12-16)
+- **Changed:** PhotoRec now works in a private staging folder cdexp makes in its cache, never in the output folder:
+  the input copy, PhotoRec's log and what it carves stay there, each carved file is hashed and then copied into the
+  output folder (through the held folder when one is held) and checked against that hash, and the staging folder is
+  removed. A carve needs its free space known and room for the copy and 1 GiB before anything is written, and
+  PhotoRec is stopped (the carve said incomplete, nothing copied out) if less than 1 GiB is left while it runs. From
+  Codex's review of carving (C1, C4): the custody the owner chose.
+
 ### Windows: folders made for exported and extracted files are private (2026-12-16)
 - **Changed:** the folders cdexp makes under an output folder (export, collect, check-volume, check-disk, carve,
   udf-history, dedup, ReFS index slack and the cluster extractions), named after the evidence's own paths, inherited
