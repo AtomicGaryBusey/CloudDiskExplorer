@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Windows: folders made for exported and extracted files are private (2026-12-16)
+- **Changed:** the folders cdexp makes under an output folder (export, collect, check-volume, check-disk, carve,
+  udf-history, dedup, ReFS index slack and the cluster extractions), named after the evidence's own paths, inherited
+  the output folder's access list on Windows, so under a folder other users could list, those users could read the
+  evidence's file and folder names, though not the files. Each folder cdexp makes is now private (mode 0700, and on
+  Windows the private access list); a folder there already is left as it is. The owner's choice, after the Windows
+  x64 session's check of D-301.
+
 ### unlock: password files and standard input as Windows shells write them (2026-12-16)
 - **Fixed:** `--password-file` was read as strict UTF-8, so a file Windows PowerShell 5.1's `Out-File` wrote (UTF-16)
   failed with a traceback and one written with `-Encoding utf8` put an invisible byte order mark before the password;

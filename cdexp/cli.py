@@ -5156,7 +5156,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
 
     Returns the number of files that could not be copied.
     """
-    files.io_path(out_dir).mkdir(parents=True, exist_ok=True)
+    private.make_dirs(out_dir)
     if private.keeps_access_lists(files.io_path(out_dir)) is False:
         log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
             "files are readable by every user of this computer")
@@ -5196,7 +5196,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             destination = files.safe_destination(out_dir, target, taken, why=renamed)
             if not stream:
                 placed[str(entry["path"])] = (destination, bool(renamed))
-            files.io_path(destination.parent).mkdir(parents=True, exist_ok=True)
+            private.make_dirs(destination.parent)
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in files.EXTRA_TARGETS else None)
             out = private.create(files.io_path(destination))  # never overwrite; the umask's 0600, on Windows too

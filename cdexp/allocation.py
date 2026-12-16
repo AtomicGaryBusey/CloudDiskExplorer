@@ -230,7 +230,7 @@ def extract_clusters(volume, runs: list[tuple[int, int]], out_dir, prefix: str) 
     from pathlib import Path
 
     out = Path(out_dir)
-    io_path(out).mkdir(parents=True, exist_ok=True)      # a long path on Windows (D-301)
+    private.make_dirs(out)      # a long path on Windows (D-301)
     cs = volume.fs.cluster_size
     written = []
     limit = volume.size // cs if getattr(volume, "size", None) else None

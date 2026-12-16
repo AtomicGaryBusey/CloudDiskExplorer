@@ -549,7 +549,7 @@ def _merge(regions: list[Region]) -> list[Region]:
 
 def extract(disk, regions: list[Region], out_dir: Path) -> list[dict]:
     """Write each region to OUT/outside-OFFSET-LENGTH.bin with its MD5 and SHA-256."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    private.make_dirs(out_dir)
     written = []
     for r in regions:
         path = out_dir / f"outside-{r.start}-{r.end - r.start}.bin"

@@ -207,3 +207,30 @@ def test_a_name_that_can_never_be_free_is_given_up_not_tried_for_ever(tmp_path, 
         with pytest.raises(ValueError, match="no free output name for /sub/b.txt after 50 tries"):
             files.safe_destination(out, {"path": "/sub/b.txt", "deleted": False, "ref": 8}, {}, anchor=anchor)
         assert len(asked) <= 52                                  # the bound is the number of names tried
+
+
+
+def test_folders_made_under_an_output_folder_are_private_each_level(tmp_path):
+    """The owner's choice (2026-12-16), after the Windows x64 session found that folders made for exported and
+    extracted files, named after the evidence's own paths, inherited the output folder's access list: under one other
+    users could list, those users could read the evidence's names. make_dirs makes each missing level private (0700;
+    on Windows the private access list); a folder there already is left as it was."""
+    import os
+    import stat
+    import sys
+
+    from cdexp import private
+
+    out = tmp_path / "out"
+    out.mkdir(mode=0o755)
+    os.chmod(out, 0o755)
+    made = private.make_dirs(out / "Clients" / "acme" / "2024")
+    assert made.is_dir()
+    for level in (out / "Clients", out / "Clients" / "acme", made):
+        if sys.platform == "win32":
+            assert private.is_private(private.access_list(level), private.user_sid()), level
+        else:
+            assert stat.S_IMODE(level.stat().st_mode) == 0o700, level
+    if sys.platform != "win32":
+        assert stat.S_IMODE(out.stat().st_mode) == 0o755          # the examiner's own folder is not changed
+    assert private.make_dirs(made) == made                         # already there: nothing to make

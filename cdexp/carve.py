@@ -20,6 +20,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import private
+
 TYPES = ("jpg", "png", "gif", "bmp", "tif")      # PhotoRec's names for the picture types asked by default
 NAME = re.compile(r"[ft]\d{7,}(?:_[A-Za-z0-9]+)*\.[A-Za-z0-9]{1,8}")   # PhotoRec's own output names
 COLUMNS = ["file", "type", "size", "sha256", "md5", "sha1", "disk_runs", "volume_runs", "thumbnail", "output"]
@@ -291,7 +293,7 @@ def run(session, opts, log, out_dir: Path):
         except outdir.Changed as exc:
             raise CarveError(f"the output folder changed: {exc}") from None
     if anchor is None:
-        out_dir.mkdir(parents=True, exist_ok=True)
+        private.make_dirs(out_dir)
     still_there()
     before = {p.name for p in out_dir.glob("carved.*")}
     direct = volume is None and isinstance(session.disk, blob.LocalDisk)

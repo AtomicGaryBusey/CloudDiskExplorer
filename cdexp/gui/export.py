@@ -87,7 +87,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
 def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor) -> str:
     disk_state = state.disk_state
     if anchor is None:
-        files.io_path(output).mkdir(parents=True, exist_ok=True)
+        private.make_dirs(output)
     # safe_destination's own root: a destination's names below the folder. With a held folder the path is a name
     # for it and nothing more: it is not resolved, and nothing is looked up through it.
     root = Path(output) if anchor is not None else Path(output).resolve()
@@ -158,7 +158,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                     placed[str(entry["path"])] = (destination, bool(renamed))
                 below = destination.relative_to(root).parts
                 if anchor is None:
-                    files.io_path(destination.parent).mkdir(parents=True, exist_ok=True)
+                    private.make_dirs(destination.parent)
                 with state.fs_lock:
                     volume = state.open_volume()
                     # never overwrite, even if raced; private on Windows too

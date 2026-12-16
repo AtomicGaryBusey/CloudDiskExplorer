@@ -9678,7 +9678,7 @@ def run_udf_history(session, opts, log) -> Result:
     extract = Path(opts.extract) if getattr(opts, "extract", None) else None
     written, taken, manifest = [], set(), None
     if extract is not None:
-        extract.mkdir(parents=True, exist_ok=True)
+        private.make_dirs(extract)
         n = 1
         while True:   # chosen before any file is written: a found file named so never overwrites it, nor it one
             manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
@@ -9739,7 +9739,7 @@ def run_udf_history(session, opts, log) -> Result:
                     from .files import safe_destination
 
                     target = safe_destination(extract, {"path": item.path, "deleted": 1, "ref": item.unique_id}, taken)
-                    io_path(target.parent).mkdir(parents=True, exist_ok=True)
+                    private.make_dirs(target.parent)
                     out = private.create(target)        # private on Windows too (D-301)
                 try:
                     for data in udfhistory.chunks(fs, version):
@@ -10775,7 +10775,7 @@ def run_dedup(session, opts, log) -> Result:
     extract = Path(opts.extract) if getattr(opts, "extract", None) else None
     written, manifest = [], None
     if extract is not None:
-        io_path(extract).mkdir(parents=True, exist_ok=True)
+        private.make_dirs(extract)
         n = 1
         while True:
             manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
@@ -10929,7 +10929,7 @@ def _refs_index_slack(session, opts, log) -> Result:
 
                 target = safe_destination(extract, {"path": hit.path, "deleted": 1, "ref": fs.pack_id(e.file_id)},
                                           taken)
-                io_path(target.parent).mkdir(parents=True, exist_ok=True)
+                private.make_dirs(target.parent)
             if recovered:
                 digest, size = recover(hit, target)
                 recovered = digest is not None
@@ -10958,7 +10958,7 @@ def _refs_index_slack(session, opts, log) -> Result:
             result.notes.append(f"{history.inside_live_data} page(s) that look like directory tables were skipped: "
                                 f"they lie inside a live file's data (that file's content, not an old copy)")
         if extract is not None:
-            io_path(manifest.parent).mkdir(parents=True, exist_ok=True)
+            private.make_dirs(manifest.parent)
             with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")
                 for path, file, size, digest in written:

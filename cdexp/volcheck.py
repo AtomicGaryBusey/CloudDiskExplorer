@@ -80,7 +80,7 @@ def bad_clusters(volume) -> list[tuple[int, int]]:
 
 def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> list[dict]:
     """Write each bad-cluster run to OUT/badclus-LCN-COUNT.bin; returns its size and hashes."""
-    io_path(out_dir).mkdir(parents=True, exist_ok=True)    # a long path on Windows (D-301)
+    private.make_dirs(out_dir)    # a long path on Windows (D-301)
     cluster = volume.fs.cluster_size
     written = []
     for lcn, count in runs:
@@ -141,7 +141,7 @@ def slack_regions(volume) -> list[dict]:
 
 
 def extract_slack(volume, regions: list[dict], out_dir: Path) -> list[dict]:
-    io_path(out_dir).mkdir(parents=True, exist_ok=True)    # a long path on Windows (D-301)
+    private.make_dirs(out_dir)    # a long path on Windows (D-301)
     written = []
     for r in regions:
         if not r["length"]:

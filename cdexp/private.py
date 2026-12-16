@@ -244,6 +244,31 @@ def keep_private(folder: Path) -> bool:
     return is_private(access_list(folder), user_sid()) or restrict(folder)
 
 
+def make_dirs(path) -> Path:
+    """Make the folders of `path` that are missing, each private: mode 0700, and on Windows the private access list on
+    every one made (the files in them already had it). A folder there already is left as it is. Under an output
+    folder these are named after the evidence's own paths; inherited from a folder other users can read, they let
+    those users list the evidence's names (the owner's choice, 2026-12-16, after the Windows x64 session's check of
+    D-301). The long path form is used on Windows."""
+    path = Path(path)
+    missing = []
+    probe = path
+    while not os.path.isdir(_long(probe) if sys.platform == "win32" else probe):
+        missing.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    for folder in reversed(missing):
+        target = _long(folder) if sys.platform == "win32" else folder
+        try:
+            os.mkdir(target, 0o700)
+        except FileExistsError:
+            continue                            # made meanwhile, or by another: left as it is
+        if sys.platform == "win32":
+            restrict(target)
+    return path
+
+
 def mkdir(path: Path) -> Path:
     """Make the folder (and its parents) private: mode 0700 where it is made, and on Windows the private access list
     unless it has it already."""

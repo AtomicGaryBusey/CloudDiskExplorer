@@ -1402,7 +1402,7 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set, anchor=None)
         with anchor.create(destination.relative_to(Path(out_dir)).parts) as out:
             out.write(data)
     else:
-        io_path(destination.parent).mkdir(parents=True, exist_ok=True)
+        private.make_dirs(destination.parent)
         with private.create(io_path(destination)) as out:     # never overwrite; the umask's 0600, on Windows too
             out.write(data)
     return destination, len(data), {name: hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256", "sha384")}
