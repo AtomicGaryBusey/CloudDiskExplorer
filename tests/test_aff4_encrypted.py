@@ -284,3 +284,31 @@ def test_unlock_saves_the_password_of_an_encrypted_aff4_given_as_a_composite(env
         assert "unlocked with its password" in disk.describe()
     finally:
         disk.close()
+
+
+def test_an_encrypted_aff4_opened_transient_or_inner_can_be_unlocked(made, env, server):  # noqa: F811
+    """The engineering review's D-808 (2026-12-15): a transient disk or an open-inner image that was encrypted was
+    removed on its 423 image_locked, so unlock-image answered 404 no_disk: it could never be unlocked. It stays now."""
+    import zipfile
+
+    locked = server.json("POST", "/api/disks", {"name": "mem-aff4", "url": str(made / "one-bevy.aff4"),
+                                                "transient": True}, expect=423)
+    assert locked["code"] == "image_locked"
+    assert "mem-aff4" in {d["name"] for d in server.json("GET", "/api/disks")}
+    server.json("POST", "/api/disks/mem-aff4/unlock-image", {"password": PASSWORD, "save": False}, expect=200)
+    assert server.json("GET", "/api/disks/mem-aff4")["volumes"]
+
+    # The same inside a ZIP on a saved disk's volume: open-inner keeps it, to be unlocked by the name it says
+    evidence = made / "holder.zip"
+    with zipfile.ZipFile(evidence, "w") as z:
+        z.write(made / "one-bevy.aff4", "images/one-bevy.aff4")
+    server.json("POST", "/api/disks", {"name": "holder", "url": str(evidence)}, expect=201)
+    label = server.json("GET", "/api/disks/holder")["volumes"][0]["label"]
+    job = server.json("POST", f"/api/disks/holder/volumes/{label}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    locked = server.json("POST", f"/api/disks/holder/volumes/{label}/open-inner", {"path": "/images/one-bevy.aff4"},
+                         expect=423)
+    inner = next(d["name"] for d in server.json("GET", "/api/disks") if d["name"].startswith("inner-"))
+    assert locked["code"] == "image_locked" and inner in locked["error"]
+    server.json("POST", f"/api/disks/{inner}/unlock-image", {"password": PASSWORD, "save": False}, expect=200)
+    assert server.json("GET", f"/api/disks/{inner}")["volumes"]

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI and MCP: an encrypted image opened inside another or held in memory can be unlocked (2026-12-16)
+- **Fixed:** an encrypted image (an Apple disk image, qcow2, AFF4 or AD1) opened from inside a saved disk
+  (open-inner, as the MCP server does) or added as a disk held in memory was closed as soon as it answered "locked",
+  so its unlock answered "no such disk": it could never be opened. It now stays open, locked, under the name the
+  answer gives, until it is unlocked or removed. The engineering review's D-808.
+
 ### GUI: a registry key read from a disk re-pointed at another image comes from the new image (2026-12-16)
 - **Fixed:** the GUI kept the last few registry hives it parsed, keyed by disk name, volume, path and file id. A disk
   name re-pointed at another image (removed and added again, a saved URL replaced, a transient name reused) whose

@@ -541,8 +541,8 @@ class App:
             hold_secret(base, urlsplit(base).query)
         try:
             layout = self._layout(inner_name)
-        except ApiError:
-            if not known:
+        except ApiError as exc:
+            if not known and exc.code != "image_locked":        # an encrypted one stays, to be unlocked (D-808)
                 self._close_transient(inner_name)
             raise
         return {"name": inner_name, "description": cli._describe(source, hide_paths=True), "transient": True, **layout}
@@ -650,8 +650,11 @@ class App:
         self.library.drop(name)
         try:
             layout = self._layout(name)
-        except ApiError:
-            self.remove_disk(name)
+        except ApiError as exc:
+            # An encrypted image (423 image_locked) stays open, so unlock-image can find it by its name: removed, it
+            # could never be unlocked (the engineering review's D-808)
+            if exc.code != "image_locked":
+                self.remove_disk(name)
             raise
         return {"name": name, "description": cli._describe(url, hide_paths=True), "transient": True, **layout}
 
