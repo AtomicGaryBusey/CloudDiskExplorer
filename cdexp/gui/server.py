@@ -39,6 +39,7 @@ import contextlib
 import io
 import sys
 import threading
+import weakref
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -181,7 +182,11 @@ class App:
         # ticket -> (expiry, disk, volume, path, ref, stream, variant)
         self._tickets: dict[str, tuple] = {}
         self._raw_tickets: dict[str, tuple] = {}   # ticket -> (expiry, disk, volume or None, offset, length)
-        self._hives: dict[tuple, tuple] = {}   # (disk, volume, hive path, ref) -> (dissect hive, Replay)
+        # (disk, volume, hive path, ref, unordered) -> (the DiskState that parsed it, weakly; dissect hive, Replay).
+        # An entry is used only by the same DiskState: a name re-pointed at another image (remove and add, a saved
+        # URL replaced, a transient name reused, a refresh) opens a new one, so the old image's hive is never served
+        # for it. Read and changed under self.lock: volumes do not share an fs_lock (the engineering review's D-807).
+        self._hives: dict[tuple, tuple] = {}
         # {(disk, volume): {path: the sets that matched}}: files a finished hash-set job matched to a known-bad set
         # (note_known_bad), asked about before they are downloaded and marked in the folder view
         self._known_bad: dict[tuple[str, str], dict[str, str]] = {}
@@ -1838,7 +1843,9 @@ class App:
                 raise ApiError(422, f"{row['path']} is larger than {MAX_HIVE} bytes", "unreadable")
             unordered = str(query.get("out_of_sequence", "")).lower() in ("1", "true", "yes")
             cache_key = (name, label, row["path"], row["ref"], unordered)
-            cached = self._hives.pop(cache_key, None)
+            with self.lock:
+                entry = self._hives.pop(cache_key, None)
+            cached = entry[1:] if entry is not None and entry[0]() is state.disk_state else None
             if cached is None:
                 volume = state.open_volume()
                 disk = state.disk_state.disk
@@ -1851,9 +1858,10 @@ class App:
                     cached[1].notes[:0] = log_notes
                 except (registry.HiveError, files.ContentsUnavailable) as exc:
                     raise ApiError(422, scrub(str(exc)), "unreadable") from None
-            self._hives[cache_key] = cached
-            while len(self._hives) > HIVE_CACHE:
-                self._hives.pop(next(iter(self._hives)))
+            with self.lock:
+                self._hives[cache_key] = (weakref.ref(state.disk_state), *cached)
+                while len(self._hives) > HIVE_CACHE:
+                    self._hives.pop(next(iter(self._hives)))
         hive, replayed = cached
         segments = None
         if query.get("segments") not in (None, ""):

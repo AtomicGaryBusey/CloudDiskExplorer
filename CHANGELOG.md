@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a registry key read from a disk re-pointed at another image comes from the new image (2026-12-16)
+- **Fixed:** the GUI kept the last few registry hives it parsed, keyed by disk name, volume, path and file id. A disk
+  name re-pointed at another image (removed and added again, a saved URL replaced, a transient name reused) whose
+  hive sat at the same path and id got the old image's registry data: wrong evidence. A cached hive is now used only
+  for the same opened disk it was read from. Its cache is also guarded against two volumes reading at once, which
+  could answer an error. The engineering review's D-807.
+
 ### GUI: an opened Azure page blob no longer blanks the app (2026-12-16)
 - **Fixed:** a page blob opened with `azure open` is saved with no snapshot, and the Azure panel read its snapshot's
   name for every opened disk: the error unmounted the whole GUI, leaving a blank page. The row now names the snapshot

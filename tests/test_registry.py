@@ -199,6 +199,11 @@ def test_exfat_utc_offset_field():
     assert utc_offset_minutes(0x80 | 0x40) == -960          # the most negative, UTC-16:00
 
 
+class _DiskStandIn:
+    """A DiskState in the tests: a new one for each image opened under a name, as the library makes."""
+    disk = None
+
+
 def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
     """GET .../timezone and .../registry, over an index whose SYSTEM hive the hive writer made."""
     import threading
@@ -227,10 +232,10 @@ def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
     monkeypatch.setattr(gui_server.files, "stream", stream)
     monkeypatch.setattr("cdexp.timezone.files.stream", stream)
     state = SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), require_index=lambda: shared,
-                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=SimpleNamespace(disk=None))
+                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=_DiskStandIn())
     app = gui_server.App.__new__(gui_server.App)
     app.volume = lambda name, label: state
-    app._hives = {}
+    app._hives, app.lock = {}, threading.Lock()
     found = app.timezone("d", "0")["found"]
     assert found[0]["name"] == "Central Standard Time" and found[0]["active_offset"] == -300
     key = app.registry_key("d", "0", {"hive": "/windows/system32/config/system", "key": "Select"})
@@ -248,6 +253,17 @@ def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
     with pytest.raises(gui_server.ApiError) as bad:
         app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": "Select"})
     assert bad.value.code == "bad_request"
+    # The engineering review's D-807 (2026-12-15): the name "d" re-pointed at another image (a new DiskState) with a
+    # hive at the same path and ref: the cache served the old image's hive. Now it is parsed from the new one.
+    contents["/Windows/System32/config/SYSTEM"] = hw.hive(_system(XP_CENTRAL, current=2))
+    before = reads.count("/Windows/System32/config/SYSTEM")
+    state.disk_state = _DiskStandIn()
+    key = app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "key": "Select"})
+    assert {v["name"]: v["data"] for v in key["values"]}["Current"] == 2
+    assert reads.count("/Windows/System32/config/SYSTEM") == before + 1
+    app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "key": "Select"})     # the same: cached
+    assert reads.count("/Windows/System32/config/SYSTEM") == before + 1
+
     assert "timezone" in gui_server.FEATURES and "registry" in gui_server.FEATURES and "registry-segments" in \
         gui_server.FEATURES and "registry-case-duplicates" in gui_server.FEATURES
 
