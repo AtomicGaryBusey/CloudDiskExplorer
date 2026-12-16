@@ -41,14 +41,24 @@ def engine():
 
 def rule_files(paths: list[str]) -> list[Path]:
     """The rule files the given paths name: a file as it is, a folder's .yar, .yara, .rule and .rules files
-    (recursively, in name order)."""
+    (recursively, in name order). Each file once, however it is named: a folder and a file in it ("dir" and
+    "dir/a.yar") gave the file twice, and yara-x refused its rules as duplicates (the engineering review's D-215)."""
     out: list[Path] = []
+    seen: set = set()
+
+    def add(found: Path) -> None:
+        key = found.resolve()
+        if key not in seen:
+            seen.add(key)
+            out.append(found)
+
     for given in paths:
         path = Path(given).expanduser()
         if path.is_dir():
-            out += sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in SUFFIXES)
+            for found in sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in SUFFIXES):
+                add(found)
         elif path.is_file():
-            out.append(path)
+            add(path)
         else:
             raise RulesError(f"{given}: no such file or folder")
         if len(out) > MAX_RULE_FILES:
@@ -76,6 +86,8 @@ def compile_rules(paths: list[str] | None = None, text: str | None = None):
             compiler.add_source(text, origin="rules")
             sources += 1
         for path in rule_files(paths) if paths else ():
+            if total + path.stat().st_size > MAX_RULES_TEXT:      # before it is read whole (D-215)
+                raise RulesError(f"the rules are more than {MAX_RULES_TEXT} bytes")
             data = path.read_bytes()
             total += len(data)
             if total > MAX_RULES_TEXT:

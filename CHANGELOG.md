@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### yara: a rule file named twice is loaded once (2026-12-16)
+- **Fixed:** `cdexp yara` given a folder and a rule file in it (`rules rules/a.yar`) loaded that file twice, and
+  YARA-X refused its rules as duplicates. Each file is loaded once, and a rule file's size is checked before it is
+  read. The engineering review's D-215 (a low).
+
 ### validate: a test pytest cannot find is not mistaken for another of a longer name (2026-12-16)
 - **Fixed:** `cdexp validate` matched the tests pytest reported it could not find by part of their name, so
   `test_x_2` missing also marked `test_x` as not run. Names are matched whole. The engineering review's D-214 (a low).

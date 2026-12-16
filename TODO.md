@@ -32,7 +32,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: Require type(seq) is int (not bool), and that prev is a 64-character hex string.
 - [x] **D-214** (confirmed; fixed, see CHANGELOG 2026-12-16): cdexp/validation.py:_uncollectable matches with 'node in shown', a plain substring test. When pytest reports test_x_2 as not found, test_x is also marked uncollectable.
   Fix: Match the node at the end of the line, or at a word boundary (shown.endswith(node), or a regex with a non-identifier character after it).
-- [ ] **D-215** (partly): The include point cannot be reached: ops.run_yara gets paths only from the CLI, and gui/analysis.py passes text only (rules=None). No caller passes both. Overlapping paths ('dir' and 'dir/a.yar') give the same namespace twice; yara-x refuses the duplicate rule, and that becomes a clean RulesError.
+- [x] **D-215** (partly; fixed, see CHANGELOG 2026-12-16): The include point cannot be reached: ops.run_yara gets paths only from the CLI, and gui/analysis.py passes text only (rules=None). No caller passes both. Overlapping paths ('dir' and 'dir/a.yar') give the same namespace twice; yara-x refuses the duplicate rule, and that becomes a clean RulesError.
   Fix: Optional: remove duplicate rule_files() results by resolved path, and check st_size before read_bytes.
 
 ### Security boundaries, network clients, secrets and ReDoS

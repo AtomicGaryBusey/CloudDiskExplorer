@@ -163,3 +163,21 @@ def test_a_file_that_reads_longer_than_its_size_is_cut_off_while_read(tmp_path, 
     result = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)], max_size=10_000), lambda m: None)
     assert list(result.rows) == [] and result.summary["unreadable"] == 1 and len(taken) == 10
     assert any("more than 10000 bytes, though its size is 4" in n for n in result.notes)
+
+
+def test_a_folder_and_a_file_in_it_give_the_file_once_and_its_size_is_checked_first(tmp_path, monkeypatch):
+    """The engineering review's D-215 (2026-12-15): "dir" and "dir/a.yar" named the same rule file twice, and yara-x
+    refused its rules as duplicates; and a rule file was read whole before the total size was checked."""
+    from pathlib import Path
+
+    folder = tmp_path / "rules"
+    folder.mkdir()
+    (folder / "a.yar").write_text('rule a { strings: $a = "MZ" condition: $a }')
+    assert yarascan.rule_files([str(folder), str(folder / "a.yar"), str(folder / ".." / "rules" / "a.yar")]) \
+        == [folder / "a.yar"]
+    _rules, sources, _warnings = yarascan.compile_rules([str(folder), str(folder / "a.yar")])
+    assert sources == 1
+    monkeypatch.setattr(yarascan, "MAX_RULES_TEXT", 10)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("read before its size was checked"))
+    with pytest.raises(yarascan.RulesError, match="more than 10 bytes"):
+        yarascan.compile_rules([str(folder)])
