@@ -51,3 +51,29 @@ def test_a_name_that_is_not_utf8_never_fails_a_build(tmp_path):
                                                                                 f"{shown_dir}/{shown_bad}"]
     (child,) = ix.children(shown_dir)
     assert child["name"] == shown_bad and child["link"] == f"/x{back}uDCFF"
+
+
+def test_a_case_insensitive_lookup_folds_more_than_ascii(tmp_path):
+    """The engineering review's D-1005 (2026-12-15): an NTFS or FAT path lookup ignoring case used SQLite's NOCASE,
+    which folds ASCII only, so /CAFÉ.TXT never found Café.txt. Names are compared upper-cased one character to one
+    now, as NTFS's upcase table does; ß, whose upper case is two letters, stays as it is."""
+    from cdexp.index import Index
+
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    index._insert([("/", None, "", "dir", 0, 5, 0, *blank),
+                   ("/Données", "/", "Données", "dir", 0, 30, 0, *blank),
+                   ("/Données/Café.txt", "/Données", "Café.txt", "file", 4, 31, 0, *blank),
+                   ("/Données/Straße.txt", "/Données", "Straße.txt", "file", 4, 32, 0, *blank),
+                   ("/Données/Ωmega.txt", "/Données", "Ωmega.txt", "file", 4, 33, 0, *blank),
+                   ("/Données/ßs.txt", "/Données", "ßs.txt", "file", 4, 34, 0, *blank)])
+    index._finish({"fs_type": "ntfs"})
+    assert [r["ref"] for r in index.lookup_all("/DONNÉES/CAFÉ.TXT", case_insensitive=True)] == [31]
+    assert [r["ref"] for r in index.lookup_all("/données/ωMEGA.TXT", case_insensitive=True)] == [33]
+    assert [r["ref"] for r in index.lookup_all("/DONNÉES/STRAßE.TXT", case_insensitive=True)] == [32]
+    assert index.lookup_all("/DONNÉES/STRASSE.TXT", case_insensitive=True) == []     # NTFS does not fold ß to SS
+    # the same length, and equal only if ß became SS: another file, not this one
+    assert index.lookup_all("/DONNÉES/Sß.TXT", case_insensitive=True) == []
+    assert [r["ref"] for r in index.lookup_all("/DONNÉES/ßS.TXT", case_insensitive=True)] == [34]
+    assert index.lookup_all("/DONNÉES/CAFÉ.TXT") == []                               # case kept where asked
+    index.db.close()

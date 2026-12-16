@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A Windows path typed in another case finds names with accents (2026-12-16)
+- **Fixed:** on NTFS and FAT, a path typed in another case than the volume holds was found for plain English
+  letters only: `/CAFÉ.TXT` answered "not found" for `Café.txt`. Names are now compared upper-cased one letter to
+  one, as NTFS itself does (so `ß` is not taken for `SS`). The engineering review's D-1005.
+
 ### Hash sets and timeline: BLOB hashes matched, a comment before a header, pre-1970 fractions (2026-12-16)
 - **Fixed:** a SQLite hash set that keeps its hashes as BLOBs loaded without error and then matched nothing, so a
   known-bad set of that kind silently flagged no file; `hashsets import` of it into Postgres dropped every hash. Both

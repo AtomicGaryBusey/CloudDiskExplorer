@@ -160,6 +160,12 @@ class _Names:
 _NAME_COLUMNS = (0, 1, 2, 13)       # path, parent_path, name, link: escaped in Index._insert
 
 
+def _upper_one_to_one(text: str) -> str:
+    """Each character upper-cased where that gives one character (NTFS's and FAT's own folding is one code unit to
+    one), the rest as they are."""
+    return "".join(u if len(u := c.upper()) == 1 else c for c in text)
+
+
 class Index:
     def __init__(self, path: Path):
         self.path = path
@@ -247,6 +253,31 @@ class Index:
         if not rows and case_insensitive:
             rows = self.db.execute("SELECT * FROM entries WHERE path = ? COLLATE NOCASE ORDER BY deleted, ref",
                                    (path,)).fetchall()
+        if not rows and case_insensitive and not path.isascii():
+            rows = self._lookup_folded(path)
+        return rows
+
+    def _lookup_folded(self, path: str, breadth: int = 64):
+        """NOCASE folds ASCII only, so /CAFÉ.TXT never found Café.txt (the engineering review's D-1005). Each name
+        compared upper-cased one character to one, as NTFS's upcase table and FAT's long names map them (a character
+        whose upper case is longer, as ß, stays as it is), one component at a time: of each folder, only the names of
+        the same length are read. At most `breadth` folders are followed at each depth."""
+        parents = ["/"]
+        for part in path.strip("/").split("/"):
+            wanted = _upper_one_to_one(part)
+            found = []
+            for parent in parents:
+                for (name,) in self.db.execute("SELECT DISTINCT name FROM entries WHERE parent_path = ? AND "
+                                               "length(name) = ?", (parent, len(part))):
+                    if _upper_one_to_one(name) == wanted:
+                        found.append(parent.rstrip("/") + "/" + name)
+            parents = sorted(set(found))[:breadth]
+            if not parents:
+                return []
+        rows = []
+        for found_path in parents:
+            rows += self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref",
+                                    (found_path,)).fetchall()
         return rows
 
     def lookup_ref(self, ref: int):
