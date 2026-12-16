@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Case report on Windows: a manifest on a long path is read, not only hashed (2026-12-16)
+- **Fixed (Windows):** checking a case's exports, an export manifest whose path is longer than 260 characters was
+  hashed and then failed to read, so its copies were not checked. It is read the same way it is hashed. The
+  engineering review's D-211 (a low).
+
 ### Release checks: a post-quantum signers file listing another signer first is read right (2026-12-16)
 - **Fixed:** a `pq-signers.json` that listed another principal's ML-DSA-87 key before the release key paired each
   key with the wrong fingerprint, and a good file was refused. It never let a bad one through. The engineering

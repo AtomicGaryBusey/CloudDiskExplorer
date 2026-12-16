@@ -302,3 +302,26 @@ def test_a_held_row_naming_a_drive_or_stream_anywhere_is_no_copy_on_windows(tmp_
     assert casereport._copy_path("sub/a:b.txt", folder, held=True, windows=False) == folder / "sub" / "a:b.txt"
     assert casereport._copy_path("C:x.txt", folder, held=True, windows=False) == folder / "C:x.txt"   # a name there
     assert casereport._copy_path("sub/a.txt", folder, held=True, windows=True) == folder / "sub" / "a.txt"
+
+
+def test_the_manifests_rows_are_read_by_the_path_its_hash_is_read_by(tmp_path, monkeypatch):
+    """The engineering review's D-211 (2026-12-15): _check_export hashed the manifest through files.io_path (a long
+    path's extended form on Windows) and read its rows with a bare open(): past MAX_PATH it was hashed and then not
+    read. Here io_path stands in for Windows', mapping a path open() alone cannot reach to the real file."""
+    import csv
+
+    from cdexp import files
+
+    folder = tmp_path / "export"
+    folder.mkdir()
+    manifest = folder / "cdexp-manifest.csv"
+    with open(manifest, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=files.MANIFEST_COLUMNS)
+        writer.writeheader()
+        writer.writerow({"path": "/a.txt", "sha256": "0" * 64, "output": "a.txt"})
+    long_name = tmp_path / "not-reachable-by-open" / "cdexp-manifest.csv"
+    real_io_path = files.io_path
+    monkeypatch.setattr(files, "io_path", lambda p: manifest if Path(p) == long_name else real_io_path(p))
+    checked = casereport._check_export({"manifest": str(long_name)}, tmp_path)
+    assert checked["current_sha256"] is not None and checked["problem"] is None, checked
+    assert checked["rows_total"] == 1

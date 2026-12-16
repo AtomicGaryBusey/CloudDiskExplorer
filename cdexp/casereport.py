@@ -162,7 +162,11 @@ def _check_export(export: dict, record_dir: Path) -> dict:
     # were, the rest silently not, while the draft said every copy was hashed again); past MAX_ROWS_LISTED rows are
     # counted, not listed one by one. A manifest that stops reading part way leaves the export incomplete, and says.
     try:
-        with open(manifest, encoding="utf-8", newline="") as fh:
+        from .files import io_path
+
+        # through io_path as its hash is read: on Windows a manifest past MAX_PATH was hashed and then not read
+        # (the engineering review's D-211)
+        with open(io_path(manifest), encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 out["rows_total"] += 1
                 _check_row(row, manifest, out)
