@@ -179,6 +179,7 @@ class App:
         clean_stale_results()
         self.port = 0
         self.lock = threading.Lock()
+        self._cloud_opening: set[str] = set()      # names an azure, aws or gcp open is saving (under self.lock)
         # ticket -> (expiry, disk, volume, path, ref, stream, variant)
         self._tickets: dict[str, tuple] = {}
         self._raw_tickets: dict[str, tuple] = {}   # ticket -> (expiry, disk, volume or None, offset, length)
@@ -638,6 +639,8 @@ class App:
         if not url.startswith(("http://", "https://", "ebs://")) and ":" not in url.split("/", 1)[0]:
             url = str(Path(url).expanduser().resolve())   # a local image: absolute, as `cdexp add` stores it
         with self.lock:
+            if name in self._cloud_opening:      # a cloud open is saving this name (D-809)
+                raise ApiError(409, f"{name!r} is being opened from the cloud", "name_taken")
             if name not in self.library.transient and len(self.library.transient) >= MAX_TRANSIENT:
                 raise ApiError(409, f"at most {MAX_TRANSIENT} disks are open this way; remove one first", "busy")
             previous = self.library.transient.get(name)
@@ -1919,6 +1922,31 @@ class App:
         except ApiError:
             return False
 
+    def _cloud_name_free(self, name: str, reserve: bool = False) -> None:
+        """A cloud open saves NAME, but a disk open without saving (transient, read first by Library._source) or
+        another cloud open already being saved under it would shadow it: every read of NAME would go to another
+        source than the one just opened (the engineering review's D-809). Refused as add_disk refuses it."""
+        with self.lock:
+            if name in self.library.transient:
+                raise ApiError(409, f"{name!r} names a disk open without saving; remove it first, or choose another "
+                                    f"name", "name_taken")
+            if name in self._cloud_opening:
+                raise ApiError(409, f"{name!r} is being opened already", "name_taken")
+            if reserve:
+                self._cloud_opening.add(name)
+
+    def _cloud_reserved(self, name: str, work):
+        """WORK with NAME held for it: no transient disk or other cloud open takes NAME until it ends."""
+        self._cloud_name_free(name, reserve=True)
+
+        def held(job):
+            try:
+                return work(job)
+            finally:
+                with self.lock:
+                    self._cloud_opening.discard(name)
+        return held
+
     def azure_open(self, body):
         """`cdexp azure open` as a job: snapshotting a disk takes a while."""
         target, name = body.get("target"), body.get("name")
@@ -1930,6 +1958,7 @@ class App:
         if name in cli._load_sources():
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or renew or remove it first",
                            "name_taken")
+        self._cloud_name_free(name)
         subscription = body.get("subscription")
         if subscription is not None and not isinstance(subscription, str):
             raise ApiError(400, "subscription must be text", "bad_request")
@@ -1945,7 +1974,7 @@ class App:
             self.library.forget(name)
             return f"Opened {name}; it is in the disk list"
 
-        job = self.jobs.start("azure", f"Open {target.strip().rsplit('/', 1)[-1]} as {name}", work, disk=name)
+        job = self.jobs.start("azure", f"Open {target.strip().rsplit('/', 1)[-1]} as {name}", self._cloud_reserved(name, work), disk=name)
         return {"job": job.to_json()}
 
     def azure_preserve(self, name: str, body: dict) -> dict:
@@ -1991,6 +2020,7 @@ class App:
             raise ApiError(400, "a name is required (no slashes or control characters, not . or ..)", "bad_name")
         if name in cli._load_sources():
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
+        self._cloud_name_free(name)
         region, profile = _aws_where(body)
         snapshot = body.get("snapshot") is True
 
@@ -2000,7 +2030,7 @@ class App:
             self.library.forget(name)
             return f"Opened {name}; it is in the disk list"
 
-        job = self.jobs.start("aws", f"Open {target.strip()} as {name}", work, disk=name)
+        job = self.jobs.start("aws", f"Open {target.strip()} as {name}", self._cloud_reserved(name, work), disk=name)
         return {"job": job.to_json()}
 
     def gcp_open(self, body):
@@ -2012,6 +2042,7 @@ class App:
             raise ApiError(400, "a name is required (no slashes or control characters, not . or ..)", "bad_name")
         if name in cli._load_sources():
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
+        self._cloud_name_free(name)
         project, zone = _gcp_where(body)
         snapshot = body.get("snapshot") is True
         hours = body.get("hours")
@@ -2026,7 +2057,7 @@ class App:
             self.library.forget(name)
             return f"Opened {name}; it is in the disk list (its reader VM runs until you close it)"
 
-        job = self.jobs.start("gcp", f"Open {target.strip()} as {name}", work, disk=name)
+        job = self.jobs.start("gcp", f"Open {target.strip()} as {name}", self._cloud_reserved(name, work), disk=name)
         return {"job": job.to_json()}
 
     def gcp_close(self, name, body):

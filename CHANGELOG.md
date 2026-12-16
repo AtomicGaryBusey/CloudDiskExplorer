@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a cloud open never takes the name of a disk open without saving (2026-12-16)
+- **Fixed:** the Azure, AWS and Google Cloud opens refused only a saved disk's name. A disk open without saving
+  (transient) under the same name is read first, so the snapshot just opened was never read: every view of that name
+  showed the other image, under the name the examiner chose for the snapshot. It is refused now, as adding a disk
+  refuses it; and while a cloud open is saving a name, neither a disk open without saving nor another cloud open can
+  take it. The engineering review's D-809.
+
 ### GUI and MCP: an encrypted image opened inside another or held in memory can be unlocked (2026-12-16)
 - **Fixed:** an encrypted image (an Apple disk image, qcow2, AFF4 or AD1) opened from inside a saved disk
   (open-inner, as the MCP server does) or added as a disk held in memory was closed as soon as it answered "locked",

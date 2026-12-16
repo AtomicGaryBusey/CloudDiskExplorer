@@ -1107,3 +1107,33 @@ def test_an_export_manifest_names_only_its_own_disks_sources(server, env, fat_im
     manifest = (out / "cdexp-manifest.csv").read_text(encoding="utf-8")
     assert "elsewhere.example" not in manifest
     assert any("elsewhere.example" in line for line in blob.not_pinned_lines())    # the session does have it
+
+
+def test_a_cloud_open_never_takes_the_name_of_a_disk_open_without_saving(server, luks_image, monkeypatch):
+    """The engineering review's D-809 (2026-12-15): the Azure, AWS and Google Cloud opens refused only saved names,
+    while Library._source reads the transient list first, so a cloud snapshot saved as X while a transient disk X was
+    open was never read: every read of X went to the other image. Refused now, as add_disk refuses it; and a name a
+    cloud open is saving is not taken by a transient disk meanwhile."""
+    from cdexp import cli as cli_module
+
+    server.json("POST", "/api/disks", {"name": "x", "url": str(luks_image), "transient": True}, expect=201)
+    for route, body in (("/api/azure/open", {"target": "snap", "name": "x"}),
+                        ("/api/aws/open", {"target": "snap-0123456789abcdef0", "name": "x", "region": "us-east-1"}),
+                        ("/api/gcp/open", {"target": "snap", "name": "x", "project": "p", "zone": "us-central1-a"})):
+        assert server.json("POST", route, body, expect=409)["code"] == "name_taken", route
+
+    started, release = threading.Event(), threading.Event()
+
+    def opening(*_args, **_kwargs):
+        started.set()
+        release.wait(30)
+
+    monkeypatch.setattr(cli_module, "azure_open", opening)
+    job = server.json("POST", "/api/azure/open", {"target": "snap", "name": "y"}, expect=202)["job"]
+    assert started.wait(30)
+    assert server.json("POST", "/api/disks", {"name": "y", "url": str(luks_image), "transient": True},
+                       expect=409)["code"] == "name_taken"
+    assert server.json("POST", "/api/azure/open", {"target": "snap", "name": "y"}, expect=409)["code"] == "name_taken"
+    release.set()
+    server.wait_job(job["id"])
+    server.json("POST", "/api/disks", {"name": "y", "url": str(luks_image), "transient": True}, expect=201)
