@@ -175,7 +175,12 @@ The fixes (cancellation, a private staging folder, free space and an output cap)
 (7,730 passed, 39 skipped) and Windows x64 (7,682 passed, 87 skipped, its live PhotoRec test run); carving refused
 there unless `CDEXP_MCP_CARVE=1`.
 
-Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
+**Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-16): both tags verified,
+installed clean (`0.1.1.dev0+gb94497f7`), the running server stopped by its executable's path and started again on the
+new pair at the first tool call with no `/mcp` (the procedure above, as written), `doctor` 23 ok and 2 missing,
+`server_info` at `b94497f7` with tag `mcp-stable-20261215b`, not dirty, an export verified.
+
+Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261215: b5d092d2 (named 2026-12-15)
 
