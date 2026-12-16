@@ -171,7 +171,9 @@ cannot be cancelled while it runs, and its files and the input copy are written 
 Only the local GUI client reaches cdexp's carve route; the MCP pair refuses carving unless `CDEXP_MCP_CARVE=1`.
 The fixes (cancellation, a private staging folder, free space and an output cap) come in a later build.
 
-**Its pair** is the MCP server's candidate tested against it (macOS: 7,730 passed, 39 skipped); named by the MCP lead.
+**Its pair** is the MCP server's `mcp-stable-20261215b` (`94bea7d0`), whose tier 1 passed against this build on macOS
+(7,730 passed, 39 skipped) and Windows x64 (7,682 passed, 87 skipped, its live PhotoRec test run); carving refused
+there unless `CDEXP_MCP_CARVE=1`.
 
 Not verified: what no run covered (the cloud commands against live accounts). Not yet deployed anywhere.
 
