@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Archives through bsdtar, 7-Zip and unrar: fed whole; a 7z on Windows; a name they cannot be given said (2026-12-16)
+- **Fixed:** while cdexp fed an archive to bsdtar, it checked the archive's size on the same open file every quarter
+  second, which could make the feed stop early: bsdtar got a cut-short archive and the member failed to extract.
+  The size is taken once, before feeding.
+- **Fixed (Windows):** a member of a 7z archive was handed to bsdtar through a temporary copy still held open, which
+  Windows refuses; the copy is closed first and removed after.
+- **Fixed:** a member whose name holds `*`, `?` or `@`, or starts with `-`, was refused by 7-Zip and unrar as "not
+  installed", ending in advice to install a tool that is there. It now says why. The engineering review's D-517.
+
 ### ReFS history: live folder pages are no longer reported as old copies (2026-12-16)
 - **Fixed:** `index-slack --old-pages` (and the GUI's ReFS history) treated only the first page of each folder's
   table as current, so in a folder large enough for more than one page every current page was scanned as an old

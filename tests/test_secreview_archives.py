@@ -846,4 +846,68 @@ def test_an_external_tool_is_given_time_for_the_members_size_and_stopped_when_it
             external._run("tool", [sys.executable, "-c", trickle], fs,
                           Member(stored="a", kind="file", size=claimed, ref=1))
         assert time.monotonic() - began < 8
-    assert external._allowed(fs, 1 << 62) == external.MAX_SECONDS       # and never more than the ceiling
+    assert external._allowed(external._deadline(fs), 1 << 62) == external.MAX_SECONDS   # never past the ceiling
+
+
+def test_the_archive_is_fed_whole_and_its_handle_not_moved_meanwhile(monkeypatch, tmp_path):
+    """The engineering review's D-517 (2026-12-15):
+    - _run started the feed (seek(0), then reads) and then called _deadline, and every poll called it again, each a
+      seek(0, 2) on the same handle: the feed could read b'' early and send the tool a cut-short archive. The
+      deadline is worked out once, before the feed starts: no seek moves the handle while it is read;
+    - the 7z copy bsdtar reads was a NamedTemporaryFile still open (Windows refuses to open it): closed first, and
+      removed after;
+    - a name 7-Zip or unrar would take for a wildcard or option was refused as "not installed", which extract()
+      passes over silently, ending in advice to install a tool that is there."""
+    import os
+    import types
+
+    from cdexp.archive import Member
+
+    events = []
+
+    class Watched(io.BytesIO):
+        def seek(self, *args):
+            events.append(("seek", args, threading.current_thread().name))
+            return super().seek(*args)
+
+        def read(self, *args):
+            block = super().read(*args)
+            events.append(("read", len(block), threading.current_thread().name))
+            time.sleep(0.05)                    # a slow feed, over several polls
+            return block
+
+    monkeypatch.setattr(external, "COPY", 256 << 10)       # 24 slow reads: the feed spans several polls
+    data = bytes(range(256)) * 4096 * 6          # 6 MiB
+    fs = types.SimpleNamespace(fh=Watched(data), kind="zip")
+    tool = "import sys; n = len(sys.stdin.buffer.read()); sys.stdout.write(str(n).rjust(20))"
+    code, out, _message = external._run("tool", [sys.executable, "-c", tool], fs,
+                                        Member(stored="a", kind="file", size=20, ref=1),
+                                        feed=lambda sink: external._feed(fs.fh, sink))
+    with out:
+        out.seek(0)
+        assert code == 0 and int(out.read()) == len(data)
+    reads = [i for i, e in enumerate(events) if e[0] == "read"]
+    assert not [e for e in events[reads[0]:reads[-1]] if e[0] == "seek" and e[1][1:] == (2,)], events[:8]
+
+    seen = {}
+
+    def fake_run(_tool, command, _fs, _member, feed=None):
+        path = command[2]
+        seen["path"] = path
+        with open(path, "rb") as copy:
+            seen["whole"] = copy.read() == data
+        return 0, io.BytesIO(b"x"), ""
+
+    monkeypatch.setattr(external, "_run", fake_run)
+    monkeypatch.setattr(external, "bsdtar", lambda: "bsdtar")
+    monkeypatch.setattr(external, "_crc_matches", lambda out, member: True)
+    seven = types.SimpleNamespace(fh=io.BytesIO(data), kind="7z")
+    external._extract(seven, Member(stored="m", kind="file", size=1, ref=1), "m")
+    assert seen["whole"] and not os.path.exists(seen["path"])          # whole when read, gone after
+
+    monkeypatch.setattr(external, "seven_zip", lambda: "7z")
+    monkeypatch.setattr(external, "unrar", lambda: "unrar")
+    for tool_extract in (external._extract_7zip, external._extract_unrar):
+        with pytest.raises(ArchiveError) as refused:
+            tool_extract(seven, Member(stored="*x", kind="file", size=1, ref=1), "*x")
+        assert "not installed" not in str(refused.value) and "wildcard" in str(refused.value)

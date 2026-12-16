@@ -53,7 +53,7 @@ MAX_SECONDS = 6 * 3600.0        # the most any one extraction is given, whatever
 POLL = 0.25
 
 
-def _allowed(fs, written: int) -> float:
+def _allowed(quiet: float, written: int) -> float:
     """Seconds an external tool may have taken so far, having written `written` bytes of the member: the archive's
     time (_deadline) and the time those bytes are worth at OUTPUT_RATE, never more than MAX_SECONDS.
 
@@ -62,8 +62,18 @@ def _allowed(fs, written: int) -> float:
     2026-12-03), so the archive's size alone stopped a correct tool. But the time is earned by what the tool has
     written, not promised by the size the archive's header declares (which is the archive's word: a crafted one
     could declare anything), so a tool that trickles earns next to nothing, and one that declares much and writes
-    nothing gets the archive's time only (a commit security review of the first version, the same night)."""
-    return min(MAX_SECONDS, _deadline(fs) + written / OUTPUT_RATE)
+    nothing gets the archive's time only (a commit security review of the first version, the same night).
+
+    `quiet` is _deadline's, worked out once before the tool is fed: it seeks the archive's handle, which the feeding
+    thread is reading, and every poll moved it under the feed, so the tool could get a cut-short archive (the
+    engineering review's D-517)."""
+    return min(MAX_SECONDS, quiet + written / OUTPUT_RATE)
+
+
+# A member name a tool would take for a wildcard, a list file (@) or an option: not passed to it. Said as its own
+# reason: it was "not installed", which extract() passes over, ending in advice to install a tool that is there.
+_NOT_PASSABLE = ("the member's name holds a character {tool} reads as a wildcard, a list file or an option (* ? @, or "
+                 "a leading -), so it is not passed to {tool}")
 
 
 def _pattern(name: str) -> str:
@@ -170,8 +180,10 @@ def _extract_unrar(fs, member, name: str):
     7-Zip 26.05 both refuse RAR 7 compression ("Declared dictionary size is not supported", "Unsupported Method":
     seen on RAR 7.23's -md8g archive, research log 98); unrar unpacks it."""
     exe = unrar()
-    if exe is None or any(c in name for c in "*?@") or name.startswith("-"):
+    if exe is None:
         raise ArchiveError("unrar is not installed")
+    if any(c in name for c in "*?@") or name.startswith("-"):
+        raise ArchiveError(_NOT_PASSABLE.format(tool="unrar"))
     memory = [f"-mdx{switch[6:]}" for switch in _memory_switch(fs, member)]     # (-smemx6g: unrar's -mdx6g)
     with tempfile.TemporaryDirectory() as work:
         volumes = getattr(fs, "volumes", None)
@@ -250,8 +262,10 @@ def _memory_switch(fs, member) -> list[str]:
 
 def _extract_7zip(fs, member, name: str):
     exe = seven_zip()
-    if exe is None or any(c in name for c in "*?") or name.startswith("-"):
+    if exe is None:
         raise ArchiveError("7-Zip is not installed")
+    if any(c in name for c in "*?") or name.startswith("-"):     # its own reason, not "not installed" (D-517)
+        raise ArchiveError(_NOT_PASSABLE.format(tool="7-Zip"))
     with tempfile.TemporaryDirectory() as work:
         volumes = getattr(fs, "volumes", None)
         if volumes:   # each volume as its own file, named as 7-Zip expects a set
@@ -284,16 +298,21 @@ def _extract(fs, member, name: str):
     copy = None
     try:
         if fs.kind == "7z":
-            copy = tempfile.NamedTemporaryFile(suffix=".7z")
-            _feed(fs.fh, copy)
-            copy.flush()
-            code, out, message = _run("bsdtar", [exe, "-xOf", copy.name, "--", _pattern(name)], fs, member)
+            # closed before bsdtar opens it, removed after: Windows refuses to open a file another holds open
+            # with delete-on-close (the engineering review's D-517)
+            with tempfile.NamedTemporaryFile(suffix=".7z", delete=False) as held:
+                copy = held.name
+                _feed(fs.fh, held)
+            code, out, message = _run("bsdtar", [exe, "-xOf", copy, "--", _pattern(name)], fs, member)
         else:
             code, out, message = _run("bsdtar", [exe, "-xOf", "-", "--", _pattern(name)], fs, member,
                                       feed=lambda sink: _feed(fs.fh, sink))
     finally:
         if copy is not None:
-            copy.close()
+            try:
+                os.unlink(copy)
+            except OSError:
+                pass
     size = out.seek(0, 2)
     if code != 0 and size == member.size and _crc_matches(out, member):
         out.seek(0)   # bsdtar failed after writing the member (on a later one): its CRC-32 says it is whole
@@ -313,6 +332,7 @@ def _run(tool: str, command: list, fs, member, feed=None):
     the member's size, so a crafted member that expands far past what the archive says cannot fill the disk.
     `feed(sink)` writes the tool's standard input; without it the tool gets none. The tool runs in a session of
     its own, without the terminal: one that wants a password cannot ask the examiner for it, or wait for it."""
+    quiet = _deadline(fs)                       # before the feed reads the handle it seeks (D-517)
     out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     try:
         proc = subprocess.Popen(command, stdin=subprocess.PIPE if feed else subprocess.DEVNULL,
@@ -357,7 +377,6 @@ def _run(tool: str, command: list, fs, member, feed=None):
         threads.append(threading.Thread(target=pump, daemon=True))
     for thread in threads:
         thread.start()
-    quiet = _deadline(fs)
     started = time.monotonic()
     try:
         while True:
@@ -368,7 +387,7 @@ def _run(tool: str, command: list, fs, member, feed=None):
                 now = time.monotonic()
                 # stopped when it has written nothing for the archive's time, or has taken longer than what it
                 # has written is worth
-                if now - progress[0] > quiet or now - started > _allowed(fs, progress[1]):
+                if now - progress[0] > quiet or now - started > _allowed(quiet, progress[1]):
                     raise
     except subprocess.TimeoutExpired:
         proc.kill()
