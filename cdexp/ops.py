@@ -11509,8 +11509,9 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
         from . import history
 
         others = []
-        for spec in opts.also or []:
-            name, label = split_also(spec)
+        for also_index, spec in enumerate(opts.also or []):
+            checked = getattr(opts, "also_pairs", None)      # split once where a request was checked (the GUI)
+            name, label = checked[also_index] if checked else split_also(spec)
             other = cli.open_any(cli.resolve_source(name), cli.load_keys(name))
             opened.append(other)
             # The name labels the copy in the report: never a SAS token.

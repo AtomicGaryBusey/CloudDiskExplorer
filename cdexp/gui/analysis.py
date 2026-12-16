@@ -327,12 +327,17 @@ class Analyses:
         elif kind == "check-times":
             also = strings("also") or []
             saved = cli._load_sources()
+            pairs = []
             for item in also:   # saved disks only, as diff's other disk: never a URL or a path to open
-                if ops.split_also(item, allow_paths=False)[0] not in saved:     # names only: no path probed
+                pair = ops.split_also(item, allow_paths=False)     # names only: no path probed
+                if pair[0] not in saved:
                     raise ApiError(400, f"also: {cli._printable(item)!r} does not name a saved disk (NAME or NAME:VOLUME)",
                                    "bad_request")
+                pairs.append(pair)
+            # the pairs checked here are the ones opened: split again with paths allowed, an item could name another
+            # source than the saved disk checked (our commit security review of ffa81f6e)
             opts.update(path=text("path") or "/", only=strings("only", TIMES_CHECKS), history=bool(body.get("history")),
-                        also=also)
+                        also=also, also_pairs=pairs)
         elif kind == "journal":
             ref = body.get("ref")
             if isinstance(ref, bool) or (isinstance(ref, int) and ref < 0) or \

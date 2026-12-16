@@ -672,3 +672,20 @@ def test_extracted_files_are_made_through_private_create(monkeypatch, tmp_path):
     rows = volcheck.extract_slack(volume, [{"kind": "file slack", "offset": 0, "length": 4096}], tmp_path / "out")
     assert len(rows) == 1 and made == [str(tmp_path / "out" / "file-slack-0-4096.bin")]
     assert (tmp_path / "out" / "file-slack-0-4096.bin").read_bytes() == b"\x11" * 4096
+
+
+def test_check_times_opens_the_also_pairs_it_checked():
+    """Our commit security review of ffa81f6e: the GUI checked each --also item split with names only, then
+    _check_times split it again with paths allowed, and the two splits could name different sources. The pairs the
+    check approved are handed on and are the ones opened."""
+    from cdexp.gui import analysis
+
+    saved = {"case": "x"}
+    import cdexp.cli as c
+    real = c._load_sources
+    c._load_sources = lambda: saved
+    try:
+        opts = analysis.Analyses._options("check-times", {"history": True, "also": ["case:1@vss2"]})
+    finally:
+        c._load_sources = real
+    assert opts.also_pairs == [("case", "1@vss2")]
