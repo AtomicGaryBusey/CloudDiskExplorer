@@ -273,12 +273,13 @@ def read_database(fh, head: PrivHead) -> Database:
         if not 0 < count <= MAX_FRAGMENTS or record >= count:
             continue                        # a slot that is not part of a whole record
         groups.setdefault(group, {})[record] = block[16:]
-        expected[group] = count
+        if expected.setdefault(group, count) != count:
+            expected[group] = -1            # slots of one record saying different counts: not whole (D-501)
         if len(groups) > MAX_RECORDS:
             raise LdmError(f"more than {MAX_RECORDS} database records")
     for group, pieces in groups.items():
-        if len(pieces) != expected[group]:
-            continue                        # a record whose slots are not all here: left out
+        if expected[group] < 0 or len(pieces) != expected[group]:
+            continue                        # a record whose slots disagree, or are not all here: left out
         _record(db, b"".join(pieces[i] for i in range(expected[group])))
     return db
 

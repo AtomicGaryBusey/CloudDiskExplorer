@@ -399,3 +399,44 @@ def test_a_member_path_with_a_space_is_a_path_and_other_whitespace_is_refused():
     assert _paths_ok(r"C:\Users\Jo Smith\pool\1.vhdx+C:\Users\Jo Smith\pool\2.vhdx")
     for bad in ("/a\tb+/c", "/a\nb+/c", " /a+/b", "/a +/b", "/a+/b#Space ", "/a+/b\r"):
         assert not _paths_ok(bad), bad
+
+
+def test_slots_of_one_record_saying_different_counts_are_left_out(images):
+    """The engineering review's D-501 (2026-12-15): read_database kept the last slot's count for a record, so slots
+    {0 (count 3), 2 (count 2)} passed the length check and the join raised KeyError for the missing 1. A record whose
+    slots disagree is not whole: left out as one with a slot missing is, the rest read."""
+    import io
+
+    data, head, vmdb, slot, first = _database_parts(images)
+    at = vmdb + first
+    while data[at:at + 4] != b"VBLK" or data[at + 0x13] != ldm.VOLUME:
+        at += slot
+    whole = ldm.read_database(io.BytesIO(bytes(data)), head)
+    group = struct.unpack_from(">I", data, at + 8)[0]
+    spare = at + slot
+    while data[spare:spare + 4] == b"VBLK" and any(data[spare + 16:spare + slot]):
+        spare += slot
+    # both orders: the first slot's count larger, then smaller (each once read past a missing piece)
+    for first_count, later_count in ((3, 2), (2, 3)):
+        changed = bytearray(data)
+        struct.pack_into(">H", changed, at + 0x0E, first_count)     # the volume's slot 0
+        changed[spare:spare + slot] = (b"VBLK" + bytes(4) + struct.pack(">IHH", group, 2, later_count)).ljust(
+            slot, b"\x07")
+        db = ldm.read_database(io.BytesIO(bytes(changed)), head)     # raised KeyError before
+        assert len(db.volumes) == len(whole.volumes) - 1 and db.partitions == whole.partitions
+
+
+def test_a_storage_spaces_copy_cut_short_or_disagreeing_is_said_not_raised():
+    """D-501 too: a Storage Spaces configuration copy shorter than its header raised struct.error, and two parts of a
+    record claiming different counts raised IndexError, both past disk-info's SpacesError. Said, or left out."""
+    import io
+
+    from cdexp import spaces
+
+    head = b"SPACEDB ".ljust(4096, b"\0") + b"SDBC"
+    with pytest.raises(spaces.SpacesError, match="cut short"):
+        spaces.parse_member(io.BytesIO(head))
+    record = lambda first, part, parts: b"SDBB" + struct.pack(">IIHH", 1, first, part, parts) + bytes(48)  # noqa: E731
+    meta = head.ljust(4608, b"\0") + record(7, 0, 2) + record(7, 2, 3) + record(7, 1, 2)
+    member = spaces.parse_member(io.BytesIO(meta.ljust(8192, b"\0")))
+    assert member.disks == {} and member.spaces == {}

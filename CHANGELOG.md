@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Storage Spaces and dynamic disks: a damaged configuration is said, not an error (2026-12-16)
+- **Fixed:** a Storage Spaces pool disk whose configuration copy was cut short, or held a record whose parts disagreed
+  about their count, and a Windows dynamic disk (LDM) whose database record's pieces disagreed the same way, stopped
+  `disk-info` and the opening of the disk with an internal error. The cut-short copy is now said damaged, and a record
+  whose pieces disagree is left out as one with a piece missing already was. The engineering review's D-501.
+
 ### Export: a copy of many folders no longer runs out of open files; long output paths on Windows (2026-12-16)
 - **Fixed:** an export kept every folder it wrote into open until it ended, so a copy of more folders than the
   system's open-file limit (256 by default on macOS) failed part way. At most 64 are held open now; one closed is

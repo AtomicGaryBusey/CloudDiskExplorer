@@ -209,18 +209,25 @@ def parse_member(fh) -> Member:
         # Windows keeps the pool configuration on some disks of a large pool only (5 of 17 seen): a member
         # without a copy still holds data, and the configuration comes from another member
         return Member(fh, meta[0x30:0x40], {}, {})
+    if len(meta) < 4096 + 0x48:     # the copy's update sequence, read below (the engineering review's D-501)
+        raise SpacesError("the pool's configuration copy is cut short")
     entries: dict[int, list] = {}
+    disagreeing: set[int] = set()   # records whose parts claim different counts: not whole, left out as a gap is
     offset = 4608
     while offset + 64 <= len(meta) and meta[offset : offset + 4] == b"SDBB":
         record = meta[offset : offset + 64]
         _number, first = struct.unpack(">II", record[4:12])
         part, parts = struct.unpack(">HH", record[12:16])
         if parts and part < parts <= MAX_PARTS:   # a larger claim would allocate parts slots for each record
-            entries.setdefault(first, [None] * parts)[part] = record[16:]
+            held = entries.setdefault(first, [None] * parts)
+            if len(held) != parts:              # another part said another count: an IndexError before (D-501)
+                disagreeing.add(first)
+            else:
+                held[part] = record[16:]
         offset += 64
     disks, spaces, extents, parents, objects = {}, {}, [], {}, {}
-    for parts in entries.values():
-        if any(p is None for p in parts):
+    for first, parts in entries.items():
+        if first in disagreeing or any(p is None for p in parts):
             continue
         data = b"".join(parts)
         kind = data[0]
