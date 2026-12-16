@@ -77,3 +77,24 @@ def test_a_case_insensitive_lookup_folds_more_than_ascii(tmp_path):
     assert [r["ref"] for r in index.lookup_all("/DONNÉES/ßS.TXT", case_insensitive=True)] == [34]
     assert index.lookup_all("/DONNÉES/CAFÉ.TXT") == []                               # case kept where asked
     index.db.close()
+
+
+def test_many_look_alike_folders_do_not_hide_the_match(tmp_path):
+    """Our commit security review of 4a5ddb40: the folded lookup followed at most 64 folders at each depth, so a
+    volume with many folders folding to one name could hide the one holding the file. Every one is followed."""
+    from cdexp.index import Index
+
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    rows = [("/", None, "", "dir", 0, 5, 0, *blank)]
+    variants = sorted({"".join(c.upper() if (n >> i) & 1 else c for i, c in enumerate("données"))
+                       for n in range(128)})
+    assert len(variants) > 64
+    for ref, name in enumerate(variants, 100):
+        rows.append((f"/{name}", "/", name, "dir", 0, ref, 0, *blank))
+    last = variants[-1]
+    rows.append((f"/{last}/Été.txt", f"/{last}", "Été.txt", "file", 4, 999, 0, *blank))
+    index._insert(rows)
+    index._finish({"fs_type": "ntfs"})
+    assert [r["ref"] for r in index.lookup_all("/DONNÉES/ÉTÉ.TXT", case_insensitive=True)] == [999]
+    index.db.close()

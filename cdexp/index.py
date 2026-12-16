@@ -257,11 +257,13 @@ class Index:
             rows = self._lookup_folded(path)
         return rows
 
-    def _lookup_folded(self, path: str, breadth: int = 64):
+    def _lookup_folded(self, path: str):
         """NOCASE folds ASCII only, so /CAFÉ.TXT never found Café.txt (the engineering review's D-1005). Each name
         compared upper-cased one character to one, as NTFS's upcase table and FAT's long names map them (a character
         whose upper case is longer, as ß, stays as it is), one component at a time: of each folder, only the names of
-        the same length are read. At most `breadth` folders are followed at each depth."""
+        the same length are read. Every match is followed and returned, with no cap: a volume's names are its
+        writer's, and a cap would let many look-alike folders hide the real one (our commit security review of
+        4a5ddb40); each path followed is a distinct entry of the index, so the work is bounded by it."""
         parents = ["/"]
         for part in path.strip("/").split("/"):
             wanted = _upper_one_to_one(part)
@@ -271,7 +273,7 @@ class Index:
                                                "length(name) = ?", (parent, len(part))):
                     if _upper_one_to_one(name) == wanted:
                         found.append(parent.rstrip("/") + "/" + name)
-            parents = sorted(set(found))[:breadth]
+            parents = sorted(set(found))
             if not parents:
                 return []
         rows = []
