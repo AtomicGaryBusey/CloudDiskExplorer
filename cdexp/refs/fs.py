@@ -236,15 +236,32 @@ class RefsFS:
             physical = -1
         return physical, struct.unpack_from("<Q", page, 0x10)[0]
 
+    def live_table_pages(self, directories: list[int]) -> set[int]:
+        """The physical cluster of every page of these directories' live tables, index and leaf pages alike. Only each
+        root's was taken before, so in a table of more than one level every live leaf page was yielded as an old one,
+        its live names reported as stale copies from old pages (on the test volumes about 70% of the old pages: the
+        engineering review's D-510). A table that cannot be walked keeps its root's."""
+        store = self.store
+        live = set()
+        for oid in directories:
+            obj = store.objects().get(oid)
+            if not obj:
+                continue
+            live.update(store.translate(lcn) for lcn in obj.root.lcns[:store.slots] if lcn)
+            seen: set = set()
+            try:
+                for _page in store.leaf_pages(obj.root, seen=seen):
+                    pass
+            except (RefsError, struct.error):
+                pass                                          # the pages reached before the fault are still live
+            live.update(store.translate(lcn) for physical, lcn in seen if not physical and lcn)
+        return live
+
     def old_table_pages(self, directories: list[int], log=lambda *_: None):
         """Leaf pages of directory tables anywhere on the volume that are not the live ones (old copy-on-write
         copies): (directory object ID, page, physical cluster). Reads every cluster."""
         store = self.store
-        live_pages = set()
-        for oid in directories:
-            obj = store.objects().get(oid)
-            if obj:
-                live_pages.update(store.translate(lcn) for lcn in obj.root.lcns[:store.slots] if lcn)
+        live_pages = self.live_table_pages(directories)
         total = store.boot.clusters
         for lcn in range(0, total - store.slots + 1):
             if lcn and lcn % 262144 == 0:
@@ -259,6 +276,8 @@ class RefsFS:
             if table < ROOT or table >= 1 << 40 or lcn in live_pages:
                 continue
             page = store.read_clusters(lcn, store.slots)
+            if len(page) < 0x54:                             # cut short at the volume's end
+                continue
             header = 0x50 + struct.unpack_from("<I", page, 0x50)[0]
             if header + 0x10 > len(page) or page[header + 0x0C]:
                 continue                                     # index pages hold no names

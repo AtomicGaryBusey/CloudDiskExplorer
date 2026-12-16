@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ReFS history: live folder pages are no longer reported as old copies (2026-12-16)
+- **Fixed:** `index-slack --old-pages` (and the GUI's ReFS history) treated only the first page of each folder's
+  table as current, so in a folder large enough for more than one page every current page was scanned as an old
+  copy, and its current names were reported as "stale copy" hits from old pages: about 70% of the old pages on the
+  test volumes. Every page of a current table is now recognised. The engineering review's D-510.
+
 ### check-disk (ReFS): unused page slots are not counted; a crafted 1.x allocator row is skipped (2026-12-16)
 - **Fixed:** the ReFS 3.x allocation check counted every page reference's four cluster slots as in use, where a page
   is read from only as many as its size needs. On a volume of 64 KiB clusters the unused ones (0 or all ones) were

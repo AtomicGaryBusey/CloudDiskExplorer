@@ -621,3 +621,25 @@ def test_stat_says_why_a_refs_file_reads_as_zeros():
     assert cli.refs_data_note(fs(whole), row) is None              # partly sparse: a sparse file's holes, said nowhere
     inline = types.SimpleNamespace(name="", size=10, valid=10, inline=b"x" * 10, extents=[])
     assert cli.refs_data_note(fs(inline), row) is None
+
+
+def test_no_live_page_of_a_directory_is_an_old_page(volume):
+    """The engineering review's D-510 (2026-12-15): old_table_pages took only each directory table's root page as
+    live, so in a table of more than one level every live leaf page was yielded as an old page (on these volumes
+    111 to 134 of 156 to 187), and history reported its live names as stale copies from old pages."""
+    name, path, manifest = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    store = fs.store
+    directories = list(store.objects())
+    live = set()
+    for oid in directories:
+        seen: set = set()
+        try:
+            for _page in store.leaf_pages(store.objects()[oid].root, seen=seen):
+                pass
+        except Exception:
+            continue
+        live |= {store.translate(lcn) for physical, lcn in seen if not physical}
+    assert any(store.parse_node(store.read_page(store.objects()[oid].root)).level for oid in directories)
+    old = [lcn for _table, _page, lcn in fs.old_table_pages(directories)]
+    assert old and not set(old) & live
