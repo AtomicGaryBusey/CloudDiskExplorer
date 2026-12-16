@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Index: a crafted file number or size no longer stops the index; each folder walked once (2026-12-16)
+- **Fixed:** an entry whose file number or size was 2^63 or more (a crafted ReFS volume can hold such a file number)
+  stopped the whole index build with an error. A file number that large is kept exactly; a size that large, which no
+  file has, is kept as unknown, and the build warns how many there were.
+- **Fixed:** a folder present twice at one path, once live and once deleted, had every file in it listed twice by
+  the commands that walk the index. A path holding an unpaired surrogate is answered "not found" by every lookup.
+  The engineering review's D-502.
+
 ### Storage Spaces and dynamic disks: a damaged configuration is said, not an error (2026-12-16)
 - **Fixed:** a Storage Spaces pool disk whose configuration copy was cut short, or held a record whose parts disagreed
   about their count, and a Windows dynamic disk (LDM) whose database record's pieces disagreed the same way, stopped

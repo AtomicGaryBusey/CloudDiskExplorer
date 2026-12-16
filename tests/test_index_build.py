@@ -104,3 +104,27 @@ def test_many_look_alike_folders_do_not_hide_the_match(tmp_path):
     # both, in the order every lookup gives (deleted, ref), not by path, where the other sorts first
     assert [r["ref"] for r in index.lookup_all("/DONNÉES/ÉTÉ.TXT", case_insensitive=True)] == [999, 1000]
     index.db.close()
+
+
+def test_numbers_past_64_bits_a_lone_surrogate_and_a_folder_live_and_deleted(tmp_path):
+    """The engineering review's D-502 (2026-12-15):
+    - a ref or size of 2^63 or more (a crafted ReFS object ID packs past it) raised OverflowError and aborted the whole
+      build; a ref is kept exactly as text, as a time is, and such a size is stored unknown and counted;
+    - lookup of a path holding a lone surrogate raised UnicodeEncodeError (lookup_all already answered nothing);
+    - walk listed a live and a deleted folder at one path twice, so every child came twice."""
+    from cdexp.index import Index
+
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    index._insert([("/", None, "", "dir", 0, 5, 0, *blank),
+                   ("/big", "/", "big", "file", 1 << 64, 1 << 70, 0, *blank),
+                   ("/d", "/", "d", "dir", 0, 6, 0, *blank),
+                   ("/d", "/", "d", "dir", 0, 7, 1, *blank),
+                   ("/d/f", "/d", "f", "file", 1, 8, 0, *blank)])
+    info = {"fs_type": "refs"}
+    index._finish(info)
+    big = index.lookup("/big")
+    assert big["size"] is None and int(big["ref"]) == 1 << 70 and info["sizes_unknown"] == 1
+    assert index.lookup("/bad\udcff") is None
+    assert [r["path"] for r in index.walk("/")].count("/d/f") == 1
+    index.db.close()

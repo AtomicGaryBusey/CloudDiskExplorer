@@ -170,6 +170,7 @@ def _upper_one_to_one(text: str) -> str:
 class Index:
     def __init__(self, path: Path):
         self.path = path
+        self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as unknown (_insert)
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
             self.db.executescript(SCHEMA)
@@ -241,6 +242,8 @@ class Index:
 
     def lookup(self, path: str):
         path = "/" + path.strip("/") if path.strip("/") else "/"
+        if any("\ud800" <= c <= "\udfff" for c in path):
+            return None  # not storable, so never stored (as lookup_all): it raised UnicodeEncodeError (D-502)
         return self.db.execute(
             "SELECT * FROM entries WHERE path = ? ORDER BY deleted LIMIT 1", (path,)
         ).fetchone()
@@ -306,12 +309,15 @@ class Index:
         return self.db.execute(query, (path,)).fetchone()[0]
 
     def walk(self, path: str = "/"):
-        stack = [path]
+        """Every entry below `path`, each folder's once: a live and a deleted folder at one path both list the
+        children at that path, and each was walked, so every child came twice (the engineering review's D-502)."""
+        stack, seen = [path], {path}
         while stack:
             current = stack.pop()
             for row in self.children(current):
                 yield row
-                if row["kind"] == "dir":
+                if row["kind"] == "dir" and row["path"] not in seen:
+                    seen.add(row["path"])
                     stack.append(row["path"])
 
     def find(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
@@ -355,7 +361,11 @@ class Index:
         # Times are ns since 1970 in SQLite's signed 64-bit INTEGER, which covers 1678-2262 only.
         # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
         # are stored exactly as decimal TEXT; readers accept both.
-        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18
+        # A ref (an identifier: a crafted ReFS object ID packs past 2^63) is kept exactly as decimal TEXT, as a time
+        # is; a size that large is no file's and readers compare sizes as numbers, so it is stored unknown (NULL) and
+        # counted, said when the build ends. Either aborted the whole build (the engineering review's D-502).
+        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 or i == 5
+                      else self._size_in_range(v) if i == 4
                       else escape_lone_surrogates(v) if i in _NAME_COLUMNS and isinstance(v, str) else v
                       for i, v in enumerate(row)) for row in rows]
         self.db.executemany(
@@ -365,7 +375,15 @@ class Index:
             [(*row, *([None] * (21 - len(row)))) for row in rows],
         )
 
+    def _size_in_range(self, size):
+        if isinstance(size, int) and not _INT64[0] <= size <= _INT64[1]:
+            self.sizes_unknown += 1
+            return None
+        return size
+
     def _finish(self, info: dict):
+        if self.sizes_unknown:
+            info["sizes_unknown"] = self.sizes_unknown
         info["complete"] = "1"
         info["schema"] = SCHEMA_VERSION
         info["vss_reader"] = VSS_READER
@@ -417,6 +435,9 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
             # sectors read in 512-byte ones), and an index of the old place must not be used for the new one. The
             # partition's offset, not the one unlocking LUKS moves past its header.
             info["volume_offset"] = place
+        if index.sizes_unknown:
+            log(f"warning: {index.sizes_unknown} entries record a size of 2^63 bytes or more, which no file has; "
+                f"their size is shown as unknown")
         index._finish(info)
     except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
         index.db.close()        # would stay open, and on Windows keep the index file locked)
