@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: an earlier file's orphan-list link is not a deletion time (2026-12-16)
+- **Fixed:** for an earlier file of an inode number, found in the journal's copies, an inode on the orphan list (whose
+  deletion-time field holds the next orphan's number) was read as deleted a few seconds after 1970, and its likely
+  name was lost. As for the inode's last file, such a value is now no time. The engineering review's D-717.
+
 ### xfs-deleted: a sparse deleted file's blocks hashed at their own offsets (2026-12-16)
 - **Fixed:** `blocks_sha256` and `file_type` read a deleted file's extents joined end to end, over the count of its
   blocks, so in a sparse file, or one whose extents start past block 0, an extent was cut off or moved and the hash

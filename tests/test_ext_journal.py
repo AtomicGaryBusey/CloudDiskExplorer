@@ -1288,3 +1288,31 @@ def test_exclude_leaves_out_an_inode_by_its_folder_or_likely_path(tmp_path):
         assert any("left out by --exclude" in n for n in result.notes)
     rows, result = run(exclude=["/var/lib/postgresql/*"])
     assert rows == every and result.summary["excluded"] == 0
+
+
+def test_an_earlier_files_orphan_link_is_not_a_deletion_time():
+    """The engineering review's D-717 (2026-12-15): an inode on the orphan list keeps the next orphan's number in
+    i_dtime; the last file's row knew it, the earlier files' did not, so a journal copy on the list gave a deletion a
+    few seconds after 1970 and lost its name (no commit falls before such a time)."""
+    data, facts = _deleted_image()
+    data = bytearray(data)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (facts["inode"] - 1) * fs.sb.s_inode_size
+    crtime = bytes(data[slot + 0x90:slot + 0x98])               # unchanged by the deletion: finds the journal's copy
+    found, at = [], bytes(data).find(crtime)
+    while at >= 0:
+        if at - 0x90 != slot:
+            found.append(at - 0x90)
+        at = bytes(data).find(crtime, at + 1)
+    copies = found
+    assert copies, "no journal copy of the inode"
+    copy_at = copies[0]
+    struct.pack_into("<I", data, copy_at + 0x14, 7)                                 # i_dtime: orphan link to inode 7
+    struct.pack_into("<H", data, copy_at + 0x1A, 0)                                 # no links
+    generation = struct.unpack_from("<I", data, slot + 0x64)[0]
+    struct.pack_into("<I", data, slot + 0x64, generation + 1)
+    struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)
+    rows, _ = _run(data, "ext-deleted")
+    earlier = next(r for r in rows if r["earlier_file"])
+    assert earlier["deleted"] is None or not earlier["deleted"].startswith("1970")
+    assert earlier["likely_name"] == "notes.txt"

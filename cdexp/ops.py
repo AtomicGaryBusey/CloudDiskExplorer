@@ -10146,10 +10146,15 @@ def run_ext_deleted(session, opts, log) -> Result:
         ordered = sorted(newest, key=lambda kv: kv[1][0].order)
         for i, ((generation, made), (tx, inode)) in enumerate(ordered):
             other_files["rows"] += 1
+            # i_dtime is a link in the orphan list, not a time, when it is no more than the inode count and the inode
+            # has no links: as for the last file, so an earlier file's is not taken as a moment in 1970 (its name
+            # then lost, no commit falling before it) (the engineering review's D-717)
+            orphan = bool(inode["dtime"]) and inode["dtime"] <= layout.inodes_count and not inode["links"]
+            dtime = None if orphan else inode["dtime"]
             # its name: live in a copy committed while it held the inode, from its making to its deletion (with a
             # second's grace, as the deletion time is whole seconds), and before the next file of the number was made
             ends = [t for t in (ordered[i + 1][0][1] if i + 1 < len(ordered) else now.get("crtime"),
-                                inode["dtime"] * 1_000_000_000 + 1_000_000_000 if inode["dtime"] else None)
+                                dtime * 1_000_000_000 + 1_000_000_000 if dtime else None)
                     if t is not None]
             until = min(ends) if ends else None
             live = [(t.commit_ns, entry["name"]) for t, _, entry in names.get(number, [])
@@ -10171,7 +10176,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                             "the file was deleted (a file that was empty reads the same)")
             yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
                    "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
-                   "size": size, "links": inode["links"], "deleted": _ext_dtime(inode["dtime"]),
+                   "size": size, "links": inode["links"], "deleted": _ext_dtime(dtime) if dtime else None,
                    "modified": _ext_time(inode["mtime"]), "changed": _ext_time(inode["ctime"]),
                    "accessed": _ext_time(inode["atime"]), "created": _ext_time(inode["crtime"]),
                    "likely_name": extdeleted.name_text(name) if name is not None else None,
