@@ -246,3 +246,20 @@ def test_identity_of_on_windows_asks_as_the_export_does_and_refuses_fat_alike(mo
     fake.open_root = refused
     with pytest.raises(outdir.Unsupported, match="gives Windows no file ID"):
         outdir.identity_of("E:/out", windows=True)
+
+
+def test_an_export_of_many_folders_holds_only_some_open(tmp_path):
+    """The engineering review's D-311 (2026-12-15): every folder an export opened was held until the end, so one of
+    more folders than the open-file limit (macOS's default 256) failed with EMFILE. At most MAX_OPEN_FOLDERS are held
+    below the root; one closed is opened again, from the root, when it is written to again."""
+    out = tmp_path / "export"
+    out.mkdir()
+    with outdir.OutputDir(out, _identity(out)) as held:
+        for n in range(300):
+            with held.create(["a", f"d{n:03d}", "f.bin"]) as f:
+                f.write(b"x")
+            assert len(held._open) <= outdir.MAX_OPEN_FOLDERS + 1
+        with held.create(["a", "d000", "g.bin"]) as f:                    # its handle was closed: opened again
+            f.write(b"y")
+        assert held.folders == 301 and held.files == 301
+    assert (out / "a" / "d000" / "g.bin").read_bytes() == b"y" and (out / "a" / "d299" / "f.bin").exists()

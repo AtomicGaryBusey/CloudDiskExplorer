@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Export: a copy of many folders no longer runs out of open files; long output paths on Windows (2026-12-16)
+- **Fixed:** an export kept every folder it wrote into open until it ended, so a copy of more folders than the
+  system's open-file limit (256 by default on macOS) failed part way. At most 64 are held open now; one closed is
+  opened again the same safe way, from the output folder down, never through a link.
+- **Fixed (Windows):** an output folder whose path is longer than 260 characters could not be opened for an export.
+  The engineering review's D-311.
+
 ### Time zone: a relative /etc/localtime link read; a time past any clock no longer ends an analysis (2026-12-16)
 - **Fixed:** systemd writes `/etc/localtime` as a relative link (`../usr/share/zoneinfo/Europe/Paris`), and its zone
   rule was never read: the report said the link's target was not on the volume. The link is resolved first now. The

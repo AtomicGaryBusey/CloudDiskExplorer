@@ -18,6 +18,7 @@ refused at every component (cdexp/winat.py, ported from the MCP server's winfs.p
 
 from __future__ import annotations
 
+import collections
 import errno
 import os
 import stat
@@ -97,14 +98,22 @@ def _no_identity(exc: OSError) -> bool:
     return getattr(exc, "winerror", None) == 87
 
 
+MAX_OPEN_FOLDERS = 64      # folder handles held below the root (the least recently used closed past it)
+
+
 class OutputDir:
-    """The checked output folder, open. `folders` counts the folders it made; `files` the files."""
+    """The checked output folder, open. `folders` counts the folders it made; `files` the files.
+
+    The root's handle is held for the folder's life; below it at most MAX_OPEN_FOLDERS, the least recently used closed:
+    every folder held until close() let an export of more folders than the open-file limit (macOS's default 256)
+    fail with EMFILE (the engineering review's D-311). One closed is opened again the same way, each step relative to
+    the folder above and never through a link, from the held root: nothing written can leave it."""
 
     def __init__(self, path, identity: tuple[int, int]):
         self.path = os.fspath(path)
         self.identity = tuple(identity)
         self.folders = self.files = 0
-        self._open: dict[tuple, object] = {}
+        self._open: collections.OrderedDict[tuple, object] = collections.OrderedDict()
         if sys.platform == "win32":
             try:
                 from . import winat
@@ -146,6 +155,7 @@ class OutputDir:
         parts = tuple(_component(p) for p in parts)
         held = self._open.get(parts)
         if held is not None:
+            self._open.move_to_end(parts)
             return held
         above = self._folder(parts[:-1], make)
         try:
@@ -159,6 +169,12 @@ class OutputDir:
                 raise
             raise Changed(f"{'/'.join(parts)} under the output folder is a link or not a folder ({exc})") from None
         self._open[parts] = held
+        while len(self._open) > MAX_OPEN_FOLDERS + 1:               # the root, and the folders below it
+            oldest = next(k for k in self._open if k and k != parts)
+            try:
+                self._os.close_dir(self._open.pop(oldest))
+            except OSError:
+                pass
         return held
 
     def create(self, parts):

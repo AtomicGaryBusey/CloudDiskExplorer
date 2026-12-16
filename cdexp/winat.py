@@ -261,8 +261,11 @@ def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: i
 
 
 def open_root(path: str | os.PathLike[str]) -> Dir:
-    """The export root (a folder a person configured), opened by its path, never through a link at its last part."""
-    handle = _k32.CreateFileW(os.fspath(path), DIR_ACCESS, SHARE, None, OPEN_EXISTING,
+    """The export root (a folder a person configured), opened by its path, never through a link at its last part. A
+    long path in its extended form, as every other open (the engineering review's D-311: past MAX_PATH it failed)."""
+    from .winpath import io_path
+
+    handle = _k32.CreateFileW(os.fspath(io_path(path)), DIR_ACCESS, SHARE, None, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, None)
     if handle in (None, INVALID_HANDLE_VALUE):
         raise ctypes.WinError(ctypes.get_last_error())
