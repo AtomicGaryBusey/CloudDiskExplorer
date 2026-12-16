@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-disk (ReFS): unused page slots are not counted; a crafted 1.x allocator row is skipped (2026-12-16)
+- **Fixed:** the ReFS 3.x allocation check counted every page reference's four cluster slots as in use, where a page
+  is read from only as many as its size needs. On a volume of 64 KiB clusters the unused ones (0 or all ones) were
+  counted as referenced, or ended the check with an error. A ReFS 1.x allocator row claiming a bitmap larger than its
+  own size had another part of the row read as its bitmap; it is skipped now. The engineering review's D-509.
+
 ### Index: a crafted file number or size no longer stops the index; each folder walked once (2026-12-16)
 - **Fixed:** an entry whose file number or size was 2^63 or more (a crafted ReFS volume can hold such a file number)
   stopped the whole index build with an error. A file number that large is kept exactly; a size that large, which no

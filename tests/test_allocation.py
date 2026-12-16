@@ -142,3 +142,25 @@ def test_default_cluster_sizes():
     assert allocation.default_cluster_size(100 << 30) == 4096
     assert allocation.default_cluster_size(20 << 40) == 8192
     assert allocation.default_cluster_size(300 << 40) == 128 << 10
+
+
+def test_refs_page_clusters_and_a_v1_bitmap_larger_than_its_row():
+    """The engineering review's D-509 (2026-12-15):
+    - the ReFS 3.x check recorded all four clusters of every page reference, while a page is read from only its first
+      `slots`; on 64 KiB clusters (slots 1) the other three, 0 or all ones, were counted referenced, or ended the
+      check on an unlisted container;
+    - a ReFS 1.x allocator row whose bitmap is larger than its stated size read from a negative start, another part
+      of the row taken for the bitmap."""
+    import struct
+    from types import SimpleNamespace
+
+    from cdexp.refs import allocation
+
+    ref = SimpleNamespace(lcns=(0x1234, 0, 0xFFFFFFFFFFFFFFFF, 0))
+    assert allocation._page_lcns(ref, 1) == [0x1234]
+    assert allocation._page_lcns(SimpleNamespace(lcns=(1, 2, 3, 4)), 4) == [1, 2, 3, 4]
+
+    row = struct.pack("<QQII", 8, 0, 40, 64) + bytes(8) + b"\xff" * 8
+    assert allocation._v1_bitmap(row, 1000) == (8, 64, b"\xff" * 8)
+    short = struct.pack("<QQII", 8, 0, 4, 64) + b"\xff" * 24          # 8 bytes of bitmap, a size of 4
+    assert allocation._v1_bitmap(short, 1000) is None

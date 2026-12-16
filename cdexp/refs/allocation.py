@@ -150,13 +150,21 @@ def _report(fs, unit: int, allocated: set, referenced: set, reserved: dict, unit
 
 # -- ReFS 3.x ---------------------------------------------------------------------------------------------------
 
+def _page_lcns(ref, slots: int) -> list:
+    """The clusters a page reference names that its page is read from: the first `slots` (MinStore.read_page reads no
+    more). The rest of its four are 0 or all ones on a volume of 64 KiB clusters, and were recorded as referenced:
+    container 0's first cluster counted, or an unlisted container ending the check (the engineering review's
+    D-509)."""
+    return list(ref.lcns[:slots])
+
+
 def _check_v3(fs, log):
     store = fs.store
     pages_virtual, pages_physical = set(), set()
     read_page = store.read_page
 
     def recording(ref, physical=False):
-        (pages_physical if physical else pages_virtual).update(ref.lcns)
+        (pages_physical if physical else pages_virtual).update(_page_lcns(ref, store.slots))
         return read_page(ref, physical)
 
     store.read_page = recording
@@ -208,7 +216,7 @@ def _check_v3(fs, log):
         seen_virtual, seen_physical = set(), set()
 
         def recording_older(ref, physical=False):
-            (seen_physical if physical else seen_virtual).update(ref.lcns)
+            (seen_physical if physical else seen_virtual).update(_page_lcns(ref, store.slots))
             return read_page(ref, physical)
 
         store.read_page = recording_older
@@ -306,6 +314,16 @@ def _checkpoint_lcns(store) -> list[int]:
 
 # -- ReFS 1.x ---------------------------------------------------------------------------------------------------
 
+def _v1_bitmap(value: bytes, blocks: int):
+    """(first block, bits, bitmap) of a ReFS 1.x allocator row, or None for one this reader does not understand: past
+    the volume, a bitmap larger than the row, or one larger than its stated size (whose start went negative and read
+    another part of the row as the bitmap: the engineering review's D-509)."""
+    start, _count, size, bits = struct.unpack_from("<QQII", value, 0)
+    if start >= blocks or size > len(value) or bits > 8 * len(value) or bits > blocks or bits // 8 > size:
+        return None
+    return start, bits, value[size - bits // 8:size]
+
+
 def _check_v1(fs, log):
     from .v1 import BLOCK, SUPERBLOCK, Ref1, _digests1, parse_rows1
 
@@ -357,10 +375,10 @@ def _check_v1(fs, log):
     allocated_clusters, metadata_area, allocated_blocks = set(), set(), set()
     for _key, value in store.walk(store.checkpoint.roots[2]):
         value = bytes(value)
-        start, count, size, bits = struct.unpack_from("<QQII", value, 0)
-        if start >= blocks or size > len(value) or bits > 8 * len(value) or bits > blocks:
+        found = _v1_bitmap(value, blocks)
+        if found is None:
             continue   # not an allocator row this reader understands (or a crafted one): never a huge loop
-        bitmap = value[size - bits // 8:size]
+        start, bits, bitmap = found
         allocated_clusters.update(start // per_cluster + i for i in range(len(bitmap) * 8)
                                   if i < bits and bitmap[i >> 3] >> (i & 7) & 1)
     tree3 = [bytes(value) for _key, value in store.walk(store.checkpoint.roots[3])]
