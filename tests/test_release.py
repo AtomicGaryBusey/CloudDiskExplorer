@@ -960,3 +960,19 @@ def test_the_repositorys_pq_signers_file_names_the_release_key():
     assert found["required_from"] == "0.1.1" and len(found["keys"]) == 1
     assert found["fingerprints"] == ["ml-dsa-87:SHA256:mIgShOyvZubl6MAMr49tGZSiZP3Nfo7J+OyLj32LVtE"]
     assert found["fingerprints"][0] in (ROOT / "docs" / "releasing.md").read_text()
+
+
+def test_another_principals_ml_dsa_signer_listed_first_does_not_move_the_pairing(tmp_path):
+    """The engineering review's D-209 (2026-12-15): pq_signers filtered the keys by algorithm and principal, and the
+    signers they were checked against by algorithm only, so another principal's ML-DSA-87 signer listed first paired
+    each key with the wrong fingerprint and a good file was refused. Closed either way (the fingerprints returned are
+    recomputed from the keys); now the good file reads, and only the release principal's key is taken."""
+    import json as _json
+
+    real = _json.loads((ROOT / "release" / "pq-signers.json").read_text(encoding="utf-8"))
+    ours = next(s for s in real["signers"] if s["principal"] == R.PRINCIPAL)
+    other = {**ours, "principal": "someone-else", "fingerprint": "ml-dsa-87:SHA256:another"}
+    path = tmp_path / "pq-signers.json"
+    path.write_text(_json.dumps({**real, "signers": [other, ours]}), encoding="utf-8")
+    found = R.pq_signers(path)
+    assert found["fingerprints"] == [ours["fingerprint"]] and len(found["keys"]) == 1

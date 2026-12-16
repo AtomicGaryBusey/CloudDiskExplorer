@@ -835,9 +835,13 @@ def pq_signers(path: Path) -> dict:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("format") != PQ_SIGNERS_FORMAT:
         raise ValueError(f"{path}: not a {PQ_SIGNERS_FORMAT} file")
-    keys = [base64.b64decode(s["public_key"], validate=True) for s in data.get("signers") or []
-            if s.get("algorithm") == "ml-dsa-87" and s.get("principal") == PRINCIPAL]
-    for s, key in zip([s for s in data.get("signers") or [] if s.get("algorithm") == "ml-dsa-87"], keys):
+    # one list, each signer's key checked against that same signer's fingerprint: the keys were filtered by principal
+    # too and the signers not, so another principal's ML-DSA signer listed first moved the pairing and a good file was
+    # refused (the engineering review's D-209)
+    signers = [s for s in data.get("signers") or []
+               if s.get("algorithm") == "ml-dsa-87" and s.get("principal") == PRINCIPAL]
+    keys = [base64.b64decode(s["public_key"], validate=True) for s in signers]
+    for s, key in zip(signers, keys):
         if s.get("fingerprint") != pq_fingerprint(key):
             raise ValueError(f"{path}: a signer's fingerprint is not its key's")
     required = str(data.get("required_from") or "")

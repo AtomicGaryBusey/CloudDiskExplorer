@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Release checks: a post-quantum signers file listing another signer first is read right (2026-12-16)
+- **Fixed:** a `pq-signers.json` that listed another principal's ML-DSA-87 key before the release key paired each
+  key with the wrong fingerprint, and a good file was refused. It never let a bad one through. The engineering
+  review's D-209 (a low).
+
 ### Case report on Windows: an export row naming a drive or stream is not taken for its copy (2026-12-16)
 - **Fixed (Windows):** checking a case's exports, a manifest row whose name held a colon past its first two
   characters (`C:evil.txt`, `sub/C:evil.txt`) was looked up as a drive-relative path or a stream outside the export
