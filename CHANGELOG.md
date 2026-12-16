@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Disks: a SMART set's segments found; HFS+ prefetch bounded; an APFS snapshot unlocks as its volume (2026-12-16)
+- **Fixed:** a multi-segment SMART image (`X.s01`, `X.s02`, ...) opened from its first segment did not find the
+  others.
+- **Fixed:** opening an HFS+ volume on a cloud disk prefetched every extent its header names, with no limit, so a
+  crafted header could make cdexp fetch terabytes. It stops at 256 MiB, as the APFS and UFS prefetches do; the rest
+  is read as needed.
+- **Fixed:** an APFS snapshot (`LABEL@snapN`) of an encrypted volume unlocked with one of several passwords tried did
+  not open, while the volume itself did. The engineering review's D-526.
+
 ### RAR: a crafted archive is said damaged, not an internal error (2026-12-16)
 - **Fixed:** a RAR 4 member whose RGB filter claimed a stride under 3, and any compressed data that made cdexp's own
   decoder read past its end, stopped the extraction with an internal error. The stride is refused as unrar refuses

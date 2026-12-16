@@ -171,7 +171,8 @@ def segment_extension(number: int, first: str = "E") -> str:
 
 def segment_names(source: str) -> list[str] | None:
     """The file names a set whose first segment is `source` would have, after the first; None if the name is not a
-    first segment (X.E01, X.e01)."""
+    first segment (X.E01, X.e01; an L01's X.L01; a SMART set's X.s01, whose later segments were not found: the
+    engineering review's D-526)."""
     from .parts import _split_name
 
     _, name = _split_name(source)
@@ -179,7 +180,7 @@ def segment_names(source: str) -> list[str] | None:
         from .ewf2 import segment_names as ex01_names
 
         return ex01_names(source)
-    m = re.fullmatch(r"(.+)\.([EeLl])01", name)        # X.E01, X.E02, ...; an L01's X.L01, X.L02, ...
+    m = re.fullmatch(r"(.+)\.([EeLlSs])01", name)      # X.E01, X.E02, ...; X.L01 ...; SMART's X.s01, X.s02, ...
     if not m:
         return None
     last = 99 + (ord("Z") - ord(m[2].upper()) + 1) * 26 * 26    # the naming ends at .ZZZ: fewer after L than after E

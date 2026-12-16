@@ -622,3 +622,45 @@ def test_check_image_gives_the_medias_sha256_and_sha384():
     assert summary["sha256"] == hashlib.sha256(media).hexdigest()
     assert summary["sha384"] == hashlib.sha384(media).hexdigest()
     assert summary["md5"] == hashlib.md5(media).hexdigest() and summary["verified"] is True
+
+
+def test_the_engineering_reviews_d526_cases(monkeypatch):
+    """The engineering review's D-526 (2026-12-15), three parts:
+    - a SMART set's later segments (X.s02, ...) were never found: segment_names knew E01, L01 and Ex01 only;
+    - the HFS+ prefetch fetched every extent the volume header names (32-bit block counts times the block size), so a
+      crafted header could make a cloud disk fetch terabytes; it stops at 256 MiB, as the APFS and UFS ones do;
+    - an APFS snapshot (@snapN) opened with the volume's saved "password" only, so a volume unlocked by one of several
+      passwords tried ("passwords") opened, and its snapshots did not."""
+    import io
+    import struct
+    from types import SimpleNamespace
+
+    from cdexp import disk as disk_module, planners
+
+    assert ewf.segment_names("/x/case.s01")[:2] == ["case.s02", "case.s03"]
+
+    header = bytearray(1536)
+    header[1024:1026] = b"H+"
+    struct.pack_into(">I", header, 1024 + 0x28, 4096)
+    for fork in (0xC0, 0x110, 0x160):
+        for n in range(8):
+            struct.pack_into(">II", header, 1024 + fork + 16 + 8 * n, 1000 * (n + 1), 0xFFFFFFFF)
+    fetched = []
+    monkeypatch.setattr(planners, "_fetch", lambda fh, ranges: fetched.extend(ranges))
+    total = planners.hfs_metadata(io.BytesIO(bytes(header)))
+    assert total <= planners._HFS_MAX_BYTES and sum(n for _, n in fetched) <= planners._HFS_MAX_BYTES and fetched
+
+    given = {}
+
+    class FakeApfs:
+        def __init__(self, fh, tree, password=None, snapshot=None):
+            given["password"] = password
+
+        def describe(self):
+            return "APFS"
+
+    base = SimpleNamespace(label="1:apfs0", tree="apfs:0", fh=None, offset=0, size=1)
+    monkeypatch.setattr(disk_module, "volumes", lambda d, detect=False: [base])
+    monkeypatch.setattr("cdexp.apple.ApfsFS", FakeApfs)
+    disk_module.get_volume(object(), "1:apfs0@snap1", {"1:apfs0": {"passwords": ["first", "second"]}})
+    assert given["password"] == ["first", "second"]

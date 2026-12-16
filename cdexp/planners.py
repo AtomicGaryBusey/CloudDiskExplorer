@@ -186,6 +186,22 @@ def apfs_metadata(fh, container, volume, omap_oid: int | None = None) -> int:
     return fetched
 
 
+_HFS_MAX_BYTES = 256 << 20    # of metadata fetched, as the APFS and UFS planners: past that, the walk reads the rest
+
+
+def _within(ranges: list, budget: int) -> list:
+    """The ranges, in order, up to `budget` bytes in all: the last one cut short, the rest left for the walk to read
+    as it needs them. A prefetch is an optimisation; a crafted header's extents (32-bit block counts times the block
+    size) could otherwise make a cloud disk fetch terabytes (the engineering review's D-526)."""
+    kept = []
+    for start, length in ranges:
+        if budget <= 0:
+            break
+        kept.append((start, min(length, budget)))
+        budget -= kept[-1][1]
+    return kept
+
+
 def hfs_metadata(fh) -> int:
     """Prefetch the HFS+ catalog, extents overflow and attributes files from the volume header's extents, then the
     catalog's and attributes file's extents past the header's eight, from the extents overflow file just fetched (a
@@ -205,6 +221,7 @@ def hfs_metadata(fh) -> int:
             start, count = struct.unpack_from(">II", header, fork + 16 + 8 * n)
             if count:
                 ranges.append((start * block, count * block))
+    ranges = _within(ranges, _HFS_MAX_BYTES)
     _fetch(fh, ranges)
     spilled = {(0, file_id): _hfs_fork(header, at) for file_id, at in ((4, 0x110), (8, 0x160))}
     spilled = {key: fork for key, fork in spilled.items() if fork[0] and _hfs_complete(fork, None, block) is None}
@@ -217,6 +234,7 @@ def hfs_metadata(fh) -> int:
         for key, fork in spilled.items():
             extents = _hfs_complete(fork, found.get(key), block)   # consistent, and no further than the file's size
             more += [(start * block, count * block) for start, count in (extents or [])[len(fork[1]):]]
+    more = _within(more, _HFS_MAX_BYTES - sum(length for _, length in ranges))
     _fetch(fh, more)
     return sum(length for _, length in ranges + more)
 
