@@ -75,3 +75,42 @@ def test_a_chain_through_a_certificate_that_is_no_ca_does_not_reach_the_root():
     not_ca = x509.load_pem_x509_certificate((F / "notsa.pem").read_bytes())
     assert not tsp._may_issue(not_ca, when, 0)                       # CA:false: may not issue
     assert not tsp._may_issue(ROOT, datetime(1999, 1, 1, tzinfo=timezone.utc), 0)    # not valid then
+
+
+def test_a_timestamp_answer_past_its_cap_is_not_read_whole():
+    """The engineering review's D-307 (2026-12-15): tsp.ask read the service's whole answer before checking it against
+    MAX_TOKEN, so a service could send any amount. The answer is streamed and read no further than the cap: here a
+    service that would send 50 MB gets well under 10 MB out before cdexp stops reading."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import pytest
+
+    sent = [0]
+
+    class Endless(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.send_header("Content-Length", str(50 << 20))
+            self.end_headers()
+            block = b"\x30" * 65536
+            try:
+                for _ in range(800):
+                    self.wfile.write(block)
+                    sent[0] += len(block)
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endless)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(tsp.TspError, match="too large"):
+            tsp.ask(f"http://127.0.0.1:{server.server_address[1]}/", b"\x00" * 48, timeout=10)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert sent[0] < 10 << 20, sent[0]

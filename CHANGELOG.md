@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Timestamps: a service's answer is read no further than its limit (2026-12-16)
+- **Fixed:** asking a timestamp service (`seal --timestamp`) read its whole answer before checking it against the
+  64 KiB a timestamp can be, so a service could send any amount. The answer is read no further than that. The
+  engineering review's D-307 (a low); its proxy and redirect points are the HTTP library's defaults for the examiner's
+  own settings, left as they are.
+
 ### Google Cloud reader: a refused request ends its connection (2026-12-16)
 - **Fixed:** the reader VM's server refused a write request (POST, PUT, ...) without reading its body, and the body
   was then read as the next request on the same connection. Every request still had to be signed, fresh and from

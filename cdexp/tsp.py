@@ -121,15 +121,20 @@ def ask(url: str, digest: bytes, timeout: float = 30) -> tuple[bytes, int]:
 
     body, nonce = request(digest)
     try:
-        reply = http_session().post(url, data=body, timeout=timeout,
-                                    headers={"Content-Type": "application/timestamp-query"})
+        # streamed, and read no further than MAX_TOKEN and a byte: the whole answer was read before its size was
+        # checked, so a service could send any amount (the engineering review's D-307)
+        with http_session().post(url, data=body, timeout=timeout, stream=True,
+                                 headers={"Content-Type": "application/timestamp-query"}) as reply:
+            if reply.status_code != 200:
+                raise TspError(f"the timestamp service answered HTTP {reply.status_code}")
+            content = bytearray()
+            for chunk in reply.iter_content(16384):
+                content += chunk
+                if len(content) > MAX_TOKEN:
+                    raise TspError("the timestamp service's answer is too large")
     except requests.RequestException as exc:
         raise TspError(f"the timestamp service did not answer: {type(exc).__name__}") from None
-    if reply.status_code != 200:
-        raise TspError(f"the timestamp service answered HTTP {reply.status_code}")
-    if len(reply.content) > MAX_TOKEN:
-        raise TspError("the timestamp service's answer is too large")
-    return token_of(reply.content), nonce
+    return token_of(bytes(content)), nonce
 
 
 def token_of(response: bytes) -> bytes:
