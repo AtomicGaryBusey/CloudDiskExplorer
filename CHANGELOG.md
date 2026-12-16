@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### unlock: an encrypted qcow2, AFF4 or AD1 inside another source (2026-12-16)
+- **Fixed:** `unlock -v image` could not save the password of an encrypted qcow2, AFF4 or AD1 reached through another
+  source (an `inner:` image in an archive, say): it stopped with the image's "locked" error before asking for any
+  password. The same password prompt now runs for them. The engineering review's D-707.
+
 ### carve: PhotoRec's output read with plain line ends on Windows (2026-12-16)
 - **Fixed:** the end of PhotoRec's output, shown when it fails, kept Windows' CRLF line ends. They are made plain.
   Found by the Windows x64 session's run of the carve tests.

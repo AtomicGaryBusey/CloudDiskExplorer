@@ -5388,9 +5388,9 @@ def _unlock_image(args, source: str) -> None:
         raise SystemExit("--keyfile with -v image is for an image encrypted to a certificate (an encrypted AFF4 "
                          "container, an AD1 encrypted to a certificate, or an Apple disk image made with hdiutil -certificate): a "
                          "encrypted qcow2 takes its password")
-    if locked_qcow or locked_aff4 or locked_ad1:
-        what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container" if locked_aff4 else \
-            "AD-encrypted image (FTK Imager)"
+    def unlock_with_keys(what: str) -> None:
+        """The password (or private key) loop for qcow2, AFF4 and AD1: each tried in turn, the first that opens the
+        image saved."""
         problem = None
         if keyfile is not None:
             tries = [{"keyfile": keyfile}]
@@ -5415,10 +5415,22 @@ def _unlock_image(args, source: str) -> None:
             return
         raise SystemExit(f"{what}: {problem}")
 
+    if locked_qcow or locked_aff4 or locked_ad1:
+        return unlock_with_keys("encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container" if locked_aff4
+                                else "AD-encrypted image (FTK Imager)")
     try:
         disk = open_any(source)   # without keys: an encrypted image is refused, with its header
     except ImageLocked as exc:
         header = exc.header
+    except (qcow.QcowLocked, aff4.Aff4Locked, ad1.Ad1Locked) as exc:
+        # a composite source (inner:, parts:, ...) is not sniffed above, so its qcow2, AFF4 or AD1 is found locked
+        # here: the same loop, not an exit before any password is read (the engineering review's D-707)
+        if keyfile is not None and isinstance(exc, qcow.QcowLocked):
+            raise SystemExit("--keyfile with -v image is for an image encrypted to a certificate: an encrypted qcow2 "
+                             "takes its password") from None
+        return unlock_with_keys("encrypted qcow2 image" if isinstance(exc, qcow.QcowLocked) else
+                                "encrypted AFF4 container" if isinstance(exc, aff4.Aff4Locked) else
+                                "AD-encrypted image (FTK Imager)")
     else:
         disk.close()
         if keyfile is not None:

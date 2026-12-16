@@ -262,3 +262,25 @@ def test_a_parsers_own_message_holding_key_bytes_reaches_no_output(made, env, se
     assert marker not in (tmp_path / "case" / case.RECORD).read_text(encoding="utf-8")
     out, err = capfd.readouterr()
     assert marker not in out and marker not in err
+
+
+def test_unlock_saves_the_password_of_an_encrypted_aff4_given_as_a_composite(env, made, tmp_path, capsys,
+                                                                              monkeypatch):  # noqa: F811
+    """The engineering review's D-707 (2026-12-15): `unlock -v image` sniffs qcow2, AFF4 and AD1 only for a plain
+    source; through a composite one (parts:, inner:, ...) the keyless open raised Aff4Locked (or QcowLocked,
+    Ad1Locked), which it did not catch, so it exited before any password was read or saved. The same loop runs."""
+    import zipfile
+
+    held = tmp_path / "held.zip"                                  # an encrypted AFF4 kept in a ZIP: inner:
+    with zipfile.ZipFile(held, "w", zipfile.ZIP_STORED) as z:
+        z.write(made / "two-bevies.aff4", "case/two-bevies.aff4")
+    source = f"inner:{held}#/case/two-bevies.aff4"
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    cli.main(["unlock", source, "-v", "image", "--password-stdin"])
+    err = capsys.readouterr().err
+    assert "unlocked: encrypted AFF4 container" in err and "password saved to" in err
+    disk = cli.open_any(source, cli.load_keys(source))
+    try:
+        assert "unlocked with its password" in disk.describe()
+    finally:
+        disk.close()
