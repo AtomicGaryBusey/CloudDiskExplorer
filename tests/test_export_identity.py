@@ -234,3 +234,20 @@ def test_folders_made_under_an_output_folder_are_private_each_level(tmp_path):
     if sys.platform != "win32":
         assert stat.S_IMODE(out.stat().st_mode) == 0o755          # the examiner's own folder is not changed
     assert private.make_dirs(made) == made                         # already there: nothing to make
+
+
+def test_a_new_manifest_is_made_through_private_create(tmp_path, monkeypatch):
+    """The Windows x64 session's check of fc7e0596: cdexp-manifest.csv, which lists the evidence exported, was opened
+    for appending by path and so took the folder's access list, private only while the folder stays private. A new
+    one is now made through private.create, as the files it lists are; one there already is appended to."""
+    from cdexp import files, private
+
+    made = []
+    real = private.create
+    monkeypatch.setattr(private, "create", lambda path: made.append(str(path)) or real(path))
+    handle, write_row = files.open_manifest(tmp_path / "cdexp-manifest.csv")
+    handle.close()
+    assert made == [str(files.io_path(tmp_path / "cdexp-manifest.csv"))]
+    handle, write_row = files.open_manifest(tmp_path / "cdexp-manifest.csv")     # there now: appended, not made
+    handle.close()
+    assert len(made) == 1

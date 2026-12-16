@@ -1358,7 +1358,15 @@ def open_manifest(path, anchor=None, sources=None):
             if header and header == MANIFEST_COLUMNS[:len(header)]:
                 columns = header
         new = not path.exists() or not path.stat().st_size
-        handle = open(path, "a", newline="", encoding="utf-8")
+        if not path.exists():
+            # made private as the files it lists are, not by the folder's list (which a later loosening reaches): the
+            # Windows x64 session's check of fc7e0596; appended to as it is when it is there already
+            try:
+                handle = io.TextIOWrapper(private.create(path), newline="", encoding="utf-8")
+            except FileExistsError:
+                handle = open(path, "a", newline="", encoding="utf-8")
+        else:
+            handle = open(path, "a", newline="", encoding="utf-8")
     writer = csv.writer(handle)
     if new:
         writer.writerow(columns)

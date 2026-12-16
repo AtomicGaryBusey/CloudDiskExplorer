@@ -7,7 +7,8 @@
   udf-history, dedup, ReFS index slack and the cluster extractions), named after the evidence's own paths, inherited
   the output folder's access list on Windows, so under a folder other users could list, those users could read the
   evidence's file and folder names, though not the files. Each folder cdexp makes is now private (mode 0700, and on
-  Windows the private access list); a folder there already is left as it is. The owner's choice, after the Windows
+  Windows the private access list); a folder there already is left as it is. A new `cdexp-manifest.csv` is made private
+  too, not by the folder's list. The owner's choice, after the Windows
   x64 session's check of D-301.
 
 ### unlock: password files and standard input as Windows shells write them (2026-12-16)
