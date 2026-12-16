@@ -1591,3 +1591,48 @@ def test_draid_without_openzfs_is_refused_by_name(zfs_image, monkeypatch):
     monkeypatch.setattr(draid, "candidates", lambda: [])
     described, got, _failed = _read_all([f"tank14-f{g}" for g in range(1, 8)], zfs_image)
     assert "dRAID2 of 7 children" in described and "CDEXP_ZFS_DRAID_MAPS" in described and not got
+
+
+def test_a_zstd_block_without_the_zstandard_package(monkeypatch):
+    """The engineering review's D-703 (2026-12-15): blkptr imported zstandard bare, with no fallback, so on Python 3.14
+    without the package (which doctor says is not needed there) a ZFS zstd block raised ModuleNotFoundError past
+    BlockError. 3.14's own compression.zstd reads OpenZFS's magicless frame with the magic put back; before 3.14
+    without the package, it is a BlockError that says what is needed."""
+    import sys
+    from types import SimpleNamespace
+
+    import zstandard
+
+    from cdexp.zfs import blkptr
+
+    plain = b"a ZFS block, compressed with zstd " * 200
+    frame = zstandard.ZstdCompressor().compress(plain)
+    assert frame[:4] == blkptr.ZSTD_MAGIC
+    block = len(frame[4:]).to_bytes(4, "big") + bytes(4) + frame[4:]         # OpenZFS: length, version/level, frame
+    bp = SimpleNamespace(compression=16, lsize=len(plain), psize=len(block))
+    assert blkptr.decompress(bp, block) == plain                              # with the package
+    monkeypatch.setitem(sys.modules, "zstandard", None)                       # without it
+    try:
+        from compression import zstd  # noqa: F401
+    except ImportError:
+        with pytest.raises(blkptr.BlockError, match="needs the zstandard package"):
+            blkptr.decompress(bp, block)
+    else:
+        assert blkptr.decompress(bp, block) == plain
+        short = SimpleNamespace(compression=16, lsize=10, psize=len(block))  # read no further than its logical size
+        assert blkptr.decompress(short, block) == plain[:10]
+
+
+
+def test_aws_region_without_boto3_says_what_to_install(monkeypatch):
+    """D-703 too: aws.session_region imported boto3 outside the try ebs.client uses, so a missing boto3 was a bare
+    ModuleNotFoundError; it says what to install, as ebs.client does."""
+    import sys
+
+    from cdexp import aws
+    from cdexp.blob import RemoteError
+
+    monkeypatch.setitem(sys.modules, "boto3", None)
+    with pytest.raises(RemoteError, match="AWS support needs boto3"):
+        aws.session_region(None, None)
+    assert aws.session_region("eu-west-1", None) == "eu-west-1"

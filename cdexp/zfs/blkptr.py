@@ -239,6 +239,24 @@ def zle(src: bytes, size: int, level: int = 64) -> bytes:
     return bytes(out[:size])
 
 
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+def _zstd_standard(frame: bytes, size: int) -> bytes:
+    """A magicless zstd frame (as OpenZFS writes it) through Python 3.14's compression.zstd, with its magic put back in
+    front, read up to `size` bytes. The zstandard package was imported bare, with no fallback, while every other zstd
+    reader falls back to 3.14's own and doctor says the package is not needed there: a ZFS zstd block raised
+    ModuleNotFoundError past BlockError (the engineering review's D-703). Before 3.14 without it, said as a BlockError."""
+    try:
+        from compression import zstd
+    except ImportError:
+        raise BlockError("zstd: needs the zstandard package (pip install zstandard), or Python 3.14") from None
+    try:
+        return bytes(zstd.ZstdDecompressor().decompress(ZSTD_MAGIC + frame, max_length=size))[:size]
+    except zstd.ZstdError as exc:
+        raise BlockError(f"zstd: {exc}") from None
+
+
 def decompress(bp: BlockPointer, data: bytes) -> bytes:
     method, size = bp.compression, bp.lsize
     if size > MAX_BLOCK:
@@ -262,13 +280,15 @@ def decompress(bp: BlockPointer, data: bytes) -> bytes:
         except zlib.error as exc:
             raise BlockError(f"gzip: {exc}") from None
     if method == 16:
-        import zstandard
-
         if len(data) < 8:
             raise BlockError("zstd: shorter than its header")
         import io
 
         length = int.from_bytes(data[:4], "big")
+        try:
+            import zstandard
+        except ImportError:
+            return _zstd_standard(data[8:8 + length], size)
         try:                # read up to the logical size only: a crafted frame cannot expand past it (the commit
             # review of c6e67d1f: decompressing whole, then cutting, let a small frame take any amount of memory)
             with zstandard.ZstdDecompressor(format=zstandard.FORMAT_ZSTD1_MAGICLESS).stream_reader(

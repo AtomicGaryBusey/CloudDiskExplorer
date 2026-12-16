@@ -46,7 +46,12 @@ def session_region(region: str | None, profile: str | None) -> str | None:
     """The region a call goes to: the given one, else the profile's."""
     if region:
         return region
-    import boto3
+    try:
+        import boto3
+    except ImportError:     # said as ebs.client says it (a bare ModuleNotFoundError before: D-703)
+        from .blob import RemoteError
+
+        raise RemoteError('AWS support needs boto3: pip install -e ".[aws]" in the checkout') from None
 
     return _call(lambda: boto3.Session(profile_name=profile).region_name)
 

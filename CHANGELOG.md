@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS zstd blocks on Python 3.14 without the zstandard package (2026-12-16)
+- **Fixed:** a ZFS block compressed with zstd needed the `zstandard` package even on Python 3.14, whose own
+  `compression.zstd` every other zstd reader in cdexp already uses, and `cdexp doctor` says the package is not needed
+  there. Without it the read stopped with an internal error. Python 3.14's decoder now reads OpenZFS's frames; before
+  3.14, a missing package is said plainly. A missing boto3 for AWS is also said as the rest of AWS support says it.
+  The engineering review's D-703.
+
 ### Export on Windows: the free-space guard works for every export (2026-12-16)
 - **Fixed (Windows):** a copy out of an image stops before it would leave the destination nearly full, so a file
   that expands far past its size (a decompression bomb) cannot fill the disk. On Windows that check was silently off
