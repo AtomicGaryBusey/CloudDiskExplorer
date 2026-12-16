@@ -6323,6 +6323,10 @@ cdexp unlock -v LABEL [--password-file FILE | --password-stdin | --passphrase PA
 **A BitLocker recovery password or a LUKS passphrase** is best given with `--password-file FILE` (its first line)
 or `--password-stdin`: given as `--recovery-password` or `--passphrase`, it is on the command line, which other users
 of the machine can read in the process list and which the shell keeps in its history, and `unlock` warns of it.
+A password file may be UTF-8 or UTF-16 (a byte order mark is honoured), so Windows PowerShell's `Out-File` writes one
+it reads. Piped to `--password-stdin`, a password with characters outside ASCII needs UTF-8 on the pipe: Git Bash and
+PowerShell 7 send it, but Windows PowerShell 5.1 turns them into `?` before cdexp sees them, unless
+`$OutputEncoding = [Text.UTF8Encoding]::new($false)` is set first.
 
 **A LUKS-encrypted qcow2 image** (qemu's `encrypt.format=luks`) takes its password with `-v image`, as an encrypted
 Apple image does: it is checked by unlocking the LUKS header qemu keeps in the image (the key derivation takes a few
