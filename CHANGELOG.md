@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### unlock: password files and standard input as Windows shells write them (2026-12-16)
+- **Fixed:** `--password-file` was read as strict UTF-8, so a file Windows PowerShell 5.1's `Out-File` wrote (UTF-16)
+  failed with a traceback and one written with `-Encoding utf8` put an invisible byte order mark before the password;
+  `--password-stdin` was decoded with the Windows ANSI code page, so a non-ASCII passphrase was garbled. Both are now
+  read as bytes: a UTF-8 or UTF-16 byte order mark is honoured, UTF-8 is taken otherwise, and anything else is a plain
+  message saying how to save it. This covers archives, encrypted images and APFS too. Found by the Windows x64
+  session's checks of D-310.
+
 ### carve: a cancel stops PhotoRec; its output capped; refusals before the folder is held (2026-12-16)
 - **Fixed:** a carve could not be cancelled while PhotoRec ran, and a cancelled job could finish as done. PhotoRec is
   now polled, and stopped and reaped on a cancel; only the last 64 KiB of its output is kept. Through the GUI API a

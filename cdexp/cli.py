@@ -5258,14 +5258,37 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     log(str(session.disk.stats))
     return len(targets) - copied
 
+def _password_text(raw: bytes, where: str) -> str:
+    """Password bytes as text, as Windows shells write them too: a UTF-8 or UTF-16 byte order mark honoured, else
+    UTF-8. Read as text, a file was strict UTF-8 (PowerShell 5.1's Out-File writes UTF-16 with a BOM: a traceback; with
+    -Encoding utf8 a BOM, so a recovery password began with U+FEFF and failed), and standard input took the ANSI code
+    page, so a non-ASCII passphrase was garbled (the Windows x64 session's checks of D-310, 2026-12-16)."""
+    import codecs
+
+    for bom, codec in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"),
+                       (codecs.BOM_UTF16_BE, "utf-16-be")):
+        if raw.startswith(bom):
+            raw, encoding = raw[len(bom):], codec
+            break
+    else:
+        encoding = "utf-8"
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError:
+        raise SystemExit(f"{where}: not readable as {encoding.upper()}; save it as UTF-8 (in Windows PowerShell 5.1, "
+                         f"Out-File -Encoding utf8, or pipe with $OutputEncoding = [Text.UTF8Encoding]::new($false))")
+
+
 def _read_password(args, what: str = "archive") -> list[str]:
     """Archive or image passwords: from a file or standard input (one per line, tried in order: members of one
     archive can have different passwords), or one typed at a prompt. Never taken as a command-line argument, which
     other users and shell histories can see."""
     if args.password_file:
-        lines = Path(args.password_file).expanduser().read_text(encoding="utf-8").splitlines()
+        lines = _password_text(Path(args.password_file).expanduser().read_bytes(), "--password-file").splitlines()
     elif args.password_stdin:
-        lines = [line.rstrip("\r\n") for line in sys.stdin]
+        stream = getattr(sys.stdin, "buffer", None)     # the bytes; a stream with none (a test's) as text
+        text = _password_text(stream.read(), "--password-stdin") if stream is not None else sys.stdin.read()
+        lines = text.lstrip("\ufeff").splitlines()
     elif not sys.stdin.isatty():
         raise SystemExit(f"give the {what} password with --password-file FILE or --password-stdin")
     else:

@@ -117,3 +117,25 @@ def test_a_luks_passphrase_is_taken_from_a_file_or_stdin_kept_out_of_the_process
     with pytest.raises(SystemExit):
         cli.main(["unlock", str(disk), "-v", "at:65536", "--passphrase", "wrong"])
     assert b"can be read by other users of this machine (ps)" in capsysbinary.readouterr().err
+
+
+def test_password_files_and_stdin_as_windows_shells_write_them(tmp_path, monkeypatch):
+    """The Windows x64 session's checks of D-310 (2026-12-16): a --password-file was read as strict UTF-8, so Windows
+    PowerShell 5.1's Out-File (UTF-16 with a BOM) raised a traceback and its -Encoding utf8 (a BOM) put U+FEFF before a
+    recovery password; --password-stdin took the ANSI code page and garbled a non-ASCII passphrase. Bytes now, with a
+    UTF-8 or UTF-16 BOM honoured, else UTF-8, and a plain message where they are neither."""
+    import types
+
+    from cdexp import cli
+
+    secret = "café-日本-pass"
+    for raw in ((codecs := __import__("codecs")).BOM_UTF16_LE + (secret + "\r\n").encode("utf-16-le"),
+                codecs.BOM_UTF8 + (secret + "\r\n").encode("utf-8"), (secret + "\n").encode("utf-8")):
+        path = tmp_path / "pw.txt"
+        path.write_bytes(raw)
+        assert cli._read_password(types.SimpleNamespace(password_file=str(path), password_stdin=False)) == [secret]
+    path.write_bytes("café".encode("cp1252"))                       # Set-Content's ANSI: not UTF-8
+    with pytest.raises(SystemExit, match="not readable as UTF-8"):
+        cli._read_password(types.SimpleNamespace(password_file=str(path), password_stdin=False))
+    monkeypatch.setattr("sys.stdin", types.SimpleNamespace(buffer=io.BytesIO((secret + "\r\n").encode("utf-8"))))
+    assert cli._read_password(types.SimpleNamespace(password_file=None, password_stdin=True)) == [secret]
