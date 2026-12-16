@@ -235,3 +235,28 @@ def test_android_12_settings_global_in_binary_xml(tmp_path, monkeypatch):
     monkeypatch.setattr(timezone.files, "stream", stream)
     found, = [f for f in timezone.find(SimpleNamespace(fs_type="ext"), None, index) if f["source"] == "Android property"]
     assert "auto_time_zone" not in found and any("could not be read: cut short" in n for n in found["notes"])
+
+
+def test_a_relative_localtime_link_and_a_time_past_any_clock(tmp_path, monkeypatch):
+    """The engineering review's D-207 (2026-12-15):
+    - systemd writes /etc/localtime as ../usr/share/zoneinfo/X; the link was looked up as written, so the TZif rule
+      was never read and the note said the target was not on this volume;
+    - a wall-clock time near the end of year 9999, west of UTC, raised OverflowError from wall_to_utc_ns, ending
+      browser-history; its UTC is said unknown (None)."""
+    from cdexp import zoneofrecord
+
+    tzif = b"TZif2" + b"\0" * 39 + b"\nCET-1CEST,M3.5.0,M10.5.0/3\n"
+    index, stream = _index(tmp_path, {
+        "/etc/localtime": ("symlink", b"", 0, "../usr/share/zoneinfo/Europe/Paris"),
+        "/usr/share/zoneinfo/Europe/Paris": ("file", tzif, 0, None)})
+    monkeypatch.setattr(timezone.files, "stream", stream)
+    found = timezone.unix(SimpleNamespace(fs_type="ext"), None, index)
+    assert found["name"] == "Europe/Paris" and found["rule"] == "CET-1CEST,M3.5.0,M10.5.0/3", found
+    assert not any("not on this volume" in n for n in found["notes"])
+
+    import zoneinfo
+
+    zone = zoneofrecord.Zone("America/Chicago", "test", zoneinfo.ZoneInfo("America/Chicago"))
+    end = (253402300799 - 3600) * NS                                 # 9999-12-31T22:59:59 as a wall clock
+    assert zoneofrecord.wall_to_utc_ns(end, zone) is None
+    assert zoneofrecord.wall_to_utc_ns(0, zone) == 6 * 3600 * NS     # an ordinary time still converts

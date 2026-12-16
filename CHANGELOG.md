@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Time zone: a relative /etc/localtime link read; a time past any clock no longer ends an analysis (2026-12-16)
+- **Fixed:** systemd writes `/etc/localtime` as a relative link (`../usr/share/zoneinfo/Europe/Paris`), and its zone
+  rule was never read: the report said the link's target was not on the volume. The link is resolved first now. The
+  zone's name was right before too.
+- **Fixed:** a crafted time near the end of year 9999, read on a clock west of UTC, made `browser-history` and the
+  other analyses that convert wall-clock times stop with an error. Its UTC is now said unknown. The engineering
+  review's D-207.
+
 ### A Windows path typed in another case finds names with accents (2026-12-16)
 - **Fixed:** on NTFS and FAT, a path typed in another case than the volume holds was found for plain English
   letters only: `/CAFÉ.TXT` answered "not found" for `Café.txt`. Names are now compared upper-cased one letter to

@@ -325,8 +325,13 @@ def wall_keys(row, fs_type: str | None) -> set:
 
 
 def wall_to_utc_ns(ns: int, zone: Zone) -> int | None:
-    """A wall-clock time's UTC on the zone's clock (the first reading of a repeated hour), or None (a skipped hour)."""
-    offsets = zone.offsets_at_wall(int(ns))
+    """A wall-clock time's UTC on the zone's clock (the first reading of a repeated hour), or None (a skipped hour,
+    or a time outside the years a clock can show: a crafted WebCache time near the end of 9999, west of UTC, raised
+    OverflowError and ended browser-history; the engineering review's D-207)."""
+    try:
+        offsets = zone.offsets_at_wall(int(ns))
+    except (OverflowError, ValueError):
+        return None
     return int(ns) - offsets[0] * 60 * NS if offsets else None
 
 
