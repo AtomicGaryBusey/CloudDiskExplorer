@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-image (AFF4): each image-level block-map hash in its own algorithm (2026-12-16)
+- **Fixed:** an AFF4 image's block-map hashes were checked whatever their algorithm: one cdexp does not compute ended
+  the whole check with an error, and a second one in another algorithm was compared with a hash made in the first's,
+  giving a false "DIFFERS" that marked a good image unverified. Each is now made in its own algorithm, with a verdict
+  of its own, and one cdexp does not compute is said not checked. SHA-384 is now computed too. The engineering
+  review's D-721.
+
 ### check-times: --also SOURCE[:VOLUME] split where the source ends (2026-12-16)
 - **Fixed:** an `--also` item was split at its last colon, so a Windows path (`C:\img.vhd`), a saved name with a colon
   in it, or a volume label with one (`apfs:0`) was cut in the wrong place and refused. The longest part that names a

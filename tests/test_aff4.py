@@ -450,3 +450,51 @@ def test_a_map_member_is_hashed_in_pieces_within_its_cap(sets, tmp_path, monkeyp
     assert summary[f"{map_urn} mapPathHash check"].startswith("not checked (") and "more than 4096" in \
         summary[f"{map_urn} mapPathHash check"]
     src.close()
+
+
+def test_image_block_map_hashes_in_several_algorithms_each_their_own_verdict(sets, tmp_path):
+    """The engineering review's D-721 (2026-12-15): the image-level block-map hashes were taken whatever their
+    algorithm: an unknown one raised KeyError and ended the check, and a second value in another algorithm was
+    compared with a hash made in the first's, a false DIFFERS. Each is now made in its own algorithm, with a verdict
+    of its own; an unknown one is said not checked."""
+    src = zipfile.ZipFile(sets / "zlib.aff4")
+    disk = aff4.Aff4Disk(open(sets / "zlib.aff4", "rb"), "zlib")
+    stream = next(s for s in disk._all_streams() if isinstance(s, aff4._ImageStream))
+    map_urn = next(u for u, n in disk.graph.items() if aff4.AFF4 + "Map" in aff4._types(n))
+    image_urn = next(u for u, n in disk.graph.items() if aff4.AFF4 + "Image" in aff4._types(n)
+                     and aff4.AFF4 + "Map" not in aff4._types(n))
+    total = -(-stream.size // stream.chunk)
+    digests = [hashlib.md5(stream.chunk_data(n)).digest() for n in range(total)]
+    disk.close()
+    quoted = lambda urn: urn.replace(":", "%3A").replace("/", "%2F")      # noqa: E731
+    members = {f"{quoted(stream.urn)}/{b:08d}.blockHash.md5":
+               b"".join(digests[b * stream.per_bevy:(b + 1) * stream.per_bevy])
+               for b in range(-(-total // stream.per_bevy))}
+    point = hashlib.sha512(src.read(f"{quoted(map_urn)}/map")).hexdigest()
+    idx = hashlib.sha512(src.read(f"{quoted(map_urn)}/idx")).hexdigest()
+    outer = hashlib.sha512(b"".join(digests))
+    parts = outer.digest() + bytes.fromhex(point) + bytes.fromhex(idx)
+    block_map = hashlib.sha512(parts).hexdigest()
+    extra = (f"\n<{stream.urn}/blockhash.md5> a aff4:BlockHashes ;\n"
+             f'    aff4:hash "{outer.hexdigest()}"^^aff4:SHA512 .\n'
+             f"<{map_urn}> aff4:mapPointHash \"{point}\"^^aff4:SHA512 ;\n"
+             f'    aff4:mapIdxHash "{idx}"^^aff4:SHA512 ;\n'
+             f'    aff4:blockMapHash "{block_map}"^^aff4:SHA512 ;\n'
+             f"    aff4:dependentStream <{stream.urn}> .\n"
+             f'<{image_urn}> aff4:hash "{block_map}"^^aff4:blockMapHashSHA512 ;\n'
+             f'    aff4:hash "{hashlib.md5(parts).hexdigest()}"^^aff4:blockMapHashMD5 ;\n'
+             f'    aff4:hash "{"0" * 64}"^^aff4:blockMapHashWHIRLPOOL .\n')
+    path = tmp_path / "several.aff4"
+    with zipfile.ZipFile(path, "w") as out:
+        for info in src.infolist():
+            raw = src.read(info) + (extra.encode() if info.filename == "information.turtle" else b"")
+            out.writestr(info.filename, raw, compress_type=info.compress_type)
+        for name, raw in members.items():
+            out.writestr(name, raw)
+        out.comment = src.comment
+    src.close()
+    summary = _check_summary(path, "several")
+    found = {k: v for k, v in summary.items() if k.startswith("image hash (block-map")}
+    assert sum(v == "matches" for v in found.values()) == 2, found                 # SHA-512 and MD5, each its own
+    assert any(v.startswith("not checked") and "WHIRLPOOL" in v for v in found.values()), found
+    assert not any(v.startswith("DIFFERS") for v in found.values()), found
