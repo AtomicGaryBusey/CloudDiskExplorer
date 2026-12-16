@@ -478,6 +478,8 @@ def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = Non
         if len(words) < 2:
             continue
         key, value = words[0].lower(), words[1].strip().strip("\"'")
+        if not value:
+            continue        # an empty quoted value (ssl_conf_command "";): nothing set, and nothing to split
         where = f"{path}:{number}"
         if key in ("ssl_protocols", "sslprotocol"):
             tls_on = True

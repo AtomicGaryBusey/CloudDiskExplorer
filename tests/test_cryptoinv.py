@@ -380,3 +380,14 @@ def test_each_cipher_directive_is_read_by_its_own_syntax():
     assert "TLSv1.3" not in found("SSLCipherSuite TLSv1.3 TLS_AES_128_GCM_SHA256\n")        # the protocol, dropped
     assert "RC4-SHA" in found('SSLOpenSSLConfCmd CipherString "RC4-SHA:ECDHE-RSA-AES128-GCM-SHA256"\n')
     assert "ServerPreference" not in found("ssl_conf_command Options ServerPreference;\n")   # not a cipher list
+
+
+def test_an_empty_conf_command_value_is_skipped():
+    """The engineering review's verdict on D-216 (2026-12-15): an empty quoted value (`ssl_conf_command "";`,
+    `SSLOpenSSLConfCmd "";`) reached value.split(None, 1)[0] with nothing to split: IndexError, ending the file's read."""
+    from types import SimpleNamespace
+
+    for line in ('ssl_conf_command "";\n', 'SSLOpenSSLConfCmd ""\n', "ssl_ciphers '';\n"):
+        inv = cryptoinv.Inventory(SimpleNamespace())
+        cryptoinv._tls_file(inv, "/x.conf", line + "ssl_ciphers RC4-SHA;\n")
+        assert "RC4-SHA" in {r["algorithm"] for r in inv.rows}          # the next line still read

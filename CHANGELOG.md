@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### crypto-inventory: an empty quoted TLS value is skipped (2026-12-15)
+- **Fixed:** `ssl_conf_command "";` (or Apache's `SSLOpenSSLConfCmd ""`) stopped the file's read with an error since
+  the D-216 change. An empty value is now skipped, and the lines after it are read. Found by the engineering review's
+  verification of D-216.
+
 ### unlock: a BitLocker recovery password or a LUKS passphrase from a file or standard input (2026-12-15)
 - **Changed:** `unlock` took a BitLocker recovery password and a LUKS passphrase only as `--recovery-password` and
   `--passphrase`, on the command line, where other users of the machine can read them in the process list, and
