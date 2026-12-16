@@ -119,9 +119,13 @@ def of(name: str, value: str) -> dict:
             return {"cloud": "unplaced", "host": "gcp"}
         return from_gcp(project, zone, vm)
     if source.startswith("ebs://"):
+        from .blob import RemoteError
         from .ebs import parse
 
-        snapshot, region, _ = parse(source)
+        try:            # as a malformed gcp:// is: one saved source broke every listing of the disks (D-313)
+            snapshot, region, _ = parse(source)
+        except RemoteError:
+            return {"cloud": "unplaced", "host": "ebs"}
         return from_aws(None, region, snapshot)
     if not source.startswith(("http://", "https://")):
         return {"cloud": "local", "path": source}
@@ -143,6 +147,11 @@ def locate(name: str) -> dict:
     current = of(name, cli._load_sources().get(name, ""))
     if current.get("cloud") == "web":
         raise SystemExit(f"{name}: {current.get('host')} is not an Azure storage host; nothing to locate")
+    if current.get("cloud") in ("aws", "gcp"):
+        # an EBS snapshot's ID was sent to Azure's resource parser, an AzureError past this command's SystemExit
+        # (the engineering review's D-313); its placement is already what its source says
+        raise SystemExit(f"{name}: {current['cloud'].upper()} disks are placed from their source; locate looks up "
+                         f"Azure disks only")
     remember_accounts(azure.accounts())
     current = of(name, cli._load_sources().get(name, ""))
     if current.get("kind") == "blob":

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Placement: a malformed saved EBS source no longer breaks the disk list (2026-12-16)
+- **Fixed:** one saved `ebs://` source that is not an EBS snapshot stopped every command listing all disks (the GUI's
+  list, `cdexp list`) with an error. It is shown as unplaced, as a malformed Google Cloud one already was. And
+  `cdexp place --locate` on an AWS or Google Cloud disk now says that locating is for Azure disks, where it failed
+  with an internal error. The engineering review's D-313 (a low).
+
 ### Export: a long folder renamed beside a file still fits; a dangling link takes another name (2026-12-16)
 - **Fixed:** a folder written as `NAME (dir)` because a file already had its name was not cut to the longest name a
   file system takes, so with a long name its files failed to export. It is cut as every other output name is.

@@ -253,3 +253,17 @@ def test_renew_keeps_user_delegation_unless_a_key_is_asked_for(fake_az, monkeypa
     assert cli._azure_state()["w"]["signed_with"] == "user delegation"
     cli.azure_renew("w", "1h", lambda *_: None, fetch_key=True)
     assert cli._azure_state()["w"]["signed_with"] == "secondary key"
+
+
+def test_a_malformed_ebs_source_is_unplaced_and_locate_is_for_azure_only(env):
+    """The engineering review's D-313 (2026-12-15): placement.of let ebs.parse's RemoteError out, so one malformed
+    saved ebs:// source broke every listing of the disks; and locate sent an EBS snapshot's ID to Azure's resource
+    parser, an AzureError past the command's SystemExit. The first is unplaced (as a malformed gcp:// is), the second
+    says locate is for Azure disks."""
+    assert placement.of("bad-ebs", "ebs://not-a-snapshot") == {"cloud": "unplaced", "host": "ebs"}
+    good = placement.of("good-ebs", "ebs://snap-0123456789abcdef0?region=us-east-2")
+    assert good["cloud"] == "aws" and good["resource_id"] == "snap-0123456789abcdef0"
+    sources = cli._load_sources()
+    cli._save_sources({**sources, "good-ebs": "ebs://snap-0123456789abcdef0?region=us-east-2"})
+    with pytest.raises(SystemExit, match="Azure disks only"):
+        placement.locate("good-ebs")
