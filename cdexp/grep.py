@@ -118,7 +118,12 @@ def search(pieces, regex, names: dict, overlap: int, max_hits: int = MAX_FILE_HI
             for match in regex.finditer(data, max(0, decided - base)):
                 if match.start() >= limit:
                     break
-                if following is not None and match.end() + CONTEXT > len(data):
+                # deferred only while what it needs (the match, and CONTEXT after it) fits the overlap and context
+                # kept: a longer match (.* across a file) was deferred piece after piece, the tail growing without
+                # bound and rescanned each time (our commit security review of fc2d93a0); it is decided here, its
+                # after-context cut as before
+                if following is not None and match.end() + CONTEXT > len(data) \
+                        and len(data) - match.start() <= overlap + CONTEXT:
                     deferred = match.start()
                     break
                 pattern, encoding = names[match.lastgroup]
