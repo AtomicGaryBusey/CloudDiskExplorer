@@ -164,7 +164,7 @@ def write_secret(path: Path, value: str) -> None:
 
     private.mkdir(path.parent)
     tmp = path.with_suffix(".tmp")
-    fd = private.open_new(tmp, os.O_WRONLY | os.O_TRUNC)
+    fd = private.open_fresh(tmp)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(value + "\n")
     os.replace(tmp, path)

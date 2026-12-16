@@ -125,7 +125,7 @@ def _save_sources(sources: dict) -> None:
     private.mkdir(CONFIG)
     path = _sources_file()
     tmp = path.with_suffix(".tmp")
-    fd = private.open_new(tmp, os.O_WRONLY | os.O_TRUNC)
+    fd = private.open_fresh(tmp)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(sources, f, indent=2)
     os.replace(tmp, path)

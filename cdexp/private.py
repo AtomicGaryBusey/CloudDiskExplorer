@@ -207,6 +207,17 @@ def open_new(path, flags: int) -> int:
                           "NTFS")
 
 
+def open_fresh(path) -> int:
+    """A private file at `path` made anew for writing, never through a link: whatever is there (a stale copy, or a link
+    planted in its place) is removed first, the link itself and never what it names, and the file is made
+    exclusively (O_EXCL, and O_NOFOLLOW where there is one; CREATE_NEW on Windows, which fails on a reparse point
+    there). A secret's or the disk list's temporary file was opened with O_TRUNC and followed a link (the engineering
+    review's D-309; planting one needs write access to the private config folder)."""
+    if os.path.lexists(path):
+        os.unlink(path)
+    return open_new(path, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
+
+
 def create(path):
     """open(path, "xb") for an exported file: on Windows created with the private access list (the umask's 0600). A
     volume without access lists (an exFAT drive) takes it as it is, as it takes a mode on macOS."""

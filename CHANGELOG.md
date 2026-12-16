@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Secrets and the disk list: a planted link in a temporary file is not followed (2026-12-16)
+- **Fixed:** saving a SAS URL (`azure open`) or the saved-disk list wrote through a temporary file that was opened
+  even when a link had been put in its place, writing the secret to wherever the link pointed. The temporary file is
+  now made fresh: anything there is removed and the file created exclusively, never through a link. Planting such a
+  link needed write access to cdexp's private configuration folder. The engineering review's D-309 (a low).
+
 ### Timestamps: a service's answer is read no further than its limit (2026-12-16)
 - **Fixed:** asking a timestamp service (`seal --timestamp`) read its whole answer before checking it against the
   64 KiB a timestamp can be, so a service could send any amount. The answer is read no further than that. The
