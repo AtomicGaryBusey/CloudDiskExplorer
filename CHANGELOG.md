@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### grep: -i is the regexes' alone; a match's context is whole across pieces (2026-12-16)
+- **Fixed:** with `-i`, the whole combined pattern ignored case, so a `--hex` pattern matched bytes in either case
+  (`41` found `61`); case is now ignored within each regex only. A match near the end of a piece of a file had its
+  after-context, or its before-context, cut short; both are now whole however the file is read. The engineering
+  review's D-712.
+
 ### reg: a hive's transaction logs are its own (2026-12-16)
 - **Fixed:** `reg` found a hive's `.LOG`, `.LOG1` and `.LOG2` by path, preferring the live files, so a deleted hive
   named by `@REF` that shares a path with a live one had the live hive's logs replayed onto it, and an old-format log's

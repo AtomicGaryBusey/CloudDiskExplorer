@@ -85,11 +85,14 @@ def compile_search(texts: list[str], hexes: list[str], regexes: list[str], ignor
         except re.error as exc:
             raise ValueError(f"regular expression {text!r}: {exc}") from None
         names[f"r{n}"] = (text, "regex")
-        parts.append(b"(?P<r" + str(n).encode() + b">" + body + b")")
+        # case ignored in this regex's own group only: OR-ed onto the whole pattern, it made the hex and text
+        # patterns' groups case-insensitive too, so a hex 41 matched a 61 (the engineering review's D-712)
+        scoped = b"(?i:" + body + b")" if ignore_case else body
+        parts.append(b"(?P<r" + str(n).encode() + b">" + scoped + b")")
         overlap = max(overlap, SPAN)
     if not parts:
         raise ValueError("no pattern: give --text, --hex or --regex")
-    flags = re.DOTALL | (re.IGNORECASE if ignore_case and regexes else 0)
+    flags = re.DOTALL
     try:
         return re.compile(b"|".join(parts), flags), names, overlap
     except re.error as exc:
@@ -110,9 +113,13 @@ def search(pieces, regex, names: dict, overlap: int, max_hits: int = MAX_FILE_HI
         data = tail + piece
         # A match starting in the last overlap - 1 bytes may run into the next piece: it is decided there.
         limit = len(data) if following is None else len(data) - (overlap - 1)
+        deferred = None         # a match whose after-context runs past this piece: decided in the next (D-712)
         if base + limit > decided:
             for match in regex.finditer(data, max(0, decided - base)):
                 if match.start() >= limit:
+                    break
+                if following is not None and match.end() + CONTEXT > len(data):
+                    deferred = match.start()
                     break
                 pattern, encoding = names[match.lastgroup]
                 shown = encoding if encoding in ("utf-8", "utf-16le") else "utf-8"
@@ -124,8 +131,11 @@ def search(pieces, regex, names: dict, overlap: int, max_hits: int = MAX_FILE_HI
                        + _shown(after, shown), "more": found >= max_hits}
                 if found >= max_hits:
                     return
-            decided = base + limit
+            decided = base + (deferred if deferred is not None else limit)
         cut = max(0, len(data) - max(keep, overlap - 1 + max(0, len(data) - limit)))
+        # the CONTEXT bytes before the first position not yet decided kept: a match decided in the next piece (one
+        # starting in this piece's last bytes, or deferred) had its before-context cut short too (D-712)
+        cut = min(cut, max(0, (deferred if deferred is not None else limit) - CONTEXT))
         base += cut
         tail = data[cut:]
         piece = following

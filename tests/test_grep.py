@@ -161,3 +161,19 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
     for good in (r"https?://[^\s]+", r"\d{3}-\d{4}", "password|passwd", "(ab){2}c"):
         assert not grep.regex_risky(good), good
         assert analysis.Analyses._options("grep", {"regex": [good]}).regex == [good]
+
+
+def test_ignore_case_is_the_regexes_alone_and_context_is_whole_across_pieces():
+    """The engineering review's D-712 (2026-12-15): -i was OR-ed onto the whole combined pattern, so a hex pattern's
+    bytes matched in either case (41 found 61); and a match near a piece's end took its after-context from that piece
+    only, so it was cut."""
+    data = b"Aa id=1"
+    found = _found([data], hexes=["61"], regexes=[r"ID=\d"], ignore_case=True)
+    assert (0, "61", "bytes") not in found and (1, "61", "bytes") in found       # 0x61 only, not 0x41
+    assert (3, r"ID=\d", "regex") in found                                      # the regex itself, case ignored
+    regex, names, overlap = grep.compile_search(["needle"], [], [], False)
+    text = b"x" * 50 + b"needle" + b" the context after it, whole"
+    whole = next(grep.search([text], regex, names, overlap))["context"]
+    for size in range(1, 91):                       # pieces smaller than the context too
+        split = [text[i:i + size] for i in range(0, len(text), size)]
+        assert next(grep.search(split, regex, names, overlap))["context"] == whole, size
