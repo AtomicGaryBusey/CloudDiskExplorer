@@ -176,6 +176,12 @@ def test_the_api_takes_a_ref_with_its_sequence(server, image):
     server.json("POST", vol_url("j", label, "analysis/journal"), {"ref": True}, expect=400)
     server.json("POST", vol_url("j", label, "analysis/journal"), {"exclude": "not a list"}, expect=400)
     assert "journal-filters" in server.json("GET", "/api/info")["features"]
+    # the engineering review's D-305: an API caller never names a file on this computer; the built-in rules only
+    refused = server.json("POST", vol_url("j", label, "analysis/journal"), {"rules": "/etc/hosts"}, expect=400)
+    assert refused["code"] == "bad_request" and "default" in refused["error"]
+    job = server.json("POST", vol_url("j", label, "analysis/journal"), {"rules": "default", "summary": True},
+                      expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
 
 
 def test_a_name_filter_also_keeps_the_new_name_of_a_file_renamed_from_one(env, image, capsys):

@@ -352,8 +352,14 @@ class Analyses:
                     raise ApiError(400, str(exc), "bad_request") from None
             name = body.get("name")      # one glob, or a list of them
             names = strings("name") if isinstance(name, list) else ([text("name")] if text("name") else None)
+            # the built-in rules only: an API caller never names a file on this computer (as for hashset and yara;
+            # journal.load_rules opens any path it is given: the engineering review's D-305)
+            if text("rules") not in (None, "default"):
+                raise ApiError(400, "rules: only \"default\" (the built-in rules) is taken here; a rules file is "
+                                    "cdexp journal --rules FILE's", "bad_request")
             opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=names,
-                        ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")),
+                        ref=None if ref in (None, "") else ref, rules=text("rules"),
+                        summary=bool(body.get("summary")),
                         under=text("under"), exclude=strings("exclude"),
                         keep_unresolved=bool(body.get("keep_unresolved")), closes_only=body.get("closes_only") is True,
                         lifecycles=body.get("lifecycles") is True, lifecycle_reason=strings("lifecycle_reason"))

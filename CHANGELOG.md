@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: the change-journal analysis takes its built-in rules only (2026-12-16)
+- **Fixed:** the GUI's API let a caller give the change-journal analysis a rules file by its path on the examiner's
+  computer, which cdexp then opened. The API takes the built-in rules ("default") only, as it already does for hash
+  sets and YARA; `cdexp journal --rules FILE` is unchanged. The engineering review's D-305 (a low).
+
 ### yara: a rule file named twice is loaded once (2026-12-16)
 - **Fixed:** `cdexp yara` given a folder and a rule file in it (`rules rules/a.yar`) loaded that file twice, and
   YARA-X refused its rules as duplicates. Each file is loaded once, and a rule file's size is checked before it is
