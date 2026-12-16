@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### xfs-deleted: a sparse deleted file's blocks hashed at their own offsets (2026-12-16)
+- **Fixed:** `blocks_sha256` and `file_type` read a deleted file's extents joined end to end, over the count of its
+  blocks, so in a sparse file, or one whose extents start past block 0, an extent was cut off or moved and the hash
+  was of other bytes than the file's. The bytes are read by file offset now, holes and unwritten extents as zeros,
+  up to the file's last block, which `size_up_to` now gives. The engineering review's D-714.
+
 ### grep: -i is the regexes' alone; a match's context is whole across pieces (2026-12-16)
 - **Fixed:** with `-i`, the whole combined pattern ignored case, so a `--hex` pattern matched bytes in either case
   (`41` found `61`); case is now ignored within each regex only. A match near the end of a piece of a file had its

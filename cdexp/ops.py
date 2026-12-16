@@ -3471,6 +3471,23 @@ XFS_DELETED_COLUMNS = ["inode", "names", "deleted", "modified", "accessed", "cre
 XFS_HASH_MAX = 256 << 20
 
 
+def xfs_file_bytes(fh, geo, extents, offset: int, length: int) -> bytes:
+    """A deleted XFS file's bytes by file offset: each extent (file block, volume block, count, unwritten) at its own
+    file block, holes and unwritten extents as zeros (as the file reads). Joined end to end, an extent past a hole
+    came out at the wrong place or not at all, and blocks_sha256 was of other bytes than its extents hold (the
+    engineering review's D-714)."""
+    out = bytearray(length)
+    for file_block, fsb, count, unwritten in extents:
+        start, end = file_block * geo.block_size, (file_block + count) * geo.block_size
+        if unwritten or end <= offset or start >= offset + length:
+            continue
+        lo, hi = max(offset, start), min(offset + length, end)
+        fh.seek(geo.fsb_to_byte(fsb) + lo - start)
+        chunk = fh.read(hi - lo)
+        out[lo - offset:lo - offset + len(chunk)] = chunk
+    return bytes(out)
+
+
 def run_xfs_deleted(session, opts, log) -> Result:
     """XFS: deleted files from free inodes that still hold their extent records (xfsdeleted.py), named from the
     entries left in directory blocks; each with its times, old extents, whether those blocks are still free, and for
@@ -3526,17 +3543,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
             break
 
     def data_reader(extents):
-        def read(offset, length):
-            out = bytearray()
-            for file_block, fsb, count, _ in extents:
-                start, end = file_block * geo.block_size, (file_block + count) * geo.block_size
-                if end <= offset or start >= offset + length:
-                    continue
-                lo, hi = max(offset, start), min(offset + length, end)
-                fs.fh.seek(geo.fsb_to_byte(fsb) + lo - start)
-                out += fs.fh.read(hi - lo)
-            return bytes(out)
-        return read
+        return lambda offset, length: xfs_file_bytes(fs.fh, geo, extents, offset, length)
 
     def rows(result):
         counts: Counter = Counter()
@@ -3544,6 +3551,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
         found_low = {n & 0xFFFFFFFF for n in found}
         for number, info in sorted(found.items()):
             blocks = sum(c for _, _, c, _ in info["extents"])
+            span = max((fb + c for fb, _, c, _ in info["extents"]), default=0)    # to its last block, holes in it
             state = X.block_state(info["extents"], geo, free)
             these = names.get(number, []) + low_names.get(number & 0xFFFFFFFF, [])
             matched.add(number)
@@ -3551,17 +3559,17 @@ def run_xfs_deleted(session, opts, log) -> Result:
             if state == "free":
                 read = data_reader(info["extents"])
                 try:
-                    found_type = filetype.identify(read, blocks * geo.block_size)
+                    found_type = filetype.identify(read, span * geo.block_size)
                     file_type = found_type["type"] if found_type else None
-                    if hashing and blocks * geo.block_size <= XFS_HASH_MAX:
-                        digest = hashlib.sha256(read(0, blocks * geo.block_size)).hexdigest()
+                    if hashing and span * geo.block_size <= XFS_HASH_MAX:
+                        digest = hashlib.sha256(read(0, span * geo.block_size)).hexdigest()
                 except Exception as exc:
                     notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
             counts[state] += 1
             counts["named"] += bool(these)
             yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
                    "modified": _ns_text(info["modified"]), "accessed": _ns_text(info["accessed"]),
-                   "created": _ns_text(info["created"]), "blocks": blocks, "size_up_to": blocks * geo.block_size,
+                   "created": _ns_text(info["created"]), "blocks": blocks, "size_up_to": span * geo.block_size,
                    "extents": "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
                                         for fb, fsb, c, u in info["extents"]),
                    "blocks_state": state, "file_type": file_type, "blocks_sha256": digest,
@@ -3581,8 +3589,9 @@ def run_xfs_deleted(session, opts, log) -> Result:
             "near the removal of its last name or the inode's free; which of them is not checked here); the size is gone "
             "(size_up_to is its blocks'); extents are FILE_BLOCK+COUNT@VOLUME_BYTE: read a free one with "
             "export_range or `cdexp read`; blocks_state is the free space B+tree's: free blocks were not reused "
-            "since (or were, and freed again); blocks_sha256 is of its whole blocks (the size, and so the file's own "
-            "hash, is gone); names come from the entries left in block, leaf and node "
+            "since (or were, and freed again); blocks_sha256 is of the file's bytes up to its last block (size_up_to), "
+            "its blocks at their own offsets and holes and unwritten extents as zeros, as the file read (the size, and "
+            "so the file's own hash, is gone); names come from the entries left in block, leaf and node "
             "directories (a short-form directory keeps none), matched to the inode by number")
         result.notes.extend(notes)
 

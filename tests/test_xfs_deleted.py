@@ -207,3 +207,20 @@ def test_a_deleted_name_a_live_file_shares_names_it(image, monkeypatch):
     assert by_name["b7.txt"]["live_namesake"] == other
     assert "the path /block/b7.txt opens that file, not this name" in by_name["b7.txt"]["carved"]
     assert all("live_namesake" not in e for n, e in by_name.items() if n != "b7.txt")
+
+
+def test_a_sparse_deleted_files_bytes_keep_their_offsets():
+    """The engineering review's D-714 (2026-12-15): the bytes hashed were the extents joined end to end over the
+    count of blocks, so an extent past a hole was cut off or moved, and blocks_sha256 was of other bytes than the
+    file's. They are read by file offset now: holes and unwritten extents as zeros, each block at its own place."""
+    import io
+    import types
+
+    from cdexp import ops
+
+    geo = types.SimpleNamespace(block_size=4, fsb_to_byte=lambda fsb: fsb * 4)
+    volume = io.BytesIO(b"...." + b"AAAA" + b"BBBB" + b"CCCC")              # blocks 1, 2, 3
+    extents = [(0, 1, 1, False), (3, 2, 1, False), (5, 3, 1, True)]        # A at 0, B at 3, C unwritten at 5
+    whole = ops.xfs_file_bytes(volume, geo, extents, 0, 6 * 4)
+    assert whole == b"AAAA" + bytes(8) + b"BBBB" + bytes(4) + bytes(4)
+    assert ops.xfs_file_bytes(volume, geo, extents, 13, 3) == b"BBB"         # a read from inside an extent
