@@ -152,8 +152,9 @@ over the GUI API, mail store numbers) and the engineering review's fixes since `
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --runs` on the external drive "Agent Backup" (the internal disk was under 30 GiB), dRAID maps named | 4,590 passed, 1 failed (below), 0 errors, 40 skipped, 0 ResourceWarnings | 15 reports, the same as `stable-20261215`'s | 560 of 560 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 184 passed each; locked and unpinned installs passed | 2 h 2 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, Postgres given | 4,588 passed, 1 failed (below), 0 errors, skips the same 23 lines as `stable-20261215`'s, 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 183 passed, 1 skipped each (a POSIX-modes test); both installs passed | 90 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run` at the tag, verified | 4,583 passed, 1 failed (the same, below), 0 errors, 0 ResourceWarnings | 15 reports, the same | 560 of 560 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 184 passed each; both installs passed | 28 min |
 
-**The one failure, on both machines, is a stale test, not a defect.** `test_vhdx.py::test_parent_found_next_to_a_url_keeps_the_query`
+**The one failure, on all three machines, is a stale test, not a defect.** `test_vhdx.py::test_parent_found_next_to_a_url_keeps_the_query`
 asserted that `_describe("chain:URL?QUERY+x")` keeps `+x`. `7a05232a` (the engineering review's D-304) redacts a
 signed URL's query to the end of the source on purpose, a signature holding `+` and `/`, and that commit's lane did
 not run `test_vhdx.py`. The code is right; the test is corrected after the tag (`f5c9e2e4`). The owner chose to name
