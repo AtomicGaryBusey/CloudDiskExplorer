@@ -23,6 +23,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import sys
 import unicodedata
 from collections import Counter
 from pathlib import Path
@@ -109,18 +110,24 @@ def _functions(entry: dict) -> set[str]:
     return found
 
 
-def _copy_path(output: str, folder: Path, held: bool = False) -> Path | None:
+def _copy_path(output: str, folder: Path, held: bool = False, windows: bool | None = None) -> Path | None:
     """Where a manifest row's copy is: its `output` as written (absolute, or relative to where cdexp ran), else the
     part of it below the export folder's name, joined to the folder the manifest is in.
 
     `held`: the row was written by an export into a folder held open (files.HELD_OUTPUT in its notes), so its
     `output` is the names below that folder and nothing else. It is joined to the manifest's folder and never tried
     against the current folder or cut at a folder's name: a file of the same relative name where cdexp happens to
-    run is not the copy (the commit security review). A value that is not such a relative path is no copy: None."""
+    run is not the copy (the commit security review). A value that is not such a relative path is no copy: None.
+
+    On Windows a part holding ":" anywhere is none either, as outdir refuses to write one there: only a first part of
+    two characters was refused, so "C:evil.txt" or "sub/C:evil.txt" named a drive-relative path or a stream outside
+    the folder (the engineering review's D-210)."""
+    windows = sys.platform == "win32" if windows is None else windows
     if held:
         parts = output.split("/")
         if output.startswith("/") or "\\" in output or any(p in ("", ".", "..") for p in parts) \
-                or Path(output).is_absolute() or (len(parts[0]) == 2 and parts[0][1] == ":"):
+                or Path(output).is_absolute() or (len(parts[0]) == 2 and parts[0][1] == ":") \
+                or (windows and any(":" in p for p in parts)):
             return None
         return folder.joinpath(*parts)
     path = Path(output)

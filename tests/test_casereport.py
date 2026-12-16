@@ -289,3 +289,16 @@ def test_an_exported_name_starting_with_a_formula_character_is_found(tmp_path):
     assert (checked["rows_total"], checked["copies_checked"], checked["copies_missing"], checked["copies_differing"]) \
         == (4, 4, 0, 0)
     assert ops.uncell(ops._cell("-x")) == "-x" and ops.uncell(ops._cell("'x")) == "'x" and ops.uncell("-") == "-"
+
+
+def test_a_held_row_naming_a_drive_or_stream_anywhere_is_no_copy_on_windows(tmp_path):
+    """The engineering review's D-210 (2026-12-15): only a first part of two characters with a colon was refused, so
+    on Windows "C:evil.txt" (drive-relative) or "sub/C:evil.txt" (a stream, or a drive in a join) named a path outside
+    the export folder. On Windows any part holding ":" is no copy, as outdir refuses to write one there; elsewhere a
+    colon is an ordinary name character an export may have written."""
+    folder = tmp_path / "export"
+    for bad in ("C:evil.txt", "sub/C:evil.txt", "a:b", "sub/file.txt:stream"):
+        assert casereport._copy_path(bad, folder, held=True, windows=True) is None, bad
+    assert casereport._copy_path("sub/a:b.txt", folder, held=True, windows=False) == folder / "sub" / "a:b.txt"
+    assert casereport._copy_path("C:x.txt", folder, held=True, windows=False) == folder / "C:x.txt"   # a name there
+    assert casereport._copy_path("sub/a.txt", folder, held=True, windows=True) == folder / "sub" / "a.txt"
