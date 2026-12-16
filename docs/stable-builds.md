@@ -178,7 +178,8 @@ there unless `CDEXP_MCP_CARVE=1`.
 **Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-16): both tags verified,
 installed clean (`0.1.1.dev0+gb94497f7`), the running server stopped by its executable's path and started again on the
 new pair at the first tool call with no `/mcp` (the procedure above, as written), `doctor` 23 ok and 2 missing,
-`server_info` at `b94497f7` with tag `mcp-stable-20261215b`, not dirty, an export verified.
+`server_info` at `b94497f7` with tag `mcp-stable-20261215b`, not dirty, an export verified. **Deployed** on Linux ARM64
+(the ZGX) with its pair, with the owner's confirmation there (2026-12-16), its export check passed.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
