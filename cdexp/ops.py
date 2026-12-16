@@ -10775,7 +10775,7 @@ def run_dedup(session, opts, log) -> Result:
     extract = Path(opts.extract) if getattr(opts, "extract", None) else None
     written, manifest = [], None
     if extract is not None:
-        extract.mkdir(parents=True, exist_ok=True)
+        io_path(extract).mkdir(parents=True, exist_ok=True)
         n = 1
         while True:
             manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
@@ -10799,7 +10799,7 @@ def run_dedup(session, opts, log) -> Result:
                         out.write(data)
         except (dedup.DedupError, OSError) as exc:
             if target is not None and not isinstance(exc, FileExistsError):
-                target.unlink(missing_ok=True)
+                io_path(target).unlink(missing_ok=True)
             return None, str(exc)
         return sha.hexdigest(), None
 
@@ -10907,7 +10907,7 @@ def _refs_index_slack(session, opts, log) -> Result:
                         out.write(chunk)
         except (RefsError, struct.error, ValueError):
             if target is not None:
-                target.unlink(missing_ok=True)
+                io_path(target).unlink(missing_ok=True)
             return None, None
         return sha.hexdigest(), size
 
@@ -10929,7 +10929,7 @@ def _refs_index_slack(session, opts, log) -> Result:
 
                 target = safe_destination(extract, {"path": hit.path, "deleted": 1, "ref": fs.pack_id(e.file_id)},
                                           taken)
-                target.parent.mkdir(parents=True, exist_ok=True)
+                io_path(target.parent).mkdir(parents=True, exist_ok=True)
             if recovered:
                 digest, size = recover(hit, target)
                 recovered = digest is not None
@@ -10958,7 +10958,7 @@ def _refs_index_slack(session, opts, log) -> Result:
             result.notes.append(f"{history.inside_live_data} page(s) that look like directory tables were skipped: "
                                 f"they lie inside a live file's data (that file's content, not an old copy)")
         if extract is not None:
-            manifest.parent.mkdir(parents=True, exist_ok=True)
+            io_path(manifest.parent).mkdir(parents=True, exist_ok=True)
             with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")
                 for path, file, size, digest in written:
