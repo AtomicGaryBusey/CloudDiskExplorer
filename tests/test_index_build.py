@@ -124,7 +124,9 @@ def test_numbers_past_64_bits_a_lone_surrogate_and_a_folder_live_and_deleted(tmp
     info = {"fs_type": "refs"}
     index._finish(info)
     big = index.lookup("/big")
-    assert big["size"] is None and int(big["ref"]) == 1 << 70 and info["sizes_unknown"] == 1
+    # as the largest INTEGER, which every size cap refuses (NULL passed `(size or 0) > cap`: our commit security
+    # review of 35f2091a)
+    assert big["size"] == (1 << 63) - 1 and int(big["ref"]) == 1 << 70 and info["sizes_unknown"] == 1
     assert index.lookup("/bad\udcff") is None
     assert [r["path"] for r in index.walk("/")].count("/d/f") == 1
     index.db.close()

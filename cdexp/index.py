@@ -170,7 +170,7 @@ def _upper_one_to_one(text: str) -> str:
 class Index:
     def __init__(self, path: Path):
         self.path = path
-        self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as unknown (_insert)
+        self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
             self.db.executescript(SCHEMA)
@@ -362,8 +362,10 @@ class Index:
         # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
         # are stored exactly as decimal TEXT; readers accept both.
         # A ref (an identifier: a crafted ReFS object ID packs past 2^63) is kept exactly as decimal TEXT, as a time
-        # is; a size that large is no file's and readers compare sizes as numbers, so it is stored unknown (NULL) and
-        # counted, said when the build ends. Either aborted the whole build (the engineering review's D-502).
+        # is; a size that large is no file's and readers compare sizes as numbers, so it is stored as the largest
+        # INTEGER, which every size cap refuses (NULL passed `(size or 0) > cap`: our commit security review of
+        # 35f2091a), counted and said when the build ends. Either aborted the whole build (the engineering review's
+        # D-502).
         rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 or i == 5
                       else self._size_in_range(v) if i == 4
                       else escape_lone_surrogates(v) if i in _NAME_COLUMNS and isinstance(v, str) else v
@@ -378,7 +380,7 @@ class Index:
     def _size_in_range(self, size):
         if isinstance(size, int) and not _INT64[0] <= size <= _INT64[1]:
             self.sizes_unknown += 1
-            return None
+            return _INT64[1]
         return size
 
     def _finish(self, info: dict):
@@ -437,7 +439,7 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
             info["volume_offset"] = place
         if index.sizes_unknown:
             log(f"warning: {index.sizes_unknown} entries record a size of 2^63 bytes or more, which no file has; "
-                f"their size is shown as unknown")
+                f"it is shown as {_INT64[1]}, so every size limit refuses them")
         index._finish(info)
     except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
         index.db.close()        # would stay open, and on Windows keep the index file locked)
