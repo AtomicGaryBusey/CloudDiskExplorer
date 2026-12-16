@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### RAR: a crafted archive is said damaged, not an internal error (2026-12-16)
+- **Fixed:** a RAR 4 member whose RGB filter claimed a stride under 3, and any compressed data that made cdexp's own
+  decoder read past its end, stopped the extraction with an internal error. The stride is refused as unrar refuses
+  it, and such data is said to be damaged ("cannot decompress: damaged compressed data"), after which bsdtar and
+  7-Zip are tried as for any other. The engineering review's D-524.
+
 ### Archives through bsdtar, 7-Zip and unrar: fed whole; a 7z on Windows; a name they cannot be given said (2026-12-16)
 - **Fixed:** while cdexp fed an archive to bsdtar, it checked the archive's size on the same open file every quarter
   second, which could make the feed stop early: bsdtar got a cut-short archive and the member failed to extract.

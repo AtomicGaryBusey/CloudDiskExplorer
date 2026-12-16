@@ -782,6 +782,8 @@ class RarFS(ArchiveFS):
             except BaseException as exc:
                 if sink is not None:            # whatever stopped it (a damaged member, a cancel): not left open
                     sink.close()
+                if isinstance(exc, IndexError):     # a decoder read past crafted data: damaged, said as such (D-524)
+                    exc = RarDataError(f"damaged compressed data ({exc})")
                 if not isinstance(exc, RarDataError):
                     raise
                 if "not supported" in str(exc):

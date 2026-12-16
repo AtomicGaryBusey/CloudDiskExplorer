@@ -1022,7 +1022,9 @@ def _run_filter4(f: dict, data: bytes, pos: int) -> bytes:
         return bytes(out)
     if fp == STD_RGB:
         stride, offset = regs[0], regs[1]
-        if length > VM_WORK // 2 or stride > length or length < 3 or offset > 2:
+        # a stride under 3 read past the block (dst[prev + 3]): an IndexError out of extraction; unrar refuses it too
+        # (the engineering review's D-524)
+        if length > VM_WORK // 2 or stride > length or stride < 3 or length < 3 or offset > 2:
             raise RarDataError("bad RGB filter block")
         dst = bytearray(length)
         src = 0

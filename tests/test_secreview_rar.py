@@ -415,3 +415,27 @@ def test_rar5_key_derivation_budget(monkeypatch):
         if m.kind == "file":
             with fs.open(m) as member:
                 assert len(member.read()) == 16
+
+
+def test_an_rgb_stride_under_3_and_a_decoder_overrun_are_damaged_data(monkeypatch):
+    """The engineering review's D-524 (2026-12-15): a RAR 4 RGB filter with a stride under 3 read past its block
+    (dst[prev + 3]), an IndexError that rar.py passed on as it was; any decoder read past crafted data did the same.
+    The stride is refused as unrar refuses it, and an IndexError at the decoder's boundary is damaged data, said."""
+    from pathlib import Path
+
+    for stride in (0, 1, 2):
+        with pytest.raises(RarDataError, match="bad RGB filter block"):
+            rardec._run_filter4({"fingerprint": rardec.STD_RGB, "regs": [stride, 0] + [0] * 6}, bytes(9), 0)
+    rardec._run_filter4({"fingerprint": rardec.STD_RGB, "regs": [3, 0] + [0] * 6}, bytes(9), 0)
+
+    def overrun(self, *args, **kwargs):
+        raise IndexError("bytearray index out of range")
+        yield b""
+
+    monkeypatch.setattr(Rar4, "member", overrun)
+    path = Path(__file__).parent / "fixtures" / "archives" / "libarchive" / "rar_compress_best.rar"
+    with open(path, "rb") as fh:
+        fs = RarFS(fh)
+        member = next(m for m in fs.members() if m.kind == "file")
+        with pytest.raises(ArchiveError, match="cannot decompress.*damaged compressed data"):
+            fs._unpack(member, None)            # cdexp's own decoder (open() then tries bsdtar and 7-Zip)
