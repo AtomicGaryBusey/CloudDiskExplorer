@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Hash sets and timeline: BLOB hashes matched, a comment before a header, pre-1970 fractions (2026-12-16)
+- **Fixed:** a SQLite hash set that keeps its hashes as BLOBs loaded without error and then matched nothing, so a
+  known-bad set of that kind silently flagged no file; `hashsets import` of it into Postgres dropped every hash. Both
+  now read them.
+- **Fixed:** a comment or blank line before a CSV hash set's header made the header read as data, and the set failed
+  to load.
+- **Fixed:** `timeline --fractions` wrote a time half a second before 1970 as `-1.5` instead of `-0.5`: every
+  pre-1970 time with a fraction was a second off. The engineering review's D-1002.
+
 ### GUI: a cloud open never takes the name of a disk open without saving (2026-12-16)
 - **Fixed:** the Azure, AWS and Google Cloud opens refused only a saved disk's name. A disk open without saving
   (transient) under the same name is read first, so the snapshot just opened was never read: every view of that name

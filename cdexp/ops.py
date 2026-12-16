@@ -12567,6 +12567,13 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         f"correction (" + ", ".join(keys) + ")")
 
 
+def seconds_with_fraction(ns) -> int | str:
+    """Nanoseconds since 1970 as whole seconds and a decimal part (no float error), or an int when whole. The sign
+    apart: divmod floors, so -0.5 s was written -1.5, a pre-1970 time a second off (the engineering review's D-1002)."""
+    sign, (whole, part) = ("-" if int(ns) < 0 else ""), divmod(abs(int(ns)), 1_000_000_000)
+    return f"{sign}{whole}.{part:09d}".rstrip("0").rstrip(".") if part else int(f"{sign}{whole}")
+
+
 def run_timeline(session, opts, log=lambda message: None) -> Result:
     from . import zoneofrecord
 
@@ -12609,8 +12616,7 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                 if ns is None:
                     return 0
         if fractions:       # whole seconds and a decimal part, to the 100 ns NTFS and FAT's 10 ms keep (no float error)
-            whole, part = divmod(int(ns), 1_000_000_000)
-            return f"{whole}.{part:09d}".rstrip("0").rstrip(".") if part else whole
+            return seconds_with_fraction(ns)
         return int(ns) // 1_000_000_000
 
     def times(row, keys, wall):

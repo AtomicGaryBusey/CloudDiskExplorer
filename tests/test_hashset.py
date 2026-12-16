@@ -313,3 +313,35 @@ def test_a_set_naming_sha384_is_looked_up_by_it_and_96_hex_digits_are_never_gues
     plain.write_text(sha384 + "  ea.txt\n")
     with pytest.raises(hashset.HashSetError, match="no MD5, SHA-1 or SHA-256 hashes found"):
         hashset.load("plain", "known-good", str(plain))
+
+
+def test_the_engineering_reviews_d1002_three_cases(tmp_path):
+    """The engineering review's D-1002 (2026-12-15):
+    - a SQLite set keeping its hashes as BLOBs loaded, and matched nothing (text never equals a BLOB); and a Postgres
+      import of it dropped every hash;
+    - a comment line before a CSV header made the header a data line, so the set failed to load;
+    - timeline --fractions wrote -0.5 s as -1.5 (divmod floors), a pre-1970 time a second off."""
+    from cdexp import hashset_pg, ops
+
+    digest = hashlib.sha256(b"known bad").hexdigest()
+    md5 = hashlib.md5(b"known bad").hexdigest()
+    path = tmp_path / "blobs.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE FILE (sha256 BLOB, md5 BLOB, file_name TEXT)")
+        db.execute("INSERT INTO FILE VALUES (?, ?, ?)", (bytes.fromhex(digest), bytes.fromhex(md5), "bad.exe"))
+    db.close()
+    found = hashset.load("blobs", "known-bad", str(path))
+    rows = found.rows_for({"sha256": {digest}})
+    assert rows[("sha256", digest)][0][0] == "bad.exe" and rows[("sha256", digest)][0][1]["md5"] == md5
+    assert found.rows_for({"md5": {md5}})
+    imported = list(hashset_pg._rows(str(path), lambda message: None))
+    assert imported[0][0] == bytes.fromhex(digest) and imported[0][2] == bytes.fromhex(md5)
+
+    listing = tmp_path / "commented.csv"
+    listing.write_text(f"# exported 2026-12-15\n\nsha256,name\n{digest},bad.exe\n")
+    assert hashset.load("commented", "known-bad", str(listing)).rows_for({"sha256": {digest}})
+
+    assert ops.seconds_with_fraction(-500_000_000) == "-0.5"
+    assert ops.seconds_with_fraction(-1_250_000_000) == "-1.25"
+    assert ops.seconds_with_fraction(-2_000_000_000) == -2
+    assert ops.seconds_with_fraction(1_500_000_000) == "1.5" and ops.seconds_with_fraction(3_000_000_000) == 3

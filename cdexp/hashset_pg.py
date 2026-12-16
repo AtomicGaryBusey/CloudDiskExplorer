@@ -170,7 +170,10 @@ def _rows(source: str, log):
 
 
 def _bytes(value):
-    """A hash as its bytes, from its hex (either case); None for none or anything not hex."""
+    """A hash as its bytes, from its hex (either case) or from bytes a set keeps as a BLOB (the engineering review's
+    D-1002: they were dropped); None for none or anything not hex."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value) or None
     if not isinstance(value, str) or not value:
         return None
     try:

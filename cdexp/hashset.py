@@ -121,8 +121,10 @@ class HashSet:
                 if not digests or algorithm in skip:
                     continue
                 connection.execute("DELETE FROM temp.wanted")
+                # as text in either case, and as bytes: a set may keep its hashes as BLOBs, which no text equals
+                # (the engineering review's D-1002: such a known-bad set loaded and matched nothing)
                 connection.executemany("INSERT OR IGNORE INTO temp.wanted VALUES (?, ?)",
-                                       [(v, d) for d in digests for v in (d, d.upper())])
+                                       [(v, d) for d in digests for v in (d, d.upper(), _hex_bytes(d)) if v])
                 name = f"f.{_quote(self.name_column)}" if self.name_column else "''"
                 # through the index, the wanted hashes first (CROSS JOIN fixes the order: SQLite, with no statistics
                 # on the temporary table, scanned the 35 GB table instead: 91 s, not 1 ms); with no index, one scan of
@@ -139,6 +141,14 @@ class HashSet:
         finally:
             connection.close()
         return found
+
+
+def _hex_bytes(digest: str) -> bytes | None:
+    """A lower-case hex hash as its bytes; None for anything not hex."""
+    try:
+        return bytes.fromhex(digest)
+    except ValueError:
+        return None
 
 
 def _row_hashes(algorithms: list, values) -> dict:
@@ -222,11 +232,11 @@ def _load_sqlite(hash_set: HashSet) -> None:
 
 def text_entries(path: str):
     """Each line's [(algorithm, lower-case hex, name or None)] of a CSV or plain-list hash set, in order."""
-    counted = 0
+    counted = content = 0
     header = None
     with open(path, "rb") as raw:
         text = io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline="")
-        for number, line in enumerate(text, 1):
+        for line in text:
             if len(line) > MAX_LINE:
                 continue
             line = line.strip().lstrip("\ufeff")
@@ -237,7 +247,8 @@ def text_entries(path: str):
                 if any(f in COLUMN_NAMES for f in fields):
                     header = fields
                 continue
-            if header is None and number <= 1 + counted:
+            content += 1                        # a comment or blank line before the header is not a data line (D-1002)
+            if header is None and content <= 1 + counted:
                 fields = [f.strip().lower() for f in next(csv.reader([line]))]
                 if any(f in COLUMN_NAMES for f in fields) and not any(_algorithm(f) for f in fields):
                     header = fields
