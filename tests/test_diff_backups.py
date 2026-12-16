@@ -113,3 +113,27 @@ def test_a_root_that_is_not_a_folder_is_refused(tmp_path):
             _diff(_session(ix, "0"), _session(ix, "0"), root_a=root)
     rows, _ = _diff(_session(ix, "0"), _session(ix, "0"), root_a="dir/", root_b="/dir")
     assert rows == set()
+
+
+def test_many_removed_and_added_files_are_matched_without_scanning_all_of_them(tmp_path):
+    """The engineering review's D-602 (2026-12-15): each removed file scanned every added file for one of its size,
+    O(removed x added), and each move was taken out of the changes with list.remove: a diff of many changes all but
+    hung (8,000 each way took over ten seconds). Added files are grouped by size, and moves taken out in one pass; the
+    one real move here is still found, and every other file is still removed or added."""
+    import time
+
+    count = 8000
+    first = {f"/a/f{n}": (1000 + n, 10 * SEC, {}) for n in range(count)}
+    second = {f"/b/f{n}": (1000 + n, 10 * SEC, {}) for n in range(count)}
+    a_rows, b_rows = _tree("/", first, ref_base=100), _tree("/", second, ref_base=100000)
+    created = 5 * SEC                               # one file, created at a time both sides keep: a move
+    a_rows = [r if r[0] != "/a/f7" else r[:7] + (created,) + r[8:] for r in a_rows]
+    b_rows = [r if r[0] != "/b/f7" else r[:7] + (created,) + r[8:] for r in b_rows]
+    a, b = _index(tmp_path / "a.db", a_rows), _index(tmp_path / "b.db", b_rows)
+    began = time.monotonic()
+    rows, _result = _diff(_session(a, "0"), _session(b, "0"))
+    took = time.monotonic() - began
+    kinds = [change for change, _path, _detail in rows]
+    assert ("moved", "/b/f7", next(d for c, p, d in rows if c == "moved")) in rows and kinds.count("moved") == 1
+    assert kinds.count("removed") == count and kinds.count("added") == count   # 7,999 files and their folder
+    assert took < 5, took

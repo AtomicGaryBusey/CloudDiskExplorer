@@ -12256,11 +12256,16 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     removed = [c for c in changes if c[1]["kind"] == "file" and (c[0] == "removed" or (
         c[0] == "deleted" and c[2].startswith(("live in A", "not in A"))))]
     added = [c for c in changes if c[0] == "added" and c[1]["kind"] == "file" and not c[2]]
+    # by size, in their order: each removed file looked only at those of its size (the whole added list was scanned for
+    # each removed file, O(removed x added): a diff of many changes all but hung; the engineering review's D-602)
+    added_by_size: dict = {}
+    for c in added:
+        added_by_size.setdefault(c[1]["size"], []).append(c)
     moves = []
     used = set()
     for gone in removed:
         row = gone[1]
-        candidates = [c for c in added if id(c) not in used and c[1]["size"] == row["size"]]
+        candidates = [c for c in added_by_size.get(row["size"], ()) if id(c) not in used]
         how, found = None, []
         if stable and row["ref"] is not None:
             same = [c for c in candidates if c[1]["ref"] == row["ref"]]
@@ -12279,6 +12284,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             moves.append((gone, found[0], how))
             if how.startswith("same contents"):
                 hashed[id(found[0][1])] = "same"
+    moved_ids, moved_rows = set(), []
     for gone, arrived, how in moves:
         if hashing and id(arrived[1]) not in hashed:
             # Matched by record or by created time and size: its contents compared too, as a modified file's are
@@ -12299,8 +12305,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 hashed[id(arrived[1])] = "same" if first == second else "differs"
                 if first != second:
                     how += "; contents differ (SHA-256)"
-        changes.remove(gone)
-        changes.remove(arrived)
+        moved_ids.update((id(gone), id(arrived)))         # taken out once, below (each remove() was O(n))
         if gone[0] == "deleted":
             how += "; the old one is a deleted entry in B" + (
                 ", not in A: made and moved between them" if gone[2].startswith("not in A") else "")
@@ -12309,7 +12314,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             # server's round 14: an agent read the move's time from the file's modified time)
             how += (f"; when it moved is not recorded: {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'} keeps no "
                     f"change time, and the moved entry carries the file's own times")
-        changes.append(("moved", arrived[1], how, gone[1]["path"]))
+        moved_rows.append(("moved", arrived[1], how, gone[1]["path"]))
+    if moved_ids:
+        changes[:] = [c for c in changes if id(c) not in moved_ids] + moved_rows
     for source, target in sorted(moved_dirs.items()):
         row = next(r for r in new[target] if r["kind"] == "dir")
         changes.append(("moved", row, moved_how[source], moved_from[source]))

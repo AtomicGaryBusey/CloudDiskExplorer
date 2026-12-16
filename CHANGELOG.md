@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: thousands of removed and added files compared in seconds (2026-12-16)
+- **Fixed:** looking for moved files, `diff` compared every removed file with every added file, so a diff of many
+  changes (8,000 each way) all but hung. Added files are grouped by size first. The engineering review's D-602.
+
 ### Disks: a SMART set's segments found; HFS+ prefetch bounded; an APFS snapshot unlocks as its volume (2026-12-16)
 - **Fixed:** a multi-segment SMART image (`X.s01`, `X.s02`, ...) opened from its first segment did not find the
   others.
