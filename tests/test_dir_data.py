@@ -148,3 +148,14 @@ def test_find_filters_on_the_command_line(image, env):
     assert under and all(" /other/" in line for line in under)
     rest = _out(["find", str(image), "*", "--exclude", "/other*"]).splitlines()
     assert not any(" /other" in line for line in rest) and len(rest) == len(every) - len(under) - 1
+
+
+def test_tail_of_a_directorys_data_is_its_end_and_the_suffix_any_case(env, image, capsysbinary):
+    """The engineering review's D-708 (2026-12-15): --tail of an attribute took the entry's size (0 for a directory),
+    so `cat /other::$DATA --tail 7` gave its first 7 bytes as its last; and '/other::$data' found the stream, then
+    was answered as a directory, the suffix compared case-sensitively."""
+    capsysbinary.readouterr()
+    cli.main(["cat", str(image), "/other::$DATA", "--tail", "7"])
+    assert capsysbinary.readouterr().out == HIDDEN[-7:]
+    cli.main(["cat", str(image), "/other::$data"])
+    assert capsysbinary.readouterr().out == HIDDEN

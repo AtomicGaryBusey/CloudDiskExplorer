@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### cat: --tail of an NTFS attribute is its own end (2026-12-16)
+- **Fixed:** `cat --tail N` on an NTFS attribute (a directory's `::$DATA`, `$EA`, `$I30`, ...) counted back from the
+  file's size rather than the attribute's, so for a directory it gave the attribute's first bytes as its last.
+  `/dir::$data`, in lower case, was also answered as a directory. The engineering review's D-708.
+
 ### unlock: an encrypted qcow2, AFF4 or AD1 inside another source (2026-12-16)
 - **Fixed:** `unlock -v image` could not save the password of an encrypted qcow2, AFF4 or AD1 reached through another
   source (an `inner:` image in an archive, say): it stopped with the image's "locked" error before asking for any

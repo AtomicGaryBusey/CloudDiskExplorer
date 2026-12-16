@@ -4953,7 +4953,8 @@ def cmd_cat(args):
         session.close()
         return
     if entry["kind"] in ("dir", "junction") and not ads and attr_type is None:
-        if args.path.endswith("::$DATA") and "dir_data" in _ntfs_extra(entry):
+        # the suffix as the path resolves it, in any case ('/dir::$data' found the stream, then was called a directory)
+        if args.path.upper().endswith("::$DATA") and "dir_data" in _ntfs_extra(entry):
             attr_type = files.DATA_ATTRIBUTE  # the directory's own unnamed $DATA: hidden data
         else:
             hint = (f"; it has an unnamed $DATA attribute, read it with `cat {_printable(args.path)}::$DATA`"
@@ -4963,7 +4964,15 @@ def cmd_cat(args):
     out = sys.stdout.buffer
     if args.before_recall and (ads or attr_type is not None or args.raw):
         raise SystemExit("--before-recall reads a file's main contents, without --raw")
-    start, length = _cat_range(args, size if size is not None else entry["size"] or 0)
+    whole = size if size is not None else entry["size"] or 0
+    if attr_type is not None and getattr(args, "tail", None) is not None:
+        # --tail of another attribute ($EA, $I30, a directory's own $DATA) from that attribute's size: the entry's
+        # (0 for a directory, the main stream's for a file) gave its first bytes as its last (the engineering review's
+        # D-708)
+        attribute, _, _ = files.open_entry(session.volume, entry, ads, attr_type=attr_type, raw=args.raw)
+        whole = attribute.seek(0, 2)
+        getattr(attribute, "close", lambda: None)()
+    start, length = _cat_range(args, whole)
     try:
         for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
                                  raw=args.raw, before_recall=args.before_recall, start=start, length=length):
