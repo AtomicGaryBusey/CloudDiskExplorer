@@ -75,6 +75,9 @@ def test_a_case_insensitive_lookup_folds_more_than_ascii(tmp_path):
     # the same length, and equal only if ß became SS: another file, not this one
     assert index.lookup_all("/DONNÉES/Sß.TXT", case_insensitive=True) == []
     assert [r["ref"] for r in index.lookup_all("/DONNÉES/ßS.TXT", case_insensitive=True)] == [34]
+    # our commit security review of 6ec96e3a: ſ and ı are not S and I (Python's upper() says they are; NTFS does not
+    # take a name outside ASCII to one in it), so these name no file here
+    assert index.lookup_all("/DONNÉES/ſtraße.txt", case_insensitive=True) == []
     assert index.lookup_all("/DONNÉES/CAFÉ.TXT") == []                               # case kept where asked
     index.db.close()
 
@@ -94,7 +97,10 @@ def test_many_look_alike_folders_do_not_hide_the_match(tmp_path):
         rows.append((f"/{name}", "/", name, "dir", 0, ref, 0, *blank))
     last = variants[-1]
     rows.append((f"/{last}/Été.txt", f"/{last}", "Été.txt", "file", 4, 999, 0, *blank))
+    first = variants[0]
+    rows.append((f"/{first}/été.txt", f"/{first}", "été.txt", "file", 4, 1000, 0, *blank))
     index._insert(rows)
     index._finish({"fs_type": "ntfs"})
-    assert [r["ref"] for r in index.lookup_all("/DONNÉES/ÉTÉ.TXT", case_insensitive=True)] == [999]
+    # both, in the order every lookup gives (deleted, ref), not by path, where the other sorts first
+    assert [r["ref"] for r in index.lookup_all("/DONNÉES/ÉTÉ.TXT", case_insensitive=True)] == [999, 1000]
     index.db.close()

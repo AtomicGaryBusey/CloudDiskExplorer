@@ -162,8 +162,9 @@ _NAME_COLUMNS = (0, 1, 2, 13)       # path, parent_path, name, link: escaped in 
 
 def _upper_one_to_one(text: str) -> str:
     """Each character upper-cased where that gives one character (NTFS's and FAT's own folding is one code unit to
-    one), the rest as they are."""
-    return "".join(u if len(u := c.upper()) == 1 else c for c in text)
+    one), the rest as they are; and never a character outside ASCII to one in it (Python takes ſ to S and ı to I,
+    which would let /KEYſ.TXT find keys.txt, another file: our commit security review of 6ec96e3a)."""
+    return "".join(u if len(u := c.upper()) == 1 and (c.isascii() or not u.isascii()) else c for c in text)
 
 
 class Index:
@@ -278,9 +279,8 @@ class Index:
                 return []
         rows = []
         for found_path in parents:
-            rows += self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref",
-                                    (found_path,)).fetchall()
-        return rows
+            rows += self.db.execute("SELECT * FROM entries WHERE path = ?", (found_path,)).fetchall()
+        return sorted(rows, key=lambda row: (row["deleted"], row["ref"]))   # as the other lookups order them
 
     def lookup_ref(self, ref: int):
         return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
