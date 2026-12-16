@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Export: a long folder renamed beside a file still fits; a dangling link takes another name (2026-12-16)
+- **Fixed:** a folder written as `NAME (dir)` because a file already had its name was not cut to the longest name a
+  file system takes, so with a long name its files failed to export. It is cut as every other output name is.
+- **Fixed:** a broken link where an exported file would go was taken for a free name, and the copy then failed
+  instead of taking the next name. The engineering review's D-312 (a low).
+
 ### Secrets and the disk list: a planted link in a temporary file is not followed (2026-12-16)
 - **Fixed:** saving a SAS URL (`azure open`) or the saved-disk list wrote through a temporary file that was opened
   even when a link had been put in its place, writing the secret to wherever the link pointed. The temporary file is

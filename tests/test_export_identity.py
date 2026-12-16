@@ -200,7 +200,7 @@ def test_a_name_that_can_never_be_free_is_given_up_not_tried_for_ever(tmp_path, 
     out.mkdir()
     (out / "sub").write_text("a file where a folder is wanted")
     monkeypatch.setattr(files, "MAX_NAME_TRIES", 50)
-    monkeypatch.setattr(files, "_directory_parts", lambda root, parts, anchor=None: parts)    # as if it changed after
+    monkeypatch.setattr(files, "_directory_parts", lambda root, parts, anchor=None, windows=False: parts)  # changed after
     with outdir.OutputDir(out, outdir.parse_identity(outdir.identity_of(out))) as anchor:
         asked, kind = [], anchor.kind
         monkeypatch.setattr(anchor, "kind", lambda parts: asked.append(parts) or kind(parts))

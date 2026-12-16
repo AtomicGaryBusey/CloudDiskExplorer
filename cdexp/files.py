@@ -1204,7 +1204,9 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         if anchor is not None:
             return anchor.kind(candidate.relative_to(root).parts) is not None
         try:
-            return io_path(candidate).exists()
+            # lexists: a dangling link is something there (exists() says False for it, and the exclusive create then
+            # failed, an error where the next name would have done: the engineering review's D-312)
+            return os.path.lexists(io_path(candidate))
         except OSError:
             # a name this file system refuses to stat (too long: Windows' 255 UTF-16 units checked on ext4 or APFS)
             # is not there. Python 3.14's exists() says False for any OSError, 3.11-3.13's only for four, so the same
@@ -1225,7 +1227,7 @@ def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, w
         if why is not None:
             why.append(f"renamed: folder {parts[0]!r} written as {fitted!r} (the name of the manifest's seal)")
         parts = [fitted, *parts[1:]]
-    placed = _directory_parts(root, parts, anchor)
+    placed = _directory_parts(root, parts, anchor, windows)
     if why is not None:
         why.extend(f"renamed: folder {before!r} written as {after!r} (a file in the output folder has its name)"
                    for before, after in zip(parts[:-1], placed[:-1]) if before != after)
@@ -1317,7 +1319,7 @@ def _clash_reason(candidate: Path, path: str, taken) -> str:
     return "renamed: a file of that name was already in the output folder"
 
 
-def _directory_parts(root: Path, parts: list[str], anchor=None) -> list[str]:
+def _directory_parts(root: Path, parts: list[str], anchor=None, windows: bool = False) -> list[str]:
     """`parts` with each parent directory renamed where a file already holds its name.
 
     On a case-insensitive examiner disk (macOS, Windows) the file /home/User and the directory /home/user are one
@@ -1334,7 +1336,9 @@ def _directory_parts(root: Path, parts: list[str], anchor=None) -> list[str]:
             return io_path(path).exists() and not io_path(path).is_dir()
 
         while a_file_has_it(here):
-            here = root.joinpath(*out, f"{part} (dir{f' {n}' if n > 1 else ''})")
+            # cut to the name limit as every other output name is: a long folder name with " (dir)" added went past
+            # it, and its files failed to export (the engineering review's D-312)
+            here = root.joinpath(*out, _fit(f"{part} (dir{f' {n}' if n > 1 else ''})", windows))
             n += 1
         out.append(here.name)
     return out + parts[-1:]

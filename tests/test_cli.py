@@ -578,3 +578,27 @@ def test_an_also_item_is_split_at_the_longest_source_it_names(tmp_path, monkeypa
     ops.split_also("//host/share/x.vhd:1")
     assert probed == []
     assert ops.split_also("https://h/d.vhd") == ("https://h/d.vhd", "")
+
+
+def test_a_long_folder_renamed_for_a_file_fits_and_a_dangling_link_is_taken(tmp_path):
+    """The engineering review's D-312 (2026-12-15): a folder whose name a file already holds is written as
+    "NAME (dir)", added without _fit, so a 250-character name became longer than a name can be and its files failed
+    to export; and a dangling link where a file would go counted as free (exists() is False for it), so the exclusive
+    create failed, an error where the next name would have done."""
+    import os
+
+    from cdexp import files
+    from cdexp.files import safe_destination
+
+    root = tmp_path.resolve()
+    long = "f" * 250
+    (root / long).write_bytes(b"a file holding the folder's name")
+    placed = safe_destination(tmp_path, _entry(f"/{long}/inside.txt"), set())
+    assert len(placed.parent.name.encode()) <= files.NAME_LIMIT and placed.parent.name != long
+    placed.parent.mkdir()
+    placed.write_bytes(b"the folder's file")                     # it can be written
+
+    (root / "notes.txt").symlink_to(root / "nowhere")
+    assert not (root / "notes.txt").exists() and os.path.lexists(root / "notes.txt")
+    taken = safe_destination(tmp_path, _entry("/notes.txt"), set())
+    assert taken.name != "notes.txt"
