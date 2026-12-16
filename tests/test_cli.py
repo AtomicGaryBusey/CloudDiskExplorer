@@ -570,4 +570,11 @@ def test_an_also_item_is_split_at_the_longest_source_it_names(tmp_path, monkeypa
     assert ops.split_also("unknown:2") == ("unknown", "2")                       # nothing known: the last colon
     monkeypatch.setattr(cli, "_load_sources", lambda: {"case": "x", "case:one": "y"})
     assert ops.split_also("case:one:0") == ("case:one", "0")                     # the longer of two names wins
+    # our commit security review: no path probed for a request (allow_paths=False), and never a UNC one
+    probed = []
+    monkeypatch.setattr(ops.os.path, "exists", lambda p: probed.append(p) or False)
+    ops.split_also(f"{image}:1", allow_paths=False)
+    ops.split_also("\\\\host\\share\\x.vhd:1")
+    ops.split_also("//host/share/x.vhd:1")
+    assert probed == []
     assert ops.split_also("https://h/d.vhd") == ("https://h/d.vhd", "")

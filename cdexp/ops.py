@@ -11464,7 +11464,7 @@ def run_check_times(session, opts, log) -> Result:
             disk.close()
 
 
-def split_also(spec: str) -> tuple[str, str]:
+def split_also(spec: str, allow_paths: bool = True) -> tuple[str, str]:
     """A check-times --also item, SOURCE[:VOLUME], as (disk, volume or ""). The longest part before a colon that names a
     source (a saved name, a path that exists) is the disk, the rest its volume: split at the last colon, a Windows path
     (C:\\img.vhd), a saved name or a volume label with a colon in it was cut in the wrong place (the engineering
@@ -11479,7 +11479,13 @@ def split_also(spec: str) -> tuple[str, str]:
         saved = set()
 
     def names_one(text: str) -> bool:
-        return bool(text) and (text in saved or os.path.exists(text))
+        # a path is probed only where the caller allows (the examiner's CLI, not a request), and never a UNC or //
+        # one: asking whether \\host\share exists makes Windows authenticate to that host (our commit security review)
+        if not text:
+            return False
+        if text in saved:
+            return True
+        return allow_paths and not text.startswith(("\\\\", "//")) and os.path.exists(text)
     if names_one(spec):
         return spec, ""
     for at in range(len(spec) - 1, 0, -1):          # the longest prefix first
