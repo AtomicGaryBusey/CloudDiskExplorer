@@ -28,7 +28,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: Refuse any part that contains ':' (or has PureWindowsPath(part).drive). Also check that the resolved path is relative to the folder.
 - [x] **D-211** (confirmed; fixed, see CHANGELOG 2026-12-16): cdexp/casereport.py:_check_export hashes the manifest through _sha256, which uses files.io_path, but reads its rows with a bare open(manifest, ...). On Windows without long-path support, a manifest path of 260 characters or more hashes but does not read. The export is then reported incomplete (complete=False, with a problem), so the failure is loud and no wrong result is given.
   Fix: open(io_path(manifest), encoding='utf-8', newline='').
-- [ ] **D-212** (confirmed): cdexp/case.py:verify (and append) use int(entry['seq']), which accepts False/True, floats and numeric strings. The hash chain (prev) still covers every line, so this does not let anyone insert or change lines undetected; it is a strictness gap only.
+- [x] **D-212** (confirmed; fixed, see CHANGELOG 2026-12-16): cdexp/case.py:verify (and append) use int(entry['seq']), which accepts False/True, floats and numeric strings. The hash chain (prev) still covers every line, so this does not let anyone insert or change lines undetected; it is a strictness gap only.
   Fix: Require type(seq) is int (not bool), and that prev is a 64-character hex string.
 - [ ] **D-214** (confirmed): cdexp/validation.py:_uncollectable matches with 'node in shown', a plain substring test. When pytest reports test_x_2 as not found, test_x is also marked uncollectable.
   Fix: Match the node at the end of the line, or at a word boundary (shown.endswith(node), or a regex with a non-identifier character after it).

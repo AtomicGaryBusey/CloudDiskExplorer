@@ -77,6 +77,19 @@ def _save(config: Path, state: dict | None) -> None:
     os.replace(tmp, path)
 
 
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def seq_and_prev(entry) -> tuple[int, str]:
+    """A record line's seq and prev, exactly as cdexp writes them: seq a whole number (not true or false, not 2.0 or
+    "3", all of which int() took), prev 64 lower-case hex digits. TypeError otherwise (the engineering review's
+    D-212; the chain still covered every line, so this was a looser read, not a gap)."""
+    seq, prev = entry["seq"], entry["prev"]
+    if type(seq) is not int or seq < 0 or not isinstance(prev, str) or not _HEX64.fullmatch(prev):
+        raise TypeError("not a record line's seq and prev")
+    return seq, prev
+
+
 def line_hash(line: bytes) -> str:
     return hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()
 
@@ -174,7 +187,7 @@ def append(directory: Path, entry: dict, stamp: str | None = None) -> dict:
             else:
                 try:
                     before = json.loads(last)
-                    seq = int(before["seq"]) + 1
+                    seq = seq_and_prev(before)[0] + 1
                 except (ValueError, KeyError, TypeError):
                     raise ValueError(f"{path}: the last line is not a record line (cdexp case verify)") from None
                 prev = line_hash(last)
@@ -218,7 +231,7 @@ def verify(directory: Path) -> dict:
             line = raw.rstrip(b"\r\n")
             try:
                 entry = json.loads(line)
-                seq, prev = int(entry["seq"]), entry["prev"]
+                seq, prev = seq_and_prev(entry)
             except (ValueError, KeyError, TypeError):
                 problems.append(f"line {number}: not a record line")
                 prev_hash = line_hash(line)

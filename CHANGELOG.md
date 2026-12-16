@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Case record: a line's number and link are read exactly as cdexp writes them (2026-12-16)
+- **Fixed:** `case verify` (and the next line written) took a line numbered `true`, `1.0` or `"1"` for line 1, and did
+  not check that a line's link to the one before is a SHA-256 hash. The chain itself was always checked, so no line
+  could be changed unseen; such a line is now said not to be a record line. The engineering review's D-212 (a low).
+
 ### Case report on Windows: a manifest on a long path is read, not only hashed (2026-12-16)
 - **Fixed (Windows):** checking a case's exports, an export manifest whose path is longer than 260 characters was
   hashed and then failed to read, so its copies were not checked. It is read the same way it is hashed. The

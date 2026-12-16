@@ -430,3 +430,21 @@ def test_verify_gives_the_whole_records_sha384_beside_the_last_hash(tmp_path):
     check = case.verify(tmp_path)
     assert check["record_sha384"] == hashlib.sha384(record.read_bytes()).hexdigest() and not check["problems"]
     assert len(check["last_hash"]) == 64
+
+
+@pytest.mark.parametrize("seq", [True, 1.0, "1"])
+def test_a_seq_cdexp_never_writes_is_not_a_record_line(tmp_path, seq):
+    """The engineering review's D-212 (2026-12-15): verify and append read seq with int(), which takes true, 1.0 and
+    "1" alike. A line chained right but with such a seq was taken for line 1; it is not a record line now, and a
+    record ending in one is not appended to (as any other line cdexp did not write)."""
+    case.append(tmp_path, {"event": "command", "command": "ls"})
+    path = tmp_path / case.RECORD
+    first = path.read_bytes().rstrip(b"\n")
+    path.write_bytes(first + b"\n" + json.dumps({"seq": seq, "prev": case.line_hash(first), "event": "x"}).encode()
+                     + b"\n")
+    assert case.verify(tmp_path)["problems"] == ["line 2: not a record line"]
+    with pytest.raises(ValueError, match="not a record line"):
+        case.append(tmp_path, {"event": "command", "command": "ls"})
+    good = json.dumps({"seq": 1, "prev": case.line_hash(first), "event": "x"}).encode()
+    path.write_bytes(first + b"\n" + good + b"\n")
+    assert case.verify(tmp_path)["problems"] == []
