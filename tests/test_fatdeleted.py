@@ -585,3 +585,13 @@ def test_a_wiped_root_with_no_orphans_says_recovery_is_unlikely(env, windows, tm
     # the MCP server's round r1212: through the API there is no carver; the note says what to do there, and no longer
     # points at free-search, which reads ext alone
     assert "through the GUI's API, which has no carver" in err and "free-search" not in err
+
+
+def test_a_name_starting_with_0xe5_is_checked_as_stored():
+    """The engineering review's D-505 (2026-12-15): an 8.3 name whose first character is 0xE5 is stored with 0x05,
+    and Windows and Linux compute the long name's checksum over the stored bytes. recover_name changed 0x05 to 0xE5
+    first, so such a file's long name was refused. The 0xE5 is how the name is shown, not what is checked."""
+    stored = b"\x05ODE~1  TXT"
+    found = fatdeleted.recover_name(_short(stored, first=0x05), [_lfn("σode.txt", fatdeleted.short_checksum(stored),
+                                                                       0x41)], kept=True)
+    assert found["long_name"] == "σode.txt" and found["first_char"] == b"\xe5".decode("cp437"), found

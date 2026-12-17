@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### FAT: the long name of a file whose short name starts with byte 0xE5 is kept (2026-12-17)
+- **Fixed:** a FAT short name whose first character is byte 0xE5 (σ in code page 437, common in Greek names) is
+  stored as 0x05. Its long name was checked against the shown 0xE5, not the stored bytes as Windows and Linux do, so
+  inside a deleted folder such a file lost its long name. The engineering review's D-505 (a low); exFAT's
+  end-of-chain value is unchanged, as the review agreed.
+
 ### BitLocker (used-space-only encryption): damaged values refused as such (2026-12-17)
 - **Fixed:** cdexp's correction to dissect.fve's encrypt-on-write reader took a sector before the first bitmap's
   region as in the last bitmap, divided by zero on 0 sectors per chunk, and failed with an IndexError on a bitmap

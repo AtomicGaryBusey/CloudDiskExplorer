@@ -296,7 +296,9 @@ def recover_name(slot: bytes, pieces: list, kept: bool) -> dict:
         name11 = (b"\xe5" if slot[0] == 0x05 else slot[:1]) + slot[1:11]   # 0x05 stands for a real 0xE5
         first = name11[:1].decode("cp437")
         candidates, first_status = [first], "kept"
-        checksum = short_checksum(name11)
+        # over the 11 bytes as stored, 0x05 kept, as Windows and Linux compute it: the 0xE5 it stands for is only
+        # how the name is shown (the engineering review's D-505: a long name of such a file was refused)
+        checksum = short_checksum(bytes(slot[:11]))
     else:
         candidates, first_status, checksum = [], "lost", None
     # Walk back from the 8.3 entry: the nearest piece is the name's first 13 characters. A run ends where the
