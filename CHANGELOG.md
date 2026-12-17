@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### NTFS fast index: $MFT's own extension records merged; an attribute shorter than its header is damage (2026-12-17)
+- **Fixed:** an extension record of `$MFT` itself (base segment 0) was listed as a record of its own instead of
+  merged into `$MFT`. An attribute shorter than its own header had fields read from the next attribute's bytes; it
+  is now reported as damage. The engineering review's D-515 (a low).
+
 ### ZFS: two damaged values refused as such (2026-12-17)
 - **Fixed:** a ZFS dnode with an indirect block shift of 1 to 6 (which holds no block pointer) raised a Python
   error deep in the block walk, and an extended attribute whose object could not be read raised a TypeError. Both

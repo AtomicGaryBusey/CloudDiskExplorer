@@ -166,3 +166,18 @@ def test_short_reads_keep_segments_aligned():
 
     parsed = mftfast.parse_mft(ShortReads(data), 1024, block=4096)
     assert [parsed[i].names[0].name for i in range(40)] == [f"f{i}.txt" for i in range(40)]
+
+
+def test_an_extension_of_the_mft_itself_merges_and_a_short_attribute_is_damage():
+    """The engineering review's D-515 (2026-12-15): an extension was told by `record.base` (its base segment), so one
+    of $MFT's (base segment 0, with a sequence) was taken for a record of its own and never merged. And an attribute
+    only 16 bytes long passed, its resident fields read from the next attribute's bytes: it is shorter than its own
+    header, and said as damage."""
+    attr_list = struct.pack("<IHBBQQH", 0x30, 32, 0, 26, 0, 1 | (1 << 48), 0).ljust(32, b"\0")
+    mft = make_record(1, 0x1, [_attr(0x20, attr_list), _attr(0x30, file_name(5, 5, "$MFT"))])
+    ext = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "$MFT-more"))], base_ref=0 | (1 << 48))
+    parsed = mftfast.parse_mft(io.BytesIO(mft + ext), 1024)
+    assert list(parsed) == [0] and [n.name for n in parsed[0].names] == ["$MFT", "$MFT-more"]
+    short = struct.pack("<IIBBHHH", 0x10, 16, 0, 0, 0, 0, 0)             # a resident attribute of 16 bytes
+    record = mftfast.parse_record(0, make_record(1, 0x1, [short, _attr(0x30, file_name(5, 5, "x"))]))
+    assert "shorter than a resident attribute's header" in (record.damaged or ""), record.damaged

@@ -216,6 +216,12 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
         if length < 16 or offset + length > limit:
             record.damaged = f"the attribute at byte {offset} has length {length}, past the record's {limit} bytes"
             break
+        if length < (64 if non_resident else 24):
+            # shorter than its own header: its fields at +16 and +40 were read from the next attribute's bytes (the
+            # engineering review's D-515)
+            record.damaged = (f"the attribute at byte {offset} has length {length}, shorter than a "
+                              f"{'non-resident' if non_resident else 'resident'} attribute's header")
+            break
         if attr_type == DATA and name_length:
             start = offset + name_offset
             # Lone surrogates are escaped like file names, so the name can be stored, shown and used in
@@ -344,7 +350,9 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
             if record is not None and record.damaged:
                 corrupt.append(segment)          # counted and warned of; what it held before the damage is kept
             if record is not None:
-                if record.base:
+                # by the whole base reference: an extension of $MFT (segment 0) has base segment 0 and a sequence,
+                # and was taken for a record of its own (the engineering review's D-515)
+                if record.base or record.base_seq:
                     extensions.append(record)
                 else:
                     pending[segment] = record
