@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve on Windows: a staging folder on FAT or exFAT is said so; a refused carve leaves no output folder (2026-12-17)
+- **Fixed (Windows):** a staging folder on an exFAT or FAT volume was refused as "owned by another account", as such
+  a volume reports every file's owner as Everyone. It is refused as a volume without access lists, which is why.
+- **Fixed:** a carve refused for its staging folder still made its (empty) output folder. The output folder is made
+  only once the carve can go ahead. Both from the Windows x64 session's run, 2026-12-17.
+
 ### persistence (macOS): a cron or at file linked with ../ is followed (2026-12-17)
 - **Fixed:** on a Mac image, a `cron.allow`, `cron.deny`, `at.allow` or `at.deny` that is a relative link climbing
   folders (`../../etc/cron.allow`) was said to lead off the volume, and its users were not read. The link is now

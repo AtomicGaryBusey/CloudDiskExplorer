@@ -528,6 +528,7 @@ def test_the_staging_folder_is_verified_private_or_the_carve_is_refused(env, cap
     said = str(refused.value) + capsys.readouterr().err
     assert "is not private" in said and "a link" in said, said
     assert list(elsewhere.iterdir()) == []                          # nothing written through the link
+    assert not (env / "out").exists()                               # nor the output folder made (Windows x64, 12-17)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ACLs; Windows' owner and access list run on Windows")
@@ -622,3 +623,19 @@ def test_a_manifest_row_that_cannot_be_written_leaves_no_file_without_it(env, ca
     manifest = env / "out" / "cdexp-manifest.csv"
     listed = {Path(r["output"]).name for r in csv.DictReader(io.StringIO(manifest.read_text(encoding="utf-8-sig")))}
     assert copied == listed and len(copied) == fails_at - 1, (copied, listed)
+
+
+def test_a_staging_folder_on_a_volume_without_access_lists_is_said_so_not_owned_by_another(tmp_path, monkeypatch):
+    """The Windows x64 session's run of 1933e45d (2026-12-17): on exFAT every file's owner reads as Everyone
+    (S-1-1-0), so the owner check refused the staging folder as "owned by another account", a misleading reason. A
+    volume keeping no access lists is said first. Windows stood in for here; the real one ran on Windows x64."""
+    from cdexp import private
+
+    folder = tmp_path / "stage"
+    folder.mkdir()
+    monkeypatch.setattr(private.sys, "platform", "win32")
+    monkeypatch.setattr(private, "_long", lambda p: p)
+    monkeypatch.setattr(private, "keeps_access_lists", lambda p: False)
+    monkeypatch.setattr(private, "owner_of", lambda p: "S-1-1-0")
+    said = private.private_folder_problem(folder)
+    assert "cannot be made private here" in said and "owned by another" not in said, said

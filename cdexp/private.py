@@ -355,6 +355,11 @@ def private_folder_problem(path) -> str | None:
     if sys.platform == "win32":
         if getattr(found, "st_file_attributes", 0) & 0x400:          # FILE_ATTRIBUTE_REPARSE_POINT
             return f"{path}: a reparse point (a junction or link)"
+        # a volume keeping no access lists first: exFAT gives every file the owner Everyone (S-1-1-0), and the owner
+        # check below then said "owned by another account" (the Windows x64 session, 2026-12-17)
+        if keeps_access_lists(target) is False:
+            return (f"{path}: cannot be made private here (a volume without access lists, such as FAT or exFAT, or "
+                    f"one Windows will not change)")
         # its owner can rewrite its access list whenever it likes: this user's, or the Administrators' (as an elevated
         # process makes them), as the uid is checked elsewhere (our commit security review of 9bf68e02)
         owner = owner_of(target)

@@ -309,9 +309,6 @@ def run(session, opts, log, out_dir: Path):
             outdir.OutputDir(out_dir, anchor.identity).close()
         except outdir.Changed as exc:
             raise CarveError(f"the output folder changed: {exc}") from None
-    if anchor is None:
-        private.make_dirs(out_dir)
-    still_there()
     # PhotoRec, its input copy and its output in a private staging folder cdexp makes and alone uses, never in the
     # output folder: a program given a path writes by path, so it is kept where no one else's path leads. Each carved
     # file is then hashed there and copied into the output folder, through the held folder where there is one, and
@@ -344,6 +341,11 @@ def run(session, opts, log, out_dir: Path):
     staging = Path(tempfile.mkdtemp(prefix="cdexp-carve-", dir=root))
     try:
         private_or_refused(root, [staging.name])
+        # the output folder made only once the carve may go ahead: a refused one left it there, empty (the Windows x64
+        # session, 2026-12-17)
+        if anchor is None:
+            private.make_dirs(out_dir)
+        still_there()
     except CarveError:
         remove_tree(staging)
         raise
