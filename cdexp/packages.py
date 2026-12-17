@@ -88,7 +88,18 @@ def apt_history(text: str, zone, notes: set):
         if not line.strip():
             run = {}
             continue
-        found = APT_FIELD.match(line[:64]) if len(line) <= MAX_APT_FIELD else None
+        if len(line) > MAX_APT_FIELD:
+            # said, as a row of its own: it was skipped without a word, its packages missing from the listing (the
+            # engineering review's D-433)
+            key = APT_FIELD.match(line[:64])
+            yield {"time": None, "time_local": None, "action": "not read", "package": None, "arch": None,
+                   "version": None, "old_version": None, "commandline": run.get("Commandline"),
+                   "requested_by": run.get("Requested-By"),
+                   "note": f"an apt history line of {len(line)} characters"
+                           + (f" ({key.group(1)}:)" if key else "")
+                           + f", longer than the {MAX_APT_FIELD} read: the packages it names are not listed"}
+            continue
+        found = APT_FIELD.match(line[:64])
         if not found:
             continue
         found = APT_FIELD.match(line)

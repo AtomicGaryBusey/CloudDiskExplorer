@@ -200,3 +200,17 @@ def test_a_listing_past_its_row_cap_still_gives_its_summary(tmp_path, monkeypatc
     rows = list(result.rows)
     assert len(rows) == 3 and result.summary.get("rows") == 4 and result.summary.get("files") == 1, result.summary
     assert any("more than 3 rows" in n for n in result.notes)
+
+
+def test_an_apt_history_line_past_the_cap_is_said_not_skipped():
+    """The engineering review's D-433 (2026-12-15), a third part: apt_history skipped a line over MAX_APT_FIELD without
+    a word, the packages it named missing from the listing. It is a row of its own now, saying so."""
+    from cdexp import packages
+
+    long_list = ", ".join(f"pkg{n}:amd64 (1.0)" for n in range(5000))
+    text = f"Start-Date: 2026-01-02  03:04:05\nCommandline: apt install many\nInstall: {long_list}\n"
+    assert len(long_list) > packages.MAX_APT_FIELD
+    rows = list(packages.apt_history(text, None, set()))
+    said = [r for r in rows if r["action"] == "not read"]
+    assert len(said) == 1 and "Install:" in said[0]["note"] and "not listed" in said[0]["note"], rows[:2]
+    assert said[0]["commandline"] == "apt install many"

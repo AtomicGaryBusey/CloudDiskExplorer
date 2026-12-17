@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### packages: an apt history line too long to read is said (2026-12-17)
+- **Fixed:** an apt history line longer than 64 KiB (an install of very many packages at once) was skipped without a
+  word, the packages it named missing from `packages`. It is a row of its own now ("not read"), with its command line
+  and why. A third part of the engineering review's D-433 (a low).
+
 ### packages: a deleted dpkg status is not taken for what is installed now; the summary past the row limit (2026-12-17)
 - **Fixed:** where only a deleted `/var/lib/dpkg/status` was on the volume, `packages` read it and listed its
   packages as "installed now". A live one is preferred; a deleted one alone is read as what it is ("installed when
