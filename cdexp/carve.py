@@ -318,7 +318,16 @@ def run(session, opts, log, out_dir: Path):
     direct = volume is None and isinstance(session.disk, blob.LocalDisk)
     root = Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
     private.make_dirs(root)
+    # the folder and this job's own, each verified private before anything is put in them, else no carve: an existing
+    # staging folder was used as it was (Codex's staging review, 2026-12-16, gap 1; fail closed)
+    problem = private.private_folder_problem(root)
+    if problem:
+        raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}")
     staging = Path(tempfile.mkdtemp(prefix="cdexp-carve-", dir=root))
+    problem = private.private_folder_problem(staging)
+    if problem:
+        remove_tree(staging)
+        raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}")
     leftovers: list[str] = []
     started = time.perf_counter()
     try:

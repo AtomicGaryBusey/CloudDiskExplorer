@@ -494,3 +494,37 @@ def test_a_staging_folder_that_cannot_be_wholly_removed_is_said(env, capsys, mon
     cli.main(["carve", str(image), "--out", str(env / "out")])
     err = capsys.readouterr().err
     assert "not wholly removed" in err and "input.raw: in use" in err
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes and owners; Windows' access lists run on Windows")
+def test_the_staging_folder_is_verified_private_or_the_carve_is_refused(env, capsys, monkeypatch):
+    """Codex's staging review (2026-12-16), gap 1: an existing CDEXP_CACHE/carve-staging was used as it was, so on a
+    permissive cache another account could reach the input's copy and the recovered files. The folder and the job's
+    own are checked private first: one of this user's that is too open is closed (0700); one owned by another
+    account, or a link, refuses the carve before anything is written."""
+    from cdexp import private
+
+    folder = env / "open"
+    folder.mkdir(mode=0o755)
+    folder.chmod(0o755)
+    assert private.private_folder_problem(folder) is None and (folder.stat().st_mode & 0o777) == 0o700
+    me = os.getuid()
+    monkeypatch.setattr(private.os, "getuid", lambda: me + 1)
+    assert "owned by another account" in private.private_folder_problem(folder)
+    monkeypatch.undo()
+
+    cache = env / "cache"
+    cache.mkdir()
+    elsewhere = env / "elsewhere"
+    elsewhere.mkdir()
+    (cache / "carve-staging").symlink_to(elsewhere)
+    monkeypatch.setattr(cli, "CACHE", cache)
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    image = env / "raw.img"
+    image.write_bytes(bytes(1 << 20))
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["carve", str(image), "--out", str(env / "out")])
+    said = str(refused.value) + capsys.readouterr().err
+    assert "is not private" in said and "a link" in said, said
+    assert list(elsewhere.iterdir()) == []                          # nothing written through the link

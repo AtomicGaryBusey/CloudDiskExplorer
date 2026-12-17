@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: the staging folder is checked private before anything is put in it (2026-12-16)
+- **Fixed:** `carve` keeps a copy of its input and the files it recovers in a staging folder under the cache. An
+  existing staging folder was used as it was, so on a cache other accounts can read, they could reach both. The
+  folder and each job's own are now checked private first (on macOS and Linux owned by you with no access for
+  others, set so where it is yours; on Windows the private access list, and no link or junction), and the carve is
+  refused where they cannot be. Codex's staging review of 2026-12-16, gap 1.
+
 ### carve: a failed copy leaves nothing behind; a staging folder left behind is said (2026-12-16)
 - **Fixed:** a carved file whose copy into the output folder failed its hash check was left there with no row in the
   manifest. It is removed now, so every file in the output folder has its row.

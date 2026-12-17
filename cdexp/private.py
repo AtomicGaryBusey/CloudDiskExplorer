@@ -280,6 +280,41 @@ def make_dirs(path) -> Path:
     return path
 
 
+def private_folder_problem(path) -> str | None:
+    """Why `path`, a folder cdexp is about to keep evidence in, is not private to this user, after making it so where
+    it can: None when it is. A link is refused, never followed. On macOS and Linux: a folder this user owns, with
+    no access for group or others (an existing one of this user's is set to 0700). On Windows: not a reparse point,
+    and the private access list (given where missing); none where the volume keeps no access lists (FAT, exFAT).
+    For carve's staging folder, which holds a copy of the input and the files recovered from it: an existing folder
+    was used as it was, so on a permissive cache another account could read both (Codex's staging review,
+    2026-12-16, gap 1)."""
+    import stat
+
+    target = _long(path) if sys.platform == "win32" else path
+    try:
+        found = os.lstat(target)
+    except OSError as exc:
+        return f"{path}: cannot be checked ({exc.strerror or exc})"
+    if stat.S_ISLNK(found.st_mode) or not stat.S_ISDIR(found.st_mode):
+        return f"{path}: a link or not a folder"
+    if sys.platform == "win32":
+        if getattr(found, "st_file_attributes", 0) & 0x400:          # FILE_ATTRIBUTE_REPARSE_POINT
+            return f"{path}: a reparse point (a junction or link)"
+        if is_private(access_list(target), user_sid()) or (restrict(target)
+                                                            and is_private(access_list(target), user_sid())):
+            return None
+        return (f"{path}: cannot be made private here (a volume without access lists, such as FAT or exFAT, or "
+                f"one Windows will not change)")
+    if found.st_uid != os.getuid():
+        return f"{path}: owned by another account (uid {found.st_uid})"
+    if found.st_mode & 0o077:
+        try:
+            os.chmod(target, 0o700)
+        except OSError as exc:
+            return f"{path}: open to other accounts (mode {found.st_mode & 0o777:o}) and cannot be closed ({exc})"
+    return None
+
+
 def mkdir(path: Path) -> Path:
     """Make the folder (and its parents) private: mode 0700 where it is made, and on Windows the private access list
     unless it has it already."""
