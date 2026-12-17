@@ -93,7 +93,9 @@ def command(program: str, image: Path, out: Path, types) -> list[str]:
 
 OUTPUT_KEPT = 64 << 10     # the end of PhotoRec's output kept, for a failure's message
 POLL_SECONDS = 0.5
-WATCH_SECONDS = 5           # how often the space left is looked at while PhotoRec runs
+WATCH_SECONDS = 5           # how often the space left is looked at while PhotoRec runs: a monitored reserve, not a hard
+                            # quota (a fast or concurrent writer can cross the floor between looks; Codex's staging
+                            # review, 2026-12-16)
 
 
 def run_photorec(argv: list[str], cwd: Path, stop, log, watch=None) -> tuple[int, str]:

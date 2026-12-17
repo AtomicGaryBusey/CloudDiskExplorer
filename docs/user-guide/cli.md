@@ -4421,9 +4421,14 @@ cdexp gives PhotoRec the bytes as cdexp reads them: a plain local raw image whol
 E01, a cloud disk, a volume) first copied to a raw file (sparse: blocks the image never stored are not written). PhotoRec
 works in a private staging folder cdexp makes in its cache (`carve-staging`), never in `DIR`: the copy, PhotoRec's log
 and what it carves stay there, each carved file is hashed there and then copied into `DIR` (through the held folder
-when one is held) and checked against that hash, and the staging folder is removed. A carve needs its free space known
-and room for the copy and 1 GiB before anything is written; while PhotoRec runs, it is stopped under 1 GiB free and the
-carve said incomplete, with nothing copied out. PhotoRec runs with no prompts (`/cmd`), with only the types asked
+when one is held) and checked against that hash, and the staging folder is removed, or what of it could not be removed is said. The staging folder
+and each job's own are checked private first (yours alone; never a link), and the carve is refused where they cannot
+be made so. A carve needs its free space known and room for the copy and 1 GiB before anything is written. While
+PhotoRec runs, the space left is looked at every 5 seconds and PhotoRec stopped when under 1 GiB, the carve said
+incomplete, with nothing copied out: a check made at intervals, not a hard limit, so a fast writer, or another
+program writing to the same disk, can go below 1 GiB between two looks. Before the copy-out, the output folder must
+have room for every carved file and 1 GiB. A carved file whose copy fails is removed, so every file in `DIR` has its
+manifest row. PhotoRec runs with no prompts (`/cmd`), with only the types asked
 enabled; a cancel stops it. Each carved file is in `DIR/carved.N`, with a row in `DIR/cdexp-manifest.csv` (command `carve`, path `carved:NAME`, its MD5,
 SHA-1 and SHA-256, and in its notes the PhotoRec version and the disk bytes it came from), so `case report` lists it
 as an export. One row per carved file on stdout: `file`, `type`, `size`, `sha256`, `md5`, `sha1`, `disk_runs` and
