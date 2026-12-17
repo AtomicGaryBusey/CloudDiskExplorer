@@ -1246,3 +1246,23 @@ def test_an_lzfse_dmg_reads_the_same_without_the_lzfse_package(monkeypatch):
     monkeypatch.undo()
     if pytest.importorskip("lzfse", reason="the comparison needs the package itself"):
         assert without == sha(cli.open_any(str(FIXTURES / "dmg-apfs-lzfse.dmg")))
+
+
+def test_cut_off_adc_and_lzfse_headers_and_native_lzfse_errors_are_udif_errors(monkeypatch):
+    """The engineering review's D-521 (2026-12-15): an ADC back-reference cut off by the chunk's end raised
+    IndexError, an LZFSE block header cut off raised struct.error, and the native lzfse package's own error came out
+    as is. Each is a UdifError, as every other damaged chunk is."""
+    import struct
+    import sys
+    import types
+
+    with pytest.raises(udif.UdifError, match="inside a back-reference"):
+        udif.adc_decompress(bytes([0x83]) + b"abcd" + bytes([0x40]), 10)          # a 3-byte reference, 1 byte of it
+    for magic in (b"bvxn", b"bvx1", b"bvx2"):
+        with pytest.raises(udif.UdifError, match="header cut short"):
+            udif._lzfse_raw_size(magic + struct.pack("<I", 10))
+    def broken(data):
+        raise RuntimeError("native lzfse failed")
+    monkeypatch.setitem(sys.modules, "lzfse", types.SimpleNamespace(decompress=broken))
+    with pytest.raises(udif.UdifError, match="does not decompress: RuntimeError"):
+        udif._decompress(udif.LZFSE, b"bvx-" + struct.pack("<I", 1) + b"x" + b"bvx$", 1)

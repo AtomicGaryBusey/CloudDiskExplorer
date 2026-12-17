@@ -606,10 +606,13 @@ def _open_ad1(source: str, first, password=None, private_key: bytes | None = Non
             if count > ad1.MAX_SEGMENTS:
                 raise ad1.Ad1Error(f"{count} segments")
             remote = source.startswith(("http://", "https://"))
-            base = source.rsplit("/", 1)[0] + "/" if remote else os.path.dirname(source)
-            for name in ad1.segment_names(source.rsplit("/", 1)[-1] if remote else os.path.basename(source),
-                                          count)[1:]:
-                path = sibling(base, name) if remote else os.path.join(base, name)
+            # a URL's name from its path, without its ?query (a SAS signature): "X.ad1?sig=..." was refused as not
+            # X.ad1; and each sibling from the whole URL, so it keeps the query (the engineering review's D-521)
+            from urllib.parse import urlsplit
+
+            first = urlsplit(source).path.rsplit("/", 1)[-1] if remote else os.path.basename(source)
+            for name in ad1.segment_names(first, count)[1:]:
+                path = sibling(source, name) if remote else os.path.join(os.path.dirname(source), name)
                 if not remote and not os.path.isfile(path):
                     raise ad1.Ad1Error(f"segment {name} of {count} is not beside the first")
                 opened.append(open_source(path, cache_dir=CACHE))

@@ -257,3 +257,23 @@ def test_a_chunk_without_its_adler32_is_refused():
     image = ad1.Ad1Image(io.BytesIO(_image([{"name": "a", "size": len(data), "pieces": [zlib.compress(data)[:-4]]}])))
     with pytest.raises(ad1.Ad1Error, match="chunk 0 is cut short"):
         ad1.Ad1File(image, image.entries[0]).read()
+
+
+def test_a_remote_set_names_its_segments_without_the_query_and_keeps_it(monkeypatch):
+    """The engineering review's D-521 (2026-12-15): a set opened by URL was named from "case.ad1?sig=..." (refused as
+    not X.ad1), and its other segments got URLs without the query (an Azure SAS signature). The name comes from the
+    URL's path, and each segment's URL keeps the query."""
+    import struct
+
+    from cdexp import cli
+
+    header = (ad1.SEGMENT.ljust(24, b"\0") + struct.pack("<IIQ", 1, 3, 1 << 20)).ljust(512, b"\0")
+    asked = []
+
+    def opened(path, cache_dir=None):
+        asked.append(path)
+        raise OSError("stop here")
+    monkeypatch.setattr(cli, "open_source", opened)
+    with pytest.raises(SystemExit, match="stop here"):
+        cli._open_ad1("https://acct.blob.core.windows.net/c/case.ad1?sv=1&sig=abc", io.BytesIO(header + bytes(512)))
+    assert asked == ["https://acct.blob.core.windows.net/c/case.ad2?sv=1&sig=abc"]

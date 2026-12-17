@@ -153,6 +153,10 @@ def adc_decompress(data: bytes, size: int) -> bytes:
             out += data[i + 1:i + 1 + n]
             i += 1 + n
             continue
+        # a reference cut off by the chunk's end is damage, said as such: it raised IndexError (the engineering
+        # review's D-521)
+        if i + (3 if b & 0x40 else 2) > len(data):
+            raise UdifError("an ADC chunk ends inside a back-reference")
         if b & 0x40:                       # 3 bytes: length 4-67, offset 1-65536
             n = (b & 0x3F) + 4
             back = (data[i + 1] << 8 | data[i + 2]) + 1
@@ -182,6 +186,9 @@ def _lzfse_raw_size(data: bytes) -> int:
             break
         start = pos
         magic, raw = struct.unpack_from("<4sI", data, pos)
+        # each header's fields within the data before they are read: a cut-off one raised struct.error (D-521)
+        if pos + {b"bvxn": 12, b"bvx1": 28, b"bvx2": 32}.get(magic, 8) > len(data):
+            raise UdifError("an LZFSE block header cut short")
         if magic == b"bvx-":
             pos += 8 + raw
         elif magic == b"bvxn":
@@ -240,7 +247,10 @@ def _decompress(kind: int, data: bytes, size: int) -> bytes:
                 return lzfsepy.decompress(data, limit=size)
             except Exception as exc:
                 raise UdifError(f"an LZFSE chunk does not decompress: {type(exc).__name__}") from None
-        return lzfse.decompress(data)
+        try:
+            return lzfse.decompress(data)
+        except Exception as exc:    # the native decoder's own errors, said as the chunk's (D-521)
+            raise UdifError(f"an LZFSE chunk does not decompress: {type(exc).__name__}") from None
     raise UdifError(f"unknown chunk type 0x{kind:08x}")
 
 

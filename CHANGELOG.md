@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### DMG chunks and remote AD1 sets: damage said as such; a set's segments keep the URL's signature (2026-12-17)
+- **Fixed:** a damaged ADC or LZFSE chunk in a DMG, and an error from the native LZFSE decoder, came out as raw
+  Python errors; they are DMG errors now, as other damaged chunks are.
+- **Fixed:** an AD1 set of several segments opened by URL with a query (an Azure SAS signature) was refused as "not
+  X.ad1", and its other segments would have been asked for without the signature. Its name is taken from the URL's
+  path, and each segment keeps the query. The engineering review's D-521 (a low).
+
 ### VHDX: a size of 0 and a log of no length refused (2026-12-17)
 - **Fixed:** a VHDX whose virtual size was 0 made cdexp read from its block table to the end of the file (a whole
   cloud blob, for a remote one) before failing; one whose header named a log to replay of no length failed with a
