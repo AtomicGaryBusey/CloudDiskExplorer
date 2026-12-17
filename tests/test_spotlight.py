@@ -261,3 +261,27 @@ def test_a_merged_mac_views_data_volume_items_are_found_by_their_bare_inode(tmp_
     index.db.execute("UPDATE entries SET ref = ? WHERE path = '/bin/other'", (500,))
     rows = {r["id"]: r for r in ops.run_spotlight(session, types.SimpleNamespace(), lambda m: None).rows}
     assert rows[500]["on_volume"] == "missing"
+
+
+def test_used_dates_given_as_one_value_do_not_stop_the_run(tmp_path, monkeypatch):
+    """The engineering review's D-432 (2026-12-15): run_spotlight iterated kMDItemUsedDates as a list, while a store
+    whose property lacks the many-valued flag gives one value: a crafted store raised TypeError out of the run. One
+    value or a list is taken now, as kMDItemDownloadedDate already was."""
+    folder = "/.Spotlight-V100/Store-V2/1FC61EF9-D9E4-4142-B263-1D18B314890C"
+    contents = {folder + "/store.db": _store(ITEMS), "/Users/picture.jpg": b"jpeg"}
+    for n, (data, offs) in MAPS.items():
+        contents[f"{folder}/dbStr-{n}.map.data"], contents[f"{folder}/dbStr-{n}.map.offsets"] = data, offs
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    real = SP.items
+
+    def one_date(*args, **kwargs):
+        for item in real(*args, **kwargs):
+            item["values"]["kMDItemUsedDates"] = 1788155040 * 10 ** 9     # one value, not a list
+            yield item
+
+    monkeypatch.setattr(SP, "items", one_date)
+    index = _index(tmp_path, contents)
+    session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    rows = list(ops.run_spotlight(session, types.SimpleNamespace(), lambda m: None).rows)
+    assert rows and any(r.get("used_dates") for r in rows), rows[:2]

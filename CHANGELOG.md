@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### spotlight: a used date given as one value does not stop it (2026-12-17)
+- **Fixed:** `spotlight` stopped with an error on a store whose "used dates" were given as one date, not a list (a
+  store can mark the property either way). One date or a list is read now, as the download date already was. The
+  engineering review's D-432 (a low).
+
 ### carve in the GUI: a failed or cancelled carve still says a staging copy was left (2026-12-17)
 - **Fixed:** when a carve run from the GUI failed or was cancelled and its staging folder (which may hold a copy of
   the input) could not be wholly removed, the warning was replaced by the job's final error, so the job ended saying

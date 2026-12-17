@@ -4495,6 +4495,14 @@ def _spotlight_scope(folder: str) -> str:
         else "another volume or app"
 
 
+def _one_or_many(value) -> list:
+    """A Spotlight property's values as a list: a store gives a list where the property is marked many-valued, else one
+    value (or none)."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def run_spotlight(session, opts, log) -> Result:
     """macOS Spotlight (spotlight.py): each item of each store.db (and the items only in its .store.db copy) with
     its path, whether its inode is still on the volume, and the metadata Spotlight kept: kind, dates, last use, use
@@ -4638,10 +4646,12 @@ def run_spotlight(session, opts, log) -> Result:
                         "added": _ns_text(v.get("kMDItemDateAdded")),
                         "last_used": _ns_text(v.get("kMDItemLastUsedDate")),
                         "use_count": v.get("kMDItemUseCount"),
-                        "used_dates": " | ".join(_ns_text(d) for d in v.get("kMDItemUsedDates") or [] if d) or None,
-                        "downloaded": " | ".join(_ns_text(d) for d in v.get("kMDItemDownloadedDate") or [] if d)
-                        if isinstance(v.get("kMDItemDownloadedDate"), list)
-                        else _ns_text(v.get("kMDItemDownloadedDate")),
+                        # one date or a list, as the store's property says: one was iterated as a list and raised
+                        # TypeError out of the run (the engineering review's D-432)
+                        "used_dates": " | ".join(_ns_text(d) for d in _one_or_many(v.get("kMDItemUsedDates"))
+                                                 if d) or None,
+                        "downloaded": " | ".join(_ns_text(d) for d in _one_or_many(v.get("kMDItemDownloadedDate"))
+                                                 if d) or None,
                         "where_froms": text(v.get("kMDItemWhereFroms")),
                         "size": v.get("kMDItemLogicalSize"), "owner_uid": v.get("_kMDItemOwnerUserID"),
                         "updated": _ns_text(it["updated"] * 1000) if it["updated"] else None,
