@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### srum: a damaged table no longer ends the others (2026-12-16)
+- **Fixed:** in `srum`, a SRUDB.dat table whose rows could not be read past some point stopped the whole command,
+  and every table after it went unread. That table's rows now stop there, said in the notes, and the next table is
+  read. The engineering review's D-416 (a low).
+
 ### Sticky Notes: a deleted note is not dropped for sharing a live note's header (2026-12-16)
 - **Fixed:** `sticky-notes` left out a deleted note found in free space when its first 256 bytes matched a live
   note's. Its formatting header (fonts and colours) can run that far before any text, so a different deleted note

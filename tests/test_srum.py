@@ -140,3 +140,24 @@ def test_cli_and_gui_registration():
     assert analysis.Analyses._options("srum", {"tables": ["network"], "path": "/x/SRUDB.dat"}).tables == ["network"]
     with pytest.raises(Exception, match="unknown"):
         analysis.Analyses._options("srum", {"tables": ["bogus"]})
+
+
+def test_a_table_whose_rows_stop_being_read_does_not_end_the_others(monkeypatch):
+    """The engineering review's D-416 (2026-12-15): `for record in table.records()` was unguarded, so a damaged page
+    past a table's first rows raised out of srum.read and every table after it went unread. That table's rows stop
+    there, said in the notes, and the next table is read."""
+    import dissect.database.ese
+
+    database = _database()
+    network = database.tables[NETWORK]
+
+    def breaks():
+        yield network.rows[0]
+        raise ValueError("a damaged page")
+
+    network.records = breaks
+    monkeypatch.setattr(dissect.database.ese, "ESE", lambda fh: database)
+    notes = []
+    rows = list(srum.read(io.BytesIO(_ese()), list(srum.TABLES), notes))
+    assert [r["table"] for r in rows] == ["network", "app", "connectivity"]
+    assert any("stopped being read after 1 (ValueError)" in n for n in notes), notes

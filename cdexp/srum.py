@@ -98,6 +98,19 @@ def id_map(db, notes: list) -> dict[int, tuple[str, str]]:
     return found
 
 
+def _records(table, notes: list, what: str):
+    """A table's records, read until one cannot be: a damaged page past the first rows raised out of read() and ended
+    every table after it unread (the engineering review's D-416). It ends this table's rows, said in the notes."""
+    read = 0
+    try:
+        for record in table.records():
+            yield record
+            read += 1
+    except Exception as exc:     # dissect's ESE reader raises its own and Python's errors on a damaged page
+        notes.append(f"{what}: its rows stopped being read after {read} ({type(exc).__name__}); the rest of this "
+                     f"table is not listed")
+
+
 def read(fh, wanted: list[str], notes: list):
     """The rows of the tables named in `wanted` (keys of TABLES), each a dict: table, time, app, app_kind, user,
     and the table's own figures."""
@@ -121,7 +134,7 @@ def read(fh, wanted: list[str], notes: list):
             notes.append(f"no {what} table ({name})")
             continue
         present = {c.name for c in table.columns}
-        for record in table.records():
+        for record in _records(table, notes, what):
             count += 1
             if count > MAX_RECORDS:
                 notes.append(f"more than {MAX_RECORDS} rows: the rest are not listed")
