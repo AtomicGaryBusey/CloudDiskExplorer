@@ -269,6 +269,9 @@ class FileSystem:
             if found == name:
                 if isinstance(where, bytes):
                     return where
+                if size is None:        # its object's inode not read: min(None, ...) raised TypeError (D-513)
+                    raise dmu.DmuError(f"extended attribute {name!r}: its object {where} was not read, so its size "
+                                       f"is not known")
                 return self.read(self.inode(where), 0, size)
         raise dmu.DmuError(f"no extended attribute named {name!r}")
 

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ZFS: two damaged values refused as such (2026-12-17)
+- **Fixed:** a ZFS dnode with an indirect block shift of 1 to 6 (which holds no block pointer) raised a Python
+  error deep in the block walk, and an extended attribute whose object could not be read raised a TypeError. Both
+  are now refused as damaged ZFS structures. The engineering review's D-513 (a low).
+
 ### check-volume on FAT32: chains read from the active FAT; the root capped (2026-12-17)
 - **Fixed:** with FAT32 mirroring turned off, only the FAT the boot sector names as active is kept current, but
   `check-volume` read every file's chain from FAT 1, so its chain findings came from a stale table. It reads the

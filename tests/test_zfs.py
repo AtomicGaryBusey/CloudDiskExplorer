@@ -335,6 +335,23 @@ def test_a_dnode_past_zfss_own_size_limits_is_refused():
     struct.pack_into("<8BHHB", raw, 0, 19, 17, 1, 1, 0, 0, 0, 0, 0xFFFF, 0, 0)     # 0xFFFF sectors: 32 MiB blocks
     with pytest.raises(dmu.DmuError, match="past ZFS's own limits"):
         dmu.parse_dnode(bytes(raw))
+    # an indirect shift of 1 to 6 holds no block pointer, and the walk's shift was -1 (the engineering review's D-513)
+    struct.pack_into("<8BHHB", raw, 0, 19, 6, 2, 1, 0, 0, 0, 0, 1, 0, 0)
+    with pytest.raises(dmu.DmuError, match="indirect shift 6"):
+        dmu.parse_dnode(bytes(raw))
+
+
+def test_an_extended_attribute_of_an_unread_object_is_refused_not_a_type_error():
+    """D-513 too: xattrs() gives size None for an attribute whose object's inode could not be read, and xattr() passed
+    it on, so min(None, ...) raised TypeError. It is a DmuError."""
+    import types
+
+    from cdexp.zfs import dmu, zpl
+
+    fs = zpl.FileSystem.__new__(zpl.FileSystem)
+    fs.xattrs = lambda ino: [("user.note", None, 77)]
+    with pytest.raises(dmu.DmuError, match="object 77 was not read"):
+        fs.xattr(types.SimpleNamespace(obj=5), "user.note")
 
 
 def test_the_datasets_and_snapshots_are_the_ones_zdb_names(pool):

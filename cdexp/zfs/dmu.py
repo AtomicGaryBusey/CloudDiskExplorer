@@ -61,7 +61,9 @@ def parse_dnode(raw: bytes, order: str = "little") -> Dnode:
         if kind == 0:
             return Dnode(0, 0, 0, [], 0, 0, 0, b"", raw)
         raise DmuError(f"a dnode with {nblkptr} block pointers and {nlevels} levels")
-    if datasec * 512 > blkptr.MAX_BLOCK or indshift > 17:
+    # an indirect block holds 2**indshift / 128 block pointers: a shift of 1 to 6 holds none, and the walk's shift was
+    # -1, a ValueError (the engineering review's D-513)
+    if datasec * 512 > blkptr.MAX_BLOCK or indshift > 17 or 0 < indshift < 7:
         raise DmuError(f"a dnode's block size {datasec * 512} or indirect shift {indshift} past ZFS's own limits")
     size = DNODE_SLOT * (1 + extra)
     bps = [blkptr.parse(raw[64 + 128 * i:192 + 128 * i], order) for i in range(nblkptr)]
