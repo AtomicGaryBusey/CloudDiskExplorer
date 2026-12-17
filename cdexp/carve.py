@@ -402,6 +402,7 @@ def run(session, opts, log, out_dir: Path):
                 parts = (c.path.parent.name, c.path.name)      # carved.N/NAME, as PhotoRec named them
                 target = out_dir.joinpath(*parts)
                 copy = hashlib.sha256()
+                writing = False
                 if anchor is not None:
                     out = anchor.create(parts)
                 else:
@@ -414,25 +415,32 @@ def run(session, opts, log, out_dir: Path):
                             out.write(chunk)
                     if copy.hexdigest() != c.hashes["sha256"]:
                         raise CarveError(f"{c.name} changed while it was copied from the staging folder")
-                except BaseException:
+                    disk_runs = ";".join(f"{base + o}+{n}" for o, n in c.runs) if base is not None and c.runs else None
+                    volume_runs = ";".join(f"{o}+{n}" for o, n in c.runs) if volume is not None and c.runs else None
+                    thumbnail = c.name.startswith("t")
+                    note = (f"carved by {tool} from {where}" + (f", disk bytes {disk_runs}" if disk_runs else "")
+                            + ("; a thumbnail embedded in the carved file f" + c.name[1:].split(".")[0]
+                               if thumbnail else ""))
+                    size_on_disk = c.path.stat().st_size
+                    writing = True
+                    write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
+                               c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
+                               dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(target), "",
+                               "carve", note], sha384=c.hashes["sha384"])
+                    writing = False
+                except BaseException as exc:
                     # the copy made, and not to be left in the output folder without its manifest row: removed
-                    # through the held folder where there is one (Codex's staging review, 2026-12-16, gap 2)
+                    # through the held folder where there is one (Codex's staging review, 2026-12-16, gap 2), its
+                    # size and its row written inside this too (the second-candidate review, 2026-12-17, gap 2)
                     if anchor is not None:
                         anchor.remove(parts)
                     else:
                         target.unlink(missing_ok=True)
+                    if writing and isinstance(exc, Exception):
+                        raise CarveError(f"the manifest's row for {c.name} could not be written ({exc}): its copy is "
+                                         f"removed, and the manifest's last line may be that row cut short; the rows "
+                                         f"before it, and their files, are whole") from None
                     raise
-                disk_runs = ";".join(f"{base + o}+{n}" for o, n in c.runs) if base is not None and c.runs else None
-                volume_runs = ";".join(f"{o}+{n}" for o, n in c.runs) if volume is not None and c.runs else None
-                thumbnail = c.name.startswith("t")
-                note = (f"carved by {tool} from {where}" + (f", disk bytes {disk_runs}" if disk_runs else "")
-                        + ("; a thumbnail embedded in the carved file f" + c.name[1:].split(".")[0]
-                           if thumbnail else ""))
-                size_on_disk = c.path.stat().st_size
-                write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
-                           c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
-                           dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(target), "",
-                           "carve", note], sha384=c.hashes["sha384"])
                 rows.append({"file": c.name, "type": c.name.rsplit(".", 1)[-1].lower(), "size": size_on_disk,
                              "sha256": c.hashes["sha256"], "md5": c.hashes["md5"], "sha1": c.hashes["sha1"],
                              "disk_runs": disk_runs, "volume_runs": volume_runs, "thumbnail": thumbnail,

@@ -585,3 +585,40 @@ def test_a_staging_folder_under_a_parent_another_account_controls_is_refused(env
     monkeypatch.setattr(privateroot.os, "geteuid", lambda: me + 1)     # every folder of ours now another's
     said = refused(env / "mine")
     assert "is not private" in said and "owned by another account" in said, said
+
+
+@needs_photorec
+@pytest.mark.parametrize("fails_at", [1, 2])
+def test_a_manifest_row_that_cannot_be_written_leaves_no_file_without_it(env, capsys, monkeypatch, fails_at):
+    """Codex's second-candidate review (2026-12-17), gap 2: the carved file's size and its manifest row were written
+    after the copy's cleanup ended, so a failure there left the file in the output folder without a complete row.
+    They are inside it now: the file is removed, and the error says the manifest's last line may be that row cut
+    short. Here the first file's row fails, then the second's (after one whole row)."""
+    from cdexp import files
+
+    monkeypatch.setattr(cli, "CACHE", env / "staging")
+    data, _ = _laid_out(_pictures())
+    image = env / "raw.img"
+    image.write_bytes(bytes(data))
+    real, calls = files.open_manifest, []
+
+    def open_manifest(path, anchor=None):
+        handle, write_row = real(path, anchor=anchor)
+
+        def failing(row, **kwargs):
+            calls.append(row)
+            if len(calls) == fails_at:
+                raise OSError(28, "No space left on device")
+            return write_row(row, **kwargs)
+
+        return handle, failing
+
+    monkeypatch.setattr(files, "open_manifest", open_manifest)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["carve", str(image), "--out", str(env / "out")])
+    said = str(stopped.value) + capsys.readouterr().err
+    assert "could not be written" in said and "cut short" in said, said
+    copied = {p.name for p in (env / "out").rglob("*") if p.is_file() and p.name != "cdexp-manifest.csv"}
+    manifest = env / "out" / "cdexp-manifest.csv"
+    listed = {Path(r["output"]).name for r in csv.DictReader(io.StringIO(manifest.read_text(encoding="utf-8-sig")))}
+    assert copied == listed and len(copied) == fails_at - 1, (copied, listed)

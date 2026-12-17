@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: a manifest row that cannot be written leaves no file without it (2026-12-17)
+- **Fixed:** a carved file's manifest row was written after the copy's clean-up ended, so if writing it failed (a
+  full disk, say), the file stayed in the output folder without a whole row. It is removed now, and the error says
+  the manifest's last line may be that row cut short, and that the rows before it, and their files, are whole.
+  Codex's carve staging review of 2026-12-17, gap 2.
+
 ### carve: the staging folder's whole path is checked, not only the folder (2026-12-17)
 - **Fixed:** the staging folder was checked private, but another account controlling a folder above it (owning it,
   or allowed to rename or delete in it) could replace it after the check. Its real path is now checked from the file
