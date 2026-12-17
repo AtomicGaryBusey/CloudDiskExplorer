@@ -780,7 +780,15 @@ class ApfsFS:
         from dissect.apfs.objects.fs import XAttr
 
         records = itertools.islice(self.volume._records(node.oid, c_apfs.APFS_TYPE.XATTR), MAX_XATTRS)
-        return [XAttr(node, key, value) for _, key, value in records]
+        out = []
+        for _, key, value in records:
+            attr = XAttr(node, key, value)
+            # dissect's name decodes strictly: an attribute name that is not UTF-8 raised from every lookup by name,
+            # the firmlink's outside any try, and ended the folder's listing (the engineering review's D-507). Its
+            # bytes are kept as surrogates, listed escaped as names are
+            attr.__dict__["name"] = bytes(attr.key.name).decode("utf-8", "surrogateescape").rstrip("\x00")
+            out.append(attr)
+        return out
 
     def _listed_xattrs(self, node, records: list | None = None) -> dict:
         """{name: dissect XAttr} of what macOS lists for an inode. A compressed file's decmpfs and resource fork are

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### APFS: an extended attribute whose name is not UTF-8 no longer ends a folder's listing (2026-12-17)
+- **Fixed:** on an APFS volume, a folder holding an extended attribute whose name was not valid UTF-8 stopped the
+  listing (the firmlink check read every attribute's name outside the per-entry error handling). The name's odd
+  bytes are kept and shown escaped. The engineering review's D-507 (a low).
+
 ### CramFS: a size short of the superblock's offset is wrong, not read to the end (2026-12-17)
 - **Fixed:** a CramFS superblock 512 bytes in whose image size was less than 512 made the checksum read the whole
   rest of the volume before saying "wrong". It says so with nothing read. The engineering review's D-506 (a low).

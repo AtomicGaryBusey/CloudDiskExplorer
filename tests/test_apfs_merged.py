@@ -175,3 +175,25 @@ def test_a_locked_data_volume_locks_the_merged_one(monkeypatch, label):
     vol.tree = "apfsmac:0:4"
     disk.apply_saved_password(vol, {"password": "pw"})
     assert seen == {"system": 0, "data": 4, "password": "pw"} and vol.fs_type == "apfs"
+
+
+def test_an_attribute_name_that_is_not_utf8_does_not_end_a_listing():
+    """The engineering review's D-507 (2026-12-15): dissect's XAttr.name decodes strictly, and the firmlink lookup by
+    name sat outside the per-entry try, so a folder holding an attribute whose name is not UTF-8 ended the listing.
+    _records gives every attribute a name with its odd bytes kept as surrogates, so a lookup by name just misses."""
+    import struct
+    import types
+
+    from cdexp import apple
+
+    def key(name):
+        return struct.pack("<QH", 0, len(name) + 1) + name + b"\0"
+
+    def value(data):
+        return struct.pack("<HH", 2, len(data)) + data          # XATTR_DATA_EMBEDDED
+
+    raw = [(None, key(b"bad\xff\xfename"), value(b"x")), (None, key(b"com.apple.fs.firmlink"), value(b"Users\0"))]
+    fs = types.SimpleNamespace(volume=types.SimpleNamespace(_records=lambda oid, kind: iter(raw)))
+    attrs = apple.ApfsFS._records(fs, types.SimpleNamespace(oid=5))
+    assert [a.name for a in attrs] == ["bad\udcff\udcfename", "com.apple.fs.firmlink"]
+    assert next(a for a in attrs if a.name == apple.FIRMLINK).open().read() == b"Users\0"
