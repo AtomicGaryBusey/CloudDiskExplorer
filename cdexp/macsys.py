@@ -118,13 +118,18 @@ def _int(value) -> int | None:
         return None
 
 
+_YEAR_10000 = 253402300800      # seconds since 1970
+
+
 def _ns(value) -> int | None:
     """A plist date (UTC, naive) or a time in seconds since 1970 (accountPolicyData's reals) as ns since 1970."""
     if isinstance(value, datetime):
         moment = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
         delta = moment - datetime(1970, 1, 1, tzinfo=timezone.utc)
         return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+    # before the year 10000 (which leaves out inf and NaN too): inf raised OverflowError out of round(), and the
+    # macOS account listing became one error row (the engineering review's D-422)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < _YEAR_10000:
         return round(value * 1_000_000) * 1000      # a double: microseconds are all it holds at present-day times
     return None
 

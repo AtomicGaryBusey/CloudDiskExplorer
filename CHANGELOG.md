@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### macOS accounts: an impossible policy time no longer blanks the account list (2026-12-16)
+- **Fixed:** a macOS account record whose password-policy time was infinite (`accountPolicyData`) made the whole
+  account listing (`system`, `accounts` on a Mac image) come out as one error row. Such a time is now no time, and
+  the accounts are listed. The engineering review's D-422 (a low).
+
 ### srum: a damaged table no longer ends the others (2026-12-16)
 - **Fixed:** in `srum`, a SRUDB.dat table whose rows could not be read past some point stopped the whole command,
   and every table after it went unread. That table's rows now stop there, said in the notes, and the next table is

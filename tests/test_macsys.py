@@ -731,3 +731,11 @@ def test_earlier_versions_share_the_file_s_caps(tmp_path, monkeypatch):
     assert len(found["wifi"]) == macsys.MAX_NETWORKS
     assert any(f"the first {macsys.MAX_HISTORY} are read" in n for n in found["notes"])
     assert any("only the first 500 are listed" in n for n in found["notes"])
+
+
+def test_a_policy_time_that_is_no_time_is_none_not_an_error():
+    """The engineering review's D-422 (2026-12-15): _ns took any positive number, so an accountPolicyData time of inf
+    raised OverflowError out of round(), and the whole macOS account listing became one error row. A time is taken
+    only before the year 10000, which leaves out inf and NaN too."""
+    assert macsys._ns(float("inf")) is None and macsys._ns(float("nan")) is None and macsys._ns(1e300) is None
+    assert macsys._ns(1788155040.5) == 1788155040500000000 and macsys._ns(0) is None
