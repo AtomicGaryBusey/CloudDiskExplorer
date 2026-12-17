@@ -350,6 +350,7 @@ def run(session, opts, log, out_dir: Path):
         remove_tree(staging)
         raise
     leftovers: list[str] = []
+    failure: Exception | None = None
     started = time.perf_counter()
     try:
         # Free space known and enough for the copy before any of it is written, else no carve (C4: fail closed)
@@ -449,14 +450,23 @@ def run(session, opts, log, out_dir: Path):
                              "output": str(target)})
         finally:
             manifest.close()
+    except Exception as exc:
+        failure = exc
+        raise
     finally:
         # cdexp's own folder, made above: nothing else is in it. What will not go is said, not dropped: a raw copy of
         # the input may be among it (Codex's staging review, 2026-12-16, gap 3)
         left = remove_tree(staging)
         if left:
-            log(f"warning: the staging folder {staging} was not wholly removed ({len(left)} left, among them "
-                f"{left[0]}): delete it by hand")
+            said = (f"the staging folder {staging} was not wholly removed ({len(left)} left, among them {left[0]}), "
+                    f"which may hold a copy of the input: delete it by hand")
+            log(f"warning: {said}")
             leftovers.extend(left)
+            if failure is not None:
+                # the carve failing too: its error carries the warning, which a GUI job's final message (its error)
+                # replaced, so the job ended saying nothing of the copy left behind (Codex's third-candidate
+                # review, 2026-12-17)
+                raise CarveError(f"{failure}; and {said}") from None
     result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
                         {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
                          "command": argv, "input": where, "bytes": size,

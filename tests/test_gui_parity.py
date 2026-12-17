@@ -9,6 +9,7 @@ Windows-made volume with a change journal and shadow copies).
 import gzip
 import io
 import json
+import sys
 import threading
 import time
 from contextlib import redirect_stdout
@@ -689,3 +690,53 @@ def test_check_times_opens_the_also_pairs_it_checked():
     finally:
         c._load_sources = real
     assert opts.also_pairs == [("case", "1@vss2")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in PhotoRec is a shell script")
+def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, monkeypatch):
+    """Codex's third-candidate review (2026-12-17): a carve that failed and also left part of its staging folder (a
+    copy of the input may be in it) said so only through log(), which a GUI job's final message, its error, then
+    replaced: the job ended saying nothing of the copy left. The carve's error carries the warning now. A PhotoRec
+    stand-in that exits 3, and a clean-up that leaves a synthetic path."""
+    from cdexp import carve, cli as cli_module
+
+    stand_in = tmp_path / "photorec"
+    stand_in.write_text("#!/bin/sh\necho 'stand-in: failing on purpose'\nexit 3\n")
+    stand_in.chmod(0o700)
+    monkeypatch.setattr(cli_module, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(carve, "photorec", lambda path=None: str(stand_in))
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    real = carve.remove_tree
+    monkeypatch.setattr(carve, "remove_tree", lambda path: real(path) or [f"{path}/input.raw: in use"])
+    job = _run(gui, "history", "carve", {"out": str(tmp_path / "out"), "types": "jpg"}, label=False)
+    assert job["status"] == "error", job
+    assert "exited with status 3" in job["message"] and "not wholly removed" in job["message"], job["message"]
+    assert "input.raw: in use" in job["message"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in PhotoRec is a shell script")
+def test_a_cancelled_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, monkeypatch):
+    """Codex's third-candidate review (2026-12-17), the cancel path: a cancelled carve whose clean-up left a path must
+    still say so in the job's final message, with the job cancelled."""
+    from cdexp import carve, cli as cli_module
+
+    stand_in = tmp_path / "photorec"
+    stand_in.write_text("#!/bin/sh\nexec sleep 30\n")             # one process, as PhotoRec is
+    stand_in.chmod(0o700)
+    monkeypatch.setattr(cli_module, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(carve, "photorec", lambda path=None: str(stand_in))
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    real = carve.remove_tree
+    monkeypatch.setattr(carve, "remove_tree", lambda path: real(path) or [f"{path}/input.raw: in use"])
+    job = gui.json("POST", "/api/disks/history/analysis/carve", {"out": str(tmp_path / "out"), "types": "jpg"},
+                   expect=202)["job"]
+    deadline = time.time() + 30
+    while not any(p.name.startswith("cdexp-carve-") for p in (tmp_path / "cache" / "carve-staging").glob("*")) \
+            and time.time() < deadline:
+        time.sleep(0.1)
+    time.sleep(1)                                                   # PhotoRec started
+    gui.json("POST", f"/api/jobs/{job['id']}/cancel", {}, expect=200)
+    done = gui.wait_job(job["id"], timeout=60)
+    assert time.time() < deadline, "the cancel did not stop the stand-in PhotoRec"
+    assert done["status"] in ("cancelled", "error"), done
+    assert "not wholly removed" in done["message"] and "input.raw: in use" in done["message"], done["message"]

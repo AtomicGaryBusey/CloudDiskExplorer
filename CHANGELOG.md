@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve in the GUI: a failed or cancelled carve still says a staging copy was left (2026-12-17)
+- **Fixed:** when a carve run from the GUI failed or was cancelled and its staging folder (which may hold a copy of
+  the input) could not be wholly removed, the warning was replaced by the job's final error, so the job ended saying
+  nothing of the copy left. The error now carries the warning, and a cancelled job's message keeps it. Codex's carve
+  staging review of 2026-12-17.
+
 ### check-times --history: a journal with no times in it does not stop it (2026-12-17)
 - **Fixed:** an NTFS change journal whose every record had a zero time (wiped, or crafted) stopped
   `check-times --history` with an error. Its copy has no time then, and the journal's line says its records have
