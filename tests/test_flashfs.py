@@ -92,6 +92,15 @@ def test_a_damaged_cramfs_block_is_an_error_and_the_crc_says_so():
     raw[first + 40] ^= 0xFF                                    # inside its first block's compressed bytes
     fs = C.CramFS(io.BytesIO(bytes(raw)))
     assert fs.checksum() == "wrong"
+    # a superblock 512 bytes in with a size short of it (the engineering review's D-506): read(-N) read to the end of
+    # the volume before saying "wrong"; it is said with nothing read
+    sizes = []
+    reading = fs.fh.read
+    fs.fh.read = lambda n=-1: sizes.append(n) or reading(n)
+    kept = fs.base, fs.size
+    fs.base, fs.size = 512, 100
+    assert fs.checksum().startswith("wrong (its size") and sizes == []
+    fs.fh.read, (fs.base, fs.size) = reading, kept
     with pytest.raises((C.CramfsError, zlib.error)):
         fs.open(next(e for e in fs.entries() if e.path == "/var/log/messages")).read()
 

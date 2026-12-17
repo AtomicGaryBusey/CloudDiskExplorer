@@ -148,6 +148,9 @@ class CramFS:
             return "not kept (an image older than the version 2 superblock)"
         if self.size > CHECK_CRC_UP_TO:
             return f"not checked (over {CHECK_CRC_UP_TO} bytes)"
+        if self.size <= self.base:
+            # read(-N) reads to the end: the whole volume under a crafted superblock (the engineering review's D-506)
+            return "wrong (its size is not past the superblock's offset)"
         self.fh.seek(self.base)                    # from the superblock to the size (counted from the image's start)
         data = bytearray(self.fh.read(self.size - self.base))
         if len(data) < self.size - self.base:
