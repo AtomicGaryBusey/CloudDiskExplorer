@@ -136,7 +136,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ### Architecture, performance, leaks and test blind spots
 
-- [ ] **D-601** (partly): index.py SCHEMA indexes only parent_path, path and path NOCASE. Index.lookup_ref (@N paths) does a full table scan on every call. owner.py:build fetchall()s every file/dir row of the index into memory and has no try/finally around db.close() (on an exception the .partial file stays open, which locks it on Windows). CREATE TABLE sorted + DROP is a transient copy, not a lasting doubling.
+- [x] **D-601** (partly; fixed, see CHANGELOG 2026-12-17): index.py SCHEMA indexes only parent_path, path and path NOCASE. Index.lookup_ref (@N paths) does a full table scan on every call. owner.py:build fetchall()s every file/dir row of the index into memory and has no try/finally around db.close() (on an exception the .partial file stays open, which locks it on Windows). CREATE TABLE sorted + DROP is a transient copy, not a lasting doubling.
   Fix: Add CREATE INDEX entries_ref ON entries(ref) (with a schema bump). Iterate the owner query cursor instead of fetchall, and close db in finally.
 - [ ] **D-604** (partly): azure.py:az runs subprocess.run with no timeout and stdin inherited, so an az waiting on a prompt or a network can hang the call indefinitely. aws.py snapshots uses OwnerIds=['self'], which hides snapshots shared with the account. Without an owner filter, describe_snapshots returns every public snapshot, so a filter is needed, and this is a scope choice (adding RestorableByUserIds=['self'] would show shared ones).
   Fix: Pass stdin=DEVNULL and a generous timeout to az. Optionally list shared snapshots via RestorableByUserIds, and take the storage suffix from `az cloud show`.

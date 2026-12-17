@@ -318,3 +318,33 @@ def test_a_read_of_a_deleted_file_whose_clusters_are_in_use_again_names_who_hold
     ticket = server.json("POST", vol_url("x", label, "download-ticket"), {"path": "/extended.bin"},
                          expect=201)["ticket"]
     assert server.request("GET", vol_url("x", label, "download", ticket=ticket), token=False)[0].status == 200
+
+
+def test_a_build_that_fails_closes_and_removes_its_partial_table(tmp_path, monkeypatch):
+    """The engineering review's D-601 (2026-12-15): owner.build had no try/finally around its table, so a failure
+    left the .partial file open (locked, on Windows) and in place. It is closed and removed; the error still comes
+    out. And an index has entries_ref, so an @N lookup is not a scan of every row."""
+    import sqlite3
+    import types
+
+    from cdexp.index import Index
+
+    index = Index(tmp_path / "volume.db")
+    index._reset()
+    index._insert([("/", None, "", "dir", 0, 5, 0), ("/a.txt", "/", "a.txt", "file", 10, 64, 0)])
+    index._finish({})
+    plan = index.db.execute("EXPLAIN QUERY PLAN SELECT * FROM entries WHERE ref = 64").fetchall()
+    assert any("entries_ref" in " ".join(map(str, tuple(step))) for step in plan), [tuple(s) for s in plan]
+    monkeypatch.setattr(owner, "table_path", lambda idx: tmp_path / "owner.db")
+    opened = []
+    connect = sqlite3.connect
+    monkeypatch.setattr(owner.sqlite3, "connect", lambda *a, **k: opened.append(connect(*a, **k)) or opened[-1])
+
+    def broken(volume, row, seen=None):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(owner, "_other_runs", broken)
+    with pytest.raises(KeyboardInterrupt):
+        owner.build(types.SimpleNamespace(fs_type="ext"), index)
+    assert not (tmp_path / "owner.partial").exists()
+    with pytest.raises(sqlite3.ProgrammingError):          # closed
+        opened[-1].execute("SELECT 1")

@@ -47,7 +47,11 @@ CREATE TABLE IF NOT EXISTS entries (
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
 CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS entries_ref ON entries(ref);
 """
+# entries_ref: an @N path (lookup_ref) scanned the whole table at every call (the engineering review's D-601). It is
+# made in an index of an earlier build the first time that index is opened (this script runs at every open), so no
+# volume is indexed again for it.
 
 ORPHAN_DIR = "/$Orphan"
 LOG_ONLY_DIR = "/$LogOnly"   # ReFS: names only in the metadata log, not yet in the checkpoint the tree is read from

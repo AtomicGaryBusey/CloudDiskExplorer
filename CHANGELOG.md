@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Index: @N lookups by an index of their own; the owner table built without holding every row (2026-12-17)
+- **Changed:** a path given as `@N` (an MFT record or inode) looked through every row of a volume's index; an index
+  on that number makes it immediate. Indexes made by earlier builds get it the first time they are opened, so no
+  volume is indexed again.
+- **Fixed:** building the table `owner` and the GUI's byte-owner lookups use read every file and folder of the index
+  into memory first; they are read one at a time. A build that fails closes and removes its half-built table (on
+  Windows the open file stayed locked). The engineering review's D-601 (a low).
+
 ### GUI: search the AWS, Azure and Google Cloud lists by name (2026-12-17)
 - **Added:** a search box above each cloud view's list of volumes, disks and snapshots. What is typed is found
   anywhere in a name, in any case (on AWS, in the Name tag or the volume or snapshot ID, as the list shows them);

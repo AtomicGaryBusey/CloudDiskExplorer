@@ -216,26 +216,8 @@ def _other_runs(volume, row, seen: set):
     yield "", runs, unit
 
 
-def build(volume, index, log=lambda message: None) -> Path:
-    """The extent table for this index (built now if missing or from another index); its path."""
-    path = table_path(index)
-    key = _source_key(index)
-    if path.exists():
-        try:
-            # closed explicitly: sqlite3's context manager only commits, and Windows cannot delete an open file
-            db = sqlite3.connect(sqlite_path(path))
-            try:
-                found = dict(db.execute("SELECT key, value FROM meta"))
-            finally:
-                db.close()
-            if found.get("source") == key and found.get("complete") == "1":
-                return path
-        except sqlite3.Error:
-            pass
-        path.unlink()
-    partial = path.with_suffix(".partial")
-    partial.unlink(missing_ok=True)
-    db = sqlite3.connect(sqlite_path(partial))
+def _fill(db, volume, index, key: str, log) -> None:
+    """The extent table of a new owner table, written into `db` (build's .partial file) and committed."""
     db.executescript(SCHEMA)
     seen: set = set()     # UDF streams already written
     runs_of = _ntfs_runs if volume.fs_type == "ntfs" else lambda volume, row: _other_runs(volume, row, seen)
@@ -244,7 +226,9 @@ def build(volume, index, log=lambda message: None) -> Path:
              "AND (kind = 'file' OR kind = 'dir')")
     total = index.db.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]
     rows, unknown = [], 0
-    for done, row in enumerate(index.db.execute(query).fetchall(), 1):
+    # each row as the cursor gives it, not all of them in memory first (fetchall held every file and folder of a
+    # large volume at once: D-601)
+    for done, row in enumerate(index.db.execute(query), 1):
         located = False
         try:
             found = list(runs_of(volume, row))
@@ -278,6 +262,36 @@ def build(volume, index, log=lambda message: None) -> Path:
     db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)",
                    [("source", key), ("unknown", str(unknown)), ("fs_type", volume.fs_type or ""), ("complete", "1")])
     db.commit()
+
+
+def build(volume, index, log=lambda message: None) -> Path:
+    """The extent table for this index (built now if missing or from another index); its path."""
+    path = table_path(index)
+    key = _source_key(index)
+    if path.exists():
+        try:
+            # closed explicitly: sqlite3's context manager only commits, and Windows cannot delete an open file
+            db = sqlite3.connect(sqlite_path(path))
+            try:
+                found = dict(db.execute("SELECT key, value FROM meta"))
+            finally:
+                db.close()
+            if found.get("source") == key and found.get("complete") == "1":
+                return path
+        except sqlite3.Error:
+            pass
+        path.unlink()
+    partial = path.with_suffix(".partial")
+    partial.unlink(missing_ok=True)
+    db = sqlite3.connect(sqlite_path(partial))
+    try:
+        _fill(db, volume, index, key, log)
+    except BaseException:
+        # closed, and the half-built table removed: left open, Windows kept the .partial file locked (the
+        # engineering review's D-601)
+        db.close()
+        partial.unlink(missing_ok=True)
+        raise
     db.close()
     partial.replace(path)   # not rename: on Windows that fails if another build (GUI and CLI) got there first
     return path
