@@ -155,3 +155,17 @@ def test_cli_and_gui_registration():
     assert analysis.KINDS["biome"][0] is None and "biome" in server.FEATURES
     assert analysis.Analyses._options("biome", {"streams": ["App.InFocus"]}).streams == ["App.InFocus"]
     assert analysis.Analyses._options("biome", {}).streams is None
+
+
+def test_a_string_with_a_line_break_is_text_and_a_submessage_is_still_one():
+    """The engineering review's D-407 (2026-12-15): a length-delimited field read as text only when every character
+    was printable, so a string holding a tab or a line break came out as hex. Tabs and line breaks are allowed past
+    the first character; a nested message, whose first byte is a tag (0x0A), is still decoded as one."""
+    def field(number, payload):
+        return bytes([number << 3 | 2, len(payload)]) + payload
+
+    text = "first line\r\nsecond\tcolumn".encode()
+    assert biome.get(biome.decode(field(1, text)), 1) == "first line\r\nsecond\tcolumn"
+    inner = b"thirty-two printable characters!"                  # 32 bytes: its length byte is 0x20, a space
+    nested = field(1, inner)                                      # 0x0A 0x20 ...: every byte printable but the tag
+    assert biome.get(biome.decode(field(2, nested)), 2, 1) == inner.decode()

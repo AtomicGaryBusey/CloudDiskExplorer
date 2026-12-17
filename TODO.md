@@ -58,7 +58,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ### Artifact parsers and cross-volume correlation
 
-- [ ] **D-407** (partly): biome._bytes takes any wire-type-2 payload that is printable UTF-8 as a string, before trying a nested decode. A string with \n, \r or \t fails isprintable and comes out as hex (or as a bogus submessage). That part holds. Misreading a real submessage as a string needs every byte to be printable, including the first tag byte.
+- [x] **D-407** (partly; fixed, see CHANGELOG 2026-12-16): biome._bytes takes any wire-type-2 payload that is printable UTF-8 as a string, before trying a nested decode. A string with \n, \r or \t fails isprintable and comes out as hex (or as a bogus submessage). That part holds. Misreading a real submessage as a string needs every byte to be printable, including the first tag byte.
   Fix: Allow \t\r\n in the text test (and other whitespace). Where a known stream's schema expects a submessage, try the nested decode first.
 - [ ] **D-408** (partly): linuxlogs._address does return IPv4 whenever bytes 4-15 are zero, so fe80:: gives 254.128.0.0. But this is the format's own ambiguity: glibc's ut_addr_v6 puts IPv4 in word 0 with the rest zero, and util-linux last uses the same test. Only an IPv6 address whose low 96 bits are all zero is affected, which is rare for a real host address.
   Fix: Optionally note the ambiguity, or treat known IPv6 prefixes (fe80::/10, 2000::/3 with a non-routable IPv4 reading) as IPv6. Low priority.

@@ -155,10 +155,17 @@ def decode(b: bytes, depth: int = 0) -> list:
     return out
 
 
+def _is_text(text: str) -> bool:
+    """Printable, with tabs and line breaks allowed past its first character: a string holding a line break came out
+    as hex (the engineering review's D-407). Not as its first, where a nested message's first tag (0x0A, field 1
+    length-delimited) would be, so a submessage is not taken for text the more readily."""
+    return all(c.isprintable() or (i and c in "\t\r\n") for i, c in enumerate(text))
+
+
 def _bytes(raw: bytes, depth: int):
     try:
         text = raw.decode("utf-8")
-        if text.isprintable():
+        if _is_text(text):
             return text
     except UnicodeDecodeError:
         pass

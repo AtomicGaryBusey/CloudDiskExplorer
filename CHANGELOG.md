@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Biome (iOS/macOS usage records): text with a line break is shown as text (2026-12-16)
+- **Fixed:** a text field holding a tab or a line break in an Apple Biome record was shown as hex. Such text is read
+  as text now; a nested record is still read as one. The engineering review's D-407 (a low).
+
 ### AWS: every error AWS answers is said as one, not a traceback (2026-12-16)
 - **Fixed:** an AWS error of a specific kind (access denied on an EBS snapshot, an expired session token, a snapshot
   not found) stopped the command with a Python traceback, where the general kind was already said plainly. Every
