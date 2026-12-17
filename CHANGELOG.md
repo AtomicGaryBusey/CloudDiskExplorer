@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: a WebCache container's local time given in UTC (2026-12-17)
+- **Fixed:** Internet Explorer and Edge Legacy history from `WebCacheV01.dat` keeps each daily and weekly
+  container's modified time on the machine's local clock. `browser-history` was meant to add its UTC by the zone of
+  record (or say none is known), but never did for that file. It does now. The engineering review's D-435 (a low).
+
 ### OLE compound files: part of a large stream read from where it is (2026-12-17)
 - **Fixed:** reading only the start of a stream of 4,096 bytes or more from an OLE compound file (old Office
   documents, Sticky Notes) looked for it in the mini stream, and a partial read of any regular stream was refused as

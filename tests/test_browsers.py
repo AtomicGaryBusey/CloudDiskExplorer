@@ -972,3 +972,19 @@ def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
     assert len(all_rows) - len(rows) == 10 and not any(r["same_as"] for r in rows)
     assert any("visits_once: 10 of them left out" in n for n in once.notes)
     assert any("(visits_once leaves them out)" in n for n in every.notes)
+
+
+def test_a_webcache_containers_local_time_is_put_on_utc(tmp_path, monkeypatch):
+    """The engineering review's D-435 (2026-12-15): run_browser_history called localised() only when a visit had a
+    local time and no UTC one, but WebCache's daily and weekly visits carry a UTC time and keep their container's
+    local ModifiedTime in state_local_ns: a WebCacheV01.dat never had that time's UTC said. It is said (here, that
+    no zone of record is known to give it)."""
+    path = "/Users/alice/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat"
+    session = _session(tmp_path, monkeypatch, {path: b"webcache"})
+    session.zone = lambda: None
+    visit = browsers.Event("visit", 1_700_000_000 * 10**9, url="https://example.test/",
+                           state="daily container, modified 2023-11-14T22:13:20Z (local)",
+                           state_local_ns=1_700_000_000 * 10**9)
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [visit]))
+    rows = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
+    assert len(rows) == 1 and "no UTC given" in rows[0]["state"], rows

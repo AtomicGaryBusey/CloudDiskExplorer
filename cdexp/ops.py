@@ -2272,7 +2272,11 @@ def run_browser_history(session, opts, log) -> Result:
                                                     "safari": "Safari", "webcache": "Internet Explorer",
                                                     "index.dat": "Internet Explorer"}.get(kind)
             folder = path.rsplit("/", 1)[0]
-            if any(e.time_ns is None and e.local_ns is not None for e in events):
+            # a WebCache container's local ModifiedTime (state_local_ns) needs the zone too, though its visits carry
+            # a UTC time: only local-only visits called this, so a WebCacheV01.dat never had its state's UTC said
+            # (the engineering review's D-435)
+            if any(e.time_ns is None and e.local_ns is not None or getattr(e, "state_local_ns", None) is not None
+                   for e in events):
                 localised(events)
             counts["events"] += len(events)
             events = [e for e in events if not (after is not None and (e.time_ns is None or e.time_ns < after) or
