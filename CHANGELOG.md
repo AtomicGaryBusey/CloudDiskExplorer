@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Archives inside a split disk image: the image's parts are not taken for the archive's (2026-12-17)
+- **Fixed:** a zip or cabinet inside a partition of a disk image given as several parts was read as if those parts
+  were its own split volumes, measured from inside the image: a zip's disks were shifted and a cabinet opened at a
+  negative offset. An archive inside the image is now read as one. The engineering review's D-519 (a low).
+
 ### ReiserFS: a deleted file's small pieces keep their own places (2026-12-17)
 - **Fixed:** `reiserfs-deleted` placed each small piece of a deleted file (a direct item) at the first bytes like it
   in its block, so of two pieces holding the same bytes, one was given the other's place. Each keeps its own. The

@@ -315,6 +315,9 @@ def boundaries_of(fh) -> list[tuple[int, int]] | None:
 
     root, offset = root_of(fh)
     bounds = getattr(root, "boundaries", None)
-    if not bounds:
+    if not bounds or offset:
+        # A window that starts inside the set (an archive in a partition of a split disk image) is not a set of
+        # parts: those are the disk image's, not its own. Measured from it they began at negative offsets, a split
+        # zip's disks shifted and a cabinet opened at a negative base (the engineering review's D-519)
         return None
-    return [(start - offset, size) for start, size in bounds]
+    return [(start, size) for start, size in bounds]

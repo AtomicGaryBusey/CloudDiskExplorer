@@ -852,3 +852,19 @@ def test_an_apple_partition_map_with_billions_of_entries_is_refused_quickly(tmp_
     vols = _apm_disk(tmp_path, "apm-count", 4096, count=0xFFFFFFFF)
     assert time.monotonic() - started < 5
     assert len(vols) == 1 and "4294967295 entries" in vols[0].description
+
+
+def test_a_window_inside_a_set_of_parts_is_not_that_set():
+    """The engineering review's D-519 (2026-12-15): boundaries_of measured a set's parts from a window inside it (an
+    archive in a partition of a split disk image), so the parts before it began at negative offsets: a split zip's
+    disks shifted and a cabinet opened at a negative base. Those parts are the disk image's, not the archive's: a
+    window that does not start at the set's start gives None. The set itself, or a window at its start, keeps them."""
+    import types
+
+    from cdexp import parts
+    from cdexp.disk import SubFile
+
+    concat = types.SimpleNamespace(boundaries=[(0, 100), (100, 100), (200, 100)])
+    assert parts.boundaries_of(SubFile(concat, 0, 300)) == [(0, 100), (100, 100), (200, 100)]
+    assert parts.boundaries_of(SubFile(concat, 150, 100)) is None
+    assert parts.boundaries_of(SubFile(SubFile(concat, 100, 200), 0, 200)) is None
