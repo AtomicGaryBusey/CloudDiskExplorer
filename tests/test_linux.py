@@ -580,3 +580,16 @@ def test_a_sudo_rule_excluding_an_account_is_not_its_and_odd_passwd_digits_do_no
     assert "ALL=(ALL) /bin/bobtoo" in rules("bob") and "ALL=(ALL) /bin/bobtoo" in rules("alice")
     assert "/etc/sudoers.d/90-dave" in finding["sudoers"] and "ALL=(ALL) NOPASSWD: ALL" in rules("dave")
     assert "odd" in users and users["odd"]["uid"] is None
+
+
+def test_an_ipv6_address_with_zero_low_bits_is_not_read_as_reserved_ipv4():
+    """The engineering review's D-408 (2026-12-15): a utmp address whose last 12 bytes are zero is IPv4 by glibc's
+    layout, so fe80:: (link-local) read as 254.128.0.0. A first byte of 0xF0 or more is no host's IPv4 (240/4 is
+    reserved), so it is IPv6; an ordinary IPv4 address is as before."""
+    import ipaddress
+
+    assert linuxlogs._address(ipaddress.IPv6Address("fe80::").packed) == "fe80::"
+    assert linuxlogs._address(ipaddress.IPv6Address("ff02::").packed) == "ff02::"
+    assert linuxlogs._address(bytes([192, 168, 1, 20]) + bytes(12)) == "192.168.1.20"
+    assert linuxlogs._address(ipaddress.IPv6Address("2001:db8::1").packed) == "2001:db8::1"
+    assert linuxlogs._address(bytes(16)) is None

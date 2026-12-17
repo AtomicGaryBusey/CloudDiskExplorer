@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Linux logins: a link-local IPv6 address is not shown as a reserved IPv4 one (2026-12-16)
+- **Fixed:** in Linux login records (`logins`: wtmp, btmp, utmp), an IPv6 address whose last 12 bytes are zero, such
+  as `fe80::`, was shown as an IPv4 address (`254.128.0.0`), as the record's layout keeps IPv4 the same way. One in
+  the reserved IPv4 range (240.0.0.0 and up), which no host has, is shown as IPv6 now. The engineering review's D-408
+  (a low); an IPv6 address below that range with zero low bits stays ambiguous, as in `last` itself.
+
 ### Biome (iOS/macOS usage records): text with a line break is shown as text (2026-12-16)
 - **Fixed:** a text field holding a tab or a line break in an Apple Biome record was shown as hex. Such text is read
   as text now; a nested record is still read as one. The engineering review's D-407 (a low).

@@ -60,7 +60,10 @@ def _text(raw: bytes) -> str | None:
 def _address(raw: bytes) -> str | None:
     if not any(raw):
         return None
-    if not any(raw[4:]):
+    # glibc keeps an IPv4 address in the first word and the rest zero, so an IPv6 address whose low 96 bits are zero
+    # reads the same. One whose first byte is 0xF0 or more cannot be IPv4 a host had (240.0.0.0/4 is reserved), and
+    # is IPv6: fe80:: (link-local) read as 254.128.0.0 (the engineering review's D-408)
+    if not any(raw[4:]) and raw[0] < 0xF0:
         return str(ipaddress.IPv4Address(raw[:4]))
     return str(ipaddress.IPv6Address(raw))
 
