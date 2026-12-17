@@ -22,6 +22,11 @@
   control, carve refuses to stage there, which the owner chose to keep. pytest's own temporary folder is under
   AppData, so the suite now moves it to `~\.cache\cdexp-pytest-basetemp` when it fails carve's check and no
   `--basetemp` is given. `docs/platforms.md` says a cache under such an AppData is refused.
+- **Fixed (tests, the same day, from Codex's review):** that folder was a fixed path, and pytest empties the folder
+  it is given before a run, so one already there of that name would have lost what it held. It is now a new folder
+  of a random name under `~\.cache\cdexp-pytest` (checked private first), removed when the run ends; an unexpected
+  error from the check stops the run. The helper is in `tests/privatetemp.py`: imported as "conftest", it was the
+  blackbox tests' conftest when those were collected first.
 
 ### check-archive: an empty password is a password; a .tar.gz's size not set from a read past its end (2026-12-17)
 - **Fixed:** an archive encrypted with an empty password, unlocked with it, still had every encrypted member

@@ -641,17 +641,32 @@ def test_a_staging_folder_on_a_volume_without_access_lists_is_said_so_not_owned_
     assert "cannot be made private here" in said and "owned by another" not in said, said
 
 
-def test_tests_move_their_temp_folder_where_carve_may_stage():
+
+def test_tests_move_their_temp_folder_where_carve_may_stage(tmp_path):
     """The owner's choice of 2026-12-17: an AppContainer capability entry on AppData counts as another principal, so
-    on such a machine pytest's own temp folder is refused for staging; the suite then runs under ~/.cache (conftest's
-    private_basetemp). A temp folder that passes is left as it is."""
-    from conftest import private_basetemp
+    on such a machine pytest's own temp folder is refused for staging, and the suite moves (conftest's
+    private_basetemp). Codex's review of 7c520892: pytest empties the folder it is given, so it is a new folder of a
+    random name under a private parent, never a fixed path; a folder of the old fixed name is left as it was; an
+    unexpected error from the check stops the run."""
+    from privatetemp import private_basetemp
 
     from cdexp import privateroot
 
     def refused(folder):
-        raise privateroot.NotPrivate(f"{folder}: an ACL entry lets another principal change it")
+        if folder == Path("/t"):
+            raise privateroot.NotPrivate(f"{folder}: an ACL entry lets another principal change it")
 
-    home = Path("/home/someone")
-    assert private_basetemp(Path("/t"), home, refused) == home / ".cache" / "cdexp-pytest-basetemp"
-    assert private_basetemp(Path("/t"), home, lambda folder: None) is None
+    old = tmp_path / ".cache" / "cdexp-pytest-basetemp"
+    old.mkdir(parents=True)
+    (old / "someone's file").write_text("kept")
+    first = private_basetemp(Path("/t"), tmp_path, refused, privateroot.NotPrivate)
+    second = private_basetemp(Path("/t"), tmp_path, refused, privateroot.NotPrivate)
+    assert first != second and first.parent == second.parent == tmp_path / ".cache" / "cdexp-pytest"
+    assert first.is_dir() and list(first.iterdir()) == [] and (old / "someone's file").read_text() == "kept"
+    assert private_basetemp(Path("/t"), tmp_path, lambda folder: None, privateroot.NotPrivate) is None
+
+    def broken(folder):
+        raise OSError("the check itself failed")
+    with pytest.raises(OSError, match="itself failed"):
+        private_basetemp(Path("/t"), tmp_path, broken, privateroot.NotPrivate)
+
