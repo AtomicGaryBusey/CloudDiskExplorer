@@ -208,16 +208,19 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
                          "note": "named in the configuration but not on this volume (or not a folder)"})
             continue
         base = top["path"]
+        # "/" for a root of /: base + "/" was "//", which no path begins with, so a DocumentRoot of / found nothing
+        # (the engineering review's D-441)
+        prefix = base.rstrip("/") + "/"
         holding: set = set()
         candidates = index.db.execute(
             "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND substr(path, 1, ?) = ? AND name IN "
-            f"({','.join('?' * len(names))}) ORDER BY path LIMIT 20000", (len(base) + 1, base + "/", *names))
+            f"({','.join('?' * len(names))}) ORDER BY path LIMIT 20000", (len(prefix), prefix, *names))
         for row in candidates:
             for app, marker, patterns in MARKERS:
-                if not row["path"].endswith("/" + marker) and row["path"] != f"{base}/{marker}":
+                if not row["path"].endswith("/" + marker) and row["path"] != prefix + marker:
                     continue
                 folder = row["path"][:-len(marker) - 1] or "/"
-                depth = 0 if folder == base else folder[len(base) + 1:].count("/") + 1
+                depth = 0 if folder == base else folder[len(prefix):].count("/") + 1
                 if depth > MAX_DEPTH or (folder, app) in seen_apps:
                     continue
                 text = reader.text(row)

@@ -94,7 +94,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: Clamp a nested container's end to min(its end, masters[-1]).
 - [x] **D-439** (partly; fixed, see CHANGELOG 2026-12-17): mp4meta._meta assumes a full box (+4) unless the first child is hdlr or keys. A QuickTime meta whose first child is ilst would be shifted 4 bytes. The QuickTime spec, though, requires hdlr first in meta, so only non-conformant writers are affected. Conformant QuickTime and MP4 files parse correctly.
   Fix: Decide by whether bytes 0-3 are zero (version and flags) or by whether bytes 4-8 name a known box type.
-- [ ] **D-441** (confirmed): webapps.find: when a web root resolves to '/', base + '/' is '//', and `substr(path,1,2) = '//'` matches no index path. The depth arithmetic would also be off. A DocumentRoot of / is unusual but valid configuration, and in that case its applications are not found.
+- [x] **D-441** (confirmed; fixed, see CHANGELOG 2026-12-17): webapps.find: when a web root resolves to '/', base + '/' is '//', and `substr(path,1,2) = '//'` matches no index path. The depth arithmetic would also be off. A DocumentRoot of / is unusual but valid configuration, and in that case its applications are not found.
   Fix: Use prefix = base.rstrip('/') + '/' (so '/' for root) when matching and computing depth.
 - [ ] **D-442** (confirmed): exif._gps: with seconds 59.9999, whole is 59 and f'{0.9999:.3f}' is '1.000', so [1:] gives '.000' and the result is 59.000. The time is about 1 s early instead of rolling over to the next minute. The same truncation happens whenever the fraction rounds to 1.000.
   Fix: Round the total seconds to milliseconds first, then split them into whole and fraction (carrying into minutes and hours, or leave at 59.999).

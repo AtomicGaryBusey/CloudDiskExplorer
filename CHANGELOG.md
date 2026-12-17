@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### webapps: a web root of / finds its applications (2026-12-17)
+- **Fixed:** a web server configured with its document root at `/` (unusual, but valid) had none of its
+  applications found by `webapps`. The engineering review's D-441 (a low).
+
 ### Video metadata: a QuickTime meta box that lists its items first is read (2026-12-17)
 - **Fixed:** a QuickTime video whose metadata box began with its item list (not the handler box, as the format
   asks) was read 4 bytes off, its make, model and other items lost. The engineering review's D-439 (a low).

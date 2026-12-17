@@ -143,3 +143,13 @@ def test_the_api_names_the_feature(server):
     features = server.json("GET", "/api/info")["features"]
     assert {"webapps", "text-logs-mirc", "persistence-setuid", "find-mode", "unix-owner", "writer-utc-offsets",
             "mail-message", "browser-clock-corrected", "case-recent"} <= set(features)    # each of 2026-12-05/06's
+
+
+def test_a_web_root_of_slash_finds_its_applications(tmp_path, monkeypatch):
+    """The engineering review's D-441 (2026-12-15): a root of / made the prefix "//", which no path begins with, so a
+    DocumentRoot or nginx root of / (unusual, but valid) found none of its applications."""
+    contents = {"/etc/nginx/sites-enabled/all": b"server {\n  root /;\n}\n",
+                "/blog/wp-includes/version.php": WORDPRESS}
+    session = _session(tmp_path, monkeypatch, contents, [])
+    rows = list(ops.run_webapps(session, types.SimpleNamespace(), lambda m: None).rows)
+    assert ("WordPress", "6.4.2", "/blog") in {(r["application"], r["version"], r["folder"]) for r in rows}, rows
