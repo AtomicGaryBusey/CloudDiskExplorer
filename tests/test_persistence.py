@@ -957,3 +957,16 @@ def test_a_link_through_a_linked_folder_is_resolved_as_the_kernel_does(tmp_path,
     assert "kernel" in users and "lexical" not in users, users
     rows = {"/a": {"kind": "symlink", "link": "/a"}}
     assert linkpath.resolve(rows.get, "/a", 8) == (None, "more than 8 links")
+
+
+def test_a_link_walk_stops_at_a_missing_folder_or_a_file_as_the_kernel_does():
+    """Our commit security review of de61eb15: a missing component with others after it was taken as it was, so
+    /missing/../etc/x named /etc/x, where the kernel stops (ENOENT); and a file used as a folder (ENOTDIR) likewise.
+    Only the last component may be missing."""
+    from cdexp import linkpath
+
+    rows = {"/etc": {"kind": "dir", "link": None}, "/etc/x": {"kind": "file", "link": None},
+            "/etc/hosts": {"kind": "file", "link": None}}
+    assert linkpath.resolve(rows.get, "/missing/../etc/x", 8) == (None, "/missing is not on this volume")
+    assert linkpath.resolve(rows.get, "/etc/hosts/../x", 8) == (None, "/etc/hosts is not a folder")
+    assert linkpath.resolve(rows.get, "/etc/new", 8) == ("/etc/new", "")       # the last one may be missing

@@ -260,3 +260,17 @@ def test_a_relative_localtime_link_and_a_time_past_any_clock(tmp_path, monkeypat
     end = (253402300799 - 3600) * NS                                 # 9999-12-31T22:59:59 as a wall clock
     assert zoneofrecord.wall_to_utc_ns(end, zone) is None
     assert zoneofrecord.wall_to_utc_ns(0, zone) == 6 * 3600 * NS     # an ordinary time still converts
+
+
+def test_a_localtime_link_through_a_deleted_entry_is_not_followed(tmp_path, monkeypatch):
+    """Our commit security review of de61eb15: the /etc/localtime walk looked entries up with index.lookup, which takes
+    a deleted one too, so a link could be followed through a deleted entry the system no longer has. Live entries
+    only, and the walk's reason said."""
+    index, stream = _index(tmp_path, {
+        "/etc/localtime": ("symlink", b"", 0, "../usr/share/zoneinfo/Europe/Paris"),
+        "/usr/share/zoneinfo/Europe/Berlin": ("file", b"TZif2", 0, None)})     # the folders are there, live
+    index._insert([("/usr/share/zoneinfo/Europe/Paris", "/usr/share/zoneinfo/Europe", "Paris", "file", 40, 990, 1,
+                    None, 0, None, None, None, None, None)])
+    monkeypatch.setattr(timezone.files, "stream", stream)
+    found = timezone.unix(SimpleNamespace(fs_type="ext"), None, index)
+    assert found["rule"] is None and any("is not" in n for n in found["notes"]), found

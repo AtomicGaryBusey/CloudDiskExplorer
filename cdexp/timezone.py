@@ -457,12 +457,16 @@ def unix(volume, disk, index) -> dict | None:
 
             # resolved a component at a time, as the kernel does: a linked folder on the way changes where ".."
             # leads (our commit security review of 91f5ef73; D-207 normalised the text alone)
-            where, _why = linkpath.resolve(index.lookup, localtime["path"], 8)
-            resolved = index.lookup(where) if where is not None else None
+            def live(path):     # as the rest of this reader: a deleted entry is not the system's (de61eb15's review)
+                return next((r for r in index.lookup_all(path) if not r["deleted"]), None)
+
+            where, why = linkpath.resolve(live, localtime["path"], 8)
+            resolved = live(where) if where is not None else None
             if resolved is not None and resolved["kind"] == "file" and resolved["size"] <= MAX_SMALL_FILE:
                 finding["rule"] = _tzif_rule(_read(volume, disk, resolved, MAX_SMALL_FILE))
-            elif resolved is None:
-                finding["notes"].append(f"the link's target {target} is not on this volume")
+            elif resolved is None:      # the walk's own reason where it stopped (a loop of links, a missing folder)
+                finding["notes"].append(f"the link's target {target} is not read: {why}" if why else
+                                        f"the link's target {target} is not on this volume")
         elif localtime["kind"] == "file" and localtime["size"] <= MAX_SMALL_FILE:
             finding["rule"] = _tzif_rule(_read(volume, disk, localtime, MAX_SMALL_FILE))
             finding["notes"].append("/etc/localtime is a copy, not a link: the zone's name is not recorded in it; "

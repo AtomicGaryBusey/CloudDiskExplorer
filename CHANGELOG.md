@@ -12,7 +12,8 @@
 - **Fixed:** on a Mac image, a `cron.allow`, `cron.deny`, `at.allow` or `at.deny` that is a relative link climbing
   folders (`../../etc/cron.allow`) was said to lead off the volume, and its users were not read. The link is now
   followed, a folder at a time as macOS itself follows it (so a linked folder on the way is taken where it
-  leads), as are `/etc/localtime` and Linux release files that are links. The engineering review's D-430 (a low).
+  leads, and a missing folder on the way ends it), as are `/etc/localtime` and Linux release files that are links;
+  a deleted entry is not followed. The engineering review's D-430 (a low).
 
 ### carve: a manifest row that cannot be written leaves no file without it (2026-12-17)
 - **Fixed:** a carved file's manifest row was written after the copy's clean-up ended, so if writing it failed (a
