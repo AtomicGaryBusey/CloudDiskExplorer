@@ -9050,6 +9050,11 @@ def run_google_drive(session, opts, log) -> Result:
         if match:
             key = (match["name"].lower() + (match["wal"] or ""))
             folders.setdefault(match["folder"], {}).setdefault(key, (row, bool(deleted)))
+        else:
+            # under a folder named with --path, outside a user's AppData: its own folder is the account folder (they
+            # were dropped, with no word, against "or under each folder named": the engineering review's D-425)
+            parent, _, name = path.rpartition("/")
+            folders.setdefault(parent or "/", {}).setdefault(name.lower(), (row, bool(deleted)))
     log(f"reading {len(folders)} Google Drive account folder(s)")
     problems = []
     ntfs = session.volume.fs_type == "ntfs"

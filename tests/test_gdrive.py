@@ -219,3 +219,26 @@ def test_a_deleted_local_entry_with_its_ino_lost_is_matched_by_content():
     kept = dict(log_local)                                   # a row with its own ino is left as it is
     gdrive.match_lost_inos([kept, other])
     assert kept["ino"] == 4503599627374809 and "note" not in kept
+
+
+def test_files_under_a_folder_named_with_path_are_read_not_dropped(tmp_path, monkeypatch):
+    """The engineering review's D-425 (2026-12-15): run_google_drive kept only files matching the AppData layout, so a
+    copy of an account folder elsewhere, named with --path ("or under each folder named"), was dropped without a
+    word. Its own folder is the account folder now. And a non-text local name no longer raises in local_path."""
+    folder = "/evidence/gdrive-copy"
+    contents = {folder + "/sync_log.log": LOG.encode()}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/evidence", "/", "evidence", "dir", 0, 2, 0),
+            (folder, "/evidence", "gdrive-copy", "dir", 0, 3, 0)]
+    for n, (path, blob) in enumerate(contents.items()):
+        rows.append((path, folder, path.rsplit("/", 1)[1], "file", len(blob), 40 + n, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0", fs=None))
+    result = ops.run_google_drive(session, types.SimpleNamespace(path=[folder]), lambda m: None)
+    found = list(result.rows)
+    assert any(r["event"] == "upload create" and r["name"] == "plan.mp3" for r in found), found[:3]
+

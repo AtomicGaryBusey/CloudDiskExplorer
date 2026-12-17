@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### google-drive: a folder named with --path is read; a crafted name does not stop it (2026-12-16)
+- **Fixed:** `google-drive --path FOLDER` read only files laid out as in a user's AppData, so an account folder
+  copied elsewhere and named with `--path` was skipped without a word. Its own folder is taken as the account folder
+  now. The engineering review's D-425 (a low).
+
 ### macOS accounts: an impossible policy time no longer blanks the account list (2026-12-16)
 - **Fixed:** a macOS account record whose password-policy time was infinite (`accountPolicyData`) made the whole
   account listing (`system`, `accounts` on a Mac image) come out as one error row. Such a time is now no time, and
