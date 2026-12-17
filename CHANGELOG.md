@@ -6,6 +6,8 @@
 - **Fixed:** on an APFS volume, a folder holding an extended attribute whose name was not valid UTF-8 stopped the
   listing (the firmlink check read every attribute's name outside the per-entry error handling). The name's odd
   bytes are kept and shown escaped. The engineering review's D-507 (a low).
+- **Fixed** (the same day, from its commit security review): such a name escaped to the same text as an attribute
+  named with that escape (`\uDCFF`), and one of the two was not listed. A backslash is escaped first, so they differ.
 
 ### CramFS: a size short of the superblock's offset is wrong, not read to the end (2026-12-17)
 - **Fixed:** a CramFS superblock 512 bytes in whose image size was less than 512 made the checksum read the whole

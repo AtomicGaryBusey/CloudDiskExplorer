@@ -197,3 +197,6 @@ def test_an_attribute_name_that_is_not_utf8_does_not_end_a_listing():
     attrs = apple.ApfsFS._records(fs, types.SimpleNamespace(oid=5))
     assert [a.name for a in attrs] == ["bad\udcff\udcfename", "com.apple.fs.firmlink"]
     assert next(a for a in attrs if a.name == apple.FIRMLINK).open().read() == b"Users\0"
+    # listed apart from a name that is that escape's text (the commit security review of bab394d6)
+    assert apple._xattr_name("bad\udcff") != apple._xattr_name("bad\\uDCFF")
+    assert apple._xattr_name("bad\udcff") == "bad\\uDCFF" and apple._xattr_name("a\\b") == "a\\x5cb"

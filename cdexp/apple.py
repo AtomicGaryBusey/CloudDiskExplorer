@@ -116,7 +116,10 @@ def _xattr_name(name: str) -> str:
     """An attribute's name as listed: escaped as file names are ('/' as \\x2f), so that exporting it as NAME[STREAM] never
     makes a directory of it, and '\\' as \\x5c first, so that two names never escape to the same text ("a/b" and a
     literal "a\\x2fb" are both allowed)."""
-    return escape_component(escape_lone_surrogates(name).replace("\\", "\\x5c"))
+    # the backslash before the surrogates: escaped after them, a byte that is not UTF-8 (\uDCFF) and a name with
+    # that text in it gave the same listed name, and one attribute hid the other (the commit security review of
+    # bab394d6, which made such names readable)
+    return escape_component(escape_lone_surrogates(name.replace("\\", "\\x5c")))
 
 
 UF_COMPRESSED = 0x20   # a BSD owner flag: the file's data is in its decmpfs attribute (or its resource fork)
