@@ -227,7 +227,11 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 - [ ] **D-526**: sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [ ] **D-807**: the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 
-## The MCP server's round r1217 (scored 2026-12-17; the owner to choose)
+## The MCP server's round r1217 (scored 2026-12-17; the owner's choices the same day)
+
+The owner chose to fix three groups now, ahead of the engineering review's remaining lows: clock verdicts and
+browser-history duplicates; mail, exFAT and diff; Linux and UDF. FAT and disks, Windows, and Forte Agent, MACs and
+IRC stay here for later.
 
 Evidence is in the MCP session's score r1217, section 4b (~/CloudDiskExplorer-evaldata/scores/r1217). It was run on
 the deployed stable-20261215b: asked findings 99.4%, no leaks, no invented facts. The r1216 continuation times and
