@@ -162,3 +162,30 @@ def pytest_runtest_teardown(item):
     except ImportError:         # a pytest that keeps it elsewhere: reported one test late, as before
         return
     collect_unraisable(item.config)
+
+
+def private_basetemp(temp: Path, home: Path, check) -> Path | None:
+    """Where pytest's temporary folders go on a machine whose own temp folder carve refuses to stage in, or None to
+    leave it. On some Windows profiles AppData carries an AppContainer capability entry (S-1-15-3-..., full control)
+    that privateroot counts as another principal, as the owner chose on 2026-12-17: every carve test under the default
+    basetemp (AppData\\Local\\Temp) was refused (the Windows x64 session's carve recheck at 8ef6d753). Then the tests run
+    under the profile's .cache, where the default CDEXP_CACHE is."""
+    try:
+        check(temp)
+    except Exception:
+        return home / ".cache" / "cdexp-pytest-basetemp"
+    return None
+
+
+def pytest_configure(config):
+    import sys
+    import tempfile
+
+    if sys.platform != "win32" or config.option.basetemp:
+        return
+    from cdexp import privateroot
+
+    moved = private_basetemp(Path(tempfile.gettempdir()), Path.home(), privateroot.check)
+    if moved is not None:
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        config.option.basetemp = str(moved)

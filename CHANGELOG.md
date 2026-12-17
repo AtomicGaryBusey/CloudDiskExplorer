@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve on Windows: an app capability entry on AppData stays refused; the tests move their temp folder (2026-12-17)
+- **Changed (tests):** on a Windows profile whose AppData carries an AppContainer capability entry with full
+  control, carve refuses to stage there, which the owner chose to keep. pytest's own temporary folder is under
+  AppData, so the suite now moves it to `~\.cache\cdexp-pytest-basetemp` when it fails carve's check and no
+  `--basetemp` is given. `docs/platforms.md` says a cache under such an AppData is refused.
+
 ### check-archive: an empty password is a password; a .tar.gz's size not set from a read past its end (2026-12-17)
 - **Fixed:** an archive encrypted with an empty password, unlocked with it, still had every encrypted member
   reported "unchecked" by `check-archive`. They are checked.

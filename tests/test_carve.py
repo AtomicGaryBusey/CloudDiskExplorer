@@ -639,3 +639,19 @@ def test_a_staging_folder_on_a_volume_without_access_lists_is_said_so_not_owned_
     monkeypatch.setattr(private, "owner_of", lambda p: "S-1-1-0")
     said = private.private_folder_problem(folder)
     assert "cannot be made private here" in said and "owned by another" not in said, said
+
+
+def test_tests_move_their_temp_folder_where_carve_may_stage():
+    """The owner's choice of 2026-12-17: an AppContainer capability entry on AppData counts as another principal, so
+    on such a machine pytest's own temp folder is refused for staging; the suite then runs under ~/.cache (conftest's
+    private_basetemp). A temp folder that passes is left as it is."""
+    from conftest import private_basetemp
+
+    from cdexp import privateroot
+
+    def refused(folder):
+        raise privateroot.NotPrivate(f"{folder}: an ACL entry lets another principal change it")
+
+    home = Path("/home/someone")
+    assert private_basetemp(Path("/t"), home, refused) == home / ".cache" / "cdexp-pytest-basetemp"
+    assert private_basetemp(Path("/t"), home, lambda folder: None) is None
