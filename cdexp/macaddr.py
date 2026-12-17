@@ -32,7 +32,9 @@ KNOWN_LISTS = (
     "/opt/homebrew/share/nmap/nmap-mac-prefixes",
     "C:/Program Files (x86)/Nmap/nmap-mac-prefixes",
 )
-KEYS = ("mac", "gateway_mac", "bssid")     # the findings' keys that hold a MAC address
+# the findings' keys that hold a MAC address; router_mac, a macOS DHCP lease's router (macsys), was left out, so its
+# vendor was never said (the engineering review's D-433)
+KEYS = ("mac", "gateway_mac", "bssid", "router_mac")
 MAX_LIST = 64 << 20          # bytes read of a list (the IEEE's oui.txt is about 6 MB)
 _HEX = re.compile(r"[0-9a-fA-F]")
 _TXT = re.compile(r"^\s*([0-9A-Fa-f]{2})-([0-9A-Fa-f]{2})-([0-9A-Fa-f]{2})\s+\(hex\)\s+(.+?)\s*$")
@@ -138,8 +140,8 @@ def describe(mac) -> dict | None:
 
 
 def annotate(value):
-    """Every dict under `value` with a string "mac", "gateway_mac" or "bssid" (an access point's) gets "mac_info",
-    "gateway_mac_info" or "bssid_info": describe() of it. Returns `value`. Walked with a
+    """Every dict under `value` with a string key of KEYS ("mac", "gateway_mac", "bssid": an access point's,
+    "router_mac") gets its "_info": describe() of it. Returns `value`. Walked with a
     stack and each container once: a finding can hold the same object twice, or one that holds itself."""
     stack, seen = [value], set()
     while stack:

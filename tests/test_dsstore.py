@@ -151,6 +151,10 @@ def test_the_ds_store_command(tmp_path, monkeypatch):
                                     lambda m: None).rows)
     assert [(r["code"], r["value"]) for r in records] == [("ptbL", "Users/anone.moose/Downloads/"),
                                                           ("ptbN", "invoice.pdf")]
+    # --under as the volume compares names, case-insensitively here (the engineering review's D-433)
+    folded = list(ops.run_ds_store(session, types.SimpleNamespace(records=True, under="/.TRASHES"),
+                                   lambda m: None).rows)
+    assert [(r["code"], r["value"]) for r in folded] == [(r["code"], r["value"]) for r in records]
 
 
 def test_cli_and_gui_registration():

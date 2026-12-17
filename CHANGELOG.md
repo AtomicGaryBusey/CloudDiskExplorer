@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ds-store --under ignores case where the volume does; a Mac lease's router named by its maker (2026-12-17)
+- **Fixed:** `ds-store --under /users` found nothing under `/Users` on a Mac volume, which compares names without
+  case. It compares as the volume does now.
+- **Fixed:** a macOS DHCP lease's router address was not described by its maker, as other MAC addresses are. The
+  last two parts of the engineering review's D-433 (a low).
+
 ### packages: an apt history line too long to read is said (2026-12-17)
 - **Fixed:** an apt history line longer than 64 KiB (an install of very many packages at once) was skipped without a
   word, the packages it named missing from `packages`. It is a row of its own now ("not read"), with its command line

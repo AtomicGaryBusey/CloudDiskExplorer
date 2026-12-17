@@ -73,7 +73,10 @@ def test_every_mac_in_a_finding_is_annotated(tmp_path, monkeypatch):
                                                {"device": "en1", "mac": "not a mac"}]},
                               {"interface_names": [{"name": "eth0", "mac": "da:a1:19:12:34:56"}]},
                               {"networks": [{"gateway_mac": "00:50:56:00:00:01", "bssid": None},
-                                            {"bssid": "00-50-56-00-00-02"}]}])
+                                            {"bssid": "00-50-56-00-00-02"}]},
+                              {"leases": [{"router": "10.0.0.1", "router_mac": "00:50:56:00:00:03"}]}])
+    # a macOS DHCP lease's router (the engineering review's D-433): it was not among the keys, so never described
+    assert found[3]["leases"][0]["router_mac_info"]["vendor"] == "VMware, Inc."
     assert found[2]["networks"][0]["gateway_mac_info"]["vendor"] == "VMware, Inc."
     assert found[2]["networks"][1]["bssid_info"]["address"] == "00:50:56:00:00:02"
     assert "bssid_info" not in found[2]["networks"][0]

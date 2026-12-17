@@ -4697,9 +4697,12 @@ def run_ds_store(session, opts, log) -> Result:
     index = session.index
     per_record = bool(getattr(opts, "records", False))
     under = (getattr(opts, "under", None) or "/").rstrip("/")
+    # as the volume compares names: on a case-insensitive one (HFS+, APFS by default) --under /users found nothing
+    # under /Users (the engineering review's D-433)
+    fold = str.casefold if session.case_insensitive else (lambda text: text)
     stores = [r for r in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = ?",
                                           (".DS_Store",))
-              if not under or r["path"] == under + "/.DS_Store" or r["path"].startswith(under + "/")]
+              if not under or fold(r["path"]) == fold(under + "/.DS_Store") or fold(r["path"]).startswith(fold(under + "/"))]
     stores.sort(key=lambda r: r["path"])
     log(f"reading {len(stores)} .DS_Store file(s)")
 
