@@ -6,6 +6,10 @@
 - **Fixed:** an extension record of `$MFT` itself (base segment 0) was listed as a record of its own instead of
   merged into `$MFT`. An attribute shorter than its own header had fields read from the next attribute's bytes; it
   is now reported as damage. The engineering review's D-515 (a low).
+- **Fixed** (the same day, from its commit security review): a record whose base reference named a base it does
+  not belong to, or a deleted record with a base reference set, was dropped from the index with its names. Both are
+  on-disk values, so a file could be hidden by one field. Such a record holding a name is now listed by itself,
+  flagged (`unmerged_extension` in its NTFS details) and counted as damage.
 
 ### ZFS: two damaged values refused as such (2026-12-17)
 - **Fixed:** a ZFS dnode with an indirect block shift of 1 to 6 (which holds no block pointer) raised a Python

@@ -181,3 +181,26 @@ def test_an_extension_of_the_mft_itself_merges_and_a_short_attribute_is_damage()
     short = struct.pack("<IIBBHHH", 0x10, 16, 0, 0, 0, 0, 0)             # a resident attribute of 16 bytes
     record = mftfast.parse_record(0, make_record(1, 0x1, [short, _attr(0x30, file_name(5, 5, "x"))]))
     assert "shorter than a resident attribute's header" in (record.damaged or ""), record.damaged
+
+
+@pytest.mark.parametrize("base_ref", [0 | (7 << 48), 40 | (1 << 48)])
+def test_a_record_naming_a_base_it_does_not_belong_to_is_kept_flagged(base_ref):
+    """The commit security review of 14556d86: a record's base reference is on-disk data. One naming a base it does
+    not belong to (here $MFT, with a sequence it does not have, or a segment that is not there), and holding a name,
+    was dropped from the index: a file hidden by one field. It is kept as a record of its own, flagged, and counted."""
+    mft = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "$MFT"))])
+    hidden = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "evidence.docx"))], base_ref=base_ref)
+    corrupt, unmerged = [], []
+    parsed = mftfast.parse_mft(io.BytesIO(mft + hidden), 1024, corrupt=corrupt, unmerged=unmerged)
+    assert [n.name for n in parsed[1].names] == ["evidence.docx"] and unmerged == [1] and 1 in corrupt
+    assert "listed by itself" in parsed[1].ntfs_extra()["unmerged_extension"]
+
+
+def test_a_deleted_extension_record_holding_a_name_is_kept_flagged():
+    """The same review: a record not in use with a base reference set was skipped before any check, so a deleted
+    file's record could be hidden by that one field. Its names are kept, as a deleted record's are, flagged."""
+    mft = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "$MFT"))])
+    gone = make_record(1, 0x0, [_attr(0x30, file_name(5, 5, "deleted.txt"))], base_ref=0 | (3 << 48))
+    parsed = mftfast.parse_mft(io.BytesIO(mft + gone), 1024)
+    assert not parsed[1].in_use and [n.name for n in parsed[1].names] == ["deleted.txt"]
+    assert parsed[1].unmerged.startswith("a deleted extension record")

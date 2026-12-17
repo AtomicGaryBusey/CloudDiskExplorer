@@ -96,6 +96,7 @@ class Record:
     is_dir: bool = False
     base: int = 0
     base_seq: int = 0                 # sequence number in the base reference of an extension record
+    unmerged: str | None = None       # an extension record that did not merge into the base it names: why
     # Segments named by a resident $ATTRIBUTE_LIST; None when there is none (attr_list False) or it is
     # non-resident (attr_list True), and can't be read here.
     attr_list: bool = False
@@ -121,6 +122,8 @@ class Record:
     def ntfs_extra(self) -> dict:
         """The index's `ntfs` column: what is present, so it can be listed and searched."""
         extra = {}
+        if self.unmerged:
+            extra["unmerged_extension"] = self.unmerged
         short = [n.name for n in self.names if n.namespace == FILE_NAME_DOS]
         if short:
             extra["short"] = short[0]
@@ -360,9 +363,21 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
     for ext in extensions:
         base = pending.get(ext.base)
         if not ext.in_use:
+            if ext.names:       # a deleted record's names, kept as deleted ones are, flagged as an extension's
+                ext.unmerged = (f"a deleted extension record of base record {ext.base} (sequence {ext.base_seq}): "
+                                f"listed by itself")
+                pending[ext.segment] = ext
             continue
         if base is None or not _belongs_to(ext, base):
             unmerged.append(ext.segment)
+            if ext.names:
+                # Kept as a record of its own, flagged, not dropped: its base reference is on-disk data, and a file's
+                # own record with one set (a base segment, or since 14556d86 a base sequence alone) would otherwise
+                # vanish from the index (the commit security review of 14556d86)
+                ext.unmerged = (f"names base record {ext.base} (sequence {ext.base_seq}) but "
+                                f"{'there is none' if base is None else 'does not belong to it'}: listed by itself")
+                pending[ext.segment] = ext
+                corrupt.append(ext.segment)
             continue
         base.names.extend(ext.names)
         for stream, size in ext.streams.items():
