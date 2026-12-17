@@ -466,7 +466,9 @@ def run(session, opts, log, out_dir: Path):
                 # the carve failing too: its error carries the warning, which a GUI job's final message (its error)
                 # replaced, so the job ended saying nothing of the copy left behind (Codex's third-candidate
                 # review, 2026-12-17)
-                raise CarveError(f"{failure}; and {said}") from None
+                # the warning first: a case record keeps the first 500 characters of a job's message, and PhotoRec's own
+                # output in the error could push it past them (Codex's review of 3e9b87e6)
+                raise CarveError(f"{said}; and the carve failed: {failure}") from None
     result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
                         {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
                          "command": argv, "input": where, "bytes": size,

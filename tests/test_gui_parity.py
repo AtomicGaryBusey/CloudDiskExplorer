@@ -701,9 +701,12 @@ def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, mo
     from cdexp import carve, cli as cli_module
 
     stand_in = tmp_path / "photorec"
-    stand_in.write_text("#!/bin/sh\necho 'stand-in: failing on purpose'\nexit 3\n")
+    # 600 characters of its own output before it fails: the error's PhotoRec tail is long (Codex's review of 3e9b87e6:
+    # the case record keeps 500 characters of a job's message)
+    stand_in.write_text("#!/bin/sh\nprintf 'x%.0s' $(seq 600)\necho\nexit 3\n")
     stand_in.chmod(0o700)
     monkeypatch.setattr(cli_module, "CACHE", tmp_path / "cache")
+    cli_module.main(["case", "open", str(tmp_path / "case")])
     monkeypatch.setattr(carve, "photorec", lambda path=None: str(stand_in))
     monkeypatch.setattr(carve, "version", lambda program: "7.2")
     real = carve.remove_tree
@@ -712,6 +715,13 @@ def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, mo
     assert job["status"] == "error", job
     assert "exited with status 3" in job["message"] and "not wholly removed" in job["message"], job["message"]
     assert "input.raw: in use" in job["message"]
+    # and the case record's line for the job keeps the warning within its 500 characters
+    from cdexp import case
+
+    record = [json.loads(line) for line in (tmp_path / "case" / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    ended = [e for e in record if e["event"] == "gui job ended" and e["kind"] == "analysis"]
+    assert ended and "not wholly removed" in ended[-1]["message"] and "input.raw" in ended[-1]["message"], ended
+    cli_module.main(["case", "close"])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in PhotoRec is a shell script")
@@ -738,5 +748,5 @@ def test_a_cancelled_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path,
     gui.json("POST", f"/api/jobs/{job['id']}/cancel", {}, expect=200)
     done = gui.wait_job(job["id"], timeout=60)
     assert time.time() < deadline, "the cancel did not stop the stand-in PhotoRec"
-    assert done["status"] in ("cancelled", "error"), done
+    assert done["status"] == "cancelled", done                    # Codex's review of 3e9b87e6: cancelled, not error
     assert "not wholly removed" in done["message"] and "input.raw: in use" in done["message"], done["message"]
