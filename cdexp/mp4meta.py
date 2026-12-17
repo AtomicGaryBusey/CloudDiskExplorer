@@ -195,7 +195,9 @@ def _meta(reader: _Reader, start: int, end: int, found: dict) -> None:
     QuickTime's meta has no version and flags; MP4's (a full box) has 4 bytes of them."""
     reader.fh.seek(start)
     head = reader.fh.read(12)
-    if head[4:8] != b"hdlr" and head[4:8] != b"keys":
+    # MP4's version and flags, or QuickTime's first child: decided by whether a box type follows the first 4 bytes.
+    # QuickTime puts hdlr first, but a writer that leads with ilst was read 4 bytes off (the engineering review's D-439)
+    if head[4:8] not in (b"hdlr", b"keys", b"ilst", b"free", b"skip", b"uuid", b"xml ", b"pitm", b"iloc", b"iinf"):
         start += 4
     keys: dict = {}
     for kind, body, stop in reader.children(start, end):

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Video metadata: a QuickTime meta box that lists its items first is read (2026-12-17)
+- **Fixed:** a QuickTime video whose metadata box began with its item list (not the handler box, as the format
+  asks) was read 4 bytes off, its make, model and other items lost. The engineering review's D-439 (a low).
+
 ### PowerPoint text: a slide after a damaged master is not called the master's (2026-12-17)
 - **Fixed:** in an old PowerPoint file (`.ppt`), a record inside a slide master that claimed to be larger than the
   master made every later slide's text be given as master placeholder text. A record now ends with the master that

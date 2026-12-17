@@ -379,3 +379,19 @@ def test_the_command_reads_videos_and_names_those_it_cannot(tmp_path, monkeypatc
             "/DCIM/old.avi" in result.notes[0] and "/DCIM/gone.mkv (deleted)" in result.notes[0]
     folder = {r["file"]: r for r in ops.run_exif(session, types.SimpleNamespace(path=["/DCIM"]), lambda m: None).rows}
     assert folder["/DCIM/clip.bin"]["duration"] == 1.0       # found by its contents, its name not a video's
+
+
+def test_a_quicktime_meta_that_starts_with_ilst_is_read():
+    """The engineering review's D-439 (2026-12-15): _meta took a meta box for MP4's (version and flags first) unless
+    its first child was hdlr or keys, so a QuickTime meta leading with ilst was read 4 bytes off and its items lost.
+    Conformant files put hdlr first; this is a writer that does not."""
+    import struct
+
+    from cdexp import mp4meta
+
+    def box(kind, body):
+        return struct.pack(">I", 8 + len(body)) + kind + body
+
+    item = box(b"\xa9mak", box(b"data", struct.pack(">II", 1, 0) + b"Acme"))
+    data = box(b"ftyp", b"qt  " + bytes(4)) + box(b"moov", box(b"meta", box(b"ilst", item)))
+    assert mp4meta.read(io.BytesIO(data), len(data)).make == "Acme"
