@@ -15,6 +15,7 @@ A deleted note's storage is removed, but the Metafile can still name it, and its
 from __future__ import annotations
 
 import datetime
+import hashlib
 import re
 
 from . import cfb, mailstore
@@ -91,7 +92,10 @@ def read_snt(data: bytes, notes: list):
         except ValueError as exc:
             problem.append(f"its RTF stream: {exc}")
         if rtf:
-            live_rtf.add(rtf[:256])
+            # the whole body, to its closing brace, as a carved copy is cut: its first 256 bytes alone dropped a
+            # deleted note whose header (font and colour tables) ran that far, the same as a live note's (the
+            # engineering review's D-410). An older copy that differs is shown, as it says
+            live_rtf.add(hashlib.sha256(rtf[:_rtf_end(rtf, 0)]).digest())
         if text is None and rtf:
             text = _lines(mailstore.rtf_text(rtf))
         stored.append(storage.name)
@@ -127,7 +131,7 @@ def _carve(compound, live_rtf):
             start, end = at, max(_rtf_end(buf, at), at + 1)
             raw = buf[start:end]
             at = buf.find(b"{\\rtf", end)     # on past it: each byte brace-scanned once, however many starts it holds
-            if raw[:256] in live_rtf:
+            if hashlib.sha256(raw).digest() in live_rtf:
                 continue
             found += 1
             if found > MAX_NOTES:

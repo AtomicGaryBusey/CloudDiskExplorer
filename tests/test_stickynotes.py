@@ -190,3 +190,18 @@ def test_storages_sharing_a_tree_are_walked_once(monkeypatch):
             compound.children(item)
     compound.live()
     assert len(reads) == len(set(reads)) <= compound.entries
+
+
+def test_a_deleted_note_sharing_a_long_header_with_a_live_one_is_still_carved():
+    """The engineering review's D-410 (2026-12-15): a free-space RTF was skipped when its first 256 bytes matched a
+    live note's, so a deleted note whose header (font and colour tables) ran past 256 bytes, the same as a live
+    note's, was never shown. The whole body is compared now; a copy of the live note itself is still left out."""
+    header = rb"{\rtf1\ansi{\fonttbl{\f0 Segoe Print;}{\f1 Segoe UI;}}{\colortbl;" + rb"\red0\green0\blue0;" * 20 + b"}"
+    assert len(header) > 256
+    live = header + rb"\f0 still here\par}"
+    gone = header + rb"\f0 the deleted note\par}"
+    rows = list(stickynotes.read_snt(snt([(NOTE_ID, live, "x")], [NOTE_ID], free=gone), []))
+    carved = [r for r in rows if r["source"] == "free space"]
+    assert len(carved) == 1 and "the deleted note" in carved[0]["text"], rows
+    again = list(stickynotes.read_snt(snt([(NOTE_ID, live, "x")], [NOTE_ID], free=live), []))
+    assert [r["source"] for r in again] == ["storage"]                 # the live note's own copy: not again

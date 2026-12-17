@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Sticky Notes: a deleted note is not dropped for sharing a live note's header (2026-12-16)
+- **Fixed:** `sticky-notes` left out a deleted note found in free space when its first 256 bytes matched a live
+  note's. Its formatting header (fonts and colours) can run that far before any text, so a different deleted note
+  could be dropped. Only an exact copy of a live note is left out now. The engineering review's D-410 (a low).
+
 ### Linux logins: a link-local IPv6 address is not shown as a reserved IPv4 one (2026-12-16)
 - **Fixed:** in Linux login records (`logins`: wtmp, btmp, utmp), an IPv6 address whose last 12 bytes are zero, such
   as `fe80::`, was shown as an IPv4 address (`254.128.0.0`), as the record's layout keeps IPv4 the same way. One in
