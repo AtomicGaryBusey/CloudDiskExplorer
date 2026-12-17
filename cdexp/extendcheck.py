@@ -81,8 +81,11 @@ def check(volume, paths: dict[int, str], log) -> tuple[dict, list[Finding]]:
 
     # -- $Reparse ---------------------------------------------------------------------------------
     claimed: dict[int, int] = {}
+    # Every record's tag, the system records' (below 24) too: they were left out here but not when the index was
+    # compared, so an index entry for one was "changed outside NTFS" whatever the record held (the engineering
+    # review's D-516). Only the check that a tag is indexed still skips them
     for segment, record in records.items():
-        if not record.in_use or record.segment < 24:
+        if not record.in_use:
             continue
         tag = record.reparse_tag
         if tag is None and record.attributes is not None and record.attributes & REPARSE_ATTRIBUTE:
@@ -113,7 +116,7 @@ def check(volume, paths: dict[int, str], log) -> tuple[dict, list[Finding]]:
                                         f"$Extend/$Reparse lists reparse point {tag_name(tag)}, but the file "
                                         f"has {has}: its reparse point was changed outside NTFS"))
         for segment, tag in claimed.items():
-            if (segment, tag) not in indexed:
+            if segment >= 24 and (segment, tag) not in indexed:
                 findings.append(Finding("reparse", segment, where(segment),
                                         f"the file has reparse point {tag_name(tag)}, which $Extend/$Reparse "
                                         f"doesn't list: it was added outside NTFS (a direct MFT write), so "

@@ -176,3 +176,23 @@ def test_object_id_changed_outside_ntfs(env, extend_image, tmp_path, capsys):
     assert "lists object ID 00112233445566778899aabbccddeeff for this file, but its $OBJECT_ID is deadbeef" \
         in findings[0]["detail"]
     assert "which $Extend/$ObjId doesn't list for it" in findings[1]["detail"]
+
+
+def test_a_system_records_reparse_point_is_compared_as_it_is(monkeypatch):
+    """The engineering review's D-516 (2026-12-15): records below 24 were left out of the files' reparse tags but not
+    out of the index comparison, so an index entry for a system record that has that very tag was "changed outside
+    NTFS". Its tag is read; that it is indexed is still not required of a system record."""
+    import types
+
+    from cdexp import extendcheck
+
+    record = types.SimpleNamespace(in_use=True, segment=11, sequence=11, reparse_tag=0xA0000003, attributes=None,
+                                   object_id=None)
+    key = struct.pack("<IQ", 0xA0000003, 11 | (11 << 48))
+    monkeypatch.setattr(extendcheck, "parse_mft", lambda stream, size: {11: record})
+    monkeypatch.setattr(extendcheck, "_entries", lambda fs, path, name: [types.SimpleNamespace(key=key)]
+                        if name == "$R" else None)
+    fs = types.SimpleNamespace(mft=types.SimpleNamespace(get=lambda n: types.SimpleNamespace(open=lambda: None)),
+                               _record_size=1024)
+    _, findings = extendcheck.check(types.SimpleNamespace(fs=fs), {11: "/$Extend"}, lambda m: None)
+    assert findings == [], findings

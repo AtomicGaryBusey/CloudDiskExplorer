@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-volume on NTFS: a system record's reparse point compared as it is (2026-12-17)
+- **Fixed:** `check-volume`'s `$Extend/$Reparse` check left NTFS's system records (below 24) out of the files it
+  read reparse points from, but not out of the index it compared. An index entry for a system record was reported
+  as "changed outside NTFS" whatever the record held. Another part of the engineering review's D-516 (a low).
+
 ### LZX: a match past its block's end is refused (2026-12-17)
 - **Fixed:** in an LZX-compressed chunk (Windows `compact /exe:lzx` files, WIM), a match running past the end of
   its block was copied, and every later block began that much late. It is refused, as wimlib refuses it. Another part
