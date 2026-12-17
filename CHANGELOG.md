@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext2/ext3: a deleted file's blocks placed past a hole in its block map (2026-12-17)
+- **Fixed:** in an ext2/ext3 block map, a zero pointer is a hole (a sparse file). cdexp skipped it, so in a recovered
+  deleted file every block after a hole was placed too early. Each block is now placed at its logical position, and
+  an indirect block not read whole is said, not guessed past. The engineering review's D-516 (a low; its other
+  sub-claims were checked and need no change, see the commit).
+
 ### NTFS fast index: $MFT's own extension records merged; an attribute shorter than its header is damage (2026-12-17)
 - **Fixed:** an extension record of `$MFT` itself (base segment 0) was listed as a record of its own instead of
   merged into `$MFT`. An attribute shorter than its own header had fields read from the next attribute's bytes; it

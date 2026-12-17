@@ -178,32 +178,59 @@ def _extent_node(buf, read_block, level, found, notes, seen):
 
 def _block_map(inode, read_block, notes) -> list:
     pointers = struct.unpack_from("<15I", inode["i_block"], 0)
-    blocks: list[int] = []
+    # (logical block, physical block) of each mapped block. A zero pointer is a hole of all the blocks it would map
+    # (an indirect one, per**level): the logical position moves past it. It was skipped, so every block after a hole
+    # in a sparse file was placed that much too early (the engineering review's D-516)
+    blocks: list[tuple[int, int]] = []
     budget = [MAX_MAPPED_BLOCKS]
+    block_size = getattr(getattr(read_block, "__self__", None), "block_size", None)
+    per = [block_size // 4 if block_size else None]
+    at = [12]
 
     def follow(block, level):
-        if not block or budget[0] <= 0:
+        if budget[0] <= 0:
+            return
+        if not block:
+            if per[0] is None:      # the block size is not known yet: nothing after this can be placed
+                budget[0] = 0
+                notes.append("a hole in the block map before any indirect block was read: the blocks after it "
+                             "are not placed")
+                return
+            at[0] += per[0] ** level
             return
         if read_block is None:
             notes.append(f"indirect block {block} not followed")
+            budget[0] = 0           # what follows it cannot be placed either
             return
         data = read_block(block) or b""
+        if per[0] is None and data:
+            per[0] = len(data) // 4
+        if per[0] is None or len(data) // 4 != per[0]:
+            notes.append(f"indirect block {block} not read whole: the blocks after it are not placed")
+            budget[0] = 0
+            return
         for (n,) in struct.iter_unpack("<I", data[:len(data) - len(data) % 4]):
             if budget[0] <= 0:
                 return
             if level == 1:
-                blocks.append(n)
+                if n:
+                    blocks.append((at[0], n))
+                at[0] += 1
                 budget[0] -= 1
             else:
                 follow(n, level - 1)
-    blocks.extend(pointers[:12])
+    blocks.extend((i, n) for i, n in enumerate(pointers[:12]) if n)
+    if per[0] is None and read_block is not None and any(pointers[12:]):
+        first = read_block(next(p for p in pointers[12:] if p)) or b""
+        per[0] = len(first) // 4 or None
     for level, pointer in enumerate(pointers[12:], 1):
-        if pointer:
-            follow(pointer, level)
-    if not any(blocks):
+        if not any(pointers[11 + level:]):
+            break                   # no more mapped blocks: the holes after the last one are not walked
+        follow(pointer, level)
+    if not blocks:
         return []
     runs: list = []
-    for logical, block in enumerate(blocks):
+    for logical, block in blocks:
         if not block:
             continue
         if runs and runs[-1][1] + runs[-1][2] == block and runs[-1][0] + runs[-1][2] == logical:

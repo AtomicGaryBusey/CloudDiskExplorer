@@ -1316,3 +1316,18 @@ def test_an_earlier_files_orphan_link_is_not_a_deletion_time():
     earlier = next(r for r in rows if r["earlier_file"])
     assert earlier["deleted"] is None or not earlier["deleted"].startswith("1970")
     assert earlier["likely_name"] == "notes.txt"
+
+
+def test_a_block_map_with_holes_places_each_block_at_its_logical_position():
+    """The engineering review's D-516 (2026-12-15): a zero pointer in an ext2/3 block map is a hole; it was skipped,
+    so the blocks after it were placed too early. Here a single indirect block of 256 pointers (1 KiB blocks) is a
+    hole, and the double indirect's first block maps logical 12 + 256 + 0; and a hole inside an indirect block."""
+    import struct
+
+    from cdexp import extdeleted
+
+    blocks = {41: struct.pack("<256I", 42, *[0] * 255), 42: struct.pack("<256I", 0, 70, *[0] * 254)}
+    inode = {"mode": 0o100644, "flags": 0, "size": 1 << 20,
+             "i_block": struct.pack("<15I", 20, 0, 22, *[0] * 9, 0, 41, 0)}
+    found = extdeleted.extents(inode, lambda n: blocks.get(n, bytes(1024)), [])
+    assert found == [(0, 20, 1, False), (2, 22, 1, False), (12 + 256 + 1, 70, 1, False)], found
