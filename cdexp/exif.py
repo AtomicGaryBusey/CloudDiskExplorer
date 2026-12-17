@@ -306,8 +306,12 @@ def _gps(tags: dict, photo: Photo) -> None:
     if stamp is not None and isinstance(stamp.values, list) and len(stamp.values) == 3:
         hms = [_number(v) for v in stamp.values]
         if all(v is not None for v in hms) and 0 <= hms[0] < 24 and 0 <= hms[1] < 60 and 0 <= hms[2] < 61:
-            whole = int(hms[2])
-            fraction = f"{hms[2] - whole:.3f}"[1:] if hms[2] != whole else ""
+            # rounded to milliseconds as a whole, then split: 59.9999 gave 59 and ".000" (from "1.000"), a second
+            # early (the engineering review's D-442). Kept within its minute (59.999, or 60.999 for a leap second):
+            # carrying into the minute could change the hour and the date
+            millis = min(round(hms[2] * 1000), 60_999 if hms[2] >= 60 else 59_999)
+            whole, part = divmod(millis, 1000)
+            fraction = f".{part:03}" if hms[2] != int(hms[2]) else ""
             clock = f"{int(hms[0]):02}:{int(hms[1]):02}:{whole:02}{fraction}"
         else:
             notes.append("GPS time stamp is not a valid time of day; not given")

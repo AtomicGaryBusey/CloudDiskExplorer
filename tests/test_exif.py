@@ -395,3 +395,20 @@ def test_a_quicktime_meta_that_starts_with_ilst_is_read():
     item = box(b"\xa9mak", box(b"data", struct.pack(">II", 1, 0) + b"Acme"))
     data = box(b"ftyp", b"qt  " + bytes(4)) + box(b"moov", box(b"meta", box(b"ilst", item)))
     assert mp4meta.read(io.BytesIO(data), len(data)).make == "Acme"
+
+
+@pytest.mark.parametrize("seconds, clock", [(59.9999, "07:59:59.999"), (30.9996, "07:59:31.000"),
+                                            (57.5, "07:59:57.500"), (12.0, "07:59:12"), (60.9999, "07:59:60.999")])
+def test_gps_seconds_are_rounded_whole_not_by_their_fraction(seconds, clock):
+    """The engineering review's D-442 (2026-12-15): the fraction was formatted alone, so 59.9999 gave 59 and ".000"
+    (from "1.000"): a second early. The seconds are rounded to milliseconds as a whole; at the end of a minute they
+    stay in it (59.999), as carrying on could change the hour and the date."""
+    import types
+    from fractions import Fraction
+
+    from cdexp import exif
+
+    photo = exif.Photo()
+    exif._gps({"GPS GPSTimeStamp": types.SimpleNamespace(values=[7, 59, Fraction(seconds).limit_denominator(100_000)])},
+              photo)
+    assert photo.gps_time == clock + "Z"

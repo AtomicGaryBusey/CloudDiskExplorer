@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Photo GPS time: a fraction just short of a second no longer gives a second early (2026-12-17)
+- **Fixed:** a photo's GPS time with seconds such as 59.9999 was given as 59.000, a second early. The seconds are
+  rounded to milliseconds as a whole (31.000 for 30.9996); at the end of a minute they stay in it (59.999), as
+  carrying on could change the hour and the date. The engineering review's D-442 (a low).
+
 ### webapps: a web root of / finds its applications (2026-12-17)
 - **Fixed:** a web server configured with its document root at `/` (unusual, but valid) had none of its
   applications found by `webapps`. The engineering review's D-441 (a low).
