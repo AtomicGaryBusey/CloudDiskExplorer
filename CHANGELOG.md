@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Linux system: a release file that is a link is followed (2026-12-17)
+- **Fixed:** `system` on a Fedora, CentOS or Rocky image gave no Red Hat release line, as `/etc/redhat-release` is a
+  link there (to `fedora-release` and the like); and `/etc/os-release` as a link was taken to mean
+  `/usr/lib/os-release` whatever it named. Links are now followed within the image. The engineering review's D-429
+  (a low).
+
 ### carve: the staging folder is checked private before anything is put in it (2026-12-16)
 - **Fixed:** `carve` keeps a copy of its input and the files it recovers in a staging folder under the cache. An
   existing staging folder was used as it was, so on a cache other accounts can read, they could reach both. The

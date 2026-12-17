@@ -44,6 +44,20 @@ def _row(index, path: str):
     return rows[0] if rows else None
 
 
+def _followed(index, row, hops: int = 8):
+    """`row`, or where its symlink leads within the volume (a relative link from its own folder), up to `hops` links:
+    Fedora's, CentOS's and Rocky's /etc/redhat-release is a link to fedora-release and the like, and was not read; and
+    /etc/os-release was taken to lead to /usr/lib/os-release whatever it named (the engineering review's D-429)."""
+    import posixpath
+
+    while row is not None and row["kind"] == "symlink" and row["link"] and hops > 0:
+        target = row["link"]
+        path = posixpath.normpath(target if target.startswith("/") else
+                                  posixpath.join(posixpath.dirname(row["path"]), target))
+        row, hops = _row(index, path), hops - 1
+    return row
+
+
 def _text(volume, disk, row, cap: int, notes: list, read: list | None = None) -> str | None:
     """The file's text, at most cap bytes (a .gz's unpacked); read, when given, gets the bytes read added to it."""
     if row is None or row["kind"] != "file":
@@ -109,8 +123,10 @@ def find_system(volume, disk, index) -> list[dict]:
     if not any(r is not None and r["kind"] in ("file", "symlink") for r in (release_row, lsb_row, debian_row,
                                                                              redhat_row)):
         return []
-    if release_row is not None and release_row["kind"] == "symlink":     # Debian: /etc/os-release -> ../usr/lib/...
-        release_row = _row(index, "/usr/lib/os-release")
+    # a link followed where it leads (Debian: /etc/os-release -> ../usr/lib/os-release; Fedora's redhat-release ->
+    # fedora-release); one leading nowhere on the volume, as before, to /usr/lib/os-release
+    release_row = _followed(index, release_row) or _row(index, "/usr/lib/os-release")
+    lsb_row, debian_row, redhat_row = (_followed(index, r) for r in (lsb_row, debian_row, redhat_row))
     release = key_values(_text(volume, disk, release_row, MAX_ETC_FILE, notes))
     lsb = key_values(_text(volume, disk, lsb_row, MAX_ETC_FILE, notes))
     first = (lambda row: ((_text(volume, disk, row, MAX_ETC_FILE, notes) or "").strip().splitlines() or [None])[0])

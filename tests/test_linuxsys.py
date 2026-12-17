@@ -132,3 +132,19 @@ def test_kernel_logs_are_capped_in_number_bytes_and_unpacked_size(tmp_path, monk
     monkeypatch.setattr(linuxsys, "MAX_LOG_TOTAL", len(wide["/var/log/kern.log"]))
     (found,) = linuxsys.find_system(None, None, _volume(tmp_path / "d", monkeypatch, wide))
     assert [b["kernel"] for b in found["boots"]] == ["1"]
+
+
+def test_release_files_that_are_links_are_followed_on_the_volume(tmp_path, monkeypatch):
+    """The engineering review's D-429 (2026-12-15): _text read files only, so Fedora's /etc/redhat-release, a link to
+    fedora-release, gave no release line; and /etc/os-release as a link was taken to mean /usr/lib/os-release whatever
+    it named. Links are followed within the volume, relative ones from their own folder."""
+    ix = _volume(tmp_path, monkeypatch, {"/etc/fedora-release": b"Fedora release 40 (Forty)\n",
+                                         "/usr/lib/os-release.d/fedora": b'NAME="Fedora Linux"\nID=fedora\n'})
+    link = ("symlink", 0)
+    ix._insert([("/etc/redhat-release", "/etc", "redhat-release", *link, 900, 0, LATER, LATER, LATER, LATER, None, None,
+                 "fedora-release"),
+                ("/etc/os-release", "/etc", "os-release", *link, 901, 0, LATER, LATER, LATER, LATER, None, None,
+                 "../usr/lib/os-release.d/fedora")])
+    (found,) = linuxsys.find_system(None, None, ix)
+    assert found["redhat_release"] == "Fedora release 40 (Forty)"
+    assert found["id"] == "fedora" and found["artifact"] == "/usr/lib/os-release.d/fedora"
