@@ -268,7 +268,10 @@ def read_sqlite(fh, notes: list, with_text: bool = True, wal=None):
     summary_ids = {cid for cid, n in names.items() if n == summary_name}
     items = split = 0
     seen_ids: set = set()
-    current, row_out = None, None
+    # a sentinel, not None: a first record whose WorkId is NULL compared equal to None, so no row was begun and
+    # filling it raised, ending the read of the whole Windows.db (the engineering review's D-437). Such records are
+    # listed, their doc_id empty
+    current, row_out = object(), None
 
     def blank(work_id):
         out = {name: None for _, name, _ in PROPERTIES}

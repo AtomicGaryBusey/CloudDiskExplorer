@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### winsearch: a Windows.db whose first record has no WorkId is read (2026-12-17)
+- **Fixed:** a Windows 11 search index (`Windows.db`) whose first property record had no WorkId (damaged or crafted)
+  stopped `winsearch` reading the whole file. That record is listed as an item with no document id, and the rest
+  are read. The engineering review's D-437 (a low).
+
 ### browser-history: a WebCache container's local time given in UTC (2026-12-17)
 - **Fixed:** Internet Explorer and Edge Legacy history from `WebCacheV01.dat` keeps each daily and weekly
   container's modified time on the machine's local clock. `browser-history` was meant to add its UTC by the zone of

@@ -341,3 +341,26 @@ def test_an_item_only_in_the_write_ahead_log_is_read(tmp_path, monkeypatch):
     assert "C:\\Users\\alice\\plan.docx" in [r["path"] for r in result.rows]
     assert any("read with its write-ahead log failed (a damaged frame): read again without it" in n
                for n in result.notes)
+
+
+def test_a_first_record_without_a_workid_does_not_end_the_read(tmp_path):
+    """The engineering review's D-437 (2026-12-15): read_sqlite began its first item only when a record's WorkId
+    differed from None, so a first record whose WorkId is NULL (a crafted or damaged Windows.db) began none, and
+    filling it raised, ending the read of the whole file. That record is an item of its own (no doc_id), and the
+    rest are read."""
+    import sqlite3
+
+    db = tmp_path / "Windows.db"
+    _windows_db(db, without_rowid=False)
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE SystemIndex_1_PropertyStore RENAME TO old")
+    con.execute("CREATE TABLE SystemIndex_1_PropertyStore (WorkId INTEGER, ColumnId INTEGER, Value BLOB)")
+    con.execute("INSERT INTO SystemIndex_1_PropertyStore VALUES (NULL, 2, 'C:\\no-workid.txt')")
+    con.execute("INSERT INTO SystemIndex_1_PropertyStore SELECT * FROM old ORDER BY WorkId, ColumnId")
+    con.execute("DROP TABLE old")
+    con.commit()
+    con.close()
+    with open(db, "rb") as fh:
+        items = list(winsearch.read_sqlite(fh, []))
+    assert [(i["doc_id"], i["path"]) for i in items] == [
+        (None, "C:\\no-workid.txt"), (7, "C:\\Users\\alice\\plan.docx"), (9, "/Outlook/Inbox/Hi")]
