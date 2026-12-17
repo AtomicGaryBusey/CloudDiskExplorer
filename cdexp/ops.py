@@ -2307,6 +2307,27 @@ def run_browser_history(session, opts, log) -> Result:
                         bucket = held.setdefault((*who, second), [])
                         if len(bucket) < 64:
                             bucket.append((e.time_ns, container))
+                # Protected Mode IE keeps two History containers, partition L (Low integrity, History\Low\History.IE5)
+                # and M (Medium), and copies a visit from one to the other: both named History, so not told apart
+                # above, and their AccessedTime is when the copy was made, seconds apart, alike for many URLs. One visit
+                # is one ModifiedTime: matched on it, to within a second, across the two partitions; the Low one,
+                # where IE wrote the visit, kept (the MCP server's round r1217, on a Windows 7 PC: 42 such pairs)
+                by_modified: dict = {}
+                for e in sorted(events, key=lambda e: ("partition L)" not in (e.transition or ""), e.time_ns or 0)):
+                    if (e.modified_ns is None or e.kind not in ("visit", "host") or id(e) in webcache_copies
+                            or not (e.transition or "").lower().startswith("history ")):
+                        continue
+                    partition = (e.transition or "").rsplit("partition ", 1)[-1]
+                    who, second = (e.user, e.kind, e.url), e.modified_ns // IE_SAME_VISIT_NS
+                    first = next((label for near in (second - 1, second, second + 1)
+                                  for when, part, label in by_modified.get((*who, near), ())
+                                  if abs(when - e.modified_ns) <= IE_SAME_VISIT_NS and part != partition), None)
+                    if first is not None:
+                        webcache_copies[id(e)] = f"{path} ({first})"
+                    else:
+                        bucket = by_modified.setdefault((*who, second), [])
+                        if len(bucket) < 64:
+                            bucket.append((e.modified_ns, partition, e.transition))
             for e in events:
                 counts["shown"] += 1
                 same_as = webcache_copies.get(id(e))
@@ -2375,7 +2396,9 @@ def run_browser_history(session, opts, log) -> Result:
             result.notes.append(f"{sum(duplicates.values())} Internet Explorer event(s) are taken as copies of the same visit (the same "
                                 f"user, URL and time, to within a second: XP writes each copy's time apart) another "
                                 f"index.dat or WebCache container listed first (Internet Explorer keeps a visit in its "
-                                f"History index.dat or container and in its daily and weekly MSHist ones): same_as "
+                                f"History index.dat or container and in its daily and weekly MSHist ones, and in "
+                                f"Protected Mode copies one from its Low History container to its Medium one, the same "
+                                f"ModifiedTime in both): same_as "
                                 f"names that file or container. Keep the rows with no same_as to count each visit once"
                                 + (f"; visits_once: {merged['copies_out']} of them left out" if visits_once else
                                    " (visits_once leaves them out)"))

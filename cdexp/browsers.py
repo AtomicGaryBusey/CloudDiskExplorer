@@ -122,6 +122,8 @@ class Event:
     times_seen: int | None = None   # with searches_once: how many search rows of these terms were merged into this one
     last_ns: int | None = None      # and the latest of their times
     state_local_ns: int | None = None   # a local time `state` gives, as if UTC: the caller adds its UTC to state
+    modified_ns: int | None = None  # a WebCache History container's ModifiedTime (UTC): the visit, kept alike in the
+                                    # Low and Medium History containers when IE copies one to the other
     local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
@@ -864,8 +866,10 @@ def _webcache(db, notes, kinds):
                 url, user = webcache_url(r["Url"])
                 if url is None:
                     continue
+                modified_utc = None
                 if lower == "history":
-                    times = [("modified", filetime_ns(r["ModifiedTime"])), ("expires", filetime_ns(r["ExpiryTime"])),
+                    modified_utc = filetime_ns(r["ModifiedTime"])
+                    times = [("modified", modified_utc), ("expires", filetime_ns(r["ExpiryTime"])),
                              ("synced", filetime_ns(r["SyncTime"]))]
                     state = "; ".join(f"{label} {iso_ns(t)}" for label, t in times if t is not None) or None
                 else:       # in the daily and weekly containers, ModifiedTime is local time
@@ -879,7 +883,8 @@ def _webcache(db, notes, kinds):
                     state = "; ".join(filter(None, ["a host entry, not a page", state]))
                 yield Event("host" if host else "visit", accessed, url=url, title=property_title(r["ResponseHeaders"]),
                             visit_count=r["AccessCount"], transition=where, visit_id=r["EntryId"], state=state,
-                            user=user, state_local_ns=stated if lower != "history" and modified else None)
+                            user=user, state_local_ns=stated if lower != "history" and modified else None,
+                            modified_ns=modified_utc)
             else:
                 found = download_strings(r["ResponseHeaders"])
                 if found is None:

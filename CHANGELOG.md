@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: an IE visit kept in both the Low and Medium History containers is one visit (2026-12-17)
+- **Fixed:** Internet Explorer in Protected Mode keeps two History containers in one WebCacheV01.dat, Low integrity
+  (`History\Low\History.IE5`, partition L) and Medium (partition M), and copies a visit from one to the other. Both
+  are named History, so the copies were never matched, and their access times are when the copy was made, seconds
+  apart: each such visit was listed twice. The Medium copy now names the Low one in `same_as` when their ModifiedTime,
+  the visit, agrees to within a second (`--visits-once` leaves it out). Same URL, different ModifiedTime: two visits,
+  both kept. On the Data Leakage PC (CFReDS) 53 more copies were found (126 of 618 events); on dissect.target's
+  Windows 10 WebCache 15. The MCP server's round r1217.
+
 ### Index: @N lookups by an index of their own; the owner table built without holding every row (2026-12-17)
 - **Changed:** a path given as `@N` (an MFT record or inode) looked through every row of a volume's index; an index
   on that number makes it immediate. Indexes made by earlier builds get it the first time they are opened, so no

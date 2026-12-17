@@ -469,8 +469,13 @@ def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
     # The MCP server's round r1216: the History container's visits are also in the daily MSHist one, in the same
     # file, and were listed twice with nothing to say so. The MSHist copies name the History container
     copies = [r for r in rows if r["same_as"]]
-    assert len(copies) == 10 and all(r["same_as"] == f"{WEBCACHE} (History)" for r in copies)
     assert all(r["kind"] == "visit" for r in copies)
+    # 10 in the daily MSHist container; and 15 in the Medium History container that IE copied from the Low one
+    # (Protected Mode), the same ModifiedTime in both (the MCP server's round r1217)
+    assert sum(r["same_as"] == f"{WEBCACHE} (History)" for r in copies) == 10
+    low = f"{WEBCACHE} (History (container 20, partition L))"
+    assert [r["transition"] for r in copies if r["same_as"] == low] == ["History (container 2, partition M)"] * 15
+    assert len(copies) == 25
     assert browsers.browser_of(WEBCACHE) == "Internet Explorer"
 
 
@@ -969,8 +974,8 @@ def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
     all_rows = list(every.rows)
     once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True), lambda m: None)
     rows = list(once.rows)
-    assert len(all_rows) - len(rows) == 10 and not any(r["same_as"] for r in rows)
-    assert any("visits_once: 10 of them left out" in n for n in once.notes)
+    assert len(all_rows) - len(rows) == 10 + 15 and not any(r["same_as"] for r in rows)    # MSHist, and Low/Medium
+    assert any("visits_once: 25 of them left out" in n for n in once.notes)
     assert any("(visits_once leaves them out)" in n for n in every.notes)
 
 
@@ -988,3 +993,28 @@ def test_a_webcache_containers_local_time_is_put_on_utc(tmp_path, monkeypatch):
     monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [visit]))
     rows = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
     assert len(rows) == 1 and "no UTC given" in rows[0]["state"], rows
+
+
+def test_a_visit_in_the_low_and_medium_history_containers_is_one(tmp_path, monkeypatch):
+    """The MCP server's round r1217, on a Windows 7 PC with IE in Protected Mode: one WebCache holds two History
+    containers, partition L (Low integrity, History\\Low\\History.IE5) and M (Medium), and IE copies a visit from one
+    to the other. Both named History, they were taken for one container and never matched, and their AccessedTime is
+    when the copy was made, 1.7 s apart. The visit's ModifiedTime matches: the Medium copy names the Low one
+    (same_as); a URL whose two ModifiedTimes are 16 s apart is two visits, both kept."""
+    path = "/Users/alice/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat"
+    session = _session(tmp_path, monkeypatch, {path: b"webcache"})
+    session.zone = lambda: None
+    s = 10**9
+    low, medium = "History (container 6, partition L)", "History (container 2, partition M)"
+
+    def visit(where, url, accessed, modified):
+        return browsers.Event("visit", accessed, url=url, transition=where, user="alice", modified_ns=modified)
+    events = [visit(low, "https://a.test/", 1000 * s, 500 * s), visit(medium, "https://a.test/", 1000 * s + 1_700_000_000,
+                                                                      500 * s + 16_000_000),
+              visit(low, "https://b.test/", 1000 * s, 600 * s), visit(medium, "https://b.test/", 1000 * s + 1_700_000_000,
+                                                                      616 * s)]
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", events))
+    rows = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
+    marked = {(r["url"], r["transition"]): r["same_as"] for r in rows}
+    assert marked[("https://a.test/", medium)] == f"{path} ({low})" and marked[("https://a.test/", low)] is None
+    assert marked[("https://b.test/", medium)] is None and marked[("https://b.test/", low)] is None
