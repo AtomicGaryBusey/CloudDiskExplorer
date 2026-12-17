@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Shadow copies: a removed file found past a sequence-number wrap (2026-12-17)
+- **Fixed:** the note that Windows removed a file from a shadow copy as it made it compared the two MFT sequence
+  numbers as N and N+1, missing NTFS's wrap from 65535 to 1. The volume it is a copy of is also opened once a
+  session, not once a note. The engineering review's D-445 (a low).
+
 ### Photo GPS time: a fraction just short of a second no longer gives a second early (2026-12-17)
 - **Fixed:** a photo's GPS time with seconds such as 59.9999 was given as 59.000, a second early. The seconds are
   rounded to milliseconds as a whole (31.000 for 30.9996); at the end of a minute they stay in it (59.999), as

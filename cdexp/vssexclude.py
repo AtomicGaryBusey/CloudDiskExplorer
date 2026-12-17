@@ -33,11 +33,22 @@ def removed_from_snapshot(session, row) -> str | None:
     try:
         number = int(row["ref"]) & 0xFFFFFFFFFFFF
         snapshot = getattr(volume.fs, "ntfs", volume.fs).mft.get(number).header
-        base = get_volume(session.disk, base_label, keys=getattr(session, "keys", None))
+        # opened once a session: each failed database's reader calls this (the engineering review's D-445)
+        opened = getattr(session, "_vss_bases", None)
+        if opened is None:
+            opened = {}
+            try:
+                session._vss_bases = opened
+            except AttributeError:
+                pass
+        base = opened.get(base_label)
+        if base is None:
+            base = opened[base_label] = get_volume(session.disk, base_label, keys=getattr(session, "keys", None))
         today = getattr(base.fs, "ntfs", base.fs).mft.get(number).header
     except Exception:          # not NTFS, a record that cannot be read: nothing shown either way
         return None
-    if snapshot.Flags & 1 or not today.Flags & 1 or snapshot.SequenceNumber != today.SequenceNumber + 1:
+    # the number after today's, as NTFS counts: past 0xFFFF it goes to 1, not 0 (the engineering review's D-445)
+    if snapshot.Flags & 1 or not today.Flags & 1 or snapshot.SequenceNumber != today.SequenceNumber % 0xFFFF + 1:
         return None
     # An inference from two on-disk values, which a crafted image can set: said as one, with the values, and never
     # used to leave out another note (the commit security review of 9928d11)

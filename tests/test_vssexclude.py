@@ -45,6 +45,18 @@ def test_anything_else_is_not(monkeypatch, snapshot, today, label, row):
     assert vssexclude.removed_from_snapshot(_session(monkeypatch, snapshot, today, label), row) is None
 
 
+def test_a_sequence_number_that_wrapped_and_the_base_volume_opened_once(monkeypatch):
+    """The engineering review's D-445 (2026-12-15): the check was snapshot == today + 1, which misses NTFS's wrap
+    from 0xFFFF to 1; and the base volume was opened on every call (one per failed database)."""
+    session = _session(monkeypatch, {"Flags": 0, "SequenceNumber": 1}, {"Flags": 1, "SequenceNumber": 0xFFFF})
+    opened = []
+    base = _volume("1", {46112: {"Flags": 1, "SequenceNumber": 0xFFFF}})
+    monkeypatch.setattr(vssexclude, "get_volume", lambda disk, label, keys=None: opened.append(label) or base)
+    assert vssexclude.removed_from_snapshot(session, ROW).startswith(
+        "its MFT record is free in this shadow copy with sequence 1, and in use on volume 1 with sequence 65535")
+    assert vssexclude.removed_from_snapshot(session, ROW) is not None and opened == ["1"]
+
+
 def test_a_volume_that_cannot_be_read_gives_no_reason(monkeypatch):
     session = _session(monkeypatch, {"Flags": 0, "SequenceNumber": 19}, {"Flags": 1, "SequenceNumber": 18})
 
