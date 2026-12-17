@@ -285,3 +285,31 @@ def test_a_lost_directory_is_named_with_its_files(images, tmp_path):
     assert coverage["lost directories"] == 1
     assert not [f for f in findings if f["check"] == "lost"]           # its files are named under it, not again
     assert coverage["clusters in use that no file reaches"] == 0
+
+
+def test_with_mirroring_off_the_chains_are_read_from_the_active_fat(images, tmp_path):
+    """The engineering review's D-512 (2026-12-15): with FAT32 mirroring off (BPB_ExtFlags bit 7) the active FAT is
+    the one bits 0-3 name, and Windows keeps only it current; the check read every chain from FAT 1. A cluster in use
+    in the active FAT 2 only is found (a lost chain), and the copies' note names FAT 2 as the one compared with."""
+    copy, base, fat = _damaged(images, tmp_path, "windel-FAT32-before.vhd")
+    table = fat.table(0)
+    free = next(c for c in range(fat.end - 1, 2, -1) if table[c] == 0)
+    _set(fat, base, free, 0x0FFFFFFF, copies=[1])           # in use in FAT 2 only
+    fat.fh.fh.seek(base + 40)
+    fat.fh.fh.write(struct.pack("<H", 0x81))                # mirroring off, FAT 2 active
+    fat.fh.fh.close()
+    findings, coverage = _check(copy)
+    assert coverage["active FAT"] == 2
+    (copies,) = [f for f in findings if f["check"] == "fat-copies"]
+    assert copies["severity"] == "note" and "FAT 1 differs from FAT 2" in copies["detail"]
+    assert any(f["check"] == "lost" and str(free) in f["detail"] for f in findings), findings
+
+
+def test_the_fat32_root_is_capped_as_other_directories_are(images, monkeypatch):
+    """D-512 too: the FAT32 root was read whole, bounded only by the cluster count; every other directory is capped
+    at MAX_DIRECTORY. The root is now, and says so (here with the cap below one cluster)."""
+    with open(images / "windel-FAT32-before.vhd", "rb") as fh:
+        cluster = fatcheck.Fat(Window(fh, _offset(images / "windel-FAT32-before.vhd"))).cluster
+    monkeypatch.setattr(fatcheck, "MAX_DIRECTORY", cluster // 2)
+    findings, _ = _check(images / "windel-FAT32-before.vhd")
+    assert any(f["path"] == "/" and "more than the" in f["detail"] for f in findings), findings

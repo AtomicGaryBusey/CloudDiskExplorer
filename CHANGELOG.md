@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-volume on FAT32: chains read from the active FAT; the root capped (2026-12-17)
+- **Fixed:** with FAT32 mirroring turned off, only the FAT the boot sector names as active is kept current, but
+  `check-volume` read every file's chain from FAT 1, so its chain findings came from a stale table. It reads the
+  active one, as cdexp's reader does, and says which.
+- **Fixed:** the FAT32 root directory is capped at the size FAT allows one directory, as the others are, and a
+  longer chain is reported. The engineering review's D-512 (a low).
+
 ### UDF: the next-unique-ID check compares real IDs; a recovered version reads past a gap (2026-12-17)
 - **Fixed:** `check-volume` on UDF compared the integrity descriptor's next unique ID with the number of entries,
   not the files' own unique IDs, so its "inconsistent" finding almost never appeared. It compares the IDs now.

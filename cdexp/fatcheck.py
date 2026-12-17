@@ -139,15 +139,22 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         findings.append({"check": kind, "severity": severity, "detail": detail, "path": path})
 
     # FAT copies
-    first = fat.table(0)
+    # The FAT the chains are read from: with FAT32 mirroring off, the active one (BPB_ExtFlags bits 0-3), as the
+    # reader takes it (fatfix.py), not FAT 1, which may be stale (the engineering review's D-512)
     mirrored = not (fat.bits == 32 and fat.ext_flags & 0x80)
-    for number in range(1, fat.fats):
+    active = 0 if mirrored or (fat.ext_flags & 0x0F) >= fat.fats else fat.ext_flags & 0x0F
+    first = fat.table(active)
+    if active:
+        coverage["active FAT"] = active + 1
+    for number in range(fat.fats):
+        if number == active:
+            continue
         other = fat.table(number)
         differ = [c for c in range(2, fat.end) if first[c] != other[c]]
         if differ:
             shown = ", ".join(str(c) for c in differ[:10]) + (" ..." if len(differ) > 10 else "")
             finding("fat-copies", "inconsistent" if mirrored else "note",
-                    f"FAT {number + 1} differs from FAT 1 for {len(differ)} cluster(s) ({shown})"
+                    f"FAT {number + 1} differs from FAT {active + 1} for {len(differ)} cluster(s) ({shown})"
                     + ("" if mirrored else ": mirroring is turned off (BPB_ExtFlags), so only the active FAT is "
                                            "kept current"))
     coverage["FATs compared"] = fat.fats
@@ -302,7 +309,13 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         claim("/", chain)
         if problem:
             finding("chain", "inconsistent", f"the root directory's chain {problem}", "/")
-        root = b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain)
+        if len(chain) * fat.cluster > MAX_DIRECTORY:
+            # capped as every other directory is: read whole, a crafted root's chain was bounded only by the
+            # cluster count (the engineering review's D-512). Its first MAX_DIRECTORY bytes are walked
+            finding("chain", "inconsistent", f"the root directory's chain is {len(chain) * fat.cluster} bytes, more "
+                                             f"than the {MAX_DIRECTORY} bytes FAT allows one: its first "
+                                             f"{MAX_DIRECTORY} walked", "/")
+        root = b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain[:MAX_DIRECTORY // fat.cluster or 1])
     else:
         root = fat.read((fat.reserved + fat.fats * fat.fat_sectors) * fat.sector, fat.root_entries * 32)
     log("check-volume: walking the directory tree")
