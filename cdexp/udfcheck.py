@@ -170,7 +170,9 @@ def check(fh, size: int, log=lambda message: None) -> tuple[list[dict], dict]:
             finding("integrity", "note", f"the integrity descriptor counts {said_files} files and {said_dirs} "
                                          f"directories; the tree has {files} and {dirs} (implementations count named "
                                          f"streams and the root differently)")
-    used = max((e.ref for e in entries if e.ref), default=0)
+    # the files' own unique IDs, not their places in the listing (ref): those were compared with a counter of IDs, so
+    # the check almost never fired (the engineering review's D-511)
+    used = max((e.unique_id for e in entries if e.unique_id is not None), default=0)
     coverage["next unique ID"] = next_id
     if kind == 1 and used >= next_id:
         finding("integrity", "inconsistent", f"a file's unique ID ({used}) is at or past the integrity descriptor's "

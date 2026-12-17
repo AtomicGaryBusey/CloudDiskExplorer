@@ -183,3 +183,22 @@ def test_an_open_integrity_descriptor(images, tmp_path):
     findings, coverage = _check(c.close())
     assert coverage["integrity"] == "open"
     assert [f["severity"] for f in findings] == ["note"] and "was not closed" in findings[0]["detail"]
+
+
+def test_the_files_own_unique_ids_are_compared_with_the_next_unique_id(images, tmp_path):
+    """The engineering review's D-511 (2026-12-15): the check compared the highest entry number (its place in the
+    listing, 1, 2, 3 ...) with the integrity descriptor's next unique ID, a counter of IDs, so it almost never fired.
+    The files' File Entry unique IDs are compared: a next unique ID above the entry count but not above every file's
+    own ID is inconsistent."""
+    from cdexp import udf
+
+    fs = udf.UdfFS(_volume(images / "udf-streams-win11-201.vhd").fh)
+    live = [e for e in fs.entries() if not e.deleted]
+    highest = max(e.unique_id for e in live)
+    assert highest > len(live), (highest, len(live))           # the fixture can tell the two apart
+    c = Copy(images, tmp_path, "udf-streams-win11-201.vhd")
+    at, lvid = c.lvid()
+    struct.pack_into("<Q", lvid, 40, highest)                  # above the count, at the highest file's ID
+    c.write(at, _seal(lvid))
+    findings, _ = _check(c.close())
+    assert any(f"a file's unique ID ({highest}) is at or past" in f["detail"] for f in findings), findings

@@ -358,3 +358,17 @@ def test_every_version_of_an_entry_has_its_time(disc, capsys):
     de = next(r for r in rows if r["path"] == "/de")
     assert [s.split("modified ")[1][:19] for s in de["version_times"].split(" | ")] == [
         "2015-03-24T20:54:42", "2015-03-24T20:54:42", "2015-03-24T20:58:06"]
+
+
+def test_an_unrecorded_extent_reads_as_zeros_and_the_rest_follows():
+    """The engineering review's D-511 (2026-12-15): chunks() returned at the first extent with no recorded data, so
+    a recovered version stopped there. It reads as zeros, as UDF does, and the extents after it follow."""
+    import io
+    import types
+
+    from cdexp import udfhistory
+
+    fs = types.SimpleNamespace(fh=io.BytesIO(b"A" * 8 + b"B" * 8))
+    version = udfhistory.Version(offset=0, unique_id=1, is_dir=False, size=20, times={},
+                                 runs=[(0, 8), (None, 4), (8, 8)], embedded=None)
+    assert udfhistory.read(fs, version) == b"A" * 8 + bytes(4) + b"B" * 8

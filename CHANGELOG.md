@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### UDF: the next-unique-ID check compares real IDs; a recovered version reads past a gap (2026-12-17)
+- **Fixed:** `check-volume` on UDF compared the integrity descriptor's next unique ID with the number of entries,
+  not the files' own unique IDs, so its "inconsistent" finding almost never appeared. It compares the IDs now.
+- **Fixed:** `udf-history` stopped a recovered file version at its first extent with no recorded data. That extent
+  reads as zeros, as UDF does, and the rest follows. The engineering review's D-511 (a low).
+
 ### APFS: an extended attribute whose name is not UTF-8 no longer ends a folder's listing (2026-12-17)
 - **Fixed:** on an APFS volume, a folder holding an extended attribute whose name was not valid UTF-8 stopped the
   listing (the firmlink check read every attribute's name outside the per-entry error handling). The name's odd

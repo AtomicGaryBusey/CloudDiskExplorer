@@ -90,6 +90,7 @@ class Entry:
     embedded: bytes | None = None
     streams: list[Stream] = field(default_factory=list)
     fe_offset: int | None = None              # byte offset of its (Extended) File Entry, one block
+    unique_id: int | None = None              # its File Entry's unique ID (ref is only its place in the listing)
     dir_runs: list = field(default_factory=list)   # a directory's data (its file identifiers), as `runs`
     structures: list = field(default_factory=list)  # (what, byte offset, length): its stream directory and extended
                                                     # attribute file, where they were read
@@ -765,7 +766,7 @@ class UdfFS:
             fe_offset = self._address(icb[2], icb[1])
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
                 out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted,
-                                 fe_offset=fe_offset, **times))
+                                 fe_offset=fe_offset, unique_id=_unique_id(child_fe), **times))
                 out[-1].streams = self._all_streams(child_fe, child, deleted)
                 out[-1].structures = self._structures(child_fe)
                 try:
@@ -780,7 +781,8 @@ class UdfFS:
                     self._walk(child_fe, child_ref, child, out, seen, depth + 1)
                 continue
             entry = Entry(child, name, "symlink" if file_type == FILE_SYMLINK else "file", info_len,
-                          attributes=characteristics, deleted=deleted, fe_offset=fe_offset, **times)
+                          attributes=characteristics, deleted=deleted, fe_offset=fe_offset,
+                          unique_id=_unique_id(child_fe), **times)
             entry.streams = self._all_streams(child_fe, child, deleted)
             entry.structures = self._structures(child_fe)
             try:

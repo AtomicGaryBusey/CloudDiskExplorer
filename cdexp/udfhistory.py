@@ -259,9 +259,16 @@ def chunks(fs, version: Version, piece: int = 1 << 20):
         return
     left = version.size
     for offset, length in version.runs:
-        if offset is None or left <= 0:
+        if left <= 0:
             return
         length = min(length, left)
+        if offset is None:
+            # an extent not recorded: zeros, as UDF reads it, and the rest after it (it ended the version here: the
+            # engineering review's D-511)
+            for at in range(0, length, piece):
+                yield bytes(min(piece, length - at))
+            left -= length
+            continue
         for at in range(0, length, piece):
             fs.fh.seek(offset + at)
             data = fs.fh.read(min(piece, length - at))
