@@ -131,7 +131,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: Add close() to LvmDisk/MdDisk that closes _kept as LdmDisk does. Raise MdError for a missing RAID10 member.
 - [x] **D-523** (partly; fixed, see CHANGELOG 2026-12-17): archive/cab.py:_cstring returns end+1 == 0 when no NUL is found, so the folder table is then parsed from offset 0 (garbage folders on a crafted header). _Bits.ensure feeding zeros past the data is documented as deliberate (feed(): zeros stand in for bytes not yet given). Decoding is bounded by `unpacked` and every LZX symbol emits at least one byte, so the infinite-loop claim does not hold.
   Fix: Raise ArchiveError in _cstring when no NUL is found.
-- [ ] **D-525** (partly): archive/stream.py:IndexedGzip.read sets _size = self.pos after a short read even when pos was seeked past the true end, so a seek past EOF then a read records a size that is too large (unless indexed_gzip raises on that seek, which I did not test). archive/check.py tests `fs.password and ...`, so an empty-string password leaves encrypted members 'unchecked'.
+- [x] **D-525** (partly; fixed, see CHANGELOG 2026-12-17): archive/stream.py:IndexedGzip.read sets _size = self.pos after a short read even when pos was seeked past the true end, so a seek past EOF then a read records a size that is too large (unless indexed_gzip raises on that seek, which I did not test). archive/check.py tests `fs.password and ...`, so an empty-string password leaves encrypted members 'unchecked'.
   Fix: Set _size only when the read started at or before the known data end (or from the decoder's reported length). Use `fs.password is not None`.
 
 ### Architecture, performance, leaks and test blind spots

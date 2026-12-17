@@ -1476,3 +1476,25 @@ def test_a_cabinet_name_without_its_nul_is_refused():
     assert cab._cstring(b"prev.cab\0next", 0) == ("prev.cab", 9)
     with pytest.raises(ArchiveError, match="no NUL"):
         cab._cstring(b"prev.cab without its end", 0)
+
+
+def test_an_empty_password_is_tried_and_a_read_past_the_end_sets_no_size(tmp_path):
+    """The engineering review's D-525 (2026-12-15): check-archive tested `fs.password and ...`, so an empty password
+    (a real one, for an archive encrypted with it) left every encrypted member "unchecked"; and IndexedGzip.read
+    took a read that found nothing, from past the end, for the end, recording a size too large."""
+    import types
+    import zlib
+
+    from cdexp.archive import Member
+    from cdexp.archive.stream import IndexedGzip
+
+    data = b"secret"
+    member = Member("a.txt", "file", len(data), 1, info={"encrypted": "ZipCrypto", "crc32": zlib.crc32(data)})
+    fs = types.SimpleNamespace(entries=lambda: [member], problems=[], kind="zip", password="", decrypts=True,
+                               open=lambda m: io.BytesIO(data))
+    row, = [r for r in check(fs) if r["path"] != "(archive)"]
+    assert row["status"] == "ok", row
+    gz = IndexedGzip.__new__(IndexedGzip)
+    gz.gz = types.SimpleNamespace(seek=lambda at: at, read=lambda n: b"")
+    gz._size, gz.pos, gz._save = None, 10_000, lambda at_least=1: None
+    assert gz.read(100) == b"" and gz._size is None

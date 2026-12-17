@@ -643,7 +643,10 @@ class IndexedGzip(io.RawIOBase):
         except Exception as exc:
             raise ArchiveError(f"corrupt compressed data: {exc}") from None
         self.pos += len(data)
-        if len(data) < n and self._size is None:   # the end of the stream: the index now covers all of it
+        # the end of the stream, reached by this read: the index now covers all of it. A read that found nothing,
+        # from past the end (a seek beyond it), says nothing of where it is: it set a size too large (the
+        # engineering review's D-525)
+        if 0 < len(data) < n and self._size is None:
             self._size = self.pos
         self._save(at_least=1 if len(data) < n else 8)   # every 8 new points (128 MiB), and at the end
         return data

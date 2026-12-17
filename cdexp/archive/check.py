@@ -113,7 +113,7 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
         stored = member.info.get("crc32")
         if stored is not None:
             row["stored_crc"] = f"{stored:08x}"
-        if member.info.get("encrypted") and not (fs.password and getattr(fs, "decrypts", False)):
+        if member.info.get("encrypted") and not (fs.password is not None and getattr(fs, "decrypts", False)):
             yield {**row, "status": "unchecked", "detail": f"encrypted ({member.info['encrypted']})"}
             continue
         if member.info.get("split"):

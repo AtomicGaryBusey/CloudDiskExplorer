@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-archive: an empty password is a password; a .tar.gz's size not set from a read past its end (2026-12-17)
+- **Fixed:** an archive encrypted with an empty password, unlocked with it, still had every encrypted member
+  reported "unchecked" by `check-archive`. They are checked.
+- **Fixed:** in a large .tar.gz, a read that started past the end of the data and found nothing recorded the stream's
+  size as that position, too large. Only a read that reaches the end sets it. The engineering review's D-525 (a low).
+
 ### Cabinets: a header name without its end is refused (2026-12-17)
 - **Fixed:** a cabinet (.cab) whose header named its previous or next cabinet without the closing NUL had its folder
   table read from the start of the header: folders made of the header's own bytes. It is refused as damaged. The
