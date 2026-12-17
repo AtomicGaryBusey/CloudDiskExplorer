@@ -928,3 +928,14 @@ def test_a_btm_store_with_an_odd_name_a_spaced_url_or_an_infinite_date_is_read()
                  if r.get("identifier") == "2.com.example.myapp"]
     assert record["path"] == "/Applications/My App.app"
     assert P.cocoa_ns(float("inf")) is None and P.cocoa_ns(float("nan")) is None and P.cocoa_ns(1.0) is not None
+
+
+def test_an_allow_file_linked_with_dot_dot_is_followed(tmp_path, monkeypatch):
+    """The engineering review's D-430 (2026-12-15): macsched._resolve joined a relative link to its folder and looked
+    the result up as it was, so ../../etc/cron.allow (from /private/var/at) was never found and the note said its
+    target was not on the volume. The joined path is normalised."""
+    result = _with_links(tmp_path, monkeypatch, {"/private/etc/cron.allow": b"eve\n"},
+                         {"/private/var/at/cron.allow": "../../etc/cron.allow"})
+    rows = {(r["kind"], r["label"]): r for r in result.rows}
+    eve = rows[("cron allow", "eve")]
+    assert eve["disabled"] == "allowed to use cron" and "not on this volume" not in eve["note"]

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence (macOS): a cron or at file linked with ../ is followed (2026-12-17)
+- **Fixed:** on a Mac image, a `cron.allow`, `cron.deny`, `at.allow` or `at.deny` that is a relative link climbing
+  folders (`../../etc/cron.allow`) was said to lead off the volume, and its users were not read. The link is now
+  followed. The engineering review's D-430 (a low).
+
 ### carve: a manifest row that cannot be written leaves no file without it (2026-12-17)
 - **Fixed:** a carved file's manifest row was written after the copy's clean-up ended, so if writing it failed (a
   full disk, say), the file stayed in the output folder without a whole row. It is removed now, and the error says

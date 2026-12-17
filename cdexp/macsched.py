@@ -34,6 +34,7 @@ Legacy Background Tasks on, false with it off: both seen on that Mac).
 from __future__ import annotations
 
 import datetime
+import posixpath
 import re
 
 from . import files, linuxpersist as L, persistence as P
@@ -190,7 +191,9 @@ def _resolve(reader: _MacReader, row):
         if row["kind"] != "symlink":
             return row, path
         target = row["link"] or ""
-        path = target if target.startswith("/") else f"{path.rsplit('/', 1)[0]}/{target}"
+        # normalised: the index holds /etc/cron.allow, never /usr/lib/cron/../../etc/cron.allow, so a relative link
+        # was said to lead off the volume (the engineering review's D-430)
+        path = posixpath.normpath(target if target.startswith("/") else f"{path.rsplit('/', 1)[0]}/{target}")
         row = reader.live(path)
     return None, f"more than {MAX_HOPS} links"
 
