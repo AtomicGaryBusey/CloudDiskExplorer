@@ -218,6 +218,10 @@ def decompress(data: bytes, size: int) -> bytes:
                 recent = [offset, recent[0], recent[1]]
             if offset <= 0 or offset > len(out):
                 raise LzxError("match offset outside the output")
+            if len(out) + length > block_end:
+                # a match never crosses its block's end (wimlib refuses one): past it, every later block began that
+                # much late (the engineering review's D-516)
+                raise LzxError("a match runs past its block's end")
             start = len(out) - offset
             for i in range(length):
                 out.append(out[start + i])

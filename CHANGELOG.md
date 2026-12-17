@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### LZX: a match past its block's end is refused (2026-12-17)
+- **Fixed:** in an LZX-compressed chunk (Windows `compact /exe:lzx` files, WIM), a match running past the end of
+  its block was copied, and every later block began that much late. It is refused, as wimlib refuses it. Another part
+  of the engineering review's D-516 (a low).
+
 ### LZBITMAP: a stream cut short is an error, not its end (2026-12-17)
 - **Fixed:** an Apple LZBITMAP stream (APFS compressed files, unified logs) cut short after a chunk was taken as
   ended, and what it had decoded was returned as the whole; a stored chunk read short was kept as it came. Both are

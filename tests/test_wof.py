@@ -68,3 +68,28 @@ def test_corrupt_streams_fail_cleanly(monkeypatch):
 
     monkeypatch.setattr(sys, "argv", ["fuzz_wof", "300", "5"])
     assert fuzz_wof.main() == 0
+
+
+def _lzx_bits(fields):
+    """An LZX bitstream: (value, width) pairs, most significant bit first, in 16-bit little-endian words."""
+    bits = "".join(format(v, f"0{w}b") for v, w in fields)
+    bits += "0" * (-len(bits) % 16)
+    return b"".join(int(bits[i:i + 16], 2).to_bytes(2, "little") for i in range(0, len(bits), 16))
+
+
+def test_an_lzx_match_past_its_blocks_end_is_refused():
+    """The engineering review's D-516 (2026-12-15): a match running past its block's end was copied, and every later
+    block began that much late. wimlib refuses one; so does lzx.decompress. Here a verbatim block of 2 bytes holds
+    'A' and then a match of 3 (recent offset 1)."""
+    def lengths(entries, changed):
+        # a pre-code of symbols 0 (no change) and 16 (0 -> 1), each 1 bit; then one symbol per entry
+        pre = [(1 if s in (0, 16) else 0, 4) for s in range(20)]
+        return pre + [(1 if i in changed else 0, 1) for i in range(entries)]
+
+    fields = [(1, 3), (0, 1), (2, 16)]                                   # verbatim, a block of 2 bytes
+    fields += lengths(256, {65})                                         # literal 'A': 1 bit
+    fields += lengths(lzx.NUM_MAIN_SYMS - 256, {1})                      # slot 0, length header 1: 1 bit
+    fields += [(1, 4)] + [(0, 4)] * 19 + [(0, 1)] * lzx.NUM_LEN_SYMS     # no length code
+    fields += [(0, 1), (1, 1)]                                           # 'A', then the match of 3
+    with pytest.raises(lzx.LzxError, match="past its block's end"):
+        lzx.decompress(_lzx_bits(fields), 4)
