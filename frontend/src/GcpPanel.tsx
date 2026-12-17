@@ -21,6 +21,8 @@ import {
 } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
 import { api, ApiError, type GcpLeftover, type GcpOpened, type GcpProject, type GcpResource, type Job } from "./api";
+import { matchesSearch } from "./format";
+import { ResourceSearch } from "./ResourceSearch";
 
 type Dialogs = { kind: "open"; resource: GcpResource } | { kind: "close"; name: string; opened: GcpOpened } | { kind: "preserve"; name: string; opened: GcpOpened } | null;
 
@@ -64,6 +66,7 @@ export function GcpPanel({
   const [note, setNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null);
+  const [search, setSearch] = useState("");
 
   const loadOpened = useCallback(async () => {
     try {
@@ -129,8 +132,9 @@ export function GcpPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, loadOpened]);
 
+  const found = (resources ?? []).filter((r) => matchesSearch(r.name, search));
   const groups = new Map<string, GcpResource[]>();
-  for (const r of resources ?? []) {
+  for (const r of found) {
     const key = r.instance ? `VM instance ${r.instance}` : "";
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
@@ -257,6 +261,9 @@ export function GcpPanel({
           <b>Disks and snapshots</b>
           {loading && <Spinner size="extra-tiny" label="Listing…" labelPosition="after" />}
           {resources?.length === 0 && <span className="tree-hint">None in this project.</span>}
+          {!!resources?.length && (
+            <ResourceSearch value={search} onChange={setSearch} shown={found.length} total={resources.length} noun="disks and snapshots" />
+          )}
           {[...groups.entries()]
             .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
             .map(([group, list]) => (

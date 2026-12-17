@@ -544,7 +544,10 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
   logfile, index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**, and
   check-image from **Check image…** on an EnCase image),
   whose results can be saved byte for byte as the CLI prints them, and an Azure view for `azure disks`,
-  `open`, `renew`, `preserve` and `close` (AWS and Google Cloud views likewise, with `preserve`).
+  `open`, `renew`, `preserve` and `close` (AWS and Google Cloud views likewise, with `preserve`). Each view's
+  list of disks, volumes and snapshots has a search box: what is typed is found anywhere in a name, in any case
+  (on AWS, in the Name tag or the ID), the list narrows to those, and a search nothing matches says "No results
+  found".
 
 Everything the command line does, the GUI does too ([parity table](docs/reference/gui-api.md#parity-with-the-command-line)).
 

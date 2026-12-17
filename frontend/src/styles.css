@@ -882,3 +882,16 @@ body {
 .masked input {
   -webkit-text-security: disc;
 }
+/* the cloud panels' search box (ResourceSearch.tsx) */
+.resource-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.resource-search .fui-SearchBox {
+  max-width: 100%;
+}
+.resource-search .no-results {
+  padding: 10px 4px;
+  color: var(--colorNeutralForeground2);
+}

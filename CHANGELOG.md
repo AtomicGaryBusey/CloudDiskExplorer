@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: search the AWS, Azure and Google Cloud lists by name (2026-12-17)
+- **Added:** a search box above each cloud view's list of volumes, disks and snapshots. What is typed is found
+  anywhere in a name, in any case (on AWS, in the Name tag or the volume or snapshot ID, as the list shows them);
+  the list narrows to those, says how many of all match, and says "No results found" when none does. Clearing it
+  shows them all. Checked in a browser on fixed lists (the GUI sweep's new `cloud_search` step, both window sizes)
+  and live on a Google Cloud project.
+
 ### carve on Windows: an app capability entry on AppData stays refused; the tests move their temp folder (2026-12-17)
 - **Changed (tests):** on a Windows profile whose AppData carries an AppContainer capability entry with full
   control, carve refuses to stage there, which the owner chose to keep. pytest's own temporary folder is under

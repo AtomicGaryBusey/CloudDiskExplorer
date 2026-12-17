@@ -129,3 +129,10 @@ export function stampedFolder(home: string, disk: string, what?: string): string
 export const azureOpenedName = (o: { snapshot?: string; blob?: { account: string; container: string; blob: string } }) =>
   o.snapshot ? o.snapshot.split("/").pop() ?? o.snapshot
     : o.blob ? `${o.blob.account}/${o.blob.container}/${o.blob.blob}` : "(not known)";
+
+// The cloud panels' search: the text typed, found anywhere in a name, letters in any case. Spaces at its ends are
+// left out (pasted with a name, most often); an empty search matches everything.
+export function matchesSearch(name: string, search: string): boolean {
+  const wanted = search.trim().toLowerCase();
+  return wanted === "" || name.toLowerCase().includes(wanted);
+}

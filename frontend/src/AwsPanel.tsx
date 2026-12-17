@@ -20,6 +20,8 @@ import {
 } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
 import { api, type AwsIdentity, type AwsOpened, type AwsResource, type Job } from "./api";
+import { matchesSearch } from "./format";
+import { ResourceSearch } from "./ResourceSearch";
 
 type Dialogs = { kind: "open"; resource: AwsResource } | { kind: "close"; name: string; opened: AwsOpened } | { kind: "preserve"; name: string; opened: AwsOpened } | null;
 
@@ -49,6 +51,7 @@ export function AwsPanel({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null);
+  const [search, setSearch] = useState("");
 
   const loadOpened = useCallback(async () => {
     try {
@@ -98,8 +101,11 @@ export function AwsPanel({
     if (running === 0) loadOpened();
   }, [running, loadOpened]);
 
+  // what the list shows of each: its Name tag and its ID, so either can be searched for
+  const label = (r: AwsResource) => (r.name ? `${r.name} (${r.id})` : r.id);
+  const found = (resources ?? []).filter((r) => matchesSearch(label(r), search));
   const instances = new Map<string, AwsResource[]>();
-  for (const r of resources ?? []) {
+  for (const r of found) {
     const key = r.instance ? `${r.instance}${r.instance_name ? ` (${r.instance_name})` : ""}` : "";
     instances.set(key, [...(instances.get(key) ?? []), r]);
   }
@@ -209,6 +215,9 @@ export function AwsPanel({
           <b>Volumes and snapshots</b>
           {loading && <Spinner size="extra-tiny" label="Listing…" labelPosition="after" />}
           {resources?.length === 0 && <span className="tree-hint">None in this region.</span>}
+          {!!resources?.length && (
+            <ResourceSearch value={search} onChange={setSearch} shown={found.length} total={resources.length} noun="volumes and snapshots" />
+          )}
           {[...instances.entries()]
             .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
             .map(([instance, list]) => (
@@ -216,7 +225,7 @@ export function AwsPanel({
                 <span className="tree-hint">{instance ? `Instance ${instance}` : "Not attached to an instance"}</span>
                 {list.map((r) => (
                   <div className="azure-row" key={r.id}>
-                    <span className="name">{r.name ? `${r.name} (${r.id})` : r.id}</span>
+                    <span className="name">{label(r)}</span>
                     <span className="meta">
                       {r.kind} · {r.sizeGb} GiB · {r.state}
                       {r.encrypted ? " · encrypted" : ""}

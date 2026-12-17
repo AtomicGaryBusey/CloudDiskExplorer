@@ -19,7 +19,8 @@ import {
   Tooltip,
 } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ArrowSync16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
-import { azureOpenedName } from "./format";
+import { azureOpenedName, matchesSearch } from "./format";
+import { ResourceSearch } from "./ResourceSearch";
 import { api, type AzureOpened, type AzureResource, type AzureSubscription, type Job } from "./api";
 
 type Dialogs =
@@ -52,6 +53,7 @@ export function AzurePanel({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null);
+  const [search, setSearch] = useState("");
 
   const loadOpened = useCallback(async () => {
     try {
@@ -175,7 +177,16 @@ export function AzurePanel({
           <b>Disks and snapshots</b>
           {loading && <Spinner size="extra-tiny" label="Listing…" labelPosition="after" />}
           {resources?.length === 0 && <span className="tree-hint">None in this subscription.</span>}
-          {(resources ?? []).map((r) => (
+          {!!resources?.length && (
+            <ResourceSearch
+              value={search}
+              onChange={setSearch}
+              shown={resources.filter((r) => matchesSearch(r.name, search)).length}
+              total={resources.length}
+              noun="disks and snapshots"
+            />
+          )}
+          {(resources ?? []).filter((r) => matchesSearch(r.name, search)).map((r) => (
             <div className="azure-row" key={r.id}>
               <span className="name">{r.name}</span>
               <span className="meta">

@@ -1707,7 +1707,63 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    def step_cloud_search(self, page):
+        """The search above each cloud panel's list (ResourceSearch.tsx), on lists the browser is handed (no sign-in, no
+        cloud call): a part of one name, in another case, leaves only that one; a search nothing holds says "No
+        results found"; clearing it shows all again. AWS is searched by a volume's ID too, as its list shows it."""
+        def answer(body):     # Playwright gives a handler of two arguments the request too: one taking the route only
+            return lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+        aws = [{"kind": k, "id": i, "name": n, "sizeGb": 8, "state": "completed" if k == "snapshot" else "available",
+                "encrypted": False, "instance": None, "instance_name": None}
+               for k, i, n in (("snapshot", "snap-0aaa1111", "web-server-backup"), ("volume", "vol-0bbb2222", "db-data"),
+                               ("snapshot", "snap-0ccc3333", None))]
+        azure = [{"kind": k, "id": f"/subscriptions/s/{n}", "name": n, "resourceGroup": "rg", "location": "westus2",
+                  "osType": None, "sizeGb": 30, "state": "Unattached", "vm": None, "source": None}
+                 for k, n in (("disk", "Finance-OS-disk"), ("snapshot", "finance-snap-0412"), ("disk", "hr-data"))]
+        gcp = [{"kind": k, "name": n, "zone": "us-central1-a", "sizeGb": 10, "state": "READY", "instance": None,
+                "source": None, "encrypted": False}
+               for k, n in (("disk", "build-agent-1"), ("snapshot", "build-agent-1-snap"), ("disk", "mail-store"))]
+        for pattern, body in (("**/api/aws/profiles", {"profiles": ["test"], "default": "test"}),
+                              ("**/api/aws/identity?*", {"account": "000000000000", "arn": "arn:aws:iam::0:user/t",
+                                                         "profile": "test", "region": "us-east-2"}),
+                              ("**/api/aws/resources?*", {"region": "us-east-2", "resources": aws}),
+                              ("**/api/aws/opened", {}), ("**/api/azure/opened", {}), ("**/api/gcp/opened", {}),
+                              ("**/api/azure/subscriptions", [{"id": "s", "name": "Test subscription", "isDefault": True}]),
+                              ("**/api/azure/resources?*", azure),
+                              ("**/api/gcp/projects", {"projects": [{"id": "test-project", "name": None, "number": None}],
+                                                       "default": "test-project"}),
+                              ("**/api/gcp/resources?*", {"project": "test-project", "resources": gcp}),
+                              ("**/api/gcp/leftovers?*", [])):
+            page.route(pattern, answer(body))
+        for panel, typed, left, total in (("AWS", "SERVER", ["web-server-backup (snap-0aaa1111)"], 3),
+                                          ("AWS", "0bbb", ["db-data (vol-0bbb2222)"], 3),
+                                          ("Azure", "FINANCE", ["Finance-OS-disk", "finance-snap-0412"], 3),
+                                          ("Google Cloud", "agent-1-S", ["build-agent-1-snap"], 3)):
+            page.get_by_role("button", name=panel, exact=True).first.click()
+            nav = page.get_by_role("navigation", name=panel, exact=True)
+            box = nav.get_by_role("searchbox")
+            box.wait_for(timeout=20000)
+            box.fill(typed)
+            page.wait_for_timeout(300)
+            self.shot(page, f"cloud-search-{panel.lower().replace(' ', '-')}-found")
+            names = [n.inner_text() for n in nav.locator(".azure-row .name").all()]
+            self.record("cloud_search", f"{panel}: searching {typed!r} leaves only the names holding it", names == left,
+                        f"{names}")
+            self.record("cloud_search", f"{panel}: it says how many of the {total} match",
+                        nav.get_by_text(f"{len(left)} of {total} match").count() == 1)
+            box.fill("no-such-thing")
+            page.wait_for_timeout(300)
+            self.shot(page, f"cloud-search-{panel.lower().replace(' ', '-')}-none")
+            self.record("cloud_search", f"{panel}: a search nothing holds says no results found",
+                        nav.locator(".azure-row .name").count() == 0
+                        and nav.get_by_text(re.compile("^No results found")).count() == 1)
+            box.fill("")
+            page.wait_for_timeout(300)
+            self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
+                        nav.locator(".azure-row .name").count() == total)
+
+    STEPS = ["folder", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
