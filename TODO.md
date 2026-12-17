@@ -227,6 +227,35 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 - [ ] **D-526**: sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [ ] **D-807**: the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 
+## The MCP server's round r1217 (scored 2026-12-17; the owner to choose)
+
+Evidence is in the MCP session's score r1217, section 4b (~/CloudDiskExplorer-evaldata/scores/r1217). It was run on
+the deployed stable-20261215b: asked findings 99.4%, no leaks, no invented facts. The r1216 continuation times and
+zone labels landed. Items marked (r1216) were already left for later there.
+- **Clock verdicts:** one verdict per stretch with the offset to apply, not a logged and an inferred step for one
+  stretch; inferred steps at a boot marked as ordering artefacts where the next logged change explains them.
+  browser-history `--clock-corrected` rows in an inferred window marked, and guest_clock's measured correction
+  offered.
+- **browser-history:** IE visits still twice (UTC and local copies) with same_as excluded; same_as not set on kind
+  search rows; Chrome search_terms empty when the term is in the URL's fragment.
+- **mail:** per_store gives each store's path once with its number; the identifier in the default columns; whether
+  a Sent message's attachments were stripped; Drafts' orphan wording against "deleted (X-Mozilla-Status)".
+- **exFAT:** atimes written by macOS earlier than btime flagged as implausible (r1216: a note on macOS atimes).
+- **Linux:** a logins summary of successful authentications per address; boots without a year, duplicated across
+  kern.log and syslog, wtmp's 2019 boot missing (r1216); ext-deleted mixing times and text, and generations of one
+  inode as many rows (r1216); persistence without ctime and without a pointer to account-based persistence.
+- **UDF:** a renamed deleted folder under both names with null times, no link between them (r1216); `stat /` all null.
+- **FAT and disks:** an at: volume's index says "0 names" with no word of the overwritten FAT; check-disk's region
+  not placed in the old file system; EWF media type 0x11 unnamed (r1216); nonzero-map's not_live run unclassified;
+  check-disk's "--extract" and "-v at:" wording; owner for all unread sectors at once.
+- **Windows:** launched paths as a list (r1216); WebCache transaction logs replayed; two network tools' settings
+  files not parsed; prefetch name patterns that matched no file not said; a user-deletion view of the journal and a
+  by-folder fold; hard links in lifecycle names as a flag; recycled folders' contents and their journal names.
+- **Forte Agent, MACs, IRC:** forte-agent's server joins news and mail servers; a vendor for event MACs (as for
+  BSSIDs); an IRC own-nick column; "truncated-times" noisy on installer files.
+- **diff:** `--under` naming a file returns 0 rows silently; without deleted, moves read as added; hashing only
+  changed files (r1216); .fseventsd counted as noise though it shows a Mac mounted the drive.
+
 ## The MCP server's round r1216 (the owner's choices, 2026-12-15)
 
 Evidence (run, case, call numbers) is in the MCP session's score r1216, section 4b. Agent-visible wording names no
