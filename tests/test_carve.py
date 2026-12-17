@@ -451,3 +451,46 @@ def test_photorecs_crlf_output_is_kept_with_plain_line_ends(tmp_path):
     crlf.write_text("import sys\nsys.stdout.buffer.write(b'line one\\r\\nline two\\r\\n')\n", encoding="utf-8")
     code, tail = carve.run_photorec([sys.executable, str(crlf)], tmp_path, None, lambda m: None)
     assert code == 0 and tail == "line one\nline two\n"
+
+
+@needs_photorec
+@pytest.mark.parametrize("fails_at", [1, 2])
+def test_a_copy_that_fails_leaves_no_file_without_its_manifest_row(env, capsys, monkeypatch, fails_at):
+    """Codex's staging review (2026-12-16), gap 2: a carved file's copy was created in the output folder before it was
+    checked, and a failed check left it there with no manifest row. It is removed; every file left has its row.
+    Here the first carved file's copy fails, then the second's (after one good copy and its row)."""
+    monkeypatch.setattr(cli, "CACHE", env / "staging")
+    data, _ = _laid_out(_pictures())
+    image = env / "raw.img"
+    image.write_bytes(bytes(data))
+    real, calls = carve.hash_file, []
+
+    def hash_file(path):
+        found = real(path)
+        calls.append(path)
+        return {**found, "sha256": "0" * 64} if len(calls) == fails_at else found
+
+    monkeypatch.setattr(carve, "hash_file", hash_file)
+    with pytest.raises(SystemExit):
+        cli.main(["carve", str(image), "--out", str(env / "out")])
+    capsys.readouterr()
+    copied = {p.name for p in (env / "out").rglob("*") if p.is_file() and p.name != "cdexp-manifest.csv"}
+    manifest = env / "out" / "cdexp-manifest.csv"
+    listed = {Path(r["output"]).name for r in csv.DictReader(io.StringIO(manifest.read_text(encoding="utf-8-sig")))} \
+        if manifest.exists() else set()
+    assert copied == listed and len(copied) == fails_at - 1, (copied, listed)
+
+
+@needs_photorec
+def test_a_staging_folder_that_cannot_be_wholly_removed_is_said(env, capsys, monkeypatch):
+    """Gap 3: remove_tree's list of what it could not delete was dropped, so a carve could end leaving a raw copy of
+    its input in the cache, unsaid. It is said, in the log and the result's notes."""
+    monkeypatch.setattr(cli, "CACHE", env / "staging")
+    data, _ = _laid_out(_pictures())
+    image = env / "raw.img"
+    image.write_bytes(bytes(data))
+    real = carve.remove_tree
+    monkeypatch.setattr(carve, "remove_tree", lambda path: real(path) or [f"{path}/input.raw: in use"])
+    cli.main(["carve", str(image), "--out", str(env / "out")])
+    err = capsys.readouterr().err
+    assert "not wholly removed" in err and "input.raw: in use" in err

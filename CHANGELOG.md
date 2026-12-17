@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: a failed copy leaves nothing behind; a staging folder left behind is said (2026-12-16)
+- **Fixed:** a carved file whose copy into the output folder failed its hash check was left there with no row in the
+  manifest. It is removed now, so every file in the output folder has its row.
+- **Fixed:** when the private staging folder (which holds a copy of the carve's input) could not be wholly removed
+  at the end, nothing said so. It is said now, with what was left. Codex's staging review of 2026-12-16, gaps 2 and 3.
+
 ### Linux network: older NetworkManager files give their MAC address and Wi-Fi name (2026-12-16)
 - **Fixed:** a NetworkManager connection file written by an older version, with sections named `[802-3-ethernet]`
   or `[802-11-wireless]`, gave no MAC address and no Wi-Fi network name in `network`. Those section names are read

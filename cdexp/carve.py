@@ -319,6 +319,7 @@ def run(session, opts, log, out_dir: Path):
     root = Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
     private.make_dirs(root)
     staging = Path(tempfile.mkdtemp(prefix="cdexp-carve-", dir=root))
+    leftovers: list[str] = []
     started = time.perf_counter()
     try:
         # Free space known and enough for the copy before any of it is written, else no carve (C4: fail closed)
@@ -378,12 +379,21 @@ def run(session, opts, log, out_dir: Path):
                 else:
                     private.make_dirs(target.parent)
                     out = private.create(target)
-                with out, open(c.path, "rb") as src:
-                    while chunk := src.read(PIECE):
-                        copy.update(chunk)
-                        out.write(chunk)
-                if copy.hexdigest() != c.hashes["sha256"]:
-                    raise CarveError(f"{c.name} changed while it was copied from the staging folder")
+                try:
+                    with out, open(c.path, "rb") as src:
+                        while chunk := src.read(PIECE):
+                            copy.update(chunk)
+                            out.write(chunk)
+                    if copy.hexdigest() != c.hashes["sha256"]:
+                        raise CarveError(f"{c.name} changed while it was copied from the staging folder")
+                except BaseException:
+                    # the copy made, and not to be left in the output folder without its manifest row: removed
+                    # through the held folder where there is one (Codex's staging review, 2026-12-16, gap 2)
+                    if anchor is not None:
+                        anchor.remove(parts)
+                    else:
+                        target.unlink(missing_ok=True)
+                    raise
                 disk_runs = ";".join(f"{base + o}+{n}" for o, n in c.runs) if base is not None and c.runs else None
                 volume_runs = ";".join(f"{o}+{n}" for o, n in c.runs) if volume is not None and c.runs else None
                 thumbnail = c.name.startswith("t")
@@ -402,7 +412,13 @@ def run(session, opts, log, out_dir: Path):
         finally:
             manifest.close()
     finally:
-        remove_tree(staging)        # cdexp's own folder, made above: nothing else is in it
+        # cdexp's own folder, made above: nothing else is in it. What will not go is said, not dropped: a raw copy of
+        # the input may be among it (Codex's staging review, 2026-12-16, gap 3)
+        left = remove_tree(staging)
+        if left:
+            log(f"warning: the staging folder {staging} was not wholly removed ({len(left)} left, among them "
+                f"{left[0]}): delete it by hand")
+            leftovers.extend(left)
     result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
                         {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
                          "command": argv, "input": where, "bytes": size,
@@ -428,4 +444,7 @@ def run(session, opts, log, out_dir: Path):
                             f"offsets: a carved file's runs are the volume's; one that ran on into allocated space "
                             f"has zeros there, not the allocated file's bytes")
         result.notes.extend(free_notes)
+    if leftovers:
+        result.notes.append(f"the staging folder {staging} was not wholly removed: {len(leftovers)} path(s) left "
+                            f"(among them {leftovers[0]}), which may hold a copy of the input: delete it by hand")
     return result
