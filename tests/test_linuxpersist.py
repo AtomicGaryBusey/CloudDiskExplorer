@@ -465,3 +465,21 @@ def test_the_sixth_reviews_cases():
     for quiet in ("alias ls='ls -alF'", "alias ls='ls --color=auto'", "alias df='df -h'", "echo $'a\\tb'",
                   "a && b"):
         assert said(quiet) == [], quiet
+
+
+def test_setuid_files_are_looked_for_only_where_modes_are_posix(tmp_path):
+    """The engineering review's D-426 (2026-12-15): _setuid filtered on attributes & 3072 whatever the file system, so
+    on an NTFS volume with a Linux tree at its root, compressed (0x800) and reparse (0x400) files were listed as
+    setuid and setgid. It looks only where the index keeps POSIX modes, and says when it does not."""
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    blank = (None,) * 7
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/tmp", "/", "tmp", "dir", 0, 2, 0),
+                ("/tmp/runme", "/tmp", "runme", "file", 10, 3, 0, *blank, None, 0o104755)])
+    ix._finish({})
+    for fs_type, listed in (("ext", True), ("ntfs", False)):
+        reader = linuxpersist.Reader(types.SimpleNamespace(fs_type=fs_type), None, ix)
+        linuxpersist._setuid(reader)
+        found = [r for r in reader.rows if r is not None]
+        assert bool(found) == listed, (fs_type, found)
+        assert any("keeps no POSIX modes" in n for n in reader.notes) == (not listed)

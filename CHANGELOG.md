@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: setuid files are looked for only where modes are POSIX ones (2026-12-16)
+- **Fixed:** `persistence` on a Windows (NTFS) volume holding a Linux tree at its root listed compressed and
+  reparse-point files as setuid or setgid programs, reading Windows attributes as Unix modes. It looks for them only
+  on file systems that keep Unix modes, and says when it does not. The engineering review's D-426 (a low).
+
 ### google-drive: a folder named with --path is read; a crafted name does not stop it (2026-12-16)
 - **Fixed:** `google-drive --path FOLDER` read only files laid out as in a user's AppData, so an account folder
   copied elsewhere and named with `--path` was skipped without a word. Its own folder is taken as the account folder

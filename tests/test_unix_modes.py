@@ -7,6 +7,7 @@ import gzip
 import sqlite3
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -128,7 +129,7 @@ def test_unusual_setuid_files_come_first_and_usr_local_is_not_the_distributions(
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(linuxpersist, "MAX_SETUID", 3)
-    reader = linuxpersist.Reader(None, None, ix)
+    reader = linuxpersist.Reader(SimpleNamespace(fs_type="ext"), None, ix)   # setuid is looked for where modes are POSIX
     monkeypatch.setattr(reader, "text", lambda row: None)
     linuxpersist._setuid(reader)
     listed = [r["program"] for r in reader.rows if r]

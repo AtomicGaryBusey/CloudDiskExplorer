@@ -786,8 +786,15 @@ def _setuid(reader: Reader) -> None:
     2026-12-06), each said, whatever its folder: a program the system runs with its owner's rights is a known way to
     keep root. Those outside the folders distributions keep theirs in are flagged, not the only ones listed (a name
     and a folder are the writer's to choose)."""
-    from . import linuxusers
+    from . import cli, linuxusers
 
+    fs_type = getattr(reader.volume, "fs_type", None)
+    if fs_type not in cli.POSIX_MODE_FS:
+        # its attributes are no POSIX mode: on NTFS 0x400 (reparse) and 0x800 (compressed) read as setuid and setgid
+        # (the engineering review's D-426)
+        reader.notes.append(f"setuid and setgid files not looked for: {fs_type or 'this file system'} keeps no "
+                            f"POSIX modes")
+        return
     names = {}
     text = reader.text(reader.live("/etc/passwd"))
     for user in linuxusers.parse_passwd(text, []) if text else ():
