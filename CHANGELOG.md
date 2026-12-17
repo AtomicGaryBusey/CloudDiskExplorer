@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### packages: a deleted dpkg status is not taken for what is installed now; the summary past the row limit (2026-12-17)
+- **Fixed:** where only a deleted `/var/lib/dpkg/status` was on the volume, `packages` read it and listed its
+  packages as "installed now". A live one is preferred; a deleted one alone is read as what it is ("installed when
+  this deleted status was written", with a note) and not used to say what is installed now.
+- **Fixed:** a listing that reached its row limit gave no summary (file and row counts). It does now. Two parts of
+  the engineering review's D-433 (a low).
+
 ### spotlight: a used date given as one value does not stop it (2026-12-17)
 - **Fixed:** `spotlight` stopped with an error on a store whose "used dates" were given as one date, not a list (a
   store can mark the property either way). One date or a list is read now, as the download date already was. The

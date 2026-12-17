@@ -8671,8 +8671,12 @@ def run_packages(session, opts, log) -> Result:
         zone = None
     sources = []
     for path in ("/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/lib/rpm/Packages"):
-        row = index.lookup(path)
-        if row is not None and row["kind"] == "file":
+        # a live one first; a deleted one only where there is none, and read as what it is: index.lookup gave a
+        # deleted dpkg status where no live one was, and its packages were listed "installed now" (the engineering
+        # review's D-433)
+        found = [r for r in index.lookup_all(path) if r["kind"] == "file"]
+        row = next((r for r in found if not r["deleted"]), found[0] if found else None)
+        if row is not None:
             sources.append((path, row))
     for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
                                 "(parent_path = '/var/log' OR parent_path = '/var/log/apt') ORDER BY path"):
@@ -8693,7 +8697,7 @@ def run_packages(session, opts, log) -> Result:
             not commandline.startswith(("/usr/bin/unattended-upgrade", "/usr/sbin/unattended-upgrade"))
 
     def rows(result):
-        listed, times_seen = 0, set()
+        listed, times_seen, capped = 0, set(), False
         in_status: dict = {}            # package -> dpkg's Status, when dpkg's status was read
         last_seen: dict = {}            # package -> (UTC ns, action, log, version) of the logs' latest record of it
         for path, row in sources:
@@ -8704,8 +8708,11 @@ def run_packages(session, opts, log) -> Result:
                     continue
                 data = _read_capped(session, row, packages.MAX_LOG)
                 if name == "status":
-                    found = ({"action": "installed now" if (status or "").endswith(" installed") else
-                              f"listed ({status})", "package": pkg, "arch": arch, "version": version, "status": status}
+                    was = bool(row["deleted"])          # a deleted status: what it said, never what is installed now
+                    found = ({"action": ("installed when this deleted status was written" if was else "installed now")
+                              if (status or "").endswith(" installed") else f"listed ({status})",
+                              "package": pkg, "arch": arch, "version": version, "status": status,
+                              **({"note": "from a deleted dpkg status (no live one is on the volume)"} if was else {})}
                              for pkg, arch, version, status in packages.dpkg_status(data.decode("utf-8", "replace")))
                 elif name == "rpmdb.sqlite":
                     found = packages.rpm_sqlite(data, problems)
@@ -8737,8 +8744,11 @@ def run_packages(session, opts, log) -> Result:
                             "by hand, or run by a script)"])))
                     listed += 1
                     if listed > packages.MAX_ROWS:
+                        # stopped here, and the summary and notes below still filled in (a return skipped them:
+                        # the engineering review's D-433)
                         problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
-                        return
+                        capped = True
+                        break
                     yield {"source": path, "time": packages.utc_text(item.get("time")),
                            "time_local": item.get("time_local"), "action": item.get("action"),
                            "package": item.get("package"), "arch": item.get("arch"), "version": item.get("version"),
@@ -8747,11 +8757,13 @@ def run_packages(session, opts, log) -> Result:
                            "note": item.get("note")}
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+            if capped:
+                break
         # Each package the logs show that dpkg's status does not list as installed: its state now and the logs'
         # last record of it, so installed-then-removed is one row (the MCP server's round r1212: phpMyAdmin in apt's
         # history, absent from the status, read as a lookup that failed)
         gone = 0
-        if any(p == "/var/lib/dpkg/status" for p, _ in sources) and in_status:
+        if not capped and any(p == "/var/lib/dpkg/status" and not r["deleted"] for p, r in sources) and in_status:
             for package in sorted(last_seen):
                 status = in_status.get(package)
                 if status is not None and status.endswith(" installed"):

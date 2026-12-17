@@ -171,3 +171,32 @@ def test_hostile_lines_do_not_backtrack():
                                       None, set()))
     assert [(r["package"], r["arch"], r["version"], r["note"]) for r in found] == [
         ("a", "i386", "1.0", None), ("b", None, "2.0", "installed as a dependency (automatic)")]
+
+
+def test_a_deleted_dpkg_status_is_not_what_is_installed_now(tmp_path, monkeypatch):
+    """The engineering review's D-433 (2026-12-15): index.lookup gives a deleted dpkg status when there is no live one,
+    and its packages were listed as "installed now". A live status is preferred; a deleted one alone is read as what
+    it is ("installed when this deleted status was written", with a note), and not used to say a package's state now."""
+    status = b"Package: nginx\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1.24.0\n\n"
+    session = _session(tmp_path, monkeypatch, {"/var/lib/dpkg/status": status})
+    session.index.db.execute("UPDATE entries SET deleted = 1 WHERE path = '/var/lib/dpkg/status'")
+    session.index.db.commit()
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    nginx = next(r for r in result.rows if r["package"] == "nginx")
+    assert nginx["action"] == "installed when this deleted status was written", nginx
+    assert "deleted dpkg status" in (nginx["note"] or "")
+
+
+def test_a_listing_past_its_row_cap_still_gives_its_summary(tmp_path, monkeypatch):
+    """D-433 too: past MAX_ROWS the rows generator returned, so the summary (files, rows, problems) was never filled
+    in. It stops listing, says so, and fills the summary."""
+    from cdexp import packages
+
+    status = b"".join(b"Package: p%d\nStatus: install ok installed\nArchitecture: all\nVersion: 1\n\n" % n
+                      for n in range(5))
+    session = _session(tmp_path, monkeypatch, {"/var/lib/dpkg/status": status})
+    monkeypatch.setattr(packages, "MAX_ROWS", 3)
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert len(rows) == 3 and result.summary.get("rows") == 4 and result.summary.get("files") == 1, result.summary
+    assert any("more than 3 rows" in n for n in result.notes)
