@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### BitLocker (used-space-only encryption): damaged values refused as such (2026-12-17)
+- **Fixed:** cdexp's correction to dissect.fve's encrypt-on-write reader took a sector before the first bitmap's
+  region as in the last bitmap, divided by zero on 0 sectors per chunk, and failed with an IndexError on a bitmap
+  shorter than it said. Each is now an error naming a damaged volume. The patch is also applied under a lock. The
+  engineering review's D-503 (a low).
+
 ### Shadow copies: a removed file found past a sequence-number wrap (2026-12-17)
 - **Fixed:** the note that Windows removed a file from a shadow copy as it made it compared the two MFT sequence
   numbers as N and N+1, missing NTFS's wrap from 65535 to 1. The volume it is a copy of is also opened once a

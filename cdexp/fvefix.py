@@ -20,9 +20,11 @@ and reads the bitmap bit by bit.
 
 from __future__ import annotations
 
+import threading
 from bisect import bisect_right
 
 _patched = False
+_patching = threading.Lock()
 
 
 def _iter_run_state(self, sector: int, count: int):
@@ -32,12 +34,22 @@ def _iter_run_state(self, sector: int, count: int):
         yield from _original(self, sector, count)
         return
 
+    # A damaged or crafted volume's values, refused as such (the engineering review's D-503): no sectors per chunk
+    # divided by zero; a sector before the first bitmap's region took index -1, the last bitmap, and a negative chunk
     spc = self._eow_sectors_per_chunk
+    if not isinstance(spc, int) or spc <= 0:
+        raise ValueError(f"BitLocker encrypt-on-write: {spc!r} sectors per chunk (a damaged volume)")
     while count > 0:
         bitmap_idx = bisect_right(self._eow_bitmap_lookup, sector)
+        if bitmap_idx == 0:
+            raise ValueError(f"BitLocker encrypt-on-write: sector {sector} is before the first bitmap's region "
+                             f"(a damaged volume)")
         bitmap = self._eow_bitmaps[bitmap_idx - 1]
         region_sector = bitmap.region_offset // self.sector_size
         relative_sector = sector - region_sector
+        if relative_sector < 0:
+            raise ValueError(f"BitLocker encrypt-on-write: sector {sector} is before its bitmap's region "
+                             f"(a damaged volume)")
         chunk, into_chunk = divmod(relative_sector, spc)
         chunk_count = -(-(into_chunk + count) // spc)
 
@@ -70,7 +82,11 @@ def _iter_run_state(self, sector: int, count: int):
 
 
 def bitmap_runs(bitmap: bytes, size: int, start: int, count: int):
-    """Yield (bit, run length) for bits [start, start + count) of a little-endian bitmap of `size` bits."""
+    """Yield (bit, run length) for bits [start, start + count) of a little-endian bitmap of `size` bits. A bitmap
+    holding fewer bits than `size` says it is damaged (it raised IndexError: the engineering review's D-503)."""
+    if size > len(bitmap) * 8:
+        raise ValueError(f"BitLocker encrypt-on-write: a bitmap of {len(bitmap) * 8} bits said to hold {size} "
+                         f"(a damaged volume)")
     end = min(start + count, size)
     current, length = None, 0
     for index in range(start, end):
@@ -87,13 +103,14 @@ def bitmap_runs(bitmap: bytes, size: int, start: int, count: int):
 
 def patch() -> None:
     global _patched, _original
-    if _patched:
-        return
     from dissect.fve.bde.bde import BitlockerStream
 
-    _original = BitlockerStream._iter_run_state
-    BitlockerStream._iter_run_state = _iter_run_state
-    _patched = True
+    with _patching:             # two threads patching at once could keep our iterator as the "original"
+        if _patched:
+            return
+        _original = BitlockerStream._iter_run_state
+        BitlockerStream._iter_run_state = _iter_run_state
+        _patched = True
 
 
 _original = None

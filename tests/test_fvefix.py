@@ -47,3 +47,19 @@ def test_reads_starting_mid_chunk_keep_chunk_boundaries():
         for count in (1, 3, 8, 13, 40, 96):
             count = min(count, 16 + 80 - sector)
             assert _states(stream, sector, count) == truth[sector - 16 : sector - 16 + count], (sector, count)
+
+
+def test_damaged_eow_values_are_refused_as_such():
+    """The engineering review's D-503 (2026-12-15): a sector before the first bitmap's region took index -1 (the last
+    bitmap) and a negative chunk; 0 sectors per chunk divided by zero; a bitmap shorter than its size raised
+    IndexError. Each is a ValueError naming a damaged volume."""
+    import pytest
+
+    with pytest.raises(ValueError, match="before the first bitmap"):
+        _states(_fake_stream([1, 0]), 15, 1)
+    with pytest.raises(ValueError, match="sectors per chunk"):
+        _states(_fake_stream([1, 0], spc=0), 16, 1)
+    stream = _fake_stream([1, 0])
+    stream._eow_bitmaps[0].active_record.bitmap_size = 64           # one byte of bitmap, said to hold 64 bits
+    with pytest.raises(ValueError, match="said to hold 64"):
+        _states(stream, 16, 1)

@@ -103,7 +103,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ### Storage stack, file systems, containers and archives
 
-- [ ] **D-503** (partly): fvefix.py:_iter_run_state: if sector < _eow_bitmap_lookup[0], bitmap_idx-1 == -1 selects the last bitmap and chunk goes negative, and bitmap_runs then indexes bitmap from its end. spc == 0 raises ZeroDivisionError. bitmap_runs trusts bitmap_size against len(bitmap) (IndexError).
+- [x] **D-503** (partly; fixed, see CHANGELOG 2026-12-17): fvefix.py:_iter_run_state: if sector < _eow_bitmap_lookup[0], bitmap_idx-1 == -1 selects the last bitmap and chunk goes negative, and bitmap_runs then indexes bitmap from its end. spc == 0 raises ZeroDivisionError. bitmap_runs trusts bitmap_size against len(bitmap) (IndexError).
   Fix: In fvefix, treat a sector before the first bitmap region, spc==0 or a bitmap shorter than bitmap_size as a damaged-volume error. Guard each patch() with a module lock.
 - [ ] **D-505** (partly): exfatcheck.py EOC=0xFFFFFFFF is correct: the exFAT spec defines only FFFFFFFF as end of chain, and F8-FE are invalid there, so the strict checker is right and the lenient reader (exfat.py END_OF_CHAIN=0xFFFFFFF8) is a deliberate split. fatdeleted.py:recover_name converts 0x05 to 0xE5 before short_checksum.
   Fix: Compute short_checksum over the stored 11 bytes (0x05 kept) and convert to 0xE5 only for display. No change to exFAT EOC.
