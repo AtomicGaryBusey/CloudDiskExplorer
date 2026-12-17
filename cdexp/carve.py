@@ -458,8 +458,10 @@ def run(session, opts, log, out_dir: Path):
         # the input may be among it (Codex's staging review, 2026-12-16, gap 3)
         left = remove_tree(staging)
         if left:
-            said = (f"the staging folder {staging} was not wholly removed ({len(left)} left, among them {left[0]}), "
-                    f"which may hold a copy of the input: delete it by hand")
+            # the alert first, fixed and short, then the paths, which can run to hundreds of characters: a case record
+            # keeps a job message's first 500 (Codex's review of a9fd9430)
+            said = (f"a copy of the input may be left: the staging folder was not wholly removed (delete it by hand): "
+                    f"{staging} ({len(left)} left, among them {left[0]})")
             log(f"warning: {said}")
             leftovers.extend(left)
             if failure is not None:

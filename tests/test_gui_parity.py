@@ -705,7 +705,10 @@ def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, mo
     # the case record keeps 500 characters of a job's message)
     stand_in.write_text("#!/bin/sh\nprintf 'x%.0s' $(seq 600)\necho\nexit 3\n")
     stand_in.chmod(0o700)
-    monkeypatch.setattr(cli_module, "CACHE", tmp_path / "cache")
+    # a long, valid nested cache path (Codex's review of a9fd9430): the staging folder's path alone near 500 characters
+    deep = tmp_path.joinpath(*(["d" * 60] * 7), "cache")
+    assert len(str(deep)) > 450
+    monkeypatch.setattr(cli_module, "CACHE", deep)
     cli_module.main(["case", "open", str(tmp_path / "case")])
     monkeypatch.setattr(carve, "photorec", lambda path=None: str(stand_in))
     monkeypatch.setattr(carve, "version", lambda program: "7.2")
@@ -720,7 +723,9 @@ def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, mo
 
     record = [json.loads(line) for line in (tmp_path / "case" / case.RECORD).read_text(encoding="utf-8").splitlines()]
     ended = [e for e in record if e["event"] == "gui job ended" and e["kind"] == "analysis"]
-    assert ended and "not wholly removed" in ended[-1]["message"] and "input.raw" in ended[-1]["message"], ended
+    # the fixed alert within the record's 500 characters, whatever the path's length; the path is in the job's message
+    assert ended and "a copy of the input may be left" in ended[-1]["message"] \
+        and "not wholly removed" in ended[-1]["message"], ended
     cli_module.main(["case", "close"])
 
 
