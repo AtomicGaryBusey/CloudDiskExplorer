@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### VHDX: a size of 0 and a log of no length refused (2026-12-17)
+- **Fixed:** a VHDX whose virtual size was 0 made cdexp read from its block table to the end of the file (a whole
+  cloud blob, for a remote one) before failing; one whose header named a log to replay of no length failed with a
+  division by zero. Both are refused as damaged. Part of the engineering review's D-520 (a low); its parent-leak part
+  was measured to change nothing (a refused parent is closed when the failed disk is freed) and is not changed.
+
 ### Archives inside a split disk image: the image's parts are not taken for the archive's (2026-12-17)
 - **Fixed:** a zip or cabinet inside a partition of a disk image given as several parts was read as if those parts
   were its own split volumes, measured from inside the image: a zip's disks were shifted and a cabinet opened at a

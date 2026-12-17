@@ -144,6 +144,29 @@ def test_refuses_what_the_specification_says_to_refuse(images):
     assert disk.header["sequence"] == min(seqs)
 
 
+
+def test_a_size_of_zero_and_a_log_of_no_length_are_refused(images):
+    """The engineering review's D-520 (2026-12-15): a virtual size of 0 gave a BAT of -1 entries and a read of -8
+    bytes, which reads to the end of the file (a whole remote blob); a header naming a log to replay with a log of no
+    length divided by zero in the log walk. Both are VhdxError."""
+    data = bytearray(images["dynamic"].read_bytes())
+    disk = vhdx.VhdxDisk(io.BytesIO(bytes(data)))
+    at = next(o for o in range(0, len(data) - 16, 8) if data[o:o + 16] == vhdx.VIRTUAL_DISK_SIZE)
+    item_offset, = struct.unpack_from("<I", data, at + 16)
+    table = at - (at % (64 << 10))                                   # the metadata table starts its region
+    struct.pack_into("<Q", data, table + item_offset, 0)
+    assert disk.size > 0
+    with pytest.raises(vhdx.VhdxError, match="implausible geometry: size 0"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(data)))
+    logged = bytearray(images["dynamic"].read_bytes())
+    for header in (64 << 10, 128 << 10):
+        logged[header + 0x30:header + 0x40] = b"\x5a" * 16          # a log to replay
+        struct.pack_into("<I", logged, header + 0x44, 0)            # of no length
+        _fix_crc(logged, header, 4096)
+    with pytest.raises(vhdx.VhdxError, match="names a log to replay, but its log is 0 bytes"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(logged)))
+
+
 def test_a_dynamic_disk_has_no_parent(images):
     data = bytearray(images["dynamic"].read_bytes())
     disk = vhdx.VhdxDisk(io.BytesIO(bytes(data)))
@@ -768,3 +791,4 @@ def test_a_local_index_is_not_reused_once_a_parent_or_the_child_changes(checkpoi
     assert second != first
     os.utime(child, ns=(child.stat().st_atime_ns, child.stat().st_mtime_ns + 10**9))  # the child replaced
     assert where() not in (first, second)
+

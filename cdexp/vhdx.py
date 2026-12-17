@@ -229,7 +229,9 @@ class VhdxDisk(io.RawIOBase):
         self.disk_id = str(uuid.UUID(bytes_le=items[VIRTUAL_DISK_ID])) if VIRTUAL_DISK_ID in items else None
         if not (MB <= self.block_size <= 256 * MB) or self.block_size & (self.block_size - 1):
             raise VhdxError(f"block size {self.block_size}: not a power of two between 1 and 256 MB")
-        if self.logical_sector not in (512, 4096) or self.size % self.logical_sector or self.size > 64 << 40:
+        # a size of 0 made no block, a BAT of -1 entries and a read of -8 bytes, which reads to the end of the file
+        # (a whole remote blob) (the engineering review's D-520)
+        if self.logical_sector not in (512, 4096) or self.size % self.logical_sector or not 0 < self.size <= 64 << 40:
             raise VhdxError(f"implausible geometry: size {self.size}, logical sector {self.logical_sector}")
         self.locator = self._parent_locator(items.get(PARENT_LOCATOR, b"")) if self.has_parent else {}
 
@@ -296,6 +298,9 @@ class VhdxDisk(io.RawIOBase):
         h = self.header
         log = self._read(h["log_offset"], h["log_length"])
         size, guid = len(log), h["log_guid"]
+        if size < 4096:
+            # a log to replay (its GUID set) of no length: the walk's `% size` divided by zero (D-520)
+            raise VhdxError(f"the header names a log to replay, but its log is {size} bytes (at least 4096)")
         best: list = []
         tail = old_tail = 0
         while True:
