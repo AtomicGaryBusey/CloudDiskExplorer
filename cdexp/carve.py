@@ -320,16 +320,33 @@ def run(session, opts, log, out_dir: Path):
     direct = volume is None and isinstance(session.disk, blob.LocalDisk)
     root = Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
     private.make_dirs(root)
-    # the folder and this job's own, each verified private before anything is put in them, else no carve: an existing
-    # staging folder was used as it was (Codex's staging review, 2026-12-16, gap 1; fail closed)
-    problem = private.private_folder_problem(root)
-    if problem:
-        raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}")
+    # The folder and this job's own, each verified private before anything is put in them, else no carve: an existing
+    # staging folder was used as it was (Codex's staging review, 2026-12-16, gap 1; fail closed). Its real path, from
+    # the file system's root down, is checked too: no other account may replace or redirect any folder on the way, as
+    # one owning (or allowed to delete-child in) a parent could swap the staging folder after it was checked (the
+    # second-candidate review, 2026-12-17, gap 1). The resolved path is the one used from here on.
+    from . import privateroot
+
+    def private_or_refused(folder: Path, below: list[str]) -> None:
+        problem = private.private_folder_problem(folder.joinpath(*below))
+        if problem is None:
+            try:
+                privateroot.check(folder, below)
+            except privateroot.NotPrivate as exc:
+                problem = str(exc)
+        if problem:
+            raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}")
+
+    # the folders above it by their real path (macOS's /var is a link to /private/var), the staging folder itself as
+    # it is, so one that is a link is refused, not followed
+    root = root.parent.resolve() / root.name
+    private_or_refused(root, [])
     staging = Path(tempfile.mkdtemp(prefix="cdexp-carve-", dir=root))
-    problem = private.private_folder_problem(staging)
-    if problem:
+    try:
+        private_or_refused(root, [staging.name])
+    except CarveError:
         remove_tree(staging)
-        raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}")
+        raise
     leftovers: list[str] = []
     started = time.perf_counter()
     try:

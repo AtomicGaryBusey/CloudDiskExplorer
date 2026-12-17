@@ -552,3 +552,36 @@ def test_a_staging_folder_with_an_access_control_list_is_refused(env):
     finally:
         subprocess.run(["chmod", "-N", str(folder)] if sys.platform == "darwin" else ["setfacl", "-b", str(folder)])
     assert private.private_folder_problem(folder) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes and owners; Windows' walk runs on Windows")
+def test_a_staging_folder_under_a_parent_another_account_controls_is_refused(env, capsys, monkeypatch):
+    """Codex's second-candidate review (2026-12-17), gap 1: the staging folder's own owner and mode do not bind its
+    path: an account owning, or allowed to write in, a folder above it could replace it after the check. The real
+    path is walked from the file system's root down (privateroot, as the MCP server's export roots are): a parent
+    writable by others and not sticky, or one owned by another account, refuses the carve before anything is written."""
+    from cdexp import privateroot
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    image = env / "raw.img"
+    image.write_bytes(bytes(1 << 20))
+
+    def refused(cache) -> str:
+        monkeypatch.setattr(cli, "CACHE", cache)
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(["carve", str(image), "--out", str(env / "out")])
+        return str(stopped.value) + capsys.readouterr().err
+
+    shared = env / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)                                  # anyone may rename what is in it: not sticky
+    try:
+        said = refused(shared / "cache")
+        assert "is not private" in said and "writable by its group or by others, and not sticky" in said, said
+    finally:
+        shared.chmod(0o700)
+    me = os.geteuid()
+    monkeypatch.setattr(privateroot.os, "geteuid", lambda: me + 1)     # every folder of ours now another's
+    said = refused(env / "mine")
+    assert "is not private" in said and "owned by another account" in said, said

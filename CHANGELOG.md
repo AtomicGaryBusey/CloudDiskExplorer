@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### carve: the staging folder's whole path is checked, not only the folder (2026-12-17)
+- **Fixed:** the staging folder was checked private, but another account controlling a folder above it (owning it,
+  or allowed to rename or delete in it) could replace it after the check. Its real path is now checked from the file
+  system's root down, without following links, as the MCP server checks its export folders: every folder above must
+  be yours or the system's and closed to others' changes (a shared, sticky folder such as /tmp aside), and the carve
+  is refused otherwise. Codex's carve staging review of 2026-12-17, gap 1.
+
 ### Linux system: a release file that is a link is followed (2026-12-17)
 - **Fixed:** `system` on a Fedora, CentOS or Rocky image gave no Red Hat release line, as `/etc/redhat-release` is a
   link there (to `fedora-release` and the like); and `/etc/os-release` as a link was taken to mean
