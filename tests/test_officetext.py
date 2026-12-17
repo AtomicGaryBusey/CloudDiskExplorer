@@ -146,6 +146,11 @@ def test_a_masters_placeholder_text_is_not_the_presentations():
         "Winter storm\nspeaker notes\nThe body of slide 1\n" + mark +
         " Click to edit Master title style / Click to edit Master title style / Second level")
     assert officetext.ppt_text(master + slide + master).startswith("The body of slide 1\n" + mark)
+    # a container inside the master claiming to run past it (the engineering review's D-438): the slide after the
+    # master is still the slides' text, not taken for the master's
+    inflated = bytearray(master)
+    struct.pack_into("<I", inflated, 8 + 4, 10_000_000)             # the master's first child: its size inflated
+    assert officetext.ppt_text(bytes(inflated) + slide).startswith("The body of slide 1\n" + mark)
     hidden = container(0x03F8, atom(0x0FA8, b"the real text, in a container called a master"))
     assert officetext.ppt_text(hidden) == mark + " the real text, in a container called a master"
     # a master whose length runs past the stream's end: what is there is still read, and nothing raises

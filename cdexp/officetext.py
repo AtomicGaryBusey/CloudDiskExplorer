@@ -197,7 +197,10 @@ def ppt_text(stream: bytes) -> str | None:
             # It goes after the slides' text, not before (the MCP server's round r1112: previews began with it).
             if kind == MAIN_MASTER or kind == HANDOUT or (kind == SLIDE_LIST_WITH_TEXT and version >> 4 == 1) \
                     or (kind == NOTES and _is_notes_master(stream, at)) or masters:
-                masters.append(min(len(stream), at + 8 + size))
+                # a container inside a master ends with it at the latest: one claiming more kept the walk "in a
+                # master" to the end of the stream, every later slide's text marked as the master's (the engineering
+                # review's D-438)
+                masters.append(min(len(stream), at + 8 + size, *masters[-1:]))
             at += 8
             continue
         if at + 8 + size > len(stream):

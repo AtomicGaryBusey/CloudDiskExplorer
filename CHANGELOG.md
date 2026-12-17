@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### PowerPoint text: a slide after a damaged master is not called the master's (2026-12-17)
+- **Fixed:** in an old PowerPoint file (`.ppt`), a record inside a slide master that claimed to be larger than the
+  master made every later slide's text be given as master placeholder text. A record now ends with the master that
+  holds it at the latest. The engineering review's D-438 (a low).
+
 ### winsearch: a Windows.db whose first record has no WorkId is read (2026-12-17)
 - **Fixed:** a Windows 11 search index (`Windows.db`) whose first property record had no WorkId (damaged or crafted)
   stopped `winsearch` reading the whole file. That record is listed as an item with no document id, and the rest
