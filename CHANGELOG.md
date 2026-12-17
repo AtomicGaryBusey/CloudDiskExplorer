@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### OLE compound files: part of a large stream read from where it is (2026-12-17)
+- **Fixed:** reading only the start of a stream of 4,096 bytes or more from an OLE compound file (old Office
+  documents, Sticky Notes) looked for it in the mini stream, and a partial read of any regular stream was refused as
+  "a broken sector chain". Every caller today reads such streams whole, so no output changes. The engineering
+  review's D-434 (a low).
+
 ### ds-store --under ignores case where the volume does; a Mac lease's router named by its maker (2026-12-17)
 - **Fixed:** `ds-store --under /users` found nothing under `/Users` on a Mac volume, which compares names without
   case. It compares as the volume does now.

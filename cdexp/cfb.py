@@ -139,15 +139,19 @@ class Compound:
 
     def read(self, item: Entry, limit: int) -> bytes:
         length = min(item.size, limit)
-        if length < self.cutoff:
+        # by the stream's own size, as MS-CFB says, not by what is read of it: a large stream read in part is in
+        # the regular FAT all the same (the engineering review's D-434)
+        if item.size < self.cutoff:
             minifat, ministream = self._mini()
             parts = []
-            for mini in self.chain(item.start, minifat, length // 64 + 2):
+            # the chain's guard is the stream's own length (chain() refuses one longer); only what is read is used
+            for mini in self.chain(item.start, minifat, item.size // 64 + 2)[:length // 64 + 1]:
                 at = mini * 64
                 parts.append(self.sector(ministream[at // self.size])[at % self.size:at % self.size + 64]
                              if at // self.size < len(ministream) else b"")
             return b"".join(parts)[:length]
-        return b"".join(self.sector(s) for s in self.chain(item.start, self.fat, length // self.size + 2))[:length]
+        chain = self.chain(item.start, self.fat, item.size // self.size + 2)[:length // self.size + 1]
+        return b"".join(self.sector(s) for s in chain)[:length]
 
     def live(self) -> tuple[set, set]:
         """The sectors and mini sectors that live entries, the FAT, DIFAT and directory hold."""

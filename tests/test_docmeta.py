@@ -517,3 +517,15 @@ def test_the_command_passes_the_preview_length_on(monkeypatch):
     monkeypatch.setattr(docmeta, "read", lambda data, chars=None: seen.append(chars) or {"format": "OLE"})
     list(ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None, preview=900), lambda m: None).rows)
     assert seen == [900]
+
+
+def test_a_large_stream_read_in_part_is_read_from_the_regular_fat():
+    """The engineering review's D-434 (2026-12-15): Compound.read chose the mini stream by the bytes asked for, not
+    the stream's size, so a stream of 4096 bytes or more read with a smaller limit was looked for in the mini stream.
+    MS-CFB places it by its size."""
+    from cdexp import cfb
+
+    body = bytes(range(256)) * 20                     # 5,120 bytes: in the regular FAT (mini=False: no mini stream)
+    compound = cfb.Compound(compound_file({"WordDocument": body, "\x05SummaryInformation": _summary()}, mini=False))
+    item = next(e for e in compound.children(compound.root) if e.name == "WordDocument")
+    assert compound.read(item, 100) == body[:100]
