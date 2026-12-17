@@ -682,6 +682,24 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
     return None
 
 
+def _disjoint(ranges):
+    """(start, end) ranges sorted and joined where they overlap or touch, as _is_unwritten's binary search needs:
+    only sorted, a range inside another ((0, 200000), (70000, 80000)) hid the pages after it, read as unwritten
+    zeros. Azure sends disjoint ranges; a server that does not was trusted with the order (the engineering review's
+    D-315). None (no map: read everything) as it is."""
+    if ranges is None:
+        return None
+    out: list[list[int]] = []
+    for start, end in sorted(ranges):
+        if end <= start:
+            continue
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return [(start, end) for start, end in out]
+
+
 class RemoteDisk(io.RawIOBase):
     """Seekable, read-only file object over a blob SAS URL (or any HTTP server with Range support)."""
 
@@ -826,7 +844,7 @@ class RemoteDisk(io.RawIOBase):
 
         self.allocated: list[tuple[int, int]] | None = None
         if use_page_ranges and self.blob_type == "PageBlob":
-            self.allocated = self._load_page_ranges()
+            self.allocated = _disjoint(self._load_page_ranges())
 
     # -- HTTP -------------------------------------------------------------------------------
 

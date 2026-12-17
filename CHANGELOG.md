@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Azure page blobs: overlapping written ranges cannot hide written pages (2026-12-16)
+- **Fixed:** cdexp skips fetching the parts of an Azure page blob that were never written, going by the blob's list
+  of written ranges. That list was only sorted, so a range inside another (which Azure does not send, but another
+  server could) made written pages after it read as zeros. Overlapping ranges are joined first. The engineering
+  review's D-315 (a low).
+
 ### collect: the NTFS change journal is held to --max-size and counted (2026-12-16)
 - **Fixed:** `collect` took the NTFS change journal (`$UsnJrnl:$J`) and other system files' streams for 0 bytes, as
   the index does not list their sizes: `--max-size` never skipped them, and the total collected left them out. Their

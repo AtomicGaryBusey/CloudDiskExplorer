@@ -973,3 +973,20 @@ def test_a_composite_sources_urls_are_redacted_whole_before_any_split():
     assert blob.scrub("url: /disk.vhd?X-Amz-Signature=abc") == "url: /disk.vhd?<redacted>"
     assert blob.scrub("/disk?access_token=abc") == "/disk?<redacted>"
     assert "pa#ss" not in blob.scrub("https://user:pa#ss@host/x")
+
+
+def test_overlapping_page_ranges_are_joined_so_no_written_page_reads_as_zeros(tmp_path, range_server):
+    """The engineering review's D-315 (2026-12-15): the page-range map was only sorted, and _is_unwritten's binary
+    search assumes disjoint ranges: with (0, 1 MiB) and (64 KiB, 128 KiB), a page past 128 KiB read as unwritten
+    zeros. Azure sends disjoint ranges; one that is not, from a server that does not, is joined now."""
+    from cdexp.blob import _disjoint
+
+    assert _disjoint([(64 * 1024, 128 * 1024), (0, 1024 * 1024), (5, 5)]) == [(0, 1024 * 1024)]
+    assert _disjoint([(0, 10), (10, 20), (30, 40)]) == [(0, 20), (30, 40)]
+    assert _disjoint(None) is None
+    image = tmp_path / "img"
+    image.write_bytes(b"\x01" * (1024 * 1024))
+    disk = RemoteDisk(range_server(image), page=64 * 1024)
+    disk.allocated = _disjoint([(0, 1024 * 1024), (64 * 1024, 128 * 1024)])
+    disk.seek(512 * 1024)
+    assert disk.read(4) == b"\x01" * 4                       # written: read, not taken for zeros
