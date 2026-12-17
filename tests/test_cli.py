@@ -592,13 +592,18 @@ def test_a_long_folder_renamed_for_a_file_fits_and_a_dangling_link_is_taken(tmp_
 
     root = tmp_path.resolve()
     long = "f" * 250
-    (root / long).write_bytes(b"a file holding the folder's name")
+    # through io_path, as cdexp writes: past 260 characters on Windows with long paths off (its default) a plain path
+    # cannot be made (the Windows ARM64 run, 2026-12-16)
+    files.io_path(root / long).write_bytes(b"a file holding the folder's name")
     placed = safe_destination(tmp_path, _entry(f"/{long}/inside.txt"), set())
     assert len(placed.parent.name.encode()) <= files.NAME_LIMIT and placed.parent.name != long
-    placed.parent.mkdir()
-    placed.write_bytes(b"the folder's file")                     # it can be written
+    files.io_path(placed.parent).mkdir()
+    files.io_path(placed).write_bytes(b"the folder's file")       # it can be written
 
-    (root / "notes.txt").symlink_to(root / "nowhere")
+    try:
+        (root / "notes.txt").symlink_to(root / "nowhere")
+    except OSError:                                                 # Windows without Developer Mode
+        pytest.skip("this account cannot make a symlink: the dangling-link half is not run")
     assert not (root / "notes.txt").exists() and os.path.lexists(root / "notes.txt")
     taken = safe_destination(tmp_path, _entry("/notes.txt"), set())
     assert taken.name != "notes.txt"
