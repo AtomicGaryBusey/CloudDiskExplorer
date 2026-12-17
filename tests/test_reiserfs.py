@@ -239,3 +239,28 @@ def test_the_free_space_scan_is_bounded(monkeypatch):
     fs.journal_copies = lambda: iter(())
     fs.history()
     assert any("more than 100 free blocks" in p for p in fs.problems)
+
+
+def test_two_alike_direct_items_keep_their_own_places():
+    """The engineering review's D-516 (2026-12-15): a deleted file's direct item was placed at raw.index(body), the
+    first bytes in its leaf like it: two items holding the same bytes got the same place, one of them another's.
+    Each keeps the place its leaf gives it."""
+    import struct
+    import types
+
+    from cdexp import reiserfs
+
+    fs = reiserfs.ReiserFS.__new__(reiserfs.ReiserFS)
+    fs.block_size, fs.problems = 4096, []
+    fs.entries, fs.root_entry = (lambda: []), types.SimpleNamespace(ref=0)
+    fs._gather = lambda: ({}, None, None)
+    fs._stat = lambda v2, body: {}
+    raw = struct.pack("<2H", 1, 3) + b"same" * 2
+    fs.journal_copies = lambda: iter([(5, 100, 100, raw)])
+    fs.free_leaves = lambda log: iter([])
+    fs._leaf_items = lambda node, number, problems: iter([
+        ((1, 9, 0, reiserfs.TYPE_STAT), True, 0, b"stat", 409_600 + 20),
+        ((1, 9, 1, reiserfs.TYPE_DIRECT), True, 0, b"same", 409_600 + 2000),
+        ((1, 9, 5, reiserfs.TYPE_DIRECT), True, 0, b"same", 409_600 + 3000)])
+    found, = fs.history()
+    assert sorted(w for _, _, _, w in found["items"]) == [409_600 + 2000, 409_600 + 3000], found["items"]

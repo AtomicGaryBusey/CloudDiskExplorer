@@ -443,7 +443,7 @@ class ReiserFS:
                 continue
             leaves += 1
             here = where if where is not None else real      # the block these bytes were read from
-            for (dir_id, objectid, offset, kind), v2, count, body, _ in self._leaf_items(raw, here, None):
+            for (dir_id, objectid, offset, kind), v2, count, body, at in self._leaf_items(raw, here, None):
                 read += 1
                 if read > MAX_ITEMS or len(found) + len(named) + len(items) > 3 * MAX_HISTORY_OBJECTS:
                     full = True
@@ -460,8 +460,9 @@ class ReiserFS:
                 elif kind in (TYPE_INDIRECT, TYPE_DIRECT) and obj not in stats:
                     held = items.setdefault(obj, {})
                     if (offset not in held or trans > held[offset][0]) and len(held) < MAX_FILE_RUNS:
-                        held[offset] = (trans, kind, body, here * self.block_size + raw.index(body)
-                                        if kind == TYPE_DIRECT else None)
+                        # the item's own place, as the leaf gives it: raw.index(body) found the first bytes like it,
+                        # another item's when two were alike (the engineering review's D-516)
+                        held[offset] = (trans, kind, body, at if kind == TYPE_DIRECT else None)
             if full:
                 self.problems.append(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
                                      f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")

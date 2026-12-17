@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ReiserFS: a deleted file's small pieces keep their own places (2026-12-17)
+- **Fixed:** `reiserfs-deleted` placed each small piece of a deleted file (a direct item) at the first bytes like it
+  in its block, so of two pieces holding the same bytes, one was given the other's place. Each keeps its own. The
+  last part of the engineering review's D-516 (a low).
+
 ### check-volume on NTFS: a system record's reparse point compared as it is (2026-12-17)
 - **Fixed:** `check-volume`'s `$Extend/$Reparse` check left NTFS's system records (below 24) out of the files it
   read reparse points from, but not out of the index it compared. An index entry for a system record was reported
