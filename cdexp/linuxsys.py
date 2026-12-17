@@ -48,14 +48,13 @@ def _followed(index, row, hops: int = 8):
     """`row`, or where its symlink leads within the volume (a relative link from its own folder), up to `hops` links:
     Fedora's, CentOS's and Rocky's /etc/redhat-release is a link to fedora-release and the like, and was not read; and
     /etc/os-release was taken to lead to /usr/lib/os-release whatever it named (the engineering review's D-429)."""
-    import posixpath
+    from . import linkpath
 
-    while row is not None and row["kind"] == "symlink" and row["link"] and hops > 0:
-        target = row["link"]
-        path = posixpath.normpath(target if target.startswith("/") else
-                                  posixpath.join(posixpath.dirname(row["path"]), target))
-        row, hops = _row(index, path), hops - 1
-    return row
+    if row is None or row["kind"] != "symlink":
+        return row
+    # a component at a time, as the kernel resolves it (our commit security review of 91f5ef73)
+    path, _why = linkpath.resolve(lambda p: _row(index, p), row["path"], hops)
+    return _row(index, path) if path is not None else None
 
 
 def _text(volume, disk, row, cap: int, notes: list, read: list | None = None) -> str | None:

@@ -23,7 +23,6 @@ year the artifact was written (rules change: a zone's offsets in 2012 are not al
 
 from __future__ import annotations
 
-import posixpath
 import re
 import struct
 from datetime import datetime, timezone as _utc_tz
@@ -454,7 +453,12 @@ def unix(volume, disk, index) -> dict | None:
             finding["name"] = name
             # normalised: systemd writes ../usr/share/zoneinfo/X, which the index holds as /usr/share/zoneinfo/X (the
             # engineering review's D-207: the rule was never read, and the note said the target was not on the volume)
-            resolved = index.lookup(posixpath.normpath(target if target.startswith("/") else f"{etc}/{target}"))
+            from . import linkpath
+
+            # resolved a component at a time, as the kernel does: a linked folder on the way changes where ".."
+            # leads (our commit security review of 91f5ef73; D-207 normalised the text alone)
+            where, _why = linkpath.resolve(index.lookup, localtime["path"], 8)
+            resolved = index.lookup(where) if where is not None else None
             if resolved is not None and resolved["kind"] == "file" and resolved["size"] <= MAX_SMALL_FILE:
                 finding["rule"] = _tzif_rule(_read(volume, disk, resolved, MAX_SMALL_FILE))
             elif resolved is None:

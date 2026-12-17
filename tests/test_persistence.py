@@ -939,3 +939,21 @@ def test_an_allow_file_linked_with_dot_dot_is_followed(tmp_path, monkeypatch):
     rows = {(r["kind"], r["label"]): r for r in result.rows}
     eve = rows[("cron allow", "eve")]
     assert eve["disabled"] == "allowed to use cron" and "not on this volume" not in eve["note"]
+
+
+def test_a_link_through_a_linked_folder_is_resolved_as_the_kernel_does(tmp_path, monkeypatch):
+    """Our commit security review of 91f5ef73: normalising the joined text treated ".." lexically, so a link through a
+    linked folder (cron.allow -> link/../../etc/cron.allow, link -> /opt/deep/dir) named /private/var/etc/cron.allow,
+    where the system reads /opt/etc/cron.allow. Links are followed a component at a time (linkpath), as the kernel
+    does; each file here names another user, so the one read shows which was taken."""
+    from cdexp import linkpath
+
+    result = _with_links(tmp_path, monkeypatch, {"/opt/etc/cron.allow": b"kernel\n",
+                                                 "/private/var/etc/cron.allow": b"lexical\n",
+                                                 "/opt/deep/dir/placeholder": b""},
+                         {"/private/var/at/cron.allow": "link/../../etc/cron.allow",
+                          "/private/var/at/link": "/opt/deep/dir"})
+    users = {r["label"] for r in result.rows if r["kind"] == "cron allow"}
+    assert "kernel" in users and "lexical" not in users, users
+    rows = {"/a": {"kind": "symlink", "link": "/a"}}
+    assert linkpath.resolve(rows.get, "/a", 8) == (None, "more than 8 links")

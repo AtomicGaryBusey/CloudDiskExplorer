@@ -34,7 +34,6 @@ Legacy Background Tasks on, false with it off: both seen on that Mac).
 from __future__ import annotations
 
 import datetime
-import posixpath
 import re
 
 from . import files, linuxpersist as L, persistence as P
@@ -184,18 +183,20 @@ def _at_spool(reader: _MacReader, users: dict) -> None:
 def _resolve(reader: _MacReader, row):
     """A link followed within the volume, as cron and at follow it (at most MAX_HOPS links): (the row it reaches,
     the path) or (None, why)."""
-    path = row["path"]
-    for _ in range(MAX_HOPS):
-        if row is None:
-            return None, f"its link leads to {path}, which is not on this volume"
-        if row["kind"] != "symlink":
-            return row, path
-        target = row["link"] or ""
-        # normalised: the index holds /etc/cron.allow, never /usr/lib/cron/../../etc/cron.allow, so a relative link
-        # was said to lead off the volume (the engineering review's D-430)
-        path = posixpath.normpath(target if target.startswith("/") else f"{path.rsplit('/', 1)[0]}/{target}")
-        row = reader.live(path)
-    return None, f"more than {MAX_HOPS} links"
+    if row["kind"] != "symlink":
+        return row, row["path"]
+    # resolved as the kernel does, a component at a time: the joined text alone was looked up (../../etc/cron.allow
+    # never found: the engineering review's D-430), and normalising it treated ".." lexically, past a linked folder
+    # (our commit security review of 91f5ef73)
+    from . import linkpath
+
+    path, why = linkpath.resolve(reader.live, row["path"], MAX_HOPS)
+    if path is None:
+        return None, why
+    found = reader.live(path)
+    if found is None:
+        return None, f"its link leads to {path}, which is not on this volume"
+    return found, path
 
 
 def _access(reader: _MacReader) -> list[str]:
