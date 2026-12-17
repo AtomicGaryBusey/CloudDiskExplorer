@@ -1466,3 +1466,13 @@ def test_a_leading_letter_and_colon_is_a_drive_only_before_a_separator():
     assert split_name("C:/win/path.txt", False) == (["win", "path.txt"], "stored with drive C:")
     assert split_name("C:\\win\\path.txt", True) == (["win", "path.txt"], "stored with drive C:")
     assert split_name("C:\\win\\path.txt", False) == (["C:\\win\\path.txt"], None)     # a backslash is a name's, on Unix
+
+
+def test_a_cabinet_name_without_its_nul_is_refused():
+    """The engineering review's D-523 (2026-12-15): _cstring gave end + 1 == 0 when a name had no NUL, so the folder
+    table was then read from the header's start. A name that runs past the header is an ArchiveError."""
+    from cdexp.archive import ArchiveError, cab
+
+    assert cab._cstring(b"prev.cab\0next", 0) == ("prev.cab", 9)
+    with pytest.raises(ArchiveError, match="no NUL"):
+        cab._cstring(b"prev.cab without its end", 0)

@@ -279,6 +279,10 @@ def checksum(data: bytes, seed: int) -> int:
 
 def _cstring(block: bytes, at: int) -> tuple[str, int]:
     end = block.find(b"\0", at)
+    if end < 0:
+        # an unterminated name: find's -1 made the next offset 0, and the folder table was read from the header's
+        # start (the engineering review's D-523)
+        raise ArchiveError("a cabinet header's name runs past the header (no NUL)")
     return block[at:end].decode("cp1252", "replace"), end + 1
 
 

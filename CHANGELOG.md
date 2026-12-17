@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Cabinets: a header name without its end is refused (2026-12-17)
+- **Fixed:** a cabinet (.cab) whose header named its previous or next cabinet without the closing NUL had its folder
+  table read from the start of the header: folders made of the header's own bytes. It is refused as damaged. The
+  engineering review's D-523 (a low; its infinite-loop part does not hold, as the verdict found).
+
 ### MD RAID and LVM: member disks closed with the array; a degraded RAID10 read from its near copy (2026-12-17)
 - **Fixed:** closing an MD RAID array or an LVM logical volume left its member disks open (their files locked, on
   Windows) until they were collected. They close with it, as a Windows dynamic disk's do.
