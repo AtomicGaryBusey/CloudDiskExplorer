@@ -134,3 +134,20 @@ def test_shadow_copies_widen_the_lens(env, volume, tmp_path, capsys):
         assert with_history == expected, name
     assert all(f["severity"] == ("note" if f["check"] == "records" else "inconsistent") for f in findings)
     assert not [f for f in findings if f["path"] == "/api.txt"]
+
+
+def test_a_journal_whose_every_record_has_no_time_does_not_stop_the_history(monkeypatch):
+    """The engineering review's D-431 (2026-12-15): a live copy's time is its newest journal record's, taken with
+    max() over the records that have one; when every record's time is zero (a wiped or crafted journal) it raised
+    ValueError out of check-times --history, outside the try around reading the journal; and the window line's
+    min()/max() did the same. The copy has no time then, and the line says the records have none."""
+    from cdexp import timecheck
+
+    monkeypatch.setattr(timecheck, "journal_id", lambda volume: 0x1234)
+    monkeypatch.setattr(timecheck, "read_usn", lambda volume, disk, log: iter([(5, 6, None, 0x100, "a.txt", 64),
+                                                                              (7, 6, None, 0x200, "b.txt", 128)]))
+    copy = history.Copy("live", object(), None, None, None, True)
+    (journal,) = history.read_journals([copy], lambda m: None)
+    assert copy.time is None and (journal.first, journal.end) == (64, 136)
+    (line,) = history._windows([journal])
+    assert "no record with a time" in line

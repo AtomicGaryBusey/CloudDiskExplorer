@@ -97,7 +97,9 @@ def read_journals(copies: list[Copy], log) -> list[Journal]:
             journal.first = min(usns)
             journal.end = max(usns) + 8  # at least past the newest record's start
             if copy.time is None:
-                copy.time = max(r[2] for r in journal.records if r[2] is not None)
+                # none when every record's time is zero (a wiped or crafted journal): max() of nothing raised out of
+                # check-times --history (the engineering review's D-431)
+                copy.time = max((r[2] for r in journal.records if r[2] is not None), default=None)
         journals.append(journal)
     return journals
 
@@ -156,8 +158,9 @@ def _windows(journals: list[Journal]) -> list[str]:
             out.append(f"{journal.copy.label}: journal {journal.id:#x}, empty")
         else:
             times = [r[2] for r in journal.records if r[2] is not None]
-            out.append(f"{journal.copy.label}: journal {journal.id:#x}, USN {journal.first}-{journal.end}, "
-                       f"{timecheck._fmt(min(times))} to {timecheck._fmt(max(times))}")
+            span = (f"{timecheck._fmt(min(times))} to {timecheck._fmt(max(times))}" if times else
+                    "no record with a time (every one zero)")
+            out.append(f"{journal.copy.label}: journal {journal.id:#x}, USN {journal.first}-{journal.end}, {span}")
     return out
 
 

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-times --history: a journal with no times in it does not stop it (2026-12-17)
+- **Fixed:** an NTFS change journal whose every record had a zero time (wiped, or crafted) stopped
+  `check-times --history` with an error. Its copy has no time then, and the journal's line says its records have
+  none. The engineering review's D-431 (a low).
+
 ### carve on Windows: a staging folder on FAT or exFAT is said so; a refused carve leaves no output folder (2026-12-17)
 - **Fixed (Windows):** a staging folder on an exFAT or FAT volume was refused as "owned by another account", as such
   a volume reports every file's owner as Everyone. It is refused as a volume without access lists, which is why.
