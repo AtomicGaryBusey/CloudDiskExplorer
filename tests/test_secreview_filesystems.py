@@ -1320,3 +1320,31 @@ def test_mft_prefetch_is_cut_to_the_attribute_and_the_volume():
     ranges = index_mod._mft_prefetch_ranges(volume, fs, past_end)
     assert all(start + length <= (1 << 20) + (64 << 20) for start, length in ranges)
     assert ranges[-1] == ((1 << 20) + 100 * 4096, 10 * 4096)
+
+
+def test_an_unlisted_stream_is_sized_from_the_volume_for_the_limit_and_the_total(monkeypatch):
+    """The engineering review's D-314 (2026-12-15): NTFS leaves system files' streams ($UsnJrnl:$J) out of an entry's
+    `streams`, so split_oversized and the total read $J's size as 0: --max-size never skipped it, and the total left it
+    out. Its size is asked of the volume (once) when the index does not have it."""
+    import io
+
+    from cdexp import files
+
+    journal = {"id": 9, "path": "/$Extend/$UsnJrnl", "size": 0, "streams": None, "kind": "file"}
+    small = {"id": 1, "path": "/tmp/a", "size": 10, "streams": None, "kind": "file"}
+    monkeypatch.setattr(targets, "select", lambda *a, **k: iter([(small, ""), (journal, "$J")]))
+    opened = []
+
+    def open_entry(volume, entry, stream=""):
+        opened.append((entry["id"], stream))
+        return io.BytesIO(bytes(5000)), [], 512
+
+    monkeypatch.setattr(files, "open_entry", open_entry)
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs"), case_insensitive=True, index=None)
+    capped = SimpleNamespace(target=["windows"], deleted=False, no_streams=True, max_size=4096)
+    _, selected, total, warning = ops.select_collect(session, capped)
+    assert selected == [(small, "")] and "$UsnJrnl:$J" in warning and total == 10
+    roomy = SimpleNamespace(target=["windows"], deleted=False, no_streams=True, max_size=1 << 30)
+    _, selected, total, _ = ops.select_collect(session, roomy)
+    assert (journal, "$J") in selected and total == 5010
+    assert targets.item_size(journal, "$J") == 0 and targets.item_size(small, "") == 10      # with nothing to ask

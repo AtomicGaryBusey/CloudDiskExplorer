@@ -250,14 +250,26 @@ TARGETS: dict[str, dict] = {
 MAX_FILE_SIZE = 16 << 30
 
 
-def split_oversized(selected: list, max_size: int | None) -> tuple[list, list]:
+def item_size(entry, stream: str, size_of=None) -> int:
+    """An (entry, stream)'s size in bytes: the file's, or the stream's from the index. A stream the index does not
+    list (NTFS leaves system files' streams, $UsnJrnl:$J among them, out of `streams`: listed_streams) is asked of
+    `size_of(entry, stream)` when given; it counted as 0 bytes, so --max-size never skipped $J and the total left it
+    out (the engineering review's D-314)."""
+    if not stream:
+        return entry["size"] or 0
+    listed = json.loads(entry["streams"] or "{}")
+    if stream in listed:
+        return listed[stream] or 0
+    return (size_of(entry, stream) if size_of is not None else 0) or 0
+
+
+def split_oversized(selected: list, max_size: int | None, size_of=None) -> tuple[list, list]:
     """(kept, skipped) (entry, stream) pairs: skipped are those over max_size bytes (None or 0: no limit)."""
     if not max_size:
         return selected, []
     kept, skipped = [], []
     for entry, stream in selected:
-        size = (json.loads(entry["streams"] or "{}").get(stream, 0) if stream else entry["size"]) or 0
-        (skipped if size > max_size else kept).append((entry, stream))
+        (skipped if item_size(entry, stream, size_of) > max_size else kept).append((entry, stream))
     return kept, skipped
 
 

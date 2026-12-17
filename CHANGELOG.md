@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### collect: the NTFS change journal is held to --max-size and counted (2026-12-16)
+- **Fixed:** `collect` took the NTFS change journal (`$UsnJrnl:$J`) and other system files' streams for 0 bytes, as
+  the index does not list their sizes: `--max-size` never skipped them, and the total collected left them out. Their
+  size is now read from the volume. The engineering review's D-314 (a low).
+
 ### Placement: a malformed saved EBS source no longer breaks the disk list (2026-12-16)
 - **Fixed:** one saved `ebs://` source that is not an EBS snapshot stopped every command listing all disks (the GUI's
   list, `cdexp list`) with an error. It is shown as unplaced, as a malformed Google Cloud one already was. And

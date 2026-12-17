@@ -12716,13 +12716,27 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
     except KeyError as exc:
         raise SystemExit(str(exc).strip("'\""))
     limit = getattr(opts, "max_size", targets.MAX_FILE_SIZE)
-    selected, skipped = targets.split_oversized(selected, limit)
+    sizes: dict = {}
+
+    def size_of(entry, stream):         # a stream the index does not list ($UsnJrnl:$J), asked of the volume once
+        key = (entry["id"], stream)
+        if key not in sizes:
+            from . import files
+
+            try:
+                fh, _extents, _unit = files.open_entry(session.volume, entry, stream)
+                sizes[key] = fh.seek(0, 2)
+            except Exception:           # unreadable: no size to go by, as before
+                sizes[key] = 0
+        return sizes[key]
+
+    selected, skipped = targets.split_oversized(selected, limit, size_of)
     warning = ""
     if skipped:
         shown = ", ".join(cli._printable(e["path"] + (f":{st}" if st else "")) for e, st in skipped[:10])
         warning = (f"{len(skipped)} file(s) larger than {cli._size(limit)} not collected (--max-size raises the "
                    f"limit): {shown}{', ...' if len(skipped) > 10 else ''}")
-    total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
+    total = sum(targets.item_size(e, st, size_of) for e, st in selected)
     return names, selected, total, warning
 
 
