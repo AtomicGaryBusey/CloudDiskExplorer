@@ -528,3 +528,27 @@ def test_the_staging_folder_is_verified_private_or_the_carve_is_refused(env, cap
     said = str(refused.value) + capsys.readouterr().err
     assert "is not private" in said and "a link" in said, said
     assert list(elsewhere.iterdir()) == []                          # nothing written through the link
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX ACLs; Windows' owner and access list run on Windows")
+def test_a_staging_folder_with_an_access_control_list_is_refused(env):
+    """Our commit security review of 9bf68e02: mode 0700 is not the whole of who may read a folder. A macOS extended
+    ACL, or a Linux POSIX ACL, can give other accounts access whatever the mode says, so such a folder is refused."""
+    import shutil
+    import subprocess
+
+    from cdexp import private
+
+    folder = env / "with-acl"
+    folder.mkdir(mode=0o700)
+    if sys.platform == "darwin":
+        subprocess.run(["chmod", "+a", "everyone allow list,search", str(folder)], check=True)
+    elif shutil.which("setfacl"):
+        subprocess.run(["setfacl", "-m", "o:rx", "-m", "d:o:rx", str(folder)], check=True)
+    else:
+        pytest.skip("no setfacl here to give the folder an ACL")
+    try:
+        assert "access control list" in (private.private_folder_problem(folder) or "")
+    finally:
+        subprocess.run(["chmod", "-N", str(folder)] if sys.platform == "darwin" else ["setfacl", "-b", str(folder)])
+    assert private.private_folder_problem(folder) is None

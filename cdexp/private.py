@@ -142,6 +142,61 @@ def access_list(path) -> str | None:
         kernel32.LocalFree(descriptor)
 
 
+def owner_of(path) -> str | None:
+    """The owner of `path` as a SID string (Windows); None elsewhere or where it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    ctypes, wintypes, advapi32, kernel32 = _api()
+    owner, descriptor, text = ctypes.c_void_p(), ctypes.c_void_p(), wintypes.LPWSTR()
+    if advapi32.GetNamedSecurityInfoW(str(path), 1, 1, ctypes.byref(owner), None, None, None,     # OWNER_SECURITY_INFO
+                                      ctypes.byref(descriptor)) != 0:
+        return None
+    try:
+        if not advapi32.ConvertSidToStringSidW(owner, ctypes.byref(text)):
+            return None
+        try:
+            return text.value
+        finally:
+            kernel32.LocalFree(text)
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+ADMINISTRATORS = "S-1-5-32-544"
+
+
+def _extended_acl(path) -> str | None:
+    """Why `path` has an access control list beyond its mode bits, which can give other accounts access whatever the
+    mode says, or None: a macOS extended ACL (acl_get_link_np), a Linux POSIX ACL (its system.posix_acl_* attributes).
+    Our commit security review of 9bf68e02."""
+    if sys.platform == "darwin":
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.acl_get_link_np.restype = ctypes.c_void_p
+        libc.acl_get_link_np.argtypes = (ctypes.c_char_p, ctypes.c_int)
+        libc.acl_get_entry.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))
+        libc.acl_free.argtypes = (ctypes.c_void_p,)
+        acl = libc.acl_get_link_np(os.fsencode(path), 0x00000100)                    # ACL_TYPE_EXTENDED
+        if not acl:
+            return None
+        try:
+            entry = ctypes.c_void_p()
+            if libc.acl_get_entry(acl, 0, ctypes.byref(entry)) == 0:                 # ACL_FIRST_ENTRY: one there
+                return "an access control list beyond its mode (remove it: chmod -N)"
+            return None
+        finally:
+            libc.acl_free(acl)
+    if hasattr(os, "listxattr"):
+        try:
+            names = os.listxattr(path, follow_symlinks=False)
+        except OSError:
+            return None
+        if {"system.posix_acl_access", "system.posix_acl_default"} & set(names):
+            return "a POSIX access control list beyond its mode (remove it: setfacl -b)"
+    return None
+
+
 def restrict(path) -> bool:
     """Give `path` (a file or folder) the private access list on Windows, and say whether it has it now (always True
     outside Windows, where the mode cdexp creates with does this). False where Windows refused or the volume keeps no
@@ -300,6 +355,11 @@ def private_folder_problem(path) -> str | None:
     if sys.platform == "win32":
         if getattr(found, "st_file_attributes", 0) & 0x400:          # FILE_ATTRIBUTE_REPARSE_POINT
             return f"{path}: a reparse point (a junction or link)"
+        # its owner can rewrite its access list whenever it likes: this user's, or the Administrators' (as an elevated
+        # process makes them), as the uid is checked elsewhere (our commit security review of 9bf68e02)
+        owner = owner_of(target)
+        if owner not in (user_sid(), ADMINISTRATORS):
+            return f"{path}: owned by another account ({owner or 'its owner cannot be read'})"
         if is_private(access_list(target), user_sid()) or (restrict(target)
                                                             and is_private(access_list(target), user_sid())):
             return None
@@ -312,6 +372,9 @@ def private_folder_problem(path) -> str | None:
             os.chmod(target, 0o700)
         except OSError as exc:
             return f"{path}: open to other accounts (mode {found.st_mode & 0o777:o}) and cannot be closed ({exc})"
+    acl = _extended_acl(target)
+    if acl:
+        return f"{path}: {acl}"
     return None
 
 
