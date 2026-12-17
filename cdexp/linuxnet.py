@@ -300,6 +300,12 @@ def parse_ifcfg(text: str, source: str) -> dict | None:
             "at_boot": (values.get("ONBOOT") or "yes").lower() != "no", "options": values}
 
 
+# The canonical setting names older NetworkManager versions wrote as section names, which its keyfile reader still
+# takes: read as their short names, so their MAC address and SSID are not lost (the engineering review's D-428)
+KEYFILE_SECTION_ALIASES = {"802-3-ethernet": "ethernet", "802-11-wireless": "wifi",
+                           "802-11-wireless-security": "wifi-security"}
+
+
 def parse_keyfile(text: str, source: str) -> dict | None:
     """A NetworkManager keyfile (INI): its connection's interface, method and addresses. A Wi-Fi key (psk) and other
     secrets are never kept."""
@@ -308,6 +314,7 @@ def parse_keyfile(text: str, source: str) -> dict | None:
         line = raw.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].lower()
+            section = KEYFILE_SECTION_ALIASES.get(section, section)
         elif "=" in line and not line.startswith(("#", ";")) and section and len(values) < 256:
             key, _, value = line.partition("=")
             values[f"{section}.{key.strip().lower()}"] = value.strip()[:500]

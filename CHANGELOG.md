@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Linux network: older NetworkManager files give their MAC address and Wi-Fi name (2026-12-16)
+- **Fixed:** a NetworkManager connection file written by an older version, with sections named `[802-3-ethernet]`
+  or `[802-11-wireless]`, gave no MAC address and no Wi-Fi network name in `network`. Those section names are read
+  as the newer ones. A Wi-Fi key is still never shown. The engineering review's D-428 (a low).
+
 ### persistence: setuid files are looked for only where modes are POSIX ones (2026-12-16)
 - **Fixed:** `persistence` on a Windows (NTFS) volume holding a Linux tree at its root listed compressed and
   reparse-point files as setuid or setgid programs, reading Windows attributes as Unix modes. It looks for them only

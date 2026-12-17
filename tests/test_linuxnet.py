@@ -283,3 +283,16 @@ def test_systemd_networkd_network_files_are_read_and_no_key_is_shown():
     assert linuxnet.parse_networkd("[Unit]\nDescription=x\n", "x") is None and linuxnet.parse_networkd("", "x") is None
     # a line broken at a form feed is one line here too (only a newline ends one)
     assert key not in json.dumps(linuxnet.parse_networkd(f"[Match]\nName=eth0\n[Network]\nDescription=a\x0c{key}=b\n", "x"))
+
+
+def test_a_keyfile_with_the_older_canonical_section_names():
+    """The engineering review's D-428 (2026-12-15): parse_keyfile read [ethernet] and [wifi] only, while older
+    NetworkManager versions wrote [802-3-ethernet] and [802-11-wireless] (its reader still takes them): their MAC
+    address and SSID came out empty. A key under [802-11-wireless-security] is still not shown."""
+    text = ("[connection]\nid=Home\ntype=802-11-wireless\n[802-11-wireless]\nssid=HomeNet\nmac-address=00:11:22:33:44:55\n"
+            "[802-11-wireless-security]\nkey-mgmt=wpa-psk\npsk=not-for-the-report\n")
+    wifi = linuxnet.parse_keyfile(text, "z")
+    assert (wifi["ssid"], wifi["mac"]) == ("HomeNet", "00:11:22:33:44:55")
+    assert "not-for-the-report" not in str(wifi)
+    wired = linuxnet.parse_keyfile("[connection]\nid=Wired\n[802-3-ethernet]\nmac-address=AA:BB:CC:DD:EE:FF\n", "z")
+    assert wired["mac"] == "AA:BB:CC:DD:EE:FF"
