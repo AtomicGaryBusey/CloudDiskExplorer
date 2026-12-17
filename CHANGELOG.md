@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### AWS: every error AWS answers is said as one, not a traceback (2026-12-16)
+- **Fixed:** an AWS error of a specific kind (access denied on an EBS snapshot, an expired session token, a snapshot
+  not found) stopped the command with a Python traceback, where the general kind was already said plainly. Every
+  error from AWS's library is now said as an AWS error. The engineering review's D-316 (a low).
+
 ### Azure page blobs: overlapping written ranges cannot hide written pages (2026-12-16)
 - **Fixed:** cdexp skips fetching the parts of an Azure page blob that were never written, going by the blob's list
   of written ranges. That list was only sorted, so a range inside another (which Azure does not send, but another

@@ -326,3 +326,24 @@ def test_gui_adds_and_reads_an_ebs_source(gui, image, monkeypatch):
     gui.json("POST", "/api/disks", {"name": "e", "url": f"ebs://{SNAP}?region=us-east-2"}, expect=201)
     layout = gui.json("GET", "/api/disks/e")
     assert [v["fs_type"] for v in layout["volumes"]] == ["ext", "xfs", "ntfs"]
+
+
+def test_a_modelled_aws_error_is_said_as_an_aws_error():
+    """The engineering review's D-316 (2026-12-15): aws._call recognised errors by class name, so botocore's modelled
+    ClientError subclasses (EBS AccessDeniedException, STS ExpiredTokenException, ...) went out raw, past every
+    caller's AwsError. Recognised by type now; an error that is not AWS's still goes out as it is."""
+    from botocore.exceptions import ClientError
+
+    from cdexp import aws
+
+    class AccessDeniedException(ClientError):        # as botocore makes a service's modelled error
+        pass
+
+    def denied():
+        raise AccessDeniedException({"Error": {"Code": "AccessDeniedException", "Message": "not yours"}},
+                                    "ListSnapshotBlocks")
+
+    with pytest.raises(aws.AwsError, match="AccessDeniedException"):
+        aws._call(denied)
+    with pytest.raises(ValueError):
+        aws._call(lambda: (_ for _ in ()).throw(ValueError("ours")))

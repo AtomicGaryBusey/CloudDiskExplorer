@@ -33,7 +33,15 @@ def _call(func, *args, **kwargs):
             raise AwsError(str(exc)) from None
         if name == "NoRegionError":
             raise AwsError("no AWS region: pass --region, or set one with `aws configure set region REGION`") from None
-        if name in ("ClientError", "ParamValidationError", "WaiterError", "EndpointConnectionError"):
+        # by type, not name: botocore's modelled errors (EBS AccessDeniedException, ValidationException,
+        # ResourceNotFoundException; STS ExpiredTokenException) are ClientError subclasses of other names, and went out
+        # raw past every caller's AwsError (the engineering review's D-316)
+        try:
+            from botocore.exceptions import BotoCoreError, ClientError
+        except ImportError:
+            BotoCoreError = ClientError = ()
+        if isinstance(exc, (ClientError, BotoCoreError)) or name in (
+                "ClientError", "ParamValidationError", "WaiterError", "EndpointConnectionError"):
             raise AwsError(str(exc)) from None
         raise
 

@@ -53,7 +53,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: For a stream missing from the index, read its size from the MFT record, or treat it as unknown and over the limit.
 - [x] **D-315** (partly; fixed, see CHANGELOG 2026-12-16): The algorithm defect is real: RemoteDisk._is_unwritten binary-searches self.allocated assuming disjoint ranges, and _load_page_ranges only sorts. With [(0,200000),(70000,80000)], page 2 reads as unwritten (zeros). Azure Get Page Ranges returns disjoint ranges, so overlap needs a non-conforming or hostile server, which could serve wrong bytes anyway.
   Fix: Merge overlapping ranges after sorting in _load_page_ranges. Set store, audit and cache_path to None before the first fallible step, or give RemoteDisk class-level defaults.
-- [ ] **D-316** (partly): Confirmed: aws._call matches exception class names, so botocore modeled subclasses of ClientError (EBS AccessDeniedException, ValidationException, or ResourceNotFoundException past the deadline in wait_readable; STS ExpiredTokenException) are re-raised raw, not as AwsError.
+- [x] **D-316** (partly; fixed, see CHANGELOG 2026-12-16): Confirmed: aws._call matches exception class names, so botocore modeled subclasses of ClientError (EBS AccessDeniedException, ValidationException, or ResourceNotFoundException past the deadline in wait_readable; STS ExpiredTokenException) are re-raised raw, not as AwsError.
   Fix: Check isinstance against botocore.exceptions.ClientError and BotoCoreError instead of class names. Send the tunnel's stderr to a file or DEVNULL after startup.
 
 ### Artifact parsers and cross-volume correlation
