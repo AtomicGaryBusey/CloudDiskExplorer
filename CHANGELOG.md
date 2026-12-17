@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Btrfs: a Zstandard extent with no decoder, and a chunk of no stripes, are read errors (2026-12-17)
+- **Fixed:** reading a Btrfs file compressed with Zstandard on a Python without a Zstandard decoder, or one whose
+  chunk claims 0 stripes, raised a raw Python error instead of the reader's own "contents unavailable". Another part
+  of the engineering review's D-516 (a low).
+
 ### ext2/ext3: a deleted file's blocks placed past a hole in its block map (2026-12-17)
 - **Fixed:** in an ext2/ext3 block map, a zero pointer is a hole (a sparse file). cdexp skipped it, so in a recovered
   deleted file every block after a hole was placed too early. Each block is now placed at its logical position, and

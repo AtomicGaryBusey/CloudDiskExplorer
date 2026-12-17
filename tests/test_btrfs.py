@@ -496,3 +496,20 @@ def test_a_subvolume_path_has_one_step_budget(monkeypatch):
     monkeypatch.setattr(cdexp_btrfs, "MAX_SUBVOLUME_PATH", 10)
     with pytest.raises(cdexp_btrfs.BtrfsError, match="longer than 10 characters"):
         fs.subvolume_path(257)
+
+
+@pytest.mark.parametrize("raised", ["zstd", "stripes"])
+def test_no_zstandard_decoder_and_a_chunk_of_no_stripes_are_btrfs_errors(raised):
+    """The engineering review's D-516 (2026-12-15): ZstdUnavailable (a Zstandard extent on a Python without a
+    decoder) and ZeroDivisionError (a chunk with 0 stripes) were not among the errors a read turns into BtrfsError,
+    so they came out raw. They are."""
+    from cdexp import btrfs, zstdframe
+
+    class Inner:
+        def read(self, size=-1):
+            if raised == "zstd":
+                raise zstdframe.ZstdUnavailable("no Zstandard decoder")
+            return 1 // 0
+
+    with pytest.raises(btrfs.BtrfsError):
+        btrfs._Reader(Inner()).read(10)

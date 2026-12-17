@@ -124,8 +124,12 @@ _install_decoder()
 # A damaged image can fail inside dissect.btrfs beyond its own Error, including a decompressor's error (extents and
 # some metadata are compressed) and NotImplementedError for a feature it does not support; a partial failure lists
 # what it can rather than crashing.
+# ZstdUnavailable (no Zstandard decoder on this Python) and ZeroDivisionError (a chunk of 0 stripes) were not among
+# them, so either came out raw (the engineering review's D-516)
+from .zstdframe import ZstdUnavailable as _ZstdUnavailable  # noqa: E402
+
 _READ_ERRORS = (_DissectBtrfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
-                KeyError, zlib.error, lzma.LZMAError)
+                KeyError, zlib.error, lzma.LZMAError, _ZstdUnavailable, ZeroDivisionError)
 
 
 def _walk_key(node) -> tuple:
