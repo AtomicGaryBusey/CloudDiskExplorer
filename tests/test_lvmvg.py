@@ -84,3 +84,17 @@ def test_a_volume_group_that_does_not_open_closes_its_disks(env):
     with pytest.raises(lvmvg.LvmError, match="no LVM physical volume"):
         lvmvg.open_vg(f"vg:{blank}", lambda name: name, open_disk)
     assert len(opened) == 1 and opened[0].closed
+
+
+def test_closing_a_logical_volume_closes_its_member_disks():
+    """The engineering review's D-522 (2026-12-15): LvmDisk kept its member disks open with no close() of its own,
+    unlike ldm.LdmDisk, so they stayed open (locked, on Windows). Closing it closes them."""
+    import io
+
+    from cdexp import lvmvg
+
+    members = [io.BytesIO(b"a"), io.BytesIO(b"b")]
+    disk = lvmvg.LvmDisk(None, io.BytesIO(b""), "vg/lv")
+    disk._kept = members
+    disk.close()
+    assert all(member.closed for member in members)

@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### MD RAID and LVM: member disks closed with the array; a degraded RAID10 read from its near copy (2026-12-17)
+- **Fixed:** closing an MD RAID array or an LVM logical volume left its member disks open (their files locked, on
+  Windows) until they were collected. They close with it, as a Windows dynamic disk's do.
+- **Fixed:** reading a RAID10 array with a member missing failed with a raw KeyError. The member's near copy on the
+  next member is read; with no copy present, the error says which member is missing. The engineering review's
+  D-522 (a low).
+
 ### DMG chunks and remote AD1 sets: damage said as such; a set's segments keep the URL's signature (2026-12-17)
 - **Fixed:** a damaged ADC or LZFSE chunk in a DMG, and an error from the native LZFSE decoder, came out as raw
   Python errors; they are DMG errors now, as other damaged chunks are.

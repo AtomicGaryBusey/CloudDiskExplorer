@@ -111,6 +111,17 @@ class MdDisk(io.RawIOBase):
         self.total = total
         self.cache_path = None
 
+
+    def close(self):
+        """The member disks it keeps open, closed with it, as ldm.LdmDisk does: they stayed open until collected,
+        holding their files (locked, on Windows) (the engineering review's D-522)."""
+        for disk in self._kept:
+            try:
+                disk.close()
+            except Exception:
+                pass
+        self._kept = []
+        super().close()
     def readable(self) -> bool:
         return True
 
@@ -283,7 +294,13 @@ def _raid10_read(self, offset: int, length: int) -> bytes:
         stripe, dev = divmod(stripe_number * self.near_copies, self.raid_disks)
         if self.far_offset:
             stripe *= self.far_copies
-        device_start, device = self.disk_map[dev]
+        # a member not present: its near copy on the next member in the same row, when there is one; else said (a
+        # degraded array raised KeyError here: the engineering review's D-522)
+        copy = next((dev + c for c in range(max(1, self.near_copies))
+                     if dev + c < self.raid_disks and dev + c in self.disk_map), None)
+        if copy is None:
+            raise MdError(f"RAID10: member {dev} is missing, with no near copy of its data present")
+        device_start, device = self.disk_map[copy]
         read_length = min(length, stripe_size - offset_in_stripe)
         device.fh.seek(device.offset + device_start + stripe * stripe_size + offset_in_stripe)
         piece = device.fh.read(read_length)

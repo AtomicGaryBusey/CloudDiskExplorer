@@ -54,6 +54,17 @@ class LvmDisk(io.RawIOBase):
         self.name = name
         self.cache_path = None
 
+
+    def close(self):
+        """The member disks it keeps open, closed with it, as ldm.LdmDisk does: they stayed open until collected,
+        holding their files (locked, on Windows) (the engineering review's D-522)."""
+        for disk in self._kept:
+            try:
+                disk.close()
+            except Exception:
+                pass
+        self._kept = []
+        super().close()
     def readable(self) -> bool:
         return True
 

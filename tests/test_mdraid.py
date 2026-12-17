@@ -282,3 +282,40 @@ def test_members_of_md_and_ddf_together_are_refused(env):
         shutil.copyfileobj(src, dst)
     with pytest.raises(SystemExit, match="mix MD RAID and DDF"):
         cli.open_any(f"{spec}+{ddf}")
+
+
+def test_closing_an_array_closes_its_members(env):
+    """The engineering review's D-522 (2026-12-15): MdDisk kept its members open with no close() of its own, unlike
+    ldm.LdmDisk, so they stayed open (locked, on Windows) after the array was closed. Closing it closes them."""
+    from cdexp import mdraid
+
+    opened = []
+
+    def open_disk(source, cache_dir=None):
+        opened.append(cli._open_unwrapped(source, cache_dir=cache_dir))
+        return opened[-1]
+
+    disk = mdraid.open_array(_members(env, "md-raid1-1", "md-raid1-2"), lambda name: name, open_disk)
+    assert len(opened) == 2 and not any(member.closed for member in opened)
+    disk.close()
+    assert all(member.closed for member in opened)
+
+
+def test_a_raid10_member_missing_reads_its_near_copy_or_is_said(env):
+    """D-522 too: _raid10_read indexed disk_map by the member and raised KeyError on a degraded array. The near copy on
+    the next member is read; with no copy present, an MdError says which member is missing."""
+    import types
+
+    from cdexp import mdraid
+
+    class Member:
+        def __init__(self, fill):
+            self.offset, self.fill = 0, fill
+            self.fh = types.SimpleNamespace(seek=lambda at: None, read=lambda n: bytes([fill]) * n)
+
+    array = types.SimpleNamespace(virtual_disk=types.SimpleNamespace(stripe_size=512), near_copies=2, far_copies=1,
+                                  far_offset=0, raid_disks=4, disk_map={1: (0, Member(1)), 3: (0, Member(3))})
+    assert mdraid._raid10_read(array, 0, 512) == bytes([1]) * 512          # member 0 missing: its copy on member 1
+    array.disk_map = {3: (0, Member(3))}
+    with pytest.raises(mdraid.MdError, match="member 0 is missing"):
+        mdraid._raid10_read(array, 0, 512)
