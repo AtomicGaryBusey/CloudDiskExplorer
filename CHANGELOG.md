@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### LZBITMAP: a stream cut short is an error, not its end (2026-12-17)
+- **Fixed:** an Apple LZBITMAP stream (APFS compressed files, unified logs) cut short after a chunk was taken as
+  ended, and what it had decoded was returned as the whole; a stored chunk read short was kept as it came. Both are
+  errors now. Another part of the engineering review's D-516 (a low).
+
 ### Btrfs: a Zstandard extent with no decoder, and a chunk of no stripes, are read errors (2026-12-17)
 - **Fixed:** reading a Btrfs file compressed with Zstandard on a Python without a Zstandard decoder, or one whose
   chunk claims 0 stripes, raised a raw Python error instead of the reader's own "contents unavailable". Another part

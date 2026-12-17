@@ -57,19 +57,28 @@ def decompress(src: bytes | BinaryIO, max_size: int | None = None) -> bytes:
     dst = bytearray()
 
     while True:
-        compressed_size = int.from_bytes(src.read(3), "little")
-        uncompressed_size = int.from_bytes(src.read(3), "little")
+        # a stream cut short is an error, not its end: a missing header read as 0, 0, the end-of-stream marker, and a
+        # stored chunk's short read was kept as it came (the engineering review's D-516)
+        header = src.read(6)
+        if len(header) < 6:
+            raise ValueError("Truncated LZBITMAP stream: no end-of-stream chunk")
+        compressed_size = int.from_bytes(header[:3], "little")
+        uncompressed_size = int.from_bytes(header[3:], "little")
 
         if max_size is not None and len(dst) + uncompressed_size > max_size:
             raise ValueError(f"LZBITMAP stream decompresses to more than {max_size} bytes")
 
-        if compressed_size == uncompressed_size + 6:  # chunk header size
-            # Not compressed
-            dst += src.read(uncompressed_size)
-
-        elif uncompressed_size == 0:
-            # End of stream
+        if uncompressed_size == 0:
+            # End of stream (Apple writes it as 6, 0: tested first, it is not a stored chunk of nothing followed by
+            # the end of the data)
             break
+
+        elif compressed_size == uncompressed_size + 6:  # chunk header size
+            # Not compressed
+            stored = src.read(uncompressed_size)
+            if len(stored) != uncompressed_size:
+                raise ValueError("Truncated LZBITMAP stored chunk")
+            dst += stored
 
         else:
             # Compressed

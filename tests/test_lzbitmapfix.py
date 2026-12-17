@@ -85,3 +85,18 @@ def test_damaged_chunks_are_errors_not_loops_or_part_of_the_data():
         assert small != zero
         with pytest.raises(ValueError, match="Invalid match distance"):
             lzbitmapfix.decompress(bytes.fromhex(small))
+
+
+@pytest.mark.parametrize("cut", ["after a chunk", "inside a stored chunk"])
+def test_a_stream_cut_short_is_an_error_not_its_end(cut):
+    """The engineering review's D-516 (2026-12-15): a stream cut after a chunk read its missing header as 0, 0 (the
+    end-of-stream marker) and ended there with what it had; a stored chunk's short read was kept as it came. Both are
+    a ValueError."""
+    stored = b"stored bytes"
+    chunk = (len(stored) + 6).to_bytes(3, "little") + len(stored).to_bytes(3, "little") + stored
+    data = b"ZBM\x09" + chunk if cut == "after a chunk" else b"ZBM\x09" + chunk[:-4]
+    # each says where: a short stored chunk is named as one (after it, the stream would also lack its end)
+    with pytest.raises(ValueError, match="no end-of-stream" if cut == "after a chunk" else "stored chunk"):
+        lzbitmapfix.decompress(data)
+    end = b"\x06\x00\x00\x00\x00\x00"
+    assert lzbitmapfix.decompress(b"ZBM\x09" + chunk + end) == stored          # whole, it decodes
