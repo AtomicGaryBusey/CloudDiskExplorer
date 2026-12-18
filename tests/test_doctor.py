@@ -198,3 +198,19 @@ def test_doctors_run_includes_the_draid_line(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor, "draid_findings", lambda: [doctor._finding("programs", "OpenZFS (dRAID maps)",
                                                                            doctor.MISSING, None)])
     assert [f["item"] for f in doctor.run(tmp_path, tmp_path)] == ["OpenZFS (dRAID maps)"]
+
+
+def test_doctor_exits_1_when_a_required_library_is_missing(monkeypatch, capsys):
+    """The engineering review's D-701: cmd_doctor returned 1 when doctor.failed(findings), and main set the status to
+    0 whatever it returned, so `cdexp doctor` exited 0 with a required library missing. main now exits with it."""
+    import pytest
+
+    from cdexp import cli, doctor
+
+    monkeypatch.setattr(doctor, "failed", lambda findings: True)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["doctor"])
+    assert stopped.value.code == 1
+    monkeypatch.setattr(doctor, "failed", lambda findings: False)
+    assert cli.main(["doctor"]) is None                      # all there: no exit, as before
+    capsys.readouterr()

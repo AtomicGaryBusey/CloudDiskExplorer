@@ -145,7 +145,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ### Command line, ops.py and cross-platform
 
-- [ ] **D-701** (confirmed): cli.py:cmd_doctor returns 1 when doctor.failed(findings) (its docstring says 'exit 1 when a required library is missing'), but cli.py:main calls args.func(args) and then sets status = 0, ignoring the return value. main() itself returns None, so the console script exits 0. The examination record also logs status 0.
+- [x] **D-701** (confirmed; fixed, see CHANGELOG 2026-12-18): cli.py:cmd_doctor returns 1 when doctor.failed(findings) (its docstring says 'exit 1 when a required library is missing'), but cli.py:main calls args.func(args) and then sets status = 0, ignoring the return value. main() itself returns None, so the console script exits 0. The examination record also logs status 0.
   Fix: In main, use the handler's return value: rc = args.func(args); status = rc or 0; and sys.exit(rc) when rc is a nonzero int.
 - [ ] **D-702** (partly): cli.py:cmd_collect calls _seal_begin(args) before the args.list and args.dry_run branches. _seal_begin does nothing unless --seal (or --timestamp) is given, so the passphrase prompt and the TSA check happen only when the examiner adds --seal to --list or --dry-run. The claim reads as if every dry run prompts; it does not.
   Fix: Move passphrase = _seal_begin(args) below the --list return and the --dry-run branch.

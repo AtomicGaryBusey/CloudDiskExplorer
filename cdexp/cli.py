@@ -8684,8 +8684,10 @@ def main(argv=None, prog: str = "cdexp"):
     else:
         started = case._now()
     try:
-        args.func(args)
-        status = 0
+        returned = args.func(args)
+        # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
+        # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
+        status = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
@@ -8726,6 +8728,8 @@ def main(argv=None, prog: str = "cdexp"):
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n) for p, n in files.EXPORTED.items()]
             case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)
+    if status:
+        sys.exit(status)
 
 
 def launcher():

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### doctor's exit status (2026-12-18)
+- **Fixed (engineering review D-701):** `cdexp doctor` exited 0 even when a required library was missing: the command
+  returned 1, and the entry point dropped it. It now exits 1 then, as its help says.
+
 ### browser-history: Chrome's searches kept in the URL's fragment (2026-12-18)
 - **Fixed:** a search run on Google's own page in Chrome (`https://www.google.com/#q=...`, Google Instant) had no
   search row: Chrome keeps only address-bar searches in `keyword_search_terms`, and cdexp derived no search from
