@@ -534,3 +534,40 @@ def test_a_rows_attachments_removed_comes_from_the_store(monkeypatch):
                           lambda m: None)
     by = {r["subject"]: r for r in result.rows}
     assert by["marked"]["attachments_removed"] == 0 and by["pst"]["attachments_removed"] is None
+
+
+def test_each_row_gives_its_stores_number_as_per_store_does(monkeypatch):
+    """The MCP server's round r1218 (HC r1 item 1, r2 item 1): rows could be matched to summary.per_store only by the
+    store's whole path. store_index is the number per_store's `index` and N#IDENTIFIER give it."""
+    stores = {"/Users/a/AppData/Local/Microsoft/Outlook/a.ost": 0, "/Users/b/AppData/Local/Microsoft/Outlook/b.ost": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (
+        {(p, 0): {"path": p, "deleted": 0} for p in stores}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: (
+        {}, [{"folder": "/Inbox", "orphan": False, "subject": data.decode()}], []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    rows = list(result.rows)
+    by_path = {s["store"]: s["index"] for s in result.summary["per_store"]}
+    assert [r["store_index"] for r in rows] == [1, 2] and all(r["store_index"] == by_path[r["store"]] for r in rows)
+    assert ops.MAIL_COLUMNS.index("store_index") == ops.MAIL_COLUMNS.index("store") + 1
+
+
+def test_stores_of_one_owner_and_basis_are_one_line_in_the_note(monkeypatch):
+    """The MCP server's round r1218 (HC r3 item 4): from_owner's note gave each store its own line with the basis's
+    whole path, 13 times on the Hacking Case's Outlook Express folders. Stores of one owner and basis are one line,
+    by their numbers."""
+    paths = [f"/Documents and Settings/Mr. Evil/Outlook/f{n}.pst" for n in range(4)]
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (
+        {(p, 0): {"path": p, "deleted": 0} for p in paths}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"x")
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: (
+        {}, [{"folder": "/Inbox", "orphan": False, "subject": "s"}], []))
+    monkeypatch.setattr(ops, "_store_owner", lambda items, path: ("mrevil@example.com", "a long basis " + "x" * 200))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    list(result.rows)
+    (note,) = [n for n in result.notes if n.startswith("from_owner:")]
+    assert note.count("a long basis") == 1 and "stores 1-4: mrevil@example.com, from a long basis" in note

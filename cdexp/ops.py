@@ -7237,7 +7237,7 @@ def _simple_result(kind, columns, rows) -> Result:
     return result
 
 
-MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
+MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "body_format", "body_length", "body_preview", "identifier", "message_id",
                 "from_owner", "note", "body"]
@@ -7403,7 +7403,8 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
                                                                          else [])
     folder = item["path"].rsplit("/", 1)[0] or "/" if item["path"] else None
     text = " ".join((item["text"] or "")[:480].split())[:200] if item.get("text") else None
-    return {"store": index_path, "user": None, "deleted": None, "folder": folder, "orphan": None,
+    return {"store": index_path, "store_index": None, "user": None, "deleted": None, "folder": folder,
+            "orphan": None,
             "orphan_basis": None, "kind": "mail",
             "newsgroups": None, "subject": item["subject"],
             "sender": _search_person(item["from_name"], item["from_address"]),
@@ -7495,6 +7496,21 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
 
 
 MAX_STORES_SUMMARISED = 500       # stores the mail summary lists one by one
+
+
+def _number_ranges(numbers: list[int]) -> str:
+    """Store numbers as ranges: 1-13, 15, 17-18."""
+    out, run = [], []
+    for n in sorted(numbers):
+        if run and n == run[-1] + 1:
+            run.append(n)
+            continue
+        if run:
+            out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+        run = [n]
+    if run:
+        out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+    return ", ".join(out)
 
 
 def run_mail(session, opts, log) -> Result:
@@ -7594,7 +7610,7 @@ def run_mail(session, opts, log) -> Result:
                     owned, owner = accounts, ", ".join(sorted(accounts))
                     basis = f"Outlook Express's accounts in {hive_path} (Internet Account Manager)"
             if owner:
-                owners.append(f"store {number}: {cli._printable(owner)}, from {basis}")
+                owners.append((number, owner, basis))
             if len(per_store) < MAX_STORES_SUMMARISED:
                 times = [t for m in items for t in (m.get("delivered") or m.get("submitted"),)
                          if isinstance(t, int)]
@@ -7639,7 +7655,10 @@ def run_mail(session, opts, log) -> Result:
                     return m.get(f"display_{kind}")
                 header_from = m.get("header_from") or person(m.get("sender"), m.get("sender_address"))
                 attachments = m.get("attachments") or []
-                yield {"store": path, "user": shortcuts.user_of(path), "deleted": bool(deleted),
+                # the store's number, as summary.per_store's `index` and a message's N#IDENTIFIER give it (the MCP
+                # server's round r1218: rows matched to per_store by their whole path only)
+                yield {"store": path, "store_index": number, "user": shortcuts.user_of(path),
+                       "deleted": bool(deleted),
                        "folder": m.get("folder"), "orphan": m.get("orphan"),
                        # why it is an orphan, in each store's terms (the MCP server's round r1217)
                        "orphan_basis": m.get("orphan_basis") if m.get("orphan") else None,
@@ -7771,8 +7790,16 @@ def run_mail(session, opts, log) -> Result:
                                 + ", ".join(cli._printable(p) for p in empty[:50])
                                 + (f" and {len(empty) - 50} more" if len(empty) > 50 else ""))
         if owners:
+            # stores of one owner and basis in one line, by their numbers: each store's line repeated the basis's
+            # whole path (13 times on the Hacking Case: the MCP server's round r1218)
+            grouped: dict = {}
+            for number, owner, basis in owners:
+                grouped.setdefault((owner, basis), []).append(number)
             result.notes.append("from_owner: whether a message's sender is the store's own account, inferred per "
-                                "store (null where none could be): " + "; ".join(owners[:50]))
+                                "store (null where none could be): " + "; ".join(
+                                    f"{'stores' if len(numbers) > 1 else 'store'} {_number_ranges(numbers)}: "
+                                    f"{cli._printable(owner)}, from {basis}"
+                                    for (owner, basis), numbers in list(grouped.items())[:50]))
         result.notes.extend(problems)
         if not_read:      # evidence left out is said first, not as one note among many
             result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
