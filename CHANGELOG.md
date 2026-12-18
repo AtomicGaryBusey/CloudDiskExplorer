@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: a Chrome search titled with another search's results says so (2026-12-17)
+- **Changed:** Chromium keeps one title per URL row, the page's last, so a search typed again in the same results
+  page (Google Instant) leaves the earlier search titled with the later one's results ("intellectual property theft"
+  titled "how to leak a secret - Google Search", on the Data Leakage PC). Such a row's state now says its title is a
+  results page for other terms. The MCP server's round r1217.
+
 ### browser-history: IE searches marked as copies like their visits; weekly MSHist copies matched (2026-12-17)
 - **Fixed:** a search decoded from an Internet Explorer visit's URL never had `same_as`, though the visit it came
   from was a copy (in a daily MSHist container, or IE's Medium History copy of a Low one): each search was listed

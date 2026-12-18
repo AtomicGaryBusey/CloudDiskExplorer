@@ -411,6 +411,22 @@ def earlier_in_query(url: str | None) -> str | None:
             f"it ({before!r}), which the page was first opened for")
 
 
+# A results page's title, "TERMS - ENGINE": Chromium keeps one title per URL row, the last the page had, and a page
+# searched again in place (Google Instant) took the later search's
+_RESULTS_TITLE = re.compile(r"^(.+?) (?:- Google Search|- Google-Suche|- Recherche Google|- Bing|- Yahoo Search Results|"
+                            r"at DuckDuckGo)$", re.S)
+
+
+def title_of_another_search(title: str | None, terms: str | None) -> str | None:
+    """A line saying the title is a results page for other terms than the search's, or None (the MCP server's round
+    r1217: "intellectual property theft" titled "how to leak a secret - Google Search" read as a wrong pairing)."""
+    found = _RESULTS_TITLE.match((title or "")[:2000])
+    if not found or not terms or " ".join(found[1].split()).casefold() == " ".join(terms.split()).casefold():
+        return None
+    return (f"its title is a results page for other terms ({found[1][:200]!r}): Chromium keeps the URL row's last "
+            f"title, which a later search in the same page set")
+
+
 def search_match(url: str | None) -> tuple[str | None, str | None]:
     """(the terms of a search, where in `url` they are: "HOST's NAME parameter, in the query" or "... the fragment"),
     when `url` is a known search engine's results page; else (None, None)."""
@@ -549,6 +565,9 @@ def _chromium(db, notes, kinds):
                 seen = times.get(term.get("url_id")) or [None]     # one row per visit of the search's URL
             if state is None and u:
                 state = earlier_in_query(u.get("url"))
+            other = title_of_another_search(u.get("title") if u else None, term.get("term"))
+            if other:
+                state = "; ".join(filter(None, [state, other]))
             for v in seen:
                 yield Event("search", webkit_ns(v.get("visit_time") if v else u.get("last_visit_time")),
                             url=u.get("url"), title=u.get("title"), search_terms=term.get("term"),

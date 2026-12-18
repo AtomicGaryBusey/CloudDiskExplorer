@@ -1058,3 +1058,15 @@ def test_a_weekly_mshist_copy_is_matched_on_its_modified_time_put_on_utc(tmp_pat
     assert found[weekly] == f"{path} ({low})" and found[low] is None
     assert found["MSHist012014010620140113 (container 16, partition M)"] is None
     assert run(None)[weekly] is None
+
+
+def test_a_search_titled_with_another_searchs_results_says_so():
+    """The MCP server's round r1217, on a Windows 7 PC's Chrome: "intellectual property theft" came titled "how to
+    leak a secret - Google Search", read as a wrong pairing. Chromium keeps one title per URL row, the page's last,
+    which a later search in the same page (Google Instant) set: said in state. A title for these terms, or not a
+    results page's, says nothing."""
+    other = browsers.title_of_another_search("how to leak a secret - Google Search", "intellectual property theft")
+    assert other.startswith("its title is a results page for other terms ('how to leak a secret')")
+    assert browsers.title_of_another_search("Intellectual  Property Theft - Google Search", "intellectual property theft") is None
+    assert browsers.title_of_another_search("A news story", "intellectual property theft") is None
+    assert browsers.title_of_another_search("cats - Bing", "dogs") is not None
