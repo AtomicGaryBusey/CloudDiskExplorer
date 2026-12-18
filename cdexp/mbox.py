@@ -184,7 +184,11 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     whole = size if size is not None else len(raw)
     if whole > len(head) + 1 + MAX_MESSAGE:
         notes.append(f"{whole} bytes: only the first {MAX_MESSAGE} after its From line parsed")
-    return {"folder": folder, "orphan": bool(flags & MOZILLA_DELETED), "identifier": number,
+    # orphan here is Thunderbird's deleted mark, with orphan_basis saying so: "orphan" beside the note's "deleted
+    # (X-Mozilla-Status 0x0008)" read as two states (the MCP server's round r1217, Drafts)
+    return {"folder": folder, "orphan": bool(flags & MOZILLA_DELETED),
+            "orphan_basis": "marked deleted (X-Mozilla-Status 0x0008), not yet compacted away"
+            if flags & MOZILLA_DELETED else None, "identifier": number,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
             "header_date": headers["Date"], "header_date_utc": date_utc, "header_message_id": headers["Message-ID"],

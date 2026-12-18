@@ -473,7 +473,8 @@ def _walk(store, emit, bodies: bool = False) -> None:
         if _call(item, "subject") is None and _call(item, "sender_name") is None:
             continue           # not a message (a recipient table, an attachment, ...)
         try:
-            emit(_message(item, "(orphan item)", orphan=True, bodies=bodies))
+            emit({**_message(item, "(orphan item)", orphan=True, bodies=bodies),
+                  "orphan_basis": "an orphan item: no folder lists it"})
         except Exception:
             continue
 

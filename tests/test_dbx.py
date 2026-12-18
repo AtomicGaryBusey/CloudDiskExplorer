@@ -94,6 +94,7 @@ def test_live_deleted_headers_only_and_unpointed_messages():
     assert "Outlook Express's index keeps it" in news["note"]
     assert by_subject["mail, text gone"]["header_date_utc"] is None     # a mail message's Date: never from the index
     assert by_subject["no record"]["orphan"] and by_subject["no record"]["body"] == "still here"
+    assert by_subject["no record"]["orphan_basis"] == "no index record points to it"     # the MCP server's r1217
     assert any("1 message(s) deleted" in n for n in notes) and any("1 message text(s)" in n for n in notes)
 
 

@@ -7166,7 +7166,7 @@ def _simple_result(kind, columns, rows) -> Result:
     return result
 
 
-MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
+MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "attachment_sha256", "attachment_mentioned", "body_format", "body_length", "body_preview", "identifier", "message_id",
                 "from_owner", "note", "body"]
@@ -7332,7 +7332,8 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
                                                                          else [])
     folder = item["path"].rsplit("/", 1)[0] or "/" if item["path"] else None
     text = " ".join((item["text"] or "")[:480].split())[:200] if item.get("text") else None
-    return {"store": index_path, "user": None, "deleted": None, "folder": folder, "orphan": None, "kind": "mail",
+    return {"store": index_path, "user": None, "deleted": None, "folder": folder, "orphan": None,
+            "orphan_basis": None, "kind": "mail",
             "newsgroups": None, "subject": item["subject"],
             "sender": _search_person(item["from_name"], item["from_address"]),
             "from": _search_person(item["from_name"], item["from_address"]),
@@ -7568,6 +7569,8 @@ def run_mail(session, opts, log) -> Result:
                 attachments = m.get("attachments") or []
                 yield {"store": path, "user": shortcuts.user_of(path), "deleted": bool(deleted),
                        "folder": m.get("folder"), "orphan": m.get("orphan"),
+                       # why it is an orphan, in each store's terms (the MCP server's round r1217)
+                       "orphan_basis": m.get("orphan_basis") if m.get("orphan") else None,
                        "kind": "news" if m.get("newsgroups") else "mail", "newsgroups": m.get("newsgroups"),
                        "subject": m.get("subject"),
                        "sender": m.get("sender"), "from": header_from,

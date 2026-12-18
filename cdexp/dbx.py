@@ -189,7 +189,7 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
         work["budget"] -= cost
         if text:
             row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
-            row.update(orphan=True, note="; ".join(filter(None, [
+            row.update(orphan=True, orphan_basis="no index record points to it", note="; ".join(filter(None, [
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
             out.append(row)
     if deleted:

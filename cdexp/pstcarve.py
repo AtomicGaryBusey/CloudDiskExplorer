@@ -705,7 +705,7 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
         # an identifier `mail --message` takes: the offset the message was carved from, so one recovered message's
         # whole body can be read on its own (the MCP server's round r1212: every message on the Data Leakage PC's
         # pages was recovered, with no identifier, and the agents read every body to see one)
-        out.append({"folder": "(unused space)", "orphan": True, "identifier": f"unused@{m['offset']}",
+        out.append({"folder": "(unused space)", "orphan": True, "orphan_basis": "in the file's unused space", "identifier": f"unused@{m['offset']}",
                     "subject": m.get("subject"),
                     "sender": m.get("sender") or m.get("sent_representing"), "sender_address": smtp or email,
                     "sender_exchange_dn": email if email and email != smtp and email.startswith("/") else None,

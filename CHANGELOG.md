@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: why a message is an orphan (2026-12-18)
+- **Added:** `orphan_basis`, beside `orphan`: each store's reason in words (Thunderbird's deleted mark, an Outlook
+  orphan item, a `.dbx` message no index record points to, a `.pst`'s unused space). A Thunderbird Drafts copy with
+  `orphan` true and a note saying "deleted (X-Mozilla-Status 0x0008)" read as two states. The MCP server's round
+  r1217.
+
 ### tools/ci.py: its runs folder private (2026-12-18)
 - **Fixed:** `ci.py` made its runs folder with the shell's umask: under Ubuntu's 0002 it was group-writable, the
   suite's temp sits under it, and carve refused to stage there, so 12 carve tests failed Linux ARM64's tier 2 of

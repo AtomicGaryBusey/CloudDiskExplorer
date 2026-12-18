@@ -29,6 +29,9 @@ def test_messages_their_fields_and_thunderbirds_deleted_flag():
                                                                              "2012-06-19T21:39:34Z")
     assert first["body"] == "Call me.\n>From the office, not home." and not first["orphan"]
     assert second["orphan"] and second["note"].startswith("deleted (X-Mozilla-Status 0x0008)")
+    # why it is an orphan, in words matching the note (the MCP server's round r1217: a Drafts copy read as two states)
+    assert second["orphan_basis"].startswith("marked deleted (X-Mozilla-Status 0x0008)")
+    assert first["orphan_basis"] is None
     assert second["body_format"] == "html" and second["body"] == "Perry,\n\nI think I found it."
     assert second["attachments"] == [{"name": "Crazydave1.mp3", "size": 4,
                                       "sha256": __import__("hashlib").sha256(b"\0\1\2\3").hexdigest()}]

@@ -4035,7 +4035,9 @@ With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every
 file that starts with a `From ` line), or a folder for every one of these in it. An mbox is read in this process by
 Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox`), `date` the message's Date header,
 and `submitted` the same time. Thunderbird only marks a message it deletes (X-Mozilla-Status 0x0008) until the folder
-is compacted: such a message is listed with `orphan` true and a note saying so.
+is compacted: such a message is listed with `orphan` true and a note saying so. `orphan_basis` gives each store's
+reason for an orphan in words: Thunderbird's deleted mark, an Outlook orphan item no folder lists, a `.dbx` message
+no index record points to, or one found in a `.pst`'s unused space.
 
 Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
 and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message
