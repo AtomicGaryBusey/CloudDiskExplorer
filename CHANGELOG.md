@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### UDF: a deleted name listed alone says why, and where its times are (2026-12-18)
+- **Changed:** a deleted UDF name whose file entry is gone (its address cleared, or the entry reused) is listed with a
+  note: why it has no times, and that `udf-history` reads the disc's earlier directory versions for its times, its
+  other names and its contents (`stat`'s "recovered", the API's `recovery_note`). On the Data Leakage case's rm#3
+  disc, five folders renamed then deleted were listed under both names with nothing to link them; `udf-history`
+  links them. UDF volumes are indexed again once. The MCP server's round r1217.
+
 ### mail: attachments removed from a copy, in a column (2026-12-18)
 - **Added:** `attachments_removed` (mbox and `.dbx`): how many attachments Thunderbird marks as deleted or detached in
   that copy, which only the note said. 0 on a Sent copy with no attachment says Thunderbird's own commands did not

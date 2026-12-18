@@ -67,3 +67,19 @@ def test_the_root_folder_has_its_own_times(env, tmp_path, capsys):  # noqa: F811
     out = capsys.readouterr().out
     lines = {line.split()[0]: line for line in out.splitlines() if line.strip()}
     assert "modified" in lines and "None" not in lines["modified"] and "Z" in lines["modified"], out
+
+
+def test_a_deleted_name_listed_alone_says_where_its_times_are(env, tmp_path, capsys):  # noqa: F811
+    """The MCP server's round r1217 (DL rm#3): folders renamed then deleted were listed under both names with no times
+    and nothing to link them. A name listed alone carries a note (stat's "recovered", the API's recovery_note) saying
+    why, and that udf-history reads the earlier directory versions for its times and other names."""
+    img = bytearray(gzip.decompress((FIXTURES / "optical-udf.img.gz").read_bytes()))
+    hello = _fid(img, b"hello.txt")
+    img[hello + 18] |= CHAR_DELETED
+    img[hello + 20:hello + 36] = bytes(16)          # its address cleared, as Windows leaves it
+    path = tmp_path / "cleared.img"
+    path.write_bytes(img)
+    cli.main(["stat", str(path), "/hello.txt"])
+    out = capsys.readouterr().out
+    recovered = next(line for line in out.splitlines() if line.strip().startswith("recovered"))
+    assert "deleted, its address cleared: listed by name alone" in recovered and "udf-history" in recovered, out

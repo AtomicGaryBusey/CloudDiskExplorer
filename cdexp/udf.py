@@ -94,6 +94,7 @@ class Entry:
     dir_runs: list = field(default_factory=list)   # a directory's data (its file identifiers), as `runs`
     structures: list = field(default_factory=list)  # (what, byte offset, length): its stream directory and extended
                                                     # attribute file, where they were read
+    note: str | None = None                   # a deleted name listed alone: why, and where its times may be
 
 
 def _ns(dt):
@@ -760,10 +761,15 @@ class UdfFS:
                 child_fe, child_ref = self._file_entry(icb)
                 if deleted and _unique_id(child_fe) & 0xFFFFFFFF != fid_unique:
                     raise UdfError("deleted, its file entry reused by another file")
-            except UdfError:
-                if deleted:  # its file entry is gone or reused: list the name alone
+            except UdfError as exc:
+                if deleted:  # its file entry is gone or reused: list the name alone, saying where more may be
+                    # (the MCP server's round r1217: on DL rm#3, a folder renamed then deleted was listed under both
+                    # names with no times and nothing to link them; the disc's earlier directory versions have both)
                     out.append(Entry(child, name, "dir" if characteristics & CHAR_DIR else "file", 0,
-                                     attributes=characteristics, deleted=True))
+                                     attributes=characteristics, deleted=True,
+                                     note=f"{exc}: listed by name alone, its times and contents not here; udf-history "
+                                          f"reads the disc's earlier directory versions for its times, its other "
+                                          f"names (a renamed folder's) and its contents"))
                     continue
                 raise
             file_type = child_fe[27]

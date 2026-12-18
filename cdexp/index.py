@@ -70,7 +70,7 @@ EXFAT_READER = "3"
 FAT_READER = "4"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
-UDF_READER = "1"
+UDF_READER = "2"                        # 2: such a name's note (`recovery_note`), pointing to udf-history
 # JFFS2 volumes indexed by this version of jffs2.py. 1: deleted files whose inode nodes are left are listed with their
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
@@ -83,7 +83,7 @@ QNX_READER = "1"
 UNIX_READER = "2"
 UNIX_WALKED = ("ext", "xfs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
-RECOVERY_NOTE_FS = ("jffs2", "qnx")   # readers whose deleted entries' notes are indexed (`recovery_note`)
+RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
