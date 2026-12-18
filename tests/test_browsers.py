@@ -898,7 +898,10 @@ def test_clock_corrected_puts_the_corrected_time_beside_the_recorded_one(tmp_pat
     later = next(r for r in rows if r["host"] == "later.example")
     assert inside["time"].startswith("2024-03-01T12:00:00") and inside["time_corrected"].startswith("2024-03-01T11:00:00")
     assert inside["clock_note"].startswith("time -3600 s (clock change, record 7)")
-    assert later["time_corrected"] is None and later["clock_note"] is None
+    # outside the stretch: not corrected, and said to be on a clock not known, as the volume shows a wrong one
+    # elsewhere (the owner's choice of 2026-12-17, on the MCP server's round r1217)
+    assert later["time_corrected"] is None and later["clock_note"].startswith("time: the clock here is not known")
+    assert result.summary["clock_corrected"]["not known"] >= 1
     assert result.summary["clock_corrected"]["corrected"] >= 1
     assert "time_corrected" in next(iter(result.renderers["csv"](iter(()), {})))
     plain = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
@@ -1073,3 +1076,13 @@ def test_a_search_titled_with_another_searchs_results_says_so():
     # what a crafted History file can hold instead of text: nothing said, nothing raised (the commit security review)
     for title, terms in ((b"x - Google Search", "y"), (7, "y"), ("x - Google Search", b"y"), ("x - Google Search", 3)):
         assert browsers.title_of_another_search(title, terms) is None
+
+
+def test_the_clock_is_said_not_known_only_where_the_volume_shows_it_wrong_somewhere():
+    """The owner's choice of 2026-12-17: outside every stretch a volume shows on a wrong clock, a time is said to be
+    on a clock not known, never corrected; on a volume that shows no wrong clock at all, nothing is said."""
+    assert ops.clock_unknown([]) is None
+    said = ops.clock_unknown([{"error": 10_794 * 10**9, "log": "System", "inferred": False},
+                              {"error": -60 * 10**9, "log": "System", "inferred": True}])
+    assert said.startswith("the clock here is not known") and "+10794 s, logged in System" in said
+    assert said.endswith("not corrected")

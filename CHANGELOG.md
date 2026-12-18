@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### --clock-corrected: a time outside every known wrong-clock stretch says the clock there is not known (2026-12-17)
+- **Changed:** with `--clock-corrected` (browser-history, timeline, evtx, prefetch), a time outside every stretch the
+  volume's logs show on a wrong clock came with no note, though the same volume shows the clock off elsewhere: on a
+  VM on a USB drive, sessions measured three hours fast beside sessions with no note at all. Where the volume shows a
+  wrong clock somewhere, such a time now says its clock is not known, with the largest error shown elsewhere; it is
+  never corrected (the owner's choice: not "probably fast like the others"). Nothing changes on a volume whose logs
+  show no wrong clock. The MCP server's round r1217.
+
 ### clock-changes: a step at a boot beside a logged change says what it most likely is (2026-12-17)
 - **Changed:** a step back in a log's records with no change logged is read as "the session before may have run
   fast". Where one end of the step is moments (two minutes at most) before a logged change, its verdict now says

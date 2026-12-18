@@ -542,7 +542,7 @@ def test_evtx_and_prefetch_times_are_clock_corrected_as_browser_history_is(monke
     assert out[0]["time_corrected"].startswith("2024-03-01T11:00:00") and out[0]["time_created"].startswith(
         "2024-03-01T12:00:00")
     assert out[0]["clock_note"].startswith("time_created -3600 s (clock change, record 7)")
-    assert out[1]["time_corrected"] is None and out[1]["clock_note"] is None
+    assert out[1]["time_corrected"] is None and out[1]["clock_note"].startswith("time_created: the clock here is not known")
     pf = list(ops.clock_corrected(session, rows[2:], ("last_run", "run_times"), result, lambda m: None, "it"))[0]
     assert pf["time_corrected"].startswith("2024-03-01T11:00:00")
     assert "run_times 2024-03-01T12:00:00.0000000Z: -3600 s" in pf["clock_note"] and "2024-02-01" not in pf["clock_note"]
@@ -607,8 +607,8 @@ def test_a_step_back_no_change_logged_flags_the_times_it_ran_twice(monkeypatch):
     assert out[0]["time_corrected"] is None and out[0]["time"].startswith("2024-03-01T17:30")
     assert out[0]["clock_note"].startswith("time may be on a clock +3600 s fast, then 2024-03-01T16:30")
     assert "inferred from /Windows/System32/winevt/Logs/System.evtx's record order" in out[0]["clock_note"]
-    assert out[1]["clock_note"] is None
-    assert result.summary["clock_corrected"] == {"ambiguous": 1}
+    assert out[1]["clock_note"].startswith("time: the clock here is not known")   # outside it: not known, not corrected
+    assert result.summary["clock_corrected"] == {"ambiguous": 1, "not known": 1}
     assert "1 of them inferred from a log's record order" in result.notes[-1]
 
 

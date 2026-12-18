@@ -2448,6 +2448,7 @@ def run_browser_history(session, opts, log) -> Result:
         if session.volume.fs_type != "ntfs":
             raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
         windows = clock_windows(session, log)
+        unknown = clock_unknown(windows)
         columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
         tally = collections.Counter()
 
@@ -2463,13 +2464,17 @@ def run_browser_history(session, opts, log) -> Result:
                         tally["ambiguous" if fixed is None else "corrected"] += 1
                     if key == "time" and fixed is not None and said:
                         r["time_corrected"] = cli._time_full(fixed, nine=True)[:-4] + "Z"
+                if not notes and unknown and r["time"]:
+                    notes.append(f"time: {unknown}")
+                    tally["not known"] += 1
                 r["clock_note"] = "; ".join(notes) or None
                 yield r
             result.summary["clock_corrected"] = dict(tally)
             result.notes.append(
                 f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
                 f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran "
-                f"the same stretch twice; time keeps what the browser recorded, time_corrected the corrected time "
+                f"the same stretch twice, {tally['not known']} outside every such stretch said to be on a clock not "
+                f"known; time keeps what the browser recorded, time_corrected the corrected time "
                 f"and clock_note each correction. A time the browser took from elsewhere (a visit synced from "
                 f"another device) is corrected too: read it against the profile's sync state")
 
@@ -12682,6 +12687,19 @@ def clock_fix(windows: list, ns):
     return ns, None
 
 
+def clock_unknown(windows: list) -> str | None:
+    """For a time outside every stretch the volume shows on a wrong clock, where it shows one somewhere: that its
+    clock is not known, never a correction (the owner's choice of 2026-12-17, on the MCP server's round r1217: rows
+    of sessions with no clock change logged, inferred or measured came with no note, beside sessions measured three
+    hours fast). None where the volume shows no wrong clock at all."""
+    if not windows:
+        return None
+    largest = max(windows, key=lambda w: abs(w["error"]))
+    return (f"the clock here is not known: no change logged or inferred covers this time, and the volume shows the "
+            f"clock off elsewhere (up to {largest['error'] / 1e9:+.0f} s, {'inferred from' if largest.get('inferred') else 'logged in'} "
+            f"{largest['log']}); not corrected")
+
+
 def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     """`rows` with time_corrected (the first of `keys`, corrected) and clock_note (each of `keys` inside a stretch
     Windows wrote on a wrong clock), as browser-history and timeline --clock-corrected give them (the MCP server's
@@ -12690,6 +12708,7 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     if session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     windows = clock_windows(session, log)
+    unknown = clock_unknown(windows)
     tally = collections.Counter()
     for r in rows:
         notes = []
@@ -12704,6 +12723,9 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
                     tally["ambiguous" if fixed is None else "corrected"] += 1
                 if key == keys[0] and not isinstance(values, list) and fixed is not None and said:
                     r["time_corrected"] = cli._time_full(fixed)
+        if not notes and unknown and r.get(keys[0]):
+            notes.append(f"{keys[0]}: {unknown}")
+            tally["not known"] += 1
         r["clock_note"] = "; ".join(notes) or None
         yield r
     result.summary["clock_corrected"] = dict(tally)
@@ -12712,7 +12734,7 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         f"{sum(1 for w in windows if w.get('inferred'))} of them inferred from a log's record order (no change logged: "
         f"flagged, never corrected); "
         f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran the same "
-        f"stretch twice; {keys[0]} keeps what {what} recorded, time_corrected the corrected time, clock_note each "
+        f"stretch twice, {tally['not known']} outside every such stretch said to be on a clock not known; {keys[0]} keeps what {what} recorded, time_corrected the corrected time, clock_note each "
         f"correction (" + ", ".join(keys) + ")")
 
 
