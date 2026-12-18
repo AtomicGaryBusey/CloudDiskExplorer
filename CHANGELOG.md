@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### logins: successful logins summarised per user and where from (2026-12-17)
+- **Added:** `logins` gives `summary.logins_from`: wtmp's sessions counted per user and where they came from (an
+  address or host, or a local line), with the first and last of each, as btmp's failed logins already were. utmp,
+  which holds the open sessions again, is not counted. The MCP server's round r1217.
+
 ### mail: the folder a run's stores share given once (2026-12-17)
 - **Changed:** Outlook Express keeps each folder of an identity as a store of its own under one long path, and the
   "stores by number" note gave that path in full for each (27 times on the Hacking Case). The shared folder is now

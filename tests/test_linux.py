@@ -152,7 +152,7 @@ def test_the_logins_command_over_an_index(tmp_path, monkeypatch):
     # what each record is, in words: btmp's is a failed login though sshd typed it LOGIN_PROCESS (the MCP server's
     # round r1204), the others by their type
     assert [r["event"] for r in found] == ["failed login", "the user's last login", "login", "boot"]
-    assert {k: v for k, v in result.summary.items() if k != "failed_logins"} == {
+    assert {k: v for k, v in result.summary.items() if k not in ("failed_logins", "logins_from")} == {
         "files": 5, "records": 4, "uid_from_passwd": 0, "user_from_passwd": 0, "problems": 2}
     assert any("/var/log/wtmp: the last 2 bytes" in n for n in result.notes)
     assert any("/var/log/btmp.1.gz: not read" in n for n in result.notes)
@@ -593,3 +593,23 @@ def test_an_ipv6_address_with_zero_low_bits_is_not_read_as_reserved_ipv4():
     assert linuxlogs._address(bytes([192, 168, 1, 20]) + bytes(12)) == "192.168.1.20"
     assert linuxlogs._address(ipaddress.IPv6Address("2001:db8::1").packed) == "2001:db8::1"
     assert linuxlogs._address(bytes(16)) is None
+
+
+def test_wtmps_logins_are_summarised_per_user_and_where_from(tmp_path, monkeypatch):
+    """The MCP server's round r1217 (Linux): a summary of successful logins per address, as btmp's failures have one.
+    wtmp's sessions (USER_PROCESS) counted per user and where from, with the first and last of each; utmp, which
+    holds the open sessions again, is not counted."""
+    wtmp = (_utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_600_000_000)
+            + _utmp(7, "alice", "pts/1", "203.0.113.9", sec=1_600_003_600)
+            + _utmp(7, "bob", "tty1", "", sec=1_600_007_200))
+    contents = {"/var/log/wtmp": wtmp, "/var/run/utmp": _utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_600_003_600)}
+    ix = _index(tmp_path, contents, dirs=("/var", "/var/log", "/var/run"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(ix), types.SimpleNamespace(path=None), lambda m: None)
+    list(result.rows)
+    assert result.summary["logins_from"] == [
+        {"user": "alice", "from": "203.0.113.9", "logins": 2, "first": "2020-09-13T12:26:40.0000000Z",
+         "last": "2020-09-13T13:26:40.0000000Z"},
+        {"user": "bob", "from": "tty1 (local)", "logins": 1, "first": "2020-09-13T14:26:40.0000000Z",
+         "last": "2020-09-13T14:26:40.0000000Z"}], result.summary.get("logins_from")
+    assert any(n.startswith("wtmp: 3 login(s), 2 user and where-from pair(s)") for n in result.notes)

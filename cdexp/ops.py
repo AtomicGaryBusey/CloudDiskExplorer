@@ -6256,6 +6256,7 @@ def run_logins(session, opts, log) -> Result:
         return names.get(uid)
 
     failed: dict = {}       # (user, host) -> [attempts, first ns, last ns], from btmp
+    succeeded: dict = {}    # (user, host) -> [logins, first ns, last ns], from wtmp's sessions (USER_PROCESS)
 
     def rows():
         for path, (row, kind) in sorted(found.items()):
@@ -6278,6 +6279,16 @@ def run_logins(session, opts, log) -> Result:
             for rec in linuxlogs.read(kind, data, told):
                 counts["records"] += 1
                 where = rec.host or rec.address or (f"{rec.line} (local)" if rec.line else None)
+                # each user's logins by where from, as btmp's failures are (the MCP server's round r1217: a summary
+                # of successful logins per address); wtmp alone, as utmp holds the sessions open now again
+                is_wtmp = kind == "wtmp" or path.lower().rsplit("/", 1)[-1].startswith("wtmp")
+                if not failing and is_wtmp and rec.type == "USER_PROCESS" and (
+                        len(succeeded) < MAX_FAILED_PAIRS or (rec.user, where) in succeeded):
+                    got = succeeded.setdefault((rec.user, where), [0, rec.time_ns, rec.time_ns])
+                    got[0] += 1
+                    if rec.time_ns is not None:
+                        got[1] = min(t for t in (got[1], rec.time_ns) if t is not None)
+                        got[2] = max(t for t in (got[2], rec.time_ns) if t is not None)
                 if failing and (len(failed) < MAX_FAILED_PAIRS or (rec.user, where) in failed):
                     if failing:
                         key = (rec.user, where)
@@ -6313,6 +6324,16 @@ def run_logins(session, opts, log) -> Result:
                                     f"{cli._printable(u or '?')} from {cli._printable(h or '?')} x{n}"
                                     for (u, h), (n, _, _) in ranked[:10])
                                 + " (summary.failed_logins: the first 50, with their first and last times)")
+        if succeeded:
+            ranked = sorted(succeeded.items(), key=lambda kv: -kv[1][0])
+            result.summary["logins_from"] = [
+                {"user": u, "from": h, "logins": n, "first": cli._time_full(a) if a is not None else None,
+                 "last": cli._time_full(b) if b is not None else None} for (u, h), (n, a, b) in ranked[:50]]
+            result.notes.append(f"wtmp: {sum(v[0] for v in succeeded.values())} login(s), {len(succeeded)} user and "
+                                f"where-from pair(s); the most: " + "; ".join(
+                                    f"{cli._printable(u or '?')} from {cli._printable(h or '?')} x{n}"
+                                    for (u, h), (n, _, _) in ranked[:10])
+                                + " (summary.logins_from: the first 50, with their first and last times)")
         result.notes.append(f"{counts['files']} login record file(s), {counts['records']} record(s); times are UTC; "
                             f"btmp holds failed logins (event says so, whatever type its writer gave a record: "
                             f"sshd's are LOGIN_PROCESS, login's USER_PROCESS); lastlog's record number is the uid, and its user the name "
