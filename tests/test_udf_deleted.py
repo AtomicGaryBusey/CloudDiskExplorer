@@ -56,3 +56,14 @@ def test_deleted_identifiers_never_borrow_another_entrys_times(env, tmp_path, ca
     path.write_bytes(kept)
     row = _rows(path, capsys)["hello.txt"].split()
     assert row[2:4] == before["hello.txt"].split()[2:4] and row[0].endswith("x")
+
+
+def test_the_root_folder_has_its_own_times(env, tmp_path, capsys):  # noqa: F811
+    """The MCP server's round r1217 (Data Leakage rm#3): `stat /` gave every time null on a UDF disc; the root's
+    file entry holds them, as any folder's does, and the index now keeps them."""
+    disc = tmp_path / "disc.img"
+    disc.write_bytes(gzip.decompress((FIXTURES / "optical-udf.img.gz").read_bytes()))
+    cli.main(["stat", str(disc), "/"])
+    out = capsys.readouterr().out
+    lines = {line.split()[0]: line for line in out.splitlines() if line.strip()}
+    assert "modified" in lines and "None" not in lines["modified"] and "Z" in lines["modified"], out

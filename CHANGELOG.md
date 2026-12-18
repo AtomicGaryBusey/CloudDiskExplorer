@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### UDF: the root folder's own times (2026-12-17)
+- **Fixed:** on a UDF disc, `stat /` gave every time empty: the root folder's file entry holds its times as any
+  folder's does, and they were not read. They are, and the index keeps them (a volume indexed before keeps its empty
+  root row until it is indexed again). The MCP server's round r1217.
+
 ### persistence on Linux: each file's change time; a pointer to accounts (2026-12-17)
 - **Added:** a `changed` column, the inode's change time, beside `created` and `modified`: a copy or `touch` sets the
   modified time as it pleases, not this one. On macOS rows it is empty.

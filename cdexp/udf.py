@@ -152,6 +152,14 @@ def _note(problems: list, text: str) -> None:
         problems.append("more problems not listed")
 
 
+def _fe_times(fe: bytes) -> dict:
+    """A (Extended) File Entry's times: access, modification, attribute change; and creation in an Extended one."""
+    if _tag(fe) == TAG_EFE:
+        return dict(atime=_timestamp(fe[80:92]), mtime=_timestamp(fe[92:104]), btime=_timestamp(fe[104:116]),
+                    ctime=_timestamp(fe[116:128]))
+    return dict(atime=_timestamp(fe[72:84]), mtime=_timestamp(fe[84:96]), ctime=_timestamp(fe[96:108]))
+
+
 def _unique_id(fe: bytes) -> int:
     """A file entry's Unique ID (ECMA-167 4/14.9.20; 4/14.17.22 in an extended file entry)."""
     return struct.unpack_from("<Q", fe, 200 if _tag(fe) == TAG_EFE else 160)[0]
@@ -684,8 +692,10 @@ class UdfFS:
             fe, ref = self._file_entry(self.root)
             # The root directory itself, which is not one of the entries: its named streams (Windows writes them
             # in its stream directory, as for any directory).
+            # with the times its own file entry holds, as any folder's (the MCP server's round r1217: stat / gave
+            # all nulls on a UDF disc)
             self.root_entry = Entry("/", "", "dir", 0, streams=self._streams(fe, "/", False),
-                                    dir_runs=self._data(fe, ref)[0])
+                                    dir_runs=self._data(fe, ref)[0], **_fe_times(fe))
             self.root_entry.fe_offset = self._address(self.root[2], self.root[1])
             self.root_entry.structures = self._structures(fe)
             self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1])}, 0)
@@ -756,13 +766,9 @@ class UdfFS:
                                      attributes=characteristics, deleted=True))
                     continue
                 raise
-            efe = _tag(child_fe) == TAG_EFE
             file_type = child_fe[27]
             info_len, = struct.unpack_from("<Q", child_fe, 56)
-            times = (dict(atime=_timestamp(child_fe[80:92]), mtime=_timestamp(child_fe[92:104]),
-                          btime=_timestamp(child_fe[104:116]), ctime=_timestamp(child_fe[116:128])) if efe else
-                     dict(atime=_timestamp(child_fe[72:84]), mtime=_timestamp(child_fe[84:96]),
-                          ctime=_timestamp(child_fe[96:108])))
+            times = _fe_times(child_fe)
             fe_offset = self._address(icb[2], icb[1])
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
                 out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted,

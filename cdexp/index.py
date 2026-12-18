@@ -1382,7 +1382,10 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         entries = fs.entries()
     root = getattr(fs, "root_entry", None)   # UDF, HFS+, APFS: the root directory's own streams
     root_streams = {st.name: st.size for st in getattr(root, "streams", ()) if not st.deleted}
-    rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None,
+    # the root's own times where its reader has them (UDF's root file entry: the MCP server's round r1217, `stat /`
+    # gave all nulls on a disc)
+    rows = [("/", None, "", "dir", 0, None, 0, getattr(root, "btime", None), getattr(root, "mtime", None),
+             getattr(root, "ctime", None), getattr(root, "atime", None), None, None, None,
              json.dumps(root_streams) if root_streams else None, None)]
     # The readers escape '/' and NUL in each name (names.escape_component) before joining, so the last '/' of a
     # path always ends its parent's path.
