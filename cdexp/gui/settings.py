@@ -14,11 +14,16 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 
 from .. import cli, private
 
 DEFAULTS = {"confirm_known_bad": True, "reuse_unversioned_reads": False}
+# Each read-modify-write of these files, one at a time: two requests at once both unlinked and opened one fixed
+# '.json.new' (O_EXCL: FileExistsError), or one replaced it after the other had removed it (FileNotFoundError), a
+# 500 either way, and the later write could drop the earlier's change (the engineering review's D-810)
+_WRITING = threading.RLock()
 
 
 def path() -> Path:
@@ -46,13 +51,14 @@ def save(changes: dict) -> dict:
             raise ValueError(f"no setting {key!r} (settings: {', '.join(DEFAULTS)})")
         if not isinstance(value, type(DEFAULTS[key])):
             raise ValueError(f"{key} must be {type(DEFAULTS[key]).__name__}")
-    now = {**load(), **changes}
-    private.mkdir(path().parent)
-    temporary = path().with_suffix(".json.new")
-    temporary.unlink(missing_ok=True)
-    with os.fdopen(private.open_new(temporary, os.O_WRONLY | os.O_EXCL), "w", encoding="utf-8") as out:
-        json.dump(now, out, indent=1)
-    os.replace(temporary, path())
+    with _WRITING:
+        now = {**load(), **changes}
+        private.mkdir(path().parent)
+        temporary = path().with_suffix(".json.new")
+        temporary.unlink(missing_ok=True)
+        with os.fdopen(private.open_new(temporary, os.O_WRONLY | os.O_EXCL), "w", encoding="utf-8") as out:
+            json.dump(now, out, indent=1)
+        os.replace(temporary, path())
     return now
 
 
@@ -90,6 +96,11 @@ def recent_cases() -> list[dict]:
 
 
 def _write_recent(items: list[dict]) -> None:
+    with _WRITING:
+        _write_recent_now(items)
+
+
+def _write_recent_now(items: list[dict]) -> None:
     private.mkdir(recent_path().parent)
     temporary = recent_path().with_suffix(".json.new")
     temporary.unlink(missing_ok=True)
@@ -105,13 +116,15 @@ def remember_case(folder: str) -> None:
     if not folder or len(folder) > MAX_RECENT_PATH:
         return
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    items = [{"dir": folder, "opened": now}] + [i for i in recent_cases() if i["dir"] != folder]
-    _write_recent(items[:MAX_RECENT_CASES])
+    with _WRITING:
+        items = [{"dir": folder, "opened": now}] + [i for i in recent_cases() if i["dir"] != folder]
+        _write_recent(items[:MAX_RECENT_CASES])
 
 
 def forget_case(folder: str) -> list[dict]:
     """Take a case folder off the list (its folder and record are not touched); the list now."""
-    items = [i for i in recent_cases() if i["dir"] != folder]
-    _write_recent(items)
+    with _WRITING:
+        items = [i for i in recent_cases() if i["dir"] != folder]
+        _write_recent(items)
     return recent_cases()
 

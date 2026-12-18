@@ -1170,3 +1170,31 @@ def test_a_download_is_sent_with_the_volumes_lock_released(server, fat_image, mo
     response, raw = server.request("GET", vol_url("t", label, "download", path=big["path"]))
     assert response.status == 200 and len(raw) == 3 * 1024 * 1024 + 123
     assert free_while_sending == [True]
+
+
+def test_settings_saved_from_many_threads_at_once_all_land(env):
+    """The engineering review's D-810: settings.save and the recent-cases list unlinked, opened (O_EXCL) and replaced
+    one fixed '.json.new' with no lock, so two requests at once raised FileExistsError or FileNotFoundError (a 500),
+    and a write could drop another's change. Saved from 16 threads at once: no error, and the recent list has every
+    folder remembered."""
+    import threading
+
+    from cdexp.gui import settings
+
+    errors = []
+    barrier = threading.Barrier(16)
+
+    def work(n):
+        try:
+            barrier.wait()
+            settings.save({"confirm_known_bad": bool(n % 2)})
+            settings.remember_case(f"/cases/{n}")
+        except Exception as exc:              # noqa: BLE001 (the test counts them)
+            errors.append(repr(exc))
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(settings.recent_cases()) == settings.MAX_RECENT_CASES       # the newest ten of sixteen, none lost

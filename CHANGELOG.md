@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: settings saved by two requests at once (2026-12-18)
+- **Fixed (engineering review D-810):** two settings or recent-case saves at once could fail with an internal error,
+  as both used one temporary file name, and one could drop the other's change. They are written one at a time.
+
 ### GUI: a download no longer holds the volume while it is sent (2026-12-18)
 - **Fixed (engineering review D-814):** a download held the volume's lock while every chunk was written to the client,
   so a slow or stalled client held up every other request on that volume (listings, entries, the registry) for up to
