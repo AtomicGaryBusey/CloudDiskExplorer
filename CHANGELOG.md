@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-volume and check-disk: a boot sector with no size, a disk under a sector (2026-12-18)
+- **Fixed (engineering review D-606):** `check-volume` on an NTFS boot sector giving 0 total sectors (or 0 bytes a
+  sector) compared the boot sector with itself and found its backup "matching". It now says the boot sector gives no
+  size, so its backup cannot be placed, as an inconsistency. `check-disk` on a disk smaller than a sector no longer
+  seeks before its start.
+
 ### GUI: a symlink's zone of record in Properties (2026-12-18)
 - **Fixed (engineering review D-822):** the Properties pane said the zone was "None set or found" for a symlink, a
   device and other entries that are neither files nor folders, though their times were read with the zone of record:

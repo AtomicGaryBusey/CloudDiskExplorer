@@ -164,3 +164,37 @@ def test_refs_page_clusters_and_a_v1_bitmap_larger_than_its_row():
     assert allocation._v1_bitmap(row, 1000) == (8, 64, b"\xff" * 8)
     short = struct.pack("<QQII", 8, 0, 4, 64) + b"\xff" * 24          # 8 bytes of bitmap, a size of 4
     assert allocation._v1_bitmap(short, 1000) is None
+
+
+def test_a_boot_sector_with_no_size_is_said_not_matched_with_itself(image):
+    """The engineering review's D-606: with the boot sector's total sectors 0, "the volume's last sector" was byte 0,
+    the boot sector itself, and check_boot reported its backup as matching. It is said as a boot sector with no
+    size, an inconsistency (Windows writes neither field as 0)."""
+    from cdexp import volcheck
+
+    with open(image, "r+b") as fh:
+        fh.seek(0x28)
+        fh.write(bytes(8))
+    findings = [f for f in _report(image)["findings"] if f["check"] == "boot"]
+    assert any("gives 0 sectors of 512 bytes: its backup cannot be placed" in f["detail"]
+               and f["severity"] == "inconsistent" for f in findings), findings
+    import types
+
+    volume = types.SimpleNamespace(fh=open(image, "rb"), size=image.stat().st_size, offset=0)
+    try:
+        assert volcheck.check_boot(volume, None)["status"] == "no size"
+    finally:
+        volume.fh.close()
+
+
+def test_the_survey_of_a_disk_under_one_sector(tmp_path):
+    """The engineering review's D-606: diskcheck.survey sought size - 512 with no check, before the start of a
+    disk smaller than a sector."""
+    import io
+
+    from cdexp import diskcheck
+
+    class Tiny(io.BytesIO):
+        size, allocated = 100, None
+    report = diskcheck.survey(Tiny(b"\0" * 100))
+    assert report["size"] == 100

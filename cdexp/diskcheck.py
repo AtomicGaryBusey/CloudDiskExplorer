@@ -121,9 +121,10 @@ def survey(disk) -> dict:
     """Classify everything written outside the partitions."""
     size = disk.size
     footer = 0
-    disk.seek(size - SECTOR)
-    if disk.read(8) == b"conectix":
-        footer = SECTOR
+    if size >= SECTOR:          # a disk under one sector has no footer; seeking before its start raised (D-606)
+        disk.seek(size - SECTOR)
+        if disk.read(8) == b"conectix":
+            footer = SECTOR
     partitions = _partitions(disk)
     first = partitions[0][0] if partitions else size - footer
     gpt = _read(disk, SECTOR, 2 * SECTOR)[:8] == b"EFI PART"

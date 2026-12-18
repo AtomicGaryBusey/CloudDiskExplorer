@@ -11551,6 +11551,11 @@ def run_check_volume(session, opts, log) -> Result:
                          "detail": f"the backup boot sector ({boot['where']}, byte {boot['offset']}) differs from "
                                    f"the boot sector in: {', '.join(boot['regions'])}. One of them was changed "
                                    f"after formatting (bootkits and wipers change the boot sector)"})
+    elif boot["status"] == "no size":
+        findings.append({"check": "boot", "severity": "inconsistent",
+                         "detail": f"the boot sector gives {boot['total']} sectors of {boot['sector']} bytes: its "
+                                   f"backup cannot be placed, and NTFS formats write neither as 0 (the boot sector "
+                                   f"was changed after formatting, or this is not one NTFS wrote)"})
     elif boot["status"] == "not found":
         findings.append({"check": "boot", "severity": "note",
                          "detail": "no backup boot sector found in the volume's last sector or just after the "

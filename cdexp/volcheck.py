@@ -35,6 +35,10 @@ def check_boot(volume, disk) -> dict:
         return {"status": "not NTFS"}
     sector = struct.unpack_from("<H", boot, 0x0B)[0]
     total = struct.unpack_from("<Q", boot, 0x28)[0]
+    if not sector or not total:
+        # its backup is placed by these: with either 0, "the volume's last sector" was byte 0, the boot sector
+        # itself, which matched (the engineering review's D-606). Windows writes neither as 0.
+        return {"status": "no size", "sector": sector, "total": total}
     candidates = []
     if (total + 1) * sector <= volume.size:
         candidates.append(("the volume's last sector", fh, total * sector))
