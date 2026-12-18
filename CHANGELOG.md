@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-disk: a mirror's or parity's differences not counted outside partitions (2026-12-18)
+- **Fixed (engineering review D-722):** the summary's "written outside partitions" added the rows for mirror copies
+  that differ and stripes that do not match their parity, which are ranges inside the space's volumes. It counts the
+  regions outside partitions only.
+
 ### fat-orphans: a FAT12/16 folder's reserved word (2026-12-18)
 - **Fixed (engineering review D-713):** on FAT12 and FAT16, a live folder whose reserved bytes 20-21 (OS/2's EA index)
   were not zero was read at a wrong cluster, so an orphan naming it as its parent said "no directory found there".

@@ -169,7 +169,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: In _diff_root, look up the root case-insensitively when session.case_insensitive, and return the stored spelling.
 - [ ] **D-720** (partly): ops.py:_diff_into_images passes opts (older_first included) to a nested run_diff. If the inner images' own times order them the other way (an EnCase header inside, or 'likely' inference from contents), the nested call swaps its sides and reports added/removed by the inner time order.
   Fix: Set older_first=False in the nested namespace so inner diffs follow the outer side order, or carry the nested swap into the row detail and the volume labels.
-- [ ] **D-722** (confirmed): ops.py:run_check_disk appends the mirror-differs and parity-mismatch rows, which are ranges inside the space's volumes (its own comment says so: `inside = rows[len(report['regions']):]`), to rows. It then sets summary 'written outside partitions' = sum of every row's length except 'written, all zeros', so those in-volume ranges are counted as written outside partitions.
+- [x] **D-722** (confirmed; fixed, see CHANGELOG 2026-12-18): ops.py:run_check_disk appends the mirror-differs and parity-mismatch rows, which are ranges inside the space's volumes (its own comment says so: `inside = rows[len(report['regions']):]`), to rows. It then sets summary 'written outside partitions' = sum of every row's length except 'written, all zeros', so those in-volume ranges are counted as written outside partitions.
   Fix: Sum only report['regions'] (the rows before the mirror and parity rows) for 'written outside partitions'.
 
 ### GUI server and frontend

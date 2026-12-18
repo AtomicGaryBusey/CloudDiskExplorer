@@ -13578,7 +13578,10 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
                "written ranges from": report["written_from"],
                "unpartitioned bytes": report["unpartitioned"],
-               "written outside partitions": sum(r["length"] for r in rows if r["what"] != "written, all zeros"),
+               # the regions' rows only: the mirror and parity rows after them are ranges inside the space's volumes,
+               # and were counted as written outside partitions too (the engineering review's D-722)
+               "written outside partitions": sum(r["length"] for r in rows[:len(report["regions"])]
+                                                 if r["what"] != "written, all zeros"),
                "unexplained": f"{len(report['unexplained'])} region(s), "
                               f"{sum(r.end - r.start for r in report['unexplained'])} bytes",
                "file systems not listed": report["file_systems"], "extracted": extracted}

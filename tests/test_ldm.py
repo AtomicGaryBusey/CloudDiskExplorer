@@ -353,6 +353,9 @@ def test_check_disk_compares_the_sides_of_a_mirror(images, env, capsys):
         db = ldm.read_database(fh, head)
         me = next(oid for oid, (_, guid) in db.disks.items() if guid == head.disk_guid)
         part = next(p for p in db.partitions.values() if p.disk == me)
+    before = run(capsys, "check-disk", spec(env, "2003r2", both))
+    agree = before.out + before.err
+    with open(env / "ldm-2003r2-mirrored-2.img", "r+b") as fh:
         fh.seek((head.logical_start + part.start) * ldm.SECTOR + (1 << 20))
         fh.write(b"\xaa" * 4096)
     said = run(capsys, "check-disk", spec(env, "2003r2", both))
@@ -360,6 +363,10 @@ def test_check_disk_compares_the_sides_of_a_mirror(images, env, capsys):
     assert "mirror copies: 1 range(s) differ, 65536 bytes" in out
     assert "1048576 +65536" in out and "mirror copies differ (Windows dynamic mirror; reads use side 1, Volume3-01" in out
     assert "read each copy with ldm:...#Volume3:N" in out
+    # the differing range is inside the mirrored volume: not "written outside partitions" (the engineering review's
+    # D-722), which is the same as when the copies agree
+    outside = [line for line in out.splitlines() if "written outside partitions" in line]
+    assert outside and outside == [line for line in agree.splitlines() if "written outside partitions" in line], outside
 
 
 def test_the_gui_adds_dynamic_disk_and_raid_sources(images, env):
