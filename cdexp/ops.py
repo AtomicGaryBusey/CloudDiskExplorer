@@ -6846,7 +6846,9 @@ def run_launched(session, opts, log) -> Result:
         else:
             held["sources"][source] = (held["sources"].get(source) or 0) + runs
 
-    log("reading execution evidence in the registry (UserAssist, Shimcache, Amcache, BAM)")
+    # each step as "read K of 4 sources", which a GUI job and the MCP server take its progress from: launched ran
+    # 315 s with none (the MCP server's round r1218)
+    log("read 0 of 4 sources; reading execution evidence in the registry (UserAssist, Shimcache, Amcache, BAM)")
     try:
         execution = run_execution(session, _types.SimpleNamespace(**KINDS["execution"][1]), lambda m: None)
         for row in execution.rows:
@@ -6872,7 +6874,7 @@ def run_launched(session, opts, log) -> Result:
         notes.extend(f"execution: {n}" for n in execution.notes if "not found" in n or "not read" in n)
     except SystemExit as exc:
         notes.append(f"the registry's execution evidence not read: {exc}")
-    log("reading Prefetch's run counts")
+    log("read 1 of 4 sources; reading Prefetch's run counts")
     try:
         prefetch_opts = _types.SimpleNamespace(**{**KINDS["prefetch"][1], "list_only": True, "run_counts": True})
         for row in run_prefetch(session, prefetch_opts, lambda m: None).rows:
@@ -6891,7 +6893,7 @@ def run_launched(session, opts, log) -> Result:
                 got["prefetch_first"] = row["file_created"]
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
-    log("reading the installed programs (Uninstall keys)")
+    log("read 2 of 4 sources; reading the installed programs (Uninstall keys)")
     try:
         from . import winsys
 
@@ -6900,7 +6902,7 @@ def run_launched(session, opts, log) -> Result:
     except Exception as exc:     # not Windows, or a hive not read: said, the column left empty
         uninstall = []
         notes.append(f"the installed programs (Uninstall keys) not read: {cli._printable(str(exc))[:200]}")
-    log("reading jump lists")
+    log("read 3 of 4 sources; reading jump lists")
     apps: dict = {}
     try:
         for row in run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None).rows:

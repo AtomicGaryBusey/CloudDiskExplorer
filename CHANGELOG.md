@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### launched: its progress, source by source (2026-12-18)
+- **Added:** `launched` says each of its four sources as "read K of 4 sources", which a GUI job and the MCP server
+  take a job's progress from. It ran 315 s on the 2021 DFIR CTF desktop with no progress figure. The MCP server's
+  round r1218.
+
 ### launched: each folder's counts for one program's name (2026-12-18)
 - **Added:** `per_path`, where a program's name was seen in two or more folders: each path as its source wrote it,
   what saw it, and its runs where counted. The row stays one, as Prefetch names a program by its file name. On the

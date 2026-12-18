@@ -868,3 +868,17 @@ def test_launched_says_each_folders_counts_for_one_programs_name(monkeypatch):
     assert row["userassist_runs"] == 7                              # the joined row's sum, as before
     assert row["per_path"] == ("D:\\Drivers\\Whois\\whois.exe: prefetch 3 run(s), userassist 2 run(s) | "
                                "C:\\Program Files\\Whois\\whois.exe: shimcache, userassist 5 run(s)")
+
+
+def test_launched_says_its_progress_as_a_job_reads_it(monkeypatch):
+    """The MCP server's round r1218 (W10 r1 item 2): launched ran 315 s with no progress figure, and a 120 s wait
+    expired twice. Each of its four sources is a step a GUI job (and so the MCP server) takes its progress from."""
+    from cdexp.gui import analysis
+
+    monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=[], notes=[]))
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    said = []
+    list(ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), said.append).rows)
+    progress = [analysis.progress_of(m) for m in said if analysis.progress_of(m) is not None]
+    assert progress == [0.0, 0.25, 0.5, 0.75]
