@@ -738,8 +738,7 @@ class App:
                     **({"layout_skipped": True} if layout is None else {}),
                     **({"transient": True} if transient else {}), "source_waiting": waiting, **retry_after(name)}
         if refresh:
-            busy = any(j["status"] == "running" and j.get("disk") == name for j in self.jobs.list())
-            self.library.refresh(name, busy=busy)
+            self.refresh_disk(name)
         layout = self._layout(name)
         source = self.library.transient.get(name) or cli._load_sources().get(name, "")
         transient = name in self.library.transient
@@ -1336,6 +1335,12 @@ class App:
         if not isinstance(text, str):
             raise ApiError(400, "text must be a string", "bad_note")
         return self._case_call(case.add_note, cli.CONFIG, text, body.get("written_by"))
+
+    def refresh_disk(self, name: str) -> None:
+        """Pick up a changed source (a renewed SAS, a replaced URL): the disk reopens on its next request, unless a
+        running job is reading it."""
+        busy = any(j["status"] == "running" and j.get("disk") == name for j in self.jobs.list())
+        self.library.refresh(name, busy=busy)
 
     def bookmark(self, name, label, body: dict) -> dict:
         """Bookmark one entry (body: path or ref, as the entry route takes them; note; hash) in the open case."""
@@ -2898,8 +2903,13 @@ class Handler(BaseHTTPRequestHandler):
                 blob = opened.get("blob")
                 # The held key renews only what was signed with it; a user delegation SAS stays one.
                 held = app.held_key(blob["account"]) if blob and opened.get("signed_with") == "secondary key" else None
-                return self._json(200, _azure_call(lambda: {"expires": cli.azure_renew(
-                    name, _duration(body.get("duration", "4h")), lambda *_: None, key=held)["expires"]}))
+                renewed = _azure_call(lambda: {"expires": cli.azure_renew(
+                    name, _duration(body.get("duration", "4h")), lambda *_: None, key=held)["expires"]})
+                # the open disk reads with the new SAS from the next request: it kept the old one, which may have
+                # expired, until the page refreshed the disk (the engineering review's D-811). A job reading it keeps
+                # its own until it ends, as a refresh does.
+                app.refresh_disk(name)
+                return self._json(200, renewed)
             case ("POST", "azure", "opened", name, "preserve"):
                 return self._json(202, app.azure_preserve(name, self._body()))
             case ("POST", "azure", "opened", name, "close"):

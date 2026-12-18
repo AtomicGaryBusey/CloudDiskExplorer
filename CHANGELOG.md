@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a renewed Azure SAS used at once (2026-12-18)
+- **Fixed (engineering review D-811):** renewing an opened Azure disk's SAS in the GUI saved the new one, but the open
+  disk kept reading with the old one, which may have expired, until the page refreshed the disk. The renew refreshes
+  it; a disk a running job reads is left to that job, as a refresh does.
+
 ### GUI: a transient or inner disk kept open across a refresh (2026-12-18)
 - **Fixed (engineering review D-816):** a disk opened for browsing only (a transient URL, or a disk inside another) is
   in no saved sources, so a refresh read its source as unknown, never its own, and closed it: every request for the

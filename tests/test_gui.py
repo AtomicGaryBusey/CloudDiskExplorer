@@ -1214,3 +1214,14 @@ def test_a_refresh_keeps_a_transient_disk_open(server, fat_image, tmp_path):
     assert opened._layout is not None and opened._layout.get("image") is not None      # not a raw image
     server.app.library.refresh("tv")
     assert server.app.library._disks.get("tv") is opened
+
+
+def test_renewing_an_azure_sas_refreshes_the_open_disk(server, monkeypatch):
+    """The engineering review's D-811: POST /api/azure/opened/NAME/renew wrote the new SAS but left the open disk
+    reading with the old one, which may have expired, until the page refreshed the disk. The renew refreshes it (a
+    disk a running job reads is left to the job, as a refresh does)."""
+    refreshed = []
+    monkeypatch.setattr(cli, "azure_renew", lambda name, duration, log, key=None: {"expires": "2026-12-18T12:00:00Z"})
+    monkeypatch.setattr(server.app.library, "refresh", lambda name, busy=False: refreshed.append((name, busy)))
+    out = server.json("POST", "/api/azure/opened/w/renew", {"duration": "1h"})
+    assert out == {"expires": "2026-12-18T12:00:00Z"} and refreshed == [("w", False)]
