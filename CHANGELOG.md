@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: find's mode with the volume not open (2026-12-18)
+- **Fixed (engineering review D-805):** `find?mode=` read the file system's type from the open volume, which is not
+  open until a request needs it (after a refresh, or on a server started over an existing index), and failed with an
+  internal error. It reads the type from the index, as find's other filters do.
+
 ### GUI: a carved entry exported and bookmarked (2026-12-18)
 - **Fixed (engineering review D-813):** a file fat-orphans or udf-history recovered, given as `@OFFSET`, could be shown
   and downloaded in the GUI and over the API, but export and bookmark said "not found": they looked in the index only.

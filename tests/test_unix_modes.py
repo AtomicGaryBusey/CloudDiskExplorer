@@ -82,6 +82,12 @@ def test_the_api_gives_the_owner_and_the_mode(server, ext4):
     assert [r["path"] for r in found] == ["/home/alice/notes.txt"]
     assert server.json("GET", vol_url("lx", "0", "find", mode="readable"), expect=400)["code"] == "bad_request"
     assert "find-mode" in server.json("GET", "/api/info")["features"]
+    # with the volume not open (as after a refresh, or a server started on an existing index): read from the index,
+    # not a 500 from state.volume being None (the engineering review's D-805)
+    server.app.library.disk("lx").invalidate("0")
+    found = server.json("GET", vol_url("lx", "0", "find", mode="setuid"))
+    found = found["results"] if isinstance(found, dict) else found
+    assert [r["path"] for r in found] == ["/home/alice/notes.txt"]
 
 
 def test_persistence_lists_setuid_files_and_flags_one_outside_the_system_folders(env, ext4, capsys):

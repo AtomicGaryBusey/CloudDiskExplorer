@@ -1528,12 +1528,15 @@ class App:
         if query.get("mode", "").strip():               # find --mode (feature find-mode)
             if len(query["mode"]) > 32:
                 raise ApiError(400, "mode: setuid, setgid, sticky, world-writable, or octal bits", "bad_request")
-            try:
-                mode = cli.mode_filter(query["mode"], state.volume.fs_type)
-            except SystemExit as exc:
-                raise ApiError(400, str(exc), "bad_request") from None
         with state.index_lock:
             index = state.require_index()
+            if query.get("mode", "").strip():
+                # the file system as the index records it: state.volume is None until the volume is opened, and
+                # find needs only the index (the engineering review's D-805: an AttributeError, a 500)
+                try:
+                    mode = cli.mode_filter(query["mode"], index.meta().get("fs_type"))
+                except SystemExit as exc:
+                    raise ApiError(400, str(exc), "bad_request") from None
             keep = cli.find_filter(query.get("under"), kinds, excludes,
                                    index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"), times)
             # Both queries come in path order, so merging them keeps the results in order, and reading
