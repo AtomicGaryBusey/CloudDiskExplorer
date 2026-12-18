@@ -227,6 +227,31 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 - [ ] **D-526**: sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [ ] **D-807**: the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 
+## The MCP server's round r1218 (scored 2026-12-18; the owner's choices the same day)
+
+Scored on the 20261217 pair: asked findings 95.5% (r1217 99.4%), every loss in the Data Leakage PC case on results read
+and left out; no leaks, no invented facts, no hash slips. Section 4b, from line 288 of
+~/CloudDiskExplorer-evaldata/scores/r1218/score-r1218.md, names each run, case and call. The owner chose all ten groups
+ahead of the engineering review's remaining lows, and AWS listing shared snapshots too (D-604).
+- [x] **IE WebCache local times** by the zone in force when written (c3416573; a time-zone defect, fixed first).
+- [ ] **Clock verdicts:** one per activity window with the offset to apply; boot gaps not clock errors; the 07-05 and
+  07-06 guest sessions offered the neighbouring sessions' measured offset as a labelled estimate.
+- [ ] **Unpaired USB volume:** the evidence each pairing rests on and what would decide it.
+- [ ] **Mail:** `store_index` matching `per_store`; a Sent copy that mentions attachments (attachments_removed since
+  c467d36e: check against the run); the per-store path repeated (per_store_folder since f7130cf3: check).
+- [ ] **exFAT:** a normalised `writer_offset` per time; the access-before-creation flag in find's field rows.
+- [ ] **Linux:** ext-deleted generations folded (--no-earlier-files exists: check), parent_dir null on 37292.c, raw
+  dtime, journal `entries` substring match, a remote-only logins view, slack rows' times, packages installed now.
+- [ ] **Windows:** launched merging same-named programs and its progress; prefetch `files` filter; a reused-clusters
+  warning on a deleted @ref; HACKPLANET paired only by portable_devices; ps-history lines tied to no run.
+- [ ] **Data Leakage disks:** EWF media 0x11; UDF counts; fat-orphans' count wording; check-disk zeros; UDF folder
+  deletion times; nonzero-map types; owner notes; burns' time against the Recycle Bin's.
+- [ ] **Hacking Case:** XP UserAssist count offset; shim rows' empty paths; prefetch path for CD programs; Dhcp MAC
+  vendors; a per-session IRC summary.
+- [ ] **USB diff and docs:** moved files hashed on one side; Recycle Bin user on removable media; IE cookies and Cryptnet
+  as noise; doc-meta's whole PDF text; the outer diff's ready call.
+- [ ] **AWS:** list snapshots shared with the account (RestorableByUserIds=self), marked shared (D-604's AWS part).
+
 ## The MCP server's round r1217 (scored 2026-12-17; the owner's choices the same day)
 
 The owner chose to fix three groups now, ahead of the engineering review's remaining lows: clock verdicts and
