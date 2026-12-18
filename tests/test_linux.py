@@ -613,3 +613,24 @@ def test_wtmps_logins_are_summarised_per_user_and_where_from(tmp_path, monkeypat
         {"user": "bob", "from": "tty1 (local)", "logins": 1, "first": "2020-09-13T14:26:40.0000000Z",
          "last": "2020-09-13T14:26:40.0000000Z"}], result.summary.get("logins_from")
     assert any(n.startswith("wtmp: 3 login(s), 2 user and where-from pair(s)") for n in result.notes)
+
+
+def test_remote_keeps_only_logins_from_another_machine(tmp_path, monkeypatch):
+    """The MCP server's round r1218 (Linux r1 item 6): the web server's 2016 tty records buried 2019's SSH sessions,
+    and a second call with a time filter was needed. --remote keeps the records naming a remote host or address: not
+    a console login, not a local display (":0"), not a boot (whose host is the kernel's release). The summaries
+    still count every record."""
+    wtmp = (_utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_570_000_000)
+            + _utmp(7, "root", "tty1", "", sec=1_460_000_000)
+            + _utmp(7, "bob", ":0", ":0", sec=1_460_000_100)
+            + _utmp(2, "reboot", "~", "4.15.0-20-generic", sec=1_460_000_200))
+    contents = {"/var/log/wtmp": wtmp}
+    ix = _index(tmp_path, contents, dirs=("/var", "/var/log"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(ix), types.SimpleNamespace(path=None, remote=True), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["user"], r["host"]) for r in rows] == [("alice", "203.0.113.9")]
+    assert result.summary["local_left_out"] == 3 and any(n.startswith("--remote: 3 record(s)") for n in result.notes)
+    assert {e["user"] for e in result.summary["logins_from"]} == {"alice", "root", "bob"}     # every one counted
+    every = ops.run_logins(_session(ix), types.SimpleNamespace(path=None), lambda m: None)
+    assert len(list(every.rows)) == 4

@@ -6260,6 +6260,15 @@ def run_burns(session, opts, log) -> Result:
     return result
 
 
+def _remote_login(rec) -> bool:
+    """A login record from another machine: an address, or a host that is not a local X display (":0"); a boot's or
+    run level's host field holds the kernel's release, not a host."""
+    if rec.type in ("BOOT_TIME", "RUN_LVL", "NEW_TIME", "OLD_TIME"):
+        return False
+    host = (rec.host or "").strip()
+    return bool(rec.address) or bool(host) and not host.startswith(":")
+
+
 def run_logins(session, opts, log) -> Result:
     """Linux login records (linuxlogs.py): utmp, wtmp and btmp records (logins, logouts, boots, failed logins), and
     lastlog and lastlog2 (each account's last login), from the files named or the usual places."""
@@ -6329,6 +6338,7 @@ def run_logins(session, opts, log) -> Result:
         passwd()
         return names.get(uid)
 
+    remote = bool(getattr(opts, "remote", False))
     failed: dict = {}       # (user, host) -> [attempts, first ns, last ns], from btmp
     succeeded: dict = {}    # (user, host) -> [logins, first ns, last ns], from wtmp's sessions (USER_PROCESS)
 
@@ -6379,6 +6389,12 @@ def run_logins(session, opts, log) -> Result:
                 if user is None and rec.type == "LASTLOG" and uid is not None:
                     user = user_of(uid)
                     counts["user_from_passwd"] += user is not None
+                # --remote: only records naming a remote host or address (the MCP server's round r1218: 2016's tty
+                # records buried 2019's SSH sessions); a boot's host is its kernel and ":0" a local display, neither
+                # remote. The summaries above still count every record
+                if remote and not _remote_login(rec):
+                    counts["local_left_out"] = counts.get("local_left_out", 0) + 1
+                    continue
                 yield {"file": path, "record": rec.record, "type": rec.type,
                        "event": "failed login" if failing else LOGIN_EVENTS.get(rec.type),
                        "time": cli._time_full(rec.time_ns) if rec.time_ns is not None else None, "user": user,
@@ -6387,6 +6403,9 @@ def run_logins(session, opts, log) -> Result:
                        "note": rec.note}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
+        if remote:
+            result.notes.append(f"--remote: {counts.get('local_left_out', 0)} record(s) with no remote host or address "
+                                f"left out (local lines, boots, run levels); the summaries count every record")
         if failed:
             # btmp's failed logins per user and host (the cdexp MCP server's round 32)
             ranked = sorted(failed.items(), key=lambda kv: -kv[1][0])

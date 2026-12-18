@@ -3689,8 +3689,12 @@ List Linux login records: who logged in, on which terminal, from where and when,
 failed logins, and each account's last login.
 
 ```
-cdexp logins [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp logins [-v LABEL] [--remote] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--remote` keeps only the records from another machine: those naming a remote host or address. A console line, a
+local display (`:0`), a boot and a run level are left out, and a note counts them (`summary.local_left_out`). The
+summaries still count every record. In the API: `remote: true` (feature `logins-remote`).
 
 Each PATH is a login record file, or a folder for the ones in it (by name: `wtmp*`, `btmp*`, `utmp*`, `lastlog*`;
 a `.gz` rotation is decompressed). The default is `/var/log/wtmp*` and `/var/log/btmp*` (with their rotations),

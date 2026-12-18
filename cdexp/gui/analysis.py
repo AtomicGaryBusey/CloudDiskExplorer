@@ -63,7 +63,7 @@ KINDS = {
     "ext-journal": (("ext",), {"journal_volume": None, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"path": None, "contents_info": False, "format": "csv", "output": None}),
-    "logins": (None, {"path": None, "format": "csv", "output": None}),
+    "logins": (None, {"path": None, "remote": False, "format": "csv", "output": None}),
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "preview": None, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "collapse": False, "format": "csv",
@@ -453,6 +453,10 @@ class Analyses:
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
             opts["path"] = strings("path")
+            if kind == "logins":
+                if not isinstance(body.get("remote", False), bool):
+                    raise ApiError(400, "remote must be true or false", "bad_request")
+                opts["remote"] = body.get("remote", False)
         elif kind == "text-logs":
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else path or None)

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### logins: --remote (2026-12-18)
+- **Added:** `--remote` keeps only the records from another machine (a remote host or address), without the local
+  lines, boots and run levels. On the OSDFCon web server, 2016's tty records buried 2019's SSH sessions. The
+  summaries still count every record. In the API: `remote` (feature `logins-remote`). The MCP server's round r1218.
+
 ### packages: whether each package is installed now (2026-12-18)
 - **Added:** `installed_now` on every row, the logs' too: by the live dpkg status (true for an installed package,
   false otherwise), true for an rpm database's rows, null where neither was read. The logs' rows had to be matched to

@@ -7731,6 +7731,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("logins", cmd_logins, "Linux login records: utmp, wtmp and btmp (logins, logouts, boots, "
                                            "failed logins: user, terminal, host, IPv4 or IPv6 address, UTC time) "
                                            "and lastlog and lastlog2 (each account's last login)")
+    p.add_argument("--remote", action="store_true",
+                   help="only records from another machine (a remote host or address): no local lines, boots or run "
+                        "levels")
     p.add_argument("path", nargs="*", metavar="PATH", help="a login record file, or a folder for those in it "
                                                            "(default /var/log/wtmp*, btmp*, /var/run/utmp, "
                                                            "/run/utmp, /var/log/lastlog, "
