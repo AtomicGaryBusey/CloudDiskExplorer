@@ -8,8 +8,11 @@
   once per copy, unmarked. It is marked as its visit is.
 - **Fixed:** a weekly MSHist container's copy of a visit was not matched: its access time is when the week was
   rolled up, a day or more later. Its ModifiedTime, the visit on the machine's clock, is put on UTC by the zone of
-  record and matched with History's; with no zone of record it is not matched on a guess. On the Data Leakage PC
-  157 of 618 events are now marked copies (126 before). The MCP server's round r1217.
+  record and matched with History's; with no zone of record it is not matched on a guess. The MCP server's round
+  r1217. A ModifiedTime can be changed on disk, so only the copies IE itself makes are matched on it (the commit
+  security review, the same day): History's Low and Medium containers when their access times are within an hour,
+  and History with an MSHist container whose name's days hold the copy's own time; two MSHist containers never. On
+  the Data Leakage PC 152 of 618 events are now marked copies (126 before).
 
 ### browser-history: an IE visit kept in both the Low and Medium History containers is one visit (2026-12-17)
 - **Fixed:** Internet Explorer in Protected Mode keeps two History containers in one WebCacheV01.dat, Low integrity

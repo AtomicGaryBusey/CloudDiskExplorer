@@ -2110,6 +2110,7 @@ def run_pcap(session, opts, log) -> Result:
 
 # -- browser-history -------------------------------------------------------------------------------------
 
+_MSHIST_DATES = re.compile(r"(?i)MSHist01(\d{8})(\d{8})\b")   # an MSHist container's days: from, to (not held)
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
                    "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
@@ -2324,19 +2325,39 @@ def run_browser_history(session, opts, log) -> Result:
                     where = (e.transition or "").lower()
                     return (0 if where.startswith("history ") and "partition l)" in where else
                             1 if where.startswith("history ") else 2, e.time_ns or 0)
+                # A ModifiedTime is on-disk data a person can change: only the pairs IE itself makes are matched
+                # on it (the commit security review of bb0a26cb), by each container's name and kind: History's Low
+                # and Medium containers when their AccessedTimes are an hour apart at most (the copy is made in the
+                # session), and History with an MSHist container whose name's dates (MSHist01YYYYMMDDYYYYMMDD) hold
+                # the copy's own local ModifiedTime. Two MSHist containers are never matched on it.
+                def copy_pair(kept_label, kept_time, e) -> bool:
+                    kept, this = (kept_label or "").lower(), (e.transition or "").lower()
+                    if not kept.startswith("history "):
+                        return False
+                    if this.startswith("history "):
+                        return (kept.rsplit("partition ", 1)[-1] != this.rsplit("partition ", 1)[-1]
+                                and e.time_ns is not None and kept_time is not None
+                                and abs(e.time_ns - kept_time) <= 3600 * 10**9)
+                    dates = _MSHIST_DATES.match(e.transition or "")
+                    if not dates or e.state_local_ns is None:
+                        return False
+                    day = time.strftime("%Y%m%d", time.gmtime(e.state_local_ns // 10**9))
+                    return dates[1] <= day < dates[2]
+
                 for e in sorted(events, key=rank):
                     if e.modified_ns is None or e.kind not in ("visit", "host", "search") or id(e) in webcache_copies:
                         continue
                     who, second = (e.user, e.kind, e.url), e.modified_ns // IE_SAME_VISIT_NS
                     first = next((label for near in (second - 1, second, second + 1)
-                                  for when, label in by_modified.get((*who, near), ())
-                                  if abs(when - e.modified_ns) <= IE_SAME_VISIT_NS and label != e.transition), None)
+                                  for when, label, at in by_modified.get((*who, near), ())
+                                  if abs(when - e.modified_ns) <= IE_SAME_VISIT_NS and label != e.transition
+                                  and copy_pair(label, at, e)), None)
                     if first is not None:
                         webcache_copies[id(e)] = f"{path} ({first})"
                     else:
                         bucket = by_modified.setdefault((*who, second), [])
                         if len(bucket) < 64:
-                            bucket.append((e.modified_ns, e.transition))
+                            bucket.append((e.modified_ns, e.transition, e.time_ns))
             for e in events:
                 counts["shown"] += 1
                 same_as = webcache_copies.get(id(e))

@@ -1038,11 +1038,17 @@ def test_a_weekly_mshist_copy_is_matched_on_its_modified_time_put_on_utc(tmp_pat
     def run(zone):
         session = _session(tmp_path / str(zone is None), monkeypatch, {path: b"webcache"})
         session.zone = lambda: zone
-        history = browsers.Event("visit", 1000 * s, url="https://a.test/", transition=low, user="alice",
-                                 modified_ns=500 * s)
-        rolled = browsers.Event("visit", 90_000 * s, url="https://a.test/", transition=weekly, user="alice",
-                                state="modified (local time)", state_local_ns=500 * s - 5 * 3600 * s)   # New York, UTC-5
-        monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [history, rolled]))
+        visit = 1_426_950_000 * s          # 2015-03-21T15:00Z, a day the weekly container's name holds
+        history = browsers.Event("visit", visit + 900 * s, url="https://a.test/", transition=low, user="alice",
+                                 modified_ns=visit)
+        rolled = browsers.Event("visit", visit + 90_000 * s, url="https://a.test/", transition=weekly, user="alice",
+                                state="modified (local time)", state_local_ns=visit - 4 * 3600 * s)   # New York, EDT
+        # and one in a container whose name's days do not hold it: not taken for a copy (the commit security review
+        # of bb0a26cb: a ModifiedTime alone can be changed)
+        stray = browsers.Event("visit", visit + 95_000 * s, url="https://a.test/", user="alice",
+                               transition="MSHist012014010620140113 (container 16, partition M)",
+                               state="modified (local time)", state_local_ns=visit - 4 * 3600 * s)
+        monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [history, rolled, stray]))
         return {r["transition"]: r["same_as"] for r in ops.run_browser_history(session, _opts(), lambda m: None).rows}
 
     (tmp_path / "False").mkdir()
@@ -1050,4 +1056,5 @@ def test_a_weekly_mshist_copy_is_matched_on_its_modified_time_put_on_utc(tmp_pat
     eastern = zoneofrecord.Zone("America/New_York", "a test", zoneinfo.ZoneInfo("America/New_York"))
     found = run(eastern)
     assert found[weekly] == f"{path} ({low})" and found[low] is None
+    assert found["MSHist012014010620140113 (container 16, partition M)"] is None
     assert run(None)[weekly] is None
