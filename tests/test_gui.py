@@ -249,7 +249,9 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     assert detail.pop("valid_data_length") is None  # only the single-entry endpoint reads it (FAT: none)
     assert detail.pop("dedup") is None  # likewise: Data Deduplication's chunk store and recalled ranges
     assert detail.pop("on") is None  # likewise: the volume holding it, on a merged Mac volume only
-    assert detail.pop("zone") is None  # likewise: the zone of record (a FAT stick: none until the examiner sets one)
+    # the zone of record (a FAT stick: none until the examiner sets one): on the listing's rows too, since the
+    # engineering review's D-822
+    assert detail["zone"] is None and hello["zone"] is None
     assert detail.pop("file_type") == "text" and detail.pop("type_mismatch") is None   # likewise: what it is
     assert detail.pop("owner") is None  # likewise: an ext inode's uid, gid and mode (FAT: none)
     assert detail == hello

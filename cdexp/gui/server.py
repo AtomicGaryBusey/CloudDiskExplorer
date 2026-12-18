@@ -1027,7 +1027,7 @@ class App:
         if entry["kind"] == "dir" and fs_type == "fat" and entry["path"] == "/" and not note and not offset:
             with fs_locked(state):         # the root's label entries, which are not files and are not listed
                 note = cli.fat_label_note(state.open_volume(), entry)
-        listed = [entry_json(row, fs_type, zone, mac) for row in rows]
+        listed = _with_zone([entry_json(row, fs_type, zone, mac) for row in rows], zone)
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
             self._add_types(state, rows, listed)
         if query.get("owner", "0") not in ("", "0"):
@@ -1402,9 +1402,7 @@ class App:
             row = state.carved_entry(path, ref)         # FAT: a directory entry the index lacks, by its offset
         if row is None:
             raise self._not_found(state, query.get("path"))
-        result = entry_json(row, fs_type, zone, mac)
-        if zone is not ...:
-            result["zone"] = {"name": zone.name, "source": zone.source} if zone else None
+        result = _with_zone([entry_json(row, fs_type, zone, mac)], zone)[0]
         result["on"] = None   # the Mac as it boots: the volume that holds the entry, and its inode there (as stat)
         result["file_type"] = result["type_mismatch"] = None   # what the contents are (filetype.py), as stat shows
         if row["kind"] == "file":
@@ -1578,10 +1576,11 @@ class App:
                         if len(kinds) > FIND_LIMIT:
                             break
             found = [item for item, _ in kinds]
-            results = [{**entry_json(item[2], fs_type, clock, mac), **kind} for item, kind in kinds[:FIND_LIMIT]]
+            results = _with_zone([{**entry_json(item[2], fs_type, clock, mac), **kind}
+                                  for item, kind in kinds[:FIND_LIMIT]], clock)
             return results, len(found) > FIND_LIMIT
-        results = [{**entry_json(row, fs_type, clock, mac), "stream": stream} if stream else entry_json(row, fs_type, clock, mac)
-                   for _, stream, row in found[:FIND_LIMIT]]
+        results = _with_zone([{**entry_json(row, fs_type, clock, mac), "stream": stream} if stream
+                              else entry_json(row, fs_type, clock, mac) for _, stream, row in found[:FIND_LIMIT]], clock)
         if query.get("types", "0") not in ("", "0"):
             self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
         if query.get("owner", "0") not in ("", "0"):
@@ -2422,6 +2421,18 @@ def index_summary(state: VolumeState) -> str:
     meta = index_meta(state)
     missing = int(meta.get("unreadable_dirs") or 0)
     return f"{meta.get('names', '?')} names" + (f", {missing} unreadable directories" if missing else "")
+
+
+def _with_zone(rows: list, zone) -> list:
+    """Each row with `zone`, the zone of record its times were read with ({name, source}, or None where none is set),
+    as the entry route gives it: a listing's rows had the converted times but not the zone, so the Properties pane
+    said "None set or found" for a symlink or device, the kinds it does not ask the entry route about (the
+    engineering review's D-822). `zone` is ... where the zone was not looked up: then nothing is added."""
+    if zone is not ...:
+        said = {"name": zone.name, "source": zone.source} if zone else None
+        for row in rows:
+            row["zone"] = said
+    return rows
 
 
 def _read_under(lock, chunks):

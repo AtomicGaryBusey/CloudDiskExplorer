@@ -166,6 +166,14 @@ def test_gui_zone_for_this_session_only(server, fat16):
     assert entry["zone"] == {"name": "Asia/Tokyo",
                              "source": "set by the examiner for this session only, not saved, for the whole disk"}
     assert entry["times"]["mtime"]["local"].endswith("+09:00") and "not saved" in entry["times"]["mtime"]["basis"]
+    # a listing's and a search's rows give the zone their times were read with, as the entry does: the Properties
+    # pane asks the entry route about files and folders only, and said "None set or found" for the other kinds
+    # (the engineering review's D-822)
+    rows = server.json("GET", vol_url("f", "0", "ls", path="/"))
+    assert rows and all(r["zone"] == entry["zone"] for r in rows)
+    found = server.json("GET", vol_url("f", "0", "find", pattern="*"))
+    found = found["results"] if isinstance(found, dict) else found
+    assert found and all(r["zone"] == entry["zone"] for r in found)
     server.json("POST", "/api/disks/f/zone", {"zone": "America/Los_Angeles"})        # saved: under the session's
     assert json.loads(zones.read_text())["f"] == {"*": "America/Los_Angeles"}
     assert server.json("GET", vol_url("f", "0", "zone"))["zone"]["name"] == "Asia/Tokyo"

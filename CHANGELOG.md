@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a symlink's zone of record in Properties (2026-12-18)
+- **Fixed (engineering review D-822):** the Properties pane said the zone was "None set or found" for a symlink, a
+  device and other entries that are neither files nor folders, though their times were read with the zone of record:
+  it asks the entry route about files and folders only, and a listing's rows had no zone. The API's `ls` and `find`
+  rows give `zone` as the entry route does.
+
 ### GUI: the folder picker keeps hidden folders after New folder (2026-12-18)
 - **Fixed (engineering review D-815):** with "Show hidden folders" ticked, making a folder in the case folder picker
   listed the folder without its dot-folders until the examiner moved elsewhere. `POST /api/folders` takes `hidden`,
