@@ -368,3 +368,18 @@ def test_the_runs_folder_is_made_private_and_a_group_writable_one_is_set_private
     shared.chmod(0o777)
     with pytest.raises(SystemExit, match="a folder above it is not private"):
         ci.private_runs(shared / "runs")
+
+
+def test_a_run_makes_its_runs_folder_private_before_anything_else(tmp_path, monkeypatch):
+    """run() goes through private_runs before it checks disks or starts a step (the lane of c39e19e8: the direct test
+    alone let run() go back to a plain mkdir)."""
+    seen = []
+
+    def refuse(runs):
+        seen.append(runs)
+        raise SystemExit("refused")
+    monkeypatch.setattr(ci, "private_runs", refuse)
+    monkeypatch.setattr(ci, "floors", lambda runs: pytest.fail("disks checked before the folder"))
+    with pytest.raises(SystemExit, match="refused"):
+        ci.run(tmp_path / "runs", set(), 1)
+    assert seen == [tmp_path / "runs"] and not (tmp_path / "runs").exists()
