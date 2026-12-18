@@ -671,3 +671,18 @@ def test_a_written_path_equal_to_its_default_is_not_given_a_leftover():
     assert parser.parse_args(["ls", "t"]).path == "/"
     ls = next(a for a in cli._command_parser(parser, written)._actions if a.dest == "path")
     assert ls.default == "/"
+
+
+def test_collect_asks_for_the_seal_only_when_it_writes_a_manifest(env, capsys, fat_image, monkeypatch, tmp_path):
+    """The engineering review's D-702: cmd_collect called _seal_begin (the passphrase prompt, the timestamp service
+    check) before its --list and --dry-run branches, which write nothing to seal. Only a real collection asks."""
+    asked = []
+    monkeypatch.setattr(cli, "_seal_begin", lambda args: asked.append(args.dry_run) or None)
+    monkeypatch.setattr(cli, "_seal_end", lambda args, passphrase, manifest: None)
+    run(capsys, "add", "t", str(fat_image))
+    cli.main(["collect", "--list", "--seal"])
+    cli.main(["collect", "t", "--dry-run", "--seal"])
+    assert asked == []
+    cli.main(["collect", "t", "-o", str(tmp_path / "out"), "--seal"])
+    assert asked == [False]
+    capsys.readouterr()

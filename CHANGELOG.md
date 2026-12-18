@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### collect: the seal asked for only when a collection is made (2026-12-18)
+- **Fixed (engineering review D-702):** `collect --list --seal` and `collect --dry-run --seal` asked for the seal key's
+  passphrase (and checked the timestamp service) though they write nothing to seal. Only a collection does, still
+  before the disk is read.
+
 ### cp: a named entry's notes said once (2026-12-18)
 - **Fixed (engineering review D-709):** `cp` looked each path it was given up twice, so the notes of that lookup ("N
   entries share this path", a directory entry the index lacks) were logged twice.

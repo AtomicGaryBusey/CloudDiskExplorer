@@ -5707,8 +5707,6 @@ def cmd_collect(args):
     """Collect a built-in artifact set (see `cdexp collect --list`)."""
     from . import targets
 
-    passphrase = _seal_begin(args)
-
     if args.list:
         for name, target in targets.TARGETS.items():
             print(f"{name:<15} {target['description']}")
@@ -5720,6 +5718,10 @@ def cmd_collect(args):
         raise SystemExit("usage: cdexp collect DISK -o OUTPUT [-t TARGET ...] (or --dry-run)")
     from . import ops
 
+    # the seal's passphrase and timestamp check only for a collection that writes a manifest to seal: --list and
+    # --dry-run with --seal asked for both and used neither (the engineering review's D-702). Before the disk is
+    # opened, as before, so a wrong passphrase stops the run before any reading.
+    passphrase = None if args.dry_run else _seal_begin(args)
     session = Session(args)
     if args.dry_run:
         _emit(ops.run_collect_dry(session, args), "txt")
