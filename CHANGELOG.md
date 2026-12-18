@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a transient or inner disk kept open across a refresh (2026-12-18)
+- **Fixed (engineering review D-816):** a disk opened for browsing only (a transient URL, or a disk inside another) is
+  in no saved sources, so a refresh read its source as unknown, never its own, and closed it: every request for the
+  disk reopened it. A refresh compares it with the source it was opened from.
+
 ### xfs-log: an external log on an LVM, MD or LDM volume (2026-12-18)
 - **Fixed (engineering review D-715):** `--log-volume` was refused as "that is this volume" when both volumes had no
   single place on the disk (LVM, MD and LDM volumes, shadow copies), as their offsets compared equal. The same volume

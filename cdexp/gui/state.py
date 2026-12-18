@@ -1467,8 +1467,10 @@ class Library:
             state = self._disks.get(name)
         if state is None:
             return
+        # A transient or inner disk is not in the saved sources: resolve_source refused it, its source read as None,
+        # never equal to its own, and every GET of the disk forgot and reopened it (the engineering review's D-816)
         try:
-            source = cli.resolve_source(name)
+            source = self.transient[name] if name in self.transient else cli.resolve_source(name)
         except (SystemExit, Exception):
             source = None
         with state.lock:

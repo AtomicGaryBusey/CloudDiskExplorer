@@ -1198,3 +1198,19 @@ def test_settings_saved_from_many_threads_at_once_all_land(env):
         t.join()
     assert errors == []
     assert len(settings.recent_cases()) == settings.MAX_RECENT_CASES       # the newest ten of sixteen, none lost
+
+
+def test_a_refresh_keeps_a_transient_disk_open(server, fat_image, tmp_path):
+    """The engineering review's D-816: Library.refresh resolved the source by the saved sources, where a transient or
+    inner disk is not: its source read as None, never its own, so every GET /api/disks/NAME forgot and reopened it.
+    A transient disk in a container (not raw, which is reopened on purpose) stays open across a refresh."""
+    import gzip
+
+    packed = tmp_path / "fat.img.gz"               # a container (gzip), not a raw image
+    packed.write_bytes(gzip.compress(fat_image.read_bytes(), compresslevel=1))
+    server.json("POST", "/api/disks", {"name": "tv", "url": str(packed), "transient": True}, expect=201)
+    server.json("GET", "/api/disks/tv")
+    opened = server.app.library._disks["tv"]
+    assert opened._layout is not None and opened._layout.get("image") is not None      # not a raw image
+    server.app.library.refresh("tv")
+    assert server.app.library._disks.get("tv") is opened
