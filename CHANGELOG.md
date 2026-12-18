@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: the folder a run's stores share given once (2026-12-17)
+- **Changed:** Outlook Express keeps each folder of an identity as a store of its own under one long path, and the
+  "stores by number" note gave that path in full for each (27 times on the Hacking Case). The shared folder is now
+  given once (`summary.per_store_folder`), each store named from it in the note; `per_store` and the rows keep the
+  whole paths. The MCP server's round r1217.
+
 ### diff: a change in /.fseventsd says a Mac mounted the volume (2026-12-17)
 - **Changed:** `/.fseventsd` stays among diff's noise as files, but a change there means macOS wrote its file-system
   event log, so a Mac mounted the volume between the two sides: a note now says so and points to `fsevents`. The

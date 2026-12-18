@@ -7560,12 +7560,30 @@ def run_mail(session, opts, log) -> Result:
                        "from_owner": None if not owned or (address := _mail_address(m)) is None
                        else address in owned,
                        "note": m.get("note"), "body": m.get("body")}
+        # The folder the stores share, given once, each store named from it: Outlook Express keeps every folder of an
+        # identity as a store of its own under one long path, which the note gave in full for each (the MCP server's
+        # round r1217: 27 times on the Hacking Case). per_store and the rows keep the whole paths (a caller matches a
+        # row's store to per_store's), with per_store_folder beside them for a shorter display
+        import posixpath
+
+        shared = None
+        if len(numbered) > 1:
+            try:
+                shared = posixpath.commonpath([posixpath.dirname(p) for p in numbered])
+            except ValueError:
+                shared = None
+            shared = shared if shared and shared != "/" else None
+
+        def named(path: str) -> str:
+            return posixpath.relpath(path, shared) if shared and path.startswith(shared + "/") else path
         result.summary.update(stores=len(found), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store,
+                              **({"per_store_folder": shared} if shared else {}),
                               kinds=dict(kinds), from_owner=dict(from_owner))
         if numbered:
-            result.notes.append("stores by number (per_store's index; name a message N#IDENTIFIER): "
-                                + "; ".join(f"{n} = {cli._printable(p)}" for n, p in enumerate(numbered[:50], 1))
+            result.notes.append("stores by number (per_store's index; name a message N#IDENTIFIER)"
+                                + (f", in {cli._printable(shared)} (per_store_folder)" if shared else "") + ": "
+                                + "; ".join(f"{n} = {cli._printable(named(p))}" for n, p in enumerate(numbered[:50], 1))
                                 + (f"; {len(numbered) - 50} more in per_store" if len(numbered) > 50 else ""))
         if len(found) > MAX_STORES_SUMMARISED:
             result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")

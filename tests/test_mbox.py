@@ -74,8 +74,14 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     # The MCP server's round r1216: each store numbered, the number usable as N#IDENTIFIER; the kinds and from_owner
     # counted; the per-store notes name "store N", the paths given once
     assert result.summary["kinds"] == {"mail": 2} and sum(result.summary["from_owner"].values()) == 2
-    assert any(n.startswith("stores by number (per_store's index") and f"{inbox['index']} = {inbox['store']}" in n
-               for n in result.notes)
+    # the folder the stores share given once, each named from it in the note; per_store keeps the whole path (the MCP
+    # server's round r1217: Outlook Express's 27 stores under one long identity path, given in full each time)
+    folder = result.summary["per_store_folder"]
+    assert folder == "/Users/Coral/AppData/Roaming/Thunderbird/Profiles/7rmkl1x3.default/Mail/pop3.live.com"
+    shown = inbox["store"][len(folder) + 1:]
+    assert any(n.startswith("stores by number (per_store's index") and f"{inbox['index']} = {shown}" in n
+               and f"in {folder} (per_store_folder)" in n for n in result.notes), result.notes
+    assert inbox["store"].startswith("/")
     named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
     assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf
     # --message: one message by its identifier, with its whole body, and no other message's text (round r1203)
@@ -243,3 +249,4 @@ def test_a_forwarded_message_is_an_attachment_and_never_the_body():
     assert attached["name"] == "inner one.eml" and attached["size"] and len(attached["sha256"]) == 64
     assert row["body_format"] == "html" and "outer html" in row["body"] and "inner text" not in row["body"]
     assert not row["sender"]                                  # no From: no sender, never the word "None"
+
