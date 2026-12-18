@@ -745,8 +745,8 @@ def run_fat_orphans(session, opts, log) -> Result:
     hashing = not getattr(opts, "no_hash", False)
     fs = session.volume.fs
     # Directories the index already reaches: the root, the live ones, and the deleted ones a directory still names.
-    known = {0: "/", getattr(fs.bpb, "BPB_RootClus", 0) or 0: "/"} if getattr(fs.fat, "bits_per_entry", 0) >= 28 \
-        else {0: "/"}
+    fat32 = getattr(fs.fat, "bits_per_entry", 0) >= 28
+    known = {0: "/", getattr(fs.bpb, "BPB_RootClus", 0) or 0: "/"} if fat32 else {0: "/"}
     for ref, path, deleted, extra in session.index.db.execute(
             "SELECT ref, path, deleted, ntfs FROM entries WHERE kind = 'dir' AND ref IS NOT NULL"):
         if deleted:
@@ -754,8 +754,10 @@ def run_fat_orphans(session, opts, log) -> Result:
         else:
             fs.fh.seek(ref)
             raw = fs.fh.read(32)
-            cluster = struct.unpack_from("<H", raw, 20)[0] << 16 | struct.unpack_from("<H", raw, 26)[0] \
-                if len(raw) == 32 else None
+            # the high word (bytes 20-21) is FAT32's only: on FAT12 and FAT16 it is reserved (OS/2's EA index), and a
+            # nonzero value there gave a wrong cluster, so the live folder went unknown (the engineering review's D-713)
+            high = struct.unpack_from("<H", raw, 20)[0] if fat32 and len(raw) == 32 else 0
+            cluster = high << 16 | struct.unpack_from("<H", raw, 26)[0] if len(raw) == 32 else None
         if cluster:
             known.setdefault(cluster, f"{path} (deleted)" if deleted else path)
     log("reading the FAT for free clusters")

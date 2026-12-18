@@ -595,3 +595,41 @@ def test_a_name_starting_with_0xe5_is_checked_as_stored():
     found = fatdeleted.recover_name(_short(stored, first=0x05), [_lfn("σode.txt", fatdeleted.short_checksum(stored),
                                                                        0x41)], kept=True)
     assert found["long_name"] == "σode.txt" and found["first_char"] == b"\xe5".decode("cp437"), found
+
+
+def test_a_fat16_folders_reserved_high_word_does_not_hide_it_as_a_parent(env, windows, tmp_path, capsysbinary):
+    """The engineering review's D-713: fat-orphans read a live folder's cluster as bytes 20-21 << 16 | bytes 26-27 on
+    every FAT; on FAT12 and FAT16 bytes 20-21 are reserved (OS/2's EA index), so a nonzero value there made the
+    folder unknown and an orphan whose ".." names it got "no directory found there". Here winorph.vhd's (FAT16)
+    System Volume Information gets 1 in that word, and a planted orphan names it as its parent."""
+    import argparse
+    import shutil
+    import struct
+
+    image = tmp_path / "reserved.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    assert getattr(fs.fat, "bits_per_entry", 0) < 28                       # FAT12/16: the word is reserved
+    svi = session.index.lookup("/System Volume Information")
+    fs.fh.seek(svi["ref"])
+    svi_cluster = struct.unpack_from("<H", fs.fh.read(32), 26)[0]
+    orphan = next(c for c in fatdeleted.free_clusters(fs) if c > 20)
+    orphan_at = fatdeleted.cluster_offset(fs, orphan)
+    session.close()
+
+    def entry(name: bytes, cluster: int) -> bytes:
+        raw = bytearray(32)
+        raw[0:11], raw[11] = name, 0x10
+        struct.pack_into("<H", raw, 26, cluster & 0xFFFF)
+        return bytes(raw)
+    with open(image, "r+b") as f:
+        f.seek(base + svi["ref"] + 20)
+        f.write(struct.pack("<H", 1))                                   # the reserved word, nonzero
+        f.seek(base + orphan_at)
+        f.write(entry(b".          ", orphan) + entry(b"..         ", svi_cluster)
+                + b"NOTES   TXT\x20" + bytes(20))
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    rows = [json.loads(line) for line in _out(capsysbinary).splitlines()]
+    planted = [r for r in rows if r["directory"] == f"orphan@{orphan}"]
+    assert planted and all(r["parent"] == "/System Volume Information" for r in planted), rows

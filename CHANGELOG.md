@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### fat-orphans: a FAT12/16 folder's reserved word (2026-12-18)
+- **Fixed (engineering review D-713):** on FAT12 and FAT16, a live folder whose reserved bytes 20-21 (OS/2's EA index)
+  were not zero was read at a wrong cluster, so an orphan naming it as its parent said "no directory found there".
+  Those bytes are the cluster's high word on FAT32 only, and are read only there.
+
 ### cp: progress numbers after a renamed file (2026-12-18)
 - **Fixed (engineering review D-706):** after a file renamed for two reasons, its progress line gave the count of
   reasons (`[2/3]`) instead of its own place (`[3/3]`). Only the log line was wrong; the manifest was right.
