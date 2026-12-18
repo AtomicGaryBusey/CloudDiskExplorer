@@ -91,6 +91,31 @@ def test_the_analysis_sets_a_programs_run_times_beside_its_lines(tmp_path, monke
     assert {r["user"] for r in named.rows} == {"x"} and "not found: /nope" in named.notes
 
 
+
+def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monkeypatch):
+    """The MCP server's round r1218 (W10 r1 item 9): each line listed every run of its program, and which went with
+    which was guessed. Where one history alone runs a program, as many times as Prefetch counts runs with each time
+    kept, its k-th line is given its k-th run as likely_run, an inference said; elsewhere none."""
+    import types
+
+    from cdexp import ops
+    from test_shortcuts import _session
+
+    base = "/Users/x/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+    other = "/Users/y/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+    session = _session(tmp_path, monkeypatch, {base: b"nmap -sn 10.0.2.0/24\nnmap -A 10.0.2.2\nping a\nwhoami\n",
+                                               other: b"whoami\n"})
+    prefetch = [{"executable": "NMAP.EXE", "run_count": 2, "run_times": ["2021-04-28T17:30:00Z", "2021-04-28T17:10:00Z"]},
+                {"executable": "PING.EXE", "run_count": 9, "run_times": ["2021-04-30T01:07:08Z"]},     # counts differ
+                {"executable": "WHOAMI.EXE", "run_count": 2, "run_times": ["2021-04-29T00:00:00Z",
+                                                                           "2021-04-28T00:00:00Z"]}]     # two users
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
+    rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    likely = {(r["user"], r["line"]): r["likely_run"] for r in rows}
+    assert likely[("x", 1)].startswith("2021-04-28T17:10:00Z: an inference, as this is its 1 of 2 lines")
+    assert likely[("x", 2)].startswith("2021-04-28T17:30:00Z: an inference, as this is its 2 of 2 lines")
+    assert likely[("x", 3)] is None and likely[("x", 4)] is None and likely[("y", 1)] is None
+
 def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path, monkeypatch):
     import types
 

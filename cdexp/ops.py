@@ -8173,7 +8173,7 @@ def run_jumplists(session, opts, log) -> Result:
 
 
 PS_HISTORY_COLUMNS = ["history", "user", "deleted", "history_modified", "line", "command", "first_word", "program",
-                      "prefetch_executables", "prefetch_run_count", "prefetch_run_times", "note"]
+                      "prefetch_executables", "prefetch_run_count", "prefetch_run_times", "likely_run", "note"]
 
 
 def run_ps_history(session, opts, log) -> Result:
@@ -8219,6 +8219,7 @@ def run_ps_history(session, opts, log) -> Result:
 
     def rows(result):
         commands = programs = with_runs = 0
+        files = []
         for (path, _deleted), row in sorted(found.items()):
             try:
                 if (row["size"] or 0) > pshistory.MAX_HISTORY:
@@ -8231,9 +8232,29 @@ def run_ps_history(session, opts, log) -> Result:
             if more:
                 problems.append(f"{cli._printable(path)}: {more} more command(s) NOT GIVEN: only the first "
                                 f"{pshistory.MAX_COMMANDS} of a file are")
+            files.append((path, row, listed, more))
+        # Each program's lines, across the histories: where one history alone runs it, as many times as Prefetch
+        # counts runs with each run's time kept (eight at most), its k-th line is most likely its k-th run, both
+        # in order. An inference, said; elsewhere none is given (the MCP server's round r1218: every line listed
+        # every run, and which went with which was guessed)
+        uses: dict = {}
+        for path, row, listed, more in files:
+            for line, command in listed:
+                program, kind = pshistory.program(command)
+                if program and kind == "program":
+                    uses.setdefault(program.lower(), []).append((path, line))
+        for path, row, listed, more in files:
             for line, command in listed:
                 program, kind = pshistory.program(command)
                 seen = ran(program) if program and kind == "program" else None
+                likely = None
+                if seen is not None and not more:
+                    mine = uses.get(program.lower(), [])
+                    times = sorted(seen[2])
+                    if len({p for p, _ in mine}) == 1 and len(mine) == seen[1] == len(times):
+                        k = mine.index((path, line))
+                        likely = (f"{times[k]}: an inference, as this is its {k + 1} of {len(mine)} lines in the "
+                                  f"only history that runs it, and Prefetch counts {len(times)} runs, each time kept")
                 note = None
                 if len(command) > pshistory.MAX_COMMAND:
                     note = f"the command is {len(command)} characters: the first {pshistory.MAX_COMMAND} are given"
@@ -8246,7 +8267,7 @@ def run_ps_history(session, opts, log) -> Result:
                        "first_word": kind, "program": program,
                        "prefetch_executables": seen[0] if seen else None,
                        "prefetch_run_count": seen[1] if seen else None,
-                       "prefetch_run_times": seen[2] if seen else None, "note": note}
+                       "prefetch_run_times": seen[2] if seen else None, "likely_run": likely, "note": note}
         result.summary.update(files=len(found), commands=commands, programs=programs, with_run_times=with_runs,
                               problems=len(problems))
         result.notes.append(

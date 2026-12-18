@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ps-history: a line's likely run, where the counts agree (2026-12-18)
+- **Added:** `likely_run`, where one history alone runs a program as many times as Prefetch counts its runs, each
+  run's time kept: its k-th line is given its k-th run, said as an inference. Elsewhere none is given, as the
+  history keeps no times. Each line listed every run of its program, and which went with which was guessed. The MCP
+  server's round r1218.
+
 ### GUI API: whether a deleted NTFS file's clusters are its own still (2026-12-18)
 - **Added:** the entry of a deleted NTFS file gives `ntfs_recovery`: how many of the clusters its record names are
   in use again now (`$Bitmap`), and what that says of the contents read from them. On the 2021 DFIR CTF desktop a
