@@ -141,6 +141,30 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261217: b12eefda (named 2026-12-17)
+
+The thirteenth named build: the MCP server's evaluation round r1217, the owner's picks (clock verdicts and
+browser-history copies; mail, exFAT and diff), Codex's carve review fixes (cancellation, private staging, the private
+pytest temp), the cloud panels' search box, and the engineering review's fixes since `stable-20261215b`. Commit
+`b12eefda1a6254743b98f328ca20e8d0eb0698f4`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,727 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as the run at `98245149` | 594 of 594 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 186 passed each; locked and unpinned installs passed | 55 min (suite 32) |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,726 passed, 0 failed, 0 errors, skips as at `98245149` (39 lines), 0 ResourceWarnings | 15 reports, all met or partly met; 159 outcomes the same | 594 of 594 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 184 passed, 2 skipped each (POSIX modes; the dangling-link half); both installs passed | 86 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | the per-commit set (Windows-sensitive tests and the changed files) | 780 passed, 0 failed, 13 skipped | | | | 464 s |
+| Linux ARM64 | 2 | (pending) | | | | | |
+
+**The candidate before it, `98245149`, failed tier 1 on both machines** with the same 7 failures, all three
+fixed in this build: the mIRC "no UTC" note with no date (`5bba8856`), `privateroot.py` and casereport's platform
+checks outside the platform layer (`7f3d560a`), and `applecompress.patch` wrapping its own wrapper when applied twice,
+which read inline APFS files back empty (`b12eefda`).
+
+**Its pair:** the MCP server's tier 1 passed against this build on macOS (7,760 passed, 39 skipped), and its six
+Windows files on Windows 11 ARM64 (96 passed, 6 skipped).
+
+Not verified: what no run covered (the cloud commands against live accounts).
+
 ### stable-20261215b: b94497f7 (named 2026-12-15)
 
 The twelfth named build: the MCP server's evaluation round r1216 (the owner's picks: continuation times, the zone
