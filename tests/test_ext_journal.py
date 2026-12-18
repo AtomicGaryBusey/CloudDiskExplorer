@@ -1046,6 +1046,9 @@ def test_deleted_names_that_share_an_inode_number_say_so():
     for name in ("notes.txt", "other"):
         assert extras[name]["uid"] is None and extras[name]["mode"] is None and extras[name]["dtime"] is None
         assert extras[name]["inode_fields"]["uid"] is not None and extras[name]["inode_fields"]["mode"] is not None
+        # its deletion time as a time beside the raw seconds (the MCP server's round r1218)
+        fields = extras[name]["inode_fields"]
+        assert fields["deleted"] is None if not fields["dtime"] else fields["deleted"].startswith("20")
     from cdexp.gui.state import entry_json
 
     shown = entry_json(rows["other"], "ext", None, False)
@@ -1358,3 +1361,14 @@ def test_the_api_takes_uid_as_one_or_a_list_and_refuses_others():
     for bad in (True, "33", [-1], [2 ** 32], [1.5], {"a": 1}, list(range(1001))):
         with pytest.raises(analysis.ApiError):
             analysis._ext_deleted_uids(bad)
+
+
+def test_an_inodes_dtime_is_read_as_a_time_or_an_orphan_link():
+    """The MCP server's round r1218 (Linux r2 item 3): inode_fields gave i_dtime as raw epoch seconds beside ISO times.
+    It is given as a time too, or, on an unlinked inode with a value below 1990, as the next orphan's inode."""
+    from cdexp import cli
+
+    assert cli._dtime_fields(1_570_268_515, 0)["deleted"].startswith("2019-10-05T09:41:55")
+    assert cli._dtime_fields(13, 0) == {"deleted": None, "orphan_next_inode": 13}
+    assert cli._dtime_fields(13, 1)["deleted"].startswith("1970-01-01")      # linked: a time, however early
+    assert cli._dtime_fields(0, 0) == {"deleted": None} and cli._dtime_fields(None, 0) == {"deleted": None}

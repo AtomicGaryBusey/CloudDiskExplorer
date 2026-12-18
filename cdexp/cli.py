@@ -1813,7 +1813,11 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                                      "accessed": _time_full(held["atime"], nine=True)
                                      if held.get("atime") is not None else None,
                                      "uid": held.get("uid"), "gid": held.get("gid"), "mode": held.get("mode_octal"),
-                                     "links": held.get("links"), "dtime": held.get("dtime")}
+                                     "links": held.get("links"), "dtime": held.get("dtime"),
+                                     # i_dtime as a time beside the raw seconds (the MCP server's round r1218: a raw
+                                     # epoch among ISO times), or, on an inode with no links and a value below any
+                                     # real deletion time (1990), the next orphan's inode, as ext-deleted says it
+                                     **_dtime_fields(held.get("dtime"), held.get("links"))}
             held = dict(held, size=None, crtime=None, mtime=None, ctime=None, atime=None, uid=None, gid=None,
                         mode_octal=None, links=None, dtime=None)
             # nor is the inode's data given as this name's: opened by ref, every name sharing the inode read its last
@@ -2054,6 +2058,18 @@ def _time_local(ns) -> str:
     """A time recorded in the writer's local time with no zone (FAT), without the Z that would call it UTC."""
     shown = _time_full(ns)
     return shown[:-1] if shown.endswith("Z") else shown
+
+
+DTIME_ORPHAN_BELOW = 631_152_000      # 1990-01-01: an i_dtime below it on an unlinked inode is an orphan list link
+
+
+def _dtime_fields(dtime, links) -> dict:
+    """An ext inode's i_dtime, read: {"deleted": ISO time} or {"orphan_next_inode": N}, or neither where it is 0."""
+    if not dtime or not isinstance(dtime, int):
+        return {"deleted": None}
+    if not links and dtime < DTIME_ORPHAN_BELOW:
+        return {"deleted": None, "orphan_next_inode": dtime}
+    return {"deleted": _time_full(dtime * 1_000_000_000)}
 
 
 def _time_full(ns, nine: bool = False) -> str:

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext: inode_fields' deletion time read (2026-12-18)
+- **Added:** a name sharing its inode with others gives that inode's `dtime` as a time too (`deleted`), beside the
+  raw seconds, or as `orphan_next_inode` on an unlinked inode whose value is below any real deletion time (1990). A raw
+  epoch among ISO times was left to the reader. The MCP server's round r1218.
+
 ### exFAT: every time's writer offset, normalised (2026-12-18)
 - **Added:** the API's ls, find and entry rows on exFAT give `writer_offsets`: each time's offset with macOS's inverted
   sign put right where it is identified, the recorded offset otherwise, each with its basis. The Mac's +240 beside
