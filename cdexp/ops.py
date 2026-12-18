@@ -11987,6 +11987,7 @@ def _acquired(session, outer: bool = False):
 # their Low/ copies): its Content.Outlook holds copies of attachments opened from Outlook, Content.Word Word's
 # AutoRecover and temporary files, Content.MSO Office's copies of opened documents (the cdexp MCP server's review,
 # 2026-11-04: the whole folder was noise, so --noise exclude left them out).
+_FSEVENTSD = __import__("re").compile(r"(?i)(?:^|/)\.fseventsd(?:/|$)")
 DIFF_NOISE = __import__("re").compile(
     r"(?i)(?:^|/)(?:\.Spotlight-V100|\.fseventsd|\.TemporaryItems|\.DocumentRevisions-V100)(?:/|$)"
     r"|(?:^|/)\._[^/]*$|(?:^|/)\.DS_Store$"
@@ -12579,6 +12580,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                               "--deleted to pair a moved file with the entry it left")
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
+    # .fseventsd is noise as files, but a change in it is macOS writing its file-system event log: a Mac mounted the
+    # volume between the sides (the MCP server's round r1217: counted as noise, it was not seen)
+    mac_writes = sum(1 for change in changes if _FSEVENTSD.search(change[1]["path"] or ""))
+    if mac_writes:
+        result.notes.append(f"{mac_writes} change(s) in /.fseventsd: macOS keeps its file-system event log there, so a "
+                            f"Mac mounted this volume between the sides (listed as noise; the fsevents analysis reads "
+                            f"what it recorded)")
     if named is not None and not any(key_of(p) == key_of(named) or key_of(p).startswith(key_of(named) + "/")
                                      for side in (old, new) for p in side):
         # said, not a silent 0 rows (the MCP server's round r1217)

@@ -870,3 +870,17 @@ def test_under_naming_a_file_compares_that_file_and_a_missing_path_is_said(tmp_p
     assert not any("nothing at or inside" in n for n in result.notes)
     changes, _, result = _diff(_session(a), _session(b), under="/Users/none.txt")
     assert changes == set() and any("--under /Users/none.txt: nothing at or inside" in n for n in result.notes)
+
+
+def test_a_change_in_fseventsd_says_a_mac_mounted_the_volume(tmp_path):
+    """The MCP server's round r1217 (USB diff): /.fseventsd was counted as noise, though a change there means macOS
+    wrote its event log, so a Mac mounted the volume between the sides. Still noise as files, and said in a note."""
+    a = _index(tmp_path / "a", [("/kept.txt", "file", 5, 1, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/kept.txt", "file", 5, 1, SEC, SEC, 0), ("/.fseventsd", "dir", 0, 2, None, None, 0),
+                                ("/.fseventsd/0000000000a1b2c3", "file", 40, 3, 2 * SEC, 2 * SEC, 0)])
+    changes, rows, result = _diff(_session(a, "exfat"), _session(b, "exfat"))
+    assert ("added", "/.fseventsd/0000000000a1b2c3", None) in changes
+    assert any("in /.fseventsd: macOS keeps its file-system event log there, so a Mac mounted this volume" in n
+               for n in result.notes), result.notes
+    changes, rows, result = _diff(_session(a, "exfat"), _session(a, "exfat"))
+    assert not any("fseventsd" in n for n in result.notes)
