@@ -2414,6 +2414,18 @@ def index_summary(state: VolumeState) -> str:
     return f"{meta.get('names', '?')} names" + (f", {missing} unreadable directories" if missing else "")
 
 
+def _read_under(lock, chunks):
+    """`chunks`, each read with `lock` held and handed on with it released: the caller writes it to a client
+    without holding the volume's parser (the engineering review's D-814)."""
+    while True:
+        with lock:
+            try:
+                data = next(chunks)
+            except StopIteration:
+                return
+        yield data
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "cdexp-gui"
     sys_version = ""
@@ -3037,9 +3049,13 @@ class Handler(BaseHTTPRequestHandler):
                 note = self._reused_note(state, volume, entry)
                 raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}" + (f"; {note}" if note else ""),
                                "read_failed") from None
-            # No Content-Length, so a file whose recorded size is wrong is never padded or cut short.
-            self._stream("application/octet-stream", {"Content-Disposition": disposition,
-                                                      "Cache-Control": "no-store", **told}, first, chunks)
+        # Sent with the volume's lock released, each later chunk read with it held: the lock was held while every
+        # chunk was written, so a slow or stalled client (up to REQUEST_SECONDS) held up every other request that
+        # needs the volume (the engineering review's D-814). No Content-Length, so a file whose recorded size is
+        # wrong is never padded or cut short.
+        self._stream("application/octet-stream", {"Content-Disposition": disposition,
+                                                  "Cache-Control": "no-store", **told}, first,
+                     _read_under(state.fs_lock, chunks))
 
     @staticmethod
     def _reused_note(state, volume, entry) -> str | None:

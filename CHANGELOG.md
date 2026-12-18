@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a download no longer holds the volume while it is sent (2026-12-18)
+- **Fixed (engineering review D-814):** a download held the volume's lock while every chunk was written to the client,
+  so a slow or stalled client held up every other request on that volume (listings, entries, the registry) for up to
+  ten minutes. Each chunk is read with the lock held and sent with it released.
+
 ### GUI API: find's mode with the volume not open (2026-12-18)
 - **Fixed (engineering review D-805):** `find?mode=` read the file system's type from the open volume, which is not
   open until a request needs it (after a refresh, or on a server started over an existing index), and failed with an

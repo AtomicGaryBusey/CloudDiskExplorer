@@ -1137,3 +1137,36 @@ def test_a_cloud_open_never_takes_the_name_of_a_disk_open_without_saving(server,
     release.set()
     server.wait_job(job["id"])
     server.json("POST", "/api/disks", {"name": "y", "url": str(luks_image), "transient": True}, expect=201)
+
+
+def test_a_download_is_sent_with_the_volumes_lock_released(server, fat_image, monkeypatch):
+    """The engineering review's D-814: _download held the volume's parser lock while every chunk was written to the
+    client, so a slow client held up every request that needs that volume for up to REQUEST_SECONDS. While the
+    response is sent, another thread can take the lock; the bytes are the file's."""
+    import threading
+
+    from cdexp.gui import server as srv
+
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    big = next(r for r in server.json("GET", vol_url("t", label, "ls", path="/")) if r["name"].lower() == "big.bin")
+    state = server.app.library.disk("t").volume(label)
+    free_while_sending = []
+    original = srv.Handler._stream
+
+    def watched(self, content_type, extra, first, chunks):
+        def other():
+            got = state.fs_lock.acquire(timeout=5)
+            free_while_sending.append(got)
+            if got:
+                state.fs_lock.release()
+        probe = threading.Thread(target=other)
+        probe.start()
+        probe.join()
+        return original(self, content_type, extra, first, chunks)
+    monkeypatch.setattr(srv.Handler, "_stream", watched)
+    response, raw = server.request("GET", vol_url("t", label, "download", path=big["path"]))
+    assert response.status == 200 and len(raw) == 3 * 1024 * 1024 + 123
+    assert free_while_sending == [True]
