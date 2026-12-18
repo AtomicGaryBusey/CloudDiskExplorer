@@ -156,9 +156,9 @@ the engineering review's lows since `stable-20261217` (batches 21 to 24 and more
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, tag verified, in a worktree at the tag | 4,765 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 596 of 596 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
-**Its pair** is the MCP server's main at `4d5836a`, whose tier 1 passed against this build on macOS (7,791 passed, 39
-skipped, 0 failed); its tag follows the MCP session's own Windows x64 run. Carving is refused there unless
-`CDEXP_MCP_CARVE=1`.
+**Its pair** is the MCP server's `mcp-stable-20261218` (`4d5836a`, tag object `f3ae9e77`), whose tier 1 passed
+against this build on macOS (7,791 passed, 39 skipped) and Windows x64 (7,743 passed, 87 skipped), 0 failed.
+Carving is refused there unless `CDEXP_MCP_CARVE=1`.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
