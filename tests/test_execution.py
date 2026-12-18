@@ -847,3 +847,24 @@ def test_a_prefetch_volume_with_no_creation_time_says_what_to_do(tmp_path, monke
     assert undated["serial"] == "712D-AD43" and undated["created"] is None
     assert "no usable creation time" in undated["note"] and "`usb`'s and `lnk`'s volume serials" in undated["note"]
     assert dated["created"] is not None and "note" not in dated
+
+
+def test_launched_says_each_folders_counts_for_one_programs_name(monkeypatch):
+    """The MCP server's round r1218 (HC r1 item 5): launched joins same-named programs from different folders, so
+    whois.exe from D:\\Drivers\\Whois and C:\\Program Files\\Whois had their counts added together. The row stays one
+    (Prefetch names a program by its file name), and per_path gives each path, by what, with its runs."""
+    def ex(source, path, run_count=None):
+        return {"source": source, "path": path, "time": "2004-08-20T00:00:00.0000000Z", "run_count": run_count,
+                "user": "Mr. Evil"}
+    execution = [ex("userassist", "D:\\Drivers\\Whois\\whois.exe", 2),
+                 ex("userassist", "C:\\Program Files\\Whois\\whois.exe", 5),
+                 ex("shimcache", "C:\\Program Files\\Whois\\whois.exe")]
+    prefetch = [{"executable": "WHOIS.EXE", "executable_path": "D:\\DRIVERS\\WHOIS\\WHOIS.EXE", "run_count": 3,
+                 "last_run": "2004-08-20T00:00:00.0000000Z", "file_created": None}]
+    monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=execution, notes=[]))
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
+    monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    (row,) = list(ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None).rows)
+    assert row["userassist_runs"] == 7                              # the joined row's sum, as before
+    assert row["per_path"] == ("D:\\Drivers\\Whois\\whois.exe: prefetch 3 run(s), userassist 2 run(s) | "
+                               "C:\\Program Files\\Whois\\whois.exe: shimcache, userassist 5 run(s)")

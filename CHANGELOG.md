@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### launched: each folder's counts for one program's name (2026-12-18)
+- **Added:** `per_path`, where a program's name was seen in two or more folders: each path as its source wrote it,
+  what saw it, and its runs where counted. The row stays one, as Prefetch names a program by its file name. On the
+  Hacking Case, `whois.exe` from `D:\Drivers\Whois` and `C:\Program Files\Whois` had their counts added
+  together. The MCP server's round r1218.
+
 ### ls on ext: a deleted name's inode times as the inode's only (2026-12-18)
 - **Changed:** a deleted name found in a folder's directory blocks gives its inode's times, owner and mode only as
   `inode_fields`, not as its own. They are the last file to hold that number, which may be a later one: on the

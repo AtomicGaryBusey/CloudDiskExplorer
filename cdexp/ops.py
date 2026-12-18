@@ -6677,7 +6677,7 @@ EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")
 
 LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
                     "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "uninstall_entry",
-                    "uninstall_match", "sources", "paths", "note"]
+                    "uninstall_match", "sources", "paths", "per_path", "note"]
 # Windows' known folders as UserAssist writes them, for matching a program's path to an Uninstall key's folder
 KNOWN_FOLDERS = {"{6d809377-6af0-444b-8957-a3773f02200e}": "c:\\program files",
                  "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}": "c:\\program files (x86)",
@@ -6785,6 +6785,18 @@ def _program_key(path: str | None, cut: bool = False) -> tuple[str, str] | None:
     return name.upper()[:29], name
 
 
+def _per_path_text(per_path: dict) -> str | None:
+    """Where a program's name was seen in two or more folders: each path, by what, with its runs where counted."""
+    if len(per_path) < 2:
+        return None
+    parts = []
+    for held in per_path.values():
+        seen = ", ".join(f"{source} {runs} run(s)" if runs is not None else source
+                         for source, runs in sorted(held["sources"].items()))
+        parts.append(f"{held['path']}: {seen}")
+    return " | ".join(parts)
+
+
 def run_launched(session, opts, log) -> Result:
     """Every program Windows recorded as run, one row each, across Prefetch (run counts and last run), UserAssist (a
     user's launches from Explorer), BAM (last run, per user), the Shimcache and Amcache (files Windows saw, which is
@@ -6806,7 +6818,8 @@ def run_launched(session, opts, log) -> Result:
             got = programs[key] = {"program": name, "sources": set(), "paths": [], "prefetch_runs": None,
                                    "prefetch_files": 0, "prefetch_first": None, "prefetch_last": None,
                                    "userassist_runs": None, "userassist_last": None, "bam_last": None,
-                                   "users": set(), "shimcache": 0, "amcache": 0, "jumplist": False}
+                                   "users": set(), "shimcache": 0, "amcache": 0, "jumplist": False,
+                                   "per_path": {}}
         if len(name) > len(got["program"]):
             got["program"] = name            # the whole name, where Prefetch gave it cut
         return got
@@ -6817,6 +6830,21 @@ def run_launched(session, opts, log) -> Result:
     def add_path(got, path):
         if path and path not in got["paths"] and len(got["paths"]) < MAX_LAUNCHED_PATHS:
             got["paths"].append(path)
+
+    def per(got, path, source, runs=None):
+        """What each path of a program's name was seen by, and its runs: one row joins same-named programs from
+        different folders, and their counts were added together (the MCP server's round r1218: whois.exe from
+        D:\\Drivers\\Whois and C:\\Program Files\\Whois)."""
+        if not path:
+            return
+        key = path.casefold()
+        if key not in got["per_path"] and len(got["per_path"]) >= MAX_LAUNCHED_PATHS:
+            return
+        held = got["per_path"].setdefault(key, {"path": path, "sources": {}})
+        if runs is None:
+            held["sources"].setdefault(source, None)
+        else:
+            held["sources"][source] = (held["sources"].get(source) or 0) + runs
 
     log("reading execution evidence in the registry (UserAssist, Shimcache, Amcache, BAM)")
     try:
@@ -6829,6 +6857,7 @@ def run_launched(session, opts, log) -> Result:
             got = entry(*known)
             got["sources"].add(row["source"])
             add_path(got, row["path"])
+            per(got, row["path"], row["source"], row.get("run_count") if row["source"] == "userassist" else None)
             if row["source"] == "userassist":
                 got["userassist_runs"] = (got["userassist_runs"] or 0) + (row["run_count"] or 0)
                 got["userassist_last"] = later(got["userassist_last"], row["time"])
@@ -6854,6 +6883,7 @@ def run_launched(session, opts, log) -> Result:
             got = entry(*known)
             got["sources"].add("prefetch")
             got["prefetch_files"] += 1
+            per(got, row.get("executable_path"), "prefetch", row["run_count"] if row["run_count"] is not None else None)
             if row["run_count"] is not None:
                 got["prefetch_runs"] = (got["prefetch_runs"] or 0) + row["run_count"]
             got["prefetch_last"] = later(got["prefetch_last"], row["last_run"])
@@ -6903,6 +6933,7 @@ def run_launched(session, opts, log) -> Result:
                          "users": " | ".join(sorted(got["users"])) or None, "shimcache": got["shimcache"] or None,
                          "amcache": got["amcache"] or None, "sources": " ".join(sorted(got["sources"])),
                          "paths": " | ".join(got["paths"]) or None,
+                         "per_path": _per_path_text(got["per_path"]),
                          "jump_list": None,
                          "note": None if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
                                                   "a run"})
