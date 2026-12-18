@@ -5809,6 +5809,29 @@ def write_provenance(path: Path, analysis: str, fmt: str) -> Path | None:
     return side
 
 
+@__import__("contextlib").contextmanager
+def _written_whole(output, encoding: str):
+    """--output OUTPUT written whole or not at all: into OUTPUT.partial beside it, put in its place when the command
+    ends, removed when it fails. It was opened (and truncated) before the command ran, so a command that failed left
+    an earlier OUTPUT empty (the engineering review's D-704). A path that exists and is not a regular file (a pipe,
+    /dev/stdout) is written as it is: there is nothing to put in its place."""
+    target = Path(output)
+    if target.exists() and not target.is_file():
+        with open(target, "w", newline="", encoding=encoding) as out:
+            yield out
+        return
+    part = target.with_name(target.name + ".partial")
+    out = open(part, "w", newline="", encoding=encoding)
+    try:
+        yield out
+    except BaseException:
+        out.close()
+        part.unlink(missing_ok=True)
+        raise
+    out.close()
+    os.replace(part, target)
+
+
 def _listing_to_file(command, analysis: str):
     """`command` (ls, tree, find), writing to --output when given: UTF-8 with LF line ends as cdexp wrote it, and
     OUTPUT.provenance.json beside it, as _emit's outputs have. The shell is not trusted with it: on Windows, PowerShell
@@ -5820,7 +5843,7 @@ def _listing_to_file(command, analysis: str):
         output = getattr(args, "output", None)
         if not output:
             return command(args)
-        with open(output, "w", newline="", encoding="utf-8") as out, contextlib.redirect_stdout(out):
+        with _written_whole(output, "utf-8") as out, contextlib.redirect_stdout(out):
             command(args)
         write_provenance(Path(output), analysis, "txt")
 
@@ -5841,14 +5864,14 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
     Windows x64 session's check, 2026-12-14; the owner's choice). Stdout and pipes get no mark, and nor does the export
     manifest (files.open_manifest), the evidence record that the seal and the case report read."""
     encoding = "utf-8-sig" if fmt == "csv" else "utf-8"
-    out = open(output, "w", newline="", encoding=encoding) if output else sys.stdout
-    tty = not output and getattr(out, "isatty", lambda: False)()
-    try:
+    if output:
+        with _written_whole(output, encoding) as out:
+            for chunk in result.render(fmt):
+                out.write(chunk)
+    else:
+        tty = getattr(sys.stdout, "isatty", lambda: False)()
         for chunk in result.render(fmt):
-            out.write(_terminal(chunk) if tty else chunk)
-    finally:
-        if output:
-            out.close()
+            sys.stdout.write(_terminal(chunk) if tty else chunk)
     if output:
         write_provenance(Path(output), result.analysis, fmt)
     for note in result.notes:

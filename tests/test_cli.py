@@ -641,3 +641,17 @@ def test_info_on_a_disk_of_no_bytes_with_a_page_list(monkeypatch, capsys):
     cli.cmd_info(types.SimpleNamespace(disk="empty"))
     out = capsys.readouterr().out
     assert "written:  0.00 GiB in 0 page ranges" in out and "%" not in out.split("written:")[1].splitlines()[0]
+
+
+def test_output_is_written_whole_or_an_earlier_file_kept(env, capsys, fat_image, tmp_path):
+    """The engineering review's D-704: -o OUTPUT was opened, and so emptied, before the command ran, so a command that
+    failed left an earlier OUTPUT empty. It is written beside OUTPUT and put in its place when the command ends."""
+    run(capsys, "add", "t", str(fat_image))
+    out = tmp_path / "listing.txt"
+    out.write_text("an earlier listing\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["ls", "-o", str(out), "t", "/no/such/folder"])
+    assert out.read_text(encoding="utf-8") == "an earlier listing\n" and not (tmp_path / "listing.txt.partial").exists()
+    cli.main(["ls", "-o", str(out), "t", "/"])
+    assert "Windows" in out.read_text(encoding="utf-8") and not (tmp_path / "listing.txt.partial").exists()
+    capsys.readouterr()

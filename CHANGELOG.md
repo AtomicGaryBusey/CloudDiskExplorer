@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### -o OUTPUT written whole, or an earlier file kept (2026-12-18)
+- **Fixed (engineering review D-704, its -o part):** `-o OUTPUT` was opened, and emptied, before the command ran, so a
+  command that failed left an earlier OUTPUT empty. Output is now written to OUTPUT.partial beside it and put in its
+  place when the command ends, or removed when it fails. A pipe or `/dev/stdout` is written as before.
+
 ### Azure and Google Cloud: the CLIs run with no input and a time limit (2026-12-18)
 - **Fixed (engineering review D-604, its Azure part; Google Cloud's the same):** `az` and `gcloud` ran with the
   terminal's input and no time limit, so one waiting on a prompt or a stalled network hung the command, or a GUI
