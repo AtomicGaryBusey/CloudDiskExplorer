@@ -8466,6 +8466,7 @@ def run_clock_changes(session, opts, log) -> Result:
         # one row, the other record named in also_in and its process and account taken in (the MCP server's round
         # r1212: the Data Leakage PC's change read as two)
         merged = set()
+        twin_of: dict = {}      # the pair by index, both ways: not by also_in's text, which two records can share
         # (old, new) in CLOCK_SAME_NS steps -> log -> its indices in order, with a pointer past those used or passed:
         # each candidate looked at once (a log of thousands of changes stays linear: the review of 2026-11-12)
         buckets: dict = {}
@@ -8497,6 +8498,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 # commit security review of 1b7f1faa: a crafted 4616 timed to match a real change hid its fields)
                 other = changes[found_j][0]
                 merged.add(found_j)
+                twin_of[i], twin_of[found_j] = found_j, i
                 change["also_in"] = f"{other['source']} (record {other['record']})"
                 other["also_in"] = f"{change['source']} (record {change['record']})"
         result.summary["changes_distinct"] = len(changes) - len(merged)
@@ -8529,14 +8531,18 @@ def run_clock_changes(session, opts, log) -> Result:
         # still gets its verdict (the commit security review of dbb10424), naming both records, and the other's
         # start where both have one and they differ. The twins found by a table, once (a scan per change was
         # quadratic in the changes)
-        named = {f"{o['source']} (record {o['record']})": (o, j) for j, (o, _, _) in enumerate(changes)}
+        # The pair by index (twin_of), never by also_in's text: two records can print alike (the commit security
+        # review of 364537c5). A pair is large if either record is, the verdict built from a large one: a twin that
+        # alone is large is not skipped with its partner
         for k, (c, old, new) in enumerate(changes):
-            if not c["large"] or old is None or new is None or k in merged:
+            if old is None or new is None or k in merged:
                 continue
-            twin = named.get(c.get("also_in") or "", (None, None))[0]
-            twin = twin if twin is not c else None
+            twin = changes[twin_of[k]][0] if k in twin_of else None
+            if not (c["large"] or (twin is not None and twin["large"])):
+                continue
             dated = "wrong_since" if new < old else "slow_since"
-            basis = c if c.get(dated) or not (twin and twin.get(dated)) else twin
+            candidates = [r for r in (c, twin) if r is not None and r["large"]]
+            basis = next((r for r in candidates if r.get(dated)), candidates[0])
             other = twin if basis is c else c
             by = (f"{c['source']}, record {c['record']}" + (f"; also {c['also_in']}" if c.get("also_in") else ""))
             if other is not None and other.get(dated) and other[dated] != basis.get(dated):

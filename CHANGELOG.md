@@ -8,6 +8,9 @@
   log's start of the wrong clock where its boot gives another. On the Data Leakage PC, 9 verdicts (10 before). The
   MCP server's round r1217; its other clock asks (steps at a boot read as ordering artefacts, rows in inferred
   windows marked) are still open.
+- **Fixed** (the same day, from its commit security reviews): the pair is held by its records' places, not by
+  the text naming the other record, which two records can share; and a pair is large if either record is, so a
+  twin whose jump alone passes the 60 s mark is not skipped with its partner.
 
 ### browser-history: a Chrome search titled with another search's results says so (2026-12-17)
 - **Changed:** Chromium keeps one title per URL row, the page's last, so a search typed again in the same results

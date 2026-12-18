@@ -683,3 +683,30 @@ def test_a_pair_whose_kept_record_has_no_start_still_gives_its_verdict(monkeypat
     assert rows[3]["wrong_since"] is None and rows[7]["wrong_since"], rows
     fast = [v for v in result.summary.get("verdicts", []) if "18000 s fast" in v]
     assert len(fast) == 1 and fast[0].startswith(f"times between {rows[7]['wrong_since']} "), result.summary["verdicts"]
+
+
+def test_a_pair_where_only_the_twin_is_large_keeps_its_verdict(monkeypatch):
+    """The commit security review of 364537c5: a pair is matched within CLOCK_SAME_NS, so one record's jump can be
+    just under CLOCK_JUMP and its twin's just over; the kept record not large, the twin was skipped with it and no
+    verdict given. A pair is large if either record is; the verdict comes from the large one."""
+    def at(hour, minute=0, second=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, second, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    limit = ops.CLOCK_JUMP
+    under, over = at(15) - datetime.timedelta(seconds=limit - 0.5), at(15) - datetime.timedelta(seconds=limit + 0.5)
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+                event(1, "EventLog", 6005, at(12)),
+                event(3, "Microsoft-Windows-Kernel-General", 1, under, {"OldTime": at(15), "NewTime": under})],
+            "/Windows/System32/winevt/Logs/Security.evtx": [
+                event(7, "Microsoft-Windows-Security-Auditing", 4616, over, {"PreviousTime": at(15), "NewTime": over})]}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = {r["record"]: r for r in result.rows}
+    assert rows[3]["also_in"] and not rows[3]["large"] and rows[7]["large"], rows
+    assert len([v for v in result.summary.get("verdicts", []) if "s fast" in v and "Kernel-General" in v]) == 1, \
+        result.summary.get("verdicts")
