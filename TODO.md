@@ -236,7 +236,7 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
 - [x] **IE WebCache local times** by the zone in force when written (c3416573; a time-zone defect, fixed first).
 - [x] **Clock verdicts** (summary.sessions; see CHANGELOG 2026-12-18): one per activity window with the offset to apply; boot gaps not clock errors; the 07-05 and
   07-06 guest sessions offered the neighbouring sessions' measured offset as a labelled estimate.
-- [ ] **Unpaired USB volume:** the evidence each pairing rests on and what would decide it.
+- [x] **Unpaired USB volume** (would_decide; see CHANGELOG 2026-12-18): the evidence each pairing rests on and what would decide it.
 - [ ] **Mail:** `store_index` matching `per_store`; a Sent copy that mentions attachments (attachments_removed since
   c467d36e: check against the run); the per-store path repeated (per_store_folder since f7130cf3: check).
 - [ ] **exFAT:** a normalised `writer_offset` per time; the access-before-creation flag in find's field rows.

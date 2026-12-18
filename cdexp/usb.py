@@ -356,6 +356,50 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
                 why.append("mount: MountedDevices has no entry for the volume mounted then")
         if v["device_serial"] is None:
             v["unpaired"] = "; ".join(why) or None
+    _what_would_decide(names)
+
+
+def _what_would_decide(names: list[dict]) -> None:
+    """For each volume left without its device, what the registry still says about which it was (the MCP server's
+    round r1218, the Data Leakage PC: a third "IAMAN $_@" volume, B4D8-5399, left with "formatted again?" and nothing
+    to settle it): its disk signature against the paired volumes'. A quick or full format keeps the MBR's disk
+    signature, so the same signature as a paired volume points to that device formatted again; a different one to
+    another device, or the same one partitioned again. An inference, said as one."""
+    for v in names:
+        v["would_decide"] = None
+        if v.get("device_serial"):
+            continue
+        signature = v.get("disk_signature")
+        if signature is None:
+            v["would_decide"] = ("no disk signature known for it (no mount paired): only the device's own record "
+                                 "(its serial in EMDMgmt, or a MountedDevices entry naming it) would decide which it was")
+            continue
+        same = sorted({o["device_serial"] for o in names
+                       if o is not v and o.get("device_serial") and o.get("disk_signature") == signature})
+        if same:
+            v["would_decide"] = (f"its disk signature {signature} is that of the volume of device(s) "
+                                 + ", ".join(same)
+                                 + ": most likely that device, formatted again (a format keeps the MBR's signature), "
+                                   "an inference from MountedDevices")
+        else:
+            paired = [o for o in names if o is not v and o.get("device_serial")]
+            others = sorted({o["disk_signature"] for o in paired if o.get("disk_signature")})
+            unknown = sorted({o["device_serial"] for o in paired if not o.get("disk_signature")})
+            first_sector = (f"each device's own first sector holds its signature (bytes 440 to 443): the one that "
+                            f"reads {signature} was it")
+            if not others:
+                # nothing known to compare with: "another device" would be a guess (on the Data Leakage PC the
+                # paired 9E6A-5B82's mount was not paired, so its signature is not known)
+                v["would_decide"] = (f"its disk signature is {signature}, and no paired volume's is known"
+                                     + (f" (device(s) {', '.join(unknown)})" if unknown else "")
+                                     + f", so the registry cannot tell which it was: {first_sector}")
+            else:
+                v["would_decide"] = (f"its disk signature {signature} is not that of any paired volume whose "
+                                     f"signature is known ({', '.join(others)}): another device, or one of those "
+                                     f"partitioned again (which writes a new signature; a format alone keeps it)"
+                                     + (f"; device(s) {', '.join(unknown)} have none known, so it may be theirs"
+                                        if unknown else "")
+                                     + f". {first_sector}")
 
 
 def mount_points(hive) -> list[dict]:

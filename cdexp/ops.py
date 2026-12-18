@@ -7933,7 +7933,8 @@ def _usb_volume_matcher(session, problems: list):
             elif mine:
                 text += "; the volume examined has this serial: this is that volume's own entry, no USB device's"
             else:
-                text += "; no device paired" + (f" ({v['unpaired']})" if v.get("unpaired") else "")
+                text += "; no device paired" + (f" ({v['unpaired']})" if v.get("unpaired") else "") \
+                    + (f"; which it was: {v['would_decide']}" if v.get("would_decide") else "")
             if text not in said:
                 said.append(text)
         if said and not mine:

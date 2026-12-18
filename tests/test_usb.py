@@ -215,3 +215,27 @@ def test_a_gpt_volume_takes_its_own_letter_never_another_gpt_volumes():
         points = [{"volume_guid": "{usb}", "user": "u", "written": 9000 * S}]
         usb.pair_volumes(names, [], [], points, mounted)
         assert names[0]["volume_guid"] == "{usb}" and names[0]["drive_letter"] == letter
+
+
+def test_an_unpaired_volume_says_what_would_decide_which_it_was():
+    """The MCP server's round r1218 (the Data Leakage PC, 3 of 3 runs): a third "IAMAN $_@" volume, B4D8-5399, was
+    left with "formatted again?" and nothing to settle it. Its disk signature against the paired volumes': the same
+    as one's points to that device formatted again (a format keeps the MBR's signature), another to a different device
+    or a new partitioning; with none known, that only the device's own record would decide."""
+    paired = {"device_serial": "AA106501", "disk_signature": "e221034c"}
+    same = {"device_serial": None, "disk_signature": "e221034c"}
+    other = {"device_serial": None, "disk_signature": "0badf00d"}
+    unknown = {"device_serial": None, "disk_signature": None}
+    usb._what_would_decide([paired, same, other, unknown])
+    assert paired["would_decide"] is None
+    assert same["would_decide"].startswith("its disk signature e221034c is that of the volume of device(s) AA106501: "
+                                           "most likely that device, formatted again")
+    assert other["would_decide"].startswith("its disk signature 0badf00d is not that of any paired volume whose "
+                                            "signature is known (e221034c): another device")
+    assert unknown["would_decide"].startswith("no disk signature known for it")
+    # the Data Leakage PC: the paired volume's own signature not known, so nothing to compare: said, not guessed
+    alone = {"device_serial": None, "disk_signature": "e221034c"}
+    usb._what_would_decide([{"device_serial": "4C530012550531106501", "disk_signature": None}, alone])
+    assert alone["would_decide"].startswith("its disk signature is e221034c, and no paired volume's is known (device(s) "
+                                            "4C530012550531106501), so the registry cannot tell which it was") and \
+        "bytes 440 to 443" in alone["would_decide"]

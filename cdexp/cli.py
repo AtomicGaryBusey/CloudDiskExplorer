@@ -4261,6 +4261,8 @@ def usb_lines(finding: dict) -> list[str]:
             lines.append(f"  device:        one of {', '.join(_printable(c) for c in v['candidates'])}")
         if not v.get("device_serial") and v.get("unpaired"):
             lines.append(f"  not paired:    {_printable(v['unpaired'])}")
+        if not v.get("device_serial") and v.get("would_decide"):
+            lines.append(f"  which it was:  {_printable(v['would_decide'])}")
         if v.get("volume_guid"):
             disk = (f", MBR disk signature {v['disk_signature']}, partition at byte {v['partition_offset']}"
                     if v.get("disk_signature") else "")

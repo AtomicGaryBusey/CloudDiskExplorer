@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### usb: what would decide which device an unpaired volume was (2026-12-18)
+- **Added:** a volume left without its device has `would_decide` ("which it was" in the text), with its MBR disk
+  signature compared with the paired volumes'. The same signature points to that device formatted again, since a
+  format keeps it. Another signature points to another device, or one partitioned again. Where no paired volume's
+  signature is known, it says the registry cannot tell, and that each device's own first sector (bytes 440 to 443)
+  decides it. On the Data Leakage PC, the third "IAMAN $_@" volume (B4D8-5399, signature e221034c) was left with
+  "formatted again?" and nothing more, in 3 of 3 runs. The MCP server's round r1218.
+
 ### clock-changes: one row per session (2026-12-18)
 - **Added:** `summary.sessions`, one row per session from a boot to the next: its boot, the corrections logged in it
   and the offset at its boot, or "not known" where none was logged. A session with none logged has an `estimate`,
