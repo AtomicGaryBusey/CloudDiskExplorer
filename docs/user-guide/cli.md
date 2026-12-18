@@ -3221,6 +3221,12 @@ One change logged by both logs (the System log's Kernel-General 1 and the Securi
 within 2 s of each other) keeps both rows, each naming the other in `also_in`; `summary.changes_distinct` counts it
 once. Neither row's process or account is taken for the other's: a record can be written by whoever controls the
 machine, so compare them.
+`summary.sessions` is the plain reading, one row per session from a boot to the next (a boot's several start
+events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
+clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
+was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
+of that offset, labelled as not measured there.
+
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
 time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a
 time recorded inside a window was written on the clock that change set. Which clock was right is what

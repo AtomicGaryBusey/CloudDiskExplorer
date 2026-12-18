@@ -234,7 +234,7 @@ and left out; no leaks, no invented facts, no hash slips. Section 4b, from line 
 ~/CloudDiskExplorer-evaldata/scores/r1218/score-r1218.md, names each run, case and call. The owner chose all ten groups
 ahead of the engineering review's remaining lows, and AWS listing shared snapshots too (D-604).
 - [x] **IE WebCache local times** by the zone in force when written (c3416573; a time-zone defect, fixed first).
-- [ ] **Clock verdicts:** one per activity window with the offset to apply; boot gaps not clock errors; the 07-05 and
+- [x] **Clock verdicts** (summary.sessions; see CHANGELOG 2026-12-18): one per activity window with the offset to apply; boot gaps not clock errors; the 07-05 and
   07-06 guest sessions offered the neighbouring sessions' measured offset as a labelled estimate.
 - [ ] **Unpaired USB volume:** the evidence each pairing rests on and what would decide it.
 - [ ] **Mail:** `store_index` matching `per_store`; a Sent copy that mentions attachments (attachments_removed since

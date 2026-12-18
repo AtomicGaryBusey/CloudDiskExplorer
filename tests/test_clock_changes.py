@@ -764,3 +764,56 @@ def test_the_measured_last_session_is_offered_never_applied(monkeypatch):
     assert ops.measured_note(measured, cli._when("2012-07-05T21:10:00Z")) is None
     session.source = "/images/plain.E01"
     assert ops.measured_session(session) is None
+
+
+def test_one_row_per_session_with_its_offset_or_the_others_as_an_estimate(monkeypatch, tmp_path):
+    """The MCP server's round r1218 (USB r1 item 1, r2 item 7; W10 r3 item 7; DL PC r1 item 9): 18 verdict lines, some
+    read as contradicting each other, where a report wanted per session: boot, offset at boot, corrected or not. Three
+    boots on a clock about 3 h fast: the first two set back (about 3 h), the third not corrected, which is offered the
+    others' offset as an estimate."""
+    from cdexp.index import Index
+
+    def at(day, hour, minute=0):
+        return datetime.datetime(2012, 7, day, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+
+    def set_back(n, day, old_hour, seconds):
+        old = at(day, old_hour)
+        new = old - datetime.timedelta(seconds=seconds)
+        return event(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+        event(1, "EventLog", 6005, at(2, 19)), set_back(2, 2, 20, 10_798),
+        event(3, "EventLog", 6005, at(9, 19)), set_back(4, 9, 20, 10_800),
+        event(5, "EventLog", 6005, at(5, 23))]}
+    logs["/Windows/System32/winevt/Logs/System.evtx"].sort(key=lambda r: r.record)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0)])
+    ix._finish({})
+    real_lookup = ix.lookup
+    ix.lookup = lambda p: {"path": p, "kind": "file"} if p in logs else real_lookup(p)
+    session = types.SimpleNamespace(index=ix, volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_clock_changes(session, None, lambda m: None)
+    list(result.rows)
+    sessions = result.summary["sessions"]
+    assert [s["boot"][:10] for s in sessions] == ["2012-07-02", "2012-07-05", "2012-07-09"]
+    first, uncorrected, third = sessions
+    assert first["offset_at_boot"].startswith("10798 s fast, until 2012-07-02T20:00")
+    assert third["corrections"][0]["seconds"] == 10_800 and third["corrections"][0]["clock_was"] == "fast"
+    assert uncorrected["offset_at_boot"] == "not known: no correction logged"
+    assert uncorrected["estimate"].startswith("about 10799 s fast, as 2 of the 2 corrected sessions") and \
+        "an estimate, not measured" in uncorrected["estimate"]
+    assert "estimate" not in first and result.notes[0].startswith("3 session(s) from one boot to the next")
+
+
+def test_one_boots_several_start_events_are_one_session():
+    """On the Data Leakage PC each boot logs Kernel-General 12, EventLog 6005 and Security 4608 seconds apart: one
+    session, not three."""
+    s = 1_000_000_000
+    sessions = ops._clock_sessions([0, 14 * s, 16 * s, 3600 * s, 3610 * s], [])
+    assert [row["boot"] for row in sessions] == [ops._ns_text(0), ops._ns_text(3600 * s)]

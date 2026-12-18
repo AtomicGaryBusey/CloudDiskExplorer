@@ -8304,6 +8304,56 @@ MAX_WINDOW_EVENTS = 200_000
 MAX_EVENTS_SHOWN = 8
 
 
+MAX_CLOCK_SESSIONS = 2000
+SESSION_OFFSET_AGREE_NS = 60 * 1_000_000_000    # corrections this close are one offset, for an estimate
+BOOT_EVENTS_NS = 300 * 1_000_000_000            # start events this close after a boot's first are that boot
+
+
+def _clock_sessions(boots: list, bigs: list) -> list:
+    """One row per session, from a boot to the next (the MCP server's round r1218: 18 verdict lines, some read as
+    contradicting each other, where a report wanted "boot, offset at boot, corrected or not"): its large changes
+    logged in it, the first one's offset as the offset at boot ("fast": the clock was set back, so times before it
+    read late), and for a session with none logged, the offset the other sessions' first corrections agree on (two or
+    more within a minute), offered as an estimate, never measured. `bigs`: (old, new, change) of each large change,
+    once. Boot times are as logged, on the clock of their session. Each session's changes found by bisection."""
+    # one boot logs several start events seconds apart (Kernel-General 12, EventLog 6005, Security 4608): those
+    # within BOOT_EVENTS_NS of the first are one boot (on the Data Leakage PC each boot was three sessions)
+    grouped: list = []
+    for at in boots:
+        if not grouped or at - grouped[-1] > BOOT_EVENTS_NS:
+            grouped.append(at)
+    boots = grouped
+    changes = sorted(((old, new, c) for old, new, c in bigs if old is not None and new is not None),
+                     key=lambda t: (t[0], t[1]))
+    olds = [old for old, _, _ in changes]
+    out, measured = [], []
+    for i, start in enumerate(boots[:MAX_CLOCK_SESSIONS]):
+        end = boots[i + 1] if i + 1 < len(boots) else None
+        mine = changes[bisect.bisect_left(olds, start):bisect.bisect_left(olds, end) if end is not None else None]
+        corrections = [{"at": _ns_text(old), "seconds": round(abs(old - new) / 1e9),
+                        "clock_was": "fast" if new < old else "slow",
+                        "by": f"{c['source']} (record {c['record']})"} for old, new, c in mine[:MAX_CLOCK_SESSIONS]]
+        if mine:
+            measured.append(mine[0][0] - mine[0][1])        # positive: the clock was fast
+        out.append({"boot": _ns_text(start), "until": _ns_text(end) if end is not None else None,
+                    "corrections": corrections,
+                    "offset_at_boot": (f"{corrections[0]['seconds']} s {corrections[0]['clock_was']}, until "
+                                       f"{corrections[0]['at']}") if corrections else
+                    "not known: no correction logged"})
+    if len(measured) >= 2:
+        measured.sort()
+        middle = measured[len(measured) // 2]
+        agree = [m for m in measured if abs(m - middle) <= SESSION_OFFSET_AGREE_NS]
+        if len(agree) >= 2:
+            seconds = round(sum(agree) / len(agree) / 1e9)
+            for row in out:
+                if not row["corrections"]:
+                    row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
+                                       f"of the {len(measured)} corrected sessions were at their boot: an estimate, "
+                                       f"not measured in this session")
+    return out
+
+
 def run_clock_changes(session, opts, log) -> Result:
     """Each change of the system clock Windows logged: the System log's Kernel-General event 1 (the old and new time,
     the reason) and the Security log's event 4616 (the process and account that changed it)."""
@@ -8652,6 +8702,17 @@ def run_clock_changes(session, opts, log) -> Result:
                             "clock_moved_seconds": round((new - old) / 1e9), "change_logged": c["logged"],
                             "change": f"{c['source']} (record {c['record']})"})
         result.summary["affected_windows"] = windows
+        sessions = _clock_sessions(sorted(set(boots)), bigs)
+        if sessions:
+            result.summary["sessions"] = sessions
+            estimated = sum(1 for s in sessions if s.get("estimate"))
+            result.notes.insert(0, f"{len(sessions)} session(s) from one boot to the next (summary.sessions), the "
+                                   f"plain reading: each with the corrections logged in it and the offset at its boot "
+                                   f"(how far the clock ran from the real time until corrected); a session with none "
+                                   f"logged has its offset not known"
+                                   + (f", {estimated} with the other sessions' offset offered as an estimate"
+                                      if estimated else "")
+                                   + ". The verdicts below give each stretch's detail")
         # the steps back no change logged, on their own: an inference, never another window's end (the commit security
         # review of 1f082e16), by the time the clock was set back to
         result.summary["inferred_windows"] = [

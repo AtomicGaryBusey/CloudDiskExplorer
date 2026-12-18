@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: one row per session (2026-12-18)
+- **Added:** `summary.sessions`, one row per session from a boot to the next: its boot, the corrections logged in it
+  and the offset at its boot, or "not known" where none was logged. A session with none logged has an `estimate`,
+  labelled as not measured, where the other corrected sessions agree to within a minute. A note leads with it, and the
+  verdicts give each stretch's detail. The runs asked for this after 18 verdict lines, some read as contradicting each
+  other, hid a guest's plain pattern: about 3 hours fast at every boot. The MCP server's round r1218.
+
 ### browser-history: Internet Explorer's local times by the zone in force when written (2026-12-18)
 - **Fixed:** a WebCache MSHist entry's local `modified` time, and a weekly MSHist file's local-only visit, were put on
   UTC with today's zone of record. On the 2021 DFIR CTF Windows 10 desktop, set to UTC since, entries written under
