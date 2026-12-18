@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ls on ext: a deleted name's inode times as the inode's only (2026-12-18)
+- **Changed:** a deleted name found in a folder's directory blocks gives its inode's times, owner and mode only as
+  `inode_fields`, not as its own. They are the last file to hold that number, which may be a later one: on the
+  OSDFCon web server `/tmp`'s `apparmor.config.NRku6G` was shown with `ofs-lib.c`'s times. A name alone on its
+  inode keeps its size and `@N`; `ext-deleted` says which name was the inode's last file. The MCP server's round
+  r1218.
+
 ### ext-deleted: an earlier file's folder (2026-12-18)
 - **Fixed:** an earlier file's row (another file the inode held before) gave no `parent_dir`. On the OSDFCon web
   server, `37292.c`'s row had none, and its `/tmp` was inferred from the inode's other row and the shell history. It

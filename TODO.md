@@ -240,7 +240,7 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
 - [x] **Mail** (store_index and the grouped owner note, 77bb91dc; attachments_removed came after the round's build): `store_index` matching `per_store`; a Sent copy that mentions attachments (attachments_removed since
   c467d36e: check against the run); the per-store path repeated (per_store_folder since f7130cf3: check).
 - [x] **exFAT** (writer_offsets, see CHANGELOG 2026-12-18; the flag in find's field rows is the MCP server's field choice, sent): a normalised `writer_offset` per time; the access-before-creation flag in find's field rows.
-- [ ] **Linux:** ext-deleted generations folded (--no-earlier-files exists: check), parent_dir null on 37292.c, raw
+- [x] **Linux** (installed_now e328c1b3, inode_fields deleted e7740267, logins --remote 5ac6d251, entries_changed d1ada3f9, an earlier file's parent_dir 47af64e1, slack names' times as the inode's; generations: --no-earlier-files): ext-deleted generations folded (--no-earlier-files exists: check), parent_dir null on 37292.c, raw
   dtime, journal `entries` substring match, a remote-only logins view, slack rows' times, packages installed now.
 - [ ] **Windows:** launched merging same-named programs and its progress; prefetch `files` filter; a reused-clusters
   warning on a deleted @ref; HACKPLANET paired only by portable_devices; ps-history lines tied to no run.

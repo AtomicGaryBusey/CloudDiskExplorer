@@ -769,11 +769,17 @@ def test_a_deleted_inode_by_its_number_and_a_folders_deleted_names(tmp_path):
     folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
     slack, note = cli.ext_slack_entries(volume, folder)
     assert [(r["path"], r["ref"], r["deleted"]) for r in slack] == [("/home/alice/notes.txt", facts["inode"], 1)]
-    assert note is None and ("inode %d is deleted too: its fields are given, as the last file to hold that number "
-                             "left them" % facts["inode"]) in json.loads(slack[0]["ntfs"])["carved"]
+    assert note is None and ("inode %d is deleted too: its fields are given as inode_fields, as the last file to "
+                             "hold that number left them" % facts["inode"]) in json.loads(slack[0]["ntfs"])["carved"]
+    # the inode's times and owner only as inode_fields, never as the name's own: they are the last holder's,
+    # which may be a later file (the MCP server's round r1218: apparmor.config.NRku6G with ofs-lib.c's times);
+    # its size and @N stay, as one name alone most often is that file
+    held = json.loads(slack[0]["ntfs"])["inode_fields"]
+    assert slack[0]["mtime"] is None and held["modified"] is not None and held["uid"] == 501
+    assert slack[0]["ref"] == facts["inode"]
     shown = entry_json(slack[0], "ext")
     assert shown["carved"].startswith("a deleted name left in this folder's own directory blocks")
-    assert shown["ext_recovery"]["inode"] == facts["inode"] and shown["ext_recovery"]["uid"] == 501
+    assert shown["ext_recovery"]["inode"] == facts["inode"] and shown["ext_recovery"]["uid"] is None
     # its path's "not found" says what it is, with the inode to open it by (2026-11-19: the CLI's and the API's)
     said, inode = cli.slack_name(volume, folder, "notes.txt")
     assert inode == facts["inode"] and f"open it by its inode as @{facts['inode']}" in said
@@ -807,8 +813,8 @@ def test_the_routes_give_deleted_names_deleted_inodes_and_owners(tmp_path, serve
     refused = server.json("GET", vol_url("x", label, "entry", path="/home/alice/notes.txt"), expect=404)
     assert refused["slack_name"] is True and refused["inode"] == facts["inode"]
     assert f"open it by its inode as @{facts['inode']}" in refused["error"]
-    assert gone[0]["owner"]["uid"] == 501
-    assert all(e.get("owner") for e in listed)
+    assert gone[0]["owner"] is None or gone[0]["owner"].get("uid") is None      # the inode's, not the name's
+    assert all(e.get("owner") for e in listed if not e["deleted"])
     assert all("owner" not in e for e in server.json("GET", vol_url("x", label, "ls", path="/home/alice")))
     entry = server.json("GET", vol_url("x", label, "entry", path=f"@{facts['inode']}"))
     assert entry["path"] == f"/(inode {facts['inode']})" and entry["carved"].startswith("not in the index: the inode")

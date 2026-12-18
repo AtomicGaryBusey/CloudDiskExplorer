@@ -1761,8 +1761,12 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
         held = layout.read_inode(number)
         ref = number
         if held is not None and extdeleted.is_deleted(held):
-            why = (f"inode {number} is deleted too: its fields are given, as the last file to hold that "
-                   f"number left them (most often this name's; ext-deleted weighs the names)")
+            # its fields given as the inode's (inode_fields), never as this name's own: they are the last file to
+            # hold the number, which may be a later one (the MCP server's round r1218: /tmp's apparmor.config.NRku6G
+            # shown with ofs-lib.c's times); ext-deleted weighs which name was that file
+            why = (f"inode {number} is deleted too: its fields are given as inode_fields, as the last file to hold "
+                   f"that number left them, which may be this name's or a later file's (ext-deleted weighs the "
+                   f"names and says which)")
             if sharing.get(number, 0) > 1:
                 why += (f". {sharing[number]} deleted names of this folder give inode {number}: the fields are of "
                         f"one file, the last to hold it, so they describe at most one of those names, and are "
@@ -1798,7 +1802,8 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             extra["carved"] += (f". This entry names a {found['type']}, but inode {number} now holds a "
                                 f"{held['kind']}: a later file of that number, not this name's; its fields are given "
                                 f"as inode_fields, not as this name's, and nothing is read through it")
-        if ref is not None and (sharing.get(number, 0) > 1 or mismatch):
+        shared = ref is not None and (sharing.get(number, 0) > 1 or mismatch)
+        if ref is not None:
             # several names, or a later file of another type, one inode's fields: kept, as the inode's, and not
             # shown as this name's own, its owner and mode too (the MCP server's round r1204: /tmp's ccK6FJ39.s and
             # ca-certificates.template, both on inode 1177373, read as sharing one file's times and size; round
@@ -1818,12 +1823,16 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                                      # epoch among ISO times), or, on an inode with no links and a value below any
                                      # real deletion time (1990), the next orphan's inode, as ext-deleted says it
                                      **_dtime_fields(held.get("dtime"), held.get("links"))}
-            held = dict(held, size=None, crtime=None, mtime=None, ctime=None, atime=None, uid=None, gid=None,
-                        mode_octal=None, links=None, dtime=None)
-            # nor is the inode's data given as this name's: opened by ref, every name sharing the inode read its last
-            # holder's file (the MCP server's round r1214: /tmp's sh-thd-2797907191 and others on inode 1177364,
-            # whose last holder ext-deleted names /tmp/37292.c). The number stays in `inode`, to read as @N
-            ref = None
+            # One name alone: its size and @N kept (its contents are most often its own, and the cleared size
+            # is said), its times, owner and mode given only as the inode's, the last holder's, which may be a
+            # later file (the MCP server's round r1218: apparmor.config.NRku6G shown with ofs-lib.c's times)
+            held = dict(held, crtime=None, mtime=None, ctime=None, atime=None, uid=None, gid=None,
+                        mode_octal=None, links=None, dtime=None, **({"size": None} if shared else {}))
+            if shared:
+                # nor is the inode's data given as this name's: opened by ref, every name sharing the inode read its
+                # last holder's file (the MCP server's round r1214: /tmp's sh-thd-2797907191 and others on inode
+                # 1177364, whose last holder ext-deleted names /tmp/37292.c). The number stays in `inode`, as @N
+                ref = None
             if sharing.get(number, 0) > 1:
                 extra["carved"] += (f". Its data is not given as this name's either: read the inode as @{number}, "
                                     f"which gives its last holder's file; ext-deleted's likely_name says which name "
