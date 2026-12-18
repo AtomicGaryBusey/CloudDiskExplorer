@@ -4037,7 +4037,10 @@ Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox
 and `submitted` the same time. Thunderbird only marks a message it deletes (X-Mozilla-Status 0x0008) until the folder
 is compacted: such a message is listed with `orphan` true and a note saying so. `orphan_basis` gives each store's
 reason for an orphan in words: Thunderbird's deleted mark, an Outlook orphan item no folder lists, a `.dbx` message
-no index record points to, or one found in a `.pst`'s unused space.
+no index record points to, or one found in a `.pst`'s unused space. `attachments_removed` (mbox and `.dbx`) counts
+the attachments Thunderbird marks as deleted or detached in that copy: 0 on a Sent copy with no attachment says it
+was not stripped by Thunderbird's own commands, so it was saved without one (whether the message sent had one, a
+received copy elsewhere may tell).
 
 Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
 and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message

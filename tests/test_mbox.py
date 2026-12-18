@@ -32,6 +32,8 @@ def test_messages_their_fields_and_thunderbirds_deleted_flag():
     # why it is an orphan, in words matching the note (the MCP server's round r1217: a Drafts copy read as two states)
     assert second["orphan_basis"].startswith("marked deleted (X-Mozilla-Status 0x0008)")
     assert first["orphan_basis"] is None
+    # no Thunderbird mark of a removed attachment: 0, said (the MCP server's round r1217, a Sent copy with none)
+    assert first["attachments_removed"] == 0 and second["attachments_removed"] == 0
     assert second["body_format"] == "html" and second["body"] == "Perry,\n\nI think I found it."
     assert second["attachments"] == [{"name": "Crazydave1.mp3", "size": 4,
                                       "sha256": __import__("hashlib").sha256(b"\0\1\2\3").hexdigest()}]
@@ -160,6 +162,7 @@ def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
     assert "other.zip detached by Thunderbird, saved outside the message at file:///C:/Users/coral/Desktop/" \
         "other.zip" in row["note"]
     assert "no attachment in this copy" not in row["note"]
+    assert row["attachments_removed"] == 2              # in a column too (the MCP server's round r1217)
     # ("Here are the documents" alone speaks of them too, since the MCP server's round r1112)
     assert mbox.message(plain.replace(b"Here are the documents attached", b"See you on Monday"), "Sent", 3, 0)[
         "note"] is None

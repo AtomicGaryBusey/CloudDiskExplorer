@@ -189,6 +189,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     return {"folder": folder, "orphan": bool(flags & MOZILLA_DELETED),
             "orphan_basis": "marked deleted (X-Mozilla-Status 0x0008), not yet compacted away"
             if flags & MOZILLA_DELETED else None, "identifier": number,
+            # attachments Thunderbird marks as deleted or detached from this copy: 0 says none is marked, so a Sent
+            # copy with none was not stripped by Thunderbird's own commands (the MCP server's round r1217)
+            "attachments_removed": len(altered),
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
             "header_date": headers["Date"], "header_date_utc": date_utc, "header_message_id": headers["Message-ID"],

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: attachments removed from a copy, in a column (2026-12-18)
+- **Added:** `attachments_removed` (mbox and `.dbx`): how many attachments Thunderbird marks as deleted or detached in
+  that copy, which only the note said. 0 on a Sent copy with no attachment says Thunderbird's own commands did not
+  strip it. The MCP server's round r1217 (the hacking case's Sent message to Perry).
+
 ### mail: why a message is an orphan (2026-12-18)
 - **Added:** `orphan_basis`, beside `orphan`: each store's reason in words (Thunderbird's deleted mark, an Outlook
   orphan item, a `.dbx` message no index record points to, a `.pst`'s unused space). A Thunderbird Drafts copy with

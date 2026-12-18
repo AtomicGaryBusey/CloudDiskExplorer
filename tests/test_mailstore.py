@@ -518,3 +518,19 @@ def test_a_rows_orphan_basis_says_why_and_only_for_an_orphan(monkeypatch):
     by = {r["subject"]: r for r in result.rows}
     assert by["gone"]["orphan_basis"] == "an orphan item: no folder lists it" and by["here"]["orphan_basis"] is None
     assert ops.MAIL_COLUMNS.index("orphan_basis") == ops.MAIL_COLUMNS.index("orphan") + 1
+
+
+def test_a_rows_attachments_removed_comes_from_the_store(monkeypatch):
+    """The MCP server's round r1217 (a Sent copy with no attachment: stripped, or sent without?): the mail row gives
+    the reader's count of attachments marked deleted or detached; None where a store does not mark them."""
+    row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
+    marked = {"folder": "/Sent", "orphan": False, "subject": "marked", "attachments_removed": 0}
+    unmarked = {"folder": "/Sent", "orphan": False, "subject": "pst"}
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [marked, unmarked], []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    by = {r["subject"]: r for r in result.rows}
+    assert by["marked"]["attachments_removed"] == 0 and by["pst"]["attachments_removed"] is None

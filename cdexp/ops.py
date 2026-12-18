@@ -7168,7 +7168,7 @@ def _simple_result(kind, columns, rows) -> Result:
 
 MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
-                "attachment_count", "attachment_sha256", "attachment_mentioned", "body_format", "body_length", "body_preview", "identifier", "message_id",
+                "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "body_format", "body_length", "body_preview", "identifier", "message_id",
                 "from_owner", "note", "body"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
@@ -7343,6 +7343,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "attachments": "; ".join(files_named) or None, "attachment_count": len(item["attached"]) or None,
             "attachment_sha256": None,
             "attachment_mentioned": None,      # not known: the index holds no body or attachments
+            "attachments_removed": None,
             "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
             "from_owner": None, "message_id": None,
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
@@ -7585,6 +7586,9 @@ def run_mail(session, opts, log) -> Result:
                        "attachment_sha256": "; ".join(a.get("sha256") or "-" for a in attachments) or None,
                        "attachment_mentioned": mailstore.attachment_mentioned(
                            m.get("note"), None if m.get("attachments_unknown") else len(attachments)),
+                       # mbox only: attachments Thunderbird marks as deleted or detached here (the MCP server's
+                       # round r1217: a Sent copy with none, stripped or sent without?)
+                       "attachments_removed": m.get("attachments_removed"),
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),
