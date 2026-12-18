@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence on Linux: each file's change time; a pointer to accounts (2026-12-17)
+- **Added:** a `changed` column, the inode's change time, beside `created` and `modified`: a copy or `touch` sets the
+  modified time as it pleases, not this one. On macOS rows it is empty.
+- **Changed:** the Linux note says persistence through accounts (a user added, a shell changed from nologin, a
+  sudoers or group grant) is not listed here and that `accounts` reads it. The MCP server's round r1217.
+
 ### logins: successful logins summarised per user and where from (2026-12-17)
 - **Added:** `logins` gives `summary.logins_from`: wtmp's sessions counted per user and where they came from (an
   address or host, or a local line), with the first and last of each, as btmp's failed logins already were. utmp,

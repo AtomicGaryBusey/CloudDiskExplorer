@@ -309,7 +309,10 @@ class Reader:
                           "label": fields.pop("label", None), "program": fields.pop("program", None),
                           "schedule": fields.pop("schedule", None), "disabled": fields.pop("disabled", None),
                           "path": row["path"] + (f":{line}" if line else ""), "created": _iso(row["btime"]),
-                          "modified": _iso(row["mtime"]), "note": fields.pop("note", None)})
+                          "modified": _iso(row["mtime"]),
+                          # the inode's change time too: harder to set than the modified time, which touch and a
+                          # copy keep as they please (the MCP server's round r1217: persistence without ctime)
+                          "changed": _iso(row["ctime"]), "note": fields.pop("note", None)})
 
 
 def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = None) -> None:

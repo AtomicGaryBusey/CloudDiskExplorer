@@ -483,3 +483,21 @@ def test_setuid_files_are_looked_for_only_where_modes_are_posix(tmp_path):
         found = [r for r in reader.rows if r is not None]
         assert bool(found) == listed, (fs_type, found)
         assert any("keeps no POSIX modes" in n for n in reader.notes) == (not listed)
+
+
+
+def test_rows_carry_the_inode_change_time_and_the_note_points_to_accounts(tmp_path, monkeypatch):
+    """The MCP server's round r1217 (Linux): persistence gave no ctime, the time a copy or touch does not set as it
+    sets modified, and said nothing of persistence through accounts (a sudo user added, a shell changed from
+    nologin), which `accounts` reads. Rows have `changed`, beside modified; the note points to `accounts`."""
+    ix = _volume(tmp_path, monkeypatch)
+    ix.db.execute("UPDATE entries SET ctime = ? WHERE path = '/etc/ld.so.preload'", (1_700_000_000 * 10**9,))
+    ix.db.commit()
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_persistence(session, types.SimpleNamespace(all=False), lambda m: None)
+    rows = list(result.rows)
+    preload = next(r for r in rows if r["path"].startswith("/etc/ld.so.preload"))
+    assert preload["changed"] == "2023-11-14T22:13:20Z", preload
+    assert ops.PERSISTENCE_COLUMNS.index("changed") == ops.PERSISTENCE_COLUMNS.index("modified") + 1
+    assert any("`accounts` reads it" in n for n in result.notes)

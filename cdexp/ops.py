@@ -5128,7 +5128,7 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Re
 
 PERSISTENCE_COLUMNS = ["kind", "scope", "user", "label", "program", "run_at_load", "keep_alive", "schedule", "disabled",
                        "btm_user", "btm_state", "btm_type", "btm_flags", "developer", "team_id", "btm_name",
-                       "executable", "last_used", "requirement", "path", "created", "modified", "note"]
+                       "executable", "last_used", "requirement", "path", "created", "modified", "changed", "note"]
 
 
 def run_persistence(session, opts, log) -> Result:
@@ -5169,8 +5169,11 @@ def run_persistence(session, opts, log) -> Result:
                     "job, cron script, systemd unit, init script, upstart job, rc.local command, ld.so.preload "
                     "library and SSH authorized key; schedule is a cron job's time fields, a unit's WantedBy, a "
                     "script's runlevels, or an authorized key's options; disabled says whether a unit or script "
-                    "is enabled; created and modified are the file's own times (UTC): look first at entries "
-                    "written at the time of an intrusion"
+                    "is enabled; created, modified and changed (the inode's change time, which a copy or touch does "
+                    "not keep as modified) are the file's own times (UTC): look first at entries written at the time "
+                    "of an intrusion. Persistence through accounts (a user added, a shell changed from nologin, a "
+                    "sudoers or group grant) is not listed here: `accounts` reads it, beside what the passwd-, "
+                    "shadow- and group- backups held before the last change to them"
                     + ("" if every else "; --all adds the packages' units in /lib/systemd/system and "
                                         "/usr/lib/systemd/system"))
                 result.notes.extend(cli._printable(n) for n in linux_notes)
