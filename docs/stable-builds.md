@@ -160,8 +160,10 @@ fixed in this build: the mIRC "no UTC" note with no date (`5bba8856`), `privater
 checks outside the platform layer (`7f3d560a`), and `applecompress.patch` wrapping its own wrapper when applied twice,
 which read inline APFS files back empty (`b12eefda`).
 
-**Its pair:** the MCP server's tier 1 passed against this build on macOS (7,760 passed, 39 skipped), and its six
-Windows files on Windows 11 ARM64 (96 passed, 6 skipped).
+**Its pair** is the MCP server's `mcp-stable-20261217` (`c526d651`, tag object `e0ae348e`), whose tier 1 passed
+against this build on macOS (7,760 passed, 39 skipped) and Windows x64 (7,712 passed, 87 skipped), 0 failed; its six
+Windows files passed on Windows 11 ARM64 (96 passed, 6 skipped). Carving is refused there unless
+`CDEXP_MCP_CARVE=1`.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
