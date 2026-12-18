@@ -5785,7 +5785,8 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
   0:34816+2 -> none`. That is how a deleted file's earlier size, times and blocks come back.
 - A `directory` row lists its `entries` as `name -> inode (state)`: `live, still` (in the block now too),
   `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
-  name stays until it is overwritten).
+  name stays until it is overwritten). `entries_changed` keeps only those that are not `live, still`: what that
+  copy of the block held differently from the volume now.
 - `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "changes": [...]}]`)
   and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.

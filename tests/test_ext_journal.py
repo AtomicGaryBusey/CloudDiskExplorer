@@ -315,6 +315,9 @@ def test_journal_lists_the_transaction_and_its_blocks():
     folder = kinds["directory"]
     assert f"notes.txt -> {facts['inode']} (live then, gone now)" in folder["entries"]
     assert ". -> " in folder["entries"] and "(live, still)" in folder["entries"]
+    # only the entries that differ from now, in a column of their own (the MCP server's round r1218: /etc's whole
+    # block was one cell, and a search for "php" matched php5 in it)
+    assert folder["entries_changed"] == f"notes.txt -> {facts['inode']} (live then, gone now)"
     assert result.summary["transactions"] == 1 and result.summary["intact"] == 1
 
 

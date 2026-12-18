@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-journal: a directory block's changed entries in a column of their own (2026-12-18)
+- **Added:** `entries_changed`, a directory row's entries that differ from the volume now (gone since, or in
+  slack). `entries` holds the whole block, `/etc`'s for one, and a search for a name in it matched every name
+  holding it ("php" in `php5`). The MCP server's round r1218.
+
 ### logins: --remote (2026-12-18)
 - **Added:** `--remote` keeps only the records from another machine (a remote host or address), without the local
   lines, boots and run levels. On the OSDFCon web server, 2016's tty records buried 2019's SSH sessions. The

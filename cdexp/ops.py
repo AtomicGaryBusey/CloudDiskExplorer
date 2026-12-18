@@ -10240,7 +10240,7 @@ MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
-                       "changes", "entries", "changes_json", "entries_json"]
+                       "changes", "entries", "entries_changed", "changes_json", "entries_json"]
 MAX_NAMES_PER_INODE = 16
 MAX_COPIES_PER_INODE = 256
 MAX_BITMAP_CHECKS = 1 << 20
@@ -10991,7 +10991,7 @@ def run_ext_journal(session, opts, log) -> Result:
             counts[kind] += 1
             row = {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
                    "journal_block": tag.journal_block, "block": tag.fs_block, "block_type": kind, "group": group,
-                   "inodes": None, "changes": None, "entries": None, "changes_json": None, "entries_json": None}
+                   "inodes": None, "changes": None, "entries": None, "entries_changed": None, "changes_json": None, "entries_json": None}
             if kind == "inode table" and decoded is not None:
                 per = layout.per_block
                 first = layout.classify(tag.fs_block)[2]
@@ -11022,6 +11022,10 @@ def run_ext_journal(session, opts, log) -> Result:
                     parts.append(f"{extdeleted.name_text(e['name'])} -> {e['inode']} ({how})")
                     named.append({"name": extdeleted.name_text(e["name"]), "inode": e["inode"], "state": how})
                 row["entries"] = " | ".join(parts) or None
+                # only those that differ from the volume now: a whole directory block (/etc's) was one cell, and a
+                # search for a name in it matched every name holding it (the MCP server's round r1218: "php" in php5)
+                row["entries_changed"] = " | ".join(p for p, e in zip(parts, named) if e["state"] != "live, still") \
+                    or None
                 row["entries_json"] = json.dumps(named, separators=(",", ":"), ensure_ascii=False) if named else None
             if tag.flags & jbd2.FLAG_ESCAPE:
                 row["changes"] = "; ".join(filter(None, [row["changes"], "escaped (starts with the jbd2 magic)"]))
@@ -11031,12 +11035,12 @@ def run_ext_journal(session, opts, log) -> Result:
                 counts["revoked"] += 1
                 yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
                        "journal_block": None, "block": block, "block_type": "revoked", "group": None, "inodes": None,
-                       "changes": "earlier copies of this block are not replayed", "entries": None,
+                       "changes": "earlier copies of this block are not replayed", "entries": None, "entries_changed": None,
                        "changes_json": None, "entries_json": None}
             if tx.sequence not in listed and not tx.revoked:
                 yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
                        "journal_block": tx.commit_block, "block": None, "block_type": "(no blocks logged)",
-                       "group": None, "inodes": None, "changes": None, "entries": None, "changes_json": None,
+                       "group": None, "inodes": None, "changes": None, "entries": None, "entries_changed": None, "changes_json": None,
                        "entries_json": None}
         result.summary.update(transactions=len(txs), intact=sum(t.intact for t in txs), **{
             k.replace(" ", "_"): v for k, v in counts.items() if k in ("inode table", "directory", "revoked")})
