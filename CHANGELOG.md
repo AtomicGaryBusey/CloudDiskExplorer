@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### yara and grep: --under a folder written without its leading slash (2026-12-18)
+- **Fixed (engineering review D-716):** `--under Users` selected no file ("searching 0 file(s)"): stored paths start with
+  "/". A folder written without its slash is now the root's, as `/Users`.
+
 ### diff --into-images: an image inside compared in the outer order (2026-12-18)
 - **Fixed (engineering review D-720):** with `--older-first`, the disk images inside the two sides were ordered again by
   their own times, so an inner image whose times ran the other way (an EnCase header, or "likely" from its contents)

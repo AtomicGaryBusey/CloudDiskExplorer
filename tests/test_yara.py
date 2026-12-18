@@ -181,3 +181,22 @@ def test_a_folder_and_a_file_in_it_give_the_file_once_and_its_size_is_checked_fi
     monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("read before its size was checked"))
     with pytest.raises(yarascan.RulesError, match="more than 10 bytes"):
         yarascan.compile_rules([str(folder)])
+
+
+def test_under_without_its_leading_slash_is_the_roots_folder(tmp_path):
+    """The engineering review's D-716: _selected_files matched `--under Users` as path = 'Users' or LIKE 'Users/%',
+    and stored paths start with "/", so nothing was selected. A folder written without its "/" is the root's."""
+    import types
+
+    from cdexp import ops
+    from cdexp.index import Index
+
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/Users", "/", "Users", "dir", 0, 2, 0),
+                ("/Users/a.txt", "/Users", "a.txt", "file", 1, 3, 0), ("/other.txt", "/", "other.txt", "file", 1, 4, 0)])
+    ix._finish({})
+    for under in ("Users", "/Users", "Users/", "/Users/"):
+        picked = ops._selected_files(ix, types.SimpleNamespace(under=under))
+        assert [r["path"] for r in picked] == ["/Users/a.txt"], under
+    assert len(ops._selected_files(ix, types.SimpleNamespace(under=None))) == 2

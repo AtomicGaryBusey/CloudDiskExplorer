@@ -4351,7 +4351,9 @@ def _selected_files(index, opts) -> list:
     """The index's files that opts' name (a glob on the name, any case), under (a folder), exclude (globs on the
     whole path) and deleted (include, exclude or only) select, in path order."""
     name = (getattr(opts, "name", None) or "*").lower()
-    under = (getattr(opts, "under", None) or "/").rstrip("/")
+    # a folder written without its leading "/" ("Users") is the root's: stored paths all start with "/", so it
+    # matched nothing (the engineering review's D-716)
+    under = ("/" + (getattr(opts, "under", None) or "/").lstrip("/")).rstrip("/")
     excludes = [e.lower() for e in getattr(opts, "exclude", None) or []]
     deleted = getattr(opts, "deleted", None) or "include"            # include, exclude or only
     query = "SELECT * FROM entries WHERE kind = 'file'"
