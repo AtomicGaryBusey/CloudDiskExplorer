@@ -543,6 +543,40 @@ def target_shown(path: str, stream: str) -> str:
     return path + (stream if stream in EXTRA_TARGETS else f":{stream}" if stream else "")
 
 
+MAX_CLUSTERS_CHECKED = 1 << 24    # clusters of a deleted file looked up in $Bitmap at most
+
+
+def ntfs_clusters_in_use(fs, record) -> dict | None:
+    """For a deleted NTFS file: how many of the clusters its record still names are in use again now ($Bitmap), and
+    what that says of its contents. A deleted file's record names its old clusters, and its contents read from them
+    whatever they hold now: Windows frees them at deletion and gives them to any later file (the MCP server's round
+    r1218: a deleted QuickCrypto.ini read as 200 bytes, with nothing to say whether they were its own). None for a
+    resident file (its contents are in the record) or one whose runs cannot be read."""
+    try:
+        runs = [(lcn, count) for lcn, count in record.dataruns("") if lcn is not None]
+    except Exception:
+        return None
+    if not runs:
+        return None
+    bitmap = fs.mft.get("$Bitmap").open()
+    total = used = 0
+    for lcn, count in runs:
+        count = min(count, MAX_CLUSTERS_CHECKED - total)
+        if count <= 0:
+            break
+        bitmap.seek(lcn // 8)
+        raw = bitmap.read((lcn + count - 1) // 8 - lcn // 8 + 1)
+        for c in range(lcn, lcn + count):
+            byte = c // 8 - lcn // 8
+            if byte < len(raw) and raw[byte] >> (c % 8) & 1:
+                used += 1
+        total += count
+    state = ("free now: most likely still this file's contents, though nothing marks them its own" if not used else
+             f"{used} of {total} in use again now: those hold a later file's contents, not this one's"
+             if used < total else "all in use again now: what is read there is a later file's, not this one's")
+    return {"clusters": total, "in_use_now": used, "contents": state}
+
+
 def valid_data_length(record, stream: str = "") -> int | None:
     """ValidDataLength of a non-resident $DATA stream (None if resident or unknown)."""
     try:

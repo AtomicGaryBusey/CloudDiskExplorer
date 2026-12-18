@@ -1448,9 +1448,13 @@ class App:
                 with fs_locked(state):
                     volume = state.open_volume()
                     if volume.fs_type == "ntfs":
-                        valid = files.valid_data_length(volume.fs.mft.get(row["ref"]))
+                        record = volume.fs.mft.get(row["ref"])
+                        valid = files.valid_data_length(record)
                         if valid is not None and valid < row["size"]:
                             result["valid_data_length"] = valid
+                        if row["deleted"]:
+                            # whether its clusters are its own still (the MCP server's round r1218)
+                            result["ntfs_recovery"] = files.ntfs_clusters_in_use(volume.fs, record)
             except ApiError as exc:
                 if exc.code == "source_waiting":   # never an answer with its details silently missing
                     raise

@@ -198,3 +198,30 @@ def test_the_survey_of_a_disk_under_one_sector(tmp_path):
         size, allocated = 100, None
     report = diskcheck.survey(Tiny(b"\0" * 100))
     assert report["size"] == 100
+
+
+def test_a_deleted_files_clusters_in_use_again_are_said(image):
+    """The MCP server's round r1218 (W10 r1 item 5): a deleted file read by its record gave its old clusters' bytes,
+    200 of them for QuickCrypto.ini, with nothing to say whether those clusters were its own still. $Bitmap says how
+    many are in use again now. Record 70's clusters: in use (a live file here), then freed in $Bitmap."""
+    from cdexp import files
+
+    with open(image, "r+b") as fh:
+        fs = NTFS(fh)
+        record = fs.mft.get(FILE)
+        runs = [(lcn, count) for lcn, count in record.dataruns("") if lcn is not None]
+        found = files.ntfs_clusters_in_use(fs, record)
+        assert found == {"clusters": sum(c for _, c in runs), "in_use_now": found["clusters"],
+                         "contents": "all in use again now: what is read there is a later file's, not this one's"}
+        bitmap = fs.mft.get("$Bitmap")
+        (start, _), = [(lcn, n) for lcn, n in bitmap.dataruns("") if lcn is not None][:1]
+        for lcn, count in runs:                       # free them in $Bitmap, as deleting the file does
+            for c in range(lcn, lcn + count):
+                fh.seek(start * fs.cluster_size + c // 8)
+                byte = fh.read(1)[0]
+                fh.seek(start * fs.cluster_size + c // 8)
+                fh.write(bytes([byte & ~(1 << (c % 8))]))
+    with open(image, "rb") as fh:
+        fs = NTFS(fh)
+        freed = files.ntfs_clusters_in_use(fs, fs.mft.get(FILE))
+    assert freed["in_use_now"] == 0 and freed["contents"].startswith("free now")

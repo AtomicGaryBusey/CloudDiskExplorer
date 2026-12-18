@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: whether a deleted NTFS file's clusters are its own still (2026-12-18)
+- **Added:** the entry of a deleted NTFS file gives `ntfs_recovery`: how many of the clusters its record names are
+  in use again now (`$Bitmap`), and what that says of the contents read from them. On the 2021 DFIR CTF desktop a
+  deleted `QuickCrypto.ini` read as 200 bytes, with nothing to say whether they were its own. The MCP server's round
+  r1218.
+
 ### launched: its progress, source by source (2026-12-18)
 - **Added:** `launched` says each of its four sources as "read K of 4 sources", which a GUI job and the MCP server
   take a job's progress from. It ran 315 s on the 2021 DFIR CTF desktop with no progress figure. The MCP server's
