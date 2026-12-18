@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### fat-orphans: the count split as the rows give it (2026-12-18)
+- **Changed:** the note's count of orphaned directories says how many have a row of their own and how many are named
+  by one of those, given in that orphan's entry row. On the Data Leakage case's rm#2, "7 orphaned directories"
+  beside 2 header rows was reconciled by hand. The MCP server's round r1218.
+
 ### lnk and jumplists: a USB volume paired by its label where EMDMgmt has none (2026-12-18)
 - **Added:** where ReadyBoost's EMDMgmt has no record of a shortcut's volume serial (Windows 10 on an SSD keeps
   none), `usb_volume` names the device whose Windows Portable Devices volume has the shortcut's label, if exactly

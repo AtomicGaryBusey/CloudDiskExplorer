@@ -288,6 +288,10 @@ def test_nested_orphans_are_named_and_the_search_is_counted(env, windows, tmp_pa
     assert notes["path"] == named["path"] + "/NOTES.TXT"
     assert next(r for r in rows if r["name"] == "secret notes.txt")["path"] == top["path"] + "/secret notes.txt"
     assert b"searched " in out.err and b"marks free; 2 begin a directory" in out.err
+    # the count against the rows: one orphan with a row of its own, one named by it (the MCP server's round r1218:
+    # "7 orphaned directories" beside 2 header rows, reconciled by hand)
+    assert b"2 orphaned directories (deleted, and named by no directory still on the volume): 1 with a row each of " \
+           b"its own (name empty), 1 named by one of those" in b" ".join(out.err.split())
 
 
 def test_an_overwritten_fat_is_named_and_searched(env, windows, tmp_path, capsysbinary):

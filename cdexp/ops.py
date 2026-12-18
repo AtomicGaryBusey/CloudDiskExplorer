@@ -944,8 +944,11 @@ def run_fat_orphans(session, opts, log) -> Result:
         if stats.get("copies_differ"):
             result.notes.append(f"the second FAT differs from the first in {stats['copies_differ']} entries (the "
                                 f"search goes by the first)")
+        nested = sum(1 for c, _, _ in found if c in named_in)
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
-                            f"volume); each is read from its first cluster, and on from it when that is full (its FAT chain was freed: see the note on that). An "
+                            f"volume): {len(found) - nested} with a row each of its own (name empty), {nested} named "
+                            f"by one of those, given in its entry's row there (the MCP server's round r1218: the count "
+                            f"against the rows was worked out by hand); each is read from its first cluster, and on from it when that is full (its FAT chain was freed: see the note on that). An "
                             f"orphan's own name and times were in its parent's entry for it: another orphan that "
                             f"lists it gives them, in its entry's row there (whose contents names the orphan@CLUSTER its "
                             f"own entries are under; it has no row of its own), else they are lost and `path` says "
