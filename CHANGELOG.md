@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff on FAT and exFAT: the added files most likely moved are counted (2026-12-17)
+- **Changed:** without `--deleted`, a file moved on FAT or exFAT reads as added, and the note pointing to `--deleted`
+  counted every added file. It now also says how many have a deleted entry in B of the same size and created time,
+  the ones most likely moved there after A. The MCP server's round r1217.
+
 ### diff: --under naming a file compares that file; a path on neither side is said (2026-12-17)
 - **Fixed:** `diff --under PATH` kept only what is inside a folder, so naming a file compared nothing and gave 0
   rows with no word. The named entry is compared too (`--exclude` still applies to it), and a path found on neither

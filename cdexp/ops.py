@@ -12565,10 +12565,18 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     added_files = sum(1 for c in changes if c[0] == "added" and c[1]["kind"] == "file")
     if not with_deleted and added_files and b.volume.fs_type in ("fat", "exfat"):
         # On FAT and exFAT a move leaves the file's old entry deleted, and without --deleted no deleted entry is read,
-        # so a moved file reads as added (the MCP server's round r1212: usb-0716's four PDFs moved into a folder)
-        result.notes.append(f"{added_files} file(s) added on {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'}: "
-                            f"a move there leaves the old entry deleted, which this diff did not read; run it with "
-                            f"--deleted to pair a moved file with the entry it left")
+        # so a moved file reads as added (the MCP server's round r1212: usb-0716's four PDFs moved into a folder).
+        # How many of them have a deleted entry of the same size and created time in B, said too: round r1217 still
+        # read them as added
+        arrived = {(c[1]["size"], c[1]["btime"]) for c in changes
+                   if c[0] == "added" and c[1]["kind"] == "file" and c[1]["btime"] is not None}
+        twins = sum(1 for _ in {(r["size"], r["btime"]) for r in b.index.db.execute(
+            "SELECT size, btime FROM entries WHERE deleted = 1 AND kind = 'file' AND btime IS NOT NULL")} & arrived)
+        result.notes.append(f"{added_files} file(s) added on {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'}"
+                            + (f", {twins} of them with a deleted entry in B of the same size and created time (most "
+                               f"likely moved there after A)" if twins else "")
+                            + ": a move there leaves the old entry deleted, which this diff did not read; run it with "
+                              "--deleted to pair a moved file with the entry it left")
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
     if named is not None and not any(key_of(p) == key_of(named) or key_of(p).startswith(key_of(named) + "/")

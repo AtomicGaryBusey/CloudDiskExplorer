@@ -230,8 +230,9 @@ def test_made_and_moved_between_them(tmp_path, monkeypatch):
     # The MCP server's round r1212: without --deleted the moves read as added; the note says why, and how to pair them
     changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"))
     assert ("added", "/NGDC things/s1.pdf", None) in changes
-    assert any("2 file(s) added on exFAT: a move there leaves the old entry deleted" in n and "--deleted" in n
-               for n in result.notes)
+    # and how many have a deleted twin in B, the likely moves (the MCP server's round r1217): s1.pdf, not sr.pdf
+    assert any(n.startswith("2 file(s) added on exFAT, 1 of them with a deleted entry in B of the same size and created "
+                            "time") and "--deleted" in n for n in result.notes), result.notes
     changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True)
     assert not any("a move there leaves the old entry deleted" in n for n in result.notes)
 
