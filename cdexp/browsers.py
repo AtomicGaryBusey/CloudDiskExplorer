@@ -420,7 +420,11 @@ _RESULTS_TITLE = re.compile(r"^(.+?) (?:- Google Search|- Google-Suche|- Recherc
 def title_of_another_search(title: str | None, terms: str | None) -> str | None:
     """A line saying the title is a results page for other terms than the search's, or None (the MCP server's round
     r1217: "intellectual property theft" titled "how to leak a secret - Google Search" read as a wrong pairing)."""
-    found = _RESULTS_TITLE.match((title or "")[:2000])
+    # text only: SQLite gives what a file holds, and a crafted title of bytes or a number raised TypeError here, ending
+    # the keyword rows (the commit security review of 4b3e9d80)
+    if not isinstance(title, str) or not isinstance(terms, str):
+        return None
+    found = _RESULTS_TITLE.match(title[:2000])
     if not found or not terms or " ".join(found[1].split()).casefold() == " ".join(terms.split()).casefold():
         return None
     return (f"its title is a results page for other terms ({found[1][:200]!r}): Chromium keeps the URL row's last "

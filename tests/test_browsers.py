@@ -1070,3 +1070,6 @@ def test_a_search_titled_with_another_searchs_results_says_so():
     assert browsers.title_of_another_search("Intellectual  Property Theft - Google Search", "intellectual property theft") is None
     assert browsers.title_of_another_search("A news story", "intellectual property theft") is None
     assert browsers.title_of_another_search("cats - Bing", "dogs") is not None
+    # what a crafted History file can hold instead of text: nothing said, nothing raised (the commit security review)
+    for title, terms in ((b"x - Google Search", "y"), (7, "y"), ("x - Google Search", b"y"), ("x - Google Search", 3)):
+        assert browsers.title_of_another_search(title, terms) is None
