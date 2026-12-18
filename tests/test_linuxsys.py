@@ -194,7 +194,7 @@ def test_wtmps_boots_are_listed_with_the_logs(tmp_path, monkeypatch):
 def test_a_log_whose_modified_time_is_out_of_range_gives_no_year_and_no_failure():
     """Our commit security review of ab8ce8bf: a crafted inode's modified time far out of datetime's range (or before
     1970, which Windows' gmtime refuses) raised and lost the whole system summary; now the year is not known."""
-    assert linuxsys.boot_year("May  4 17:40:01", 2 ** 63 - 1)[0] == 2262            # in range: a year
+    assert linuxsys.boot_year("May  4 17:40:01", 2 ** 63 - 1)[0] == 2261   # 2262-04-11: May 4 is the year before
     assert linuxsys.boot_year("May  4 17:40:01", 10 ** 30) == (None, None)          # past year 9999
     assert linuxsys.boot_year("May  4 17:40:01", -10 ** 30) == (None, None)
     assert linuxsys.boot_year("May  4 17:40:01", -SEC)[0] == 1969
