@@ -245,6 +245,9 @@ zone labels landed. Items marked (r1216) were already left for later there.
 - **mail:** per_store gives each store's path once with its number; the identifier in the default columns; whether
   a Sent message's attachments were stripped; Drafts' orphan wording against "deleted (X-Mozilla-Status)".
 - **exFAT:** atimes written by macOS earlier than btime flagged as implausible (r1216: a note on macOS atimes).
+  Checked 2026-12-17: cdexp flags it already (times[atime].flag "accessed before it was created", since 3dc3528f,
+  in the stable the round ran); the run's file is a deleted copy (usb-0716 @3245216). Whether the MCP server shows
+  the flag is the MCP session's to check (sent). No cdexp change.
 - **Linux:** a logins summary of successful authentications per address; boots without a year, duplicated across
   kern.log and syslog, wtmp's 2019 boot missing (r1216); ext-deleted mixing times and text, and generations of one
   inode as many rows (r1216); persistence without ctime and without a pointer to account-based persistence.
