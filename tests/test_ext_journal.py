@@ -1266,6 +1266,10 @@ def test_earlier_files_are_counted_and_can_be_left_out_and_a_folder_excluded():
     struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)          # a newer file: the journal's is earlier
     rows, _ = _run(data, "ext-deleted")
     assert len(rows) == 2 and rows[0]["earlier_files_count"] == 1
+    # the earlier file's row gives the folder whose block named it, as the inode's own row does (the MCP server's
+    # round r1218: 37292.c's earlier-file row had parent_dir null on the web server)
+    earlier = rows[1]
+    assert earlier["likely_name"] == "notes.txt" and earlier["parent_dir"] == rows[0]["parent_dir"] is not None
     rows, result = _run(data, "ext-deleted", no_earlier_files=True)
     assert len(rows) == 1 and rows[0]["earlier_files_count"] == 1
     assert any("1 earlier file(s) left out by --no-earlier-files" in n for n in result.notes)

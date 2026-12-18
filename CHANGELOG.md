@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: an earlier file's folder (2026-12-18)
+- **Fixed:** an earlier file's row (another file the inode held before) gave no `parent_dir`. On the OSDFCon web
+  server, `37292.c`'s row had none, and its `/tmp` was inferred from the inode's other row and the shell history. It
+  gives the folder whose directory block named it. The MCP server's round r1218.
+
 ### ext-journal: a directory block's changed entries in a column of their own (2026-12-18)
 - **Added:** `entries_changed`, a directory row's entries that differ from the volume now (gone since, or in
   slack). `entries` holds the whole block, `/etc`'s for one, and a search for a name in it matched every name

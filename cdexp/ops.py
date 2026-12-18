@@ -10556,10 +10556,10 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 dtime * 1_000_000_000 + 1_000_000_000 if dtime else None)
                     if t is not None]
             until = min(ends) if ends else None
-            live = [(t.commit_ns, entry["name"]) for t, _, entry in names.get(number, [])
+            live = [(t.commit_ns, entry["name"], block) for t, block, entry in names.get(number, [])
                     if entry["state"] == "live" and t.commit_ns is not None and (made is None or t.commit_ns >= made)
                     and (until is None or t.commit_ns < until)]
-            name = max(live)[1] if live else None
+            name, name_block = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
             inline = extdeleted.inline_data(inode)
             runs, recovery = None, None
             if inline:
@@ -10574,6 +10574,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                 recovery = ("its size is not known: this copy of the inode has 0, cleared with its blocks when "
                             "the file was deleted (a file that was empty reads the same)")
             yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
+                   # the folder whose block named it: an earlier file's row had none, so 37292.c's /tmp was
+                   # inferred from the inode's other row (the MCP server's round r1218)
+                   "parent_dir": directory_of(name_block) if name is not None else None,
                    "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
                    "size": size, "links": inode["links"], "deleted": _ext_dtime(dtime) if dtime else None,
                    "orphan_next_inode": inode["dtime"] if orphan else None,
