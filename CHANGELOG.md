@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### cp: progress numbers after a renamed file (2026-12-18)
+- **Fixed (engineering review D-706):** after a file renamed for two reasons, its progress line gave the count of
+  reasons (`[2/3]`) instead of its own place (`[3/3]`). Only the log line was wrong; the manifest was right.
+
 ### doctor's exit status (2026-12-18)
 - **Fixed (engineering review D-701):** `cdexp doctor` exited 0 even when a required library was missing: the command
   returned 1, and the entry point dropped it. It now exits 1 then, as its help says.

@@ -607,3 +607,18 @@ def test_a_long_folder_renamed_for_a_file_fits_and_a_dangling_link_is_taken(tmp_
     assert not (root / "notes.txt").exists() and os.path.lexists(root / "notes.txt")
     taken = safe_destination(tmp_path, _entry("/notes.txt"), set())
     assert taken.name != "notes.txt"
+
+
+def test_each_files_progress_line_keeps_its_own_number_after_a_rename(tmp_path, capsys):
+    """The engineering review's D-706: the rename notes' loop reused n, so after a file with two rename reasons, its
+    progress line said [2/3] (the reasons counted) where it was the third file."""
+    import zipfile
+
+    archive = tmp_path / "names.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("1.txt", "x")
+        z.writestr("a_b.txt", "first")
+        z.writestr("a\x7fb.txt", "second")         # the third: two reasons (a control character, then the clash)
+    cli.main(["cp", "-o", str(tmp_path / "out"), "-r", str(archive), "/"])
+    progress = [line for line in capsys.readouterr().err.splitlines() if "sha256=" in line and "/3]" in line]
+    assert [line.split("]")[0].split("[")[-1] for line in progress] == ["1/3", "2/3", "3/3"], progress
