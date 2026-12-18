@@ -153,7 +153,13 @@ pytest temp), the cloud panels' search box, and the engineering review's fixes s
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,727 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as the run at `98245149` | 594 of 594 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 186 passed each; locked and unpinned installs passed | 55 min (suite 32) |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,726 passed, 0 failed, 0 errors, skips as at `98245149` (39 lines), 0 ResourceWarnings | 15 reports, all met or partly met; 159 outcomes the same | 594 of 594 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 184 passed, 2 skipped each (POSIX modes; the dangling-link half); both installs passed | 86 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | the per-commit set (Windows-sensitive tests and the changed files) | 780 passed, 0 failed, 13 skipped | | | | 464 s |
-| Linux ARM64 | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, tag verified | **4,715 passed, 12 failed** (below), 0 errors, 0 ResourceWarnings | 15 reports; carving not met (carve-1 and carve-2, the same cause) | 594 of 594 | 3.11 to 3.14: 186 passed each; both installs passed | 30 min |
+
+**Linux ARM64's 12 failures** are all carve tests, from one cause in the CI tool, not the product. `ci.py` made its
+runs folder with the shell's umask, Ubuntu's 0002, so it was group-writable (0775). The suite's temp is under it, and
+carve refuses to stage under a folder its group can write, as it should. With the temp under a 0700 folder, the same
+tests pass there at this commit (26 passed, 7 skipped). Fixed after this build: `ci.py` makes its runs folder private,
+or stops before the run saying why (`c39e19e8`, `671e9a01`). Real use there is not affected: the default cache is 0700.
 
 **The candidate before it, `98245149`, failed tier 1 on both machines** with the same 7 failures, all three
 fixed in this build: the mIRC "no UTC" note with no date (`5bba8856`), `privateroot.py` and casereport's platform
