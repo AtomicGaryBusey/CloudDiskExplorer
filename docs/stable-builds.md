@@ -159,7 +159,10 @@ pytest temp), the cloud panels' search box, and the engineering review's fixes s
 runs folder with the shell's umask, Ubuntu's 0002, so it was group-writable (0775). The suite's temp is under it, and
 carve refuses to stage under a folder its group can write, as it should. With the temp under a 0700 folder, the same
 tests pass there at this commit (26 passed, 7 skipped). Fixed after this build: `ci.py` makes its runs folder private,
-or stops before the run saying why (`c39e19e8`, `671e9a01`). Real use there is not affected: the default cache is 0700.
+or stops before the run saying why (`c39e19e8`, `671e9a01`). Real use there is not affected: the default cache is 0700. The fix was checked
+there at `ad2e1e6e` (2026-12-18): `ci.py` set the runs folder from 0775 to 0700 itself, and the whole run passed
+(4,736 passed, 0 failed; validation with carving met; sweep 594 of 594; Pythons and installs). The MCP server's tier 2
+of its pair passed there too (7,753 passed, 46 skipped).
 
 **The candidate before it, `98245149`, failed tier 1 on both machines** with the same 7 failures, all three
 fixed in this build: the mIRC "no UTC" note with no date (`5bba8856`), `privateroot.py` and casereport's platform
