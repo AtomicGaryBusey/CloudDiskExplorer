@@ -854,3 +854,18 @@ def test_diff_root_sizes_the_images_into_images_would_open(tmp_path, monkeypatch
     assert late["count"] == 3 and late["unsized"] == 3 and late["logical_bytes"] == 0
     assert all(i["error"].startswith("not sized: diff-root sizes images for") for i in late["listed"])
     assert "diff-root-images" in gui_server.FEATURES
+
+
+def test_under_naming_a_file_compares_that_file_and_a_missing_path_is_said(tmp_path):
+    """The MCP server's round r1217 (USB diff): --under naming a file returned 0 rows and no word, as find's filter
+    keeps only what is inside a folder. The named file is compared; a path on neither side says so."""
+    a = _index(tmp_path / "a", [("/Users", "dir", 0, 70, None, None, 0),
+                                ("/Users/a.txt", "file", 1, 71, SEC, SEC, 0),
+                                ("/Users/b.txt", "file", 1, 72, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/Users", "dir", 0, 70, None, None, 0),
+                                ("/Users/a.txt", "file", 5, 71, 2 * SEC, 2 * SEC, 0)])
+    changes, _, result = _diff(_session(a), _session(b), under="/Users/a.txt")
+    assert changes == {("modified", "/Users/a.txt", None)}, changes
+    assert not any("nothing at or inside" in n for n in result.notes)
+    changes, _, result = _diff(_session(a), _session(b), under="/Users/none.txt")
+    assert changes == set() and any("--under /Users/none.txt: nothing at or inside" in n for n in result.notes)

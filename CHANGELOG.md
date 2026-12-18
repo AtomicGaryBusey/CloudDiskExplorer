@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: --under naming a file compares that file; a path on neither side is said (2026-12-17)
+- **Fixed:** `diff --under PATH` kept only what is inside a folder, so naming a file compared nothing and gave 0
+  rows with no word. The named entry is compared too (`--exclude` still applies to it), and a path found on neither
+  side says so. The MCP server's round r1217.
+
 ### --clock-corrected: a virtual disk's measured last session offered beside its times (2026-12-17)
 - **Added:** for a virtual disk inside another source (an `inner:` image), `--clock-corrected` now finds its last
   session (its last logged boot to the guest's ShutdownTime) and the offset `system`'s guest_clock measures for it

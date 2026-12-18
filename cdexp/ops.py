@@ -12185,7 +12185,19 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     def too_big(row) -> bool:
         return hash_cap is not None and (row["size"] or 0) > hash_cap
     # --under and --exclude, on paths as compared (relative to the roots), as find's filters are.
-    keep = cli.find_filter(getattr(opts, "under", None), None, getattr(opts, "exclude", None) or (), case_insensitive)
+    keep_inside = cli.find_filter(getattr(opts, "under", None), None, getattr(opts, "exclude", None) or (),
+                                  case_insensitive)
+    # --under naming a file compares that file: find's filter keeps only what is inside a folder, so a file named
+    # gave 0 rows and no word (the MCP server's round r1217). The named entry itself kept too (--exclude still
+    # applied to it)
+    under = getattr(opts, "under", None)
+    named = "/" + under.strip("/") if under and under.strip("/") else None
+    leave = cli.find_filter(None, None, getattr(opts, "exclude", None) or (), case_insensitive)
+
+    def keep(row) -> bool:
+        if named is not None and key_of(row["path"]) == key_of(named):
+            return leave(row)
+        return keep_inside(row)
     labels = (getattr(opts, "label_a", None) or f"A (volume {getattr(a.volume, 'label', '?')})",
               getattr(opts, "label_b", None) or f"B (volume {getattr(b.volume, 'label', '?')})")
 
@@ -12559,6 +12571,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                             f"--deleted to pair a moved file with the entry it left")
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
+    if named is not None and not any(key_of(p) == key_of(named) or key_of(p).startswith(key_of(named) + "/")
+                                     for side in (old, new) for p in side):
+        # said, not a silent 0 rows (the MCP server's round r1217)
+        result.notes.append(f"--under {cli._printable(named)}: nothing at or inside that path on either side "
+                            f"(relative to each side's root)" + ("" if with_deleted else "; deleted entries were "
+                                                                  "not compared (--deleted compares them)"))
     if unread:
         result.summary["not_compared"] = not_compared
         result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
