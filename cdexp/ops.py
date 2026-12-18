@@ -10188,6 +10188,10 @@ def run_ext_deleted(session, opts, log) -> Result:
     no_earlier = bool(getattr(opts, "no_earlier_files", False))
     excluded, left_out = {"count": 0}, {"count": 0}
     outside = {"count": 0}
+    # --uid N: only inodes whose last owner is one of these (the MCP server's round r1217: 17 generations of
+    # PostgreSQL's stats files buried the web server user's files)
+    uids = {int(u) for u in getattr(opts, "uids", None) or ()}
+    other_owner = {"count": 0}
     log("reading the inode tables")
     found = dict(extdeleted.scan(layout, log, notes))
     copies: dict = collections.defaultdict(list)
@@ -10448,6 +10452,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                     or (until is not None and deleted_ns >= until)):
                 outside["count"] += 1       # filtered before any of its data is read
                 continue
+            if uids and now["uid"] not in uids:
+                other_owner["count"] += 1   # and so is this
+                continue
             heard: dict = {}
             likely, likely_ns, likely_block = None, None, None
             earlier_name, earlier_ns, earlier_basis = None, None, None
@@ -10682,6 +10689,11 @@ def run_ext_deleted(session, opts, log) -> Result:
             result.notes.append(f"{excluded['count']} deleted inode(s) left out by --exclude (their folder or likely "
                                 f"path matched), with their earlier files")
         result.summary["excluded"] = excluded["count"]
+        if uids:
+            result.notes.append(f"--uid {', '.join(str(u) for u in sorted(uids))}: {other_owner['count']} deleted "
+                                f"inode(s) of other owners left out, with their earlier files (an earlier file of a "
+                                f"kept inode is listed whoever owned it)")
+            result.summary["other_owner"] = other_owner["count"]
         if left_out["count"]:
             result.notes.append(f"{left_out['count']} earlier file(s) left out by --no-earlier-files: each inode's row "
                                 f"counts its own in earlier_files_count")

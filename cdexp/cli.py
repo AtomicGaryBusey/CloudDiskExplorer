@@ -7608,6 +7608,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "files; before any of its data is read (e.g. '/var/lib/postgresql/*')")
     p.add_argument("--no-earlier-files", action="store_true",
                    help="leave out the earlier-file rows; each inode's row counts its own in earlier_files_count")
+    p.add_argument("--uid", dest="uids", action="append", type=int, metavar="N",
+                   help="only inodes whose owner (uid) is N (repeatable), before any of their data is read")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: --uid (2026-12-18)
+- **Added:** `--uid N` (repeatable) keeps only deleted inodes whose owner is N, before any of their data is read; a
+  note and `summary.other_owner` count the rest. In the API, `uid` (one or a list; feature `ext-deleted-uid`). On
+  the OSDFCon web server, 17 generations of PostgreSQL's stats inodes buried the web server user's files; `--exclude`
+  already filtered by folder. The MCP server's round r1217.
+
 ### system on Linux: wtmp's boots within the kernel logs' limits (2026-12-17)
 - **Fixed (commit security review of 8923f8fd):** wtmp files were read without a limit on their number or on the
   bytes in all, and a file repeating one boot record named itself in `also_in` once a record. They now keep the

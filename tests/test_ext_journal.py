@@ -1333,3 +1333,28 @@ def test_a_block_map_with_holes_places_each_block_at_its_logical_position():
              "i_block": struct.pack("<15I", 20, 0, 22, *[0] * 9, 0, 41, 0)}
     found = extdeleted.extents(inode, lambda n: blocks.get(n, bytes(1024)), [])
     assert found == [(0, 20, 1, False), (2, 22, 1, False), (12 + 256 + 1, 70, 1, False)], found
+
+
+def test_uid_keeps_only_inodes_of_those_owners():
+    """The MCP server's round r1217 (the webserver: 17 generations of PostgreSQL's stats inodes buried the rest; "would
+    help: a filter on uid"): --uid N keeps only inodes whose owner is N, said and counted; others' are left out."""
+    data, facts = _deleted_image(journal=False)
+    rows, _ = _run(data, "ext-deleted")
+    (row,) = [r for r in rows if r["inode"] == facts["inode"]]
+    owner = row["uid"]
+    rows, result = _run(data, "ext-deleted", uids=[owner])
+    assert facts["inode"] in [r["inode"] for r in rows] and result.summary["other_owner"] == 0
+    rows, result = _run(data, "ext-deleted", uids=[owner + 1, owner + 2])
+    assert facts["inode"] not in [r["inode"] for r in rows] and result.summary["other_owner"] >= 1
+    assert any(n.startswith(f"--uid {owner + 1}, {owner + 2}: ") and "left out" in n for n in result.notes)
+
+
+def test_the_api_takes_uid_as_one_or_a_list_and_refuses_others():
+    from cdexp.gui import analysis
+    import pytest
+
+    for good, want in ((33, [33]), ([0, 33], [0, 33]), (None, None)):
+        assert analysis._ext_deleted_uids(good) == want
+    for bad in (True, "33", [-1], [2 ** 32], [1.5], {"a": 1}, list(range(1001))):
+        with pytest.raises(analysis.ApiError):
+            analysis._ext_deleted_uids(bad)

@@ -58,7 +58,8 @@ KINDS = {
     "reiserfs-deleted": (("reiserfs",), {"no_hash": False, "format": "csv", "output": None}),
     "f2fs-deleted": (("f2fs",), {"earlier": False, "no_hash": False, "format": "csv", "output": None}),
     "ext-deleted": (("ext",), {"no_hash": False, "after": None, "before": None, "journal_volume": None, "names": None,
-                               "exclude": None, "no_earlier_files": False, "format": "csv", "output": None}),
+                               "exclude": None, "no_earlier_files": False, "uids": None, "format": "csv",
+                               "output": None}),
     "ext-journal": (("ext",), {"journal_volume": None, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"path": None, "contents_info": False, "format": "csv", "output": None}),
@@ -141,6 +142,15 @@ KINDS = {
 TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}
 DIFF_CHANGES = {"added", "removed", "modified", "moved", "deleted"}
 
+
+
+def _ext_deleted_uids(uid):
+    """ext-deleted's `uid`: one uid, or a list of at most 1000 (the MCP server's round r1217); anything else refused."""
+    uids = [uid] if isinstance(uid, int) and not isinstance(uid, bool) else uid
+    if uids is not None and (not isinstance(uids, list) or len(uids) > 1000 or not all(
+            isinstance(u, int) and not isinstance(u, bool) and 0 <= u < 2 ** 32 for u in uids)):
+        raise ApiError(400, "uid must be a uid or a list of them (0 to 4294967295)", "bad_request")
+    return uids or None
 
 def _carve(session, opts, log, job=None):
     """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused), a
@@ -400,6 +410,7 @@ class Analyses:
                         else exclude)
             if not isinstance(body.get("earlier_files", True), bool):
                 raise ApiError(400, "earlier_files must be true or false", "bad_request")
+            opts.update(uids=_ext_deleted_uids(body.get("uid")))
             opts.update(after=text("after"), before=text("before"), names=strings("name"),
                         exclude=strings("exclude"), no_earlier_files=body.get("earlier_files", True) is False)
         elif kind == "owner":

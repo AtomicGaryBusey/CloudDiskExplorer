@@ -5663,6 +5663,10 @@ them (`summary.excluded`). Each inode's row counts the earlier files of its numb
 `--no-earlier-files` leaves those rows out (up to 16 an inode), said in a note. In the API: `exclude` (a glob or a
 list) and `earlier_files: false` (feature `ext-deleted-exclude`).
 
+`--uid N` (repeatable) keeps only inodes whose owner is N, before any of their data is read: the web server's
+`www-data` (33) without PostgreSQL's churn. A note counts those left out (`summary.other_owner`). In the API: `uid`
+(a uid or a list; feature `ext-deleted-uid`).
+
 `deleted` holds a time or nothing. A file deleted while still open is put on the orphan list, where the inode's
 deletion-time field links to the next orphan's inode instead: then `deleted` is empty and `orphan_next_inode` holds
 that inode number.
