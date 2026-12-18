@@ -135,6 +135,16 @@ def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monke
     cut = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert [r["command"] for r in cut if r["user"] == "x"] == ["whoami"]
     assert all(r["likely_run"] is None for r in cut)
+    # our commit security review of 5306a5a3: "nmap" resolving to NMAP.EXE and NMAP.COM, "nmap.exe" to NMAP.EXE
+    # alone, are keys that share an entry: the lines of one are runs the other's count leaves out, so none is paired
+    monkeypatch.setattr(pshistory, "MAX_COMMANDS", 10000)
+    (tmp_path / "d").mkdir()
+    session = _session(tmp_path / "d", monkeypatch, {base: b"nmap -sn a\nnmap.exe -A b\n"})
+    both = [{"executable": "NMAP.EXE", "run_count": 1, "run_times": ["2021-04-28T17:10:00Z"]},
+            {"executable": "NMAP.COM", "run_count": 1, "run_times": ["2021-04-28T17:30:00Z"]}]
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=both))
+    rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert all(r["likely_run"] is None for r in rows)
 
 def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path, monkeypatch):
     import types

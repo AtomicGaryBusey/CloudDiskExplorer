@@ -8259,7 +8259,11 @@ def run_ps_history(session, opts, log) -> Result:
                 if seen is not None and whole:
                     mine = uses.get(tuple(seen[0]), [])
                     times = sorted(seen[2])
-                    if len({s for s, _ in mine}) == 1 and len(mine) == seen[1] == len(times):
+                    # no other set of entries sharing one with these ("nmap" can be NMAP.EXE and NMAP.COM, "nmap.exe"
+                    # NMAP.EXE alone): their lines would be runs of the same entries, uncounted here (our commit
+                    # security review of 5306a5a3)
+                    overlapping = any(set(key) & set(seen[0]) for key in uses if key != tuple(seen[0]))
+                    if not overlapping and len({s for s, _ in mine}) == 1 and len(mine) == seen[1] == len(times):
                         k = mine.index((source, place))
                         likely = (f"{times[k]}: an inference, as this is its {k + 1} of {len(mine)} lines in the "
                                   f"only history that runs it, and Prefetch counts {len(times)} runs, each time kept")

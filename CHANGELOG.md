@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ps-history: no likely_run where programs share a Prefetch entry (2026-12-18)
+- **Fixed (commit security review of 5306a5a3):** a bare `nmap` can be `NMAP.EXE` or `NMAP.COM`, and `nmap.exe` is
+  `NMAP.EXE` alone. Their lines were counted apart, so one could be paired with a run the other's lines share. No
+  line is paired where another set of entries shares one with its own.
+
 ### ps-history: likely_run counted by Prefetch's entries, and only over whole histories (2026-12-18)
 - **Fixed (commit security review of 83a8f8a4):** a program's lines were counted by its name as written, so
   `nmap` and `nmap.exe` were two programs, and a run could be paired with the wrong line. A live and a deleted
