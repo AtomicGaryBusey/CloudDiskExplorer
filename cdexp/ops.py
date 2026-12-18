@@ -5770,6 +5770,10 @@ def run_text_logs(session, opts, log) -> Result:
                 try:            # a crafted year near 1 or 9999 has no UTC (the commit review of 4c0134b7)
                     ln.time_ns = zoneofrecord.wall_to_utc_ns(calendar.timegm(naive.timetuple()) * 1_000_000_000, rz)
                 except (OverflowError, ValueError, OSError):
+                    ln.time_ns = None
+                if ln.time_ns is None:
+                    # wall_to_utc_ns gives None there now, not an error (the engineering review's D-207): the note
+                    # was set only on an error, and went missing (the Mac's whole CI run at 98245149)
                     ln.note = "its date has no UTC time (outside the years a clock can show)"
         if rz is None:
             notes_set.add("mIRC lines: no zone of record for this volume (set one with `cdexp zone`), so their times "
