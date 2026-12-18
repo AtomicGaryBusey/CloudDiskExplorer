@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: the orphan list's link in its own column (2026-12-17)
+- **Changed:** `deleted` holds a time or nothing. An inode on the orphan list (a file deleted while still open) gave
+  text there ("on the orphan list (deleted while open): next orphan inode 13"); its `deleted` is now empty and the
+  new `orphan_next_inode` column has the inode number, on its row and on an earlier file's. The MCP server's round
+  r1217.
+
 ### UDF: the root folder's own times (2026-12-17)
 - **Fixed:** on a UDF disc, `stat /` gave every time empty: the root folder's file entry holds its times as any
   folder's does, and they were not read. They are, and the index keeps them (a volume indexed before keeps its empty

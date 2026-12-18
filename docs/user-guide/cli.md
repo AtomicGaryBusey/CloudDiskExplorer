@@ -5663,6 +5663,10 @@ them (`summary.excluded`). Each inode's row counts the earlier files of its numb
 `--no-earlier-files` leaves those rows out (up to 16 an inode), said in a note. In the API: `exclude` (a glob or a
 list) and `earlier_files: false` (feature `ext-deleted-exclude`).
 
+`deleted` holds a time or nothing. A file deleted while still open is put on the orphan list, where the inode's
+deletion-time field links to the next orphan's inode instead: then `deleted` is empty and `orphan_next_inode` holds
+that inode number.
+
 `--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
 checked by its UUID, as for [`ext-journal`](#ext-journal).
 

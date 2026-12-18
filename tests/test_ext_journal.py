@@ -401,7 +401,9 @@ def test_orphan_list_link_is_not_a_time_and_names_are_merged_over_copies():
     slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
     struct.pack_into("<I", data, slot + 0x14, 13)
     row = _run(data, "ext-deleted")[0][0]
-    assert row["deleted"] == "on the orphan list (deleted while open): next orphan inode 13"
+    # on the orphan list: no deletion time, and the next orphan's inode in its own column, never text among times
+    # (the MCP server's round r1217)
+    assert row["deleted"] is None and row["orphan_next_inode"] == 13
     # its only name, first seen after the inode's file was made: its own (no deletion time to place a copy before)
     assert "notes.txt [likely its name when deleted] (dir block" in row["names"] and \
         "sequence 5 to 6 in 2 copies" in row["names"]

@@ -10041,7 +10041,7 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
-                       "names_now", "earlier_files_count"]
+                       "names_now", "earlier_files_count", "orphan_next_inode"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
@@ -10378,6 +10378,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
                    "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
                    "size": size, "links": inode["links"], "deleted": _ext_dtime(dtime) if dtime else None,
+                   "orphan_next_inode": inode["dtime"] if orphan else None,
                    "modified": _ext_time(inode["mtime"]), "changed": _ext_time(inode["ctime"]),
                    "accessed": _ext_time(inode["atime"]), "created": _ext_time(inode["crtime"]),
                    "likely_name": extdeleted.name_text(name) if name is not None else None,
@@ -10635,12 +10636,14 @@ def run_ext_deleted(session, opts, log) -> Result:
             # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
             # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
             others = list(earlier_files(number, now))
+            orphaned = bool(now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"])
             yield {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
                    "gid": now["gid"], "size": None if size is None else now["size"], "links": now["links"],
-                   # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime
-                   "deleted": f"on the orphan list (deleted while open): next orphan inode {now['dtime']}"
-                   if now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"]
-                   else _ext_dtime(now["dtime"]),
+                   # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime:
+                   # then `deleted` is empty and orphan_next_inode has the link, never text in a time column (the
+                   # MCP server's round r1217: ext-deleted mixed times and text)
+                   "deleted": None if orphaned else _ext_dtime(now["dtime"]),
+                   "orphan_next_inode": now["dtime"] if orphaned else None,
                    "modified": _ext_time(now["mtime"]), "changed": _ext_time(now["ctime"]),
                    "accessed": _ext_time(now["atime"]), "created": _ext_time(now["crtime"]),
                    "inode_in_use": layout.inode_in_use(number),
