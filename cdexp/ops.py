@@ -8990,7 +8990,7 @@ def run_webapps(session, opts, log) -> Result:
 
 
 PACKAGE_COLUMNS = ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status",
-                   "commandline", "requested_by", "note"]
+                   "installed_now", "commandline", "requested_by", "note"]
 PACKAGE_LOGS = __import__("re").compile(r"(?i)^/var/log/(?:dpkg\.log|apt/history\.log)(?:\.\d+)?(?:\.gz)?$")
 
 
@@ -9039,6 +9039,7 @@ def run_packages(session, opts, log) -> Result:
     def rows(result):
         listed, times_seen, capped = 0, set(), False
         in_status: dict = {}            # package -> dpkg's Status, when dpkg's status was read
+        live_dpkg = any(p == "/var/lib/dpkg/status" and not r["deleted"] for p, r in sources)
         last_seen: dict = {}            # package -> (UTC ns, action, log, version) of the logs' latest record of it
         for path, row in sources:
             name = path.rsplit("/", 1)[1]
@@ -9089,10 +9090,17 @@ def run_packages(session, opts, log) -> Result:
                         problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
                         capped = True
                         break
+                    # whether the package is installed now, on every row (the MCP server's round r1218: the logs'
+                    # rows had to be matched to the status by hand): by the live dpkg status, read first; an rpm
+                    # database lists only installed ones; null where neither was read
+                    pkg = item.get("package")
+                    now = (True if name == "rpmdb.sqlite" or path.endswith("/rpm/Packages") else
+                           (in_status.get(pkg) or "").endswith(" installed") if live_dpkg and pkg else None)
                     yield {"source": path, "time": packages.utc_text(item.get("time")),
                            "time_local": item.get("time_local"), "action": item.get("action"),
-                           "package": item.get("package"), "arch": item.get("arch"), "version": item.get("version"),
+                           "package": pkg, "arch": item.get("arch"), "version": item.get("version"),
                            "old_version": item.get("old_version"), "status": item.get("status"),
+                           "installed_now": now,
                            "commandline": item.get("commandline"), "requested_by": item.get("requested_by"),
                            "note": item.get("note")}
             except Exception as exc:
@@ -9119,8 +9127,8 @@ def run_packages(session, opts, log) -> Result:
                     break
                 yield {"source": "(dpkg's status and the logs)", "time": packages.utc_text(when), "time_local": None,
                        "action": f"state now: {state}", "package": package, "arch": None, "version": version,
-                       "old_version": None, "status": status, "commandline": None, "requested_by": None,
-                       "note": f"the logs' last record of it: {action} ({where})"}
+                       "old_version": None, "status": status, "installed_now": False, "commandline": None,
+                       "requested_by": None, "note": f"the logs' last record of it: {action} ({where})"}
         result.summary.update(files=len(sources), rows=listed, problems=len(problems), installs_by_hand=len(typed),
                               not_installed_now=gone)
         if gone:

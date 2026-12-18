@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### packages: whether each package is installed now (2026-12-18)
+- **Added:** `installed_now` on every row, the logs' too: by the live dpkg status (true for an installed package,
+  false otherwise), true for an rpm database's rows, null where neither was read. The logs' rows had to be matched to
+  the status by hand. The MCP server's round r1218.
+
 ### ext: inode_fields' deletion time read (2026-12-18)
 - **Added:** a name sharing its inode with others gives that inode's `dtime` as a time too (`deleted`), beside the
   raw seconds, or as `orphan_next_inode` on an unlinked inode whose value is below any real deletion time (1990). A raw

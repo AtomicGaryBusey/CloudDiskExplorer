@@ -127,6 +127,10 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     assert now["oldtool"]["time"] == "2016-04-21T09:00:00Z" and "remove (/var/log/dpkg.log)" in now["oldtool"]["note"]
     assert now["curl"]["action"] == "state now: not in dpkg's status (purged, or its record lost)"
     assert result.summary["not_installed_now"] == 5
+    # whether each package is installed now, on every row, by the live status (the MCP server's round r1218)
+    assert {r["package"]: r["installed_now"] for r in status} == {"eggdrop": True, "oldtool": False}
+    assert log[0]["installed_now"] is True and log[2]["installed_now"] is False      # eggdrop; oldtool, removed
+    assert all(r["installed_now"] is False for r in now.values())
 
 
 def test_rpm_sqlite(tmp_path, monkeypatch):
@@ -141,6 +145,7 @@ def test_rpm_sqlite(tmp_path, monkeypatch):
     (row,) = list(ops.run_packages(session, types.SimpleNamespace(), lambda m: None).rows)
     assert (row["package"], row["version"], row["arch"], row["time"]) == (
         "openssh-server", "8.7p1-34.el9", "x86_64", "2022-08-08T23:06:40Z")
+    assert row["installed_now"] is True                      # an rpm database lists only installed packages
 
 
 @pytest.mark.parametrize("blob", [b"", struct.pack(">II", 10**6, 0), struct.pack(">II", 1, 4) + bytes(16)])
