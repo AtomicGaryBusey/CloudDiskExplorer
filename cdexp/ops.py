@@ -2449,6 +2449,7 @@ def run_browser_history(session, opts, log) -> Result:
             raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
         windows = clock_windows(session, log)
         unknown = clock_unknown(windows)
+        measured = measured_session(session, log)
         columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
         tally = collections.Counter()
 
@@ -2464,7 +2465,11 @@ def run_browser_history(session, opts, log) -> Result:
                         tally["ambiguous" if fixed is None else "corrected"] += 1
                     if key == "time" and fixed is not None and said:
                         r["time_corrected"] = cli._time_full(fixed, nine=True)[:-4] + "Z"
-                if not notes and unknown and r["time"]:
+                offered = measured_note(measured, cli._when(r["time"]) if r["time"] else None) if not notes else None
+                if offered:
+                    notes.append(f"time: {offered}")
+                    tally["measured session"] += 1
+                elif not notes and unknown and r["time"]:
                     notes.append(f"time: {unknown}")
                     tally["not known"] += 1
                 r["clock_note"] = "; ".join(notes) or None
@@ -8348,6 +8353,8 @@ def run_clock_changes(session, opts, log) -> Result:
         events.sort(key=lambda e: e[0])
         times = [e[0] for e in events]
         boots = [at for at, what, *_ in events if what in STARTS]
+        if boots:
+            result.summary["last_boot"] = _ns_text(max(boots))     # the session guest_clock measures, from here
         boot_records: dict = {}          # log path: [(record number, UTC ns)] of its boots, in record order
         for at, what, _, path, record in events:
             if what in STARTS and record is not None:
@@ -12627,6 +12634,40 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}
 
 
+def measured_session(session, log=lambda message: None) -> dict | None:
+    """For an inner image (a virtual disk inside another source) whose guest logged a boot and recorded a shutdown:
+    the last session, from that boot to the shutdown, and guest_clock's offset for it (the guest's ShutdownTime less
+    the host file's last write). An anchor for that one session, offered beside its times, never applied (the
+    owner's choice of 2026-12-17, on the MCP server's round r1217). None otherwise."""
+    from . import winsys
+
+    source = getattr(session, "source", None)
+    outer = cli.outer_modified(source) if isinstance(source, str) else None
+    if not outer:
+        return None
+    try:
+        found = winsys.find_system(session.volume, session.disk, session.index)
+        shutdown = next((f.get("shutdown_time") for f in found if f.get("shutdown_time") is not None), None)
+        boot = run_clock_changes(session, None, log).summary.get("last_boot")
+    except Exception:
+        return None
+    anchor = cli.guest_clock(shutdown, outer)
+    start = cli._when(boot) if boot else None
+    if anchor is None or start is None or not start < int(shutdown):
+        return None
+    return {"from": start, "until": int(shutdown), "offset_ns": anchor["offset_seconds"] * 10**9,
+            "said": f"guest_clock: {anchor['offset_seconds']:+d} s at the shutdown, against {anchor['host_file']}"}
+
+
+def measured_note(measured: dict | None, ns) -> str | None:
+    """For a time inside the measured last session: the offset offered, and the time it would give. None outside."""
+    if not measured or ns is None or not measured["from"] <= ns <= measured["until"]:
+        return None
+    return (f"in the last session ({_ns_text(measured['from'])} to its shutdown, {_ns_text(measured['until'])}), "
+            f"whose clock was measured ({measured['said']}): offered, not applied: "
+            f"{_ns_text(ns - measured['offset_ns'])} if that offset held the whole session")
+
+
 def clock_windows(session, log=lambda message: None) -> list[dict]:
     """The stretches of time this volume's Windows wrote on a clock a large change later set back (clock-changes'
     wrong_since to old_time), each with its error and its part the clock ran twice. A clock e seconds fast wrote
@@ -12709,6 +12750,7 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     windows = clock_windows(session, log)
     unknown = clock_unknown(windows)
+    measured = measured_session(session, log)
     tally = collections.Counter()
     for r in rows:
         notes = []
@@ -12723,7 +12765,12 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
                     tally["ambiguous" if fixed is None else "corrected"] += 1
                 if key == keys[0] and not isinstance(values, list) and fixed is not None and said:
                     r["time_corrected"] = cli._time_full(fixed)
-        if not notes and unknown and r.get(keys[0]):
+        offered = measured_note(measured, cli._when(r[keys[0]]) if isinstance(r.get(keys[0]), str) and r.get(keys[0])
+                                else None) if not notes else None
+        if offered:
+            notes.append(f"{keys[0]}: {offered}")
+            tally["measured session"] += 1
+        elif not notes and unknown and r.get(keys[0]):
             notes.append(f"{keys[0]}: {unknown}")
             tally["not known"] += 1
         r["clock_note"] = "; ".join(notes) or None

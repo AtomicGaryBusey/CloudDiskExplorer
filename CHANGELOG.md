@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### --clock-corrected: a virtual disk's measured last session offered beside its times (2026-12-17)
+- **Added:** for a virtual disk inside another source (an `inner:` image), `--clock-corrected` now finds its last
+  session (its last logged boot to the guest's ShutdownTime) and the offset `system`'s guest_clock measures for it
+  (the shutdown against the host file's last write). Each time in that session says so in clock_note, with the time
+  that offset would give if it held the whole session: offered, never applied (`time_corrected` stays for logged
+  corrections). summary.clock_corrected counts them as "measured session". The owner's choice; the MCP server's round
+  r1217.
+
 ### --clock-corrected: a time outside every known wrong-clock stretch says the clock there is not known (2026-12-17)
 - **Changed:** with `--clock-corrected` (browser-history, timeline, evtx, prefetch), a time outside every stretch the
   volume's logs show on a wrong clock came with no note, though the same volume shows the clock off elsewhere: on a

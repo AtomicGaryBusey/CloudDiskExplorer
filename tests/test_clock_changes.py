@@ -739,3 +739,28 @@ def test_a_step_at_a_boot_beside_a_logged_change_says_what_it_most_likely_is(mon
     (line,) = [v for v in result.summary["verdicts"] if "may have been written" in v]
     assert "its low side is 5.0 s before System log, Kernel-General 1 (record 4) set the clock forward 18002 s" in line
     assert "most likely the clock came up slow at the boot" in line
+
+
+def test_the_measured_last_session_is_offered_never_applied(monkeypatch):
+    """The owner's choice of 2026-12-17 (the MCP server's round r1217: a VM on a USB drive, guest_clock measured
+    about 3 h fast): for an inner image, the last session, from its last boot to the guest's ShutdownTime, carries
+    guest_clock's offset as an offer beside each of its times, never applied; a time outside it gets none, and a
+    source that is not an inner image has no measured session."""
+    from cdexp import cli, winsys
+
+    boot, shutdown = "2012-07-03T18:00:00Z", cli._when("2012-07-03T21:00:00Z")
+    session = types.SimpleNamespace(source="inner:usb:/VM.vmdk", volume=None, disk=None, index=None)
+    real = cli.outer_modified
+    monkeypatch.setattr(cli, "outer_modified", lambda source: {"modified": shutdown - 10_794 * 10**9,
+                                                                "volume": "0", "path": "/VM.vmdk", "fs_type": "ntfs"}
+                        if source.startswith("inner:") else real(source))
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": shutdown}])
+    monkeypatch.setattr(ops, "run_clock_changes",
+                        lambda s, o, l: types.SimpleNamespace(summary={"last_boot": boot}, rows=[]))
+    measured = ops.measured_session(session)
+    assert measured["offset_ns"] == 10_794 * 10**9 and measured["from"] == cli._when(boot)
+    inside = ops.measured_note(measured, cli._when("2012-07-03T20:00:00Z"))
+    assert "offered, not applied: 2012-07-03T17:00:06" in inside and "guest_clock: +10794 s" in inside
+    assert ops.measured_note(measured, cli._when("2012-07-05T21:10:00Z")) is None
+    session.source = "/images/plain.E01"
+    assert ops.measured_session(session) is None
