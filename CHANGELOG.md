@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: Chrome's searches kept in the URL's fragment (2026-12-18)
+- **Fixed:** a search run on Google's own page in Chrome (`https://www.google.com/#q=...`, Google Instant) had no
+  search row: Chrome keeps only address-bar searches in `keyword_search_terms`, and cdexp derived no search from
+  Chrome's visits. Such a search is now derived from its visit (`search_from` says "decoded from the visit's URL"),
+  unless a keyword row gives the same URL and terms. The MCP server's round r1217 (the Data Leakage PC).
+
 ### UDF: a deleted name listed alone says why, and where its times are (2026-12-18)
 - **Changed:** a deleted UDF name whose file entry is gone (its address cleared, or the entry reused) is listed with a
   note: why it has no times, and that `udf-history` reads the disc's earlier directory versions for its times, its

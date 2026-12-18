@@ -1086,3 +1086,32 @@ def test_the_clock_is_said_not_known_only_where_the_volume_shows_it_wrong_somewh
                               {"error": -60 * 10**9, "log": "System", "inferred": True}])
     assert said.startswith("the clock here is not known") and "+10794 s, logged in System" in said
     assert said.endswith("not corrected")
+
+
+def test_a_chrome_search_in_the_url_fragment_is_derived_from_its_visit(tmp_path):
+    """The MCP server's round r1217 (Data Leakage PC): search_terms was empty on every Chrome search run on Google's
+    page itself (https://www.google.com/#q=...): Chrome keeps only address-bar searches in keyword_search_terms, and
+    cdexp derived none from Chrome's visits. A fragment search is derived from its visit; the keyword table's search
+    (whose terms are in the query) is not given twice, and a query-only results page with no keyword row is not
+    derived (Chrome's own table speaks for those)."""
+    path = tmp_path / "History"
+    make_chrome(path)
+    con = sqlite3.connect(path)
+    con.execute("INSERT INTO urls VALUES (3,'https://www.google.com/#q=security+checkpoint+cd-r','',1,0,?,0)",
+                (WEBKIT + 70_000_000,))
+    con.execute("INSERT INTO urls VALUES (4,'https://www.google.com/search?q=no+keyword+row','',1,0,?,0)",
+                (WEBKIT + 80_000_000,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (4,3,?,0,?)",
+                (WEBKIT + 70_000_000, 0 | 0x30000000))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (5,4,?,0,?)",
+                (WEBKIT + 80_000_000, 0 | 0x30000000))
+    con.commit()
+    con.close()
+    _, events, _ = _read(path, kinds=["search"])
+    by_terms = {}
+    for e in events:
+        by_terms.setdefault(e.search_terms, []).append(e)
+    assert set(by_terms) == {"cdexp forensics", "security checkpoint cd-r"}
+    assert len(by_terms["cdexp forensics"]) == 1
+    (fragment,) = by_terms["security checkpoint cd-r"]
+    assert fragment.search_from == "decoded from the visit's URL: www.google.com's q parameter, in the fragment"

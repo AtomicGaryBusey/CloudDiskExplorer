@@ -304,15 +304,19 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
     if db is None or kind is None:
         return None, []
     reader = {"chromium": _chromium, "firefox": _firefox, "safari": _safari, "webcache": _webcache}[kind]
+    fragment_only = False
     if kind == "chromium":
-        derive = False                            # its own keyword_search_terms give the searches
+        # its own keyword_search_terms give the searches typed in the address bar; a search run on the results page
+        # itself (Google Instant: #q= in the fragment) is in no keyword row, and is derived from its visit (the MCP
+        # server's round r1217: search_terms empty on every such Chrome row of the Data Leakage PC)
+        fragment_only = True
     events = []
     try:
         events = list(reader(db, notes, wanted | {"visit"} if derive else wanted))
     except Exception as exc:
         notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
     try:
-        return kind, _finish(events, wanted, derive)
+        return kind, _finish(events, wanted, derive, fragment_only)
     except Exception as exc:
         notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
         return kind, []
@@ -343,15 +347,20 @@ def searches_once(events: list[Event]) -> list[Event]:
     return out
 
 
-def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event]:
+def _finish(events: list[Event], wanted: set, derive: bool = True, fragment_only: bool = False) -> list[Event]:
     """The events cleaned, with a search for each visit to a search engine's results (when searches are wanted and
-    the history has no search table of its own), only the kinds wanted, sorted by time."""
+    the history has no search table of its own; with fragment_only, a search kept in the URL's fragment that no
+    search row of the history's own gives already), only the kinds wanted, sorted by time."""
     for e in events:
         _clean(e)
     if derive and "search" in wanted:
         found = []
+        given = {(e.url, (e.search_terms or "").casefold().strip()) for e in events if e.kind == "search"}
         for e in events:
             terms, where = search_match(e.url) if e.kind == "visit" else (None, None)
+            if terms and fragment_only and (not (where or "").endswith("fragment")
+                                            or (e.url, terms.casefold().strip()) in given):
+                continue
             if terms:
                 found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
                                    transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns,
