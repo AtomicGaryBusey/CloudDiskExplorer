@@ -8250,6 +8250,13 @@ def run_ps_history(session, opts, log) -> Result:
                 found_runs = ran(program) if program and kind == "program" else None
                 if found_runs is not None:
                     uses.setdefault(tuple(found_runs[0]), []).append((source, place))
+        # which keys share an entry with another, found once by an index of entry -> keys (a scan of every key per
+        # line was quadratic in a crafted history's lines: our commit security review of 7a0359fa)
+        keys_of: dict = {}
+        for key in uses:
+            for name in key:
+                keys_of.setdefault(name, set()).add(key)
+        shared = {key for key in uses if any(len(keys_of[name]) > 1 for name in key)}
         for source, row, listed, more in files:
             path = source[0]
             for place, (line, command) in enumerate(listed):
@@ -8262,7 +8269,7 @@ def run_ps_history(session, opts, log) -> Result:
                     # no other set of entries sharing one with these ("nmap" can be NMAP.EXE and NMAP.COM, "nmap.exe"
                     # NMAP.EXE alone): their lines would be runs of the same entries, uncounted here (our commit
                     # security review of 5306a5a3)
-                    overlapping = any(set(key) & set(seen[0]) for key in uses if key != tuple(seen[0]))
+                    overlapping = tuple(seen[0]) in shared
                     if not overlapping and len({s for s, _ in mine}) == 1 and len(mine) == seen[1] == len(times):
                         k = mine.index((source, place))
                         likely = (f"{times[k]}: an inference, as this is its {k + 1} of {len(mine)} lines in the "

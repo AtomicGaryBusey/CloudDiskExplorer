@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ps-history: the overlap check found once (2026-12-18)
+- **Fixed (commit security review of 7a0359fa):** the check for programs sharing a Prefetch entry scanned every
+  program for every line, quadratic in a crafted history's lines. The programs that share one are found once,
+  by an index of entries: 20,000 programs in a fraction of a second.
+
 ### ps-history: no likely_run where programs share a Prefetch entry (2026-12-18)
 - **Fixed (commit security review of 5306a5a3):** a bare `nmap` can be `NMAP.EXE` or `NMAP.COM`, and `nmap.exe` is
   `NMAP.EXE` alone. Their lines were counted apart, so one could be paired with a run the other's lines share. No
