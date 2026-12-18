@@ -141,6 +141,27 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261218: 5ac6d251 (named 2026-12-18)
+
+The fourteenth named build: the MCP server's evaluation round r1218 so far (the owner's picks: Internet Explorer's
+local times by the zone in force when written, clock sessions, the unpaired USB volume's evidence, mail's store
+numbers, exFAT's writer offsets, the Linux items to logins `--remote`), the rest of round r1217's chosen groups, and
+the engineering review's lows since `stable-20261217` (batches 21 to 24 and more). Commit
+`5ac6d2512b83b84938fce7c117160cac56497629`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,767 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261217`'s | 596 of 596 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 56 min (suite 32) |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,765 passed, 0 failed, 0 errors, 50 skips (one new: the runs folder's POSIX modes), 0 ResourceWarnings | 15 reports, all met or partly met; 159 outcomes the same | 596 of 596 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed, 2 skipped each (POSIX modes; the dangling-link half); both installs passed | 90 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+| Linux ARM64 | 2 | (pending) | | | | | |
+
+**Its pair** is the MCP server's main at `4d5836a`, whose tier 1 passed against this build on macOS (7,791 passed, 39
+skipped, 0 failed); its tag follows the MCP session's own Windows x64 run. Carving is refused there unless
+`CDEXP_MCP_CARVE=1`.
+
+Not verified: what no run covered (the cloud commands against live accounts).
+
 ### stable-20261217: b12eefda (named 2026-12-17)
 
 The thirteenth named build: the MCP server's evaluation round r1217, the owner's picks (clock verdicts and
