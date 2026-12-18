@@ -651,3 +651,16 @@ def test_a_fat16_folders_reserved_high_word_does_not_hide_it_as_a_parent(env, wi
     rows = [json.loads(line) for line in _out(capsysbinary).splitlines()]
     planted = [r for r in rows if r["directory"] == f"orphan@{orphan}"]
     assert planted and all(r["parent"] == "/System Volume Information" for r in planted), rows
+
+
+def test_cp_says_a_named_entrys_notes_once(env, windows, tmp_path, capsysbinary):
+    """The engineering review's D-709: cmd_cp looked each named path up a second time to keep a deleted one named
+    explicitly, so the notes of its lookup (here: a directory entry the index lacks, decoded where it is) were logged
+    twice."""
+    image = windows / "winorph.vhd"
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    at = [json.loads(line) for line in _out(capsysbinary).splitlines()][1]["entry_offset"]
+    cli.main(["cp", "-o", str(tmp_path / "out"), str(image), f"@{at}"])
+    err = capsysbinary.readouterr().err.decode()
+    assert err.count("not in the index") == 1, err
+    assert (tmp_path / "out").is_dir()

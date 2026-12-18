@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### cp: a named entry's notes said once (2026-12-18)
+- **Fixed (engineering review D-709):** `cp` looked each path it was given up twice, so the notes of that lookup ("N
+  entries share this path", a directory entry the index lacks) were logged twice.
+
 ### A written path equal to its default is kept (2026-12-18)
 - **Fixed (engineering review D-704, its other part):** on Python before 3.12, a value written after the options went to
   any optional positional still equal to its default, so `cdexp ls DISK / -l extra` listed `extra` in place of the

@@ -5150,8 +5150,10 @@ def cmd_cp(args):
     passphrase = _seal_begin(args)
     session = Session(args)
     targets = []
+    named = set()       # the entries named, each looked up once: its notes ("N entries share this path") said once
     for path in args.paths:
         entry, stream, attr_type = session.entry_and_stream(path)
+        named.add(entry["id"])
         if attr_type is not None:
             raise SystemExit("cp copies files and data streams; use cat for other NTFS attributes")
         if entry["kind"] in ("dir", "junction") and not stream:
@@ -5166,8 +5168,8 @@ def cmd_cp(args):
             targets.extend(_with_streams([entry], streams=not args.no_streams, fs_type=session.volume.fs_type))
     if not args.deleted:
         # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
-        # explicitly (a path or @N) is always copied.
-        named = {session.entry_and_stream(path)[0]["id"] for path in args.paths}
+        # explicitly (a path or @N) is always copied. (Looked up again here, each named path's notes were logged
+        # twice: the engineering review's D-709.)
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
     failed = _export(session, targets, Path(args.output), note="cp")
     session.close()
