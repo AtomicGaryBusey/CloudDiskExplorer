@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### system on Linux: a log's time out of range (2026-12-17)
+- **Fixed (commit security review of ab8ce8bf):** a crafted log file's modified time out of range, or before 1970
+  on Windows, stopped the whole Linux system summary when a boot's year was worked out from it. The year is then not
+  known, and the summary goes on.
+
 ### system on Linux: wtmp's boots (2026-12-17)
 - **Added:** wtmp's boot records (what `last` shows as "reboot") are listed with the kernel logs' boots, in UTC with
   their year, the kernel from the record. A boot the kernel logs no longer hold was missing: the OSDFCon web server's

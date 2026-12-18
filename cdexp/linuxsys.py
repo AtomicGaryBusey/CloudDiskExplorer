@@ -124,6 +124,21 @@ MONTHS = {m: n for n, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", 
                                       "Dec"), 1)}
 
 
+EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+def _utc(ns) -> datetime.datetime | None:
+    """A time in nanoseconds as a UTC datetime, or None where there is none or it is out of datetime's range: a
+    crafted inode's time, without the platform's gmtime (Windows refuses times before 1970), never stops the summary
+    (our commit security review of ab8ce8bf)."""
+    if ns is None:
+        return None
+    try:
+        return EPOCH + datetime.timedelta(microseconds=int(ns) // 1000)
+    except (OverflowError, ValueError, TypeError):
+        return None
+
+
 def boot_year(logged: str | None, mtime_ns) -> tuple[int | None, str | None]:
     """A boot line's year and where it comes from: in the line (rsyslog's ISO form); else syslog's "May  4 17:40:01",
     which has none, in the year of the log file's last write, or the year before where the line's month and day
@@ -133,9 +148,9 @@ def boot_year(logged: str | None, mtime_ns) -> tuple[int | None, str | None]:
         return None, None
     if logged[:4].isdigit():
         return int(logged[:4]), "in the line"
-    if not mtime_ns:
+    written = _utc(mtime_ns)
+    if written is None:
         return None, None
-    written = datetime.datetime.fromtimestamp(mtime_ns / 1e9, datetime.timezone.utc)
     month, day = MONTHS.get(logged[:3]), int(logged[4:6])
     if month is None:
         return None, None
@@ -167,7 +182,9 @@ def _wtmp_boots(volume, disk, index, finding: dict, notes: list) -> None:
             if len(finding["boots"]) >= MAX_BOOTS:
                 finding["boots_count"] += 1
                 continue
-            when = datetime.datetime.fromtimestamp(rec.time_ns // 1_000_000_000, datetime.timezone.utc)
+            when = _utc(rec.time_ns)
+            if when is None:
+                continue
             boot = {"logged": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "host": None, "kernel": rec.host,
                     "log": row["path"], "year": when.year, "year_from": "in the record (wtmp's times are UTC)",
                     "also_in": []}
