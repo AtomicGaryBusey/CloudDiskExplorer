@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: one verdict for a change both logs recorded (2026-12-17)
+- **Fixed:** a clock change logged in both the System log (Kernel-General 1) and the Security log (4616) gave two
+  verdicts for one stretch, the same seconds fast. It is one verdict now, naming the other record, and the other
+  log's start of the wrong clock where its boot gives another. On the Data Leakage PC, 9 verdicts (10 before). The
+  MCP server's round r1217; its other clock asks (steps at a boot read as ordering artefacts, rows in inferred
+  windows marked) are still open.
+
 ### browser-history: a Chrome search titled with another search's results says so (2026-12-17)
 - **Changed:** Chromium keeps one title per URL row, the page's last, so a search typed again in the same results
   page (Google Instant) leaves the earlier search titled with the later one's results ("intellectual property theft"

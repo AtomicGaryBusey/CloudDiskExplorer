@@ -626,3 +626,60 @@ def test_a_logged_window_is_applied_before_an_inferred_one(monkeypatch):
     fixed, said = ops.clock_fix(windows, cli._when("2024-03-01T12:00:00Z"))
     assert said.startswith("-3600 s (clock change, record 7)") and fixed == cli._when("2024-03-01T11:00:00Z")
     assert ops.clock_fix(windows, cli._when("2024-02-28T00:00:00Z"))[1].startswith("may be on a clock +777600 s fast")
+
+
+def test_one_change_logged_twice_is_one_verdict_naming_both_logs(monkeypatch):
+    """The MCP server's round r1217 (Data Leakage PC): a set-back logged by both System's Kernel-General 1 and
+    Security's 4616 gave two verdicts for one stretch, the same seconds fast, each from its own log's boot. One
+    verdict now, naming the other record, and the other log's start of the wrong clock where it differs."""
+    def at(hour, minute=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    change = {"OldTime": at(15), "NewTime": at(10)}
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+                event(1, "EventLog", 6005, at(12)), event(2, "Service Control Manager", 7036, at(13)),
+                event(3, "Microsoft-Windows-Kernel-General", 1, at(10), change)],
+            "/Windows/System32/winevt/Logs/Security.evtx": [
+                event(6, "Microsoft-Windows-Eventlog", 4608, at(11, 30)),
+                event(7, "Microsoft-Windows-Security-Auditing", 4616, at(10),
+                      {"PreviousTime": at(15), "NewTime": at(10)})]}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    fast = [v for v in result.summary.get("verdicts", []) if "18000 s fast" in v]
+    assert len(fast) == 1, result.summary.get("verdicts")
+    assert "also Security log, 4616 (record 7)" in fast[0] or "also System log, Kernel-General 1" in fast[0], fast
+
+
+def test_a_pair_whose_kept_record_has_no_start_still_gives_its_verdict(monkeypatch):
+    """The commit security review of dbb10424: the pair's merged twin was skipped whatever its partner held, so when
+    only the twin's log dated the wrong clock (a boot logged there and not in the other), no verdict was given. It is
+    built from the record that has the start."""
+    def at(hour, minute=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    # System's own boot comes after its change in record order, so System dates no start; Security, with no boots
+    # of its own, takes the boots by time and dates one
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+                event(3, "Microsoft-Windows-Kernel-General", 1, at(10), {"OldTime": at(15), "NewTime": at(10)}),
+                event(4, "EventLog", 6005, at(12))],
+            "/Windows/System32/winevt/Logs/Security.evtx": [
+                event(7, "Microsoft-Windows-Security-Auditing", 4616, at(10),
+                      {"PreviousTime": at(15), "NewTime": at(10)})]}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = {r["record"]: r for r in result.rows}
+    assert rows[3]["also_in"] and rows[7]["also_in"]
+    assert rows[3]["wrong_since"] is None and rows[7]["wrong_since"], rows
+    fast = [v for v in result.summary.get("verdicts", []) if "18000 s fast" in v]
+    assert len(fast) == 1 and fast[0].startswith(f"times between {rows[7]['wrong_since']} "), result.summary["verdicts"]

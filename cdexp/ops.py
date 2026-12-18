@@ -8523,22 +8523,36 @@ def run_clock_changes(session, opts, log) -> Result:
         # A short verdict per stretch, in the words a report needs (the MCP server's rounds r1215 and r1216: still
         # asked, after both rounds turned wrong_since, slow_since and already_past_old into it by hand)
         verdicts = []
-        for c, old, new in changes:
-            if not c["large"] or old is None or new is None:
+        # One verdict for one change logged by both logs (System's Kernel-General 1 and Security's 4616; the MCP
+        # server's round r1217: two verdicts for one stretch). Built from whichever record of the pair dates the
+        # wrong clock (each from its own log's boot): a pair whose kept record has no start but whose twin has one
+        # still gets its verdict (the commit security review of dbb10424), naming both records, and the other's
+        # start where both have one and they differ. The twins found by a table, once (a scan per change was
+        # quadratic in the changes)
+        named = {f"{o['source']} (record {o['record']})": (o, j) for j, (o, _, _) in enumerate(changes)}
+        for k, (c, old, new) in enumerate(changes):
+            if not c["large"] or old is None or new is None or k in merged:
                 continue
-            by = f"{c['source']}, record {c['record']}"
-            if c.get("wrong_since") and new < old:
-                again = c.get("logged_again")
+            twin = named.get(c.get("also_in") or "", (None, None))[0]
+            twin = twin if twin is not c else None
+            dated = "wrong_since" if new < old else "slow_since"
+            basis = c if c.get(dated) or not (twin and twin.get(dated)) else twin
+            other = twin if basis is c else c
+            by = (f"{c['source']}, record {c['record']}" + (f"; also {c['also_in']}" if c.get("also_in") else ""))
+            if other is not None and other.get(dated) and other[dated] != basis.get(dated):
+                by += f"; by {other['source']}, from {other[dated]}"
+            if basis.get("wrong_since") and new < old:
+                again = basis.get("logged_again")
                 verdicts.append(
-                    f"times between {c['wrong_since']} and {c['old_time']} were written on a clock "
-                    f"{round((old - new) / 1e9)} s fast (set back by {by}): each reads that much later than the "
-                    f"real time" + ("" if again == 0 else
-                                    f"; except from {_ns_text(max(cli._when(c['wrong_since']), new))} to "
+                    f"times between {basis['wrong_since']} and {c['old_time']} were written on a clock "
+                    f"{round((old - new) / 1e9)} s fast (set back by {by}): each reads that much later "
+                    f"than the real time" + ("" if again == 0 else
+                                    f"; except from {_ns_text(max(cli._when(basis['wrong_since']), new))} to "
                                     f"{c['old_time']}, which the clock ran again after the change"
                                     + (f" ({again} record(s) logged then)" if again else "")
                                     + ": a time there may be either"))
-            elif c.get("slow_since") and new > old:
-                verdicts.append(f"times between {c['slow_since']} and {c['old_time']} were written on a clock "
+            elif basis.get("slow_since") and new > old:
+                verdicts.append(f"times between {basis['slow_since']} and {c['old_time']} were written on a clock "
                                 f"{round((new - old) / 1e9)} s slow (set forward by {by}): each reads that much "
                                 f"earlier than the real time")
         for c, old, new in sorted(steps, key=lambda t: t[2]):
