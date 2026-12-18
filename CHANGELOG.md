@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### A written path equal to its default is kept (2026-12-18)
+- **Fixed (engineering review D-704, its other part):** on Python before 3.12, a value written after the options went to
+  any optional positional still equal to its default, so `cdexp ls DISK / -l extra` listed `extra` in place of the
+  `/` written. The parser now tells a written value from its default, and such a command is refused as having an
+  argument too many.
+
 ### -o OUTPUT written whole, or an earlier file kept (2026-12-18)
 - **Fixed (engineering review D-704, its -o part):** `-o OUTPUT` was opened, and emptied, before the command ran, so a
   command that failed left an earlier OUTPUT empty. Output is now written to OUTPUT.partial beside it and put in its

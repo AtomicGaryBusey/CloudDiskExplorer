@@ -655,3 +655,19 @@ def test_output_is_written_whole_or_an_earlier_file_kept(env, capsys, fat_image,
     cli.main(["ls", "-o", str(out), "t", "/"])
     assert "Windows" in out.read_text(encoding="utf-8") and not (tmp_path / "listing.txt.partial").exists()
     capsys.readouterr()
+
+
+def test_a_written_path_equal_to_its_default_is_not_given_a_leftover():
+    """The engineering review's D-704: before Python 3.12, take_left_over_positionals gave a leftover value to any
+    optional positional whose value equalled its default, so `ls DISK / extra` read extra in place of the written
+    /. The parser tells a written value from its default (_NotGiven), and only the unwritten take leftovers."""
+    parser = cli.build_parser()
+    written = parser.parse_known_args(["ls", "t", "/"])[0]
+    assert written.path == "/" and not cli.take_left_over_positionals(parser, written, ["extra"], unset=set())
+    unwritten = parser.parse_known_args(["ls", "t"])[0]
+    assert cli.take_left_over_positionals(parser, unwritten, ["/Windows"], unset={"path"})
+    assert unwritten.path == "/Windows"
+    # the stand-in defaults never reach a command, and the parser's own defaults are put back
+    assert parser.parse_args(["ls", "t"]).path == "/"
+    ls = next(a for a in cli._command_parser(parser, written)._actions if a.dest == "path")
+    assert ls.default == "/"

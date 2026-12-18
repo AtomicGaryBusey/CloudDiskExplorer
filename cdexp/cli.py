@@ -7208,10 +7208,46 @@ class _Parser(argparse.ArgumentParser):
     (take_left_over_positionals)."""
 
     def parse_args(self, args=None, namespace=None):
-        parsed, extras = self.parse_known_args(args, namespace)
-        if extras and not take_left_over_positionals(self, parsed, extras):
+        # Each optional positional (nargs="?") defaults to a stand-in while parsing, so one the examiner wrote is told
+        # from one left at its default even when the two are equal: an explicit "/" (ls's default) was given a
+        # leftover value in its place (the engineering review's D-704)
+        changed = [(action, action.default) for p in _all_parsers(self) for action in p._actions
+                   if not action.option_strings and action.nargs == "?"]
+        for action, default in changed:
+            action.default = _NotGiven(action, default)
+        try:
+            parsed, extras = self.parse_known_args(args, namespace)
+        finally:
+            for action, default in changed:
+                action.default = default
+        unset = set()
+        for key, value in list(vars(parsed).items()):
+            if isinstance(value, _NotGiven):
+                default = value.default
+                setattr(parsed, key, self._get_value(value.action, default) if isinstance(default, str) else default)
+                unset.add(key)
+        if extras and not take_left_over_positionals(self, parsed, extras, unset):
             self.error(f"unrecognized arguments: {' '.join(extras)}")
         return parsed
+
+
+class _NotGiven:
+    """An optional positional's default while parsing (_Parser.parse_args): not given on the command line."""
+
+    def __init__(self, action, default):
+        self.action, self.default = action, default
+
+
+def _all_parsers(parser) -> list:
+    """`parser` and every subcommand's parser below it."""
+    found, todo = [], [parser]
+    while todo:
+        current = todo.pop()
+        found.append(current)
+        for action in current._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                todo.extend(p for p in action.choices.values() if p not in found and p not in todo)
+    return found
 
 
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
@@ -8650,7 +8686,7 @@ def _command_parser(parser, args):
         parser = subs[0].choices[getattr(args, subs[0].dest)]
 
 
-def take_left_over_positionals(parser, args, extras: list[str]) -> bool:
+def take_left_over_positionals(parser, args, extras: list[str], unset: set | None = None) -> bool:
     """Before Python 3.12, argparse fills a command's optional positionals (`nargs="?"` or `"*"`: the PATH of `ls`, the
     PATHs of `evtx`, the zone of `zone`) as soon as it has the DISK before them, with nothing, so values written after
     options (`cdexp ls web01 -v 1 /Windows`, `cdexp evtx web01 --id 1 /a.evtx /b.evtx`) are left over. Give them, in
@@ -8667,7 +8703,8 @@ def take_left_over_positionals(parser, args, extras: list[str]) -> bool:
         if action.nargs == "*" and value in ([], action.default):
             taking.append((action.dest, left))
             left = []
-        elif action.nargs == "?" and value == action.default:
+        elif action.nargs == "?" and (action.dest in unset if unset is not None else value == action.default):
+            # (unset: those not written, told apart by _Parser.parse_args even where a written value is the default)
             taking.append((action.dest, left.pop(0)))
     if left:
         return False
