@@ -154,7 +154,7 @@ the engineering review's lows since `stable-20261217` (batches 21 to 24 and more
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,767 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261217`'s | 596 of 596 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 56 min (suite 32) |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,765 passed, 0 failed, 0 errors, 50 skips (one new: the runs folder's POSIX modes), 0 ResourceWarnings | 15 reports, all met or partly met; 159 outcomes the same | 596 of 596 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed, 2 skipped each (POSIX modes; the dangling-link half); both installs passed | 90 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
-| Linux ARM64 | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, tag verified, in a worktree at the tag | 4,765 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 596 of 596 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
 **Its pair** is the MCP server's main at `4d5836a`, whose tier 1 passed against this build on macOS (7,791 passed, 39
 skipped, 0 failed); its tag follows the MCP session's own Windows x64 run. Carving is refused there unless
