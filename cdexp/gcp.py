@@ -44,6 +44,8 @@ BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and no P
                 "on the PATH): cdexp does not run a batch file with arguments, since cmd.exe would read them as commands")
 
 
+CLI_TIMEOUT = 30 * 60      # seconds one gcloud call may take: longer than any it makes (a snapshot, an image)
+
 def gcloud(*args: str, project: str | None = None, json_out: bool = True):
     from .winpath import cli_command, program
 
@@ -57,7 +59,13 @@ def gcloud(*args: str, project: str | None = None, json_out: bool = True):
         command += ["--project", project]
     if json_out:
         command += ["--format", "json"]
-    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    # no stdin and a time limit, as for az (the engineering review's D-604): --quiet answers gcloud's own prompts,
+    # not a credential helper's, and a stalled network hung the call with no end
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                                stdin=subprocess.DEVNULL, timeout=CLI_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise GcpError(f"gcloud {' '.join(args[:3])} gave no answer in {CLI_TIMEOUT // 60} minutes: stopped") from None
     if result.returncode != 0:
         lines = [line for line in result.stderr.strip().splitlines()
                  if line.strip() and "environment' tag" not in line and not line.startswith(("Please", "  $"))]

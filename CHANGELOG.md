@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Azure and Google Cloud: the CLIs run with no input and a time limit (2026-12-18)
+- **Fixed (engineering review D-604, its Azure part; Google Cloud's the same):** `az` and `gcloud` ran with the
+  terminal's input and no time limit, so one waiting on a prompt or a stalled network hung the command, or a GUI
+  request, with no end. Each now runs with no input (a prompt fails at once) and is stopped after 30 minutes, saying
+  so. The review's AWS part (snapshots shared with the account are not listed) is a choice of scope, left open.
+
 ### info: a disk of no bytes (2026-12-18)
 - **Fixed (engineering review D-710):** `info` on a 0-byte sparse or page-blob disk stopped with "error:
   ZeroDivisionError". The written share is left out where the disk has no size.

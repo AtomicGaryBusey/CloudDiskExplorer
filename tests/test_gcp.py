@@ -310,3 +310,27 @@ def test_compute_disabled_is_short_and_named(monkeypatch):
     with pytest.raises(ApiError) as caught:
         _gcp_call(lambda: gcp.instances("p-1"))
     assert caught.value.code == "gcp"
+
+
+def test_the_cloud_clis_run_with_no_stdin_and_a_time_limit(monkeypatch):
+    """The engineering review's D-604: az and gcloud ran with stdin inherited and no timeout, so one waiting on a
+    prompt or a stalled network hung the command, or a GUI request, with no end. Each runs with stdin closed and a
+    time limit, and one that passes it is stopped and said."""
+    import subprocess
+
+    from cdexp import azure, winpath
+
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append((kwargs.get("stdin"), kwargs.get("timeout")))
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+    monkeypatch.setattr(winpath, "program", lambda name, scripts=False: f"/usr/bin/{name}")
+    monkeypatch.setattr(winpath, "cli_command", lambda name: [f"/usr/bin/{name}"])
+    monkeypatch.setattr(gcp.subprocess, "run", run)
+    monkeypatch.setattr(azure.subprocess, "run", run)
+    with pytest.raises(gcp.GcpError, match="gave no answer in 30 minutes"):
+        gcp.gcloud("compute", "disks", "list")
+    with pytest.raises(azure.AzureError, match="gave no answer in 30 minutes"):
+        azure.az("account", "show")
+    assert seen == [(subprocess.DEVNULL, 1800), (subprocess.DEVNULL, 1800)]

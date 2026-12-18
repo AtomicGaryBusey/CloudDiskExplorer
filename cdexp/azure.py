@@ -21,6 +21,8 @@ class AzureError(RuntimeError):
     pass
 
 
+CLI_TIMEOUT = 30 * 60      # seconds one az call may take: longer than any it makes (a snapshot, a SAS grant)
+
 def az(*args: str, subscription: str | None = None, secret_env: dict | None = None) -> object:
     """Run `az`. `secret_env` passes secrets (a storage key) as environment variables, never as arguments
     (which other local users can read in the process list); they are removed from any error message."""
@@ -46,7 +48,13 @@ def az(*args: str, subscription: str | None = None, secret_env: dict | None = No
                if k not in ("AZURE_STORAGE_CONNECTION_STRING", "AZURE_STORAGE_SAS_TOKEN", "AZURE_STORAGE_AUTH_MODE",
                             "AZURE_STORAGE_ACCOUNT", "AZURE_STORAGE_KEY")}
         env.update(secret_env)
-    result = subprocess.run(command, capture_output=True, text=True, env=env, encoding="utf-8")
+    # no stdin, so a prompt fails at once, and a time limit, so a stalled network ends: an az waiting on either hung
+    # the command, or a GUI request, with no end (the engineering review's D-604)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, env=env, encoding="utf-8",
+                                stdin=subprocess.DEVNULL, timeout=CLI_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise AzureError(f"az {' '.join(args[:3])} gave no answer in {CLI_TIMEOUT // 60} minutes: stopped") from None
     if result.returncode != 0:
         message = [line.strip() for line in result.stderr.strip().splitlines() if line.strip()]
         # az ends some errors with a detail line ("Target: ..."): prefer its own "Message:" or "ERROR:" line
