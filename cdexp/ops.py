@@ -8220,39 +8220,47 @@ def run_ps_history(session, opts, log) -> Result:
     def rows(result):
         commands = programs = with_runs = 0
         files = []
-        for (path, _deleted), row in sorted(found.items()):
+        whole = True                # every history read in full: else no line is paired with a run
+        for (path, deleted), row in sorted(found.items()):
             try:
                 if (row["size"] or 0) > pshistory.MAX_HISTORY:
                     raise ValueError(f"{row['size']} bytes, larger than {pshistory.MAX_HISTORY}")
                 raw = _read_capped(session, row, pshistory.MAX_HISTORY)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                whole = False
                 continue
             listed, more = pshistory.commands(raw.decode("utf-8-sig", "replace"))
             if more:
                 problems.append(f"{cli._printable(path)}: {more} more command(s) NOT GIVEN: only the first "
                                 f"{pshistory.MAX_COMMANDS} of a file are")
-            files.append((path, row, listed, more))
+                whole = False
+            files.append(((path, deleted), row, listed, more))
         # Each program's lines, across the histories: where one history alone runs it, as many times as Prefetch
         # counts runs with each run's time kept (eight at most), its k-th line is most likely its k-th run, both
         # in order. An inference, said; elsewhere none is given (the MCP server's round r1218: every line listed
         # every run, and which went with which was guessed)
+        # Keyed by the Prefetch entries a line resolves to ("nmap", "nmap.exe" and a path to it are one program),
+        # each source by its path and whether it is deleted (a live and a deleted copy are two), and the line by its
+        # place; none at all where a history was not read whole (our commit security review of 83a8f8a4)
         uses: dict = {}
-        for path, row, listed, more in files:
-            for line, command in listed:
+        for source, row, listed, more in files:
+            for place, (line, command) in enumerate(listed):
                 program, kind = pshistory.program(command)
-                if program and kind == "program":
-                    uses.setdefault(program.lower(), []).append((path, line))
-        for path, row, listed, more in files:
-            for line, command in listed:
+                found_runs = ran(program) if program and kind == "program" else None
+                if found_runs is not None:
+                    uses.setdefault(tuple(found_runs[0]), []).append((source, place))
+        for source, row, listed, more in files:
+            path = source[0]
+            for place, (line, command) in enumerate(listed):
                 program, kind = pshistory.program(command)
                 seen = ran(program) if program and kind == "program" else None
                 likely = None
-                if seen is not None and not more:
-                    mine = uses.get(program.lower(), [])
+                if seen is not None and whole:
+                    mine = uses.get(tuple(seen[0]), [])
                     times = sorted(seen[2])
-                    if len({p for p, _ in mine}) == 1 and len(mine) == seen[1] == len(times):
-                        k = mine.index((path, line))
+                    if len({s for s, _ in mine}) == 1 and len(mine) == seen[1] == len(times):
+                        k = mine.index((source, place))
                         likely = (f"{times[k]}: an inference, as this is its {k + 1} of {len(mine)} lines in the "
                                   f"only history that runs it, and Prefetch counts {len(times)} runs, each time kept")
                 note = None

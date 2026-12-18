@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ps-history: likely_run counted by Prefetch's entries, and only over whole histories (2026-12-18)
+- **Fixed (commit security review of 83a8f8a4):** a program's lines were counted by its name as written, so
+  `nmap` and `nmap.exe` were two programs, and a run could be paired with the wrong line. A live and a deleted
+  copy of one history were one source, and a history not read whole was taken as complete. Lines are now counted
+  by the Prefetch entries they resolve to, each source by its path and whether it is deleted, and no line is paired
+  where any history was skipped or cut short.
+
 ### ps-history: a line's likely run, where the counts agree (2026-12-18)
 - **Added:** `likely_run`, where one history alone runs a program as many times as Prefetch counts its runs, each
   run's time kept: its k-th line is given its k-th run, said as an inference. Elsewhere none is given, as the

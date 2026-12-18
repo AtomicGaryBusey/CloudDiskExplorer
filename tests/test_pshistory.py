@@ -115,6 +115,19 @@ def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monke
     assert likely[("x", 1)].startswith("2021-04-28T17:10:00Z: an inference, as this is its 1 of 2 lines")
     assert likely[("x", 2)].startswith("2021-04-28T17:30:00Z: an inference, as this is its 2 of 2 lines")
     assert likely[("x", 3)] is None and likely[("x", 4)] is None and likely[("y", 1)] is None
+    # our commit security review of 83a8f8a4: "nmap" and "nmap.exe" are one program (three lines against two runs:
+    # none paired), and a history not read whole turns every pairing off
+    (tmp_path / "b").mkdir()
+    session = _session(tmp_path / "b", monkeypatch, {base: b"nmap -sn a\nnmap.exe -A b\nnmap c\n"})
+    rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert all(r["likely_run"] is None for r in rows)
+    (tmp_path / "c").mkdir()
+    session = _session(tmp_path / "c", monkeypatch, {base: b"nmap -sn a\nnmap -A b\n"})
+    from cdexp import pshistory
+
+    monkeypatch.setattr(pshistory, "MAX_COMMANDS", 1)
+    rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert all(r["likely_run"] is None for r in rows)
 
 def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path, monkeypatch):
     import types
