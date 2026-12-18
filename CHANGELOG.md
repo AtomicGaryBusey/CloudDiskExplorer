@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### lnk and jumplists: a USB volume paired by its label where EMDMgmt has none (2026-12-18)
+- **Added:** where ReadyBoost's EMDMgmt has no record of a shortcut's volume serial (Windows 10 on an SSD keeps
+  none), `usb_volume` names the device whose Windows Portable Devices volume has the shortcut's label, if exactly
+  one does, said as paired by label only. On the 2021 DFIR CTF desktop the HACKPLANET volume (658A-AEFC) was matched
+  to its LGE USB Drive by hand. The MCP server's round r1218.
+
 ### ps-history: the overlap check found once (2026-12-18)
 - **Fixed (commit security review of 7a0359fa):** the check for programs sharing a Prefetch entry scanned every
   program for every line, quadratic in a crafted history's lines. The programs that share one are found once,

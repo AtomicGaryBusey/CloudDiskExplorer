@@ -764,3 +764,29 @@ def test_a_control_panel_item_is_named_as_windows_names_it():
     assert list(shellitems.parse_shell_item_list(data))[-1].name == "Devices and Printers"
     data = root_item() + item("00000000-1111-2222-3333-444444444444") + b"\x00\x00"
     assert "00000000-1111-2222-3333-444444444444" in list(shellitems.parse_shell_item_list(data))[-1].name
+
+
+def test_a_shortcuts_volume_is_paired_by_label_where_emdmgmt_has_no_record(tmp_path, monkeypatch):
+    """The MCP server's round r1218 (W10 r1 item 8, r3 item 11): Windows 10 kept no EMDMgmt record of the HACKPLANET
+    volume, and its shortcuts were matched to the LGE USB Drive by hand through Windows Portable Devices. Where no
+    EMDMgmt volume has the serial and exactly one portable device's volume has the shortcut's label, that device is
+    named, said as by label only; two devices with the label give nothing."""
+    from cdexp import volmeta, winsys
+
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+    session = _session(tmp_path, monkeypatch, {f"{recent}/IMG_0560.JPG.lnk": make_lnk()})
+    monkeypatch.setattr(volmeta, "read", lambda volume: {"fields": {"serial": "CA0C-7A48"}})
+    one = {"devices": [], "volume_names": [], "portable_devices": [
+        {"kind": "volume", "friendly_name": "EVIDENCE", "device_serial": "AA00000000000873"},
+        {"kind": "device (MTP)", "friendly_name": "EVIDENCE", "device_serial": "PHONE1"}]}
+    monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [one])
+    result = ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None)
+    (row,) = list(result.rows)
+    assert row["usb_volume"].startswith("Windows Portable Devices: a volume labelled 'EVIDENCE' on device "
+                                        "AA00000000000873, paired by label only, likely, not proven")
+    assert result.summary["usb_volume"] == 1
+    two = dict(one, portable_devices=one["portable_devices"] + [
+        {"kind": "volume", "friendly_name": "EVIDENCE", "device_serial": "BB11"}])
+    monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [two])
+    (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert row["usb_volume"] is None

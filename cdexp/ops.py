@@ -7974,10 +7974,11 @@ def _usb_volume_matcher(session, problems: list):
     matched against `usb` by hand); and a Counter of the shortcuts matched. The registry is read at the first need.
     EMDMgmt lists fixed volumes too: the examined volume's own serial is said to be that, and not counted."""
     usb_volumes: dict | None = None         # volume serial -> the volumes `usb` gives with it
+    by_label: dict = {}                     # a Windows Portable Devices volume label -> its devices
     usb_matched = Counter()
     own = [None]
 
-    def usb_volume(serial):
+    def usb_volume(serial, label=None):
         nonlocal usb_volumes
         if not serial:
             return None
@@ -7995,6 +7996,9 @@ def _usb_volume_matcher(session, problems: list):
                     for v in finding.get("volume_names") or ():
                         if v.get("volume_serial"):
                             usb_volumes.setdefault(v["volume_serial"], []).append((v, devices))
+                    for p in finding.get("portable_devices") or ():
+                        if p.get("kind") == "volume" and p.get("friendly_name") and p.get("device_serial"):
+                            by_label.setdefault(p["friendly_name"], set()).add(p["device_serial"])
             except Exception as exc:
                 problems.append(f"usb_volume: the registry's USB records were not read: {str(exc)[:200]}")
         said = []
@@ -8016,6 +8020,14 @@ def _usb_volume_matcher(session, problems: list):
                     + (f"; which it was: {v['would_decide']}" if v.get("would_decide") else "")
             if text not in said:
                 said.append(text)
+        # No EMDMgmt record of the serial (Windows 10 on an SSD keeps none): the shortcut's volume label against
+        # Windows Portable Devices' volume names, where exactly one device has it (the MCP server's round r1218: the
+        # HACKPLANET volume, 658A-AEFC, matched to its LGE USB Drive by hand). Likely, not proven: a label is anyone's
+        if not said and not mine and label and len(by_label.get(label, ())) == 1:
+            (device,) = by_label[label]
+            said.append(f"Windows Portable Devices: a volume labelled {label!r} on device {device}, paired by label "
+                        f"only, likely, not proven (a volume label is anyone's to set; EMDMgmt has no record of "
+                        f"serial {serial})")
         if said and not mine:
             usb_matched["shortcuts"] += 1
         return " | ".join(said) or None
@@ -8028,7 +8040,9 @@ def _usb_volume_note(result, usb_matched, what="shortcut(s)"):
     if usb_matched["shortcuts"]:
         result.notes.append(f"usb_volume: {usb_matched['shortcuts']} {what} name, by serial, a volume other than "
                             f"this one that ReadyBoost's EMDMgmt recorded (as `usb` gives it), with its label and the "
-                            f"device `usb` pairs it with, and how sure that pairing is")
+                            f"device `usb` pairs it with, and how sure that pairing is; where EMDMgmt has no record "
+                            f"of the serial, the one Windows Portable Devices volume with the shortcut's label, if "
+                            f"exactly one, said as by label only")
 
 
 def run_lnk(session, opts, log) -> Result:
@@ -8070,7 +8084,8 @@ def run_lnk(session, opts, log) -> Result:
             yield {"lnk": path, "user": shortcuts.user_of(path), "deleted": bool(row["deleted"]),
                    "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),
                    "lnk_accessed": _ns_text(row["atime"]), **_link_row(link),
-                   "usb_volume": usb_volume(link.volume_serial if link else None), "note": note}
+                   "usb_volume": usb_volume(link.volume_serial if link else None,
+                                            link.volume_label if link else None), "note": note}
         covered = ("the PATHs given" if opts.path else "every .lnk on the volume" if every
                    else "the users' Recent folders (Windows' and Office's, XP's too), Desktops (their subfolders too) and "
                         "network shortcuts "
@@ -8146,7 +8161,8 @@ def run_jumplists(session, opts, log) -> Result:
                        "access_count": dest.access_count if dest else None,
                        "netbios_name": dest.netbios if dest else None, "destlist_path": dest.path if dest else None,
                        **_link_row(item.link), "times": 1,
-                       "usb_volume": usb_volume(item.link.volume_serial if item.link else None),
+                       "usb_volume": usb_volume(item.link.volume_serial if item.link else None,
+                                                item.link.volume_label if item.link else None),
                        "note": "; ".join(notes) or None}
                 # A customDestinations-ms file holds the same shortcut many times over (a browser's tasks, Getting
                 # Started's: the MCP server's eval round r1205, where they filled the page). Rows of one file that
