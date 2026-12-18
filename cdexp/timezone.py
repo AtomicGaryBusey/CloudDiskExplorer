@@ -357,6 +357,31 @@ def _zone_list(volume, disk, index, system_path: str, notes: list | None = None)
     return found
 
 
+
+def named_zone(volume, disk, index, system_path: str, name: str, zones: dict | None = None) -> dict | None:
+    """A Windows zone the installation knows by `name` (a key, display or standard name, as the System log's uptime
+    events give it), as a `timezone` finding zoneofrecord.from_finding takes: its offsets and daylight-saving rules from
+    the same installation's SOFTWARE hive, its Dynamic DST years too; None where it has no such zone. The uptime events
+    give only the standard bias, so a time in summer was put an hour off without the rules (the MCP server's round
+    r1218). `zones`: _zone_list's answer, when it was read already."""
+    zones = zones if zones is not None else _zone_list(volume, disk, index, system_path)
+    if not zones or name not in zones:
+        return None
+    key_name = zones[name][0]
+    row = _lookup(index, f"{system_path.rpartition('/')[0]}/SOFTWARE")
+    try:
+        hive, _, _ = load_hive(volume, disk, index, row)
+        rules = tzi_rules(registry.values(registry.open_path(hive, f"{ZONES_KEY}\\{key_name}")).get("TZI"))
+    except Exception:
+        return None
+    if rules is None:
+        return None
+    try:
+        dynamic = dynamic_rules(volume, disk, index, system_path, key_name)
+    except Exception:
+        dynamic = None
+    return {"source": "Windows registry", "name": key_name, **rules, "dynamic": dynamic}
+
 MAX_DYNAMIC_YEARS = 400
 
 

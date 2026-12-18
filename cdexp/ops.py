@@ -2119,21 +2119,86 @@ BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "ur
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time"]
 
 
-def _state_in_utc(event, zone) -> None:
+HISTORY_REACH_NS = 86_400 * 1_000_000_000   # a zone the System log names covers a day either side of its events
+
+
+def _zone_history_of(session) -> list | None:
+    """The zones the System log's daily uptime events name, as runs (timezone.zone_history), for converting a
+    Windows local time with the zone in force when it was written; None where there is none to read."""
+    from . import timezone
+
+    from . import zoneofrecord
+
+    try:
+        rows, _ = timezone.system_hives(session.index)
+        system = rows[0]["path"] if rows else None
+        history = timezone.zone_history(session.volume, session.disk, session.index, system) if system else None
+    except Exception:
+        return None
+    # each zone with its daylight-saving rules, as this installation defines it: the uptime events give only its
+    # standard bias, an hour off for a time in summer
+    try:
+        zones = timezone._zone_list(session.volume, session.disk, session.index, system) if history else None
+    except Exception:
+        zones = None
+    made: dict = {}
+    for run in history or ():
+        if run["zone"] not in made:
+            found = timezone.named_zone(session.volume, session.disk, session.index, system, run["zone"], zones) \
+                if zones else None
+            made[run["zone"]] = zoneofrecord.from_finding(found, "this installation's definition") if found else None
+        run["rules"] = made[run["zone"]]
+    return history
+
+
+def _local_to_utc(local_ns: int, zone, history) -> tuple[int | None, str]:
+    """A Windows local time put on UTC, and the words for how: by the zone the System log names for then (its uptime
+    events, a day either side), else by the zone of record, saying it is today's where the log names none for then.
+    Today's zone alone put a WebCache entry written under Pacific time 7 hours off on a volume set to UTC since (the
+    MCP server's round r1218)."""
+    from . import browsers, zoneofrecord
+
+    best = None
+    for run in history or ():
+        if run.get("out_of_order") or run.get("first") is None or run.get("last") is None:
+            continue           # stamped by a clock set back since: not where it falls in time
+        # by the zone's own rules where the installation defines it (summer time included), else its logged bias
+        rules = run.get("rules")
+        utc = zoneofrecord.wall_to_utc_ns(local_ns, rules) if rules is not None else None
+        utc = local_ns - run["offset"] * 60_000_000_000 if utc is None else utc
+        if run["first"] - HISTORY_REACH_NS <= utc <= run["last"] + HISTORY_REACH_NS:
+            gap = 0 if run["first"] <= utc <= run["last"] else min(abs(utc - run["first"]), abs(utc - run["last"]))
+            if best is None or gap < best[0]:
+                best = (gap, run, utc)
+    if best is not None:
+        _, run, utc = best
+        minutes = round((local_ns - utc) / 60e9)
+        offset = f"{'+' if minutes >= 0 else '-'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
+        return utc, (f"the zone the System log names for then, {run['zone']} (UTC{offset}; its uptime events from "
+                     f"{browsers.iso_ns(run['first'])} to {browsers.iso_ns(run['last'])})")
+    if zone is None:
+        return None, ""
+    utc = zoneofrecord.wall_to_utc_ns(local_ns, zone)
+    today = "; the System log names no zone for then, so it may not be the one in force" if history else ""
+    return utc, f"the zone of record, {zone.label} ({zone.source}{today})"
+
+
+def _state_in_utc(event, zone, history=None) -> None:
     """A local time inside an event's `state` (WebCache's daily and weekly containers keep ModifiedTime so), beside
     rows whose state is in UTC, read as two events or as noise (the cdexp MCP server's round r1113). Its UTC is said
-    with it where the zone of record is known, and that it is not where it is not. Once for an event."""
-    from . import browsers, zoneofrecord
+    with it, by the zone in force then where the System log names one (_local_to_utc), and that it is not where no
+    zone is known. Once for an event."""
+    from . import browsers
 
     if getattr(event, "state_local_ns", None) is None or not event.state or "; = " in event.state:
         return
-    stated = zoneofrecord.wall_to_utc_ns(event.state_local_ns, zone) if zone is not None else None
+    stated, how = _local_to_utc(event.state_local_ns, zone, history)
     if stated is not None and getattr(event, "modified_ns", None) is None:
         event.modified_ns = stated      # an MSHist container's visit in UTC: matched with History's copy of it
     if stated is None:
         event.state += "; = no UTC given: the volume has no zone of record to put that local time on"
     else:
-        event.state += f"; = {browsers.iso_ns(stated)} in UTC, by the zone of record, {zone.label} ({zone.source})"
+        event.state += f"; = {browsers.iso_ns(stated)} in UTC, by {how}"
 
 
 def _ese_logs_beside(session, path: str) -> str:
@@ -2210,25 +2275,26 @@ def run_browser_history(session, opts, log) -> Result:
             raise ValueError(f"{rows[0]['size']} bytes, larger than {limit}")
         return b"".join(files.stream(session.volume, session.disk, rows[0]))
 
-    zone, local_only = ..., {"converted": 0, "left": 0}
+    zone, history, local_only = ..., ..., {"converted": 0, "left": 0}
     offsets: Counter = Counter()        # the UTC offsets applied to local-only times, "+HH:MM" -> events
 
     def localised(events):
         """Visits with only a local time (a weekly MSHist file's) put on UTC with the zone of record, then the events
         sorted again by time."""
-        nonlocal zone
-        from . import zoneofrecord
-
+        nonlocal zone, history
         if zone is ...:
             try:
                 zone = session.zone()
             except Exception:
                 zone = None
+        if history is ... and any(getattr(e, "state_local_ns", None) is not None or
+                                  (e.time_ns is None and e.local_ns is not None) for e in events):
+            history = _zone_history_of(session)     # read once, and only where a local time needs it
         for e in events:
-            _state_in_utc(e, zone)
+            _state_in_utc(e, zone, None if history is ... else history)
             if e.time_ns is not None or e.local_ns is None:
                 continue
-            utc = zoneofrecord.wall_to_utc_ns(e.local_ns, zone) if zone is not None else None
+            utc, how = _local_to_utc(e.local_ns, zone, None if history is ... else history)
             if utc is None:
                 local_only["left"] += 1
                 continue
@@ -2237,8 +2303,7 @@ def run_browser_history(session, opts, log) -> Result:
             minutes = round((e.local_ns - utc) / 60e9)
             offset = f"{'+' if minutes >= 0 else '-'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
             offsets[offset] += 1
-            e.state = "; ".join(filter(None, [e.state, f"time: that local time on the zone of record, "
-                                                       f"{zone.label} ({zone.source}), UTC{offset} then"]))
+            e.state = "; ".join(filter(None, [e.state, f"time: that local time on {how}, UTC{offset} then"]))
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 

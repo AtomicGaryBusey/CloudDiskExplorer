@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: Internet Explorer's local times by the zone in force when written (2026-12-18)
+- **Fixed:** a WebCache MSHist entry's local `modified` time, and a weekly MSHist file's local-only visit, were put on
+  UTC with today's zone of record. On the 2021 DFIR CTF Windows 10 desktop, set to UTC since, entries written under
+  Pacific time came out 7 hours off and against the row's own time. They are now converted by the zone the System
+  log's daily uptime events (event 6013) name for then. That zone's daylight-saving rules come from the
+  installation's own definition, since the events give only its standard bias. Where the log names no zone for that
+  time, the zone of record is used and the row says it may not be the one in force. The MCP server's round r1218 (3
+  of 3 runs).
+
 ### yara and grep: --under a folder written without its leading slash (2026-12-18)
 - **Fixed (engineering review D-716):** `--under Users` selected no file ("searching 0 file(s)"): stored paths start with
   "/". A folder written without its slash is now the root's, as `/Users`.

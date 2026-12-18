@@ -3990,7 +3990,10 @@ the rows come from these:
   EntryId. `transition` names the container, its number and its partition (`M`, or `L` for Protected Mode's
   Low-integrity history, or an app container's SID). `state` holds the entry's other times: `modified`, `expires`
   and `synced` (UTC) for `History`, and `modified` for `MSHist01...`, which Windows keeps there in local time, so it
-  is shown without a `Z`. Entries such as `:Host: example.com` are kept as they are.
+  is shown without a `Z`, with its UTC after it. That UTC is by the zone the System log's daily uptime events (event
+  6013) name for then, with that zone's daylight-saving rules as the installation defines them. Where they name none
+  for that time, the zone of record is used, and the row says it may not be the zone in force. Entries such as
+  `:Host: example.com` are kept as they are.
 - **download**: one row per entry of a container named `iedownload`, at its AccessedTime: the URL, the path saved to,
   the referrer and the MIME type from the UTF-16 strings that end its ResponseHeaders. When they cannot be decoded,
   the row holds the entry's own `iedownload:{GUID}` URL and a note says so. Sizes and states are not decoded.

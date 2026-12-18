@@ -1115,3 +1115,48 @@ def test_a_chrome_search_in_the_url_fragment_is_derived_from_its_visit(tmp_path)
     assert len(by_terms["cdexp forensics"]) == 1
     (fragment,) = by_terms["security checkpoint cd-r"]
     assert fragment.search_from == "decoded from the visit's URL: www.google.com's q parameter, in the fragment"
+
+
+def test_a_webcache_local_time_takes_the_zone_the_system_log_names_for_then():
+    """The MCP server's round r1218 (W10, 3 of 3 runs): WebCache local times written under Pacific time were put on UTC
+    by today's zone of record (UTC), 7 hours off and against the row's own time. The zone the System log's uptime
+    events name for then is used; where they name none for that time, the zone of record, said as possibly not the
+    one in force."""
+    import types
+    import zoneinfo
+
+    from cdexp import browsers, zoneofrecord
+
+    day = 86_400 * 10**9
+    import datetime
+
+    local = int(datetime.datetime(2021, 4, 25, 7, 59, tzinfo=datetime.timezone.utc).timestamp()) * 10**9
+    pacific = {"zone": "Pacific Standard Time", "offset": -420, "first": local + 7 * 3600 * 10**9 - 3 * day,
+               "last": local + 7 * 3600 * 10**9 + 3 * day, "first_record": 1, "last_record": 9, "events": 7}
+    utc_zone = zoneofrecord.Zone("UTC", "the volume's registry", _tz=zoneinfo.ZoneInfo("UTC"))
+
+    def event():
+        return types.SimpleNamespace(state="modified 2021-04-25T07:59:00.000000 (local time)", state_local_ns=local,
+                                     modified_ns=None)
+    seen = event()
+    ops._state_in_utc(seen, utc_zone, [pacific])
+    assert seen.modified_ns == local + 7 * 3600 * 10**9
+    assert "= 2021-04-25T14:59:00.000000Z in UTC, by the zone the System log names for then, Pacific Standard " \
+           "Time (UTC-07:00" in seen.state
+    # outside every run the log names: the zone of record, said as possibly not the one in force
+    later = dict(pacific, first=pacific["first"] + 400 * day, last=pacific["last"] + 400 * day)
+    other = event()
+    ops._state_in_utc(other, utc_zone, [later])
+    assert other.state.endswith("by the zone of record, UTC (the volume's registry; the System log names no zone for "
+                                "then, so it may not be the one in force)")
+    assert other.modified_ns == local
+    # the uptime events give the standard bias only (480 for Pacific): with the zone's own rules, summer time is applied
+    # (on the W10 image the bias alone put 2021-04-25 an hour off)
+    standard_only = dict(pacific, offset=-480, rules=zoneofrecord.parse("America/Los_Angeles", "a test"))
+    summer = event()
+    ops._state_in_utc(summer, utc_zone, [standard_only])
+    assert summer.modified_ns == local + 7 * 3600 * 10**9 and "(UTC-07:00;" in summer.state
+    # a run stamped by a clock set back since is not used
+    jumped = event()
+    ops._state_in_utc(jumped, utc_zone, [dict(pacific, out_of_order=5)])
+    assert jumped.modified_ns == local
