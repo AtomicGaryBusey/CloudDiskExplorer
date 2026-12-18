@@ -475,6 +475,19 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
     inner = rows["/disk.img#/home/alice/notes.txt"]
     assert inner["change"] == "removed" and inner["detail"].startswith("inside the image")
     assert "inside /disk.img: volume 0 against 0, 1 removed (its rows' paths are IMAGE#PATH)" in captured.err
+    # with --older-first, the images inside are compared in the outer order, not swapped again by their own times
+    # (the engineering review's D-720)
+    inner_orders = []
+
+    def watched(*args, **kwargs):
+        if not getattr(args[2], "into_images", False):
+            inner_orders.append(args[2].older_first)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(ops, "run_diff", watched)
+    cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json", "--into-images", "--older-first"])
+    monkeypatch.setattr(ops, "run_diff", real)
+    rows = {r["path"]: r for r in json.loads(capsys.readouterr().out)}
+    assert inner_orders == [False] and rows["/disk.img#/home/alice/notes.txt"]["change"] == "removed"
 
 
 def test_an_image_that_does_not_open_is_said(tmp_path, monkeypatch, capsys):

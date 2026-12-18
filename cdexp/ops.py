@@ -12089,8 +12089,13 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
     import argparse
 
     rows = []
+    # older_first off: the outer sides are already in order (swapped by it, if asked), and an image inside them is
+    # compared in that order. Passed on, an inner image whose own times (an EnCase header, or "likely" from its
+    # contents) ran the other way was swapped again, its added and removed read backwards against the outer diff
+    # (the engineering review's D-720)
     nested = argparse.Namespace(**{**vars(opts), "into_images": False, "root_a": None, "root_b": None,
-                                   "under": None, "exclude": None, "label_a": None, "label_b": None})
+                                   "under": None, "exclude": None, "label_a": None, "label_b": None,
+                                   "older_first": False})
     looked = images[:MAX_INNER_DIFFS]
     for number, (before, after) in enumerate(looked, 1):
         sides = []

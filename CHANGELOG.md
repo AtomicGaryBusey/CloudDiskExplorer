@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff --into-images: an image inside compared in the outer order (2026-12-18)
+- **Fixed (engineering review D-720):** with `--older-first`, the disk images inside the two sides were ordered again by
+  their own times, so an inner image whose times ran the other way (an EnCase header, or "likely" from its contents)
+  had its added and removed read backwards against the outer comparison. They are compared in the order the outer
+  sides already have.
+
 ### collect: the seal asked for only when a collection is made (2026-12-18)
 - **Fixed (engineering review D-702):** `collect --list --seal` and `collect --dry-run --seal` asked for the seal key's
   passphrase (and checked the timestamp service) though they write nothing to seal. Only a collection does, still
