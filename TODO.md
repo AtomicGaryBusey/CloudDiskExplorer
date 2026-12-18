@@ -236,6 +236,30 @@ IRC stay here for later.
 Evidence is in the MCP session's score r1217, section 4b (~/CloudDiskExplorer-evaldata/scores/r1217). It was run on
 the deployed stable-20261215b: asked findings 99.4%, no leaks, no invented facts. The r1216 continuation times and
 zone labels landed. Items marked (r1216) were already left for later there.
+
+**Status 2026-12-18:** the three chosen groups are done, on main, except where said:
+- clock (364537c5, f7d20e44, cc14d94f, 9ed7656a, 34c9dc06);
+- browser-history:
+  - IE copies (1bd04b11, 92a98fab);
+  - searches matched as copies (bb0a26cb);
+  - Chrome fragment searches (5a32d7a0);
+- mail:
+  - per_store (f7130cf3);
+  - orphan_basis (197bbb2b);
+  - attachments_removed (c467d36e);
+  - the identifier: the MCP side's column pairing;
+- exFAT: already flagged;
+- diff: `--under` (98245149), deleted twins (d7bc3166), .fseventsd (12d48657);
+- Linux:
+  - logins_from (125fce18);
+  - persistence (8fdbb2bd);
+  - orphan column (b6d82b52);
+  - `--uid` (4d7a9c4c);
+  - boot years and wtmp (ab8ce8bf, 8923f8fd, 2c4b7c71, 981f87c7);
+- UDF: root times (24165c9c), recovery_note (e1f3423e).
+
+Still open in them: diff "hashing only changed files" (r1216, USB r3: the ask is not specific; `--hash` hashes only
+files whose size and times agree).
 - **Clock verdicts:** one verdict per stretch with the offset to apply, not a logged and an inferred step for one
   stretch; inferred steps at a boot marked as ordering artefacts where the next logged change explains them.
   browser-history `--clock-corrected` rows in an inferred window marked, and guest_clock's measured correction
