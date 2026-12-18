@@ -2470,7 +2470,10 @@ def cmd_info(args):
         _out("vhd:      no footer (raw image)")
     if disk.allocated is not None:
         used = sum(end - start for start, end in disk.allocated)
-        _out(f"written:  {used / 2**30:.2f} GiB ({100 * used / disk.size:.1f}%) in {len(disk.allocated)} page ranges")
+        # a share of the size only where there is one: a 0-byte sparse or page-blob disk raised ZeroDivisionError
+        # (the engineering review's D-710)
+        share = f" ({100 * used / disk.size:.1f}%)" if disk.size else ""
+        _out(f"written:  {used / 2**30:.2f} GiB{share} in {len(disk.allocated)} page ranges")
     if disk.cache_path is not None:
         _out(f"cache:    {disk.cache_path}")
     from .blob import not_pinned_lines

@@ -622,3 +622,22 @@ def test_each_files_progress_line_keeps_its_own_number_after_a_rename(tmp_path, 
     cli.main(["cp", "-o", str(tmp_path / "out"), "-r", str(archive), "/"])
     progress = [line for line in capsys.readouterr().err.splitlines() if "sha256=" in line and "/3]" in line]
     assert [line.split("]")[0].split("[")[-1] for line in progress] == ["1/3", "2/3", "3/3"], progress
+
+
+def test_info_on_a_disk_of_no_bytes_with_a_page_list(monkeypatch, capsys):
+    """The engineering review's D-710: info gave the written share as 100 * used / disk.size whenever the disk has a
+    page list, so a 0-byte sparse or page-blob disk raised ZeroDivisionError (exit 2). The share is left out then."""
+    import types
+
+    import io
+
+    class Empty(io.BytesIO):
+        size, allocated, cache_path, stats = 0, [], None, ""
+    disk = Empty(b"")
+    monkeypatch.setattr(cli, "Session", lambda args, need_volume=False: types.SimpleNamespace(
+        disk=disk, source="https://acct.blob.core.windows.net/c/empty.vhd", close=lambda: None))
+    monkeypatch.setattr(cli, "image_format", lambda d: None)
+    monkeypatch.setattr(cli, "read_footer", lambda d: None)
+    cli.cmd_info(types.SimpleNamespace(disk="empty"))
+    out = capsys.readouterr().out
+    assert "written:  0.00 GiB in 0 page ranges" in out and "%" not in out.split("written:")[1].splitlines()[0]

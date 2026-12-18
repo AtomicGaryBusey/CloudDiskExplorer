@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### info: a disk of no bytes (2026-12-18)
+- **Fixed (engineering review D-710):** `info` on a 0-byte sparse or page-blob disk stopped with "error:
+  ZeroDivisionError". The written share is left out where the disk has no size.
+
 ### check-volume and check-disk: a boot sector with no size, a disk under a sector (2026-12-18)
 - **Fixed (engineering review D-606):** `check-volume` on an NTFS boot sector giving 0 total sectors (or 0 bytes a
   sector) compared the boot sector with itself and found its backup "matching". It now says the boot sector gives no
