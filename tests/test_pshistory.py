@@ -121,13 +121,20 @@ def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monke
     session = _session(tmp_path / "b", monkeypatch, {base: b"nmap -sn a\nnmap.exe -A b\nnmap c\n"})
     rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert all(r["likely_run"] is None for r in rows)
+    # x's history runs whoami once, and Prefetch counts one run; y's history is cut short before its own whoami: the
+    # pairing would rest on x's being the only one, which the part not read could deny
     (tmp_path / "c").mkdir()
-    session = _session(tmp_path / "c", monkeypatch, {base: b"nmap -sn a\nnmap -A b\n"})
+    session = _session(tmp_path / "c", monkeypatch, {base: b"whoami\n", other: b"Get-Date\nwhoami\n"})
+    one_run = [{"executable": "WHOAMI.EXE", "run_count": 1, "run_times": ["2021-04-29T00:00:00Z"]}]
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=one_run))
+    whole = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert all(r["likely_run"] is None for r in whole)              # two histories run it: none paired
     from cdexp import pshistory
 
-    monkeypatch.setattr(pshistory, "MAX_COMMANDS", 1)
-    rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
-    assert all(r["likely_run"] is None for r in rows)
+    monkeypatch.setattr(pshistory, "MAX_COMMANDS", 1)                # y's second line is not read
+    cut = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert [r["command"] for r in cut if r["user"] == "x"] == ["whoami"]
+    assert all(r["likely_run"] is None for r in cut)
 
 def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path, monkeypatch):
     import types
