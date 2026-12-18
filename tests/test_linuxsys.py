@@ -81,7 +81,7 @@ def test_a_linux_roots_system_summary(tmp_path, monkeypatch):
     text = "\n".join(cli.system_lines(found))
     assert "distribution:    Ubuntu 14.04.4 LTS (id ubuntu, version 14.04, trusty)" in text
     assert "kernel:          3.13.0-85-generic  (/boot/vmlinuz-3.13.0-85-generic, /lib/modules/3.13.0-85-generic)" in text
-    assert "boot:            Apr  3 18:20:00  kernel 3.13.0-24-generic  (/var/log/kern.log.2.gz)" in text
+    assert "boot:            Apr  3 18:20:00 2016  kernel 3.13.0-24-generic  (/var/log/kern.log.2.gz)" in text
     assert "install clue:    /lost+found  created 2016-04-03T16:00:00" in text
 
 
@@ -148,3 +148,27 @@ def test_release_files_that_are_links_are_followed_on_the_volume(tmp_path, monke
     (found,) = linuxsys.find_system(None, None, ix)
     assert found["redhat_release"] == "Fedora release 40 (Forty)"
     assert found["id"] == "fedora" and found["artifact"] == "/usr/lib/os-release.d/fedora"
+
+
+def test_boots_carry_a_year_and_one_in_two_logs_is_one_row(tmp_path, monkeypatch):
+    """The MCP server's round r1217 (Linux r2, r3): `system`'s boots had no year, and a boot rsyslog wrote to kern.log
+    and to syslog alike was listed twice. Every log here was last written 2016-05-04: May 4 is 2016, Dec 30 (after
+    May 4) is 2015; syslog's copy of kern.log's boot is kern.log's row, with syslog in also_in."""
+    boot = b"May  4 17:40:01 VCSA kernel: [    0.000000] Linux version 3.13.0-85-generic (b) #129-Ubuntu SMP\n"
+    contents = {**CONTENTS, "/var/log/syslog": boot.replace(b"May  4", b"Dec 30") + boot,
+                "/var/log/messages": b"2016-05-04T17:40:01+02:00 VCSA kernel: [    0.000000] Linux version 4.0\n"}
+    ix = _volume(tmp_path, monkeypatch, contents)
+    (found,) = [f for f in winsys.find_system(None, None, ix) if f.get("system") == "linux"]
+    rows = {(b["logged"], b["kernel"]): b for b in found["boots"]}
+    may = rows[("May  4 17:40:01", "3.13.0-85-generic")]
+    assert may["year"] == 2016 and may["log"] == "/var/log/kern.log" and may["also_in"] == ["/var/log/syslog"]
+    assert rows[("Dec 30 17:40:01", "3.13.0-85-generic")]["year"] == 2015
+    assert rows[("Apr  3 18:20:00", "3.13.0-24-generic")]["year"] == 2016
+    iso = rows[("2016-05-04T17:40:01+02:00", "4.0")]
+    assert iso["year"] == 2016 and iso["year_from"] == "in the line"
+    assert rows[(None, "3.13.0-85-generic")]["year"] is None          # dmesg's: no time at all
+    assert len(found["boots"]) == found["boots_count"] == 5
+    # the CLI: the year after syslog's time, and the other log beside the first
+    text = "\n".join(cli.linux_system_lines(found))
+    assert "May  4 17:40:01 2016  kernel 3.13.0-85-generic  (/var/log/kern.log, /var/log/syslog)" in text
+    assert "2016-05-04T17:40:01+02:00  kernel 4.0" in text

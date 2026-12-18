@@ -3597,7 +3597,11 @@ def linux_system_lines(finding: dict) -> list[str]:
         lines.append(f"kernel:          {p(kernel['kernel'])}  ({p(', '.join(kernel['found']))})")
     shown = finding.get("boots") or []
     for boot in shown[-20:]:
-        lines.append(f"boot:            {p(boot['logged'])}  kernel {p(boot['kernel'])}  ({p(boot['log'])})")
+        # the year syslog's line lacks, said as inferred; and the other logs with the same boot (the MCP server's
+        # round r1217)
+        year = (f" {boot['year']}" if boot.get("year") and not str(boot.get("logged") or "")[:4].isdigit() else "")
+        also = "".join(f", {p(other)}" for other in boot.get("also_in") or [])
+        lines.append(f"boot:            {p(boot['logged'])}{year}  kernel {p(boot['kernel'])}  ({p(boot['log'])}{also})")
     if finding.get("boots_count", 0) > 20:
         lines.append(f"                 ({finding['boots_count']} boots logged: the last 20 of those listed shown; "
                      f"--format json lists them)")

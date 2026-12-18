@@ -17,6 +17,7 @@ Every file is read from the volume, capped; nothing on the volume is trusted to 
 
 from __future__ import annotations
 
+import datetime
 import re
 
 from . import files
@@ -113,6 +114,29 @@ def boots(text: str, source: str, room: int = MAX_BOOTS) -> tuple[list[dict], in
     return found, count
 
 
+MONTHS = {m: n for n, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                                      "Dec"), 1)}
+
+
+def boot_year(logged: str | None, mtime_ns) -> tuple[int | None, str | None]:
+    """A boot line's year and where it comes from: in the line (rsyslog's ISO form); else syslog's "May  4 17:40:01",
+    which has none, in the year of the log file's last write, or the year before where the line's month and day
+    fall after that write's (a log rotated weekly holds less than a year); dmesg's lines have no time at all (the
+    MCP server's round r1217: boots without a year)."""
+    if not logged:
+        return None, None
+    if logged[:4].isdigit():
+        return int(logged[:4]), "in the line"
+    if not mtime_ns:
+        return None, None
+    written = datetime.datetime.fromtimestamp(mtime_ns / 1e9, datetime.timezone.utc)
+    month, day = MONTHS.get(logged[:3]), int(logged[4:6])
+    if month is None:
+        return None, None
+    year = written.year - ((month, day) > (written.month, written.day))
+    return year, "the log file's last write (UTC), the year before where the line's day falls after it"
+
+
 def find_system(volume, disk, index) -> list[dict]:
     """[] where the volume is not a Linux root (no os-release, lsb-release or the like), else one finding."""
     notes: list = []
@@ -159,7 +183,7 @@ def find_system(volume, disk, index) -> list[dict]:
     found_boots, count, journal = [], 0, _row(index, "/var/log/journal")
     logs = [row for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
                                             "parent_path = '/var/log' ORDER BY path") if LOGS.match(row["name"])]
-    read_bytes, skipped = [0], []
+    read_bytes, skipped, seen_boots = [0], [], {}
     for number, row in enumerate(logs):
         if number >= MAX_LOG_FILES or len(found_boots) >= MAX_BOOTS or read_bytes[0] >= MAX_LOG_TOTAL:
             skipped.append(row["path"])
@@ -169,8 +193,20 @@ def find_system(volume, disk, index) -> list[dict]:
         text = _text(volume, disk, row, min(MAX_LOG, MAX_LOG_TOTAL - read_bytes[0]), notes, read_bytes)
         if text:
             kept, in_all = boots(text, row["path"], MAX_BOOTS - len(found_boots))
-            found_boots += kept
             count += in_all
+            for boot in kept:
+                boot["year"], boot["year_from"] = boot_year(boot["logged"], row["mtime"])
+                # rsyslog writes a kernel line to kern.log and to syslog (and messages) alike: one boot, listed once
+                # with the other logs that have it (the MCP server's round r1217); dmesg's has no time to match by
+                key = (boot["logged"], boot["year"], boot["host"], boot["kernel"]) if boot["logged"] else None
+                if key is not None and key in seen_boots:
+                    seen_boots[key]["also_in"].append(row["path"])
+                    count -= 1
+                    continue
+                boot["also_in"] = []
+                if key is not None:
+                    seen_boots[key] = boot
+                found_boots.append(boot)
     if skipped:
         notes.append(f"{len(skipped)} kernel log(s) not read (at most {MAX_LOG_FILES} files and {MAX_LOG_TOTAL} "
                      f"bytes in all, or {MAX_BOOTS} boots already found): " + ", ".join(skipped[:20])
@@ -181,7 +217,9 @@ def find_system(volume, disk, index) -> list[dict]:
         notes.append(f"{count} boots logged in the logs read: the first {len(found_boots)} listed")
     if found_boots:
         notes.append("boots: the \"Linux version\" line each boot's kernel writes at 0.000000, as the logs have it: "
-                     "syslog's time is the system's local clock without a year (the log file's own times bound it)")
+                     "syslog's time is the system's local clock without a year; `year` is the log file's last write's "
+                     "(the year before where the day falls after it), and `year_from` says so. A boot in kern.log and "
+                     "in syslog is one row, the other logs in `also_in`")
     else:
         notes.append("boots: no \"Linux version\" line in /var/log's kern.log, syslog, messages or dmesg"
                      + (" (a journald system keeps them in /var/log/journal, not read here)" if journal is not None

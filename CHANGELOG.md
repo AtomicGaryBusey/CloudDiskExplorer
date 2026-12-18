@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### system on Linux: each boot's year; one boot in two logs, one row (2026-12-17)
+- **Added:** each boot has `year` and `year_from`: rsyslog's ISO lines carry their year; syslog's ("May  4 17:40:01")
+  have none, so it is the year of the log file's last write, or the year before where the line's day falls after
+  that write. dmesg's lines have no time, and no year. The CLI prints the year after the time.
+- **Fixed:** a boot written to kern.log and to syslog alike was listed twice: it is one row, with the other logs in
+  `also_in`, and `boots_count` counts it once. The MCP server's round r1217.
+
 ### ext-deleted: the orphan list's link in its own column (2026-12-17)
 - **Changed:** `deleted` holds a time or nothing. An inode on the orphan list (a file deleted while still open) gave
   text there ("on the orphan list (deleted while open): next orphan inode 13"); its `deleted` is now empty and the
