@@ -572,16 +572,34 @@ def run_sweep(run: Path) -> dict:
                if any(r.get("stalled") for r in sizes.values()) else {})}
 
 
+def private_runs(runs: Path) -> None:
+    """The runs folder made private, or the run refused with why. The suite's temp and caches are under it, and carve
+    refuses to stage under a folder its group or others can write: under Ubuntu's umask 0002, `mkdir` made it 0775 and
+    12 carve tests failed tier 2 on Linux ARM64 (stable-20261217). Missing folders are made 0700 (on Windows with the
+    private access list); the runs folder itself, if this user's, is set to 0700; then every folder from the root
+    down to it is checked as carve checks it."""
+    from cdexp import private, privateroot
+
+    private.make_dirs(runs)
+    problem = private.private_folder_problem(runs)
+    if problem is not None:
+        raise SystemExit(f"{runs}: not private, so the suite's carve tests would fail: {problem}")
+    try:
+        privateroot.check(runs.resolve())
+    except privateroot.NotPrivate as exc:
+        raise SystemExit(f"{runs}: a folder above it is not private, so the suite's carve tests would fail: {exc}")
+
+
 def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     commit = git("rev-parse", "--short=8", "HEAD")
     dirty = bool(git("status", "--porcelain", "--untracked-files=no"))
-    runs.mkdir(parents=True, exist_ok=True)
+    private_runs(runs)
     for disk, floor in floors(runs):
         if shutil.disk_usage(disk).free < floor:
             raise SystemExit(f"under {floor >> 30} GiB free on {disk}: not started (docs/testing.md)")
     with_datasets()
     folder = runs / (dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{commit}" + ("-dirty" if dirty else ""))
-    folder.mkdir()
+    folder.mkdir(mode=0o700)
     summary = {"commit": git("rev-parse", "HEAD"), "dirty": dirty, "started": dt.datetime.now().isoformat(timespec="seconds"),
                "platform": sys.platform, "steps": {}}
     for name, function in (("suite", lambda: run_suite(folder, jobs, runs)), ("validation", lambda: run_validation(folder, runs)),

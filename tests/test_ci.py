@@ -341,3 +341,30 @@ def test_the_free_space_floor_is_the_run_disks_and_the_checkouts_keeps_a_smaller
     assert ci.floors(tmp_path) == [(tmp_path, ci.MIN_FREE), (ci.ROOT, ci.MIN_FREE_ELSEWHERE)]
     monkeypatch.setattr(os, "stat", lambda p, *a, **k: types.SimpleNamespace(st_dev=1))
     assert ci.floors(tmp_path) == [(tmp_path, ci.MIN_FREE)]
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="POSIX modes")
+def test_the_runs_folder_is_made_private_and_a_group_writable_one_is_set_private(tmp_path):
+    """Linux ARM64's tier 2 of stable-20261217: under Ubuntu's umask 0002 ci.py made its runs folder 0775, and carve
+    refused to stage under it (12 failures). A new runs folder is 0700; an existing one of this user's at 0775 is set
+    to 0700; one under a folder others can write is refused before the run, saying why."""
+    import os
+    import stat
+
+    fresh = tmp_path / "a" / "runs"
+    old = os.umask(0o002)
+    try:
+        ci.private_runs(fresh)
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(fresh.stat().st_mode) == 0o700 and stat.S_IMODE((tmp_path / "a").stat().st_mode) == 0o700
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    loose.chmod(0o775)
+    ci.private_runs(loose)
+    assert stat.S_IMODE(loose.stat().st_mode) == 0o700
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    with pytest.raises(SystemExit, match="a folder above it is not private"):
+        ci.private_runs(shared / "runs")

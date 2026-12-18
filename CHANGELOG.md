@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### tools/ci.py: its runs folder private (2026-12-18)
+- **Fixed:** `ci.py` made its runs folder with the shell's umask: under Ubuntu's 0002 it was group-writable, the
+  suite's temp sits under it, and carve refused to stage there, so 12 carve tests failed Linux ARM64's tier 2 of
+  `stable-20261217`. The folder is now made 0700 (an existing one of this user's set to 0700), each run's folder
+  0700, and a run under a folder others can write is refused before it starts, saying why. The product's check is
+  unchanged.
+
 ### ext-deleted: --uid (2026-12-18)
 - **Added:** `--uid N` (repeatable) keeps only deleted inodes whose owner is N, before any of their data is read; a
   note and `summary.other_owner` count the rest. In the API, `uid` (one or a list; feature `ext-deleted-uid`). On
