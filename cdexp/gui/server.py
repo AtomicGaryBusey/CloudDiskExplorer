@@ -1316,6 +1316,9 @@ class App:
                 ".", "..") or any(c in name for c in "/\\\x00:") or any(ord(c) < 32 for c in name):
             raise ApiError(400, "name must be one folder name: no / \\ : or control characters, not . or ..",
                            "bad_name")
+        hidden = body.get("hidden", False)
+        if not isinstance(hidden, bool):
+            raise ApiError(400, "hidden must be true or false", "bad_request")
         if not parent.is_dir():
             raise ApiError(404, f"{parent} is not a folder", "no_folder")
         target = parent / name.strip()
@@ -1326,7 +1329,9 @@ class App:
             raise ApiError(409, f"{target} already exists", "exists") from None
         except OSError as exc:
             raise ApiError(403, f"{target} could not be made: {exc.strerror or exc}", "no_access") from None
-        return {**self.folders({"path": str(parent)}), "made": str(target.resolve())}
+        # listed as the picker asked: with hidden folders when its box is ticked (they vanished until the examiner moved
+        # elsewhere: the engineering review's D-815)
+        return {**self.folders({"path": str(parent), "hidden": "1" if hidden else "0"}), "made": str(target.resolve())}
 
     def case_note(self, body: dict) -> dict:
         from .. import case

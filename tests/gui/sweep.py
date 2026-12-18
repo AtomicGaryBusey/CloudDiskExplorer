@@ -1454,6 +1454,9 @@ class Sweep:
                     (parent / "made here").is_dir()
                     and page.get_by_label("Case folder").input_value() == str((parent / "made here").resolve()),
                     page.get_by_label("Case folder").input_value())
+        # its box still ticked, the list after making one keeps the dot-folders (the engineering review's D-815)
+        self.record("case", "after New folder, Show hidden folders still lists the dot-folders",
+                    dialog.get_by_role("button", name=".dotted").count() == 1)
         dialog.get_by_role("button", name="Hide").click()
         page.get_by_label("Case folder").fill(chosen)
         page.get_by_label("Case name").fill("gui-case")

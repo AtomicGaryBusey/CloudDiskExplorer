@@ -944,6 +944,11 @@ def test_the_folder_list_names_folders_only(server, env):
     if os.name != "nt":
         assert (top / "new case").stat().st_mode & 0o077 == 0              # private, as a case folder is
     assert server.json("POST", "/api/folders", {"path": str(top), "name": "new case"}, expect=409)["code"] == "exists"
+    # listed as the picker asked: hidden folders too when its box is ticked (the engineering review's D-815)
+    made = server.json("POST", "/api/folders", {"path": str(top), "name": "with hidden", "hidden": True}, expect=201)
+    assert ".hidden" in made["folders"] and "with hidden" in made["folders"]
+    assert server.json("POST", "/api/folders", {"path": str(top), "name": "y", "hidden": "1"},
+                       expect=400)["code"] == "bad_request"
     for bad in ("", "..", ".", "a/b", "a\\b", "c:", "x\x00y", "\n", "x" * 256, 5):
         assert server.json("POST", "/api/folders", {"path": str(top), "name": bad}, expect=400)["code"] == "bad_name", bad
     assert server.json("POST", "/api/folders", {"path": "rel", "name": "x"}, expect=400)["code"] == "bad_case"

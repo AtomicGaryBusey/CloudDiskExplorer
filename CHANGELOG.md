@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: the folder picker keeps hidden folders after New folder (2026-12-18)
+- **Fixed (engineering review D-815):** with "Show hidden folders" ticked, making a folder in the case folder picker
+  listed the folder without its dot-folders until the examiner moved elsewhere. `POST /api/folders` takes `hidden`,
+  and the picker sends its box's state.
+
 ### GUI: a renewed Azure SAS used at once (2026-12-18)
 - **Fixed (engineering review D-811):** renewing an opened Azure disk's SAS in the GUI saved the new one, but the open
   disk kept reading with the old one, which may have expired, until the page refreshed the disk. The renew refreshes

@@ -245,7 +245,7 @@ function FolderPicker({ path, onPick }: { path: string; onPick: (path: string) =
             disabled={!naming.trim()}
             onClick={() => {
               setError(null);
-              api.newFolder(list.path, naming.trim()).then(
+              api.newFolder(list.path, naming.trim(), hidden).then(
                 (made) => {
                   setList(made);
                   setNaming(null);
