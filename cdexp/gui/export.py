@@ -32,6 +32,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
     several entries sharing a path.
     """
     targets = []
+    carved = []     # (path, ref, the not-found error): items the index lacks, looked for as carved entries below
     with state.fs_lock:
         fs_type = state.open_volume().fs_type   # NTFS alone skips system files' streams (exportable_streams)
     with state.index_lock:
@@ -47,8 +48,9 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
                 named = str(path or "")        # a path, not an "@N" ref: under a folder the index could not read?
                 gap = unread_note(index, named) if named and not (
                     re.fullmatch(r"@\d+", named) or AT_REF.fullmatch(named) or REF_WITH_SEQUENCE.fullmatch(named)) else None
-                raise ApiError(404, f"not found: {path}" + (f" ({gap})" if gap else ""), "not_found",
-                               **({"unread": True} if gap else {}))
+                carved.append((path, ref, ApiError(404, f"not found: {path}" + (f" ({gap})" if gap else ""),
+                                                   "not_found", **({"unread": True} if gap else {}))))
+                continue
             if stream:  # one alternate data stream (a search result such as dir:x.dll), always copied
                 if stream not in json.loads(entry["streams"] or "{}"):
                     raise ApiError(404, f"no stream {stream!r} on {path}", "not_found")
@@ -69,6 +71,19 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
                 if streams:
                     names = [*files.exportable_streams(row, fs_type), *files.exportable_extras(row)]
                     targets.extend({**dict(row), "_stream": name} for name in names)
+    # A directory entry the index lacks, by its offset (a file fat-orphans or udf-history recovered), as the entry
+    # and download routes find it: export refused it as not found (the engineering review's D-813). carved_entry
+    # takes fs_lock, so it is called with index_lock released (the order is fs_lock, then index_lock).
+    for path, ref, not_found in carved:
+        entry = state.carved_entry(path, ref)
+        if entry is None:
+            raise not_found
+        if entry["kind"] == "dir":
+            raise ApiError(400, f"{path} is a folder found by its directory entry: its files are exported by their "
+                                f"own entries (fat-orphans, udf-history)", "is_directory")
+        row = {**dict(entry), "_explicit": True}
+        if files.exported_as_file(row):
+            targets.append(row)
     return targets
 
 

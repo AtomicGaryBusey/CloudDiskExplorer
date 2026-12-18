@@ -480,6 +480,24 @@ def test_a_file_fat_orphans_recovered_is_an_entry_by_its_offset(env, server, win
     assert server.json("GET", vol_url("c", "0", "entry", path=f"@at:{at}"))["name"] == "secret notes.txt"
     listed = server.json("GET", vol_url("c", "0", "ls", path=f"@{at}"))
     assert [e["name"] for e in listed] == ["secret notes.txt"]
+    # exported and bookmarked as it is shown and downloaded (the engineering review's D-813: both said not found)
+    import csv
+    import hashlib
+
+    from cdexp import case
+
+    out = env / "carved-export"
+    job = server.json("POST", vol_url("c", "0", "export"), {"paths": [f"@{at}"], "output": str(out)},
+                      expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
+        (row,) = list(csv.DictReader(f))
+    assert row["sha256"] == hashlib.sha256(b"child secret").hexdigest()
+    server.json("POST", vol_url("c", "0", "export"), {"paths": [f"@{at + 1}"], "output": str(env / "none")},
+                expect=404)
+    case.open_case(cli.CONFIG, env / "carved-case", "carved", None)
+    written = server.json("POST", vol_url("c", "0", "bookmark"), {"path": f"@{at}", "hash": True}, expect=201)
+    assert written["item"]["sha256"] == hashlib.sha256(b"child secret").hexdigest()
 
 
 def test_orphans_entries_are_read_with_progress(env, windows, capsysbinary):

@@ -1356,6 +1356,10 @@ class App:
             row = resolve_entry(index, path, ref, deleted=query["deleted"] == "1")
             fs_type = index.meta().get("fs_type")
         if row is None:
+            # a directory entry the index lacks, by its offset, as the entry route finds it (the engineering
+            # review's D-813: a file fat-orphans recovered could be shown and downloaded, not bookmarked)
+            row = state.carved_entry(path, ref)
+        if row is None:
             raise self._not_found(state, query.get("path"))
         sha256 = None
         if body.get("hash"):
