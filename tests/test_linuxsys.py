@@ -199,3 +199,18 @@ def test_a_log_whose_modified_time_is_out_of_range_gives_no_year_and_no_failure(
     assert linuxsys.boot_year("May  4 17:40:01", -10 ** 30) == (None, None)
     assert linuxsys.boot_year("May  4 17:40:01", -SEC)[0] == 1969
     assert linuxsys.boot_year("May  4 17:40:01", 0)[0] == 1969       # 0 is a time (1970-01-01), not "none"
+
+
+def test_wtmp_boots_keep_the_kernel_logs_limits(tmp_path, monkeypatch):
+    """Our commit security review of 8923f8fd: wtmp* files had no limit in number or bytes in all, and a file repeating
+    one boot record added its path to also_in once a record. Each path is there once; past MAX_LOG_FILES, a note."""
+    from test_linux import _utmp
+
+    boot = _utmp(2, "reboot", "~", "4.15", sec=1_570_268_515)
+    extra = {f"/var/log/wtmp.{n}": boot * 3 for n in range(1, 4)}
+    monkeypatch.setattr(linuxsys, "MAX_LOG_FILES", 3)
+    ix = _volume(tmp_path, monkeypatch, {**CONTENTS, "/var/log/wtmp": boot * 5, **extra})
+    (found,) = [f for f in winsys.find_system(None, None, ix) if f.get("system") == "linux"]
+    (wtmp,) = [b for b in found["boots"] if b["log"].startswith("/var/log/wtmp")]
+    assert wtmp["log"] == "/var/log/wtmp" and wtmp["also_in"] == ["/var/log/wtmp.1", "/var/log/wtmp.2"]
+    assert any(n.startswith("1 wtmp file(s) not read") and "/var/log/wtmp.3" in n for n in found["notes"])

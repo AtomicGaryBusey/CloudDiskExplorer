@@ -169,15 +169,23 @@ def _wtmp_boots(volume, disk, index, finding: dict, notes: list) -> None:
     rows = [row for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
                                             "parent_path = '/var/log' ORDER BY path")
             if row["name"].lower().startswith("wtmp")]
-    for row in rows:
-        data = _bytes(volume, disk, row, linuxlogs.MAX_LOGIN_FILE, notes)
+    # the kernel logs' limits: files, bytes in all, and each path once in also_in, so many wtmp* files, or one
+    # repeating a record, cannot grow it without end (our commit security review of 8923f8fd)
+    read_bytes, skipped = [0], []
+    for number, row in enumerate(rows):
+        if number >= MAX_LOG_FILES or read_bytes[0] >= MAX_LOG_TOTAL:
+            skipped.append(row["path"])
+            continue
+        data = _bytes(volume, disk, row, min(linuxlogs.MAX_LOGIN_FILE, MAX_LOG_TOTAL - read_bytes[0]), notes,
+                      read_bytes)
         if not data:
             continue
         for rec in linuxlogs.read_utmp(data, []):
             if rec.type != "BOOT_TIME" or rec.time_ns is None:
                 continue
             if rec.time_ns in seen:
-                seen[rec.time_ns]["also_in"].append(row["path"])
+                if row["path"] not in seen[rec.time_ns]["also_in"] and row["path"] != seen[rec.time_ns]["log"]:
+                    seen[rec.time_ns]["also_in"].append(row["path"])
                 continue
             if len(finding["boots"]) >= MAX_BOOTS:
                 finding["boots_count"] += 1
@@ -192,6 +200,9 @@ def _wtmp_boots(volume, disk, index, finding: dict, notes: list) -> None:
             finding["boots"].append(boot)
             finding["boots_count"] += 1
             added += 1
+    if skipped:
+        notes.append(f"{len(skipped)} wtmp file(s) not read (at most {MAX_LOG_FILES} files and {MAX_LOG_TOTAL} bytes "
+                     f"in all): " + ", ".join(skipped[:20]) + (" ..." if len(skipped) > 20 else ""))
     if added:
         notes.append(f"boots: {added} from wtmp's boot records (UTC, kernel from the record's host field); a boot in "
                      f"the kernel logs too is listed from each, as syslog's local time without a zone cannot be "

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### system on Linux: wtmp's boots within the kernel logs' limits (2026-12-17)
+- **Fixed (commit security review of 8923f8fd):** wtmp files were read without a limit on their number or on the
+  bytes in all, and a file repeating one boot record named itself in `also_in` once a record. They now keep the
+  kernel logs' limits (64 files, 512 MiB in all, the rest named in a note), and each path is in `also_in` once.
+
 ### system on Linux: a log's time out of range (2026-12-17)
 - **Fixed (commit security review of ab8ce8bf):** a crafted log file's modified time out of range, or before 1970
   on Windows, stopped the whole Linux system summary when a boot's year was worked out from it. The year is then not
