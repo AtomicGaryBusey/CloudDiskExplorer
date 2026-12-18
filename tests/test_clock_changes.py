@@ -710,3 +710,32 @@ def test_a_pair_where_only_the_twin_is_large_keeps_its_verdict(monkeypatch):
     assert rows[3]["also_in"] and not rows[3]["large"] and rows[7]["large"], rows
     assert len([v for v in result.summary.get("verdicts", []) if "s fast" in v and "Kernel-General" in v]) == 1, \
         result.summary.get("verdicts")
+
+
+def test_a_step_at_a_boot_beside_a_logged_change_says_what_it_most_likely_is(monkeypatch):
+    """The MCP server's round r1217 (a Windows 10 VM): at each boot its clock came up five hours slow and VirtualBox
+    set it forward seconds later, logged; the records step back at the boot, read as "the session before ran
+    17,554 s fast" beside the logged "+18,002 s" for one stretch. A step whose low side is moments before a logged
+    set-forward is said to be most likely the slow boot clock; the step and its verdict stay (one end near a change
+    is a reading, and a crafted change must not hide a step)."""
+    def at(hour, minute=0, second=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, second, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+        event(1, "EventLog", 6005, at(13)), event(2, "Service Control Manager", 7036, at(14)),
+        event(3, "EventLog", 6005, at(9, 0, 1)),                       # the next boot, the clock five hours slow
+        event(4, "Microsoft-Windows-Kernel-General", 1, at(14, 0, 8),
+              {"OldTime": at(9, 0, 6), "NewTime": at(14, 0, 8)})]}      # set forward 5 s after the boot
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    steps = [r for r in rows if r["source"].startswith("no change logged")]
+    assert len(steps) == 1, rows
+    (line,) = [v for v in result.summary["verdicts"] if "may have been written" in v]
+    assert "its low side is 5.0 s before System log, Kernel-General 1 (record 4) set the clock forward 18002 s" in line
+    assert "most likely the clock came up slow at the boot" in line

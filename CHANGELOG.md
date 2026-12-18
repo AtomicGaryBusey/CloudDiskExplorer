@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: a step at a boot beside a logged change says what it most likely is (2026-12-17)
+- **Changed:** a step back in a log's records with no change logged is read as "the session before may have run
+  fast". Where one end of the step is moments (two minutes at most) before a logged change, its verdict now says
+  so: its high side just before a logged set-back (that fast clock, the boot's records written out of order), or
+  its low side just before a logged set-forward (a clock that came up slow at the boot, the session before right).
+  On a Windows 10 VirtualBox guest, the "17,554 s fast" beside the logged "+18,002 s" now reads as the slow boot
+  clock. The step stays listed, counted and with its verdict: one end near a change is a reading, not proof. The MCP
+  server's round r1217.
+
 ### clock-changes: one verdict for a change both logs recorded (2026-12-17)
 - **Fixed:** a clock change logged in both the System log (Kernel-General 1) and the Security log (4616) gave two
   verdicts for one stretch, the same seconds fast. It is one verdict now, naming the other record, and the other

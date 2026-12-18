@@ -8152,6 +8152,7 @@ def _count_after(records: list, asked: list) -> list[int]:
     return out
 
 
+STEP_BESIDE_NS = 120 * 10**9      # a step's end this close before a logged change: said beside the step's verdict
 CLOCK_JUMP = 60                 # seconds: Windows Time's own corrections are a few; a clock set wrong jumps by hours
 # Logons, logoffs, startups and shutdowns: their logged times inside a large jump's window are on a clock that ran
 # that stretch twice (set back) or never (set forward)
@@ -8561,12 +8562,46 @@ def run_clock_changes(session, opts, log) -> Result:
                 verdicts.append(f"times between {basis['slow_since']} and {c['old_time']} were written on a clock "
                                 f"{round((new - old) / 1e9)} s slow (set forward by {by}): each reads that much "
                                 f"earlier than the real time")
+        # A step with a logged change seconds away (the MCP server's round r1217: steps at a boot read as jumps, a
+        # second verdict for one stretch): its high side moments before a logged set-back (the clock that change
+        # corrected), or its low side moments before a logged set-forward (a clock that came up slow at the boot).
+        # Said beside the step's verdict, which stays, as the step stays listed and counted: one end of a step near a
+        # change is a reading, not the both-ends fit that explains one above, and a crafted change must not hide one
+        logged = sorted(((old, new, c) for k, (c, old, new) in enumerate(changes)
+                         if k not in merged and c["large"] and c["logged"] and old is not None and new is not None),
+                        key=lambda t: (t[0], t[1]))
+        logged_old = [t[0] for t in logged]
+
+        def beside(t: int, back: bool):
+            at = bisect.bisect_left(logged_old, t)
+            for old, new, c in logged[at:at + 8]:
+                if old - t > STEP_BESIDE_NS:
+                    break
+                if (new < old) == back:
+                    return old, new, c
+            return None
+
         for c, old, new in sorted(steps, key=lambda t: t[2]):
             if c["source"].startswith("no change logged"):
-                verdicts.append(f"times between {c['new_time']} and {c['old_time']} may have been written on a "
-                                f"clock {round((old - new) / 1e9)} s fast: {c['log']}'s records step back there with "
-                                f"no change logged (an inference from record order; when that clock began is not "
-                                f"known, and the session before may have run fast throughout)")
+                line = (f"times between {c['new_time']} and {c['old_time']} may have been written on a "
+                        f"clock {round((old - new) / 1e9)} s fast: {c['log']}'s records step back there with "
+                        f"no change logged (an inference from record order; when that clock began is not "
+                        f"known, and the session before may have run fast throughout)")
+                fast = beside(old, True)
+                slow = beside(new, False) if fast is None else None
+                if fast:
+                    o, n, change = fast
+                    line += (f"; but its high side is {round((o - old) / 1e9, 1)} s before {change['source']} "
+                             f"(record {change['record']}) set the clock back {round((o - n) / 1e9)} s: most likely "
+                             f"that clock, fast for moments, and the records at the boot written out of order, not a "
+                             f"session that ran {round((old - new) / 1e9)} s fast (that change's own verdict covers it)")
+                elif slow:
+                    o, n, change = slow
+                    line += (f"; but its low side is {round((o - new) / 1e9, 1)} s before {change['source']} "
+                             f"(record {change['record']}) set the clock forward {round((n - o) / 1e9)} s: most "
+                             f"likely the clock came up slow at the boot, times from {c['new_time']} to "
+                             f"{_ns_text(o)} reading about that much early, and the session before ran right")
+                verdicts.append(line)
         if verdicts:
             result.summary["verdicts"] = verdicts[:MAX_UNLOGGED_STEPS * 2]
             result.notes.append(f"{len(verdicts)} stretch(es) with a verdict (summary.verdicts): which times were "
