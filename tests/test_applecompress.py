@@ -184,3 +184,17 @@ def test_the_python_decoder_holds_a_crafted_block_to_its_size_while_decoding():
     with pytest.raises(ValueError, match="larger than LZFSE writes"):
         lzfsepy.decompress(b"bvxn" + struct.pack("<II", 1 << 20, 16) + bytes(16))
     assert lzfsepy.DEFAULT_LIMIT == 64 << 20
+
+
+def test_patching_twice_wraps_dissects_own_read_once(monkeypatch):
+    """The Mac's whole CI run at 98245149: a second applecompress.patch() (a test resetting _patched) wrapped the
+    already patched DecmpfsStream._read, so an inline file read through two wraps came back empty when the APFS tests
+    ran after this file. patch() always wraps dissect.apfs's own _read."""
+    from dissect.apfs import stream
+
+    applecompress.patch()
+    first = stream.DecmpfsStream._read
+    monkeypatch.setattr(stream.DecmpfsStream, "_read", first)        # restored after the test
+    monkeypatch.setattr(applecompress, "_patched", False)
+    applecompress.patch()
+    assert stream.DecmpfsStream._read._cdexp_original is first._cdexp_original

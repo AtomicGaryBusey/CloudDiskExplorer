@@ -97,7 +97,9 @@ def patch() -> None:
 
     lzvn_kinds = (c_apfs.DECMPFS_LZVN_ATTR, c_apfs.DECMPFS_LZVN_RSRC)
     lzfse_kinds = (c_apfs.DECMPFS_LZFSE_ATTR, c_apfs.DECMPFS_LZFSE_RSRC)
-    original = stream.DecmpfsStream._read
+    # dissect.apfs's own _read, even where this ran before: a second patch() (a test resetting _patched) wrapped the
+    # patched one, and an inline file then read empty (the Mac's whole CI run at 98245149, test order)
+    original = getattr(stream.DecmpfsStream._read, "_cdexp_original", stream.DecmpfsStream._read)
 
     def _read(self, offset: int, length: int) -> bytes:
         algorithm = self._header.algorithm
