@@ -10,6 +10,7 @@ Explorer 11's WebCache of a Windows 10 test machine, user John, on 2023-02-24 (t
 macOS writes one)."""
 
 import lzma
+from collections import Counter
 import random
 import shutil
 from pathlib import Path
@@ -469,13 +470,14 @@ def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
     # The MCP server's round r1216: the History container's visits are also in the daily MSHist one, in the same
     # file, and were listed twice with nothing to say so. The MSHist copies name the History container
     copies = [r for r in rows if r["same_as"]]
-    assert all(r["kind"] == "visit" for r in copies)
-    # 10 in the daily MSHist container; and 15 in the Medium History container that IE copied from the Low one
-    # (Protected Mode), the same ModifiedTime in both (the MCP server's round r1217)
-    assert sum(r["same_as"] == f"{WEBCACHE} (History)" for r in copies) == 10
+    # 10 visits in the daily MSHist container; 15 in the Medium History container that IE copied from the Low one
+    # (Protected Mode), the same ModifiedTime in both; and the searches decoded from those visits, 2 of each (the
+    # MCP server's round r1217: same_as was never set on kind search rows)
     low = f"{WEBCACHE} (History (container 20, partition L))"
-    assert [r["transition"] for r in copies if r["same_as"] == low] == ["History (container 2, partition M)"] * 15
-    assert len(copies) == 25
+    assert Counter((r["kind"], r["same_as"]) for r in copies) == {
+        ("visit", f"{WEBCACHE} (History)"): 10, ("visit", low): 15, ("search", f"{WEBCACHE} (History)"): 2,
+        ("search", low): 2}
+    assert {r["transition"] for r in copies if r["same_as"] == low} == {"History (container 2, partition M)"}
     assert browsers.browser_of(WEBCACHE) == "Internet Explorer"
 
 
@@ -974,8 +976,8 @@ def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
     all_rows = list(every.rows)
     once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True), lambda m: None)
     rows = list(once.rows)
-    assert len(all_rows) - len(rows) == 10 + 15 and not any(r["same_as"] for r in rows)    # MSHist, and Low/Medium
-    assert any("visits_once: 25 of them left out" in n for n in once.notes)
+    assert len(all_rows) - len(rows) == 10 + 15 + 4 and not any(r["same_as"] for r in rows)  # MSHist, Low/Medium, searches
+    assert any("visits_once: 29 of them left out" in n for n in once.notes)
     assert any("(visits_once leaves them out)" in n for n in every.notes)
 
 
@@ -1018,3 +1020,34 @@ def test_a_visit_in_the_low_and_medium_history_containers_is_one(tmp_path, monke
     marked = {(r["url"], r["transition"]): r["same_as"] for r in rows}
     assert marked[("https://a.test/", medium)] == f"{path} ({low})" and marked[("https://a.test/", low)] is None
     assert marked[("https://b.test/", medium)] is None and marked[("https://b.test/", low)] is None
+
+
+def test_a_weekly_mshist_copy_is_matched_on_its_modified_time_put_on_utc(tmp_path, monkeypatch):
+    """The MCP server's round r1217: a weekly MSHist container's AccessedTime is when the week was rolled up, a day
+    after the visit, so its copy of a History visit was never matched; its ModifiedTime is the visit on the
+    machine's clock. Put on UTC by the zone of record it matches the History row's ModifiedTime, and the copy names
+    History's Low container. With no zone of record nothing is matched on a guess."""
+    import zoneinfo
+
+    from cdexp import zoneofrecord
+
+    path = "/Users/alice/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat"
+    s = 10**9
+    low, weekly = "History (container 6, partition L)", "MSHist012015031620150323 (container 15, partition M)"
+
+    def run(zone):
+        session = _session(tmp_path / str(zone is None), monkeypatch, {path: b"webcache"})
+        session.zone = lambda: zone
+        history = browsers.Event("visit", 1000 * s, url="https://a.test/", transition=low, user="alice",
+                                 modified_ns=500 * s)
+        rolled = browsers.Event("visit", 90_000 * s, url="https://a.test/", transition=weekly, user="alice",
+                                state="modified (local time)", state_local_ns=500 * s - 5 * 3600 * s)   # New York, UTC-5
+        monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [history, rolled]))
+        return {r["transition"]: r["same_as"] for r in ops.run_browser_history(session, _opts(), lambda m: None).rows}
+
+    (tmp_path / "False").mkdir()
+    (tmp_path / "True").mkdir()
+    eastern = zoneofrecord.Zone("America/New_York", "a test", zoneinfo.ZoneInfo("America/New_York"))
+    found = run(eastern)
+    assert found[weekly] == f"{path} ({low})" and found[low] is None
+    assert run(None)[weekly] is None

@@ -355,6 +355,7 @@ def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event
             if terms:
                 found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
                                    transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns,
+                                   modified_ns=e.modified_ns, state_local_ns=e.state_local_ns,
                                    search_from=f"decoded from the visit's URL: {where}"))
         events += found
     events = [e for e in events if e.kind in wanted]

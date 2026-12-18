@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: IE searches marked as copies like their visits; weekly MSHist copies matched (2026-12-17)
+- **Fixed:** a search decoded from an Internet Explorer visit's URL never had `same_as`, though the visit it came
+  from was a copy (in a daily MSHist container, or IE's Medium History copy of a Low one): each search was listed
+  once per copy, unmarked. It is marked as its visit is.
+- **Fixed:** a weekly MSHist container's copy of a visit was not matched: its access time is when the week was
+  rolled up, a day or more later. Its ModifiedTime, the visit on the machine's clock, is put on UTC by the zone of
+  record and matched with History's; with no zone of record it is not matched on a guess. On the Data Leakage PC
+  157 of 618 events are now marked copies (126 before). The MCP server's round r1217.
+
 ### browser-history: an IE visit kept in both the Low and Medium History containers is one visit (2026-12-17)
 - **Fixed:** Internet Explorer in Protected Mode keeps two History containers in one WebCacheV01.dat, Low integrity
   (`History\Low\History.IE5`, partition L) and Medium (partition M), and copies a visit from one to the other. Both

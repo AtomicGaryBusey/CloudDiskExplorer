@@ -2125,6 +2125,8 @@ def _state_in_utc(event, zone) -> None:
     if getattr(event, "state_local_ns", None) is None or not event.state or "; = " in event.state:
         return
     stated = zoneofrecord.wall_to_utc_ns(event.state_local_ns, zone) if zone is not None else None
+    if stated is not None and getattr(event, "modified_ns", None) is None:
+        event.modified_ns = stated      # an MSHist container's visit in UTC: matched with History's copy of it
     if stated is None:
         event.state += "; = no UTC given: the volume has no zone of record to put that local time on"
     else:
@@ -2294,7 +2296,9 @@ def run_browser_history(session, opts, log) -> Result:
                 held: dict = {}
                 for e in sorted(events, key=lambda e: (not (e.transition or "").lower().startswith("history "),
                                                        e.time_ns or 0)):
-                    if e.time_ns is None or e.kind not in ("visit", "host"):
+                    # a search decoded from a visit's URL is a copy where its visit is (the MCP server's round r1217:
+                    # same_as was never set on kind search rows); matched with searches, as `who` holds the kind
+                    if e.time_ns is None or e.kind not in ("visit", "host", "search"):
                         continue
                     container = (e.transition or "?").split(" (", 1)[0]
                     who, second = (e.user, e.kind, e.url), e.time_ns // IE_SAME_VISIT_NS
@@ -2309,25 +2313,30 @@ def run_browser_history(session, opts, log) -> Result:
                             bucket.append((e.time_ns, container))
                 # Protected Mode IE keeps two History containers, partition L (Low integrity, History\Low\History.IE5)
                 # and M (Medium), and copies a visit from one to the other: both named History, so not told apart
-                # above, and their AccessedTime is when the copy was made, seconds apart, alike for many URLs. One visit
-                # is one ModifiedTime: matched on it, to within a second, across the two partitions; the Low one,
-                # where IE wrote the visit, kept (the MCP server's round r1217, on a Windows 7 PC: 42 such pairs)
+                # above, and their AccessedTime is when the copy was made, seconds apart, alike for many URLs. A weekly
+                # MSHist container's AccessedTime is when the week was rolled up. One visit is one ModifiedTime (an
+                # MSHist one put on UTC by the zone of record, _state_in_utc; none where no zone is known): matched on
+                # it, to within a second, across two containers; History's Low one, where IE wrote the visit, kept,
+                # then the Medium one (the MCP server's round r1217, on a Windows 7 PC: 42 History pairs)
                 by_modified: dict = {}
-                for e in sorted(events, key=lambda e: ("partition L)" not in (e.transition or ""), e.time_ns or 0)):
-                    if (e.modified_ns is None or e.kind not in ("visit", "host") or id(e) in webcache_copies
-                            or not (e.transition or "").lower().startswith("history ")):
+
+                def rank(e):
+                    where = (e.transition or "").lower()
+                    return (0 if where.startswith("history ") and "partition l)" in where else
+                            1 if where.startswith("history ") else 2, e.time_ns or 0)
+                for e in sorted(events, key=rank):
+                    if e.modified_ns is None or e.kind not in ("visit", "host", "search") or id(e) in webcache_copies:
                         continue
-                    partition = (e.transition or "").rsplit("partition ", 1)[-1]
                     who, second = (e.user, e.kind, e.url), e.modified_ns // IE_SAME_VISIT_NS
                     first = next((label for near in (second - 1, second, second + 1)
-                                  for when, part, label in by_modified.get((*who, near), ())
-                                  if abs(when - e.modified_ns) <= IE_SAME_VISIT_NS and part != partition), None)
+                                  for when, label in by_modified.get((*who, near), ())
+                                  if abs(when - e.modified_ns) <= IE_SAME_VISIT_NS and label != e.transition), None)
                     if first is not None:
                         webcache_copies[id(e)] = f"{path} ({first})"
                     else:
                         bucket = by_modified.setdefault((*who, second), [])
                         if len(bucket) < 64:
-                            bucket.append((e.modified_ns, partition, e.transition))
+                            bucket.append((e.modified_ns, e.transition))
             for e in events:
                 counts["shown"] += 1
                 same_as = webcache_copies.get(id(e))
