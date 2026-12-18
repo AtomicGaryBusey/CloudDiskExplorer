@@ -60,6 +60,12 @@ def _followed(index, row, hops: int = 8):
 
 def _text(volume, disk, row, cap: int, notes: list, read: list | None = None) -> str | None:
     """The file's text, at most cap bytes (a .gz's unpacked); read, when given, gets the bytes read added to it."""
+    data = _bytes(volume, disk, row, cap, notes, read)
+    return None if data is None else data.decode("utf-8", "replace")
+
+
+def _bytes(volume, disk, row, cap: int, notes: list, read: list | None = None) -> bytes | None:
+    """The file's bytes, at most cap (a .gz's unpacked); read, when given, gets the bytes read added to it."""
     if row is None or row["kind"] != "file":
         return None
     if (row["size"] or 0) > cap:
@@ -79,7 +85,7 @@ def _text(volume, disk, row, cap: int, notes: list, read: list | None = None) ->
                 return None
         if read is not None:
             read[0] += len(data)            # bytes, before decoding: what the caps are in
-        return data.decode("utf-8", "replace")
+        return data
     except Exception as exc:     # a damaged or crafted file: one note, not a failure
         notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
         return None
@@ -135,6 +141,44 @@ def boot_year(logged: str | None, mtime_ns) -> tuple[int | None, str | None]:
         return None, None
     year = written.year - ((month, day) > (written.month, written.day))
     return year, "the log file's last write (UTC), the year before where the line's day falls after it"
+
+
+def _wtmp_boots(volume, disk, index, finding: dict, notes: list) -> None:
+    """wtmp's boot records (BOOT_TIME, which `last` shows as "reboot"), added to the boots: a boot the kernel logs no
+    longer hold was missing, as the OSDFCon web server's of 2019 (the MCP server's round r1217). Their time is UTC
+    and has its year; wtmp's host field holds the kernel's release. A boot in wtmp and in a rotated wtmp.1 is one row,
+    with the other in also_in."""
+    from . import linuxlogs
+
+    added, seen = 0, {}
+    rows = [row for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
+                                            "parent_path = '/var/log' ORDER BY path")
+            if row["name"].lower().startswith("wtmp")]
+    for row in rows:
+        data = _bytes(volume, disk, row, linuxlogs.MAX_LOGIN_FILE, notes)
+        if not data:
+            continue
+        for rec in linuxlogs.read_utmp(data, []):
+            if rec.type != "BOOT_TIME" or rec.time_ns is None:
+                continue
+            if rec.time_ns in seen:
+                seen[rec.time_ns]["also_in"].append(row["path"])
+                continue
+            if len(finding["boots"]) >= MAX_BOOTS:
+                finding["boots_count"] += 1
+                continue
+            when = datetime.datetime.fromtimestamp(rec.time_ns // 1_000_000_000, datetime.timezone.utc)
+            boot = {"logged": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "host": None, "kernel": rec.host,
+                    "log": row["path"], "year": when.year, "year_from": "in the record (wtmp's times are UTC)",
+                    "also_in": []}
+            seen[rec.time_ns] = boot
+            finding["boots"].append(boot)
+            finding["boots_count"] += 1
+            added += 1
+    if added:
+        notes.append(f"boots: {added} from wtmp's boot records (UTC, kernel from the record's host field); a boot in "
+                     f"the kernel logs too is listed from each, as syslog's local time without a zone cannot be "
+                     f"matched to wtmp's UTC with certainty")
 
 
 def find_system(volume, disk, index) -> list[dict]:
@@ -224,6 +268,7 @@ def find_system(volume, disk, index) -> list[dict]:
         notes.append("boots: no \"Linux version\" line in /var/log's kern.log, syslog, messages or dmesg"
                      + (" (a journald system keeps them in /var/log/journal, not read here)" if journal is not None
                         else ""))
+    _wtmp_boots(volume, disk, index, finding, notes)
     for path, what in CLUES:
         row = _row(index, path)
         if row is not None:

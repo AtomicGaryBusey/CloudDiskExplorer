@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### system on Linux: wtmp's boots (2026-12-17)
+- **Added:** wtmp's boot records (what `last` shows as "reboot") are listed with the kernel logs' boots, in UTC with
+  their year, the kernel from the record. A boot the kernel logs no longer hold was missing: the OSDFCon web server's
+  of 2019. One in wtmp and wtmp.1 is one row. A boot in both a kernel log and wtmp is listed from each, as syslog's
+  local time cannot be matched to UTC with certainty. The MCP server's round r1217.
+
 ### system on Linux: each boot's year; one boot in two logs, one row (2026-12-17)
 - **Added:** each boot has `year` and `year_from`: rsyslog's ISO lines carry their year; syslog's ("May  4 17:40:01")
   have none, so it is the year of the log file's last write, or the year before where the line's day falls after

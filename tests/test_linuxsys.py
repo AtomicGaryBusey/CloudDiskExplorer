@@ -172,3 +172,20 @@ def test_boots_carry_a_year_and_one_in_two_logs_is_one_row(tmp_path, monkeypatch
     text = "\n".join(cli.linux_system_lines(found))
     assert "May  4 17:40:01 2016  kernel 3.13.0-85-generic  (/var/log/kern.log, /var/log/syslog)" in text
     assert "2016-05-04T17:40:01+02:00  kernel 4.0" in text
+
+
+def test_wtmps_boots_are_listed_with_the_logs(tmp_path, monkeypatch):
+    """The MCP server's round r1217 (Linux r3): the OSDFCon web server's 2019 boot is in wtmp, not in any kernel log
+    left, and `system` missed it. wtmp's BOOT_TIME records are boots, UTC with their year, the kernel from the host
+    field; one in wtmp and in wtmp.1 is one row."""
+    from test_linux import _utmp
+
+    boot = _utmp(2, "reboot", "~", "4.15.0-20-generic", sec=1_570_268_515)      # 2019-10-05T09:41:55Z
+    login = _utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_570_268_600)
+    ix = _volume(tmp_path, monkeypatch, {**CONTENTS, "/var/log/wtmp": boot + login, "/var/log/wtmp.1": boot})
+    (found,) = [f for f in winsys.find_system(None, None, ix) if f.get("system") == "linux"]
+    wtmp = [b for b in found["boots"] if b["log"].startswith("/var/log/wtmp")]
+    assert wtmp == [{"logged": "2019-10-05T09:41:55Z", "host": None, "kernel": "4.15.0-20-generic",
+                     "log": "/var/log/wtmp", "year": 2019, "year_from": "in the record (wtmp's times are UTC)",
+                     "also_in": ["/var/log/wtmp.1"]}]
+    assert found["boots_count"] == 4 and any("from wtmp's boot records" in n for n in found["notes"])
