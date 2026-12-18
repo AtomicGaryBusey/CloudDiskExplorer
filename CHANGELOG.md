@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### xfs-log: an external log on an LVM, MD or LDM volume (2026-12-18)
+- **Fixed (engineering review D-715):** `--log-volume` was refused as "that is this volume" when both volumes had no
+  single place on the disk (LVM, MD and LDM volumes, shadow copies), as their offsets compared equal. The same volume
+  is now the same label, or the same offset where there is one.
+
 ### GUI: settings saved by two requests at once (2026-12-18)
 - **Fixed (engineering review D-810):** two settings or recent-case saves at once could fail with an internal error,
   as both used one temporary file name, and one could drop the other's change. They are written one at a time.

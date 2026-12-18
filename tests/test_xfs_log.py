@@ -731,3 +731,30 @@ def test_a_reused_inode_names_its_live_holder(images, tmp_path, monkeypatch):
     session.close()
     used = _copies(rows, inode)[0]
     assert holder != "/fresh/f1.txt" and used["inode_now"].endswith(f": {holder})"), used["inode_now"]
+
+
+def test_a_log_volume_is_another_even_where_neither_has_an_offset(images, tmp_path, monkeypatch):
+    """The engineering review's D-715: the check that --log-volume is not this volume compared offsets, and an LVM,
+    MD or LDM volume or a shadow copy has offset None: an XFS on one with its log on another got "that is this
+    volume". Here the log volume is given offset None as such a device's would be, and this volume's too."""
+    from cdexp import disk as disk_module, ops as ops_module
+
+    real = disk_module.get_volume
+
+    def no_offset(*args, **kwargs):
+        found = real(*args, **kwargs)
+        found.offset = None
+        return found
+    monkeypatch.setattr(disk_module, "get_volume", no_offset)
+    seen = {}
+    original = ops_module.run_xfs_log
+
+    def run(session, opts, log):
+        seen["offset"] = session.volume.offset
+        session.volume.offset = None
+        return original(session, opts, log)
+    monkeypatch.setattr(ops_module, "run_xfs_log", run)
+    rows, _ = _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="1")
+    assert rows
+    with pytest.raises(SystemExit, match="that is this volume"):
+        _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="0")

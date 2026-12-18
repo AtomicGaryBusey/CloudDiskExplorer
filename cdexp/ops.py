@@ -3713,7 +3713,9 @@ def run_xfs_log(session, opts, log) -> Result:
             other = get_volume(session.disk, label, getattr(session, "keys", None) or {})
         except Exception as exc:
             raise SystemExit(f"--log-volume {label}: {cli._printable(str(exc))[:200]}")
-        if other.offset == volume.offset:
+        # the same volume: the same label, or the same place on the disk. Not equal offsets alone: an LVM, MD or LDM
+        # volume and a shadow copy have offset None, so any two of them read as one (the engineering review's D-715)
+        if other.label == volume.label or (other.offset is not None and other.offset == volume.offset):
             raise SystemExit(f"--log-volume {label}: that is this volume")
         if other.size < sb.sb_logblocks * sb.sb_blocksize:
             raise SystemExit(f"--log-volume {label}: {other.size} bytes, smaller than the log this file system has "
