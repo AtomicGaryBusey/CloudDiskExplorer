@@ -1679,7 +1679,9 @@ usb-0716, where Windows and a Mac both ran at UTC-04:00), a `+04:00` entry is re
 it is inferred from the volume and its note gives the other reading (a writer east of Greenwich), and the `-04:00`
 entries, the other writer's, carry no macOS note. Otherwise a name is the only evidence used: macOS writes ordinary
 files as well, which nothing in the entry tells apart. The GUI API (and so `find` through the MCP server) gives the corrected offsets as
-`writer_utc_offsets`, beside `utc_offsets` as recorded, with the basis of each.
+`writer_utc_offsets`, beside `utc_offsets` as recorded, with the basis of each. `writer_offsets` gives every time's
+writer offset normalised: macOS's sign put right where it is identified, the recorded offset otherwise, each with its
+basis, so the Mac's +04:00 and Windows' -04:00 for one zone read alike.
 
 What that rests on (2026-11-12). On macOS 27.2.1 at UTC-08:00, a file created at 20:31:54 UTC is stored as 04:31:54
 the next day with `+08:00`, and an access time set at 20:33:54 UTC as 04:33:54 `+08:00`: created, modified and

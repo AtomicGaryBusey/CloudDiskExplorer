@@ -239,7 +239,7 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
 - [x] **Unpaired USB volume** (would_decide; see CHANGELOG 2026-12-18): the evidence each pairing rests on and what would decide it.
 - [x] **Mail** (store_index and the grouped owner note, 77bb91dc; attachments_removed came after the round's build): `store_index` matching `per_store`; a Sent copy that mentions attachments (attachments_removed since
   c467d36e: check against the run); the per-store path repeated (per_store_folder since f7130cf3: check).
-- [ ] **exFAT:** a normalised `writer_offset` per time; the access-before-creation flag in find's field rows.
+- [x] **exFAT** (writer_offsets, see CHANGELOG 2026-12-18; the flag in find's field rows is the MCP server's field choice, sent): a normalised `writer_offset` per time; the access-before-creation flag in find's field rows.
 - [ ] **Linux:** ext-deleted generations folded (--no-earlier-files exists: check), parent_dir null on 37292.c, raw
   dtime, journal `entries` substring match, a remote-only logins view, slack rows' times, packages installed now.
 - [ ] **Windows:** launched merging same-named programs and its progress; prefetch `files` filter; a reused-clusters

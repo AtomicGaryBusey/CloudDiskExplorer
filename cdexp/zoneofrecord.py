@@ -425,6 +425,19 @@ def writer_offsets(row, offsets: list, mac_volume) -> dict | None:
     return found or None
 
 
+def normalised_offsets(offsets: list, writer: dict | None) -> dict:
+    """Each exFAT time's writer offset (minutes east), normalised: writer_offsets' where macOS's inverted sign is
+    identified, the recorded offset otherwise, None where none was recorded; each with its basis."""
+    out = {}
+    for key, recorded in zip(("btime", "mtime", "atime"), offsets or ()):
+        if writer and key in writer:
+            out[key] = writer[key]
+        elif recorded is None:
+            out[key] = {"offset": None, "basis": "no offset recorded"}
+        else:
+            out[key] = {"offset": recorded, "basis": "as recorded (macOS's inverted sign not identified for it)"}
+    return out
+
 def times(row, fs_type: str | None, zone: Zone | None, mac_volume: bool = False) -> dict:
     """Both clocks for each of an index row's times. `mac_volume`: macOS wrote entries on this (exFAT) volume."""
     offsets = {}

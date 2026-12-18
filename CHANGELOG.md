@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### exFAT: every time's writer offset, normalised (2026-12-18)
+- **Added:** the API's ls, find and entry rows on exFAT give `writer_offsets`: each time's offset with macOS's inverted
+  sign put right where it is identified, the recorded offset otherwise, each with its basis. The Mac's +240 beside
+  Windows' -240 for one zone was left to the reader. The MCP server's round r1218.
+
 ### mail: each row's store number; one owner line for stores that share it (2026-12-18)
 - **Added:** `store_index`, the store's number as `summary.per_store`'s `index` and a message's N#IDENTIFIER give it,
   so a row is matched to its store without its whole path.

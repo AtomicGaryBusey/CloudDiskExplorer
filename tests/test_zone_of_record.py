@@ -243,6 +243,13 @@ def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, cap
     found = server.json("GET", vol_url("m", "0", "find", pattern="._after*"))
     found = found["results"] if isinstance(found, dict) else found
     assert next(r for r in found if r["name"] == "._after.txt")["writer_utc_offsets"]["mtime"]["offset"] == -420
+    # every time's writer offset, normalised, in ls and find alike: macOS's sign put right where identified, the
+    # recorded one otherwise, with its basis (the MCP server's round r1218: +240 beside -240 for one zone)
+    assert rows["._after.txt"]["writer_offsets"]["mtime"] == {
+        "offset": -420, "basis": "macOS wrote this entry and inverts the sign"}
+    assert rows["after.txt"]["writer_offsets"]["mtime"]["offset"] == rows["after.txt"]["utc_offsets"]["mtime"]
+    assert rows["after.txt"]["writer_offsets"]["mtime"]["basis"].startswith("as recorded")
+    assert next(r for r in found if r["name"] == "._after.txt")["writer_offsets"]["mtime"]["offset"] == -420
     cli.main(["stat", str(image), "/._after.txt"])
     lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in capsys.readouterr().out.splitlines()}
     assert lines["modified"].startswith(f"{MAC_UTC}  local 2026-10-21T12:38:57.4800000-07:00  (recorded by macOS")
