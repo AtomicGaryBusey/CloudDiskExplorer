@@ -28,6 +28,8 @@ ALLOWED = {
     "doctor.py": "reports this machine's cdexp: Windows ARM64 lacks four extras and needs python.org's Python",
     "outdir.py": "writing relative to an open output folder: dir_fd on POSIX, handle-relative opens on Windows",
     "winat.py": "outdir's Windows half: folders and files opened by handle (ported from the MCP server's winfs.py)",
+    "privateroot.py": "a private folder's path checked from the root: owners and access lists on Windows, modes and "
+                      "owners elsewhere (ported from the MCP server)",
 }
 
 

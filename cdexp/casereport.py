@@ -122,7 +122,9 @@ def _copy_path(output: str, folder: Path, held: bool = False, windows: bool | No
     On Windows a part holding ":" anywhere is none either, as outdir refuses to write one there: only a first part of
     two characters was refused, so "C:evil.txt" or "sub/C:evil.txt" named a drive-relative path or a stream outside
     the folder (the engineering review's D-210)."""
-    windows = sys.platform == "win32" if windows is None else windows
+    from .winpath import on_windows
+
+    windows = on_windows() if windows is None else windows
     if held:
         parts = output.split("/")
         if output.startswith("/") or "\\" in output or any(p in ("", ".", "..") for p in parts) \

@@ -13,6 +13,12 @@ LONG_PATH = 240     # Windows: CreateDirectoryW's limit is 248 characters (MAX_P
 ROOT_LONG = 120     # a cache or configuration folder this deep is given extended from the start (root)
 
 
+
+def on_windows() -> bool:
+    """Whether this runs on Windows: the platform layer's answer, for code outside it (tests/test_platform_layer.py),
+    read when called, so a test that sets sys.platform is followed."""
+    return sys.platform == "win32"
+
 def _extended(path: str, abspath=os.path.abspath, limit: int = LONG_PATH) -> str:
     r"""`path` as a Windows extended-length path (`\\?\C:\...`, `\\?\UNC\server\share\...`) when it is LONG_PATH
     characters or more: Windows then opens it whatever LongPathsEnabled says (off by default). Such a path is taken
