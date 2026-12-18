@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: each row's store number; one owner line for stores that share it (2026-12-18)
+- **Added:** `store_index`, the store's number as `summary.per_store`'s `index` and a message's N#IDENTIFIER give it,
+  so a row is matched to its store without its whole path.
+- **Changed:** the from_owner note gives stores of one owner and basis in one line, by their numbers ("stores 1-13:
+  ..."). On the Hacking Case each Outlook Express folder's line repeated the basis's whole path, 13 times. The MCP
+  server's round r1218.
+
 ### usb: what would decide which device an unpaired volume was (2026-12-18)
 - **Added:** a volume left without its device has `would_decide` ("which it was" in the text), with its MBR disk
   signature compared with the paired volumes'. The same signature points to that device formatted again, since a
