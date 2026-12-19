@@ -569,48 +569,86 @@ def _folder(reader: Reader, path: str, depth: int = 8):
     return seen if seen is not None and seen["kind"] == "dir" else None
 
 
+MAX_WEB_NAMED = 4 * MAX_WEB_ROOTS      # roots the configuration names, looked at; past it, counted in a note
+MAX_WEB_LINKS = 200                   # links under the roots looked at for a folder they lead to
+
+
 def _web_scripts(reader: Reader) -> None:
     """Script files under the web roots, the most recently changed first: a web shell is a script the server runs on
     request, so persistence that cron and systemd do not show (the MCP server's round r1220: a root-owned PHP web
     shell under the DocumentRoot was not flagged). Its roots: the usual ones, and each DocumentRoot (Apache) and root
-    (nginx) the enabled configuration names, read through links (Debian's sites-enabled are links), a linked root
-    followed to its folder. A script extension anywhere in the name counts (shell.php.jpg runs as PHP where Apache maps
-    .php by AddHandler), and .htaccess and .user.ini are always listed: they change what the server runs."""
-    named = list(WEB_ROOTS)
+    (nginx) the enabled configuration names, read through links (Debian's sites-enabled are links, and the folder
+    itself can be one), a linked root followed to its folder, and a link under a root that leads to a folder taken as
+    a root too. A script extension anywhere in the name counts (shell.php.jpg runs as PHP where Apache maps .php by
+    AddHandler), and .htaccess and .user.ini are always listed: they change what the server runs."""
+    named, skipped = list(WEB_ROOTS), 0
     for config in WEB_CONFIGS:
-        row = reader.live(config)
-        rows = reader.children(config) if _folder(reader, config) is not None else [row]
+        folder = _folder(reader, config)
+        rows = reader.children(folder["path"]) if folder is not None else [reader.live(config)]
         for each in rows:
             each, _ = _followed(reader, each) if each is not None else (None, None)
             for raw in (reader.text(each) or "").splitlines():
                 found = WEB_ROOT_LINE.match(raw)
-                if found:
+                if not found:
+                    continue
+                if len(named) >= MAX_WEB_NAMED:
+                    skipped += 1
+                else:
                     named.append(found.group(1).rstrip("/") or "/")
-    # each candidate checked (a live folder, through links, not "/") before any cap
-    roots: dict = {}
-    for path in dict.fromkeys(named):
-        folder = _folder(reader, path) if path != "/" else None
-        if folder is not None and folder["path"] != "/":
-            roots.setdefault(folder["path"], path)
-    found_roots = [r for r in roots if not any(r.startswith(o + "/") for o in roots if o != r)]   # outermost only
-    if len(found_roots) > MAX_WEB_ROOTS:
-        reader.notes.append(f"web roots: {len(found_roots)} found; the first {MAX_WEB_ROOTS} are read, not "
-                            f"{', '.join(found_roots[MAX_WEB_ROOTS:MAX_WEB_ROOTS + 5])}"
-                            + (" and more" if len(found_roots) > MAX_WEB_ROOTS + 5 else ""))
-        found_roots = found_roots[:MAX_WEB_ROOTS]
+    if skipped:
+        reader.notes.append(f"web roots: the configuration names more than {MAX_WEB_NAMED}; {skipped} more not looked "
+                            f"at")
     escape = lambda text: text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
+
+    def resolve(paths) -> dict:
+        """folder path -> the path that named it, each a live folder through links, not "/"."""
+        out: dict = {}
+        for path in dict.fromkeys(paths):
+            folder = _folder(reader, path) if path != "/" else None
+            if folder is not None and folder["path"] != "/":
+                out.setdefault(folder["path"], path)
+        return out
+
+    roots = resolve(named)
+    # a link under a root that leads to a folder elsewhere: the server follows it (FollowSymLinks), so its folder is
+    # searched too (the commit review: a linked subfolder was not)
+    links = []
+    for root in list(roots):
+        links += list(reader.index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'symlink' AND "
+                                              "path LIKE ? ESCAPE '\\' LIMIT ?",
+                                              (escape(root) + "/%", MAX_WEB_LINKS + 1)))
+        if len(links) > MAX_WEB_LINKS:
+            reader.notes.append(f"web roots: more than {MAX_WEB_LINKS} links under them; the first {MAX_WEB_LINKS} "
+                                f"are followed for a folder")
+            break
+    for path, name in resolve(row["path"] for row in links[:MAX_WEB_LINKS]).items():
+        roots.setdefault(path, f"{name}, a link under a web root")
+    # the outermost only (/var/www/html under /var/www counted once): sorted, each against the last kept
+    outer: list = []
+    for root in sorted(roots):
+        if not outer or not root.startswith(outer[-1] + "/"):
+            outer.append(root)
     names = " OR ".join(["lower(name) LIKE ? ESCAPE '\\'"] * (2 * len(WEB_SCRIPT_EXTENSIONS))
                         + ["lower(name) = ?"] * len(WEB_CONTROL_FILES))
     name_params = ([f"%.{e}" for e in WEB_SCRIPT_EXTENSIONS] + [f"%.{e}.%" for e in WEB_SCRIPT_EXTENSIONS]
                    + list(WEB_CONTROL_FILES))
-    for root in found_roots:
-        where = (f"deleted = 0 AND kind IN ('file', 'symlink') AND path LIKE ? ESCAPE '\\' AND ({names})")
-        params = [escape(root) + "/%"] + name_params
-        total = reader.index.db.execute(f"SELECT count(*) FROM entries WHERE {where}", params).fetchone()[0]
-        if not total:
-            continue
+    where = f"deleted = 0 AND kind IN ('file', 'symlink') AND path LIKE ? ESCAPE '\\' AND ({names})"
+    # counted first, so a root with none takes no place under the cap (a configuration naming many empty folders
+    # cannot push the one with a web shell out); those past the cap all named
+    counted = []
+    for root in outer:
+        total = reader.index.db.execute(f"SELECT count(*) FROM entries WHERE {where}",
+                                        [escape(root) + "/%"] + name_params).fetchone()[0]
+        if total:
+            counted.append((root, total))
+    if len(counted) > MAX_WEB_ROOTS:
+        reader.notes.append(f"web roots: {len(counted)} hold scripts; the first {MAX_WEB_ROOTS} by path are listed, not "
+                            + ", ".join(f"{root} ({total})" for root, total in counted[MAX_WEB_ROOTS:]))
+        counted = counted[:MAX_WEB_ROOTS]
+    for root, total in counted:
         rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} ORDER BY coalesce(ctime, mtime) "
-                                            f"DESC, path LIMIT ?", params + [MAX_WEB_SCRIPTS]))
+                                            f"DESC, path LIMIT ?", [escape(root) + "/%"] + name_params
+                                            + [MAX_WEB_SCRIPTS]))
         shown = root if roots[root] == root else f"{root} (named {roots[root]})"
         said = (f"a script under the web root {shown}, run by the web server on request: where a web shell lands. "
                 f"{total} such file(s) there; the {len(rows)} most recently changed (by the inode's change time) are "

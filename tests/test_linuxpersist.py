@@ -536,15 +536,34 @@ def test_scripts_under_the_web_roots_are_listed_the_most_recently_changed_first(
 
 
 def test_web_roots_past_the_cap_are_said(tmp_path, monkeypatch):
-    """The commit review: roots past the cap were dropped silently, and a named root that is not a folder took a place
-    under the cap. Each is checked first; those past it are named in a note."""
+    """The commit reviews: roots past the cap were dropped silently, a named root that is not a folder took a place
+    under the cap, and so could a folder with no scripts. Each is checked and counted first; those past the cap with
+    scripts are all named in a note, with their counts."""
     monkeypatch.setitem(CONTENTS, "/etc/nginx/conf.d/a.conf",
-                        b"root /nowhere;\nroot /srv/a;\nroot /srv/b;\nroot /srv/c;\n")
-    for path in ("/srv/a/x.php", "/srv/b/x.php", "/srv/c/x.php"):
+                        b"root /nowhere;\nroot /srv/empty1;\nroot /srv/empty2;\nroot /srv/a;\nroot /srv/b;\n"
+                        b"root /srv/c;\n")
+    for path in ("/srv/a/x.php", "/srv/b/x.php", "/srv/c/x.php", "/srv/c/y.php", "/srv/empty1/a.txt",
+                 "/srv/empty2/b.txt"):
         monkeypatch.setitem(CONTENTS, path, b"<?php ?>")
     ix = _volume(tmp_path, monkeypatch)
     monkeypatch.setattr(linuxpersist, "MAX_WEB_ROOTS", 2)
     monkeypatch.setattr(linuxpersist, "WEB_ROOTS", ())
     rows, notes, _ = linuxpersist.find(None, None, ix)
     assert sorted(r["path"] for r in rows if r["kind"] == "web script") == ["/srv/a/x.php", "/srv/b/x.php"]
-    assert any(n == "web roots: 3 found; the first 2 are read, not /srv/c" for n in notes), notes
+    assert "web roots: 3 hold scripts; the first 2 by path are listed, not /srv/c (2)" in notes, notes
+
+
+def test_linked_config_folders_and_linked_subfolders_are_followed(tmp_path, monkeypatch):
+    """The second commit review: a sites-enabled that is itself a link to a folder was read as empty, and a link under
+    a web root to a folder elsewhere (which the server follows) was not searched."""
+    monkeypatch.setitem(CONTENTS, "/opt/sites/site.conf", b"DocumentRoot /srv/site\n")
+    monkeypatch.setitem(LINKS, "/etc/apache2/sites-enabled", "/opt/sites")
+    monkeypatch.setitem(CONTENTS, "/srv/site/index.php", b"<?php ?>")
+    monkeypatch.setitem(CONTENTS, "/opt/hidden/shell.php", b"<?php ?>")
+    monkeypatch.setitem(LINKS, "/srv/site/uploads", "/opt/hidden")
+    ix = _volume(tmp_path, monkeypatch)
+    monkeypatch.setattr(linuxpersist, "WEB_ROOTS", ())
+    rows, notes, _ = linuxpersist.find(None, None, ix)
+    web = {r["path"]: r for r in rows if r["kind"] == "web script"}
+    assert sorted(web) == ["/opt/hidden/shell.php", "/srv/site/index.php"], (sorted(web), notes)
+    assert "(named /srv/site/uploads, a link under a web root)" in web["/opt/hidden/shell.php"]["note"]

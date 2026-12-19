@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: web roots, the second commit review (2026-12-19)
+- **Fixed:** a `sites-enabled` that is itself a link was read as empty; a link under a web root to a folder
+  elsewhere is now searched; roots with no scripts take no place under the cap, and those past it are all named;
+  the configuration's named roots are bounded (128) and the outermost found in sorted order.
+
 ### persistence: web roots through links, double extensions, .htaccess (commit review, 2026-12-19)
 - **Fixed:** a `DocumentRoot` in a linked config (Debian's `sites-enabled`) was not read, nor a linked root; a
   script extension now counts anywhere in the name (`shell.php.jpg`), with `.pht`, `.phps`, `.shtml` and `.cfm`;
