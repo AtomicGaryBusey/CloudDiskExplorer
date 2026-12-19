@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### FAT, exFAT: a deleted entry's clusters held by this file moved, said (r1220, 2026-12-19)
+- **Changed:** where a deleted entry's clusters are held now by a live file of the same name and size (over its
+  first cluster), the note says it is likely this file moved there; by a Recycle Bin `$R` file of the same size
+  and extension, moved to the Recycle Bin. exFAT's read error no longer says the clusters belong "to another
+  file". On the USB case, five files moved into /NGDC things and one binned. The MCP server's round r1220.
+
 ### exFAT: one line per entry saying which writer set which time (r1219, 2026-12-19)
 - **Added:** `writers` beside `writer_offsets` on exFAT entries in the API: which times have their offset as
   recorded (Windows or Linux), which macOS set (it wrote the entry, or inferred from the volume), which have none,

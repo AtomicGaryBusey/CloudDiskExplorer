@@ -372,3 +372,29 @@ def test_a_long_clause_many_notes_share_is_said_once(env, tmp_path, capsys):
     assert legend == [("a long explanation that many rows repeat word for word", 3)]
     two, none = shared_clauses(notes[:2])
     assert two == notes[:2] and none == []                 # in two rows only: left as it was
+
+
+def test_a_holder_of_the_same_name_and_size_is_said_to_be_this_file_moved(monkeypatch):
+    """The MCP server's round r1220 (the USB case): /NGDC_blank.doc's old entry read "in use again (it belongs to another
+    file now)", held by /NGDC things/NGDC_blank.doc: the same file, moved. A live holder of the same name and size over
+    the entry's first cluster is said to be likely this file moved; the Recycle Bin's $R name with the same size and
+    extension likewise; another file is named alone."""
+    import types
+
+    sizes = {"/NGDC things/NGDC_blank.doc": 59904, "/$RECYCLE.BIN/$R8FAFWF.doc": 59904, "/other.doc": 59904,
+             "/NGDC things/NGDC_blank.doc.bak": 1}
+    holders = []
+    monkeypatch.setattr(owner, "cluster_start", lambda volume, cluster: 4096)
+    monkeypatch.setattr(owner, "overlapping", lambda index, table, lo, hi: (holders, 0))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs=types.SimpleNamespace(cluster_size=4096)),
+                                    index=types.SimpleNamespace(lookup=lambda p: {"size": sizes[p]}))
+    row = {"path": "/NGDC_blank.doc", "size": 59904}
+
+    def held(path):
+        holders[:] = [{"path": path, "deleted": False}]
+        return cli._held_now(session, row, 393223, table="t")
+    assert held("/NGDC things/NGDC_blank.doc").endswith("likely this file, moved there, as a move writes a new entry "
+                                                        "and marks the old one deleted)")
+    assert "moved to the Recycle Bin, which renames it $R" in held("/$RECYCLE.BIN/$R8FAFWF.doc")
+    assert held("/other.doc") == "/other.doc"
+    assert held("/NGDC things/NGDC_blank.doc.bak") == "/NGDC things/NGDC_blank.doc.bak"

@@ -2767,7 +2767,28 @@ def _held_now(session, row, cluster, table=None) -> str | None:
         found, more = owner.overlapping(session.index, table, start, end)
     except Exception:
         return None
-    live = [_printable(item["path"]) for item in found if not item["deleted"]]
+    live = []
+    name = row["path"].rsplit("/", 1)[-1].lower()
+    for item in found:
+        if item["deleted"]:
+            continue
+        said = _printable(item["path"])
+        # the same name and size over its first cluster: this file moved, not another one (the MCP server's round r1220:
+        # the USB case's /NGDC_blank.doc "belongs to another file now", held by /NGDC things/NGDC_blank.doc)
+        try:
+            holder = session.index.lookup(item["path"])
+        except Exception:
+            holder = None
+        leaf = item["path"].rsplit("/", 1)[-1].lower()
+        same_size = holder is not None and holder["size"] == row["size"]
+        if same_size and leaf == name:
+            said += (" (the same name and size, over this entry's first cluster: likely this file, moved there, as "
+                     "a move writes a new entry and marks the old one deleted)")
+        elif same_size and leaf.startswith("$r") and "/$recycle.bin/" in item["path"].lower() + "/" \
+                and leaf.rsplit(".", 1)[-1:] == name.rsplit(".", 1)[-1:] and "." in name:
+            said += (" (the same size and extension, over this entry's first cluster: likely this file, moved to "
+                     "the Recycle Bin, which renames it $R...)")
+        live.append(said)
     return ", ".join(live) + (f" and {more} more" if more else "") if live else None
 
 

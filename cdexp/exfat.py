@@ -219,8 +219,9 @@ class ExFAT:
             return
         for cluster in clusters:
             if not self.is_free(cluster):
-                raise ExfatError(f"deleted file: cluster {cluster} is in use again (it belongs to another file "
-                                 f"now), so its old contents cannot be read from there")
+                raise ExfatError(f"deleted file: cluster {cluster} is in use again (a live file's now: another, or "
+                                 f"this one moved, which a move's new entry and its old deleted one both name), "
+                                 f"so its old contents cannot be read from there")
 
     def runs(self, entry: Entry) -> list[tuple[int, int]]:
         """(volume byte offset, length) of the file's clusters, merged where consecutive."""

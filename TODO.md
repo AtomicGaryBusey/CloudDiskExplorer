@@ -252,7 +252,7 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [x] fat-orphans' note named an evaluation round: removed, and a test refuses any (fe9d3b4c).
 - [x] One clock verdict per session (W10's 04-29 19:58 to 04-30 00:46 still two that contradict; r1219's too).
 - [x] clock_corrected using the sessions' estimate (r1219's too). Done 2026-12-19.
-- [ ] exFAT Mac-written atimes; a moved file's old entry.
+- [x] exFAT Mac-written atimes (writers, 9b873697); a moved file's old entry (done 2026-12-19).
 - [ ] diff: added-then-moved, atime-only changes, btime inside images.
 - [ ] UDF removed / last_named in plain words.
 - [ ] ext slack names pointing to ext-deleted's earlier files.
