@@ -1003,6 +1003,11 @@ def test_a_change_to_the_accessed_time_alone_is_counted_and_listed_with_atime(tm
     changes, _, result = _diff(_session(a), _session(b))
     assert changes == set() and result.summary["accessed_only"] == 1
     assert any(n.startswith("1 file(s) changed only their accessed time") for n in result.notes)
+    from cdexp.gui import analysis, server
+
+    # declared, so a client can tell a cdexp that ignores atime from one that applies it (the MCP server, 2026-12-19)
+    assert "diff-atime" in server.FEATURES
+    assert analysis.Analyses._options("diff", {"atime": True}).atime is True
     changes, rows, result = _diff(_session(a), _session(b), atime=True)
     assert changes == {("modified", "/read.doc", None)} and result.summary["accessed_only"] == 1
     assert rows[0]["detail"] == f"accessed only: {cli._time(3 * SEC)} -> {cli._time(50 * SEC)}"

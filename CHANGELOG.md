@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### API: the diff-atime feature (2026-12-19)
+- **Added:** `diff-atime` in `features`, so a client can tell a cdexp that applies diff's `atime` from an older one
+  that ignores it. Asked by the MCP server.
+
 ### diff: a change to the accessed time alone, counted and listed with --atime (r1220, 2026-12-19)
 - **Added:** the summary's `accessed_only` counts files whose accessed time alone changed, with a note; `--atime`
   (API `atime: true`) lists them as modified. The MCP server's round r1220: `$I8FAFWF.doc` read 07-03 -> 07-05 was
