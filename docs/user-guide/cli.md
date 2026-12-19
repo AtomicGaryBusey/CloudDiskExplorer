@@ -1681,7 +1681,10 @@ entries, the other writer's, carry no macOS note. Otherwise a name is the only e
 files as well, which nothing in the entry tells apart. The GUI API (and so `find` through the MCP server) gives the corrected offsets as
 `writer_utc_offsets`, beside `utc_offsets` as recorded, with the basis of each. `writer_offsets` gives every time's
 writer offset normalised: macOS's sign put right where it is identified, the recorded offset otherwise, each with its
-basis, so the Mac's +04:00 and Windows' -04:00 for one zone read alike.
+basis, so the Mac's +04:00 and Windows' -04:00 for one zone read alike. `writers` says it in one line per entry:
+which times have their offset as recorded (a writer that does not invert it: Windows or Linux), which macOS set (it
+wrote the entry, or inferred from the volume), and which have none, an inference by the offsets' signs: on the USB
+case, `btime, mtime with the offset as recorded ...; atime by macOS, inferred from the volume`.
 
 What that rests on (2026-11-12). On macOS 27.2.1 at UTC-08:00, a file created at 20:31:54 UTC is stored as 04:31:54
 the next day with `+08:00`, and an access time set at 20:33:54 UTC as 04:33:54 `+08:00`: created, modified and

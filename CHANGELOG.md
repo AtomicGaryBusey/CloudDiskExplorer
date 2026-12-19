@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### exFAT: one line per entry saying which writer set which time (r1219, 2026-12-19)
+- **Added:** `writers` beside `writer_offsets` on exFAT entries in the API: which times have their offset as
+  recorded (Windows or Linux), which macOS set (it wrote the entry, or inferred from the volume), which have none,
+  an inference by the offsets' signs. The MCP server's round r1219: btime and mtime at -240 beside atime at +240,
+  read only by each time's basis.
+
 ### doc-meta: a .doc's text outside its main text, and a picture-only document said (r1219, 2026-12-19)
 - **Added:** where a .doc's main text is empty, text_preview gives the text of its headers and footers, text
   boxes and notes, each marked by its part. Where the main text is only pictures, text_note says so, naming an

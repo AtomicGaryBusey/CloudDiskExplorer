@@ -250,6 +250,19 @@ def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, cap
     assert rows["after.txt"]["writer_offsets"]["mtime"]["offset"] == rows["after.txt"]["utc_offsets"]["mtime"]
     assert rows["after.txt"]["writer_offsets"]["mtime"]["basis"].startswith("as recorded")
     assert next(r for r in found if r["name"] == "._after.txt")["writer_offsets"]["mtime"]["offset"] == -420
+    # one line per entry naming which kind of writer set which time (the MCP server's round r1219: read only field by
+    # field before)
+    assert "by macOS (it wrote this entry)" in rows["._after.txt"]["writers"]
+    assert rows["after.txt"]["writers"].startswith("btime, mtime, atime with the offset as recorded") or \
+        "with the offset as recorded" in rows["after.txt"]["writers"]
+    assert rows["after.txt"]["writers"].endswith("by the recorded offsets' signs, an inference")
+    from cdexp import zoneofrecord
+
+    mixed = zoneofrecord.normalised_offsets([-240, -240, -240], {"atime": {"offset": 240,
+                                                                          "basis": "inferred from the volume: x"}})
+    assert zoneofrecord.writers(mixed).startswith("btime, mtime with the offset as recorded")
+    assert "; atime by macOS, inferred from the volume" in zoneofrecord.writers(mixed)
+    assert zoneofrecord.writers(zoneofrecord.normalised_offsets([None, None, None], None)) is None
     cli.main(["stat", str(image), "/._after.txt"])
     lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in capsys.readouterr().out.splitlines()}
     assert lines["modified"].startswith(f"{MAC_UTC}  local 2026-10-21T12:38:57.4800000-07:00  (recorded by macOS")

@@ -283,6 +283,7 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             # recorded one otherwise, each with its basis (the MCP server's round r1218: +240 from the Mac beside -240
             # from Windows for one zone, left to the reader)
             found["writer_offsets"] = zoneofrecord.normalised_offsets(offsets, writer)
+            found["writers"] = zoneofrecord.writers(found["writer_offsets"])
     if fs_type == "fat":   # FAT records local times with no zone: the times above are that wall clock, not UTC
         found["local_times"] = True
     from ..index import RECOVERY_NOTE_FS

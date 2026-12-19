@@ -425,6 +425,31 @@ def writer_offsets(row, offsets: list, mac_volume) -> dict | None:
     return found or None
 
 
+def writers(normalised: dict) -> str | None:
+    """One line saying which kind of writer set which of an exFAT entry's times, from normalised_offsets' bases (the
+    MCP server's round r1219: btime and mtime as recorded beside atime inferred as macOS's, read only field by field).
+    A verdict by the offsets' signs, an inference: macOS records the offset negated, other writers (Windows, Linux)
+    as it is. None where no offset was recorded at all."""
+    mac_entry = [k for k, v in normalised.items() if v["basis"].startswith("macOS wrote this entry")]
+    mac_volume = [k for k, v in normalised.items() if v["basis"].startswith("inferred from the volume")]
+    other = [k for k, v in normalised.items() if v["basis"].startswith("as recorded")]
+    none = [k for k, v in normalised.items() if v["offset"] is None]
+    parts = []
+    if other:
+        parts.append(f"{', '.join(other)} with the offset as recorded (a writer that does not invert it: Windows or "
+                     f"Linux, or macOS where its inversion was not identified)")
+    if mac_entry:
+        parts.append(f"{', '.join(mac_entry)} by macOS (it wrote this entry)")
+    if mac_volume:
+        parts.append(f"{', '.join(mac_volume)} by macOS, inferred from the volume (its offset is the mirror of "
+                     f"others')")
+    if none:
+        parts.append(f"{', '.join(none)} with no offset recorded")
+    if len(none) == len(normalised):
+        return None
+    return "; ".join(parts) + ": by the recorded offsets' signs, an inference"
+
+
 def normalised_offsets(offsets: list, writer: dict | None) -> dict:
     """Each exFAT time's writer offset (minutes east), normalised: writer_offsets' where macOS's inverted sign is
     identified, the recorded offset otherwise, None where none was recorded; each with its basis."""
