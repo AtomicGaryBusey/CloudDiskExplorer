@@ -240,7 +240,7 @@ text) had these already. Left:
 
 ## Platform test coverage
 
-- [ ] tests/test_secreview_cloud.py's planted-link test skips on every win32 (`skipif sys.platform == "win32"`), not
+- [x] tests/test_secreview_cloud.py's planted-link test skips on every win32 (`skipif sys.platform == "win32"`), not
   only where a symlink cannot be made: on RTX (Developer Mode on) it should run. Probe for a symlink, as the
   security tests' file-link cases do (RTX, 2026-12-19).
 

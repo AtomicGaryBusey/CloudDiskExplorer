@@ -992,7 +992,6 @@ def test_a_reader_that_does_not_call_the_base_constructor_keeps_its_reads():
     assert "reuse" not in vars(ebs.EbsSnapshotDisk)                 # from the base class, not set by the reader
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs Developer Mode on Windows; CREATE_NEW refuses there")
 def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_path, monkeypatch):
     """The engineering review's D-309 (2026-12-15): azure.write_secret and cli._save_sources opened their temporary
     file with O_TRUNC, following a link planted in its place: the secret (a SAS URL) or the disk list was written to
@@ -1005,7 +1004,9 @@ def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_
     target.write_text("not to be overwritten")
     secret = tmp_path / "sas" / "disk1"
     secret.parent.mkdir()
-    secret.with_suffix(".tmp").symlink_to(target)
+    # a link where the machine allows one (RTX, 2026-12-19: Developer Mode on, and this test skipped on every Windows
+    # machine): portable.symlink skips only where Windows refuses a file link
+    portable.symlink(secret.with_suffix(".tmp"), target)
     azure.write_secret(secret, "https://acct.blob.core.windows.net/c/b?sig=SECRET")
     assert target.read_text() == "not to be overwritten" and "SECRET" in secret.read_text()
     assert not secret.with_suffix(".tmp").exists()
@@ -1013,6 +1014,6 @@ def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     sources = cli._sources_file()
     sources.parent.mkdir(parents=True, exist_ok=True)
-    sources.with_suffix(".tmp").symlink_to(target)
+    portable.symlink(sources.with_suffix(".tmp"), target)
     cli._save_sources({"d": "/images/d.img"})
     assert target.read_text() == "not to be overwritten" and json.loads(sources.read_text()) == {"d": "/images/d.img"}
