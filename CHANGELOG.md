@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: a boot's step back read as the next session's slow start, where a correction says so (r1219)
+- **Fixed:** a step back at a boot was read as "the session before ran fast". When a large forward correction
+  logged within a day fits it (at least the step, no more than a day over), the row now says the session the boot
+  starts began slow, names the correction and how long the machine was off. On W10 the 04-30 boot's 17,554 s step
+  is that session's slow start (set forward 18,002 s at 00:58:42, off about 448 s), so its two verdicts no longer
+  contradict. Otherwise the row says either is possible. The MCP server's rounds r1219 and r1220.
+
 ### diff: a changed disk image's note gives the call ready to use (r1218, 2026-12-19)
 - **Changed:** the note on a modified disk image names `--into-images` (API `into_images`) first, and gives the
   `cdexp diff` call with both `inner:` sources filled in (disk names, volumes, quoted), not `DISK_A`/`DISK_B` to

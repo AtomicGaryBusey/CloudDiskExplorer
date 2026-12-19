@@ -423,7 +423,8 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     (step,) = [r for r in rows if r["source"] == "no change logged: the log's own records step back"]
     assert (step["old_time"][:19], step["new_time"][:19], step["jump_seconds"]) == (
         "2021-07-03T12:00:00", "2021-07-03T10:00:00", -7200.0)
-    assert "at a boot, so the session before it most likely ran fast" in step["reason"]
+    assert "at a boot, so the session before it ran fast and was set right as it started, or the one it starts " \
+           "began slow" in step["reason"] and "which is not known" in step["reason"]
     assert "record 3 is stamped" in step["reason"] and step["record"] is None
     assert result.summary["unlogged_steps"] == 1
     windows = {w["from"][:16]: w for w in result.summary["inferred_windows"]}
@@ -817,3 +818,37 @@ def test_one_boots_several_start_events_are_one_session():
     s = 1_000_000_000
     sessions = ops._clock_sessions([0, 14 * s, 16 * s, 3600 * s, 3610 * s], [])
     assert [row["boot"] for row in sessions] == [ops._ns_text(0), ops._ns_text(3600 * s)]
+
+
+def test_a_boot_step_the_next_session_corrects_forward_is_its_slow_start(monkeypatch):
+    """The MCP server's round r1219 (W10's 04-30 boot): a step back at a boot read as "the session before ran fast",
+    while the session it starts was set forward 18002 s later: the step is that session's slow start, and the step and
+    the correction together give how long the machine was off (18002 - 17554 = 448 s there)."""
+    def at(hour, minute=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    system = [event(1, "EventLog", 6005, at(9)), event(2, "Service Control Manager", 7036, at(11)),
+              event(3, "EventLog", 6006, at(12)),                       # the session ends at 12:00, right
+              event(4, "EventLog", 6005, at(10)),                       # the next boots 2 h 5 min slow, 5 min later
+              event(5, "Service Control Manager", 7036, at(10, 5)),
+              event(6, "Microsoft-Windows-Kernel-General", 1, at(12, 15),   # set forward 7500 s at 10:10
+                    {"OldTime": at(10, 10), "NewTime": at(12, 15)})]
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": system}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    (step,) = [r for r in result.rows if r["source"] == "no change logged: the log's own records step back"]
+    assert "the session it starts began slow: its clock was set forward 7500 s" in step["reason"]
+    assert "(record 6)" in step["reason"] and "the machine off about 300 s" in step["reason"]
+    assert "not the session before running fast" in step["reason"]
+    # a correction smaller than the step does not fit (the machine cannot have been off a negative time)
+    system[5] = event(6, "Microsoft-Windows-Kernel-General", 1, at(11, 0),
+                      {"OldTime": at(10, 10), "NewTime": at(11, 0)})
+    (step,) = [r for r in ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(),
+                                                lambda m: None).rows
+               if r["source"] == "no change logged: the log's own records step back"]
+    assert "which is not known" in step["reason"] and "began slow: its clock" not in step["reason"]

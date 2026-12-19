@@ -3245,9 +3245,13 @@ logged set-back (a large change to an earlier time) fits it, setting the clock t
 record's time by a jump within two minutes of the step's (each change fitting one step at most, and at most 64 looked
 at for one step, said when that is reached), each such step is a row of its own, after the logged ones: `source` `no change logged: the log's own records step
 back`, `old_time` and `new_time` the two records' times, `record` empty and
-`reason` naming both records. At a boot (an `event log started` within the next few records) the reason says the
-session before it most likely ran fast and was set right as it started, which a virtual machine's time sync does
-without a change logged. Each is an inference from record order. They count in `summary.unlogged_steps` and are
+`reason` naming both records. At a boot (an `event log started` within the next few records), when a large forward
+correction logged within a day after it is at least the step and no more than a day over it, the reason says the
+session the boot starts began slow, names that correction, and gives how long the machine was off between them (the
+correction less the step): on the Windows 10 image, the 04-30 boot's step of 17,554 s is that session's slow start,
+set forward 18,002 s at 00:58:42, the machine off about 448 s. Otherwise it says the session before ran fast and was
+set right as it started, or the one it starts began slow with no correction logged, and that which is not known (a
+virtual machine's time sync does either). Each is an inference from record order. They count in `summary.unlogged_steps` and are
 listed apart in `summary.inferred_windows` (`from`, `clock_moved_seconds`, `log`, and `explained_by`), never in the
 logged changes' windows. A step a logged set-back explains is listed too, its `source` naming that change's record,
 so a crafted change record cannot make a step disappear unseen; a change whose jump is not the step's explains

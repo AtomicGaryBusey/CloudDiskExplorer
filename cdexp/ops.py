@@ -8601,6 +8601,10 @@ SESSION_OFFSET_AGREE_NS = 60 * 1_000_000_000    # corrections this close are one
 BOOT_EVENTS_NS = 300 * 1_000_000_000            # start events this close after a boot's first are that boot
 
 
+SLOW_START_WITHIN_NS = 24 * 3600 * 10**9   # a slow start's correction looked for within a day of the boot
+SLOW_START_OFF_NS = 24 * 3600 * 10**9      # and the machine off at most a day between the sessions
+
+
 def _clock_sessions(boots: list, bigs: list) -> list:
     """One row per session, from a boot to the next (the MCP server's round r1218: 18 verdict lines, some read as
     contradicting each other, where a report wanted "boot, offset at boot, corrected or not"): its large changes
@@ -8733,6 +8737,24 @@ def run_clock_changes(session, opts, log) -> Result:
         set_backs = sorted(((new, c, old) for c, old, new in changes
                             if new is not None and old is not None and new < old and c["large"]), key=lambda t: t[0])
         logged_new = [new for new, _, _ in set_backs]
+        # Large forward corrections by the time they were made (old): a boot's step back can be the next session
+        # starting slow, set right later (the MCP server's round r1219: W10's 04-30 00:51 to 04-29 19:58 step read as
+        # "the session before ran fast", while that session was set forward 18002 s at 00:58:42)
+        set_forwards = sorted(((old, new, c) for c, old, new in changes
+                               if new is not None and old is not None and new > old and c["large"]),
+                              key=lambda t: t[0])
+        forward_olds = [old for old, _, _ in set_forwards]
+
+        def slow_start(t1, t2):
+            """The first forward correction after t2 that the step fits: its jump at least the step, and no more than
+            a day over it (the time the machine was off). (correction, jump s, off s) or None."""
+            at = bisect.bisect_left(forward_olds, t2)
+            if at < len(set_forwards) and set_forwards[at][0] - t2 <= SLOW_START_WITHIN_NS:
+                old, new, c = set_forwards[at]
+                off = (new - old) - (t1 - t2)
+                if 0 <= off <= SLOW_START_OFF_NS:
+                    return c, round((new - old) / 1e9), round(off / 1e9)
+            return None
         # each logged set-back explains one step at most: following[i] leads past the used ones (path-halved), so a
         # log of many set-backs to one time is not looked through again for every step (the commit security review
         # of ace078ff: the used ones were rescanned, quadratic)
@@ -8782,6 +8804,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 if explained is not None:
                     explained = explained[0]
                 boot = any((path, n) in starts_at for n in range(r2, r2 + 5))
+                slow = slow_start(t1, t2) if boot else None
                 steps.append(({"logged": None, "old_time": _ns_text(t1), "new_time": _ns_text(t2),
                                  "jump_seconds": round((t2 - t1) / 1e9, 3), "large": True, "wrong_since": None,
                                  "logged_again": None, "already_past_old": None, "slow_since": None,
@@ -8791,11 +8814,17 @@ def run_clock_changes(session, opts, log) -> Result:
                                             f"{explained['source']} (record {explained['record']})") if explained
                                  else "no change logged: the log's own records step back",
                                  "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
-                                            f"{_ns_text(t2)}" + (": at a boot, so the session before it most likely "
-                                                                 "ran fast and was set right as it started, with no "
-                                                                 "change logged (a virtual machine's time sync does "
-                                                                 "so)" if boot else ": set back with no change "
-                                                                                    "logged") + "; an inference "
+                                            f"{_ns_text(t2)}" + (
+                                                f": at a boot, the session it starts began slow: its clock was set "
+                                                f"forward {slow[1]} s at {slow[0]['logged'] or 'its correction'} by "
+                                                f"{slow[0]['source']} (record {slow[0]['record']}), so this step is "
+                                                f"that slow start, the machine off about {slow[2]} s between them, "
+                                                f"not the session before running fast" if slow else
+                                                ": at a boot, so the session before it ran fast and was set right as "
+                                                "it started, or the one it starts began slow (its hardware clock "
+                                                "behind) and no correction was logged: which is not known (a "
+                                                "virtual machine's time sync does either)" if boot else
+                                                ": set back with no change logged") + "; an inference "
                                             "from the order the log wrote its records"),
                                  "process": None, "user": None, "log": path, "record": None}, t1, t2))
             for kind, n in unlisted.items():

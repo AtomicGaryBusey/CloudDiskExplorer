@@ -243,7 +243,7 @@ text) had these already. Left:
 Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash slips. Section 4b of
 ~/CloudDiskExplorer-evaldata/scores/r1220/score-r1220.md (from line 286) names each run, case and call.
 - [x] fat-orphans' note named an evaluation round: removed, and a test refuses any (fe9d3b4c).
-- [ ] One clock verdict per session (W10's 04-29 19:58 to 04-30 00:46 still two that contradict; r1219's too).
+- [x] One clock verdict per session (W10's 04-29 19:58 to 04-30 00:46 still two that contradict; r1219's too).
 - [ ] clock_corrected using the sessions' estimate (r1219's too).
 - [ ] exFAT Mac-written atimes; a moved file's old entry.
 - [ ] diff: added-then-moved, atime-only changes, btime inside images.
@@ -256,7 +256,8 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 
 Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
 ~/CloudDiskExplorer-evaldata/scores/r1219/score-r1219.md (from line 273) names each run, case and call.
-- [ ] One clock verdict per session, boot gaps labelled as gaps (W10's 04-29 stretch reads both slow and fast).
+- [x] One clock verdict per session, boot gaps labelled as gaps (W10's 04-29 stretch reads both slow and fast):
+  done 2026-12-19, a boot's step read as the next session's slow start where a correction fits it.
 - [ ] prefetch's and browser-history's clock_corrected to use sessions and affected_windows.
 - [ ] Linux log years placed before the file's creation.
 - [ ] ext-deleted: newest generation per inode, reused-block data runs, why a slack name has no row.
