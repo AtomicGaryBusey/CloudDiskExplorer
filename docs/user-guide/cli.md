@@ -6293,7 +6293,7 @@ sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
 differ (SHA-256)` in its detail when they do: a file moved and then changed). Side A's copy is the file A had: for a
 file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file made after A and moved before B has none
-(`not on side A: made after A`). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
+(`not on side A: made after A`, then, for a file B keeps a deleted entry of at its old place, whether its contents are the same as that entry's: `the same as its old deleted entry in B`, `differs from` it (its clusters may have been used again since) or it `unreadable`). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
 Directories count only when they appear, disappear or move.
 
 **One time offset for every file.** When three or more matching files have modified times that differ, and at least

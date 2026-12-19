@@ -359,7 +359,22 @@ def test_a_moves_side_a_copy_is_the_live_one(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", stream)
     _, rows, _ = _diff(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)
     moved = {r["path"]: r["hash"] for r in rows if r["change"] == "moved"}
-    assert moved == {"/sub/x.pdf": "same", "/sub/made.pdf": "not on side A: made after A"}
+    assert moved == {"/sub/x.pdf": "same",
+                     "/sub/made.pdf": "not on side A: made after A; its old deleted entry in B unreadable"}
+    # The MCP server's round r1218: made after A, its old deleted entry in B still readable: compared with that
+    for old, said in ((b"later", "not on side A: made after A; the same as its old deleted entry in B"),
+                      (b"other", "not on side A: made after A; differs from its old deleted entry in B, whose "
+                                 "clusters may have been used again since")):
+        readable = {**contents, ("b", "/made.pdf"): old}
+
+        def stream_old(volume, disk, row, readable=readable):
+            key = (volume.label, row["path"])
+            if key not in readable or (row["deleted"] and key != ("b", "/made.pdf")):
+                raise OSError("unreadable")
+            return iter([readable[key]])
+        monkeypatch.setattr(files, "stream", stream_old)
+        _, rows, _ = _diff(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)
+        assert {r["path"]: r["hash"] for r in rows if r["change"] == "moved"}["/sub/made.pdf"] == said
 
 
 def test_one_time_offset_for_every_file_is_named(tmp_path):

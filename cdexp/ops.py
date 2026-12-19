@@ -13061,6 +13061,21 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             second = digest(b, arrived[1]) if not too_big(arrived[1]) else None
             if too_big(arrived[1]):
                 hashed[id(arrived[1])] = over_cap
+            elif source is None and gone[0] == "deleted":
+                # Made after A and moved before B: no copy on side A, but B keeps the old (deleted) entry where it
+                # was, often still readable (the MCP server's round r1218: two moved PDFs said only "not on side A",
+                # so "the same before and after the move" had to be shown another way). Its clusters may have been
+                # reused since, so a difference says that, not that the file changed
+                old = digest(b, gone[1])
+                if old is None:
+                    hashed[id(arrived[1])] = "not on side A: made after A; its old deleted entry in B unreadable"
+                elif second is None:
+                    hashed[id(arrived[1])] = "not on side A: made after A; unreadable on side B"
+                elif old == second:
+                    hashed[id(arrived[1])] = "not on side A: made after A; the same as its old deleted entry in B"
+                else:
+                    hashed[id(arrived[1])] = ("not on side A: made after A; differs from its old deleted entry in B, "
+                                              "whose clusters may have been used again since")
             elif source is None:
                 hashed[id(arrived[1])] = "not on side A: made after A"
             elif first is None or second is None:

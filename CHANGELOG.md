@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: a moved file made after A is compared with its old deleted entry in B (r1218, 2026-12-18)
+- **Added:** with `--hash`, a file made after side A and moved before B (no copy on side A) is compared with the
+  deleted entry B keeps at its old place: `the same as its old deleted entry in B`, `differs` (its clusters may
+  have been used again since) or `unreadable`. The MCP server's round r1218: two moved PDFs said only "not on
+  side A".
+
 ### text-logs: one summary per mIRC session (r1218, 2026-12-18)
 - **Added:** `summary.mirc_sessions` (feature `text-logs-mirc-sessions`): each session's file, start and close,
   ident (channel or query), lines with their first and last times, and its speakers with the most frequent ten.
