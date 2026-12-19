@@ -1449,6 +1449,25 @@ def run_recycle_bin(session, opts, log) -> Result:
 EVTX_COLUMNS = ["file", "record", "time_created", "event_id", "level", "provider", "channel", "computer", "user_sid",
                 "data", "decoded", "account", "logon_type", "logon_address", "chunk", "recovered"]
 EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
+DHCP_ADAPTER_WINDOW_NS = 300 * 1_000_000_000   # a Tcpip 4201 this long before a Dhcp 1007 is offered as its adapter
+MAX_ADAPTERS_KEPT = 16
+
+
+def _dhcp_adapter(adapters: list, ns: int) -> str:
+    """The adapter a Dhcp 1007 (which names its card by MAC address only) most likely was: the Tcpip 4201 connection
+    in the same log within DHCP_ADAPTER_WINDOW_NS before it, an inference by time (the MCP server's round r1219; on the
+    Hacking Case each 1007 came 1 to 3 minutes after a 4201 of the one adapter). Two adapters in the window: said
+    so, neither chosen."""
+    near = [(t, d) for t, d in adapters if 0 <= ns - t <= DHCP_ADAPTER_WINDOW_NS]
+    if not near:
+        return ""
+    devices = list(dict.fromkeys(d for _, d in near))
+    if len(devices) > 1:
+        return (f". Adapters connected in the {DHCP_ADAPTER_WINDOW_NS // 10**9} s before it (Tcpip 4201): "
+                f"{', '.join(devices[:4])}: which was this card is not known")
+    t, device = near[-1]
+    return (f". Likely adapter {device}: it connected (Tcpip 4201) {round((ns - t) / 1e9)} s before, in this log; "
+            f"an inference by time, as the event names no adapter")
 EVT_DEFAULT = "/Windows/System32/config"        # Windows NT to XP and Server 2003 keep .evt logs with the hives
 
 
@@ -1682,6 +1701,7 @@ def run_evtx(session, opts, log) -> Result:
     def in_record_order():
         """(time in ns, row) of each record shown, file by file in record order; the notes at the end."""
         for path, records, told in sources():
+            adapters: list = []             # (ns, device) of this log's latest Tcpip 4201s, for Dhcp 1007's adapter
             for rec in records:
                 counts["records"] += 1
                 counts["recovered"] += rec.recovered is not None
@@ -1702,18 +1722,27 @@ def run_evtx(session, opts, log) -> Result:
                 elif rec.time_created is not None:
                     delta = rec.time_created - cli._EPOCH
                     ns = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
+                key = ((rec.provider or "").lower(), rec.event_id)
+                if key == ("tcpip", 4201) and ns is not None:        # kept before any filter: 1007 may be asked alone
+                    device = evtx.tcpip_device(rec)
+                    if device:
+                        adapters.append((ns, device))
+                        del adapters[:-MAX_ADAPTERS_KEPT]
                 if ids and rec.event_id not in ids or providers and (rec.provider or "").lower() not in providers \
                         or pairs and ((rec.provider or "").lower(), rec.event_id) not in pairs:
                     continue
                 if after is not None and (ns is None or ns < after) or before is not None and (ns is None or ns >= before):
                     continue
                 counts["shown"] += 1
+                decoded = evtx.decode(rec)
+                if key == ("dhcp", 1007) and decoded and ns is not None:
+                    decoded += _dhcp_adapter(adapters, ns)
                 yield ns, {"file": path, "record": rec.record,
                            "time_created": cli._time_full(ns) if ns is not None else None,
                            "event_id": rec.event_id, "level": rec.level, "provider": rec.provider,
                            "channel": rec.channel, "computer": rec.computer, "user_sid": rec.user_sid,
                            "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False),
-                           "decoded": evtx.decode(rec), **evtx.logon_fields(rec), "chunk": rec.chunk,
+                           "decoded": decoded, **evtx.logon_fields(rec), "chunk": rec.chunk,
                            "recovered": rec.recovered}
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)

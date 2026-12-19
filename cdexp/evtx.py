@@ -500,6 +500,16 @@ def _tcpip_4201(strings: list[str]) -> str | None:
     return f"network adapter {device[len(prefix):]} connected to the network ({device})"
 
 
+def tcpip_device(record: Record) -> str | None:
+    """A Tcpip 4201 record's adapter, \\DEVICE\\TCPIP_{GUID}, or None."""
+    data = record.data if isinstance(record.data, dict) else {}
+    strings = data.get("Data")
+    if not isinstance(strings, list) or len(strings) < 2:
+        return None
+    device = str(strings[1]).strip()[:200]
+    return device if device.upper().startswith("\\DEVICE\\TCPIP_") else None
+
+
 def _workstation_3260(strings: list[str]) -> str | None:
     """Workstation 3260, Windows 2000 to XP: "This computer has been successfully joined to %1 '%2'.", %1 "domain" or
     "workgroup" (the Hacking Case: ["workgroup", "EVIL"])."""

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### evtx: Dhcp 1007's card offered its adapter by the nearest Tcpip 4201 (r1219, 2026-12-19)
+- **Added:** a Dhcp 1007's decoded text offers the adapter a Tcpip 4201 in the same log connected in the five
+  minutes before (its \\DEVICE\\TCPIP_{GUID}), as an inference by time; with two such adapters, neither. On the
+  Hacking Case two of its three 1007s follow the one adapter's 4201 by 1 to 3 minutes. The MCP server's round r1219.
+
 ### usb: why setupapi is null (r1219, 2026-12-19)
 - **Added:** `setupapi_note` where no setupapi.dev.log was read: on Windows XP, that it keeps
   WINDOWS/setupapi.log, whose format is not read (first installs from the registry alone); else that the log is

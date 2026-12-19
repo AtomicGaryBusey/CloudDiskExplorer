@@ -790,3 +790,27 @@ def test_clock_corrected_marks_the_records_written_on_a_wrong_clock(tmp_path, mo
     assert ops.cli._when(marked["time_corrected"]) == at - 3_600_000_000_000
     assert marked["clock_note"].startswith("time_created -3600 s (clock change, record 9)")
     assert "time_corrected,clock_note" in next(iter(result.renderers["csv"](iter(()), {})))
+
+
+def test_a_dhcp_1007_is_offered_the_adapter_that_connected_just_before():
+    """The MCP server's round r1219: Dhcp 1007 names its card by MAC address only. The Tcpip 4201 connection in the
+    same log within five minutes before it is offered as its adapter, an inference by time (on the Hacking Case each
+    1007 came 1 to 3 minutes after a 4201 of the one adapter); two adapters in that time: neither chosen."""
+    from cdexp import evtx, ops
+
+    one = "\\DEVICE\\TCPIP_{6E4090C2-FAEF-489A-8575-505D21FC1049}"
+    two = "\\DEVICE\\TCPIP_{11111111-2222-3333-4444-555555555555}"
+    sec = 1_000_000_000
+    said = ops._dhcp_adapter([(100 * sec, one)], 247 * sec)
+    assert said == (f". Likely adapter {one}: it connected (Tcpip 4201) 147 s before, in this log; an inference by "
+                    f"time, as the event names no adapter")
+    assert ops._dhcp_adapter([(100 * sec, one)], 500 * sec) == ""                 # more than five minutes before
+    assert ops._dhcp_adapter([(300 * sec, one)], 200 * sec) == ""                 # after it: not its adapter
+    both = ops._dhcp_adapter([(100 * sec, one), (150 * sec, two)], 200 * sec)
+    assert "which was this card is not known" in both and one in both and two in both
+    # the device read from a 4201's strings, and nothing from any other shape
+    rec = evtx.Record(record=1, time_created=None, event_id=4201, level=4, provider="Tcpip", channel="System",
+                      computer=None, user_sid=None, data={"Data": ["", one]}, chunk=0)
+    assert evtx.tcpip_device(rec) == one
+    assert evtx.tcpip_device(evtx.Record(**{**rec.__dict__, "data": {"Data": ["", "\\DEVICE\\OTHER"]}})) is None
+    assert evtx.tcpip_device(evtx.Record(**{**rec.__dict__, "data": {"Data": [one]}})) is None
