@@ -862,3 +862,35 @@ def test_a_boot_step_the_next_session_corrects_forward_is_its_slow_start(monkeyp
                                                 lambda m: None).rows
                if r["source"] == "no change logged: the log's own records step back"]
     assert "which is not known" in step["reason"] and "beginning slow" not in step["reason"]
+
+
+def test_a_slow_starts_search_is_capped(monkeypatch):
+    """The commit security review of 24986eb5: the corrections looked through for a boot's slow start were not
+    counted, and each log's start events were sorted again for every step. They are sorted once, and past
+    MAX_STEP_CANDIDATES candidates the search stops, the step left "not known"."""
+    def at(hour, minute=0, second=0):
+        return datetime.datetime(2021, 7, 3, hour, minute, second, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+    # three corrections from the Security log come first by time: none fits (another log), each one looked at
+    others = [event(100 + k, "Microsoft-Windows-Security-Auditing", 4616, at(12, 20 + k),
+                    {"PreviousTime": at(10, 6, k), "NewTime": at(12, 20 + k)}) for k in range(3)]
+    system = [event(1, "EventLog", 6005, at(9)), event(2, "Service Control Manager", 7036, at(11)),
+              event(3, "EventLog", 6006, at(12)), event(4, "EventLog", 6005, at(10)),
+              event(5, "Service Control Manager", 7036, at(10, 5)),
+              event(6, "Microsoft-Windows-Kernel-General", 1, at(12, 15),
+                    {"OldTime": at(10, 10), "NewTime": at(12, 15)})]
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": system, "/Windows/System32/winevt/Logs/Security.evtx": others}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+
+    def step_reason():
+        rows = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None).rows
+        (step,) = [r for r in rows if r["source"] == "no change logged: the log's own records step back"]
+        return step["reason"]
+    assert "beginning slow" in step_reason()                     # found past the three
+    monkeypatch.setattr(ops, "MAX_STEP_CANDIDATES", 2)
+    assert "which is not known" in step_reason()                 # the cap reached first

@@ -8751,15 +8751,27 @@ def run_clock_changes(session, opts, log) -> Result:
             later boot, matched), its jump at least the step and no more than a day over it (the time the machine was
             off). (correction, jump s, off s) or None."""
             # the log's next boot: a start record past this boot's own start events (one boot logs several within
-            # BOOT_EVENTS_NS of each other, Kernel-General 12 and EventLog 6005 among them)
-            mine = sorted((e[4], e[0]) for e in events if e[1] in STARTS and e[3] == path and e[4] is not None
-                          and e[0] is not None)
-            own = next((t for n, t in mine if r2 <= n < r2 + 5), None)
-            next_start = next((n for n, t in mine if n > r2 and own is not None and t - own > BOOT_EVENTS_NS), None)
-            at = bisect.bisect_left(forward_olds, t2)
+            # BOOT_EVENTS_NS of each other, Kernel-General 12 and EventLog 6005 among them); each log's starts sorted
+            # once, looked up by bisection (the commit security review of 24986eb5: re-sorted on every step)
+            mine = starts_by_log.get(path, [])
+            numbers = [n for n, _ in mine]
+            i = bisect.bisect_left(numbers, r2)
+            own = mine[i][1] if i < len(mine) and mine[i][0] < r2 + 5 else None
+            if own is None:
+                return None
+            j = i
+            while j < len(mine) and mine[j][1] - own <= BOOT_EVENTS_NS:
+                j += 1
+                if j - i > MAX_STEP_CANDIDATES:     # a boot of countless start events: no next one looked for
+                    return None
+            next_start = mine[j][0] if j < len(mine) else None
+            at, looked = bisect.bisect_left(forward_olds, t2), 0
             while at < len(set_forwards) and set_forwards[at][0] - t2 <= SLOW_START_WITHIN_NS:
                 old, new, c = set_forwards[at]
                 at += 1
+                looked += 1
+                if looked > MAX_STEP_CANDIDATES:    # candidates looked through, at most (as for set-backs)
+                    return None
                 if c["log"] != path or c["record"] is None or c["record"] <= r2 or \
                         (next_start is not None and c["record"] >= next_start):
                     continue
@@ -8780,6 +8792,12 @@ def run_clock_changes(session, opts, log) -> Result:
             return i
         capped_candidates = 0
         starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
+        starts_by_log: dict = {}
+        for e in events:
+            if e[1] in STARTS and e[4] is not None and e[0] is not None:
+                starts_by_log.setdefault(e[3], []).append((e[4], e[0]))
+        for listed_starts in starts_by_log.values():
+            listed_starts.sort()
         unlogged = 0
         steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
         for path, records_times in written.items():
