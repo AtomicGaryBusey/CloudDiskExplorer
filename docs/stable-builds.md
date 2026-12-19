@@ -167,6 +167,10 @@ tags verified, installed clean (`0.1.1.dev0+g0feb6a51`, the locked install with 
 `mcp-stable-20261218b`, neither tree dirty, `doctor` 23 ok and 2 missing, an export verified (its purpose text named
 the older MCP tag by a slip in the check script, since fixed there; `server_info` gave the right one).
 
+**Deployed** on Windows 11 ARM64 (the RTX laptop) with its pair, on the owner's approval there (2026-12-19), after
+both tier 2 runs passed: the tag verified, `cdexp-stable` detached at it and clean, the locked install with hashes,
+`doctor` 20 ok and 2 optional missing, `server_info` at `0feb6a51` not dirty, an export verified.
+
 Not verified: what no run covered (the cloud commands against live accounts; the AWS shared-snapshot listing was
 tested with a fake EC2 only, the test account's sign-in having expired).
 
