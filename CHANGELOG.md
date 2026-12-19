@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: whose a reallocated block is now (r1219, 2026-12-19)
+- **Added:** a recovery that says blocks are in use now names whose the first one is, by owner's extent table
+  (a live file or folder, or none the index has), for up to 500 rows. On the webserver, aux-cache's first
+  reallocated block is /var/log/boot.log's now. The MCP server's round r1219.
+
 ### ls, stat: why a slack name has no ext-deleted row (r1219, 2026-12-19)
 - **Changed:** an ext slack name whose inode is not a deleted one now says, from the inode bitmap, whether it is
   in use or free (it said "which is not checked"), and that ext-deleted, which lists deleted inodes, has no row

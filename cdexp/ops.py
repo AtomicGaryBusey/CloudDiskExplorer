@@ -9550,6 +9550,7 @@ def run_sqlite(session, opts, log) -> Result:
 NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset", "first_bytes_type", "live_bytes", "not_live",
                    "not_live_ranges", "not_live_first_bytes"]
 MAX_NOT_LIVE_RANGES = 256       # a run's not-live ranges listed in its row (all are counted)
+MAX_HOLDER_LOOKUPS = 500        # ext-deleted rows whose first block in use now is named by its holder
 MAX_NOT_LIVE_TYPED = 16         # a run's not-live ranges whose first bytes are matched against known formats
 
 
@@ -11003,12 +11004,40 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
                                     f"journal's copy of its inode; the row before is the inode's last file")}
 
+    holders = {"table": None, "looked": 0}
+
+    def holder_text(block):
+        """Which live file holds `block` now, by owner's extent table (built once, when first needed; the MCP
+        server's round r1219: a data run's block in use now, with no word whose), at most MAX_HOLDER_LOOKUPS."""
+        from . import owner
+
+        index = getattr(session, "index", None)
+        if index is None:               # no index to name a holder by
+            return ""
+        if holders["looked"] >= MAX_HOLDER_LOOKUPS:
+            holders["cut"] = holders.get("cut", 0) + 1
+            return ""
+        holders["looked"] += 1
+        try:
+            if holders["table"] is None:
+                holders["table"] = owner.build(session.volume, index, lambda m: None)
+            found = owner.lookup(session.volume, index, holders["table"], block * bs)
+        except Exception:      # noqa: BLE001 - a name is an aside: the counts stand without it
+            return ""
+        live = [o for o in found["owners"] if not o["deleted"]]
+        if live:
+            what = "a live folder" if live[0]["kind"] == "dir" else "a live file"
+            return f"; block {block}, its first in use, is {cli._printable(live[0]['path'])}'s now ({what})"
+        return (f"; block {block}, its first in use, is no live file's the index has (the file system's own "
+                f"structures, a directory, or an unindexed file)")
+
     def recover(inode, tree_notes):
         """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous)."""
         extents = extdeleted.extents(inode, layout.read_block, tree_notes)
         size = inode["size"]
         runs, position, whole = [], 0, True
         in_use = checked = total = 0
+        first_used = None               # the first block in use now: whose it is, named below
         for logical, block, count, uninit in extents:
             if logical * bs != position or uninit:
                 whole = False
@@ -11019,6 +11048,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                 budget["checks"] -= 1
                 if layout.block_in_use(b) is not False:
                     in_use += 1
+                    if first_used is None:
+                        first_used = b
             total += count
             length = min(count * bs, max(0, size - logical * bs))
             if length:
@@ -11038,6 +11069,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             text = f"partly reallocated: {in_use} of {total} blocks are in use now"
         else:
             text = f"reallocated: all {total} blocks are in use now"
+        if first_used is not None:
+            text += holder_text(first_used)
         if not whole:
             text += "; sparse, uninitialized or cut short, so data_runs do not give the file byte for byte"
         if tree_notes:
@@ -11294,6 +11327,9 @@ def run_ext_deleted(session, opts, log) -> Result:
         result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
                               earlier_files=other_files["rows"], earlier_files_omitted=other_files["omitted"],
                               named_now=len(now_names))
+        if holders.get("cut"):
+            result.notes.append(f"{holders['cut']} reallocated row(s) past the first {MAX_HOLDER_LOOKUPS} do not name "
+                                f"whose their first block in use is (owner OFFSET does, for any one)")
         if excluded["count"]:
             result.notes.append(f"{excluded['count']} deleted inode(s) left out by --exclude (their folder or likely "
                                 f"path matched), with their earlier files")

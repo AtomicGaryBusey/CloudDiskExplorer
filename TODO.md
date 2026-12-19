@@ -268,8 +268,8 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
 - [x] prefetch's and browser-history's clock_corrected to use sessions and affected_windows. Done 2026-12-19.
 - [x] Linux log years placed before the file's creation: done 2026-12-19. The 2019 dates are right (wtmp has a
   2019-10-05 boot); mail.log's mtime-dated Apr 16 lines are flagged "may be 2016". system's kernel-log boots not checked yet.
-- [ ] ext-deleted: newest generation per inode (done 2026-12-19: --no-earlier-files said in a note, with the
-  churning inodes), reused-block data runs, why a slack name has no row (done 2026-12-19: in use or free, said).
+- [x] ext-deleted: newest generation per inode (done 2026-12-19: --no-earlier-files said in a note, with the
+  churning inodes), reused-block data runs (done 2026-12-19: the holder named), why a slack name has no row (done 2026-12-19: in use or free, said).
 - [ ] UDF / Data Leakage items. - [ ] nonzero-map items.
 - [ ] Windows: launched merging same-named programs, logon rows, IE :Host: rows.
 - [ ] XP UserAssist and Dhcp items. - [ ] exFAT / USB items. - [ ] per_store repeating long store paths.

@@ -180,13 +180,42 @@ def test_the_journal_gives_back_the_name_and_the_blocks():
     assert result.summary["with_journal_copy"] == 1
 
 
-def test_reallocated_blocks_are_said_to_be_in_use():
+def test_reallocated_blocks_are_said_to_be_in_use(monkeypatch):
     data, facts = _deleted_image()
     fs = _fs(data)
     bit = facts["runs"][0][0] - fs.sb.s_first_data_block
     data[fs._read_group_desc(0).bg_block_bitmap_lo * facts["bs"] + bit // 8] |= 1 << bit % 8
     row = _run(data, "ext-deleted")[0][0]
     assert row["recovery"].startswith("reallocated") or row["recovery"].startswith("partly reallocated")
+    # whose the first block in use is now, by owner's extent table (the MCP server's round r1219: in use, but whose
+    # not said); a deleted holder is not named, and none at all is said so
+    from cdexp import owner
+
+    asked = []
+    monkeypatch.setattr(owner, "build", lambda volume, index, log: "table")
+    holders = [{"path": "/var/log/old.log", "deleted": True, "kind": "file"},
+               {"path": "/var/log/boot.log", "deleted": False, "kind": "file"}]
+    monkeypatch.setattr(owner, "lookup", lambda volume, index, table, offset: (asked.append(offset),
+                                                                              {"owners": holders})[1])
+    session = _session(data)
+    # an index with no folders (the slack-name pass reads none); the stand-in owner table reads nothing from it
+    import sqlite3
+
+    empty = sqlite3.connect(":memory:")
+    empty.execute("CREATE TABLE entries (path, ref, kind, deleted, parent, name)")
+    session.index = types.SimpleNamespace(db=empty)
+    request_close = empty.close                               # closed when the test is done with it
+
+    def run():
+        return list(ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=False), lambda *_: None).rows)[0]
+    row = run()
+    first = facts["runs"][0][0]
+    assert row["recovery"].endswith(f"; block {first}, its first in use, is /var/log/boot.log's now (a live file)")
+    assert asked == [first * facts["bs"]]
+    holders[:] = [{"path": "/var/log/old.log", "deleted": True, "kind": "file"}]
+    row = run()
+    assert f"block {first}, its first in use, is no live file's the index has" in row["recovery"]
+    request_close()
 
 
 def test_a_copy_of_another_file_in_the_slot_is_not_used():
