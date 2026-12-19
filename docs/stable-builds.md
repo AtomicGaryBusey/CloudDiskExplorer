@@ -141,6 +141,28 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261218b: 0feb6a51 (named 2026-12-18)
+
+The fifteenth named build, asked for by the MCP server's session so agents get round r1219's server fixes, and named
+with the owner's confirmation here: the GUI's file viewer and Open inside (the owner's two requests of 2026-12-18),
+AWS snapshots shared with the account (D-604, with the commit security review's fix: a shared one opens by its ID
+only), and more of round r1218 (Windows: `ntfs_recovery`, `ps-history`'s `likely_run`, `launched`'s `per_path`,
+`usb_volume` by label; volinfo's UDF live counts, `udf-history`'s `removed`, `nonzero-map`'s `first_bytes_type`).
+Commit `0feb6a516bdaa0e19b2b50a2fe1ba23adc988e0b`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,781 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261218`'s | 610 of 610 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 57 min (suite 32) |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,779 passed, 0 failed, 0 errors, 50 skipped (the same as `stable-20261218`'s, line for line), 0 ResourceWarnings | 15 reports, all met or partly met; 159 outcomes the same | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed, 2 skipped each; both installs passed | 92 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | (pending) | | | | | |
+
+**Its pair** is the MCP server's `d640281`, whose tier 1 passed against this build on macOS (7,819 passed, 39
+skipped, 0 failed); its Windows x64 half and its tag are the MCP session's to follow.
+
+Not verified: what no run covered (the cloud commands against live accounts; the AWS shared-snapshot listing was
+tested with a fake EC2 only, the test account's sign-in having expired).
+
 ### stable-20261218: 5ac6d251 (named 2026-12-18)
 
 The fourteenth named build: the MCP server's evaluation round r1218 so far (the owner's picks: Internet Explorer's
