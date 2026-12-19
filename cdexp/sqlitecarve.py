@@ -23,6 +23,7 @@ MAX_SCHEMA_BYTES for the schema, MAX_TREE_STEPS pointers walked.
 
 from __future__ import annotations
 
+import contextvars
 import re
 from collections import Counter
 import struct
@@ -80,6 +81,21 @@ def _size(serial: int) -> int | None:
     return (0, 1, 2, 3, 4, 6, 8, 8, 0, 0)[serial]
 
 
+# The database's text encoding, from its header (offset 56: 1 UTF-8, 2 UTF-16LE, 3 UTF-16BE), for the read() in
+# progress: set there, per thread of work (the GUI runs jobs side by side). FileZilla's queue.sqlite3 is UTF-16LE: its
+# schema read as UTF-8 was rejected as control characters, and the file said "no schema at all" (the MCP server's round
+# r1220, the Windows 10 case)
+TEXT_ENCODING: contextvars.ContextVar = contextvars.ContextVar("sqlite_text_encoding", default="utf-8")
+ENCODINGS = {1: "utf-8", 2: "utf-16-le", 3: "utf-16-be"}
+
+
+def text_encoding(data: bytes | None) -> str | None:
+    """The text encoding a database's header names, or None (no header, or a value SQLite does not write)."""
+    if not data or len(data) < 60 or not data.startswith(HEADER):
+        return None
+    return ENCODINGS.get(struct.unpack(">I", data[56:60])[0])
+
+
 def _value(serial: int, raw: bytes):
     if serial == 0:
         return None
@@ -90,7 +106,7 @@ def _value(serial: int, raw: bytes):
     if serial in (8, 9):
         return serial - 8
     if serial % 2:
-        return raw.decode("utf-8")              # strict: a carved record whose text does not decode is not one
+        return raw.decode(TEXT_ENCODING.get())  # strict: a carved record whose text does not decode is not one
     return bytes(raw)
 
 
@@ -296,7 +312,7 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
         if len(raw) < size:
             if serial >= 12 and raw:            # running onto an overflow page (not followed), or past the space
                 notes.append(f"{name} cut at the page's end ({len(raw)} of {size} bytes)")
-                values[name] = raw.decode("utf-8", "replace") if serial % 2 else bytes(raw)
+                values[name] = raw.decode(TEXT_ENCODING.get(), "replace") if serial % 2 else bytes(raw)
                 body, cut = end, True
                 continue
             if overflow:
@@ -586,7 +602,17 @@ def _create_texts(page: bytes, budget: list):
     """CREATE TABLE statements anywhere in a page's bytes, to its balanced closing parenthesis: the schema of a table
     whose sqlite_master record lost its header (a deleted record's first bytes, written over). The search goes on
     after each statement (or where its scan stopped), so no byte is scanned twice; `budget` ([bytes left]) bounds
-    the scanning across pages."""
+    the scanning across pages. A UTF-16 database's page is read as UTF-8 first, at both byte alignments (a record's
+    text can start at an odd offset)."""
+    encoding = TEXT_ENCODING.get()
+    if encoding != "utf-8":
+        for skip in (0, 1):
+            yield from _create_texts_utf8(page[skip:].decode(encoding, "replace").encode("utf-8"), budget)
+        return
+    yield from _create_texts_utf8(page, budget)
+
+
+def _create_texts_utf8(page: bytes, budget: list):
     start = page.find(b"CREATE TABLE ")
     while start >= 0 and budget[0] > 0:
         depth, at = 0, start + len(b"CREATE TABLE ")
@@ -640,7 +666,25 @@ def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = No
 
 
 def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
-    """The tables and the records of a database (its file's bytes, or None when it is gone) and its -wal."""
+    """The tables and the records of a database (its file's bytes, or None when it is gone) and its -wal, its text read
+    in the encoding its header names (UTF-8 where no header is left: said so when that is a guess)."""
+    encoding = text_encoding(data)
+    token = TEXT_ENCODING.set(encoding or "utf-8")
+    try:
+        found = _read(data, wal, name, notes)
+    finally:
+        TEXT_ENCODING.reset(token)
+    if encoding is None and data and data.startswith(HEADER):
+        notes.append(f"{name}: its header names no text encoding SQLite writes: its text read as UTF-8")
+    elif encoding is None and wal:
+        notes.append(f"{name}: no database header to name its text encoding: the -wal's text read as UTF-8")
+    elif encoding not in (None, "utf-8"):
+        notes.append(f"{name}: its text is {encoding.upper().replace('-LE', 'LE').replace('-BE', 'BE')}, "
+                     f"as its header says")
+    return found
+
+
+def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
     versions: list[tuple[str, int, bytes]] = []        # (where, page number, page), oldest first
     if data and data.startswith(HEADER):
         versions += [(f"page {n} of {name}", n, page) for n, page in database_pages(data)]

@@ -419,3 +419,27 @@ def test_no_alignment_at_the_overflow_boundary_drops_a_live_row(tmp_path):
         b = row.values["b"]
         assert row.values["c"] in (number, None) and (b is None or ("B" * (4990 - alen)).startswith(b)), alen
         assert row.values["c"] is not None or any("c" in n and "not read" in n for n in row.notes), alen
+
+
+def test_a_utf16_database_is_read_in_its_own_encoding(tmp_path):
+    """The MCP server's round r1220 (the Windows 10 case): FileZilla's queue.sqlite3 is UTF-16LE; its schema read as
+    UTF-8 was rejected as control characters and the file said "no schema at all". The header's text encoding is
+    used (UTF-16LE and UTF-16BE), and said."""
+    import sqlite3
+
+    from cdexp import sqlitecarve
+
+    for pragma, said in (("UTF-16le", "UTF-16LE"), ("UTF-16be", "UTF-16BE")):
+        path = tmp_path / f"{pragma}.db"
+        db = sqlite3.connect(path)
+        db.execute(f"PRAGMA encoding = '{pragma}'")
+        db.execute("CREATE TABLE servers (id INTEGER PRIMARY KEY, host TEXT, user TEXT)")
+        db.execute("INSERT INTO servers (host, user) VALUES ('ftp.example.com', 'jdoe')")
+        db.commit()
+        db.close()
+        notes: list = []
+        tables, records = sqlitecarve.read(path.read_bytes(), None, "queue.sqlite3", notes)
+        assert [t.name for t in tables] == ["servers"], notes
+        assert [(r.values["host"], r.values["user"]) for r in records if r.state == "live"] == [("ftp.example.com", "jdoe")]
+        assert f"queue.sqlite3: its text is {said}, as its header says" in notes
+    assert sqlitecarve.TEXT_ENCODING.get() == "utf-8"          # set for that read only

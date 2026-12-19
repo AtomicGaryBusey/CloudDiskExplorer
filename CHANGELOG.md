@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### sqlite: a UTF-16 database is read in its own encoding (r1220, 2026-12-19)
+- **Fixed:** every SQLite reader (`sqlite`, `google-drive`, the RPM database) decoded text as UTF-8, so a UTF-16
+  database's schema was rejected and it read as "no schema at all". The header's encoding (UTF-8, UTF-16LE,
+  UTF-16BE) is used now, and said. The MCP server's round r1220: FileZilla's `queue.sqlite3` on the Windows 10
+  image is UTF-16LE; it now reads as its four tables, empty.
+
 ### journal: --ref counts the file's own records and its children's apart (r1220, 2026-12-19)
 - **Added:** with `--ref`, a note and the summary's `ref_records` count the records of the file itself and of the
   files in it (records whose parent it is); a folder with none says no file was made, renamed or deleted in it.

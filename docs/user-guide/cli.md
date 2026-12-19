@@ -3436,6 +3436,10 @@ One row per record: `file`, `table`, `rowid`, `state` (`live`: in the newest cop
 no table reaches any more), `where` (the page or the `-wal` frame), `values` (a JSON object, blobs in hex) and
 `note` (a value cut where its page ends: overflow pages are not followed).
 
+Text is read in the encoding the database's header names: UTF-8, UTF-16LE or UTF-16BE (FileZilla's `queue.sqlite3`
+is UTF-16LE), and a note says which when it is not UTF-8. A `-wal` with no database file left is read as UTF-8, and
+said to be.
+
 When SQLite deletes a row other than the last one written into its page, it writes a freeblock header over the
 first 4 bytes of the row's cell. With small numbers, those are the payload length, the rowid, the record header's
 length and its first type. Such a row is read from the types that follow when what was lost is known: the header's
