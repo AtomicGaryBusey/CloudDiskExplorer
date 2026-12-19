@@ -6730,6 +6730,19 @@ EXECUTION_COLUMNS = ["source", "path", "time", "time_is", "run_count", "focus_co
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")
 
 
+def _userassist_count_note(entry: dict) -> str | None:
+    """How a version 3 (XP, 2003) run count was read, with the stored value (the MCP server's round r1218: whether the
+    5 had been taken off could not be told from the row). Windows starts that count at 5."""
+    if entry["format"] != "version 3":
+        return None
+    stored = entry.get("stored_count")
+    if stored is not None and stored < 5:
+        return (f"version 3: the stored count is {stored}, under the 5 Windows starts a program's count at, so no "
+                f"run count is given (such values are common on XP, often 2, many of them Start menu shortcuts and "
+                f"UEME_CTL entries: what they count is not established)")
+    return f"version 3: run_count is the stored count, {stored}, less the 5 Windows starts it at"
+
+
 LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
                     "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "uninstall_entry",
                     "uninstall_match", "sources", "paths", "per_path", "note"]
@@ -7090,7 +7103,7 @@ def run_execution(session, opts, log) -> Result:
                     yield row("userassist", e["path"], time=when(e["last_run"]), time_is="last run",
                               run_count=e["run_count"], focus_count=e["focus_count"], focus_time_ms=e["focus_time_ms"],
                               user=user, artifact=hive_row["path"], key=e["key"],
-                              note="version 3: the stored count less 5" if e["format"] == "version 3" else None)
+                              note=_userassist_count_note(e))
         if "shimcache" in sources:
             hives, more = timezone.config_hives(index, "system")
             log(f"reading the Shimcache from {len(hives)} SYSTEM hive(s)")

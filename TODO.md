@@ -272,7 +272,7 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
   warning on a deleted @ref; HACKPLANET paired only by portable_devices; ps-history lines tied to no run.
 - [x] **Data Leakage disks** (fat-orphans' count split, 2026-12-18; EWF 0x11 declined: libewf's format documentation does not name it, and cdexp says so rather than guess): EWF media 0x11; UDF counts (done 2026-12-18: live counts beside the recorded ones); fat-orphans' count wording; check-disk zeros; UDF folder
   deletion times (done 2026-12-18: udf-history `removed`); nonzero-map types (done 2026-12-18: first_bytes_type, not_live_first_bytes); owner notes (done 2026-12-18: shared clauses said once); burns' time against the Recycle Bin's (done 2026-12-18: staged again, said per file).
-- [ ] **Hacking Case:** XP UserAssist count offset; shim rows' empty paths; prefetch path for CD programs; Dhcp MAC
+- [ ] **Hacking Case:** XP UserAssist count offset (done 2026-12-18: stored count said; none under 5); shim rows' empty paths; prefetch path for CD programs; Dhcp MAC
   vendors; a per-session IRC summary.
 - [ ] **USB diff and docs:** moved files hashed on one side; Recycle Bin user on removable media; IE cookies and Cryptnet
   as noise; doc-meta's whole PDF text; the outer diff's ready call.

@@ -4589,7 +4589,8 @@ and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact`
 
 - **UserAssist** (every `NTUSER.DAT`, `Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{GUID}\Count`):
   what Explorer started for that user, the name decoded from ROT13; `time` is the last run. Windows 2000 to 2003
-  store the count plus 5 (`run_count` is the count less 5, and the note says so); Windows 7 and later also keep the
+  store the count plus 5 (`run_count` is the count less 5, and the note gives the stored count; one stored under 5 gives no run count, its value in the note: on the Hacking Case's XP hive 70 of 122 are, mostly 2,
+  and what they count is not established); Windows 7 and later also keep the
   focus count and time. `user` is the profile folder. Programs started another way (a command line, a service) are
   not recorded here.
 - **Shimcache** (`AppCompatCache` in the SYSTEM hive's current control set; `AppCompatibility` on XP): the files

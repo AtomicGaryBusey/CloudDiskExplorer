@@ -386,6 +386,17 @@ def test_userassist_windows_7_and_xp():
     xp, _ = execution.userassist(_open(_ntuser(xp=True)))
     assert [(e["path"], e["run_count"], e["format"]) for e in xp] == [
         ("UEME_RUNPATH:C:\\Program Files\\Ethereal\\ethereal.exe", 4, "version 3")]      # 9 stored, less 5
+    # the stored count beside it, and the note says what was taken off (the MCP server's round r1218: whether the 5
+    # had been taken off could not be told from the row); under 5 it is given as stored and said not to be relied on
+    from cdexp import ops
+
+    assert xp[0]["stored_count"] == 9
+    assert ops._userassist_count_note(xp[0]) == \
+        "version 3: run_count is the stored count, 9, less the 5 Windows starts it at"
+    low = execution.userassist_value(struct.pack("<IIQ", 1, 3, 0))
+    assert low["run_count"] is None and low["stored_count"] == 3
+    assert "the stored count is 3, under the 5" in ops._userassist_count_note(low)
+    assert ops._userassist_count_note(nc) is None
 
 
 # -- Shimcache -------------------------------------------------------------------------------------------

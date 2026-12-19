@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### execution: an XP UserAssist count says how it was read (r1218, 2026-12-18)
+- **Changed:** a version 3 (XP, 2003) UserAssist value's note gives the stored count and that 5 was taken off.
+  A stored count under 5 no longer gives a run count: on the Hacking Case's XP hive 70 of 122 are, mostly 2, and
+  what they count is not established. The value stays in the note. The MCP server's round r1218.
+
 ### prefetch: files_matching, a filter on the files each run loaded (r1218, 2026-12-18)
 - **Added:** `--files-matching GLOB` (repeatable; API `files_matching`, feature `prefetch-files-matching`) keeps
   only prefetch files that loaded a file whose path matches, any case, with those files in a `files_matching`

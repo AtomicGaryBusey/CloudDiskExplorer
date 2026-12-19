@@ -66,13 +66,15 @@ def userassist_value(data: bytes) -> dict | None:
     another size (XP's UEME_CTLSESSION and the like)."""
     if len(data) == 16:
         session, count, last = struct.unpack_from("<IIQ", data)
-        return {"run_count": count - 5 if count >= 5 else count, "focus_count": None, "focus_time_ms": None,
-                "last_run": filetime(last), "format": "version 3", "session": session}
+        # A count under 5 is not one Windows' start at 5 explains (70 of 122 on the Hacking Case's XP hive, mostly
+        # 2): no run count is made of it; stored_count keeps it (the MCP server's round r1218)
+        return {"run_count": count - 5 if count >= 5 else None, "focus_count": None, "focus_time_ms": None,
+                "last_run": filetime(last), "format": "version 3", "session": session, "stored_count": count}
     if len(data) == 72:
         count, focus, focus_ms = struct.unpack_from("<III", data, 4)
         last, = struct.unpack_from("<Q", data, 60)
         return {"run_count": count, "focus_count": focus, "focus_time_ms": focus_ms, "last_run": filetime(last),
-                "format": "version 5", "session": None}
+                "format": "version 5", "session": None, "stored_count": count}
     return None
 
 
