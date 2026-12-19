@@ -572,6 +572,16 @@ def _folder(reader: Reader, path: str, depth: int = 8):
 MAX_WEB_NAMED = 4 * MAX_WEB_ROOTS      # roots the configuration names, looked at; past it, counted in a note
 MAX_WEB_LINKS = 200                   # links to other folders followed under each root
 MAX_WEB_LINKS_SEEN = 10 * MAX_WEB_LINKS   # links under each root looked at for one
+MAX_WEB_LINKS_ALL = 4 * MAX_WEB_LINKS_SEEN  # links looked at under all the roots together
+
+
+def _parents(path: str):
+    """Every folder above `path`, not "/" (for a check up its parents in a set, not against each root)."""
+    while True:
+        path = path.rsplit("/", 1)[0]
+        if not path:
+            return
+        yield path
 
 
 def _web_scripts(reader: Reader) -> None:
@@ -619,22 +629,55 @@ def _web_scripts(reader: Reader) -> None:
     # searched too (the commit review: a linked subfolder was not). Each root has its own budget of links; only a
     # folder outside every root counts, and one that holds a root (a link to /var) is not taken, so it cannot fold a
     # configured root into its own listing (the third commit review)
-    unfollowed = []
+    unfollowed, cut, holders = [], [], []
+    covered = set(outer)                                   # the roots, for a check up a path's parents
+    ancestors = {p for r in outer for p in _parents(r)}    # every folder that holds a root
+    seen_all = 0
     for root in list(outer):
-        followed = 0
-        for row in reader.index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'symlink' AND path "
-                                           "LIKE ? ESCAPE '\\' LIMIT ?", (escape(root) + "/%", MAX_WEB_LINKS_SEEN)):
+        followed = seen = 0
+        for row in reader.index.db.execute("SELECT path, link FROM entries WHERE deleted = 0 AND kind = 'symlink' AND "
+                                           "path LIKE ? ESCAPE '\\' ORDER BY path LIMIT ?",
+                                           (escape(root) + "/%", MAX_WEB_LINKS_SEEN)):
+            seen += 1
+            seen_all += 1
             folder = _folder(reader, row["path"])
-            if folder is None or folder["path"] == "/" or any(
-                    folder["path"] == r or folder["path"].startswith(r + "/") or r.startswith(folder["path"] + "/")
-                    for r in outer):
+            if folder is None or folder["path"] == "/":
+                continue
+            target = folder["path"]
+            if target in covered or any(p in covered for p in _parents(target)):
+                continue                                   # inside a root already searched
+            if target in ancestors:
+                # a link to a folder that holds a root (/var under /var/www): the server can serve that whole folder
+                # through it. Not searched (it would fold the root into one listing), but never dropped: listed, with
+                # what it leads to (the fourth commit review)
+                holders.append((row, target))
                 continue
             if followed >= MAX_WEB_LINKS:
                 unfollowed.append(root)
                 break
             followed += 1
-            roots[folder["path"]] = f"{row['path']}, a link under a web root"
-            outer.append(folder["path"])
+            roots[target] = f"{row['path']}, a link under a web root"
+            outer.append(target)
+            covered.add(target)
+            ancestors.update(_parents(target))
+            if seen_all >= MAX_WEB_LINKS_ALL:
+                break
+        if seen >= MAX_WEB_LINKS_SEEN:
+            cut.append(root)
+        if seen_all >= MAX_WEB_LINKS_ALL:
+            reader.notes.append(f"web roots: more than {MAX_WEB_LINKS_ALL} links under them in all; those past it, "
+                                f"from {root} on, not looked at")
+            break
+    for row, target in holders:
+        link = reader.live(row["path"])
+        if link is not None:
+            reader.add(link, "web script", program=row["path"],
+                       note=(f"a link under a web root to {target}, a folder that holds a web root: the web server can "
+                             f"serve all of {target} through it. Its scripts are not listed here: run find or yara "
+                             f"over {target}"))
+    if cut:
+        reader.notes.append(f"web roots: more than {MAX_WEB_LINKS_SEEN} links under " + ", ".join(cut)
+                            + ", the first by path looked at; links to other folders past them not followed")
     outer.sort()
     if skipped:
         reader.notes.append(f"web roots: more than {MAX_WEB_NAMED} folders named; not looked at: "

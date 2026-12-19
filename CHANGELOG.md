@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: web roots, the fourth commit review (2026-12-19)
+- **Fixed:** a link to a folder that holds a web root is listed as a row, with where it leads, not dropped; a
+  root whose window of links filled is named; 8,000 links looked at in all; the containment checks go up a path's
+  parents in a set, not across every root.
+
 ### persistence: web roots, the third commit review (2026-12-19)
 - **Fixed:** a named path takes a place under the cap of 128 only once checked as a new folder, those past it
   named; each root has its own budget of 200 followed links (2,000 looked at); a link to a folder that holds a

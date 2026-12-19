@@ -584,6 +584,21 @@ def test_a_link_to_a_parent_folder_does_not_fold_a_root_into_it(tmp_path, monkey
     monkeypatch.setattr(linuxpersist, "MAX_WEB_NAMED", 2)    # /nowhere1, /nowhere2 and the repeat take no place
     rows, notes, _ = linuxpersist.find(None, None, ix)
     web = {r["path"]: r for r in rows if r["kind"] == "web script"}
-    assert sorted(web) == ["/srv/b/x.php", "/var/www/html/shell.php"], (sorted(web), notes)
+    # the link is listed, with where it leads, not dropped (the fourth commit review); /var is not searched
+    assert sorted(web) == ["/srv/b/x.php", "/var/www/html/shell.php", "/var/www/html/up"], (sorted(web), notes)
     assert "under the web root /var/www," in web["/var/www/html/shell.php"]["note"]
+    assert web["/var/www/html/up"]["note"].startswith("a link under a web root to /var, a folder that holds a web root")
     assert not any("folders named; not looked at" in n for n in notes)
+
+
+def test_a_full_window_of_links_is_said(tmp_path, monkeypatch):
+    """The fourth commit review: when a root's window of links looked at filled, the links past it were dropped with no
+    word."""
+    for n in range(3):
+        monkeypatch.setitem(LINKS, f"/var/www/l{n}", "/nowhere")
+    monkeypatch.setitem(CONTENTS, "/var/www/x.php", b"<?php ?>")
+    ix = _volume(tmp_path, monkeypatch)
+    monkeypatch.setattr(linuxpersist, "MAX_WEB_LINKS_SEEN", 2)
+    _, notes, _ = linuxpersist.find(None, None, ix)
+    assert any(n.startswith("web roots: more than 2 links under /var/www, the first by path looked at") for n in notes), \
+        notes
