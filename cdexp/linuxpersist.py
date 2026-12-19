@@ -570,7 +570,8 @@ def _folder(reader: Reader, path: str, depth: int = 8):
 
 
 MAX_WEB_NAMED = 4 * MAX_WEB_ROOTS      # roots the configuration names, looked at; past it, counted in a note
-MAX_WEB_LINKS = 200                   # links under the roots looked at for a folder they lead to
+MAX_WEB_LINKS = 200                   # links to other folders followed under each root
+MAX_WEB_LINKS_SEEN = 10 * MAX_WEB_LINKS   # links under each root looked at for one
 
 
 def _web_scripts(reader: Reader) -> None:
@@ -581,7 +582,23 @@ def _web_scripts(reader: Reader) -> None:
     itself can be one), a linked root followed to its folder, and a link under a root that leads to a folder taken as
     a root too. A script extension anywhere in the name counts (shell.php.jpg runs as PHP where Apache maps .php by
     AddHandler), and .htaccess and .user.ini are always listed: they change what the server runs."""
-    named, skipped = list(WEB_ROOTS), 0
+    escape = lambda text: text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
+    roots: dict = {}            # folder path -> the path that named it: each a live folder through links, not "/"
+    skipped: list = []
+
+    def take(path: str, said: str | None = None) -> None:
+        """Each path checked as it is named, so a non-folder or a repeat takes no place under the cap (the third
+        commit review)."""
+        folder = _folder(reader, path) if path != "/" else None
+        if folder is None or folder["path"] == "/" or folder["path"] in roots:
+            return
+        if len(roots) >= MAX_WEB_NAMED:
+            skipped.append(folder["path"])
+            return
+        roots[folder["path"]] = said or path
+
+    for path in WEB_ROOTS:
+        take(path)
     for config in WEB_CONFIGS:
         folder = _folder(reader, config)
         rows = reader.children(folder["path"]) if folder is not None else [reader.live(config)]
@@ -589,45 +606,42 @@ def _web_scripts(reader: Reader) -> None:
             each, _ = _followed(reader, each) if each is not None else (None, None)
             for raw in (reader.text(each) or "").splitlines():
                 found = WEB_ROOT_LINE.match(raw)
-                if not found:
-                    continue
-                if len(named) >= MAX_WEB_NAMED:
-                    skipped += 1
-                else:
-                    named.append(found.group(1).rstrip("/") or "/")
-    if skipped:
-        reader.notes.append(f"web roots: the configuration names more than {MAX_WEB_NAMED}; {skipped} more not looked "
-                            f"at")
-    escape = lambda text: text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
-
-    def resolve(paths) -> dict:
-        """folder path -> the path that named it, each a live folder through links, not "/"."""
-        out: dict = {}
-        for path in dict.fromkeys(paths):
-            folder = _folder(reader, path) if path != "/" else None
-            if folder is not None and folder["path"] != "/":
-                out.setdefault(folder["path"], path)
-        return out
-
-    roots = resolve(named)
-    # a link under a root that leads to a folder elsewhere: the server follows it (FollowSymLinks), so its folder is
-    # searched too (the commit review: a linked subfolder was not)
-    links = []
-    for root in list(roots):
-        links += list(reader.index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'symlink' AND "
-                                              "path LIKE ? ESCAPE '\\' LIMIT ?",
-                                              (escape(root) + "/%", MAX_WEB_LINKS + 1)))
-        if len(links) > MAX_WEB_LINKS:
-            reader.notes.append(f"web roots: more than {MAX_WEB_LINKS} links under them; the first {MAX_WEB_LINKS} "
-                                f"are followed for a folder")
-            break
-    for path, name in resolve(row["path"] for row in links[:MAX_WEB_LINKS]).items():
-        roots.setdefault(path, f"{name}, a link under a web root")
-    # the outermost only (/var/www/html under /var/www counted once): sorted, each against the last kept
+                if found:
+                    take(found.group(1).rstrip("/") or "/")
+    configured = list(roots)
+    # the outermost of the configured and usual roots (/var/www/html under /var/www counted once): sorted, each
+    # against the last kept
     outer: list = []
-    for root in sorted(roots):
+    for root in sorted(configured):
         if not outer or not root.startswith(outer[-1] + "/"):
             outer.append(root)
+    # a link under a root that leads to a folder elsewhere: the server follows it (FollowSymLinks), so its folder is
+    # searched too (the commit review: a linked subfolder was not). Each root has its own budget of links; only a
+    # folder outside every root counts, and one that holds a root (a link to /var) is not taken, so it cannot fold a
+    # configured root into its own listing (the third commit review)
+    unfollowed = []
+    for root in list(outer):
+        followed = 0
+        for row in reader.index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'symlink' AND path "
+                                           "LIKE ? ESCAPE '\\' LIMIT ?", (escape(root) + "/%", MAX_WEB_LINKS_SEEN)):
+            folder = _folder(reader, row["path"])
+            if folder is None or folder["path"] == "/" or any(
+                    folder["path"] == r or folder["path"].startswith(r + "/") or r.startswith(folder["path"] + "/")
+                    for r in outer):
+                continue
+            if followed >= MAX_WEB_LINKS:
+                unfollowed.append(root)
+                break
+            followed += 1
+            roots[folder["path"]] = f"{row['path']}, a link under a web root"
+            outer.append(folder["path"])
+    outer.sort()
+    if skipped:
+        reader.notes.append(f"web roots: more than {MAX_WEB_NAMED} folders named; not looked at: "
+                            + ", ".join(skipped[:50]) + (f" and {len(skipped) - 50} more" if len(skipped) > 50 else ""))
+    if unfollowed:
+        reader.notes.append(f"web roots: more than {MAX_WEB_LINKS} links to other folders under "
+                            + ", ".join(unfollowed) + "; the rest not followed")
     names = " OR ".join(["lower(name) LIKE ? ESCAPE '\\'"] * (2 * len(WEB_SCRIPT_EXTENSIONS))
                         + ["lower(name) = ?"] * len(WEB_CONTROL_FILES))
     name_params = ([f"%.{e}" for e in WEB_SCRIPT_EXTENSIONS] + [f"%.{e}.%" for e in WEB_SCRIPT_EXTENSIONS]

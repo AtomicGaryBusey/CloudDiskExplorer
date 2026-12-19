@@ -567,3 +567,23 @@ def test_linked_config_folders_and_linked_subfolders_are_followed(tmp_path, monk
     web = {r["path"]: r for r in rows if r["kind"] == "web script"}
     assert sorted(web) == ["/opt/hidden/shell.php", "/srv/site/index.php"], (sorted(web), notes)
     assert "(named /srv/site/uploads, a link under a web root)" in web["/opt/hidden/shell.php"]["note"]
+
+
+def test_a_link_to_a_parent_folder_does_not_fold_a_root_into_it(tmp_path, monkeypatch):
+    """The third commit review: a link under a root to a folder holding a root (/var) merged the configured root into
+    one listing, where its scripts competed with every other file; non-folders and repeats took places under the cap
+    of named roots; and one root's links used up a budget shared with the others."""
+    monkeypatch.setitem(LINKS, "/var/www/html/up", "/var")                 # an ancestor of /var/www: not taken
+    monkeypatch.setitem(CONTENTS, "/var/www/html/shell.php", b"<?php ?>")
+    monkeypatch.setitem(CONTENTS, "/var/lib/other.php", b"<?php ?>")
+    monkeypatch.setitem(CONTENTS, "/etc/nginx/conf.d/a.conf",
+                        b"root /nowhere1;\nroot /nowhere2;\nroot /var/www;\nroot /srv/b;\n")
+    monkeypatch.setitem(CONTENTS, "/srv/b/x.php", b"<?php ?>")
+    ix = _volume(tmp_path, monkeypatch)
+    monkeypatch.setattr(linuxpersist, "WEB_ROOTS", ())
+    monkeypatch.setattr(linuxpersist, "MAX_WEB_NAMED", 2)    # /nowhere1, /nowhere2 and the repeat take no place
+    rows, notes, _ = linuxpersist.find(None, None, ix)
+    web = {r["path"]: r for r in rows if r["kind"] == "web script"}
+    assert sorted(web) == ["/srv/b/x.php", "/var/www/html/shell.php"], (sorted(web), notes)
+    assert "under the web root /var/www," in web["/var/www/html/shell.php"]["note"]
+    assert not any("folders named; not looked at" in n for n in notes)

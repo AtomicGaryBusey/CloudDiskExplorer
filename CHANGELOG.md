@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: web roots, the third commit review (2026-12-19)
+- **Fixed:** a named path takes a place under the cap of 128 only once checked as a new folder, those past it
+  named; each root has its own budget of 200 followed links (2,000 looked at); a link to a folder that holds a
+  root (`/var`) is not followed, so it cannot fold a configured root into one listing.
+
 ### persistence: web roots, the second commit review (2026-12-19)
 - **Fixed:** a `sites-enabled` that is itself a link was read as empty; a link under a web root to a folder
   elsewhere is now searched; roots with no scripts take no place under the cap, and those past it are all named;
