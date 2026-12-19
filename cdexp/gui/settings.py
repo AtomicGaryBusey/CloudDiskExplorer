@@ -19,7 +19,11 @@ from pathlib import Path
 
 from .. import cli, private
 
-DEFAULTS = {"confirm_known_bad": True, "reuse_unversioned_reads": False}
+MIB = 1 << 20
+VIEWER_MIN, VIEWER_MAX = 1 * MIB, 100 * MIB      # the file viewer's cap (the owner's choice, 2026-12-18)
+DEFAULTS = {"confirm_known_bad": True, "reuse_unversioned_reads": False, "viewer_max_bytes": 8 * MIB}
+# settings with bounds: a value outside them is refused when saved, and read back as the default
+BOUNDS = {"viewer_max_bytes": (VIEWER_MIN, VIEWER_MAX)}
 # Each read-modify-write of these files, one at a time: two requests at once both unlinked and opened one fixed
 # '.json.new' (O_EXCL: FileExistsError), or one replaced it after the other had removed it (FileNotFoundError), a
 # 500 either way, and the later write could drop the earlier's change (the engineering review's D-810)
@@ -39,8 +43,16 @@ def load() -> dict:
     except (OSError, ValueError):
         return out
     if isinstance(saved, dict):
-        out.update({k: v for k, v in saved.items() if k in DEFAULTS and isinstance(v, type(DEFAULTS[k]))})
+        out.update({k: v for k, v in saved.items() if k in DEFAULTS and _fits(k, v)})
     return out
+
+
+def _fits(key: str, value) -> bool:
+    """`value` is of the setting's type (a bool is not an int here), and within its bounds where it has some."""
+    if isinstance(value, bool) != isinstance(DEFAULTS[key], bool) or not isinstance(value, type(DEFAULTS[key])):
+        return False
+    low, high = BOUNDS.get(key, (None, None))
+    return low is None or low <= value <= high
 
 
 def save(changes: dict) -> dict:
@@ -49,8 +61,10 @@ def save(changes: dict) -> dict:
     for key, value in changes.items():
         if key not in DEFAULTS:
             raise ValueError(f"no setting {key!r} (settings: {', '.join(DEFAULTS)})")
-        if not isinstance(value, type(DEFAULTS[key])):
-            raise ValueError(f"{key} must be {type(DEFAULTS[key]).__name__}")
+        if not _fits(key, value):
+            low, high = BOUNDS.get(key, (None, None))
+            raise ValueError(f"{key} must be {type(DEFAULTS[key]).__name__}"
+                             + (f" from {low} to {high}" if low is not None else ""))
     with _WRITING:
         now = {**load(), **changes}
         private.mkdir(path().parent)

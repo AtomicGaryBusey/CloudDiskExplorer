@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI API: a file viewer's route, and its size setting (2026-12-18)
+- **Added:** `GET .../view` gives a file's first bytes up to the viewer's cap, with `X-Cdexp-Size`,
+  `X-Cdexp-View-Cap` and `X-Cdexp-View-Cut`, and is recorded in an open case as "GET view". A file over
+  100 MiB is refused (`too_large_to_view`), to be downloaded instead. The cap is a setting, `viewer_max_bytes`:
+  8 MiB by default, from 1 to 100 MiB; a value outside that is refused. Feature `file-viewer`. The owner's
+  request; the GUI's viewer follows.
+
 ### check-disk: the rest outside partitions said (2026-12-18)
 - **Added:** the summary's "outside partitions, the rest": how many bytes outside the partitions are in no region
   found, so read as zeros (or were never written). On the Data Leakage case's rm#2, the 2.9 GB beside a 1 MiB fill

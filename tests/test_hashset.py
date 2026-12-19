@@ -198,7 +198,8 @@ def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp
     cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
     capsysbinary.readouterr()
     assert not settings.path().exists() and server.json("GET", "/api/settings") == {
-        "confirm_known_bad": True, "reuse_unversioned_reads": False}
+        "confirm_known_bad": True, "reuse_unversioned_reads": False,
+        "viewer_max_bytes": 8 << 20}
     server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
     job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
@@ -219,15 +220,18 @@ def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp
     assert response.status == 200 and raw == contents["owned.txt"]
     assert server.json("POST", ticket_url, {"path": "/ea.txt"}, expect=201)["ticket"]          # others as before
     assert server.json("POST", "/api/settings", {"confirm_known_bad": False}) == {
-        "confirm_known_bad": False, "reuse_unversioned_reads": False}
-    assert json.loads(settings.path().read_text(encoding="utf-8")) == {"confirm_known_bad": False, "reuse_unversioned_reads": False}
+        "confirm_known_bad": False, "reuse_unversioned_reads": False,
+        "viewer_max_bytes": 8 << 20}
+    assert json.loads(settings.path().read_text(encoding="utf-8")) == {"confirm_known_bad": False, "reuse_unversioned_reads": False,
+        "viewer_max_bytes": 8 << 20}
     assert server.json("POST", ticket_url, {"path": "/owned.txt"}, expect=201)["ticket"]
     assert server.json("GET", vol_url("kb", "0", "ls", path="/"))[0] is not None                   # still marked
     for bad in ({"confirm_known_bad": "no"}, {"other": True}):
         response, _ = server.request("POST", "/api/settings", bad)
         assert response.status == 400
     settings.path().write_text("not json", encoding="utf-8")             # a damaged file: the safe default
-    assert settings.load() == {"confirm_known_bad": True, "reuse_unversioned_reads": False}
+    assert settings.load() == {"confirm_known_bad": True, "reuse_unversioned_reads": False,
+        "viewer_max_bytes": 8 << 20}
     assert "known-bad-confirm" in server.json("GET", "/api/info")["features"]
 
 

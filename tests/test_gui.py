@@ -1232,3 +1232,44 @@ def test_renewing_an_azure_sas_refreshes_the_open_disk(server, monkeypatch):
     monkeypatch.setattr(server.app.library, "refresh", lambda name, busy=False: refreshed.append((name, busy)))
     out = server.json("POST", "/api/azure/opened/w/renew", {"duration": "1h"})
     assert out == {"expires": "2026-12-18T12:00:00Z"} and refreshed == [("w", False)]
+
+
+def test_the_file_viewer_route(server, fat_image, env):
+    """The owner's request of 2026-12-18 (feature file-viewer): GET .../view gives a file's first bytes up to the
+    viewer's cap (setting viewer_max_bytes: 8 MiB, 1 to 100 MiB), saying the file's size and whether it was cut; it
+    is recorded in an open case as "GET view"; a file over 100 MiB is refused, to be downloaded instead."""
+    import hashlib
+
+    from cdexp import case
+    from cdexp.gui import settings as gui_settings
+
+    assert "file-viewer" in server.json("GET", "/api/info")["features"]
+    assert server.json("GET", "/api/settings")["viewer_max_bytes"] == 8 << 20
+    for bad in (0, (1 << 20) - 1, (100 << 20) + 1, True, "8"):
+        assert server.json("POST", "/api/settings", {"viewer_max_bytes": bad}, expect=400)
+    server.json("POST", "/api/settings", {"viewer_max_bytes": 1 << 20})
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    root = server.json("GET", vol_url("t", label, "ls", path="/"))
+    big = next(r for r in root if r["name"].lower() == "big.bin")
+    folder = env / "viewer-case"
+    case.open_case(cli.CONFIG, folder, "viewer", None)
+    response, raw = server.request("GET", vol_url("t", label, "view", path=big["path"]))
+    assert response.status == 200 and len(raw) == 1 << 20
+    assert response.headers["X-Cdexp-Size"] == str(3 * 1024 * 1024 + 123)
+    assert response.headers["X-Cdexp-View-Cap"] == str(1 << 20) and response.headers["X-Cdexp-View-Cut"] == "1"
+    _, whole = server.request("GET", vol_url("t", label, "download", path=big["path"]))
+    assert raw == whole[:1 << 20]
+    record = (folder / case.RECORD).read_text(encoding="utf-8")
+    assert any("GET view" in line and hashlib.sha256(raw).hexdigest() in line for line in record.splitlines())
+    assert server.json("GET", vol_url("t", label, "view", path=big["path"], offset="5"), expect=400)
+    # a file over 100 MiB: refused, by the size the index gives (the limit lowered here, not a 100 MiB file)
+    monkey = gui_settings.VIEWER_MAX
+    try:
+        gui_settings.VIEWER_MAX = 1000
+        assert server.json("GET", vol_url("t", label, "view", path=big["path"]), expect=413)["code"] == \
+            "too_large_to_view"
+    finally:
+        gui_settings.VIEWER_MAX = monkey
