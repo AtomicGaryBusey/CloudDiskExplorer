@@ -634,3 +634,21 @@ def test_remote_keeps_only_logins_from_another_machine(tmp_path, monkeypatch):
     assert {e["user"] for e in result.summary["logins_from"]} == {"alice", "root", "bob"}     # every one counted
     every = ops.run_logins(_session(ix), types.SimpleNamespace(path=None), lambda m: None)
     assert len(list(every.rows)) == 4
+
+
+def test_each_sudoers_file_s_times_are_given_beside_its_rules(tmp_path, monkeypatch):
+    """The MCP server's round r1220: whether /etc/sudoers had been changed was checked apart, with find. The accounts
+    finding gives each sudoers file read with its modified and changed times; none recorded is null."""
+    ix = _etc(tmp_path, monkeypatch)
+    ix.db.execute("UPDATE entries SET mtime = ?, ctime = ? WHERE path = '/etc/sudoers'",
+                  (1_400_000_000 * 10**9, 1_459_641_600 * 10**9))
+    ix.db.commit()
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    times = {t["path"]: t for t in finding["sudoers_times"]}
+    assert list(times) == finding["sudoers"]
+    assert (times["/etc/sudoers"]["modified"], times["/etc/sudoers"]["changed"]) == ("2014-05-13T16:53:20Z",
+                                                                                     "2016-04-03T00:00:00Z")
+    assert times["/etc/sudoers.d/90-dave"]["modified"] is None
+    lines = cli.accounts_lines(finding)
+    assert "  /etc/sudoers: modified 2014-05-13T16:53:20Z, changed 2016-04-03T00:00:00Z" in lines
+    assert "  /etc/sudoers.d/90-dave: modified -, changed -" in lines

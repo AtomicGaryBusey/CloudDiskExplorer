@@ -370,10 +370,10 @@ def read_sudoers(volume, disk, index, notes: list[str]) -> tuple[list[dict], dic
     return rules, aliases, read
 
 
-def _when(row) -> str | None:
+def _when(row, field: str = "mtime") -> str | None:
     import datetime as _dt
 
-    ns = row["mtime"] if row is not None else None
+    ns = row[field] if row is not None else None
     if ns is None:
         return None
     try:
@@ -584,7 +584,12 @@ def find_accounts(volume, disk, index) -> list[dict]:
         notes.append("/etc/passwd not read")
     return [{"system": "linux", "artifact": passwd_row["path"] if passwd_row else None, "location": None,
              "shadow": shadow_row["path"] if shadow_row else None, "sudoers": sudoers, "users": users,
-             "groups": groups, "sudo_rules": len(rules), "backup": backup, "notes": notes}]
+             "groups": groups, "sudo_rules": len(rules), "backup": backup,
+             # each sudoers file's own times beside its rules (the MCP server's round r1220: whether /etc/sudoers was
+             # changed was checked apart, by find): a rule added leaves the file's modified time at that write
+             "sudoers_times": [{"path": path, "modified": _when(_row(index, path)),
+                                "changed": _when(_row(index, path), "ctime")} for path in sudoers],
+             "notes": notes}]
 
 
 # -- ext inode owner and mode ---------------------------------------------------------------------------------------

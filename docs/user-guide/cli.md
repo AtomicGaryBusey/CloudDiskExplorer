@@ -1804,7 +1804,8 @@ next login. Sudoers' `#include`, `@include`, `#includedir` and `@includedir` are
 folder's names that end in `~` or hold a dot are skipped), at most 8 deep and 64 files; `Defaults` lines and
 Host, Runas and Cmnd aliases are not interpreted. Lines that cannot be read, and shadow entries passwd does not
 name, are listed as notes. In `--json` a Linux finding has `system` `linux`, `artifact` (`/etc/passwd`), `shadow`,
-`sudoers` and `sudo_rules`; each user `name`, `uid`, `gid`, `primary_group`, `gecos`, `home`, `shell`,
+`sudoers` and `sudo_rules`, `sudoers_times` (each sudoers file's `path`, `modified` and `changed`, beside its
+rules: a rule added moves them); each user `name`, `uid`, `gid`, `primary_group`, `gecos`, `home`, `shell`,
 `login_shell` (whether its shell allows a login), `groups` (`membership_incomplete` where `/etc/group` was not
 read), `password` (`source`, `set`, `algorithm`, `locked`, `empty`, and from shadow `last_change`, `must_change`,
 `min_days`, `max_days`, `warn_days`, `inactive_days` and `expires`), `sudo` (each rule's `file`, `line`, `who`, `rule`

@@ -3580,6 +3580,9 @@ def linux_accounts_lines(finding: dict) -> list[str]:
         return lines + [f"error:           {_printable(finding['error'])}"]
     lines.append(f"sudoers:         {_printable(', '.join(finding['sudoers'])) or '-'} ({finding['sudo_rules']} "
                  f"rule(s))")
+    for said in finding.get("sudoers_times") or []:
+        lines.append(f"  {_printable(said['path'])}: modified {said['modified'] or '-'}, changed "
+                     f"{said['changed'] or '-'}")
     for user in finding["users"]:
         lines.append(f"account {user['uid'] if user['uid'] is not None else '?'}: {_printable(user['name'])}"
                      + (f"  ({_printable(user['gecos'])})" if user.get("gecos") else ""))

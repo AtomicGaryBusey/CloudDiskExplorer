@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### accounts: each sudoers file's times beside its rules (r1220, 2026-12-19)
+- **Added:** `sudoers_times` on Linux accounts findings, and a line per file in the CLI: each sudoers file read,
+  with its modified and changed times. The MCP server's round r1220: whether /etc/sudoers had been changed was
+  checked apart, with find.
+
 ### ext: a slack name points to its inode's earlier files (r1220, 2026-12-19)
 - **Added:** where a deleted name in a folder's directory blocks gives a deleted inode, `ls` and the API's
   `ext_recovery` carry `earlier_files`: ext-deleted lists that inode, with a row for each earlier file the journal
