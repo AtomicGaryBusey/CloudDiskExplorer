@@ -6482,7 +6482,8 @@ PREFETCH_NO_CREATED = ("the prefetch file gives no usable creation time for this
                        "which volume it was")
 PREFETCH_COLUMNS = ["executable", "executable_path", "executable_volume", "executable_volume_serial",
                     "executable_relative", "executable_on_this_volume", "executable_path_here", "prefetch_hash", "version", "run_count", "last_run", "run_times",
-                    "volumes", "loaded_only_here", "files", "files_total", "file", "compressed", "note"]
+                    "volumes", "loaded_only_here", "files", "files_total", "files_matching", "file", "compressed",
+                    "note"]
 PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified", "run_count",
                          "last_run", "note"]
 PREFETCH_ONLY_HERE = 20     # files of loaded_only_here given at most
@@ -6592,6 +6593,18 @@ def run_prefetch(session, opts, log) -> Result:
     problems = []
 
     with_files = bool(getattr(opts, "files", False))
+    # files_matching: a filter on each element of a run's loaded files (the MCP server's round r1218: files could only
+    # be taken whole, so "which programs loaded a file from E:" meant reading every list)
+    loaded_globs = [g.lower() for g in getattr(opts, "files_matching", None) or []]
+    unmatched = [0]
+
+    def matching(pf) -> list | None:
+        if not loaded_globs:
+            return None
+        import fnmatch
+
+        return [f for f in pf.files if any(fnmatch.fnmatchcase(f.lower(), g) for g in loaded_globs)]
+
     def rows():
         # Every file is parsed before the first row is given: loaded_only_here compares each with the others of its
         # executable. A cancel still gives the rows parsed so far (feature analysis-partial).
@@ -6617,6 +6630,10 @@ def run_prefetch(session, opts, log) -> Result:
         seen = {key: collections.Counter(f.upper() for pf in members for f in set(pf.files))
                 for key, members in groups.items() if len(members) > 1}
         for path, pf, exe_path, exe_note in parsed:
+            hits = matching(pf)
+            if hits is not None and not hits:
+                unmatched[0] += 1
+                continue
             counts = seen.get((pf.executable or "").upper())
             only = None
             if counts is not None:
@@ -6648,7 +6665,8 @@ def run_prefetch(session, opts, log) -> Result:
                                 **({"note": PREFETCH_NO_CREATED} if v.created_ns is None else {})}
                                for v in pf.volumes],
                    "loaded_only_here": only,
-                   "files": pf.files if with_files else None, "files_total": pf.files_total, "file": path,
+                   "files": pf.files if with_files else None, "files_total": pf.files_total,
+                   "files_matching": hits, "file": path,
                    "compressed": pf.compressed,
                    "note": "; ".join(pf.notes + ([exe_note] if exe_note else [])) or None}
 
@@ -6669,6 +6687,14 @@ def run_prefetch(session, opts, log) -> Result:
 
     def summary_and_notes():
         result.summary.update(files=len(found), unreadable=len(problems))
+        if loaded_globs:
+            result.summary.update(without_a_match=unmatched[0])
+            result.notes.append(f"files_matching: only prefetch files that loaded a file matching "
+                                f"{', '.join(loaded_globs)} (any case, on the whole path as the file holds it, "
+                                f"device prefix included (\\VOLUME{{...}}, or \\DEVICE\\HARDDISKVOLUMEn on XP), so "
+                                f"begin a pattern with *); {unmatched[0]} "
+                                f"read had none and are not listed. A prefetch file holds at most "
+                                f"{prefetch.MAX_FILES} loaded files")
         result.notes.append(f"{len(found)} prefetch file(s); times are UTC; run_times holds up to 8 (Windows 8 on), "
                             f"most recent first; executable is as the file holds it, at most 29 characters (the "
                             f"format's limit, so a longer name is cut short there too), executable_path its full "

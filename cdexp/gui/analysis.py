@@ -102,7 +102,8 @@ KINDS = {
                             "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
                        "output": None}),
-    "prefetch": (None, {"path": None, "files": False, "names": None, "list_only": False, "run_counts": False,
+    "prefetch": (None, {"path": None, "files": False, "names": None, "files_matching": None, "list_only": False,
+                        "run_counts": False,
                         "clock_corrected": False, "format": "csv",
                         "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
@@ -674,6 +675,10 @@ class Analyses:
             name = body.get("name")
             body = dict(body, name=[name] if isinstance(name, str) and name else None if name == "" else name)
             opts["names"] = strings("name")
+            loaded = body.get("files_matching")
+            body = dict(body, files_matching=[loaded] if isinstance(loaded, str) and loaded else
+                        None if loaded == "" else loaded)
+            opts["files_matching"] = strings("files_matching")
             if not isinstance(body.get("list", False), bool):
                 raise ApiError(400, "list must be true or false", "bad_request")
             opts["list_only"] = body.get("list") is True

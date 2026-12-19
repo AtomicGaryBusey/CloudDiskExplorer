@@ -4528,7 +4528,7 @@ List what Windows Prefetch files say about the programs that ran: the executable
 volumes and files it loaded.
 
 ```
-cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--list [--run-counts]] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--files-matching GLOB ...] [--list [--run-counts]] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 `--clock-corrected` (NTFS) adds `time_corrected` (the last run, corrected) and `clock_note` (each run time Windows wrote
@@ -4538,7 +4538,7 @@ does; `last_run` and `run_times` keep what the file recorded. It reads `clock-ch
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
 default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
 the files' own names (`NAME.EXE-HASH.pf`) before any is read: on a volume of 232 Prefetch files read over HTTPS,
-`--name 'eraser*'` reads one. `--list` reads none: one row per prefetch file with `executable` and `prefetch_hash`
+`--name 'eraser*'` reads one. `--files-matching` (repeatable, any case) keeps only prefetch files that loaded a file whose path matches, those files in a `files_matching` column, and the summary's `without_a_match` counts the rest. The paths begin with a device (`\VOLUME{...}`, `\DEVICE\HARDDISKVOLUMEn` on XP), never a drive letter, so begin a pattern with `*`: on the Hacking Case, `--files-matching '*\MIRC*'` shows NOTEPAD.EXE opening mIRC's `CHANNELS.TXT`. `--list` reads none: one row per prefetch file with `executable` and `prefetch_hash`
 (the two parts of its name), `file`, `size`, and `file_created` and `file_modified`, the `.pf` file's own times,
 which Windows sets when the program is first run and when it is last run (as a rule: a copied or restored file's
 are the copy's). Use it to see which programs have a prefetch file and to choose `--name` patterns. `--list --run-counts` also reads each file for

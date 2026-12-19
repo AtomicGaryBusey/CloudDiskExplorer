@@ -268,9 +268,9 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
 - [x] **exFAT** (writer_offsets, see CHANGELOG 2026-12-18; the flag in find's field rows is the MCP server's field choice, sent): a normalised `writer_offset` per time; the access-before-creation flag in find's field rows.
 - [x] **Linux** (installed_now e328c1b3, inode_fields deleted e7740267, logins --remote 5ac6d251, entries_changed d1ada3f9, an earlier file's parent_dir 47af64e1, slack names' times as the inode's; generations: --no-earlier-files): ext-deleted generations folded (--no-earlier-files exists: check), parent_dir null on 37292.c, raw
   dtime, journal `entries` substring match, a remote-only logins view, slack rows' times, packages installed now.
-- [ ] **Windows:** launched merging same-named programs and its progress; prefetch `files` filter; a reused-clusters
+- [x] **Windows:** launched merging same-named programs and its progress; prefetch `files` filter (done 2026-12-18: files_matching); a reused-clusters
   warning on a deleted @ref; HACKPLANET paired only by portable_devices; ps-history lines tied to no run.
-- [ ] **Data Leakage disks** (fat-orphans' count split, 2026-12-18; EWF 0x11 declined: libewf's format documentation does not name it, and cdexp says so rather than guess): EWF media 0x11; UDF counts (done 2026-12-18: live counts beside the recorded ones); fat-orphans' count wording; check-disk zeros; UDF folder
+- [x] **Data Leakage disks** (fat-orphans' count split, 2026-12-18; EWF 0x11 declined: libewf's format documentation does not name it, and cdexp says so rather than guess): EWF media 0x11; UDF counts (done 2026-12-18: live counts beside the recorded ones); fat-orphans' count wording; check-disk zeros; UDF folder
   deletion times (done 2026-12-18: udf-history `removed`); nonzero-map types (done 2026-12-18: first_bytes_type, not_live_first_bytes); owner notes (done 2026-12-18: shared clauses said once); burns' time against the Recycle Bin's (done 2026-12-18: staged again, said per file).
 - [ ] **Hacking Case:** XP UserAssist count offset; shim rows' empty paths; prefetch path for CD programs; Dhcp MAC
   vendors; a per-session IRC summary.

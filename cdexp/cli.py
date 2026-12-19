@@ -8334,6 +8334,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--name", dest="names", action="append", metavar="GLOB",
                    help="only executables whose name matches, any case (repeatable): NAME.EXE-HASH.pf files are "
                         "picked by their names before any is read (e.g. --name 'eraser*' --name ccleaner64.exe)")
+    p.add_argument("--files-matching", dest="files_matching", action="append", metavar="GLOB",
+                   help="only prefetch files that loaded a file whose path matches, any case (repeatable): the "
+                        "matching ones go in files_matching; paths begin with a device (\\VOLUME{...}, \\DEVICE\\HARDDISKVOLUMEn on XP), not a drive letter (e.g. --files-matching '*.docx' --files-matching '*\\TEMP\\*')")
     p.add_argument("--list", dest="list_only", action="store_true",
                    help="only list the prefetch files by their names and times, reading none: which programs have "
                         "one, to choose --name patterns from")

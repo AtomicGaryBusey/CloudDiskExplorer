@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### prefetch: files_matching, a filter on the files each run loaded (r1218, 2026-12-18)
+- **Added:** `--files-matching GLOB` (repeatable; API `files_matching`, feature `prefetch-files-matching`) keeps
+  only prefetch files that loaded a file whose path matches, any case, with those files in a `files_matching`
+  column and the rest counted in `without_a_match`. On the Hacking Case `'*\MIRC*'` shows NOTEPAD.EXE opening
+  mIRC's CHANNELS.TXT. The MCP server's round r1218: the files lists could only be taken whole.
+
 ### burns: a name staged again after a copy of it was binned (r1218, 2026-12-18)
 - **Added:** each `queued_detail` item gives `staged`, when its file was created in the Burn folder, and
   `earlier_copy_binned` (`at`, `file`) when a same-named file had been moved from the Burn folder to the Recycle

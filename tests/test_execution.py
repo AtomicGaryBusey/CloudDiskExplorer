@@ -882,3 +882,27 @@ def test_launched_says_its_progress_as_a_job_reads_it(monkeypatch):
     list(ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), said.append).rows)
     progress = [analysis.progress_of(m) for m in said if analysis.progress_of(m) is not None]
     assert progress == [0.0, 0.25, 0.5, 0.75]
+
+
+def test_prefetch_files_matching_keeps_the_runs_that_loaded_such_a_file(tmp_path, monkeypatch):
+    """The MCP server's round r1218: a prefetch file's loaded files could only be taken whole. files_matching keeps the
+    rows that loaded a file whose path matches a pattern (any case), with those files in files_matching, and says how
+    many had none. On the Hacking Case, '*\\MIRC*' finds NOTEPAD.EXE opening mIRC's CHANNELS.TXT."""
+    notes = "\\DEVICE\\HARDDISKVOLUME1\\PROGRAM FILES\\MIRC\\CHANNELS\\CHANNELS.TXT"
+    common = "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\NTDLL.DLL"
+    contents = {"/Windows/Prefetch/NOTEPAD.EXE-00000001.pf": _scca(17, "NOTEPAD.EXE", names=(common, notes), pf_hash=1),
+                "/Windows/Prefetch/CALC.EXE-00000002.pf": _scca(17, "CALC.EXE", names=(common,), pf_hash=2)}
+    session = _session(tmp_path, monkeypatch, contents)
+    result = ops.run_prefetch(session, types.SimpleNamespace(path=None, files_matching=["*\\mirc*"]), lambda m: None)
+    (row,) = list(result.rows)
+    assert row["executable"] == "NOTEPAD.EXE" and row["files_matching"] == [notes] and row["files"] is None
+    assert result.summary["without_a_match"] == 1 and any("1 read had none" in n for n in result.notes)
+    every = list(ops.run_prefetch(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert len(every) == 2 and all(r["files_matching"] is None for r in every)       # not asked: no filter
+    assert cli.build_parser().parse_args(["prefetch", "--files-matching", "*.docx", "--files-matching", "*\\T\\*",
+                                          "d"]).files_matching == ["*.docx", "*\\T\\*"]
+    from cdexp.gui import analysis
+
+    assert analysis.Analyses._options("prefetch", {"files_matching": "*.docx"}).files_matching == ["*.docx"]
+    assert analysis.Analyses._options("prefetch", {"files_matching": ["a", "b"]}).files_matching == ["a", "b"]
+    assert analysis.Analyses._options("prefetch", {}).files_matching is None
