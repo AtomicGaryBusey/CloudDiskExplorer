@@ -277,7 +277,8 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [x] One clock verdict per session (W10's 04-29 19:58 to 04-30 00:46 still two that contradict; r1219's too).
 - [x] clock_corrected using the sessions' estimate (r1219's too). Done 2026-12-19.
 - [x] exFAT Mac-written atimes (writers, 9b873697); a moved file's old entry (done 2026-12-19).
-- [ ] diff: added-then-moved, atime-only changes, btime inside images.
+- [ ] diff: added-then-moved, atime-only changes (btime inside images done 2026-12-19: created, modified,
+  modified_a; r1221 item 5's mtime_a/mtime_b with it).
 - [x] UDF removed / last_named in plain words (removal column, 2026-12-19; ls tying a folder's two names still open).
 - [x] ext slack names pointing to ext-deleted's earlier files (earlier_files, 2026-12-19).
 - [x] Linux: persistence's web-root scripts (web script, 2026-12-19); sudoers times (d3a9561b). - [ ] Windows: journal ref, sqlite,

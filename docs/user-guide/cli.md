@@ -6274,6 +6274,10 @@ cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PA
            [--json] DISK_A DISK_B
 ```
 
+Every row carries its own `created` and `modified` time (side B's; side A's for a removed file) and, where side A had
+the file (modified, moved, deleted in B), `modified_a`, A's modified time: an added file, inside an image too, is dated
+without an `ls` of its own. FAT's times are its writer's local clock, with no zone.
+
 Every row says whether it is `noise`: a change the system makes on its own, which rarely matters in a diff:
 macOS's `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` trees, AppleDouble `._`
 files and `.DS_Store`; Windows Search's index data (`ProgramData/Microsoft/Search/Data`), browser caches

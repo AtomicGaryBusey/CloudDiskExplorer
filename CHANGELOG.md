@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: each row's times, and side A's modified time (r1220, r1221; 2026-12-19)
+- **Added:** `created`, `modified` and `modified_a` columns: the row's own times (B's; A's for a removed file) and
+  A's modified time where A had the file. The MCP server's rounds r1220 (added files inside an image undated) and
+  r1221 (`mtime_a` / `mtime_b`).
+
 ### persistence: web roots, the fourth commit review (2026-12-19)
 - **Fixed:** a link to a folder that holds a web root is listed as a row, with where it leads, not dropped; a
   root whose window of links filled is named; 8,000 links looked at in all; the containment checks go up a path's

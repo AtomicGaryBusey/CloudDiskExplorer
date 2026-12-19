@@ -965,3 +965,25 @@ def test_the_summary_counts_rows_by_category(tmp_path):
         "/Cookies/u@site[1].txt": "cookies", "/Cookies/u@other[1].txt": "cookies", "/report.pdf": None}
     assert result.summary["categories"] == {"cookies": 2}
     assert any(n.startswith("category names what kind of file a row is, to filter by: 2 cookies") for n in result.notes)
+
+
+def test_each_row_carries_its_times_and_a_s_modified_time(tmp_path):
+    """The MCP server's rounds r1220 and r1221: added rows (inside images too) carried no times, so each needed an ls
+    to date it, and mtime_a / mtime_b were asked for. Each row gives its own created and modified time (B's; A's for a
+    removed one) and, where A had it, A's modified time."""
+    a = _index(tmp_path / "a", [("/changed.txt", "file", 5, 40, 1 * SEC, 2 * SEC, 0),
+                                ("/gone.txt", "file", 7, 41, 3 * SEC, 4 * SEC, 0),
+                                ("/old.txt", "file", 9, 42, 5 * SEC, 6 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/changed.txt", "file", 8, 40, 1 * SEC, 20 * SEC, 0),
+                                ("/new.txt", "file", 3, 43, 30 * SEC, 31 * SEC, 0),
+                                ("/sub", "dir", 0, 44, None, None, 0),
+                                ("/sub/old.txt", "file", 9, 42, 5 * SEC, 6 * SEC, 0)])
+    _, rows, result = _diff(_session(a), _session(b))
+    by = {r["path"]: r for r in rows}
+    t = lambda s: cli._time_full(s * SEC)  # noqa: E731
+    assert (by["/changed.txt"]["modified"], by["/changed.txt"]["modified_a"]) == (t(20), t(2))
+    assert (by["/new.txt"]["created"], by["/new.txt"]["modified"], by["/new.txt"]["modified_a"]) == (t(30), t(31), None)
+    assert (by["/gone.txt"]["change"], by["/gone.txt"]["modified"], by["/gone.txt"]["modified_a"]) == \
+        ("removed", t(4), None)
+    assert (by["/sub/old.txt"]["change"], by["/sub/old.txt"]["modified_a"]) == ("moved", t(6))
+    assert ("modified_a", "modified_a") in result.columns

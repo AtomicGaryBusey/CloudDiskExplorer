@@ -13264,6 +13264,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                         what.append("a disk image: its contents are compared below, as IMAGE#PATH")
                 if what:
                     changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
+                    in_a[id(after)] = before        # its row in A, for modified_a
 
     # Files that left one path and appeared at another: the same record (where record numbers survive), or the same
     # creation time and size, or with --hash the same contents. Only a one-to-one match counts.
@@ -13347,6 +13348,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             how += (f"; when it moved is not recorded: {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'} keeps no "
                     f"change time, and the moved entry carries the file's own times")
         moved_rows.append(("moved", arrived[1], how, gone[1]["path"]))
+        in_a.setdefault(id(arrived[1]), in_a.get(id(gone[1]), gone[1]))   # A's row (a deleted one's live copy)
     if moved_ids:
         changes[:] = [c for c in changes if id(c) not in moved_ids] + moved_rows
     for source, target in sorted(moved_dirs.items()):
@@ -13362,6 +13364,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     for change in changes:
         kind, row, detail = change[:3]
         found = {"change": kind, "path": row["path"], "kind": row["kind"], "size": row["size"], "detail": detail}
+        # the row's own times (B's; A's for a removed one) and, where A had it, A's modified time: an added file
+        # dated without an ls of its own (the MCP server's rounds r1220 and r1221: docs.zip's added files undated,
+        # and mtime_a and mtime_b asked for). FAT's are its writer's local clock, with no zone
+        earlier = in_a.get(id(row))
+        found.update(created=_ns_text(row["btime"]), modified=_ns_text(row["mtime"]),
+                     modified_a=_ns_text(earlier["mtime"]) if earlier is not None else None)
         if kind == "moved":
             found["from"] = change[3]
         found["noise"] = bool(DIFF_NOISE.search(relative(row["path"], roots[1] if kind != "removed" else roots[0]))
@@ -13394,6 +13402,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         yield json.dumps(list(rows), indent=1) + "\n"
 
     result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
+                             ("created", "created"), ("modified", "modified"), ("modified_a", "modified_a"),
                              ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
                     + [("noise", "noise"), ("category", "category")], rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1],
