@@ -8745,15 +8745,28 @@ def run_clock_changes(session, opts, log) -> Result:
                               key=lambda t: t[0])
         forward_olds = [old for old, _, _ in set_forwards]
 
-        def slow_start(t1, t2):
-            """The first forward correction after t2 that the step fits: its jump at least the step, and no more than
-            a day over it (the time the machine was off). (correction, jump s, off s) or None."""
+        def slow_start(path, r2, t1, t2):
+            """The first forward correction after t2 that the step fits: logged in the step's own log after the boot
+            and before that log's next start (the commit security review of f1512feb: one from anywhere, or after a
+            later boot, matched), its jump at least the step and no more than a day over it (the time the machine was
+            off). (correction, jump s, off s) or None."""
+            # the log's next boot: a start record past this boot's own start events (one boot logs several within
+            # BOOT_EVENTS_NS of each other, Kernel-General 12 and EventLog 6005 among them)
+            mine = sorted((e[4], e[0]) for e in events if e[1] in STARTS and e[3] == path and e[4] is not None
+                          and e[0] is not None)
+            own = next((t for n, t in mine if r2 <= n < r2 + 5), None)
+            next_start = next((n for n, t in mine if n > r2 and own is not None and t - own > BOOT_EVENTS_NS), None)
             at = bisect.bisect_left(forward_olds, t2)
-            if at < len(set_forwards) and set_forwards[at][0] - t2 <= SLOW_START_WITHIN_NS:
+            while at < len(set_forwards) and set_forwards[at][0] - t2 <= SLOW_START_WITHIN_NS:
                 old, new, c = set_forwards[at]
+                at += 1
+                if c["log"] != path or c["record"] is None or c["record"] <= r2 or \
+                        (next_start is not None and c["record"] >= next_start):
+                    continue
                 off = (new - old) - (t1 - t2)
                 if 0 <= off <= SLOW_START_OFF_NS:
                     return c, round((new - old) / 1e9), round(off / 1e9)
+                return None         # the first in the session decides: a later one is another change
             return None
         # each logged set-back explains one step at most: following[i] leads past the used ones (path-halved), so a
         # log of many set-backs to one time is not looked through again for every step (the commit security review
@@ -8804,7 +8817,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 if explained is not None:
                     explained = explained[0]
                 boot = any((path, n) in starts_at for n in range(r2, r2 + 5))
-                slow = slow_start(t1, t2) if boot else None
+                slow = slow_start(path, r2, t1, t2) if boot else None
                 steps.append(({"logged": None, "old_time": _ns_text(t1), "new_time": _ns_text(t2),
                                  "jump_seconds": round((t2 - t1) / 1e9, 3), "large": True, "wrong_since": None,
                                  "logged_again": None, "already_past_old": None, "slow_since": None,
@@ -8815,11 +8828,14 @@ def run_clock_changes(session, opts, log) -> Result:
                                  else "no change logged: the log's own records step back",
                                  "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
                                             f"{_ns_text(t2)}" + (
-                                                f": at a boot, the session it starts began slow: its clock was set "
-                                                f"forward {slow[1]} s at {slow[0]['logged'] or 'its correction'} by "
-                                                f"{slow[0]['source']} (record {slow[0]['record']}), so this step is "
-                                                f"that slow start, the machine off about {slow[2]} s between them, "
-                                                f"not the session before running fast" if slow else
+                                                f": at a boot, consistent with the session it starts beginning slow: "
+                                                f"its clock was set forward {slow[1]} s at "
+                                                f"{slow[0]['logged'] or 'its correction'} by {slow[0]['source']} "
+                                                f"(record {slow[0]['record']}, the same log, before its next boot), "
+                                                f"so this step reads as that slow start, the machine off about "
+                                                f"{slow[2]} s between them, rather than the session before running "
+                                                f"fast (the logged records it rests on can be altered, as any can)"
+                                                if slow else
                                                 ": at a boot, so the session before it ran fast and was set right as "
                                                 "it started, or the one it starts began slow (its hardware clock "
                                                 "behind) and no correction was logged: which is not known (a "

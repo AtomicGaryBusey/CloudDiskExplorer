@@ -3246,7 +3246,7 @@ record's time by a jump within two minutes of the step's (each change fitting on
 at for one step, said when that is reached), each such step is a row of its own, after the logged ones: `source` `no change logged: the log's own records step
 back`, `old_time` and `new_time` the two records' times, `record` empty and
 `reason` naming both records. At a boot (an `event log started` within the next few records), when a large forward
-correction logged within a day after it is at least the step and no more than a day over it, the reason says the
+correction logged in the same log after the boot and before that log's next boot, within a day, is at least the step and no more than a day over it, the reason says the
 session the boot starts began slow, names that correction, and gives how long the machine was off between them (the
 correction less the step): on the Windows 10 image, the 04-30 boot's step of 17,554 s is that session's slow start,
 set forward 18,002 s at 00:58:42, the machine off about 448 s. Otherwise it says the session before ran fast and was

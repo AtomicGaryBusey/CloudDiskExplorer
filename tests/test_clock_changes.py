@@ -842,13 +842,23 @@ def test_a_boot_step_the_next_session_corrects_forward_is_its_slow_start(monkeyp
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
     (step,) = [r for r in result.rows if r["source"] == "no change logged: the log's own records step back"]
-    assert "the session it starts began slow: its clock was set forward 7500 s" in step["reason"]
-    assert "(record 6)" in step["reason"] and "the machine off about 300 s" in step["reason"]
-    assert "not the session before running fast" in step["reason"]
+    assert "consistent with the session it starts beginning slow: its clock was set forward 7500 s" in step["reason"]
+    assert "(record 6, the same log, before its next boot)" in step["reason"]
+    assert "the machine off about 300 s" in step["reason"] and "can be altered" in step["reason"]
+    # the commit security review of f1512feb: a correction after the log's next boot is another session's
+    system.insert(5, event(7, "EventLog", 6005, at(10, 7)))
+    system[6] = event(8, "Microsoft-Windows-Kernel-General", 1, at(12, 15),
+                      {"OldTime": at(10, 10), "NewTime": at(12, 15)})
+    (step,) = [r for r in ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(),
+                                                lambda m: None).rows
+               if r["source"] == "no change logged: the log's own records step back" and "record 3 " in r["reason"]]
+    assert "which is not known" in step["reason"] and "beginning slow" not in step["reason"]
+    del system[5]
     # a correction smaller than the step does not fit (the machine cannot have been off a negative time)
     system[5] = event(6, "Microsoft-Windows-Kernel-General", 1, at(11, 0),
                       {"OldTime": at(10, 10), "NewTime": at(11, 0)})
+    assert len(system) == 6
     (step,) = [r for r in ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(),
                                                 lambda m: None).rows
                if r["source"] == "no change logged: the log's own records step back"]
-    assert "which is not known" in step["reason"] and "began slow: its clock" not in step["reason"]
+    assert "which is not known" in step["reason"] and "beginning slow" not in step["reason"]

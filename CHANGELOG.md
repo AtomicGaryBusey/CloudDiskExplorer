@@ -8,6 +8,9 @@
   starts began slow, names the correction and how long the machine was off. On W10 the 04-30 boot's 17,554 s step
   is that session's slow start (set forward 18,002 s at 00:58:42, off about 448 s), so its two verdicts no longer
   contradict. Otherwise the row says either is possible. The MCP server's rounds r1219 and r1220.
+- **Security:** only a correction in the step's own log, after the boot and before that log's next boot, fits
+  it; and the row says "consistent with" a slow start, the records it rests on alterable (the commit security
+  review of the change).
 
 ### diff: a changed disk image's note gives the call ready to use (r1218, 2026-12-19)
 - **Changed:** the note on a modified disk image names `--into-images` (API `into_images`) first, and gives the
