@@ -753,3 +753,20 @@ def test_a_refs_own_records_and_its_childrens_are_counted_apart(env, image, caps
     cli.main(["journal", str(image), "--ref", file_ref])
     err = capsys.readouterr().err
     assert f"--ref {file_ref}: " in err and "of the file itself" in err
+
+
+def test_a_refs_renames_are_counted_and_none_are_folded(env, image, capsys):
+    """The MCP server's round r1220: SDelete's renames, expected and not shown, read as perhaps collapsed. The --ref
+    note counts the file's renames (once each) and says every record is listed, so a rename not there is not in the
+    journal; with other filters it says they can leave renames out."""
+    renamed = _csv(capsys, str(image), "--name", "g1000.txt", "--reason", "RENAME_NEW_NAME")
+    file_ref = renamed[0]["file"]
+    cli.main(["journal", str(image), "--ref", file_ref])
+    out = capsys.readouterr()
+    rows = list(csv.DictReader(io.StringIO(out.out)))
+    renames = sum(1 for r in rows if r["file"] == file_ref and "RENAME_NEW_NAME" in r["reasons"]
+                  and "CLOSE" not in r["reasons"])
+    assert renames and f"({renames} rename(s) among them; every record is listed, none folded into another" in out.err
+    cli.main(["journal", str(image), "--ref", file_ref, "--closes-only"])
+    err = capsys.readouterr().err
+    assert f"({renames} rename(s) among them; with these filters" in err

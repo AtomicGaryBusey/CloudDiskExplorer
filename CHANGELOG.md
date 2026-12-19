@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### journal: --ref counts the file's renames, and says none are folded (r1220, 2026-12-19)
+- **Added:** the `--ref` note and `ref_records.renames` count the file's renames, once each, and say every record
+  is listed, so a rename not there is not in the journal (with other filters, that they can leave renames out).
+  The MCP server's round r1220: SDelete's renames, not shown, read as perhaps collapsed; on the Windows 10 image
+  SDelete overwrote `accountNum.zip` and deleted it with no rename.
+
 ### sqlite: a UTF-16 database is read in its own encoding (r1220, 2026-12-19)
 - **Fixed:** every SQLite reader (`sqlite`, `google-drive`, the RPM database) decoded text as UTF-8, so a UTF-16
   database's schema was rejected and it read as "no schema at all". The header's encoding (UTF-8, UTF-16LE,

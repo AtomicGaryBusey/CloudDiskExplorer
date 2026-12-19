@@ -281,7 +281,7 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
   modified_a; r1221 item 5's mtime_a/mtime_b with it).
 - [x] UDF removed / last_named in plain words (removal column, 2026-12-19; ls tying a folder's two names still open).
 - [x] ext slack names pointing to ext-deleted's earlier files (earlier_files, 2026-12-19).
-- [x] Linux: persistence's web-root scripts (web script, 2026-12-19); sudoers times (d3a9561b). - [ ] Windows: (journal ref done 2026-12-19: ref_records; sqlite's "no schema" was UTF-16 read as UTF-8, fixed)
+- [x] Linux: persistence's web-root scripts (web script, 2026-12-19); sudoers times (d3a9561b). - [ ] Windows: (journal ref done 2026-12-19: ref_records; sqlite's "no schema" was UTF-16 read as UTF-8, fixed; SDelete's renames: none in the journal, said, 2026-12-19)
   SDelete, launched, burns.
 - [ ] XP and mail items. - [ ] Media items.
 
