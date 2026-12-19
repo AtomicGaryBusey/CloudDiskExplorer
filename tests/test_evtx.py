@@ -539,6 +539,15 @@ def test_security_logons_are_decoded_from_their_fields():
     assert evtx.decode(_rec(sec, 4624, logon)) == (
         "INFORMANT-PC\\informant logged on; logon type 2, interactive (at the keyboard); from 127.0.0.1, workstation "
         "INFORMANT-PC; by C:\\Windows\\System32\\winlogon.exe; logon ID 0x1d2c3")
+    # and as columns of their own (the MCP server's round r1219: a filter on decoded's text took every 4624 out, as each
+    # names SYSTEM somewhere): the account, the type and the address; empty for any other event
+    assert evtx.logon_fields(_rec(sec, 4624, logon)) == {
+        "account": "INFORMANT-PC\\informant", "logon_type": "logon type 2, interactive (at the keyboard)",
+        "logon_address": "127.0.0.1"}
+    assert evtx.logon_fields(_rec(sec, 4624, dict(logon, IpAddress="-")))["logon_address"] is None
+    assert evtx.logon_fields(_rec(sec, 1102, logon)) == {"account": None, "logon_type": None, "logon_address": None}
+    assert evtx.logon_fields(_rec("EventLog", 4624, logon))["account"] is None       # the provider decides
+    assert evtx.logon_fields(_rec(sec, 4624, dict(logon, LogonType="x")))["logon_type"] is None    # never raises
     remote = dict(logon, LogonType=10, IpAddress="10.1.2.3", IpPort="51000", WorkstationName="-", ProcessName="-")
     assert evtx.decode(_rec(sec, 4624, remote)) == (
         "INFORMANT-PC\\informant logged on; logon type 10, remote interactive (Remote Desktop); from 10.1.2.3 port "

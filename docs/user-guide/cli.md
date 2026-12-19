@@ -3781,7 +3781,7 @@ category, path, user and process), 1117 (an action taken), 1118 and 1119 (an act
 (its configuration changed: the value before and after, where exclusions are added) are decoded from their named
 fields (also what found it, and an error only where its code is not 0), checked on the Africa DFIR CTF 2021 Windows
 10 image's Defender log: `Trojan:JS/CoinHive.A` detected and quarantined by Real-Time Protection, and tamper
-protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `chunk` (the 64 KiB chunk it was read from) and
+protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Those logon events (4624, 4625, 4634, 4647, 4648) also fill `account` (DOMAIN\\user: logged on, off or failed; for 4648 the account whose credentials were used), `logon_type` and `logon_address`, empty for every other event, so a filter on the account need not search `decoded`'s text: on the Windows 10 image, 643 of 741 logons are SYSTEM's service logons. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
 Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is

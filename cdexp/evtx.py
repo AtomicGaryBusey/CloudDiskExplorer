@@ -569,6 +569,26 @@ def _logon_id(fields: dict) -> str | None:
     return None if value is None else f"logon ID {value}"
 
 
+LOGON_EVENTS = (4624, 4625, 4634, 4647, 4648)
+
+
+def logon_fields(record: Record) -> dict:
+    """A Security log logon event's account (DOMAIN\\user: the one logged on, off or failed; for 4648 the account
+    whose credentials were used), logon type (number and words) and source address, as columns of their own (the
+    MCP server's round r1219: a filter on decoded's text took out every 4624, as each names SYSTEM somewhere). All
+    None for any other event."""
+    empty = {"account": None, "logon_type": None, "logon_address": None}
+    if (record.provider or "").lower() != SECURITY or record.event_id not in LOGON_EVENTS:
+        return empty
+    data = record.data if isinstance(record.data, dict) else {}
+    fields = {k: v for k, v in data.items() if isinstance(k, str)}
+    try:
+        kind = _logon_type(fields)
+    except (ValueError, TypeError):
+        kind = None
+    return {"account": _account(fields, "Target"), "logon_type": kind, "logon_address": _given(fields.get("IpAddress"))}
+
+
 def _security_4624(fields: dict) -> str | None:
     """4624: an account was successfully logged on."""
     who = _account(fields, "Target")

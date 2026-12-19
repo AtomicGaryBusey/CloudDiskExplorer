@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### evtx: a logon's account, type and address as columns (r1219, 2026-12-19)
+- **Added:** `account`, `logon_type` and `logon_address` columns, filled for the Security log's 4624, 4625, 4634,
+  4647 and 4648 from their fields, empty for any other event. The MCP server's round r1219: a filter on decoded's
+  text (not SYSTEM) took out every 4624, as each names SYSTEM somewhere.
+
 ### browser-history: an IE host record's host is the site it names (r1219, 2026-12-19)
 - **Fixed:** Internet Explorer's `:Host:` records had a null `host`; it is now the site they name (lower case;
   "My Computer" kept as written). On the Hacking Case all 34 have one. The MCP server's round r1219: they made
