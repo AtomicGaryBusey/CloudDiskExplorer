@@ -495,3 +495,23 @@ def test_an_anchor_before_new_year_fits_a_file_last_written_after_it():
                                   "Jan  5 13:00:01 web cron[1]: (root) CMD (true)\n"), set()
     textlogs.assign_years(lines, _boots("2018-12-30T10:41:55"), datetime.datetime(2019, 1, 20, 9, 0), notes)
     assert [ln.year for ln in lines] == [2018, 2019] and lines[0].year_from.startswith("a boot wtmp records")
+
+
+def test_a_last_write_year_on_a_day_wtmp_boots_in_another_year_only_is_flagged():
+    """The MCP server's round r1219 (the webserver): mail.log's "Apr 16 14:00:01" lines took 2019 from the file's last
+    write (2019-10-05), while wtmp's only boots on 04-16 are in 2016. The year is not changed (wtmp is rotated, so a
+    2019 boot may be gone from it): the line's note says it may be 2016. A day with a boot in the same year, or no
+    boot at all, is not flagged."""
+    lines, notes = textlogs.parse("Apr 16 14:00:01 web postfix/master[9]: fatal: open main.cf\n"
+                                  "Jun 30 10:00:00 web cron[2]: (root) CMD (true)\n"), set()
+    textlogs.assign_years(lines, _boots("2016-04-16T13:08:49", "2019-10-05T09:41:55"),
+                          datetime.datetime(2019, 10, 5, 13, 24), notes)
+    assert [ln.year for ln in lines] == [2019, 2019] and lines[0].year_from == "the file's last-write time"
+    assert lines[0].note == ("year 2019 from the file's last-write time, but wtmp records boots on this day only in "
+                             "2016: it may be 2016 (wtmp is rotated, so a boot in 2019 may be gone from it)")
+    assert lines[1].note is None                                    # no boot that day
+    assert any("each one's note says which year it may be instead" in n for n in notes)
+    same, notes = textlogs.parse("Apr 16 14:00:01 web a: x\n"), set()
+    textlogs.assign_years(same, _boots("2016-04-16T13:08:49", "2019-04-16T09:00:00"),
+                          datetime.datetime(2019, 10, 5, 13, 24), notes)
+    assert same[0].note is None                                     # a boot that day in its own year too

@@ -3688,7 +3688,10 @@ from what:
   years with nothing between (the OSDFCon 2019 webserver's runs from April 2016 to October 2019): the boots place each
   part.
 - `the file's last-write time`: with no boot to go by, the last line is in the year the file was last written, and the
-  years are counted back from it. A gap of more than a year in the file cannot be seen then, and a note says so.
+  years are counted back from it. A gap of more than a year in the file cannot be seen then, and a note says so. A
+  line so dated on a day wtmp records boots in other years only gets a `note` naming them (`it may be 2016`): the
+  year is not changed, as wtmp is rotated and a boot in that year may be gone from it. On the webserver, mail.log's
+  `Apr 16` lines read 2019 from a last write of 2019-10-05, while wtmp's only boots on 04-16 are in 2016.
 - `the file's last-write time in UTC (the volume's zone is not known)`: with no zone found, boots cannot be matched to
   local times, so the year rests on the last-write time in UTC. `time_local` is given and `time` is empty (no zone to
   convert with); a note says the year can be a year off for lines within a day of the new year.

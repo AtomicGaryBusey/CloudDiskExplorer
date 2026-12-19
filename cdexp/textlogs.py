@@ -419,8 +419,25 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
         if not order:
             notes.add("no rsyslog start line matched a boot in wtmp: years are counted back from the file's "
                       "last-write time, and a gap of more than a year in the file cannot be seen")
+    flagged = 0
     for ln, year, why in zip(syslog, years, basis):
         ln.year, ln.year_from = year, why
+        # A year from the file's last write, on a day wtmp records boots in other years only: flagged, not changed
+        # (the MCP server's round r1219: the webserver's mail.log "Apr 16" lines took 2019 from a last write of
+        # 2019-10-05, while wtmp's only boots on 04-16 are in 2016; wtmp is rotated, so a boot in 2019 may be gone)
+        if why == mtime_basis and year is not None:
+            others = sorted({boot.year for boot, _ in by_day.get((ln.local[0], ln.local[1]), ()) if boot.year != year})
+            mine = any(boot.year == year for boot, _ in by_day.get((ln.local[0], ln.local[1]), ()))
+            if others and not mine:
+                said = (f"year {year} from {mtime_basis}, but wtmp records boots on this day only in "
+                        f"{', '.join(map(str, others[:4]))}: it may be "
+                        + (f"{others[-1]}" if len(others) == 1 else "one of those") + " (wtmp is rotated, so a boot in "
+                        f"{year} may be gone from it)")
+                ln.note = f"{ln.note}; {said}" if ln.note else said
+                flagged += 1
+    if flagged:
+        notes.add("some lines took their year from a file's last write on a day wtmp records boots in another year "
+                  "only: each one's note says which year it may be instead (flagged, not changed)")
 
 
 def resolve(lines: list[Line], zone, notes: set) -> None:

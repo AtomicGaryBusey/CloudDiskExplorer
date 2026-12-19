@@ -266,7 +266,8 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
 - [x] One clock verdict per session, boot gaps labelled as gaps (W10's 04-29 stretch reads both slow and fast):
   done 2026-12-19, a boot's step read as the next session's slow start where a correction fits it.
 - [x] prefetch's and browser-history's clock_corrected to use sessions and affected_windows. Done 2026-12-19.
-- [ ] Linux log years placed before the file's creation.
+- [x] Linux log years placed before the file's creation: done 2026-12-19. The 2019 dates are right (wtmp has a
+  2019-10-05 boot); mail.log's mtime-dated Apr 16 lines are flagged "may be 2016". system's kernel-log boots not checked yet.
 - [ ] ext-deleted: newest generation per inode, reused-block data runs, why a slack name has no row.
 - [ ] UDF / Data Leakage items. - [ ] nonzero-map items.
 - [ ] Windows: launched merging same-named programs, logon rows, IE :Host: rows.

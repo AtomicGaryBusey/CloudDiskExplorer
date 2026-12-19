@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: a last-write year on a day wtmp boots in another year only, flagged (r1219, 2026-12-19)
+- **Added:** a syslog line whose year came from the file's last write, on a day wtmp records boots in other years
+  only, gets a note naming them ("it may be 2016"); the year is not changed (wtmp is rotated). On the webserver,
+  mail.log's Apr 16 lines (2019 by a last write of 2019-10-05; wtmp's 04-16 boots are 2016). The MCP server's
+  round r1219 also reported 2019 dates for auth.log, kern.log and syslog: those are right (wtmp records a
+  2019-10-05 boot, Apache's own timestamps say so too), and stay.
+
 ### --clock-corrected: a session's estimate offered where none was logged (r1219, 2026-12-19)
 - **Added:** prefetch, evtx, timeline and browser-history `--clock-corrected` offer clock-changes'
   `summary.sessions` estimate for a time in a session that logged no correction, where the other sessions agree,
