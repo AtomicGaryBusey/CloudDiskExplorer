@@ -238,6 +238,20 @@ text) had these already. Left:
   command line's `inner:`. A content check (file-types) could offer it for any file.
 - [ ] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format.
 
+## The MCP server's round r1220 (scored 2026-12-18, on the 20261218b pair; after r1219, the owner's order)
+
+Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash slips. Section 4b of
+~/CloudDiskExplorer-evaldata/scores/r1220/score-r1220.md (from line 286) names each run, case and call.
+- [x] fat-orphans' note named an evaluation round: removed, and a test refuses any (fe9d3b4c).
+- [ ] One clock verdict per session (W10's 04-29 19:58 to 04-30 00:46 still two that contradict; r1219's too).
+- [ ] clock_corrected using the sessions' estimate (r1219's too).
+- [ ] exFAT Mac-written atimes; a moved file's old entry.
+- [ ] diff: added-then-moved, atime-only changes, btime inside images.
+- [ ] UDF removed / last_named in plain words.
+- [ ] ext slack names pointing to ext-deleted's earlier files.
+- [ ] Linux persistence and sudoers items. - [ ] Windows: journal ref, sqlite, SDelete, launched, burns.
+- [ ] XP and mail items. - [ ] Media items.
+
 ## The MCP server's round r1219 (scored 2026-12-18; order against r1218's rest is the owner's call)
 
 Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
