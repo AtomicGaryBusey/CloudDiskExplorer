@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### journal: --ref's counts taken before any filter (commit review, 2026-12-19)
+- **Fixed:** the `--ref` note said every record was listed without checking `--under` and other filters, and
+  counted renames by RENAME_NEW_NAME, which NTFS carries onto the file's later records until it closes. It now
+  counts the file's records in the journal and its renames (RENAME_OLD_NAME) before any filter, and says all are
+  listed only when the listed count matches (`ref_records.own_in_journal`).
+
 ### journal: --ref counts the file's renames, and says none are folded (r1220, 2026-12-19)
 - **Added:** the `--ref` note and `ref_records.renames` count the file's renames, once each, and say every record
   is listed, so a rename not there is not in the journal (with other filters, that they can leave renames out).

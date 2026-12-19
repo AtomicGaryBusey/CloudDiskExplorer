@@ -225,7 +225,7 @@ def run_journal(session, opts, log) -> Result:
 
     def rows():
         listed = 0
-        by_ref: dict = {"own": 0, "children": 0, "folder": False, "renames": 0}
+        by_ref: dict = {"own": 0, "children": 0, "folder": False, "renames": 0, "seen": 0}
         try:
             left: dict = {}
             for record in reader(session.volume, session.disk, log, Counter()):
@@ -278,6 +278,15 @@ def run_journal(session, opts, log) -> Result:
                     if gone is not None and gone[2] is None and gone[3] is None and \
                             RECYCLE_BIN.match(paths.path(record) or ""):
                         gone[2] = cli._time_full(record.time) if record.time is not None else "an unknown time"
+                if segment is not None and record.ref[0] == segment and (sequence is None or
+                                                                         record.ref[1] == sequence):
+                    # the file's own records as the journal has them, before any filter: what was listed is
+                    # compared with this, and its renames counted here, by RENAME_OLD_NAME, which (unlike
+                    # RENAME_NEW_NAME) is not carried onto the file's later records until it closes (the commit
+                    # security review)
+                    by_ref["seen"] += 1
+                    if record.reason & 0x1000:
+                        by_ref["renames"] += 1
                 if not wanted.match(record) and not (
                         unnamed is not None and unnamed.match(record) and (
                             tuple(record.ref) in named_files
@@ -300,9 +309,6 @@ def run_journal(session, opts, log) -> Result:
                     by_ref["own" if own else "children"] += 1
                     if own and record.attributes & journal.DIRECTORY:
                         by_ref["folder"] = True
-                    # RENAME_NEW_NAME, once per rename: its CLOSE row with --closes-only, its first row without
-                    if own and record.reason & 0x2000 and bool(record.reason & 0x80000000) == closes_only:
-                        by_ref["renames"] += 1
                 if opts.summary:
                     continue
                 listed += 1
@@ -339,19 +345,19 @@ def run_journal(session, opts, log) -> Result:
             # folder's ref gave its own 3 records, and none of its files', with no word whether it was empty or the
             # filter does not take children)
             shown_ref = f"{segment}-{sequence}" if sequence is not None else str(segment)
-            result.summary["ref_records"] = {"own": by_ref["own"], "children": by_ref["children"],
-                                             "renames": by_ref["renames"]}
+            result.summary["ref_records"] = {"own": by_ref["own"], "own_in_journal": by_ref["seen"],
+                                             "children": by_ref["children"], "renames": by_ref["renames"]}
+            whole = by_ref["own"] == by_ref["seen"] and not opts.summary
             # its renames counted, and every record listed: a rename absent here is absent from the journal, not
             # folded into another row (the MCP server's round r1220: SDelete's renames, expected and not shown, read
             # as perhaps collapsed; on the W10 image SDelete overwrote accountNum.zip and deleted it, with none)
             result.notes.append(
                 f"--ref {shown_ref}: {by_ref['own']} record(s) of the {'folder' if by_ref['folder'] else 'file'} "
-                f"itself ({by_ref['renames']} rename(s) among them"
-                + ("; every record is listed, none folded into another, so a rename not here is not in the journal"
-                   if not (opts.reason or names or opts.since or opts.until or getattr(opts, "exclude", None)
-                           or rules or closes_only) else
-                   "; with these filters, a rename can be among the records they leave out")
-                + f"), {by_ref['children']} of files in it (records whose parent it is)"
+                f"itself, of {by_ref['seen']} the journal has; {by_ref['renames']} rename(s) in those, counted "
+                f"before any filter"
+                + ("; every one is listed, none folded into another" if whole else
+                   "; the filters leave some out")
+                + f"; {by_ref['children']} of files in it (records whose parent it is)"
                 + (": no file was made in it, renamed into or out of it, or deleted from it while the journal kept "
                    "the records it has now, as far as these filters show" if by_ref["folder"] and not
                    by_ref["children"] else ""))
