@@ -389,3 +389,33 @@ def test_snapshots_shared_with_the_account_are_listed_and_marked(monkeypatch, ca
     cli.cmd_aws_disks(SimpleNamespace(region=None, profile=None))
     out = capsys.readouterr().out
     assert "shared-by=222222222222" in out and out.count("snap-own") == 1
+
+
+def test_a_shared_snapshot_opens_by_its_id_only_and_its_owner_is_recorded(monkeypatch, tmp_path):
+    """The commit security review of be5b88e5: a shared snapshot's Name tag is its owner's choice, so a name never picks
+    it (an own resource of that name still does), its ID does, and the saved placement says shared and by whom."""
+    from cdexp import aws, cli, placement
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    rows = [{"kind": "snapshot", "id": "snap-own", "name": "evidence", "state": "completed", "shared": False,
+             "owner": "111111111111", "instance": None, "instance_name": None, "volume": None},
+            {"kind": "snapshot", "id": "snap-theirs", "name": "evidence", "state": "completed", "shared": True,
+             "owner": "222222222222", "instance": None, "instance_name": None, "volume": None}]
+    monkeypatch.setattr(aws, "resources", lambda region, profile: rows)
+    assert aws.find("evidence", "us-east-2", None)["id"] == "snap-own"
+    rows.pop(0)
+    try:
+        aws.find("evidence", "us-east-2", None)
+        raise AssertionError("a shared snapshot was picked by its owner's name")
+    except aws.AwsError:
+        pass
+    assert aws.find("snap-theirs", "us-east-2", None)["shared"] is True
+    monkeypatch.setattr(aws, "wait_readable", lambda *a, **k: None)
+    monkeypatch.setattr(aws, "identity", lambda profile, region: {"account": "111111111111"})
+    monkeypatch.setattr(aws, "session_region", lambda region, profile: "us-east-2")
+    said = []
+    cli.aws_open("snap-theirs", "theirs", False, "us-east-2", None, said.append)
+    where = placement.of("theirs", cli._load_sources()["theirs"])
+    assert where["shared"] is True and where["owner"] == "222222222222" and where["account"] == "111111111111"
+    assert any("shared with this account by 222222222222" in line for line in said)

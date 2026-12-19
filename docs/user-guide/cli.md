@@ -6755,8 +6755,9 @@ there are no credentials.
 
 List the region's EBS volumes and the account's own snapshots, with the instance each volume is attached
 to (and each snapshot's source volume and its instance). Snapshots another account shared with this one are
-listed after them, marked `shared-by=ACCOUNT`. Their tags are the owner's, so they show no name. Public
-snapshots are not listed.
+listed after them, marked `shared-by=ACCOUNT`. Public snapshots are not listed. `aws open` takes a shared
+snapshot by its ID only, never by a Name tag (its owner chose that), says who shared it, and records the
+owner beside the account it is read through.
 
 ```
 cdexp aws disks [--profile PROFILE] [--region REGION]

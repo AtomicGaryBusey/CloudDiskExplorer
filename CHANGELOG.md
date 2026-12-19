@@ -7,6 +7,9 @@
   (`RestorableByUserIds=self`) after the account's own, marked shared with the owner's account ID
   (`shared-by=ACCOUNT`). A shared snapshot carrying cdexp's tag is not taken as made here. Public snapshots are
   still not listed. The owner's choice for D-604's AWS part.
+- **Security:** a shared snapshot opens by its ID only: `aws open` never takes one by a Name tag (its owner's
+  choice), and its saved placement records `shared` and the `owner` account beside the account it is read
+  through (the commit security review of the listing).
 
 ### GUI: a file viewer, and Open inside for archives and images (2026-12-18)
 - **Added:** **View** on a file's menu shows it in the GUI: text (UTF-8, UTF-16 by its byte order mark, else

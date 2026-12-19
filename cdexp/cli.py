@@ -6704,9 +6704,13 @@ def aws_open(target_name: str, name: str, snapshot: bool, region: str | None, pr
         account = aws.identity(profile, region)["account"]
     except aws.AwsError:
         account = None
-    placement.record(name, placement.from_aws(account, region, snapshot_id, target["name"] if not created else None,
-                                              target.get("instance"), target.get("instance_name"),
-                                              target["id"] if created else target.get("volume")))
+    where = placement.from_aws(account, region, snapshot_id, target["name"] if not created else None,
+                               target.get("instance"), target.get("instance_name"),
+                               target["id"] if created else target.get("volume"))
+    if target.get("shared"):            # read through this account; its owner is another (D-604)
+        where.update(shared=True, owner=target.get("owner"))
+        log(f"{snapshot_id} was shared with this account by {target.get('owner') or 'an unknown account'}")
+    placement.record(name, where)
     log(f"saved as {name!r}; try: cdexp info {name}")
     return state[name]
 

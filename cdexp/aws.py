@@ -139,8 +139,11 @@ def resources(region: str | None, profile: str | None) -> list[dict]:
 
 
 def find(target: str, region: str | None, profile: str | None) -> dict:
-    """A volume or snapshot by ID or Name tag."""
-    matches = [r for r in resources(region, profile) if target in (r["id"], r["name"])]
+    """A volume or snapshot by ID or Name tag. An ID matches exactly first; a Name tag matches only the account's own
+    resources, so a snapshot another account shared opens only by its ID, never by a name its owner chose."""
+    found = resources(region, profile)
+    matches = [r for r in found if r["id"] == target] or \
+        [r for r in found if not r.get("shared") and r["name"] is not None and r["name"] == target]
     if not matches:
         raise AwsError(f"no volume or snapshot {target!r} in {session_region(region, profile)}")
     if len(matches) > 1:
