@@ -254,7 +254,7 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [x] clock_corrected using the sessions' estimate (r1219's too). Done 2026-12-19.
 - [x] exFAT Mac-written atimes (writers, 9b873697); a moved file's old entry (done 2026-12-19).
 - [ ] diff: added-then-moved, atime-only changes, btime inside images.
-- [ ] UDF removed / last_named in plain words.
+- [x] UDF removed / last_named in plain words (removal column, 2026-12-19; ls tying a folder's two names still open).
 - [ ] ext slack names pointing to ext-deleted's earlier files.
 - [ ] Linux persistence and sudoers items. - [ ] Windows: journal ref, sqlite, SDelete, launched, burns.
 - [ ] XP and mail items. - [ ] Media items.

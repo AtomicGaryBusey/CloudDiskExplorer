@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### udf-history: the removal in plain words (r1220, 2026-12-19)
+- **Added:** a `removal` column: under which name its folder last listed the entry, and when the folder was
+  written without it, in one sentence. The MCP server's round r1220: `last_named` and `removed` were two times and
+  offsets, read only with the column notes.
+- **Fixed:** `last_named` and `removed` gave "- (@offset)" where the folder version recorded no time; now "not
+  recorded (@offset)", as was intended.
+
 ### FAT, exFAT: a deleted entry's clusters held by this file moved, said (r1220, 2026-12-19)
 - **Changed:** where a deleted entry's clusters are held now by a live file of the same name and size (over its
   first cluster), the note says it is likely this file moved there; by a Recycle Bin `$R` file of the same size

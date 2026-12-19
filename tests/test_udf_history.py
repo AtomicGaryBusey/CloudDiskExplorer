@@ -410,3 +410,26 @@ def test_a_deleted_identifier_that_kept_its_address_is_the_removal():
     assert removal(7, {7: [(5, "a"), (5, "b")]}, {5: [first, renamed, gone]}) == (renamed, gone)
     assert removal(7, {7: [(5, "b")]}, {5: [first, renamed]}) == (renamed, None)      # still named: not removed
     assert removal(8, {}, {5: [first]}) == (None, None)
+
+
+def test_the_removal_is_said_in_plain_words_with_its_last_name():
+    """The MCP server's round r1220: `last_named` and `removed` gave two timestamps and offsets, read only with the column
+    notes. `removal` says it plainly: under which name the folder last listed the entry, and when it was removed."""
+    import types
+
+    from cdexp import ops
+    from cdexp.udfhistory import Version
+
+    def folder(offset, names, mtime):
+        return Version(offset, 5, True, 0, {"mtime": mtime}, [], None, names)
+
+    last = folder(200, [("old.txt", 7, True, False), ("report.doc", 7, False, False)], None)
+    gone = folder(300, [("report.doc", 7, True, False)], None)
+    said = ops._udf_removal(types.SimpleNamespace(unique_id=7, last_named=last, removed_by=gone))
+    assert said["removal"] == ("removed from its folder when the folder was written at a time not recorded; the version "
+                               "before, written at a time not recorded, still listed it as 'report.doc'")
+    said = ops._udf_removal(types.SimpleNamespace(unique_id=7, last_named=last, removed_by=None))
+    assert said["removal"].startswith("last listed as 'report.doc' by its folder's version written at")
+    assert said["last_named"] == "not recorded (@200)"           # not "- (@200)": _time_full's dash, said in words
+    said = ops._udf_removal(types.SimpleNamespace(unique_id=7, last_named=None, removed_by=None))
+    assert said["removal"] is None and said["last_named"] is None
