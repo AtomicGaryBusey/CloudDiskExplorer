@@ -238,6 +238,13 @@ text) had these already. Left:
   command line's `inner:`. A content check (file-types) could offer it for any file.
 - [ ] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format.
 
+## Platform test coverage
+
+- [ ] tests/test_secreview_cloud.py's planted-link test skips on every win32 (`skipif sys.platform == "win32"`), not
+  only where a symlink cannot be made: on RTX (Developer Mode on) it should run. Probe for a symlink, as the
+  security tests' file-link cases do (RTX, 2026-12-19).
+
+
 ## The MCP server's round r1220 (scored 2026-12-18, on the 20261218b pair; after r1219, the owner's order)
 
 Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash slips. Section 4b of
