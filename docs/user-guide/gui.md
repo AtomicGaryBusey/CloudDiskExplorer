@@ -701,6 +701,8 @@ stores no credentials.
   grouped by the instance they belong to, with size, state, encryption, a snapshot's source volume and
   start time. When the sign-in is missing or expired, the error says to run
   `aws login --profile PROFILE` in a terminal, then refresh.
+  Snapshots another account shared with this one are listed too, marked "shared by ACCOUNT"; public
+  snapshots are not.
 - **Open…** (`aws open`): a name. A snapshot is saved as an `ebs://` source, read block by block with
   the EBS direct APIs; snapshots that are not `completed` cannot be opened. A volume can be opened only
   by ticking **Create a snapshot first**, which writes to your AWS account (a snapshot tagged

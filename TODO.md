@@ -250,6 +250,9 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
 - [ ] Windows: launched merging same-named programs, logon rows, IE :Host: rows.
 - [ ] XP UserAssist and Dhcp items. - [ ] exFAT / USB items. - [ ] per_store repeating long store paths.
 
+Backlog (owner, 2026-12-18): the viewer's route for agents (`GET .../view` in the MCP server) waits on the
+owner working out the requirement. Do not build it until then.
+
 ## The MCP server's round r1218 (scored 2026-12-18; the owner's choices the same day)
 
 Scored on the 20261217 pair: asked findings 95.5% (r1217 99.4%), every loss in the Data Leakage PC case on results read
@@ -273,7 +276,8 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
   vendors; a per-session IRC summary.
 - [ ] **USB diff and docs:** moved files hashed on one side; Recycle Bin user on removable media; IE cookies and Cryptnet
   as noise; doc-meta's whole PDF text; the outer diff's ready call.
-- [ ] **AWS:** list snapshots shared with the account (RestorableByUserIds=self), marked shared (D-604's AWS part).
+- [x] **AWS:** list snapshots shared with the account (RestorableByUserIds=self), marked shared (D-604's AWS part).
+  Done 2026-12-18, tested with a fake EC2; the live run in the test account waits on a fresh `aws login`.
 
 ## The MCP server's round r1217 (scored 2026-12-17; the owner's choices the same day)
 

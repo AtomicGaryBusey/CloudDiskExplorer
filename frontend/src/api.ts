@@ -398,6 +398,9 @@ export interface AwsResource {
   volume?: string | null;
   started?: string | null;
   description?: string | null;
+  /** A snapshot another account shared with this one (its owner's account ID in `owner`). */
+  shared?: boolean;
+  owner?: string | null;
   created_by_cdexp?: boolean;
 }
 

@@ -229,6 +229,7 @@ export function AwsPanel({
                     <span className="meta">
                       {r.kind} · {r.sizeGb} GiB · {r.state}
                       {r.encrypted ? " · encrypted" : ""}
+                      {r.shared ? ` · shared by ${r.owner ?? "another account"}` : ""}
                       {r.kind === "snapshot" && r.volume ? ` · from ${r.volume}` : ""}
                       {r.kind === "snapshot" && r.started ? ` · ${new Date(r.started).toLocaleString()}` : ""}
                     </span>

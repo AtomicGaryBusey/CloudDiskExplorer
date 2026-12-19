@@ -101,18 +101,31 @@ def volumes(region: str | None, profile: str | None) -> list[dict]:
             for v in _pages(client, "describe_volumes", "Volumes")]
 
 
+def _snapshot_row(s: dict, shared: bool) -> dict:
+    return {"kind": "snapshot", "id": s["SnapshotId"], "name": _tags(s).get("Name"), "sizeGb": s["VolumeSize"],
+            "state": s["State"], "volume": s.get("VolumeId") if s.get("VolumeId") != "vol-ffffffff" else None,
+            "started": s["StartTime"].isoformat() if s.get("StartTime") else None,
+            "description": s.get("Description") or None, "encrypted": s.get("Encrypted", False),
+            # a shared snapshot's tags are its owner's: cdexp's own tag there is no sign cdexp made it here
+            "created_by_cdexp": not shared and _tags(s).get(TAG_KEY) == TAG_VALUE,
+            "shared": shared, "owner": s.get("OwnerId")}
+
+
 def snapshots(region: str | None, profile: str | None) -> list[dict]:
+    """The account's own snapshots, then those another account shared with it (RestorableByUserIds=self: the owner's
+    choice of 2026-12-18, D-604), marked shared with their owner. Public snapshots are not listed."""
     client = ec2(region, profile)
-    return [{"kind": "snapshot", "id": s["SnapshotId"], "name": _tags(s).get("Name"), "sizeGb": s["VolumeSize"],
-             "state": s["State"], "volume": s.get("VolumeId") if s.get("VolumeId") != "vol-ffffffff" else None,
-             "started": s["StartTime"].isoformat() if s.get("StartTime") else None,
-             "description": s.get("Description") or None, "encrypted": s.get("Encrypted", False),
-             "created_by_cdexp": _tags(s).get(TAG_KEY) == TAG_VALUE}
-            for s in _pages(client, "describe_snapshots", "Snapshots", OwnerIds=["self"])]
+    own = [_snapshot_row(s, False) for s in _pages(client, "describe_snapshots", "Snapshots", OwnerIds=["self"])]
+    mine = {r["id"] for r in own}
+    shared = [_snapshot_row(s, True)
+              for s in _pages(client, "describe_snapshots", "Snapshots", RestorableByUserIds=["self"])
+              if s["SnapshotId"] not in mine]
+    return own + shared
 
 
 def resources(region: str | None, profile: str | None) -> list[dict]:
-    """Volumes and the account's own snapshots in a region, each with its instance (`aws disks`, the GUI)."""
+    """Volumes, the account's own snapshots and those shared with it in a region, each with its instance (`aws disks`,
+    the GUI)."""
     found = volumes(region, profile)
     by_volume = {v["id"]: v for v in found}
     for s in snapshots(region, profile):

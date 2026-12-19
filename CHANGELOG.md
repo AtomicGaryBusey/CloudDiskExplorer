@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### AWS: snapshots shared with the account are listed (D-604, 2026-12-18)
+- **Added:** `aws disks` and the GUI's AWS view list snapshots another account shared with this one
+  (`RestorableByUserIds=self`) after the account's own, marked shared with the owner's account ID
+  (`shared-by=ACCOUNT`). A shared snapshot carrying cdexp's tag is not taken as made here. Public snapshots are
+  still not listed. The owner's choice for D-604's AWS part.
+
 ### GUI: a file viewer, and Open inside for archives and images (2026-12-18)
 - **Added:** **View** on a file's menu shows it in the GUI: text (UTF-8, UTF-16 by its byte order mark, else
   Windows-1252, the encoding said), images (jpg, png, gif, bmp, webp, ico; never SVG) drawn from the bytes, and a

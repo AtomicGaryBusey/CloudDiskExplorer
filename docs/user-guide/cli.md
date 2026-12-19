@@ -6754,7 +6754,9 @@ there are no credentials.
 ### aws disks
 
 List the region's EBS volumes and the account's own snapshots, with the instance each volume is attached
-to (and each snapshot's source volume and its instance).
+to (and each snapshot's source volume and its instance). Snapshots another account shared with this one are
+listed after them, marked `shared-by=ACCOUNT`. Their tags are the owner's, so they show no name. Public
+snapshots are not listed.
 
 ```
 cdexp aws disks [--profile PROFILE] [--region REGION]

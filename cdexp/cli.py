@@ -6657,6 +6657,8 @@ def cmd_aws_disks(args):
             if r["instance"] else ""
         if r["kind"] == "snapshot" and r["volume"]:
             where = f"from={r['volume']} " + where
+        if r.get("shared"):
+            where = f"shared-by={r.get('owner') or '?'} " + where
         _out(f"{r['kind']:8} {r['id']:<24} {(r['name'] or '-'):<28} {r['sizeGb']:>5}G {r['state']:<10} "
               f"{'encrypted ' if r['encrypted'] else ''}{where}".rstrip())
 

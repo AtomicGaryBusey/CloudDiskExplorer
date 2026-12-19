@@ -347,3 +347,45 @@ def test_a_modelled_aws_error_is_said_as_an_aws_error():
         aws._call(denied)
     with pytest.raises(ValueError):
         aws._call(lambda: (_ for _ in ()).throw(ValueError("ours")))
+
+
+def test_snapshots_shared_with_the_account_are_listed_and_marked(monkeypatch, capsys):
+    """D-604, the owner's choice of 2026-12-18: snapshots another account shared with this one (RestorableByUserIds=self)
+    are listed after the account's own, marked shared with their owner; one of the account's own that also comes back
+    as restorable is listed once, as its own; a shared one carrying cdexp's tag is not taken as made here."""
+    import datetime
+    from types import SimpleNamespace
+
+    from cdexp import aws, cli
+
+    def snap(sid, owner, tags=()):
+        return {"SnapshotId": sid, "OwnerId": owner, "VolumeSize": 8, "State": "completed", "VolumeId": "vol-ffffffff",
+                "StartTime": datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC), "Encrypted": False,
+                "Tags": [{"Key": k, "Value": v} for k, v in tags]}
+
+    own = [snap("snap-own", "111111111111")]
+    restorable = [snap("snap-own", "111111111111"),
+                  snap("snap-theirs", "222222222222", [(aws.TAG_KEY, aws.TAG_VALUE)])]
+    asked = []
+
+    def paginate(operation):
+        def pages(**kwargs):
+            asked.append((operation, kwargs))
+            if operation == "describe_snapshots":
+                return [{"Snapshots": own if "OwnerIds" in kwargs else restorable}]
+            if operation == "describe_volumes":
+                return [{"Volumes": []}]
+            return [{"Reservations": []}]
+        return SimpleNamespace(paginate=pages)
+
+    monkeypatch.setattr(aws, "ec2", lambda region, profile: SimpleNamespace(get_paginator=paginate))
+    rows = aws.snapshots("us-east-2", None)
+    assert [(r["id"], r["shared"], r["owner"]) for r in rows] == [
+        ("snap-own", False, "111111111111"), ("snap-theirs", True, "222222222222")]
+    assert rows[1]["created_by_cdexp"] is False
+    assert ("describe_snapshots", {"RestorableByUserIds": ["self"]}) in asked
+    assert not any("RestorableByUserIds" in kw and "all" in kw["RestorableByUserIds"] for _, kw in asked)
+    monkeypatch.setattr(aws, "session_region", lambda region, profile: "us-east-2")
+    cli.cmd_aws_disks(SimpleNamespace(region=None, profile=None))
+    out = capsys.readouterr().out
+    assert "shared-by=222222222222" in out and out.count("snap-own") == 1
