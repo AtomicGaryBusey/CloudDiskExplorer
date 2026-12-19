@@ -240,10 +240,15 @@ def test_made_and_moved_between_them(tmp_path, monkeypatch):
 def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
     a = _index(tmp_path / "a", [("/VM.vmdk", "file", 100, 1, SEC, SEC, 0), ("/notes.txt", "file", 1, 2, SEC, SEC, 0)])
     b = _index(tmp_path / "b", [("/VM.vmdk", "file", 200, 1, SEC, 9 * SEC, 0), ("/notes.txt", "file", 2, 2, SEC, SEC, 0)])
-    _, rows, _ = _diff(_session(a), _session(b))
+    # the call ready to use, with the disks' names, volumes and quoting (the MCP server's round r1218: DISK_A and
+    # DISK_B left to fill in, and the agent opened, indexed and diffed both images by hand)
+    first, second = _session(a), _session(b, label="1")
+    first.disk_name, second.disk_name = "usb-0703", "usb 0716"
+    _, rows, _ = _diff(first, second)
     detail = {r["path"]: r["detail"] for r in rows}
-    assert detail["/VM.vmdk"].endswith("; a disk image: diff what is inside it with inner:DISK_A#/VM.vmdk "
-                                       "inner:DISK_B#/VM.vmdk (or --into-images)")
+    assert detail["/VM.vmdk"].endswith(
+        "; a disk image: diff what is inside it in the same call with --into-images (API into_images: true), or on "
+        "its own: cdexp diff 'inner:usb-0703#0:/VM.vmdk' 'inner:usb 0716#1:/VM.vmdk'")
     assert "disk image" not in detail["/notes.txt"]
 
 
@@ -468,7 +473,7 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
             z.writestr(zipfile.ZipInfo("disk.img", date_time=when), image)
     cli.main(["diff", str(tmp_path / "a.zip"), str(tmp_path / "b.zip"), "--json"])
     plain = json.loads(capsys.readouterr().out)
-    assert [r["path"] for r in plain] == ["/disk.img"] and "(or --into-images)" in plain[0]["detail"]
+    assert [r["path"] for r in plain] == ["/disk.img"] and "in the same call with --into-images" in plain[0]["detail"]
     real = ops.run_diff
 
     said = []

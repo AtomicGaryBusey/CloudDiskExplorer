@@ -12784,6 +12784,15 @@ def diff_order(a, b) -> dict:
                                     "both known" if ta is None or tb is None else "both show the same moment"}
 
 
+def _inner_source(session, path: str) -> str:
+    """The inner: source naming a file of a session's volume, quoted for a shell: inner:DISK#VOLUME:PATH."""
+    import shlex
+
+    disk = getattr(session, "disk_name", None) or "DISK"
+    volume = getattr(getattr(session, "volume", None), "label", None) or "0"
+    return shlex.quote(f"inner:{disk}#{volume}:{path}")
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     order = diff_order(a, b)
     swapped = False
@@ -13048,8 +13057,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 if what and after["kind"] == "file" and after["name"].lower().endswith(INNER_IMAGES):
                     images.append((before, after))
                     if not into_images:
-                        what.append(f"a disk image: diff what is inside it with inner:DISK_A#{before['path']} "
-                                    f"inner:DISK_B#{after['path']} (or --into-images)")
+                        # ready to use, not a pattern to fill in (the MCP server's round r1218: "inner:DISK_A#..."
+                        # left the agent to open, index and diff both images by hand, five calls)
+                        what.append(f"a disk image: diff what is inside it in the same call with --into-images "
+                                    f"(API into_images: true), or on its own: "
+                                    f"cdexp diff {_inner_source(a, before['path'])} {_inner_source(b, after['path'])}")
                     else:
                         what.append("a disk image: its contents are compared below, as IMAGE#PATH")
                 if what:

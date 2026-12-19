@@ -6337,8 +6337,10 @@ one is a deleted entry in B, not in A: made and moved between them` (Digital Cor
 2012-07-16: four PDFs made in the root and moved into `NGDC things`).
 
 A modified file named as a disk image (`.vmdk`, `.vhd`, `.vhdx`, `.e01`, `.dd`, `.img`, `.raw`, `.iso`, `.dmg`) says
-so, with the [`inner:`](#the-disk-argument) sources that diff what is inside it: `a disk image: diff what is inside it
-with inner:DISK_A#/VM.vmdk inner:DISK_B#/VM.vmdk`.
+so, with the call that diffs what is inside it, ready to use: `--into-images` in the same call, or the two
+[`inner:`](#the-disk-argument) sources with the disks' names and volumes filled in and quoted for a shell (`a disk
+image: diff what is inside it in the same call with --into-images (API into_images: true), or on its own: cdexp diff
+'inner:usb-0703#0:/VM.vmdk' 'inner:usb-0716#0:/VM.vmdk'`).
 
 A shadow copy against the live volume (the test fixture `history.vhd`, on which a script made and deleted files
 between and after its shadow copies), lines shortened:
