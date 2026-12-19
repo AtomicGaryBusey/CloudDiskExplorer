@@ -877,6 +877,10 @@ def test_a_host_record_is_kind_host_and_still_listed():
     assert [e.kind for e in only] == ["host"]
     _, visits = browsers.read(data, None, [], kinds={"visit"})
     assert [e.kind for e in visits] == ["visit"]
+    # its host is the site it names (the MCP server's round r1219: such rows made most of those with a null host)
+    assert browsers.host_of(events[1].url) == "www.2600.org" and browsers.host_of(":Host: WWW.Site.COM") == "www.site.com"
+    assert browsers.host_of(":Host: My Computer") == "My Computer" and browsers.host_of(":Host: ") is None
+    assert browsers.host_of("https://user@Example.com:8080/a") == "example.com"
 
 
 def test_clock_corrected_puts_the_corrected_time_beside_the_recorded_one(tmp_path, monkeypatch):

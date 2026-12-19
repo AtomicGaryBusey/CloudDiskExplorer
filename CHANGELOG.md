@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### browser-history: an IE host record's host is the site it names (r1219, 2026-12-19)
+- **Fixed:** Internet Explorer's `:Host:` records had a null `host`; it is now the site they name (lower case;
+  "My Computer" kept as written). On the Hacking Case all 34 have one. The MCP server's round r1219: they made
+  most of the rows with a null host.
+
 ### ext-deleted: whose a reallocated block is now (r1219, 2026-12-19)
 - **Added:** a recovery that says blocks are in use now names whose the first one is, by owner's extent table
   (a live file or folder, or none the index has), for up to 500 rows. On the webserver, aux-cache's first

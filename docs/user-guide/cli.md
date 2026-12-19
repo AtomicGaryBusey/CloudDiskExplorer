@@ -3983,7 +3983,7 @@ the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
-its port; empty for `file:` URLs), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
+its port; empty for `file:` URLs; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
 browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
 in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
 `from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and

@@ -390,6 +390,11 @@ def host_of(url: str | None) -> str | None:
     """A URL's host, lower case, without its port or user (None: no host, as in file:///C:/...)."""
     if not url:
         return None
+    if url.startswith(":Host: "):
+        # Internet Explorer's host records name the site after the prefix, no URL to parse (the MCP server's round
+        # r1219: they made most of the rows with a null host); "My Computer" (local files) is kept as written
+        name = url[len(":Host: "):].strip()[:255]
+        return (name.lower() if name and " " not in name else name) or None
     from urllib.parse import urlsplit
 
     try:
