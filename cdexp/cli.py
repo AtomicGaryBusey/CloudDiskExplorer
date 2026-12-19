@@ -7619,7 +7619,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("mail-diff", help="compare two volumes' mail message by message (by Message-ID, else subject, "
-                                         "sender and time): added, removed, moved, deleted")
+                                         "sender and time): added, removed, moved, deleted. For the same mailbox "
+                                         "at two times: two images of one drive or computer, or a volume and its "
+                                         "shadow copy")
     p.add_argument("disk_a")
     p.add_argument("disk_b", help="may be the same disk as disk_a, with another volume (a shadow copy)")
     p.add_argument("--volume-a", "-a", default="auto", help="volume of disk_a (e.g. 1@vss1)")

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail-diff: its help says when it applies (r1219, 2026-12-19)
+- **Changed:** the help names the case: the same mailbox at two times (two images of one drive or computer, or a
+  volume and its shadow copy). The MCP server's round r1219: the agent could not tell, and compared by hand.
+
 ### evtx: Dhcp 1007's card offered its adapter by the nearest Tcpip 4201 (r1219, 2026-12-19)
 - **Added:** a Dhcp 1007's decoded text offers the adapter a Tcpip 4201 in the same log connected in the five
   minutes before (its \\DEVICE\\TCPIP_{GUID}), as an inference by time; with two such adapters, neither. On the

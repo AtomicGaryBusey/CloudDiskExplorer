@@ -59,3 +59,15 @@ def test_the_api_takes_it():
 
     assert analysis.Analyses._options("mail-diff", {"path": "/Users"}).path == ["/Users"]
     assert "mail-diff" in analysis.KINDS and "mail-diff" in server.FEATURES
+
+
+def test_the_help_says_when_mail_diff_applies():
+    """The MCP server's round r1219 (the USB case): the agent could not tell whether mail-diff applied to two images
+    of one profile, and compared by hand. The help says it is for the same mailbox at two times."""
+    from cdexp import cli
+
+    parser = cli.build_parser()
+    choices = next(a for a in parser._actions if a.__class__.__name__ == "_SubParsersAction")
+    said = next(c.help for c in choices._choices_actions if c.dest == "mail-diff")
+    assert "For the same mailbox at two times: two images of one drive or computer, or a volume and its shadow " \
+           "copy" in said
