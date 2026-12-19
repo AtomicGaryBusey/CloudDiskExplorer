@@ -9744,6 +9744,37 @@ OWNER_COLUMNS = ["offset", "disk_offset", "cluster", "path", "stream", "deleted"
 MAX_OWNER_OFFSETS = 1000
 
 
+SHARED_CLAUSE_ROWS = 3        # a note's clause in at least this many rows is said once, in the result's notes
+SHARED_CLAUSE_LENGTH = 40     # and only one at least this long: a short one costs less than its reference
+
+
+def shared_clauses(notes: list) -> tuple[list, list]:
+    """Each note with its long clauses that recur across rows replaced by [N], and the legend [(text, rows)]. A note's
+    clauses are its "; " parts; a clause "WHERE: TEXT" whose WHERE differs row to row (a block number) shares its
+    TEXT. Nothing is dropped: every row's note with the legend's texts put back is the note it had."""
+    def parts(note):
+        out = []
+        for clause in (note or "").split("; ") if note else []:
+            head, sep, tail = clause.partition(": ")
+            out.append((head + sep, tail) if sep and len(tail) >= SHARED_CLAUSE_LENGTH else ("", clause))
+        return out
+    split = [parts(n) for n in notes]
+    counts: dict = {}
+    for row in split:
+        for text in {tail for _, tail in row}:
+            counts[text] = counts.get(text, 0) + 1
+    shared = [t for t, c in counts.items() if c >= SHARED_CLAUSE_ROWS and len(t) >= SHARED_CLAUSE_LENGTH]
+    order = sorted(shared, key=lambda t: min(i for i, row in enumerate(split) if any(x == t for _, x in row)))
+    number = {t: n for n, t in enumerate(order, 1)}
+    out = []
+    for note, row in zip(notes, split):
+        if note is None:
+            out.append(None)
+            continue
+        out.append("; ".join(head + (f"[{number[tail]}]" if tail in number else tail) for head, tail in row))
+    return out, [(t, counts[t]) for t in order]
+
+
 def run_owner(session, opts, log) -> Result:
     """Which file's data is at each byte offset (owner.py): one row per file whose extent covers it, or one row
     saying what the space is when none does. Offsets are the volume's, or the disk's with disk_offset; with cluster,
@@ -9802,7 +9833,7 @@ def run_owner(session, opts, log) -> Result:
         return (f"in a range not read (read error): the acquisition could not read disk {where}, so the image's "
                 f"bytes here are not the disk's")
 
-    def rows():
+    def looked_up():
         for value in wanted:
             found = owner.lookup(volume, session.index, table, value)
             base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None,
@@ -9818,6 +9849,17 @@ def run_owner(session, opts, log) -> Result:
                        "offset_in_file": item["offset_in_file"], "extent": item["extent"],
                        "mft_record": item.get("mft_record"), "mft_record_is": item.get("mft_record_is"),
                        "note": found["note"]}
+
+    def rows():
+        # The same long explanation in many rows' notes is said once (the MCP server's round r1218: rm#3's 16 offsets
+        # gave 16 near-identical notes): each row keeps what is its own and a [N] for the rest, said in the notes
+        listed = list(looked_up())
+        notes, legend = shared_clauses([r["note"] for r in listed])
+        for row, note in zip(listed, notes):
+            row["note"] = note
+        for n, (text, count) in enumerate(legend, 1):
+            result.notes.append(f"[{n}] in {count} rows' notes: {text}")
+        yield from listed
 
     def as_csv(rows, _summary):
         yield _csv_line(OWNER_COLUMNS)

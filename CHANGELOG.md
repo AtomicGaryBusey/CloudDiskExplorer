@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### owner: a clause many rows share is said once (r1218, 2026-12-18)
+- **Changed:** a long clause (40 characters or more) that at least three rows' notes share is replaced in each
+  row by `[N]` and said once in the notes as `[N] in K rows' notes: TEXT`; each row keeps what is its own. On
+  rm#3, 16 offsets gave 16 near-identical notes. The MCP server's round r1218.
+
 ### nonzero-map: what each run begins with (r1218, 2026-12-18)
 - **Added:** `first_bytes_type`, what a run's first bytes match among the formats file-types knows, and with
   `--live` `not_live_first_bytes`, the same for each of a run's first 16 not-live ranges. Leading zero sectors

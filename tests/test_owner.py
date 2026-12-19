@@ -348,3 +348,27 @@ def test_a_build_that_fails_closes_and_removes_its_partial_table(tmp_path, monke
     assert not (tmp_path / "owner.partial").exists()
     with pytest.raises(sqlite3.ProgrammingError):          # closed
         opened[-1].execute("SELECT 1")
+
+
+def test_a_long_clause_many_notes_share_is_said_once(env, tmp_path, capsys):
+    """The MCP server's round r1218: 16 offsets on rm#3 gave 16 near-identical notes. A long clause in at least three
+    rows' notes is said once in the result's notes as [N]; each row keeps its own block number and the rest."""
+    from cdexp.ops import shared_clauses
+
+    image = _image(tmp_path, "udf-history-rm3.img.gz")
+    cli.main(["owner", "--format", "json", str(image), *map(str, (300 * 2048, 301 * 2048, 302 * 2048, 16 * 2048))])
+    out = capsys.readouterr()
+    rows, err = [json.loads(line) for line in out.out.splitlines()], out.err
+    for row, block in zip(rows, (300 - 288, 301 - 288, 302 - 288)):
+        assert row["note"].startswith(f"block {block} of partition 8192: [") and "space bitmap" not in row["note"]
+    assert rows[3]["note"] == "the volume recognition sequence"           # a note of its own stays whole
+    assert "in 3 rows' notes: a write-once partition keeps no space bitmap" in err
+    # nothing is lost: putting the legend back gives each note it had
+    notes = ["at 1: a long explanation that many rows repeat word for word; own part one",
+             "at 2: a long explanation that many rows repeat word for word; own part two",
+             "at 3: a long explanation that many rows repeat word for word", None, "short; short"]
+    out, legend = shared_clauses(notes)
+    assert out[:3] == ["at 1: [1]; own part one", "at 2: [1]; own part two", "at 3: [1]"] and out[3:] == [None, "short; short"]
+    assert legend == [("a long explanation that many rows repeat word for word", 3)]
+    two, none = shared_clauses(notes[:2])
+    assert two == notes[:2] and none == []                 # in two rows only: left as it was
