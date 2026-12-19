@@ -141,7 +141,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261219b: f5510c3e (named 2026-12-19)
+### stable-20261219b: f5510c3e (named 2026-12-19, tag object `55fa59d5`)
 
 The seventeenth named build, asked for by the MCP server's session so agents get round r1221's server fixes, and
 named with the owner's confirmation here: most of the MCP server's round r1220 (exFAT's per-entry writers line, a
@@ -155,9 +155,8 @@ Commit `f5510c3ea5aaedbc5e46335c8d2fb18fcd2fd011`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,822 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 54 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,820 passed, 0 failed, 0 errors, 50 skipped (the same files and reasons as `stable-20261219`'s), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 92 min |
-| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, in a worktree at the commit (before the tag; the tag's signature to be checked against it) | 4,820 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
-
-Windows 11 ARM64 (the RTX laptop), tier 2: asked; added here when it reports.
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, in a clean worktree at the commit, with the Postgres hash-set and network tests | 4,820 passed, 0 failed, 0 errors, 42 skipped (the same 42 as `stable-20261219`'s), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 190 passed each; both installs passed | 111 min |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, in a worktree at the commit, before the tag; the tag's signature then verified there as naming that commit | 4,820 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
 **Its pair** is the MCP server's `89c0e71` (`89c0e71eca425097ee793e4c1e87334b6fd52184`), whose tier 1 passed against
 this build on macOS (7,877 passed, 39 skipped, 0 failed); its Windows x64 half and its tag are the MCP session's to
