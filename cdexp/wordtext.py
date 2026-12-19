@@ -182,22 +182,34 @@ PART_ORDER = ((0x50, "footnotes"), (0x54, "headers and footers"), (0x58, None), 
               (0x60, "endnotes"), (0x64, "text boxes"), (0x68, "text boxes of headers"))
 
 
-def part_texts(word: bytes, tables: dict[str, bytes]) -> dict[str, str]:
+def part_texts(word: bytes, tables: dict[str, bytes], errors: list | None = None) -> dict[str, str]:
     """{part: its text as Word shows it} of the parts after the main text that hold any (the MCP server's round r1219:
     NGDC_blank.doc's 7 words were in such a part, and doc-meta read the main text alone). Each part's range follows
     the one before it; a count past the document's text stops the walk."""
     if len(word) < 0x6C:
         return {}
-    _, ccp_text = pieces(word, tables)
+    found, ccp_text = pieces(word, tables)
+    last = max((piece[1] for piece in found), default=0)        # past the pieces' last CP there is no text
     at, out = ccp_text, {}
     for offset, name in PART_ORDER:
         count = _u32(word, offset)
         if count <= 0 or count >= 1 << 30:
             continue
+        if at >= last:
+            if errors is not None and name is not None:
+                errors.append(f"{name}: its {count} characters lie past the document's text (damaged)")
+            break
         if name is not None:
-            said = clean(raw_text(word, tables, at, at + count))
-            if said.strip():
-                out[name] = said.strip()
+            # each part on its own: a damaged one is said, the others still read (the commit security review of
+            # 20335ce3: one failing part dropped them all, and doc-meta said nothing)
+            try:
+                said = clean(raw_text(word, tables, at, at + count))
+            except (WordTextError, ValueError, struct.error) as exc:
+                if errors is not None:
+                    errors.append(f"{name}: not read ({exc})"[:300])
+            else:
+                if said.strip():
+                    out[name] = said.strip()
         at += count
     return out
 

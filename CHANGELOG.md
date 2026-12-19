@@ -7,6 +7,8 @@
   boxes and notes, each marked by its part. Where the main text is only pictures, text_note says so, naming an
   INCLUDEPICTURE field's source. The MCP server's round r1219: NGDC_blank.doc's 7 words were taken to be in a
   header or text box; its main text is one INCLUDEPICTURE field (Image_0) and no part holds text.
+- **Security:** each part is read on its own: one that cannot be read (or lies past the document's text) is
+  named in text_note, and the others are still given (the commit security review of the change).
 
 ### network: FileZilla's servers and last tabs (r1219, 2026-12-19)
 - **Added:** each FileZilla profile is a `network` finding (`system` `file-transfer`): the servers it connected to

@@ -138,3 +138,16 @@ def test_text_outside_the_main_text_and_a_picture_only_document():
     assert wordtext.part_texts(bytes(word), tables) == {"headers and footers": "Confidential header",
                                                         "text boxes": "Box words"}
     assert wordtext.text(bytes(word), tables) is None                       # the main text alone, as before
+
+
+def test_a_damaged_part_is_said_and_the_others_still_read():
+    """The commit security review of 20335ce3: one part that could not be read dropped them all, and doc-meta said
+    nothing. Each part is read on its own: one past the document's text is said, the ones before it kept."""
+    body, header = "\r", "Confidential header\r"
+    word, tables = _doc([(body + header, True, 0)], len(body))
+    word = bytearray(word)
+    struct.pack_into("<I", word, 0x54, len(header))
+    struct.pack_into("<I", word, 0x64, 500)                   # text boxes claiming 500 characters past the text
+    errors = []
+    assert wordtext.part_texts(bytes(word), tables, errors) == {"headers and footers": "Confidential header"}
+    assert errors == ["text boxes: its 500 characters lie past the document's text (damaged)"]
