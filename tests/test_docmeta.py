@@ -100,6 +100,13 @@ def test_the_command_leaves_out_recycle_bin_records(monkeypatch):
                                                                       ("/old.docx", True, None)]
     assert found[0]["created"].startswith("2001-09-09") and found[1]["note"] == "not read: no data"
     assert result.summary == {"documents": 2, "read": 1}
+    # the preview's length and how to ask for more, said (the MCP server's round r1218: 300 characters and no word of
+    # a longer one, so a PDF's whole text was taken to be out of reach)
+    assert any("text_preview is the start of a document's text, 300 characters at most" in n
+               and f"asks for up to {docmeta.MAX_PREVIEW} characters" in n for n in result.notes)
+    longer = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None, preview=5000), lambda m: None)
+    list(longer.rows)
+    assert any("5000 characters at most" in n for n in longer.notes)
 
 
 def test_a_document_created_after_its_last_save_is_flagged(monkeypatch):

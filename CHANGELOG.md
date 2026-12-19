@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### doc-meta: the preview's length and how to ask for more, said (r1218, 2026-12-19)
+- **Added:** doc-meta's note says text_preview holds at most N characters (300 by default), cut at a word and
+  ended with … where the text goes on, and that `preview` asks for up to 65,536. The MCP server's round r1218: a
+  PDF's whole text was taken to be out of reach. On the USB case, `--preview 2000` gives securityrotation.pdf's
+  whole 983 characters.
+
 ### Output names no evaluation round (r1220, 2026-12-18)
 - **Fixed:** fat-orphans' note named an evaluation round ("the MCP server's round r1218: ... worked out by
   hand"), internal text the examined agent read in every Data Leakage run. Removed, and a test now refuses any

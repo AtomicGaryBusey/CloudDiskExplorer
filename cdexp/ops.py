@@ -2836,7 +2836,7 @@ def run_doc_meta(session, opts, log) -> Result:
     deleted."""
     import re as _re
 
-    from . import docmeta
+    from . import docmeta, mailstore
 
     from . import files, recyclebin
 
@@ -2975,7 +2975,11 @@ def run_doc_meta(session, opts, log) -> Result:
                             f"application wrote them "
                             f"(OLE FILETIMEs, OOXML W3CDTF); editing_time is the editing time the application "
                             f"counted (Word counts time the document was open, not time spent on it); a deleted "
-                            f"document is read where its data is still there")
+                            f"document is read where its data is still there; text_preview is the start of a "
+                            f"document's text, {getattr(opts, 'preview', None) or mailstore.PREVIEW} characters at "
+                            f"most, cut at a word and ended with \u2026 where the text goes on: preview (--preview) "
+                            f"asks for up to {docmeta.MAX_PREVIEW} characters, a PDF's pages and a Word document's "
+                            f"body read that far")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
 
     return _simple_result("doc-meta", DOC_META_COLUMNS, rows)
