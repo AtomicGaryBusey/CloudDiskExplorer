@@ -251,7 +251,10 @@ Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 
 ~/CloudDiskExplorer-evaldata/scores/r1221/score-r1221.md names each run, case and call (10 groups).
 - [ ] 1. clock-changes: a short per-session verdict table before the prose (boot, until, right / off by N s /
   estimated / unknown); a forward set at boot worded as one (8 runs: still long or self-contradicting after r1219/r1220).
-- [ ] 2. launched: 551-700 s on W10 (151-171 in r1220): find the regression; progress per source; a stable estimate.
+- [ ] 2. launched: 551-700 s on W10 (151-171 in r1220) is not a regression (2026-12-19): the same work in both builds
+  by profile (79.9 M calls; the analysis 16-20 s, the rest the EWF's Azure Blob reads), and the MCP server's job
+  records show each slow run beside 8-12 other jobs, three runs' servers reading one blob at once. Left: progress per
+  source, and a steadier estimate (431 -> 1,323 s).
 - [ ] 3. text-logs: collapse masking pid and port; continuation rows' time; a low-confidence year before a gap.
 - [ ] 4. ext: slack names joined to ext-deleted's times; `deleted` precision; since_backup's old value; a service
   account's software installed or not.
