@@ -351,6 +351,15 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
             assert midnight["time"].startswith(utc) and any("zone of record America/Chicago" in n for n in result.notes)
         else:
             assert midnight["time"] is None and any("no zone of record" in n for n in result.notes)
+        # one summary per session (the MCP server's round r1218: a per-session IRC summary)
+        (summed,) = result.summary["mirc_sessions"]
+        assert {k: summed[k] for k in ("file", "start_line", "ident", "lines", "speakers", "top_speakers")} == {
+            "file": f"{folder}/#Elite.Hackers.UnderNet.log", "start_line": 2, "ident": "#Elite.Hackers", "lines": 3,
+            "speakers": 2, "top_speakers": ["mrevilrulez (1)", "bob (1)"]}
+        if utc:
+            assert summed["start"] == "2004-08-21T04:58:34.0000000Z" and summed["close"] == "2004-08-21T05:02:05.0000000Z"
+            assert summed["first"] == "2004-08-21T04:58:00.0000000Z" and summed["last"] == "2004-08-21T05:01:00.0000000Z"
+        assert any(n.startswith("mirc_sessions (in the summary): 1 mIRC session(s)") for n in result.notes)
 
 
 def test_a_crafted_mirc_year_does_not_stop_the_run(tmp_path, monkeypatch):

@@ -3656,6 +3656,11 @@ When mIRC's logs are read, each `mirc.ini` on the volume gives the identity mIRC
 server (`server`, `network`, and `server_line` as written) from its `host` line, `ident_userid` from `[ident]` and
 `log_folder` from `[dirs]`. On the Hacking Case: nick `Mr`, alternate `mrevilrulez`, full name `Mini Me`, email
 `none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-chat-identities`.
+Each mIRC session is summed up in `summary.mirc_sessions`: its `file`, `start` and `close` (UTC, as the lines'
+times) and `start_line`, `ident` (the channel or query), `lines` and their `first` and `last` times, `speakers`
+and `top_speakers` (up to 10, `nick (lines)`), from every line whatever the filters show (at most 2,000
+sessions). On the Hacking Case: 12 sessions, `#CyberCafe` the longest (201 lines, 15 speakers). Feature
+`text-logs-mirc-sessions`.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by

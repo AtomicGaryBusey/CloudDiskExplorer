@@ -5748,6 +5748,10 @@ def _mirc_log(path: str) -> bool:
 MAX_GREP = 500
 
 
+MAX_MIRC_SESSIONS = 2000      # mIRC sessions summed up in a logs result's summary
+MIRC_TOP_SPEAKERS = 10
+
+
 def run_text_logs(session, opts, log) -> Result:
     """Linux text logs (textlogs.py): syslog-style files and Apache's access and error logs, one row per line, with
     its time in UTC: a syslog line's year from the boots wtmp records (or the file's last-write time) and its zone the
@@ -5860,6 +5864,44 @@ def run_text_logs(session, opts, log) -> Result:
                       f"({rz.source}); a line's [HH:MM] stamp is to the minute, its date its session's start line's "
                       f"(a day added where the clock passes midnight)")
 
+    sessions: list = []
+    sessions_cut = [0]
+
+    def mirc_sessions(path, lines):
+        """One summary per mIRC session (the MCP server's round r1218: a per-session IRC summary): its file, start
+        and close lines' times, ident (the channel or query), line count, its lines' first and last times and the
+        most frequent speakers. From every line of the file, whatever the filters show."""
+        current = None
+        for ln in lines:
+            if ln.kind != "mirc":
+                continue
+            opened = textlogs.MIRC_SESSION.match(ln.text)
+            if opened and opened["what"] == "Start":
+                if len(sessions) >= MAX_MIRC_SESSIONS:
+                    sessions_cut[0] += 1
+                    current = None
+                    continue
+                current = {"file": path, "start": cli._time_full(ln.time_ns), "start_line": ln.number,
+                           "close": None, "ident": None, "lines": 0, "first": None, "last": None,
+                           "_speakers": collections.Counter()}
+                sessions.append(current)
+                continue
+            if current is None:
+                continue
+            if opened:                                  # Session Close
+                current["close"] = cli._time_full(ln.time_ns)
+                current = None
+                continue
+            if textlogs.MIRC_IDENT.match(ln.text):
+                current["ident"] = ln.fields.get("host")
+                continue
+            current["lines"] += 1
+            when = cli._time_full(ln.time_ns)
+            current["first"] = current["first"] or when
+            current["last"] = when or current["last"]
+            if ln.fields.get("user"):
+                current["_speakers"][ln.fields["user"]] += 1
+
     def rows(result):
         for path, row in sorted(found.items()):
             if (row["size"] or 0) > textlogs.MAX_FILE:
@@ -5890,6 +5932,7 @@ def run_text_logs(session, opts, log) -> Result:
             textlogs.resolve(lines, zone, notes_set)
             if any(ln.kind == "mirc" and ln.time_ns is None for ln in lines):
                 mirc_utc(lines)
+            mirc_sessions(path, lines)
             last = None                 # the last line with a time of its own, in this file
             following: dict[int, object] = {}   # a line's index -> the next line after it with a time of its own
             upcoming = None
@@ -5951,6 +5994,18 @@ def run_text_logs(session, opts, log) -> Result:
                        "note": "; ".join(filter(None, [
                            _continuation_note(ln) if ln.kind == "continuation" else None, ln.note])) or None}
         result.summary.update(counts, problems=len(problems))
+        if sessions:
+            for s in sessions:
+                speakers = s.pop("_speakers")
+                s["speakers"] = len(speakers)
+                s["top_speakers"] = [f"{nick} ({n})" for nick, n in speakers.most_common(MIRC_TOP_SPEAKERS)]
+            result.summary["mirc_sessions"] = sessions
+            result.notes.append(
+                f"mirc_sessions (in the summary): {len(sessions)} mIRC session(s), each with its file, start and close "
+                f"(UTC, as the lines' times), ident (the channel or query it logged), its lines and their first and "
+                f"last times, and its most frequent speakers (up to {MIRC_TOP_SPEAKERS}), from every line whatever "
+                f"the filters show" + (f"; {sessions_cut[0]} more past the first {MAX_MIRC_SESSIONS} not summed up"
+                                       if sessions_cut[0] else ""))
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
                             f"in the volume's zone, {zone_name or 'unknown'}); year_from says what the year rests on")

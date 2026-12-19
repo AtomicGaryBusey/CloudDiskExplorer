@@ -272,8 +272,8 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
   warning on a deleted @ref; HACKPLANET paired only by portable_devices; ps-history lines tied to no run.
 - [x] **Data Leakage disks** (fat-orphans' count split, 2026-12-18; EWF 0x11 declined: libewf's format documentation does not name it, and cdexp says so rather than guess): EWF media 0x11; UDF counts (done 2026-12-18: live counts beside the recorded ones); fat-orphans' count wording; check-disk zeros; UDF folder
   deletion times (done 2026-12-18: udf-history `removed`); nonzero-map types (done 2026-12-18: first_bytes_type, not_live_first_bytes); owner notes (done 2026-12-18: shared clauses said once); burns' time against the Recycle Bin's (done 2026-12-18: staged again, said per file).
-- [ ] **Hacking Case:** XP UserAssist count offset (done 2026-12-18: stored count said; none under 5); shim rows' empty paths (done 2026-12-18: the name after a zeroed first character); prefetch path for CD programs (done 2026-12-18: candidates here, no other-volume claim); Dhcp MAC
-  vendors (done 2026-12-18); a per-session IRC summary.
+- [x] **Hacking Case:** XP UserAssist count offset (done 2026-12-18: stored count said; none under 5); shim rows' empty paths (done 2026-12-18: the name after a zeroed first character); prefetch path for CD programs (done 2026-12-18: candidates here, no other-volume claim); Dhcp MAC
+  vendors (done 2026-12-18); a per-session IRC summary (done 2026-12-18: summary.mirc_sessions).
 - [ ] **USB diff and docs:** moved files hashed on one side; Recycle Bin user on removable media; IE cookies and Cryptnet
   as noise; doc-meta's whole PDF text; the outer diff's ready call.
 - [x] **AWS:** list snapshots shared with the account (RestorableByUserIds=self), marked shared (D-604's AWS part).
