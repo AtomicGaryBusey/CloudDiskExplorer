@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### --clock-corrected: a session's estimate offered where none was logged (r1219, 2026-12-19)
+- **Added:** prefetch, evtx, timeline and browser-history `--clock-corrected` offer clock-changes'
+  `summary.sessions` estimate for a time in a session that logged no correction, where the other sessions agree,
+  labelled as one and never applied (`summary.clock_corrected` counts them as `estimated session`). On W10, 22
+  Prefetch rows said "not known" before. The MCP server's round r1219.
+
 ### clock-changes: a boot's step back read as the next session's slow start, where a correction says so (r1219)
 - **Fixed:** a step back at a boot was read as "the session before ran fast". When a large forward correction
   logged within a day fits it (at least the step, no more than a day over), the row now says the session the boot

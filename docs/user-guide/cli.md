@@ -3974,7 +3974,9 @@ later set right (as `clock-changes` finds them), `time_corrected` gives the corr
 correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser recorded. Where the clock ran the
 same stretch twice, nothing is corrected and the note says so, as `timeline --clock-corrected` does. A visit synced
 from another device is corrected as well, so read the profile's sync state for it. `summary.clock_corrected` counts
-both.
+both. A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
+`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
+the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
@@ -4544,6 +4546,9 @@ cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--files-matching GLOB ...
 `--clock-corrected` (NTFS) adds `time_corrected` (the last run, corrected) and `clock_note` (each run time Windows wrote
 on a wrong clock that a large clock change later set right, with its correction), as `timeline --clock-corrected`
 does; `last_run` and `run_times` keep what the file recorded. It reads `clock-changes` first. Not with `--list`.
+A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
+`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
+the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
 default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by

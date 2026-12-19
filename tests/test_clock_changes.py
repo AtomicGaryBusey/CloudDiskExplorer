@@ -894,3 +894,24 @@ def test_a_slow_starts_search_is_capped(monkeypatch):
     assert "beginning slow" in step_reason()                     # found past the three
     monkeypatch.setattr(ops, "MAX_STEP_CANDIDATES", 2)
     assert "which is not known" in step_reason()                 # the cap reached first
+
+
+def test_a_time_in_a_session_with_an_estimate_gets_it_offered():
+    """The MCP server's round r1219: prefetch and browser-history left the times of sessions with no correction logged
+    "not known", while clock-changes' summary.sessions estimated them from the other sessions. The estimate is offered,
+    labelled as one, never applied; a corrected session, one with no estimate, and a time outside every session get
+    none."""
+    sessions = [{"boot": "2021-04-29T10:00:00Z", "until": "2021-04-29T20:00:00Z", "corrections": [{"seconds": 7198}],
+                 "estimate": "about 1 s fast"},          # measured: its correction rules, an estimate never shown
+                {"boot": "2021-04-30T01:00:00Z", "until": "2021-04-30T05:00:00Z", "corrections": [],
+                 "estimate": "about 7198 s fast, as 3 of the 4 corrected sessions were at their boot: an estimate"},
+                {"boot": "2021-04-30T05:00:00Z", "until": None, "corrections": [], "estimate": None}]
+    from cdexp import cli
+
+    note = ops.estimated_note(sessions, cli._when("2021-04-30T01:12:04Z"))
+    assert note.startswith("in the session from its boot at 2021-04-30T01:00:00Z, which logged no correction: about "
+                           "7198 s fast") and note.endswith("(clock-changes' summary.sessions); offered, not applied")
+    assert ops.estimated_note(sessions, cli._when("2021-04-29T12:00:00Z")) is None       # a corrected session
+    assert ops.estimated_note(sessions, cli._when("2021-04-30T06:00:00Z")) is None       # no estimate
+    assert ops.estimated_note(sessions, cli._when("2021-04-28T06:00:00Z")) is None       # before every session
+    assert ops.estimated_note(sessions, None) is None

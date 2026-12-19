@@ -2526,7 +2526,8 @@ def run_browser_history(session, opts, log) -> Result:
         # recorded time stays in its column, the corrected one beside it (the MCP server's eval round r1204)
         if session.volume.fs_type != "ntfs":
             raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-        windows = clock_windows(session, log)
+        estimates: list = []
+        windows = clock_windows(session, log, estimates)
         unknown = clock_unknown(windows)
         measured = measured_session(session, log)
         columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
@@ -2545,9 +2546,14 @@ def run_browser_history(session, opts, log) -> Result:
                     if key == "time" and fixed is not None and said:
                         r["time_corrected"] = cli._time_full(fixed, nine=True)[:-4] + "Z"
                 offered = measured_note(measured, cli._when(r["time"]) if r["time"] else None) if not notes else None
+                estimated = estimated_note(estimates, cli._when(r["time"]) if r["time"] else None) \
+                    if not notes and not offered else None
                 if offered:
                     notes.append(f"time: {offered}")
                     tally["measured session"] += 1
+                elif estimated:
+                    notes.append(f"time: {estimated}")
+                    tally["estimated session"] += 1
                 elif not notes and unknown and r["time"]:
                     notes.append(f"time: {unknown}")
                     tally["not known"] += 1
@@ -13454,14 +13460,15 @@ def measured_note(measured: dict | None, ns) -> str | None:
             f"{_ns_text(ns - measured['offset_ns'])} if that offset held the whole session")
 
 
-def clock_windows(session, log=lambda message: None) -> list[dict]:
+def clock_windows(session, log=lambda message: None, sessions_out: list | None = None) -> list[dict]:
     """The stretches of time this volume's Windows wrote on a clock a large change later set back (clock-changes'
     wrong_since to old_time), each with its error and its part the clock ran twice. A clock e seconds fast wrote
     W = real + e from `since` to `old`; after the change it ran from old - e again, and where the log shows it reached
     that stretch again (logged_again), a time there may be either: it is not corrected. One change both logs record
     is one stretch."""
     windows: dict = {}
-    for change in run_clock_changes(session, None, log).rows:
+    changes = run_clock_changes(session, None, log)
+    for change in changes.rows:
         if change.get("logged") is None and str(change.get("source") or "").startswith("no change logged") \
                 and change.get("old_time") and change.get("new_time"):
             # A step back no change explains, inferred from a log's record order: the clock read old_time and was
@@ -13494,7 +13501,27 @@ def clock_windows(session, log=lambda message: None) -> list[dict]:
     # the logged windows first: a time is checked against them before any inferred one, so a step back from record
     # order (one crafted record can make one) never keeps a logged change's correction from a time (our commit
     # security review of 495e3a57)
+    if sessions_out is not None:    # the sessions the same run summed up, for an estimate (no second reading)
+        sessions_out.extend((getattr(changes, "summary", None) or {}).get("sessions") or [])
     return sorted(windows.values(), key=lambda w: (bool(w.get("inferred")), w["since"]))
+
+
+def estimated_note(sessions: list, ns) -> str | None:
+    """For a time in a session with no correction logged whose offset the other sessions agree on (clock-changes'
+    summary.sessions estimate): that estimate, offered and labelled as one, never applied (the MCP server's round
+    r1219: prefetch and browser-history left such sessions "not known" while summary.sessions estimated them)."""
+    if ns is None:
+        return None
+    for row in sessions:
+        start = cli._when(row["boot"]) if row.get("boot") else None
+        end = cli._when(row["until"]) if row.get("until") else None
+        if start is None or ns < start or (end is not None and ns >= end):
+            continue
+        if row.get("corrections") or not row.get("estimate"):
+            return None
+        return (f"in the session from its boot at {row['boot']}, which logged no correction: {row['estimate']} "
+                f"(clock-changes' summary.sessions); offered, not applied")
+    return None
 
 
 def clock_fix(windows: list, ns):
@@ -13534,7 +13561,8 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     is a list (Prefetch's run_times) is checked time by time. The recorded times are never changed."""
     if session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-    windows = clock_windows(session, log)
+    estimates: list = []
+    windows = clock_windows(session, log, estimates)
     unknown = clock_unknown(windows)
     measured = measured_session(session, log)
     tally = collections.Counter()
@@ -13553,9 +13581,14 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
                     r["time_corrected"] = cli._time_full(fixed)
         offered = measured_note(measured, cli._when(r[keys[0]]) if isinstance(r.get(keys[0]), str) and r.get(keys[0])
                                 else None) if not notes else None
+        estimated = estimated_note(estimates, cli._when(r[keys[0]]) if isinstance(r.get(keys[0]), str)
+                                   and r.get(keys[0]) else None) if not notes and not offered else None
         if offered:
             notes.append(f"{keys[0]}: {offered}")
             tally["measured session"] += 1
+        elif estimated:
+            notes.append(f"{keys[0]}: {estimated}")
+            tally["estimated session"] += 1
         elif not notes and unknown and r.get(keys[0]):
             notes.append(f"{keys[0]}: {unknown}")
             tally["not known"] += 1
