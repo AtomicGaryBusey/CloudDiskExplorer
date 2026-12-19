@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### recycle-bin: why a Burn folder's item had another name (r1219, 2026-12-19)
+- **Added:** the hard-link note of an item binned from a Burn folder says why it likely had another name: Windows
+  stages a file added to a disc from the same volume as a hard link of it, so the other name is likely the file
+  added (an inference). On the Data Leakage PC, nine Burn\\Burn pictures with Desktop\\temp names. The MCP
+  server's round r1219: not explained.
+
 ### mail-diff: its help says when it applies (r1219, 2026-12-19)
 - **Changed:** the help names the case: the same mailbox at two times (two images of one drive or computer, or a
   volume and its shadow copy). The MCP server's round r1219: the agent could not tell, and compared by hand.

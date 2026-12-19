@@ -482,6 +482,24 @@ def test_a_recycled_file_with_a_name_outside_the_bin_says_so(tmp_path, monkeypat
     assert "had another name outside the bin while it lay there (a hard link): /Users/report.txt" in purged["note"]
     assert restored["other_names"] is None and "outside the bin" not in (restored["note"] or "")
     assert "other_names" in ops.RECYCLE_COLUMNS
+    assert "Burn folder" not in purged["note"]
+    # binned from a Burn folder: why it had another name is said, as an inference (the MCP server's round r1219: the
+    # Data Leakage PC's Burn\Burn pictures as hard links of Desktop\temp files, not explained)
+    from cdexp import recyclebin
+
+    parse_i = recyclebin.parse_i
+
+    def from_burn(data):
+        item = parse_i(data)
+        if item.original_path == r"E:\report.txt":
+            item.original_path = r"C:\Users\a\AppData\Local\Microsoft\Windows\Burn\Burn\report.txt"
+        return item
+    monkeypatch.setattr(recyclebin, "parse_i", from_burn)
+    burned = next(r for r in ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None).rows
+                  if r["original_path"].endswith(r"Burn\Burn\report.txt"))
+    assert burned["note"].endswith("it was binned from a Burn folder, where Windows stages a file added to a disc from "
+                                   "the same volume as a hard link of it rather than a copy, so the other name is "
+                                   "likely the file that was added (an inference)")
 
 
 def test_a_bin_with_no_sid_folder_says_where_the_account_may_be(tmp_path, monkeypatch):

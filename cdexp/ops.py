@@ -1141,7 +1141,7 @@ def run_recycle_bin(session, opts, log) -> Result:
         found = journal_removals().get((here[0]["ref"], name.lower()))
         return found if found else (None, None, None)
 
-    def names_outside(contents) -> tuple[list | None, str | None]:
+    def names_outside(contents, original: str | None = None) -> tuple[list | None, str | None]:
         """(other_names, a note) for contents the journal saw under another name outside the bin while it lay there;
         (None, None) for others. Read in journal_removals' pass, so only where that pass ran."""
         if not contents or removals is None:
@@ -1156,7 +1156,13 @@ def run_recycle_bin(session, opts, log) -> Result:
         return listed, ("the change journal shows this file had another name outside the bin while it lay there (a "
                         "hard link): " + ", ".join(f"{cli._printable(p)}, last seen {s}" for p, s in found.items())
                         + "; so it was not wholly recycled, and that name's own end (renamed, removed) is in the "
-                          "journal's records (journal --lifecycles)")
+                          "journal's records (journal --lifecycles)"
+                        # why a Burn folder's file has such a name (the MCP server's round r1219: pictures in
+                        # Burn\Burn as hard links of Desktop\temp files, not explained)
+                        + ("; it was binned from a Burn folder, where Windows stages a file added to a disc from the "
+                           "same volume as a hard link of it rather than a copy, so the other name is likely the file "
+                           "that was added (an inference)" if original and BURN_QUEUE.search(
+                               original.replace("\\", "/").split(":", 1)[-1]) else ""))
 
     def purged_of(item, is_info2: bool, kind: str):
         """INFO2's purged flag as recorded; for a $I record (which keeps none), whether its $R contents are gone from
@@ -1347,7 +1353,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 when, removed_how, restored = removal_of(contents, kind)
                 if removed_how and not is_info2:        # INFO2 keeps its own purged flag
                     purged, how = (not restored), None
-                elsewhere, elsewhere_note = names_outside(contents)
+                elsewhere, elsewhere_note = names_outside(contents, item.original_path)
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
@@ -1391,7 +1397,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 when, removed_how, restored = removal_of(contents, kind)
                 if removed_how and not is_info2:
                     purged, how = (not restored), None
-                elsewhere, elsewhere_note = names_outside(contents)
+                elsewhere, elsewhere_note = names_outside(contents, item.original_path)
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
