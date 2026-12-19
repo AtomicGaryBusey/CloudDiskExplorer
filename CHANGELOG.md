@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### prefetch: no path for a program names candidates, and claims no other volume (r1218, 2026-12-18)
+- **Fixed:** a prefetch file with no path for its own program said it was "likely started from another volume".
+  On the Hacking Case's XP volume WHOIS.EXE, LSASS.EXE and SVCHOST.EXE are on that volume and missing from their
+  own lists too. The note now says where it ran from is not known from the file, and `executable_candidates_here`
+  lists up to 5 files of its name on the volume (WHOIS.EXE: /Program Files/Whois/whois.exe). The MCP server's
+  round r1218.
+
 ### execution: an XP Shimcache entry whose first character is zero keeps its name (r1218, 2026-12-18)
 - **Fixed:** an XP AppCompatCache slot whose first UTF-16 character is zero read as an empty path. Its name is
   now read after that character, and the note says so (and when no time or size is recorded). On the Hacking

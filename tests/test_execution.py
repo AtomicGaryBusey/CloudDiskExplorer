@@ -673,14 +673,16 @@ def test_cli_and_gui_registration():
 def test_a_program_run_from_another_volume_is_said_not_given_a_path():
     """The MCP server's round r1112 (the Hacking Case's two installers run from a CD): the prefetch file names one
     volume, every file it lists is there, and the program's own is not among them. There is no CD path in the file
-    to give: the note says the program was likely started from another volume, as an inference."""
+    to give: the note says it may have been started from another volume, and (round r1218) that a program on this
+    volume can be missing from its own list too, so where it ran from is not known from the file."""
     def parsed(names):
         return prefetch.parse(_scca(17, name="CAIN25B45.EXE", names=names))
 
     on_disk = ("\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\NTDLL.DLL",
                "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\KERNEL32.DLL")
     path, note = prefetch.executable_path(parsed(on_disk))
-    assert path is None and "likely started from another volume" in note and "\\DEVICE\\HARDDISKVOLUME1" in note
+    assert path is None and "may have been started from another volume" in note and "likely" not in note
+    assert "\\DEVICE\\HARDDISKVOLUME1" in note and "where it ran from is not known from this file" in note
     # a file on a volume the prefetch file does not name: nothing is inferred
     path, note = prefetch.executable_path(parsed(on_disk + ("\\DEVICE\\CDROM0\\README.TXT",)))
     assert path is None and note == "the executable's own path is not among the files it loaded"
@@ -933,3 +935,23 @@ def test_prefetch_files_matching_keeps_the_runs_that_loaded_such_a_file(tmp_path
     assert analysis.Analyses._options("prefetch", {"files_matching": "*.docx"}).files_matching == ["*.docx"]
     assert analysis.Analyses._options("prefetch", {"files_matching": ["a", "b"]}).files_matching == ["a", "b"]
     assert analysis.Analyses._options("prefetch", {}).files_matching is None
+
+
+def test_prefetch_with_no_path_names_candidates_and_claims_no_other_volume(tmp_path, monkeypatch):
+    """The MCP server's round r1218: a prefetch file with no path for its own program was said to be "likely started
+    from another volume", but on the Hacking Case's XP volume WHOIS.EXE, LSASS.EXE and SVCHOST.EXE miss from their own
+    lists while being on it. The note no longer says likely; executable_candidates_here names the files of that name on
+    the volume (a cut 29-character name matched as a start), and none when there are none."""
+    common = "\\DEVICE\\HARDDISKVOLUME1\\WINDOWS\\SYSTEM32\\NTDLL.DLL"
+    long_name = "A_VERY_LONG_INSTALLER_NAME_01.EXE"
+    contents = {"/Windows/Prefetch/WHOIS.EXE-00000001.pf": _scca(17, "WHOIS.EXE", names=(common,), pf_hash=1),
+                "/Windows/Prefetch/GONE.EXE-00000002.pf": _scca(17, "GONE.EXE", names=(common,), pf_hash=2),
+                "/Windows/Prefetch/LONG.EXE-00000003.pf": _scca(17, long_name[:29], names=(common,), pf_hash=3),
+                "/Program Files/Whois/whois.exe": b"MZ", "/Downloads/" + long_name: b"MZ"}
+    rows = {r["prefetch_hash"]: r for r in ops.run_prefetch(_session(tmp_path, monkeypatch, contents),
+                                                            types.SimpleNamespace(path=None), lambda m: None).rows}
+    whois = rows["00000001"]
+    assert whois["executable_path"] is None and whois["executable_candidates_here"] == ["/Program Files/Whois/whois.exe"]
+    assert "likely" not in whois["note"] and "where it ran from is not known from this file" in whois["note"]
+    assert rows["00000002"]["executable_candidates_here"] == []
+    assert rows["00000003"]["executable_candidates_here"] == ["/Downloads/" + long_name]

@@ -6480,8 +6480,10 @@ def run_logins(session, opts, log) -> Result:
 PREFETCH_NO_CREATED = ("the prefetch file gives no usable creation time for this volume (zero, or out of range), so "
                        "it is not dated here; match its serial against `usb`'s and `lnk`'s volume serials to find "
                        "which volume it was")
+PREFETCH_CANDIDATES = 5         # files of an executable's name on the volume, when its prefetch file holds no path
 PREFETCH_COLUMNS = ["executable", "executable_path", "executable_volume", "executable_volume_serial",
-                    "executable_relative", "executable_on_this_volume", "executable_path_here", "prefetch_hash", "version", "run_count", "last_run", "run_times",
+                    "executable_relative", "executable_on_this_volume", "executable_path_here",
+                    "executable_candidates_here", "prefetch_hash", "version", "run_count", "last_run", "run_times",
                     "volumes", "loaded_only_here", "files", "files_total", "files_matching", "file", "compressed",
                     "note"]
 PREFETCH_LIST_COLUMNS = ["executable", "prefetch_hash", "file", "size", "file_created", "file_modified", "run_count",
@@ -6605,6 +6607,22 @@ def run_prefetch(session, opts, log) -> Result:
 
         return [f for f in pf.files if any(fnmatch.fnmatchcase(f.lower(), g) for g in loaded_globs)]
 
+    def candidates(name: str | None) -> list | None:
+        """Files on this volume with the executable's name, any case, live or deleted (a name cut at the format's 29
+        characters matched as a start), when the prefetch file holds no path for it: candidates, not its path (the
+        MCP server's round r1218: WHOIS.EXE's own path was not in its list, while /Program Files/Whois/whois.exe
+        was on the volume)."""
+        if not name:
+            return None
+        pattern = name.replace("*", "?") + ("*" if len(name) >= prefetch.NAME_CHARS else "")
+        found = []
+        for row in index.find(pattern):
+            if row["kind"] == "file":
+                found.append(row["path"] + (" (deleted)" if row["deleted"] else ""))
+                if len(found) >= PREFETCH_CANDIDATES:
+                    break
+        return found
+
     def rows():
         # Every file is parsed before the first row is given: loaded_only_here compares each with the others of its
         # executable. A cancel still gives the rows parsed so far (feature analysis-partial).
@@ -6652,7 +6670,9 @@ def run_prefetch(session, opts, log) -> Result:
             if here and relative:
                 hit = index.lookup_all("/" + relative.replace("\\", "/").lstrip("/"), case_insensitive=True)
                 path_here = hit[0]["path"] if hit else None
-            yield {"executable": pf.executable, "executable_path": exe_path, "executable_volume": device,
+            yield {"executable": pf.executable, "executable_path": exe_path,
+                   "executable_candidates_here": candidates(pf.executable) if exe_path is None else None,
+                   "executable_volume": device,
                    "executable_volume_serial": serial, "executable_relative": relative if exe_path else None,
                    "executable_on_this_volume": here, "executable_path_here": path_here,
                    "prefetch_hash": pf.prefetch_hash,

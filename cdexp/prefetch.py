@@ -111,9 +111,14 @@ def executable_path(pf: Prefetch) -> tuple[str | None, str | None]:
             # it was most likely started from another volume, which the file does not record (the cdexp MCP
             # server's round r1112: two installers run from a CD on the Hacking Case; their prefetch files name
             # only \DEVICE\HARDDISKVOLUME1 and hold no CD path to take). An inference, and said as one
-            note += ("; every file listed is on " + ", ".join(devices[:4]) + ", so the program was "
-                     "likely started from another volume (a CD, a removable drive or a network share), which a "
-                     "prefetch file does not record: look for its path in UserAssist, a shortcut or a jump list")
+            # Not "likely", though (the MCP server's round r1218): on the Hacking Case's XP volume WHOIS.EXE,
+            # LSASS.EXE and SVCHOST.EXE are on that volume and absent from their own lists too
+            note += ("; every file listed is on " + ", ".join(devices[:4]) + ". The program may have been "
+                     "started from another volume (a CD, a removable drive or a network share), which a prefetch "
+                     "file does not record, but a program on this volume can be missing from its own list too "
+                     "(seen on XP for system programs and others): where it ran from is not known from this file. "
+                     "executable_candidates_here lists files of its name on this volume; look for its path in "
+                     "UserAssist, a shortcut or a jump list")
         return None, note
     if len(found) > 1:
         return found[0], f"{len(found)} loaded files have the executable's name: executable_path is the first"
