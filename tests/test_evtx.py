@@ -445,15 +445,16 @@ def test_dhcp_1007_names_the_cards_mac_and_its_own_address(monkeypatch, tmp_path
     its vendor from an OUI list, as a BSSID's, or why none (the MCP server's round r1218)."""
     from cdexp import evtx, macaddr
 
-    monkeypatch.setenv("CDEXP_OUI", "/no/such/list")
+    missing = tmp_path / "no-such-list"            # the platform's own path: Windows writes it with backslashes (RTX)
+    monkeypatch.setenv("CDEXP_OUI", str(missing))
 
     def record(strings, provider="Dhcp", event_id=1007):
         return evtx.Record(record=6, time_created=None, event_id=event_id, level=3, provider=provider,
                            channel="System", computer=None, user_sid=None,
                            data={"Data": strings, "Binary": "00000000"}, chunk=0)
     assert evtx.decode(record(["0010A4933E09", "169.254.242.213"])) == (
-        "the network card with MAC address 00:10:A4:93:3E:09 (no vendor named: the OUI list /no/such/list could not "
-        "be read (No such file or directory)) configured its IP address itself: 169.254.242.213 "
+        f"the network card with MAC address 00:10:A4:93:3E:09 (no vendor named: the OUI list {missing} could not "
+        f"be read (No such file or directory)) configured its IP address itself: 169.254.242.213 "
         "(169.254.0.0/16: an address the card gave itself, as Windows does when no DHCP server answers; APIPA). "
         "The event names no adapter, only that MAC address")
     assert "itself: 10.0.0.5. The event names no adapter" in evtx.decode(record(["0010A4933E09", "10.0.0.5"]))
