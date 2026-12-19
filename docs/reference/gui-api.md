@@ -266,6 +266,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/find`](#get-apidisksdiskvolumeslabelfind) | 200 | Search by name |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/view`](#get-apidisksdiskvolumeslabelview) | 200 | A file's first bytes, for the viewer |
 | `GET` | [`/api/disks/{disk}/bytes`](#get-apidisksdiskbytes) | 200 | Raw bytes at an offset of the disk or a volume, as JSON (at most 64 KiB) |
 | `GET` | [`/api/disks/{disk}/unread`](#get-apidisksdiskunread) | 200 | The parts of a range the disk image says its acquisition could not read |
 | `POST` | [`/api/disks/{disk}/raw-ticket`](#post-apidisksdiskraw-ticket) | 201 | A single-use ticket to download raw bytes |
@@ -1149,6 +1150,15 @@ The GUI's settings, kept in `CONFIG/gui/settings.json` (a missing or damaged fil
 
 Body: the settings to change, such as `{"confirm_known_bad": false}`. Returns them all. An unknown setting or a value of the
 wrong type is `400 bad_request`. With a case open, a change is recorded.
+
+### GET /api/disks/{disk}/volumes/{label}/view
+
+A file's first bytes, for the GUI's file viewer (feature `file-viewer`): `path` (and `ref`, `stream`, `deleted`,
+`confirm_known_bad`) as for a download, with the session token, no ticket. It reads from the start up to the
+setting `viewer_max_bytes` (8 MiB by default, 1 to 100 MiB), and adds `X-Cdexp-Size` (the file's size),
+`X-Cdexp-View-Cap` and `X-Cdexp-View-Cut` (`1` when the file is longer than the cap). A file over 100 MiB is
+refused with 413 `too_large_to_view`: download it instead. `offset`, `length`, `tail` and `variant` are refused.
+An open case records it as `GET view`, with the SHA-256 and size of what was sent.
 
 ### GET /api/disks/{disk}/volumes/{label}/download
 
