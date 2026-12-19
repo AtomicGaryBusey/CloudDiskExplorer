@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: web roots through links, double extensions, .htaccess (commit review, 2026-12-19)
+- **Fixed:** a `DocumentRoot` in a linked config (Debian's `sites-enabled`) was not read, nor a linked root; a
+  script extension now counts anywhere in the name (`shell.php.jpg`), with `.pht`, `.phps`, `.shtml` and `.cfm`;
+  `.htaccess` and `.user.ini` are listed; roots are checked before the cap, those past it named; 25 per root.
+
 ### persistence: scripts under a Linux root's web roots (r1220, 2026-12-19)
 - **Added:** a `web script` kind: script files under the usual web roots and each Apache `DocumentRoot` or nginx
   `root`, the 25 most recently changed (by the inode's change time), the note counting them all. The MCP server's

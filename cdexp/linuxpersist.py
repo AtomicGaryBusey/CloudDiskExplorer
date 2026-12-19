@@ -544,50 +544,85 @@ WEB_ROOTS = ("/var/www", "/srv/www", "/srv/http", "/usr/share/nginx/html")
 WEB_CONFIGS = ("/etc/apache2/apache2.conf", "/etc/apache2/sites-enabled", "/etc/apache2/conf-enabled",
                "/etc/httpd/conf/httpd.conf", "/etc/httpd/conf.d", "/etc/nginx/nginx.conf", "/etc/nginx/sites-enabled",
                "/etc/nginx/conf.d")
-WEB_SCRIPT_EXTENSIONS = ("php", "php3", "php4", "php5", "php7", "phtml", "phar", "inc", "jsp", "jspx", "asp", "aspx",
-                         "cgi", "pl", "py", "sh")
-MAX_WEB_SCRIPTS = 25            # listed, the most recently changed first; the rest counted
+WEB_SCRIPT_EXTENSIONS = ("php", "php3", "php4", "php5", "php7", "phtml", "pht", "phps", "phar", "inc", "shtml", "cfm",
+                         "jsp", "jspx", "asp", "aspx", "cgi", "pl", "py", "sh")
+# files that change what the server runs (an AddHandler for .jpg, auto_prepend_file): always listed
+WEB_CONTROL_FILES = (".htaccess", ".user.ini")
+MAX_WEB_SCRIPTS = 25            # listed per root, the most recently changed first; the rest counted
 MAX_WEB_ROOTS = 32
 WEB_ROOT_LINE = re.compile(r"^\s*(?:DocumentRoot|root)\s+[\"']?(/[^\s\"';]+)", re.IGNORECASE)
+
+
+def _folder(reader: Reader, path: str, depth: int = 8):
+    """The live folder `path` is, through links (each step's own folder too), or None."""
+    import posixpath
+
+    seen = reader.live(path)
+    for _ in range(depth):
+        if seen is None or seen["kind"] != "symlink":
+            break
+        link = seen["link"] if "link" in seen.keys() else None
+        if not link:
+            return None
+        seen = reader.live(posixpath.normpath(link if link.startswith("/") else
+                                              posixpath.join(posixpath.dirname(seen["path"]), link)))
+    return seen if seen is not None and seen["kind"] == "dir" else None
 
 
 def _web_scripts(reader: Reader) -> None:
     """Script files under the web roots, the most recently changed first: a web shell is a script the server runs on
     request, so persistence that cron and systemd do not show (the MCP server's round r1220: a root-owned PHP web
     shell under the DocumentRoot was not flagged). Its roots: the usual ones, and each DocumentRoot (Apache) and root
-    (nginx) the enabled configuration names."""
-    roots = list(WEB_ROOTS)
+    (nginx) the enabled configuration names, read through links (Debian's sites-enabled are links), a linked root
+    followed to its folder. A script extension anywhere in the name counts (shell.php.jpg runs as PHP where Apache maps
+    .php by AddHandler), and .htaccess and .user.ini are always listed: they change what the server runs."""
+    named = list(WEB_ROOTS)
     for config in WEB_CONFIGS:
         row = reader.live(config)
-        rows = reader.children(config) if row is not None and row["kind"] == "dir" else [row]
+        rows = reader.children(config) if _folder(reader, config) is not None else [row]
         for each in rows:
-            if each is None or each["kind"] != "file":
-                continue
+            each, _ = _followed(reader, each) if each is not None else (None, None)
             for raw in (reader.text(each) or "").splitlines():
                 found = WEB_ROOT_LINE.match(raw)
-                if found and found.group(1).rstrip("/") not in roots and len(roots) < MAX_WEB_ROOTS:
-                    roots.append(found.group(1).rstrip("/") or "/")
-    roots = [r for r in dict.fromkeys(roots) if r != "/" and reader.live(r) is not None
-             and reader.live(r)["kind"] == "dir"]
-    # the outermost only: /var/www/html under /var/www is counted once
-    roots = [r for r in roots if not any(r.startswith(o + "/") for o in roots if o != r)]
-    if not roots:
-        return
-    ends = " OR ".join("lower(name) LIKE ?" for _ in WEB_SCRIPT_EXTENSIONS)
-    where = ("deleted = 0 AND kind = 'file' AND (" + " OR ".join("path LIKE ? ESCAPE '\\'" for _ in roots) + ") AND ("
-             + ends + ")")
+                if found:
+                    named.append(found.group(1).rstrip("/") or "/")
+    # each candidate checked (a live folder, through links, not "/") before any cap
+    roots: dict = {}
+    for path in dict.fromkeys(named):
+        folder = _folder(reader, path) if path != "/" else None
+        if folder is not None and folder["path"] != "/":
+            roots.setdefault(folder["path"], path)
+    found_roots = [r for r in roots if not any(r.startswith(o + "/") for o in roots if o != r)]   # outermost only
+    if len(found_roots) > MAX_WEB_ROOTS:
+        reader.notes.append(f"web roots: {len(found_roots)} found; the first {MAX_WEB_ROOTS} are read, not "
+                            f"{', '.join(found_roots[MAX_WEB_ROOTS:MAX_WEB_ROOTS + 5])}"
+                            + (" and more" if len(found_roots) > MAX_WEB_ROOTS + 5 else ""))
+        found_roots = found_roots[:MAX_WEB_ROOTS]
     escape = lambda text: text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
-    params = [escape(r) + "/%" for r in roots] + [f"%.{e}" for e in WEB_SCRIPT_EXTENSIONS]
-    total = reader.index.db.execute(f"SELECT count(*) FROM entries WHERE {where}", params).fetchone()[0]
-    if not total:
-        return
-    rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} ORDER BY coalesce(ctime, mtime) DESC, "
-                                        f"path LIMIT ?", params + [MAX_WEB_SCRIPTS]))
-    said = (f"a script under a web root ({', '.join(roots)}), run by the web server on request: where a web shell "
-            f"lands. {total} such file(s) there; the {len(rows)} most recently changed (by the inode's change time) "
-            f"are listed: look at those changed at the time of an intrusion, and read them, or run yara over the root")
-    for row in rows:
-        reader.add(row, "web script", program=row["path"], note=said)
+    names = " OR ".join(["lower(name) LIKE ? ESCAPE '\\'"] * (2 * len(WEB_SCRIPT_EXTENSIONS))
+                        + ["lower(name) = ?"] * len(WEB_CONTROL_FILES))
+    name_params = ([f"%.{e}" for e in WEB_SCRIPT_EXTENSIONS] + [f"%.{e}.%" for e in WEB_SCRIPT_EXTENSIONS]
+                   + list(WEB_CONTROL_FILES))
+    for root in found_roots:
+        where = (f"deleted = 0 AND kind IN ('file', 'symlink') AND path LIKE ? ESCAPE '\\' AND ({names})")
+        params = [escape(root) + "/%"] + name_params
+        total = reader.index.db.execute(f"SELECT count(*) FROM entries WHERE {where}", params).fetchone()[0]
+        if not total:
+            continue
+        rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} ORDER BY coalesce(ctime, mtime) "
+                                            f"DESC, path LIMIT ?", params + [MAX_WEB_SCRIPTS]))
+        shown = root if roots[root] == root else f"{root} (named {roots[root]})"
+        said = (f"a script under the web root {shown}, run by the web server on request: where a web shell lands. "
+                f"{total} such file(s) there; the {len(rows)} most recently changed (by the inode's change time) are "
+                f"listed: look at those changed at the time of an intrusion, and read them, or run yara over the root")
+        for row in rows:
+            note = said
+            if row["name"].lower() in WEB_CONTROL_FILES:
+                note = ("it changes what the web server runs under its folder (a handler for another extension, a "
+                        "file run before every script): read it. " + said)
+            elif row["kind"] == "symlink":
+                note = f"a link to {row['link'] or 'a target not recorded'}. " + said
+            reader.add(row, "web script", program=row["path"], note=note)
 
 
 def _rc_local(reader: Reader) -> None:

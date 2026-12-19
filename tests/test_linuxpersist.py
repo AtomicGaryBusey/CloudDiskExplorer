@@ -506,19 +506,45 @@ def test_rows_carry_the_inode_change_time_and_the_note_points_to_accounts(tmp_pa
 def test_scripts_under_the_web_roots_are_listed_the_most_recently_changed_first(tmp_path, monkeypatch):
     """The MCP server's round r1220: a root-owned PHP web shell under the DocumentRoot was not flagged. Script files
     under the usual web roots and each DocumentRoot (Apache) or root (nginx) the configuration names are listed, the
-    most recently changed first (the inode's change time), capped, with the count of all of them."""
-    monkeypatch.setitem(CONTENTS, "/etc/apache2/sites-enabled/000-default.conf",
-                        b"<VirtualHost *:80>\n  DocumentRoot \"/srv/site\"\n</VirtualHost>\n")
-    for path in ("/var/www/html/index.php", "/var/www/html/readme.txt", "/srv/site/shell.phtml", "/srv/site/old.php",
+    most recently changed first (the inode's change time), capped per root, with the count of all of them. The commit
+    review: a config in sites-enabled is a link (Debian's are), a root can be a link, a script extension counts
+    anywhere in the name, and .htaccess and .user.ini are always listed."""
+    monkeypatch.setitem(CONTENTS, "/etc/apache2/sites-available/site.conf",
+                        b"<VirtualHost *:80>\n  DocumentRoot \"/srv/linked\"\n</VirtualHost>\n")
+    monkeypatch.setitem(LINKS, "/etc/apache2/sites-enabled/site.conf", "../sites-available/site.conf")
+    monkeypatch.setitem(LINKS, "/srv/linked", "/srv/site")         # a linked root: followed to its folder
+    for path in ("/var/www/html/index.php", "/var/www/html/readme.txt", "/var/www/html/shell.php.jpg",
+                 "/var/www/html/.htaccess", "/srv/site/shell.phtml", "/srv/site/old.php", "/srv/site/new.pht",
                  "/srv/other/not-a-root.php"):
         monkeypatch.setitem(CONTENTS, path, b"<?php ?>")
     ix = _volume(tmp_path, monkeypatch)
-    for path, ctime in (("/srv/site/shell.phtml", 3), ("/var/www/html/index.php", 2), ("/srv/site/old.php", 1)):
+    for path, ctime in (("/srv/site/shell.phtml", 9), ("/srv/site/new.pht", 8), ("/srv/site/old.php", 1),
+                        ("/var/www/html/shell.php.jpg", 7), ("/var/www/html/.htaccess", 6),
+                        ("/var/www/html/index.php", 2)):
         ix.db.execute("UPDATE entries SET ctime = ? WHERE path = ?", (WHEN + ctime * 10**9, path))
     monkeypatch.setattr(linuxpersist, "MAX_WEB_SCRIPTS", 2)
     rows, notes, _ = linuxpersist.find(None, None, ix)
-    web = [r for r in rows if r["kind"] == "web script"]
-    assert [r["path"] for r in web] == ["/srv/site/shell.phtml", "/var/www/html/index.php"]
-    assert "under a web root (/var/www, /srv/site)" in web[0]["note"] and "3 such file(s) there; the 2 most recently " \
-        "changed" in web[0]["note"]
+    web = {r["path"]: r for r in rows if r["kind"] == "web script"}
+    # per root, so a busy root does not push another out; old.php and index.php past the cap of 2, counted
+    assert sorted(web) == ["/srv/site/new.pht", "/srv/site/shell.phtml", "/var/www/html/.htaccess",
+                           "/var/www/html/shell.php.jpg"]
+    assert "under the web root /srv/site (named /srv/linked)" in web["/srv/site/shell.phtml"]["note"]
+    assert "3 such file(s) there; the 2 most recently changed" in web["/srv/site/shell.phtml"]["note"]
+    assert web["/var/www/html/.htaccess"]["note"].startswith("it changes what the web server runs")
+    assert "3 such file(s)" in web["/var/www/html/shell.php.jpg"]["note"]     # readme.txt not one of them
     assert not any("web roots' scripts: not read" in n for n in notes)
+
+
+def test_web_roots_past_the_cap_are_said(tmp_path, monkeypatch):
+    """The commit review: roots past the cap were dropped silently, and a named root that is not a folder took a place
+    under the cap. Each is checked first; those past it are named in a note."""
+    monkeypatch.setitem(CONTENTS, "/etc/nginx/conf.d/a.conf",
+                        b"root /nowhere;\nroot /srv/a;\nroot /srv/b;\nroot /srv/c;\n")
+    for path in ("/srv/a/x.php", "/srv/b/x.php", "/srv/c/x.php"):
+        monkeypatch.setitem(CONTENTS, path, b"<?php ?>")
+    ix = _volume(tmp_path, monkeypatch)
+    monkeypatch.setattr(linuxpersist, "MAX_WEB_ROOTS", 2)
+    monkeypatch.setattr(linuxpersist, "WEB_ROOTS", ())
+    rows, notes, _ = linuxpersist.find(None, None, ix)
+    assert sorted(r["path"] for r in rows if r["kind"] == "web script") == ["/srv/a/x.php", "/srv/b/x.php"]
+    assert any(n == "web roots: 3 found; the first 2 are read, not /srv/c" for n in notes), notes
