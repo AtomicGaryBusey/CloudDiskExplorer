@@ -159,8 +159,18 @@ Commit `23026cb14047ffe9a7ee0ff7bd9b4cb443d9d888`.
 | Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run --keep 100`, tag verified, in a worktree at the tag, with the Postgres hash-set tests | 4,797 passed, 0 failed, 0 errors, 42 skipped (the planted-link test runs here now, Developer Mode on), 0 ResourceWarnings | 15 reports, all met or partly met | 610 of 610 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 190 passed each; both installs passed | 99 min |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, tag verified, in a worktree at the tag | 4,797 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261218b`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
-**Its pair** is the MCP server's `bdaac4b`, whose tier 1 passed against this build on macOS (7,843 passed, 39
-skipped, 0 failed); its Windows x64 half and its tag are the MCP session's to follow.
+**Its pair** is the MCP server's `mcp-stable-20261219` (`bdaac4b`, tag object `922bbcd0`), whose tier 1 passed
+against this build on macOS (7,843 passed, 39 skipped) and Windows x64 (7,795 passed, 87 skipped), 0 failed; its record
+is the MCP server's `docs/stable-builds.md` (`3c3f632`).
+
+**Deployed** on Windows 11 x64 with its pair, with the owner's OK there (2026-12-19, about 11:06 PST): both tags
+verified, the locked install with hashes (`requirements.lock` unchanged; the MCP server by `uv sync --frozen`), neither
+tree dirty, the server started again by the first tool call with no `/mcp`, `server_info` at `23026cb1` with tag
+`mcp-stable-20261219`, `doctor` 23 ok and 2 missing, an export verified.
+
+**Deployed** on Windows 11 ARM64 (the RTX laptop) with its pair, on the owner's approval there (2026-12-19), after
+both tier 2 runs passed (the MCP server's: 7,798 passed, 84 skipped, 0 failed): `doctor` 20 ok and 2 optional missing,
+`server_info` at `23026cb1` not dirty, an export verified. Rollback there: `stable-20261218b`.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
