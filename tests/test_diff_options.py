@@ -237,11 +237,14 @@ def test_made_and_moved_between_them(tmp_path, monkeypatch):
     assert not any("a move there leaves the old entry deleted" in n for n in result.notes)
 
 
-def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
+def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path, monkeypatch):
     a = _index(tmp_path / "a", [("/VM.vmdk", "file", 100, 1, SEC, SEC, 0), ("/notes.txt", "file", 1, 2, SEC, SEC, 0)])
     b = _index(tmp_path / "b", [("/VM.vmdk", "file", 200, 1, SEC, 9 * SEC, 0), ("/notes.txt", "file", 2, 2, SEC, SEC, 0)])
     # the call ready to use, with the disks' names, volumes and quoting (the MCP server's round r1218: DISK_A and
     # DISK_B left to fill in, and the agent opened, indexed and diffed both images by hand)
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "_load_sources", lambda: {"usb-0703": "/x/a.E01", "usb 0716": "/x/b.E01"})
     first, second = _session(a), _session(b, label="1")
     first.disk_name, second.disk_name = "usb-0703", "usb 0716"
     _, rows, _ = _diff(first, second)
@@ -250,6 +253,17 @@ def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
         "; a disk image: diff what is inside it in the same call with --into-images (API into_images: true), or on "
         "its own: cdexp diff 'inner:usb-0703#0:/VM.vmdk' 'inner:usb 0716#1:/VM.vmdk'")
     assert "disk image" not in detail["/notes.txt"]
+    # The commit security review of d7b392bc: a disk given as a URL (a SAS token in it) is never repeated, the
+    # placeholder standing for it; a "#" in the path (from the evidence) would split the selector, so no call is made
+    second.disk_name = "https://acct.blob.core.windows.net/c/b.vhd?sv=2024&sig=SECRET"
+    _, rows, _ = _diff(first, second)
+    said = {r["path"]: r["detail"] for r in rows}["/VM.vmdk"]
+    assert "SECRET" not in said and "blob.core" not in said and "'inner:DISK_B#1:/VM.vmdk'" in said
+    hashed = _index(tmp_path / "c", [("/a#/VM.vmdk", "file", 100, 1, SEC, SEC, 0)])
+    hashed_b = _index(tmp_path / "d", [("/a#/VM.vmdk", "file", 200, 1, SEC, 9 * SEC, 0)])
+    _, rows, _ = _diff(_session(hashed), _session(hashed_b))
+    said = rows[0]["detail"]
+    assert said.endswith("diff what is inside it in the same call with --into-images (API into_images: true)")
 
 
 def test_a_acquired_after_b_is_said(tmp_path):

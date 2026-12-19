@@ -6,6 +6,9 @@
 - **Changed:** the note on a modified disk image names `--into-images` (API `into_images`) first, and gives the
   `cdexp diff` call with both `inner:` sources filled in (disk names, volumes, quoted), not `DISK_A`/`DISK_B` to
   fill in. The MCP server's round r1218: the agent opened, indexed and diffed both images by hand.
+- **Security:** the call names a disk only by its saved name: one given as a path or URL (a SAS token in it) is
+  shown as `DISK_A`/`DISK_B`; and with a `#` in any part (a path from the evidence could split the selector) only
+  `--into-images` is given (the commit security review of the change).
 
 ### doc-meta: the preview's length and how to ask for more, said (r1218, 2026-12-19)
 - **Added:** doc-meta's note says text_preview holds at most N characters (300 by default), cut at a word and

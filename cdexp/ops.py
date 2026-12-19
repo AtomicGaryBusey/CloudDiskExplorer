@@ -12784,12 +12784,22 @@ def diff_order(a, b) -> dict:
                                     "both known" if ta is None or tb is None else "both show the same moment"}
 
 
-def _inner_source(session, path: str) -> str:
-    """The inner: source naming a file of a session's volume, quoted for a shell: inner:DISK#VOLUME:PATH."""
+def _inner_source(session, path: str, placeholder: str) -> str | None:
+    """The inner: source naming a file of a session's volume, quoted for a shell: inner:DISK#VOLUME:PATH, or None
+    when it cannot be written safely. DISK is the session's saved name; a disk given as a path or URL is not repeated
+    (a URL can hold a SAS token: the commit security review of d7b392bc), the placeholder standing for it. A "#" in
+    any part could split the selector elsewhere (the path comes from the evidence): no source is made then."""
     import shlex
 
-    disk = getattr(session, "disk_name", None) or "DISK"
+    disk = getattr(session, "disk_name", None)
+    try:
+        saved = disk is not None and disk in cli._load_sources()
+    except Exception:          # noqa: BLE001 - no sources file: no saved name
+        saved = False
+    disk = disk if saved else placeholder
     volume = getattr(getattr(session, "volume", None), "label", None) or "0"
+    if "#" in disk or "#" in volume or "#" in path:
+        return None
     return shlex.quote(f"inner:{disk}#{volume}:{path}")
 
 
@@ -13059,9 +13069,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     if not into_images:
                         # ready to use, not a pattern to fill in (the MCP server's round r1218: "inner:DISK_A#..."
                         # left the agent to open, index and diff both images by hand, five calls)
-                        what.append(f"a disk image: diff what is inside it in the same call with --into-images "
-                                    f"(API into_images: true), or on its own: "
-                                    f"cdexp diff {_inner_source(a, before['path'])} {_inner_source(b, after['path'])}")
+                        first, second = _inner_source(a, before["path"], "DISK_A"), \
+                            _inner_source(b, after["path"], "DISK_B")
+                        what.append("a disk image: diff what is inside it in the same call with --into-images (API "
+                                    "into_images: true)" + (f", or on its own: cdexp diff {first} {second}"
+                                                            if first and second else ""))
                     else:
                         what.append("a disk image: its contents are compared below, as IMAGE#PATH")
                 if what:
