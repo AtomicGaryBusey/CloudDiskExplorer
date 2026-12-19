@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: each row's category, and the certificate cache as noise (r1218, 2026-12-18)
+- **Added:** a `category` column (cookies, certificate cache, Office copies, browser cache, search index, macOS
+  metadata, swap) and `summary.categories`, to filter by. Cookies are not made noise: they name the sites visited.
+  Windows' certificate revocation cache (CryptnetUrlCache) is now noise, as caches are. The MCP server's round
+  r1218: `--noise exclude` still left about 60 IE cookie rows, paged through by hand.
+
 ### recycle-bin: a record with no SID folder says where the account may be (r1218, 2026-12-18)
 - **Added:** a record in the Recycle Bin folder itself (a removable drive's, or XP's on FAT) says in its note that
   which account deleted it is not recorded on the volume, and that it is on the computer that did, whose drive

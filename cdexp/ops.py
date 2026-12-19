@@ -12598,7 +12598,36 @@ DIFF_NOISE = __import__("re").compile(
     r"|/ProgramData/Microsoft/Search/Data/"
     r"|/AppData/Local/(?:Microsoft/Windows/(?:INetCache/(?:Low/)?IE|Temporary Internet Files/(?:Low/)?Content\.IE5)"
     r"|Google/Chrome/User Data/[^/]+/(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
-    r"|/AppData/Local/Packages/[^/]+/AC/INetCache/(?!(?:Low/)?Content\.)")
+    r"|/AppData/Local/Packages/[^/]+/AC/INetCache/(?!(?:Low/)?Content\.)"
+    # Windows' certificate revocation downloads (the MCP server's round r1218: about 60 rows on the USB case's VM)
+    r"|/AppData/LocalLow/Microsoft/CryptnetUrlCache/")
+
+# What kind of file a diff row is, to filter by (the MCP server's round r1218: noise "exclude" left about 60 IE cookie
+# rows, paged through by hand). A category is not noise: cookies name the sites visited, and stay in every view
+DIFF_CATEGORIES = (
+    ("cookies", __import__("re").compile(
+        r"(?i)/AppData/(?:Roaming/Microsoft/Windows/Cookies|Local/Microsoft/Windows/INetCookies)/"
+        r"|/Local Settings/Temporary Internet Files/Cookies/|/Cookies/[^/]+@[^/]+\.txt$"
+        r"|/Google/Chrome/User Data/[^/]+/(?:Network/)?Cookies(?:-journal)?$"
+        r"|/Mozilla/Firefox/Profiles/[^/]+/cookies\.sqlite(?:-wal|-shm)?$")),
+    ("certificate cache", __import__("re").compile(r"(?i)/AppData/LocalLow/Microsoft/CryptnetUrlCache/")),
+    # Outlook's copies of opened attachments, Word's and Office's: evidence, not a browser's cache
+    ("Office copies", __import__("re").compile(
+        r"(?i)/(?:INetCache|Temporary Internet Files)/(?:Low/)?Content\.(?:Outlook|Word|MSO)/")),
+    ("browser cache", __import__("re").compile(
+        r"(?i)/AppData/Local/(?:Microsoft/Windows/(?:INetCache|Temporary Internet Files)"
+        r"|Google/Chrome/User Data/[^/]+/(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
+        r"|/AppData/Local/Packages/[^/]+/AC/INetCache/")),
+    ("search index", __import__("re").compile(r"(?i)/ProgramData/Microsoft/Search/Data/|(?:^|/)\.Spotlight-V100(?:/|$)")),
+    ("macOS metadata", __import__("re").compile(
+        r"(?i)(?:^|/)(?:\.fseventsd|\.TemporaryItems|\.DocumentRevisions-V100)(?:/|$)|(?:^|/)\._[^/]*$"
+        r"|(?:^|/)\.DS_Store$")),
+    ("swap", __import__("re").compile(r"(?i)^/(?:pagefile|hiberfil|swapfile)\.sys$")),
+)
+
+
+def _diff_category(path: str) -> str | None:
+    return next((name for name, pattern in DIFF_CATEGORIES if pattern.search(path)), None)
 
 
 DIFF_OFFSET_FILES = 3        # matching files sharing one modified-time offset before diff names it
@@ -13116,6 +13145,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         changes = [change for change in changes if change[0] in opts.only]
     rows, noise_mode = [], getattr(opts, "noise", None) or "include"
     noise_counts: Counter = Counter()
+    category_counts: Counter = Counter()
     for change in changes:
         kind, row, detail = change[:3]
         found = {"change": kind, "path": row["path"], "kind": row["kind"], "size": row["size"], "detail": detail}
@@ -13123,6 +13153,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             found["from"] = change[3]
         found["noise"] = bool(DIFF_NOISE.search(relative(row["path"], roots[1] if kind != "removed" else roots[0]))
                               or (kind == "moved" and DIFF_NOISE.search(change[3] or "")))
+        found["category"] = _diff_category(relative(row["path"], roots[1] if kind != "removed" else roots[0]))
+        if found["category"]:
+            category_counts[found["category"]] += 1
         if found["noise"]:
             noise_counts[kind] += 1
         if (noise_mode == "exclude" and found["noise"]) or (noise_mode == "only" and not found["noise"]):
@@ -13149,9 +13182,15 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
                              ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
-                    + [("noise", "noise")], rows, {"txt": as_text, "json": as_json},
+                    + [("noise", "noise"), ("category", "category")], rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1],
-                     "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"]})
+                     "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"],
+                     "categories": dict(category_counts.most_common())})
+    if category_counts:
+        result.notes.append("category names what kind of file a row is, to filter by: " + ", ".join(
+            f"{n} {name}" for name, n in category_counts.most_common()) + " (summary.categories). A category is not "
+            "noise: cookies name the sites visited and stay in every view, while caches and the certificate cache are "
+            "also marked noise")
     if inside:
         result.summary["inside_images"] = inside
         for image, said in inside.items():

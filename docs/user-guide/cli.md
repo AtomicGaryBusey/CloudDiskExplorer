@@ -6241,12 +6241,19 @@ Every row says whether it is `noise`: a change the system makes on its own, whic
 macOS's `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` trees, AppleDouble `._`
 files and `.DS_Store`; Windows Search's index data (`ProgramData/Microsoft/Search/Data`), browser caches
 (Internet Explorer's own: `INetCache/IE` and `Temporary Internet Files/Content.IE5`, and their `Low` copies, and an
-app container's INetCache; Chrome's caches, Firefox's cache2) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The
+app container's INetCache; Chrome's caches, Firefox's cache2), Windows' certificate revocation cache
+(`AppData/LocalLow/Microsoft/CryptnetUrlCache`) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The
 Trash and the Recycle Bin, Prefetch and event logs are not noise: they are often evidence. Nor are INetCache's other
 folders: `Content.Outlook` holds copies of attachments opened from Outlook, `Content.Word` Word's AutoRecover and
 temporary files, and `Content.MSO` Office's copies of opened documents. The summary's `noise` counts it per
 kind of change, and a note says how much of each kind it is; `--noise exclude` leaves it out, `--noise only` lists
 it alone (`counts` then counts the rows listed). Text output marks it `[noise]`.
+
+Every row also names its `category`, to filter by: `cookies` (Internet Explorer's `Cookies` and `INetCookies`,
+Chrome's and Firefox's cookie stores), `certificate cache`, `Office copies` (INetCache's `Content.Outlook`, `.Word`,
+`.MSO`), `browser cache`, `search index`, `macOS metadata` or `swap`, else none. A category is not noise: cookies name
+the sites visited and stay in every view. The summary's `categories` counts the rows of each, and a note lists them.
+On the USB case's VM, about 60 of 387 rows left by `--noise exclude` were cookie files.
 
 A note gives the changes by folder: the ten folders with the most, each with its total, a count per kind of change
 and how many are noise (the GUI's API lists up to 100 in its summary's `by_folder`). A change counts in the folder it is in, cut

@@ -912,3 +912,37 @@ def test_a_change_in_fseventsd_says_a_mac_mounted_the_volume(tmp_path):
                for n in result.notes), result.notes
     changes, rows, result = _diff(_session(a, "exfat"), _session(a, "exfat"))
     assert not any("fseventsd" in n for n in result.notes)
+
+
+@pytest.mark.parametrize("path, category, noise", [
+    ("/Users/u/AppData/Roaming/Microsoft/Windows/Cookies/Low/coral@famousstamps[2].txt", "cookies", False),
+    ("/Users/u/AppData/Local/Microsoft/Windows/INetCookies/ESE/container.dat", "cookies", False),
+    ("/Documents and Settings/u/Cookies/u@google[1].txt", "cookies", False),
+    ("/Users/u/AppData/LocalLow/Microsoft/CryptnetUrlCache/Content/94308059B57B3142E455B38A6EB92015",
+     "certificate cache", True),
+    ("/Users/u/AppData/Local/Microsoft/Windows/Temporary Internet Files/Content.IE5/X/a.gif", "browser cache", True),
+    ("/Users/u/AppData/Local/Microsoft/Windows/INetCache/Content.Outlook/QX1/invoice.pdf", "Office copies", False),
+    ("/.Spotlight-V100/store.db", "search index", True),
+    ("/Users/u/Documents/plan.docx", None, False)])
+def test_rows_name_their_category_and_cookies_are_not_noise(path, category, noise):
+    """The MCP server's round r1218 (the USB case's VM diff): noise "exclude" still left about 60 IE cookie rows,
+    paged through by hand. Each row now names its category to filter by; the certificate cache (CryptnetUrlCache) is
+    noise as caches are; cookies are not, as they name the sites visited (famousstamps, mail.google there)."""
+    from cdexp import ops
+
+    assert ops._diff_category(path) == category
+    assert bool(ops.DIFF_NOISE.search(path)) is noise
+
+
+def test_the_summary_counts_rows_by_category(tmp_path):
+    a = _index(tmp_path / "a", [("/c", "dir", 0, 30, None, None, 0)])
+    b = _index(tmp_path / "b", [("/c", "dir", 0, 30, None, None, 0),
+                                ("/Cookies", "dir", 0, 31, None, None, 0),
+                                ("/Cookies/u@site[1].txt", "file", 4, 40, SEC, SEC, 0),
+                                ("/Cookies/u@other[1].txt", "file", 4, 41, SEC, SEC, 0),
+                                ("/report.pdf", "file", 4, 42, SEC, SEC, 0)])
+    _, rows, result = _diff(_session(a, "ntfs", "a"), _session(b, "ntfs", "b"))
+    assert {r["path"]: r["category"] for r in rows if r["kind"] == "file"} == {
+        "/Cookies/u@site[1].txt": "cookies", "/Cookies/u@other[1].txt": "cookies", "/report.pdf": None}
+    assert result.summary["categories"] == {"cookies": 2}
+    assert any(n.startswith("category names what kind of file a row is, to filter by: 2 cookies") for n in result.notes)
