@@ -161,6 +161,12 @@ Commit `0feb6a516bdaa0e19b2b50a2fe1ba23adc988e0b`.
 against this build on macOS (7,819 passed, 39 skipped) and Windows x64 (7,771 passed, 87 skipped), 0 failed.
 Carving is refused there unless `CDEXP_MCP_CARVE=1`.
 
+**Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-18, about 22:37 PST): both
+tags verified, installed clean (`0.1.1.dev0+g0feb6a51`, the locked install with hashes; the MCP server by `uv sync
+--frozen`), the server started again by the first tool call with no `/mcp`, `server_info` at `0feb6a51` with tag
+`mcp-stable-20261218b`, neither tree dirty, `doctor` 23 ok and 2 missing, an export verified (its purpose text named
+the older MCP tag by a slip in the check script, since fixed there; `server_info` gave the right one).
+
 Not verified: what no run covered (the cloud commands against live accounts; the AWS shared-snapshot listing was
 tested with a fake EC2 only, the test account's sign-in having expired).
 
