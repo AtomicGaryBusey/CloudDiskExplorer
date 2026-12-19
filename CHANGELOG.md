@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### network: FileZilla's servers and last tabs (r1219, 2026-12-19)
+- **Added:** each FileZilla profile is a `network` finding (`system` `file-transfer`): the servers it connected to
+  and saved (host, port, protocol, user, logon type, whether a password is stored; never its value) and its tabs
+  when it last closed (host, connected, remote and local folders). Read with defusedxml. On the Windows 10 image,
+  192.168.1.20:21 as kali, last in /home/kali/Documents. The MCP server's round r1219.
+
 ### launched: the programs that ran with no Uninstall key, listed (r1219, 2026-12-19)
 - **Added:** `summary.ran_not_installed`, the programs that ran with no Uninstall key matching them (up to 200),
   and a note with the reasons that can be (copied in or unpacked, portable, part of Windows or another program,

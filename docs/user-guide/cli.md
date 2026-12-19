@@ -1842,6 +1842,14 @@ root's host name, configured interfaces and DHCP leases.
 cdexp network [-v LABEL] [--json] DISK
 ```
 
+Each FileZilla profile on the volume (a folder named `FileZilla`: Windows' `AppData/Roaming/FileZilla`, Linux and
+macOS's `.config/filezilla`) is a finding of its own, `system` `file-transfer`: its `user`, the `servers` it connected
+to (`recent`, recentservers.xml) and saved (`saved`, sitemanager.xml, with the Site Manager `folder` and `name`), each
+with `host`, `port`, `protocol` (FTP, SFTP, FTPS...), `user`, `logon_type` in words and `password_stored`; and its
+`tabs` when it last closed (filezilla.xml): `host`, `connected`, `remote_path` (decoded from FileZilla's form, kept as
+`remote_path_raw` too) and `local_path`. A stored password's value is never given. On the Windows 10 image: John Doe's
+recent server 192.168.1.20:21 (FTP, user kali, the password asked for), and a connected tab in /home/kali/Documents.
+
 From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
 for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
 lease (address, mask, gateway, DNS servers, DHCP server, when the lease was obtained and when it ends, in UTC) or its

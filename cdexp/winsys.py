@@ -753,11 +753,63 @@ def find_network(volume, disk, index) -> list[dict]:
     except Exception as exc:   # crafted text can fail anywhere in the parser
         found.append({"system": "linux", "artifact": "/etc", "location": None,
                       "error": f"/etc: {type(exc).__name__}: {str(exc)[:200]}"})
+    try:   # file transfer clients' servers (FileZilla; the MCP server's round r1219)
+        found += find_file_transfer(volume, disk, index)
+    except Exception as exc:   # crafted XML can fail anywhere
+        found.append({"system": "file-transfer", "artifact": None, "location": None,
+                      "error": f"FileZilla: {type(exc).__name__}: {str(exc)[:200]}"})
     from . import macaddr
 
     # each MAC address with what it says by itself and its vendor, where an OUI list is found (macaddr.py: the MCP
     # server's round r1205, item 12)
     return macaddr.annotate(found + _macos("network", volume, disk, index))
+
+
+MAX_FTP_PROFILES = 50          # FileZilla profile folders read from one volume
+
+
+def find_file_transfer(volume, disk, index) -> list[dict]:
+    """Each FileZilla profile folder on the volume (Windows' AppData/Roaming/FileZilla, Linux and macOS's
+    .config/filezilla): its user, the servers it connected to and saved, and its tabs when it last closed
+    (filezilla.py). A stored password's value is never given, only that one is there."""
+    from . import filezilla
+
+    folders: dict = {}
+    for name in filezilla.FILES:
+        for row in index.find(name):
+            parent = row["path"].rsplit("/", 1)[0]
+            if row["kind"] != "file" or row["deleted"] or parent.rsplit("/", 1)[-1].lower() != "filezilla":
+                continue
+            if parent not in folders and len(folders) >= MAX_FTP_PROFILES:
+                continue
+            folders.setdefault(parent, {})[name.lower()] = row
+    found = []
+    for folder, rows in sorted(folders.items()):
+        parts = folder.split("/")
+        home = next((i for i, p in enumerate(parts) if p.lower() in ("users", "home", "documents and settings")),
+                    None)
+        finding = {"system": "file-transfer", "client": "FileZilla", "artifact": folder, "location": None,
+                   "user": parts[home + 1] if home is not None and home + 1 < len(parts) else None,
+                   "servers": [], "tabs": [], "notes": []}
+        for name, source in (("recentservers.xml", "recent"), ("sitemanager.xml", "saved")):
+            row = rows.get(name)
+            if row is None:
+                continue
+            try:
+                finding["servers"] += filezilla.servers(timezone._read(volume, disk, row, filezilla.MAX_XML), source)
+            except Exception as exc:
+                finding["notes"].append(f"{row['path']}: not read: {str(exc)[:200]}")
+        row = rows.get("filezilla.xml")
+        if row is not None:
+            try:
+                finding["tabs"] = filezilla.last_tabs(timezone._read(volume, disk, row, filezilla.MAX_XML))
+            except Exception as exc:
+                finding["notes"].append(f"{row['path']}: not read: {str(exc)[:200]}")
+        found.append(finding)
+    if len(folders) >= MAX_FTP_PROFILES:
+        found.append({"system": "file-transfer", "artifact": None, "location": None,
+                      "error": f"more than {MAX_FTP_PROFILES} FileZilla profile folders: the first read"})
+    return found
 
 
 def find_system(volume, disk, index) -> list[dict]:

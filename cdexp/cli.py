@@ -3984,12 +3984,35 @@ def linux_network_lines(finding: dict) -> list[str]:
     return lines
 
 
+def file_transfer_lines(finding: dict) -> list[str]:
+    """A FileZilla profile's servers and last tabs as text lines (a stored password's value never given)."""
+    if finding.get("error"):
+        return [f"FileZilla: {_printable(finding['error'])}"]
+    lines = [f"FileZilla profile {_printable(finding['artifact'])}"
+             + (f" (user {_printable(finding['user'])})" if finding.get("user") else "")]
+    for server in finding["servers"]:
+        where = f"{server['host'] or '?'}" + (f":{server['port']}" if server.get("port") else "")
+        lines.append(f"  {server['source']} server {_printable(where)}  {server['protocol'] or ''}"
+                     + (f"  user {_printable(server['user'])}" if server.get("user") else "")
+                     + (f"  logon {server['logon_type']}" if server.get("logon_type") else "")
+                     + ("  [a password is stored]" if server.get("password_stored") else "")
+                     + (f"  name {_printable(server['name'])}" if server.get("name") else ""))
+    for tab in finding["tabs"]:
+        lines.append(f"  last tab {_printable(tab['host'] or '?')}" + (" (connected)" if tab["connected"] else "")
+                     + (f"  remote {_printable(tab['remote_path'])}" if tab.get("remote_path") else "")
+                     + (f"  local {_printable(tab['local_path'])}" if tab.get("local_path") else ""))
+    lines += [f"  note: {_printable(n)}" for n in finding.get("notes") or []]
+    return lines
+
+
 def network_lines(finding: dict) -> list[str]:
     """A `network` finding as text lines."""
     if finding.get("system") == "macos":
         return mac_network_lines(finding)
     if finding.get("system") == "linux":
         return linux_network_lines(finding)
+    if finding.get("system") == "file-transfer":
+        return file_transfer_lines(finding)
     lines = _hive_header(finding)
     if finding.get("error"):
         return lines
