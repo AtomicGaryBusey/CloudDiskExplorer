@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ls, stat: why a slack name has no ext-deleted row (r1219, 2026-12-19)
+- **Changed:** an ext slack name whose inode is not a deleted one now says, from the inode bitmap, whether it is
+  in use or free (it said "which is not checked"), and that ext-deleted, which lists deleted inodes, has no row
+  for the name. stat's "not found" for such a name gives the same, and no longer calls a deleted inode another
+  file's. On the webserver: .update.php.swp's inode is in use now. The MCP server's round r1219.
+
 ### ext-deleted: the inodes with most earlier files named, and how to see one row each (r1219, 2026-12-19)
 - **Added:** a note names the three inodes with the most earlier-file rows (their likely name where known) and
   says `--no-earlier-files` gives one row per inode, the newest, with `earlier_files_count`, and that `--exclude`

@@ -847,6 +847,9 @@ def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_ar
     slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
     struct.pack_into("<H", data, slot + 0x1A, 1)
     struct.pack_into("<I", data, slot + 0x14, 0)
+    bit = facts["inode"] - 1                                   # and marked in use in the inode bitmap, as reuse does
+    bitmap_at = fs._read_group_desc(0).bg_inode_bitmap_lo * bs + bit // 8
+    data[bitmap_at] |= 1 << bit % 8
     # and a ".." left in the slack right after the deleted entry
     at = folder_block * bs + gone["offset"] + 20
     struct.pack_into("<IHBB", data, at, 2, 12, 2, 2)
@@ -866,8 +869,19 @@ def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_ar
     # its path's "not found" says the inode is not this name's now (it had pointed at xfs-deleted: the MCP server)
     said, inode = cli.slack_name(volume, folder, "notes.txt")
     assert inode == facts["inode"] and "xfs-deleted" not in said
-    assert f"inode {facts['inode']} is not this name's now (another file's, or free), so @{facts['inode']} does not " \
-           f"open it" in said
+    assert f"it is not opened as @{facts['inode']}, which would give the inode, not this name" in said
+    # in use or free, from the inode bitmap, and why ext-deleted has no row for it (the MCP server's round r1219:
+    # /tmp/ofs-lib.so and .update.php.swp, null times and ref, and no ext-deleted row, with no word why)
+    carved = json.loads(reused["ntfs"])["carved"]
+    assert f"inode {facts['inode']} is not a deleted one now: in use now" in carved
+    assert "ext-deleted, which lists deleted inodes, has no row for this name" in carved and carved in \
+        f"{cli.EXT_SLACK_NOTE}{said.split('this name: ', 1)[1]}"
+    # cleared and free in the bitmap: said so
+    data[bitmap_at] &= ~(1 << bit % 8) & 0xFF
+    volume = types.SimpleNamespace(fs_type="ext", fs=_fs(data))
+    slack, _ = cli.ext_slack_entries(volume, folder)
+    carved = json.loads(next(r for r in slack if r["name"] == "notes.txt")["ntfs"])["carved"]
+    assert f"inode {facts['inode']} is not a deleted one now: free, with no deletion time kept in it" in carved
 
 
 def test_allocated_bytes_on_find_and_ls_rows(tmp_path, server, monkeypatch):

@@ -1784,9 +1784,17 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                        f"directory entries alone do not say which, and the inode's fields are {now}'s, not given "
                        f"here")
             else:
-                why = (f"inode {number} is not a deleted one now: in use (by another file, or by this one under a "
-                       f"name in another folder, if it was moved) or free; which is not checked, and its fields "
-                       f"are not given")
+                # which of the two, from the inode bitmap, and so why ext-deleted (deleted inodes only) has no row
+                # for it (the MCP server's round r1219: /tmp/ofs-lib.so and .update.php.swp, null times and ref, and
+                # no ext-deleted row, with no word why)
+                in_use = layout.inode_in_use(number)
+                state = ("in use now (by another file, or by this one under a name in another folder, if it was "
+                         "moved)" if in_use else
+                         "free, with no deletion time kept in it" if in_use is False else
+                         "in use or free (the inode bitmap could not be read)")
+                why = (f"inode {number} is not a deleted one now: {state}. Its fields are not given, and ext-deleted, "
+                       f"which lists deleted inodes, has no row for this name: the name alone is what is left of "
+                       f"the file, undated")
             held = {"kind": found["type"] or "file", "size": None, "crtime": None, "mtime": None,
                     "ctime": None, "atime": None, "uid": None, "gid": None, "mode_octal": None,
                     "links": None, "dtime": None, "mode": 0}
@@ -1983,11 +1991,14 @@ def slack_name(volume, folder: dict, name: str) -> tuple[str, int | None] | None
     if row is None:
         return None
     inode = _ntfs_extra(row).get("inode")
+    carved = _ntfs_extra(row).get("carved") or ""
+    said = carved[len(EXT_SLACK_NOTE):] if carved.startswith(EXT_SLACK_NOTE) else ""
     # ext gives a ref only while the inode is a deleted one still (ext_slack_entries): with none, the inode is
     # another file's now, or free, and @N would open that, not this name (the cdexp MCP server, 2026-11-19)
     how = (f"open it by its inode as @{row['ref']}" if row["ref"] is not None else
            "no inode number is left for it" if inode is None else
-           f"inode {inode} is not this name's now (another file's, or free), so @{inode} does not open it"
+           (f"it is not opened as @{inode}, which would give the inode, not this name: {said}" if said else
+            f"inode {inode} is not this name's now (another file's, or free), so @{inode} does not open it")
            if volume.fs_type == "ext" else
            "xfs-deleted reads the blocks of the inode it named while they are free")
     return (f"a deleted name that {folder['path']}'s directory blocks still hold, as ls lists it: it has no index "
