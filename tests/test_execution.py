@@ -468,6 +468,22 @@ def test_shimcache_xp_in_lru_order():
     assert entries[0]["size"] == 1002 and entries[0]["last_modified"] == (T0 + 2 - EPOCH) * 100
 
 
+def test_shimcache_xp_entry_with_its_first_character_zeroed_keeps_its_name():
+    """The MCP server's round r1218: two Hacking Case rows had an empty path. Their slots held "\\??\\C:\\Program
+    Files\\WinPcap\\npf_mgm.exe" and daemon_mgm.exe with the first backslash zeroed and no time or size: the name is
+    read after it, and the note says so. An all-zero slot stays empty."""
+    cache = bytearray(_xp_cache(["\\??\\C:\\WinPcap\\npf_mgm.exe", "C:\\ok.exe", ""], [0, 1, 2]))
+    first = 0x190
+    cache[first:first + 2] = b"\0\0"                       # the leading backslash zeroed
+    cache[first + 528:first + 552] = bytes(24)               # and no times or size
+    _, entries = execution.shimcache(bytes(cache))
+    assert entries[0]["path"] == "??\\C:\\WinPcap\\npf_mgm.exe"
+    assert entries[0]["note"] == ("its first character is zero, the rest of the name read after it, and no time or "
+                                  "size is recorded")
+    assert entries[1]["path"] == "C:\\ok.exe" and entries[1]["note"] is None
+    assert entries[2]["path"] == "" and entries[2]["note"] is None
+
+
 @pytest.mark.parametrize("wide", [True, False])
 def test_shimcache_windows_7_both_widths(wide):
     what, entries = execution.shimcache(_win7_cache(["C:\\p.exe", "D:\\q.exe"], wide))

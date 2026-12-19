@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### execution: an XP Shimcache entry whose first character is zero keeps its name (r1218, 2026-12-18)
+- **Fixed:** an XP AppCompatCache slot whose first UTF-16 character is zero read as an empty path. Its name is
+  now read after that character, and the note says so (and when no time or size is recorded). On the Hacking
+  Case the two empty rows were WinPcap's npf_mgm.exe and daemon_mgm.exe. The MCP server's round r1218.
+
 ### execution: an XP UserAssist count says how it was read (r1218, 2026-12-18)
 - **Changed:** a version 3 (XP, 2003) UserAssist value's note gives the stored count and that 5 was taken off.
   A stored count under 5 no longer gives a run count: on the Hacking Case's XP hive 70 of 122 are, mostly 2, and

@@ -126,7 +126,15 @@ def _shim_xp(data: bytes) -> tuple[str, list[dict]]:
     for position, slot in enumerate(order):
         at = 0x190 + slot * 552
         modified, size, _updated = struct.unpack_from("<QQQ", data, at + 528)
-        found.append(_entry(position, _utf16(data[at:at + 528]), filetime(modified), size))
+        name, note = _utf16(data[at:at + 528]), None
+        if not name and any(data[at + 2:at + 528]):
+            # Its first character zeroed and the rest of its name still there, its times and size zero (the MCP
+            # server's round r1218: two Hacking Case rows with an empty path were WinPcap's npf_mgm.exe and
+            # daemon_mgm.exe, "\??\C:\..." with the first backslash zeroed): the name read on, and said
+            name = _utf16(data[at + 2:at + 528])
+            note = ("its first character is zero, the rest of the name read after it"
+                    + (", and no time or size is recorded" if not modified and not size else ""))
+        found.append(_entry(position, name, filetime(modified), size, note))
     return "Windows XP (32-bit)", found
 
 
