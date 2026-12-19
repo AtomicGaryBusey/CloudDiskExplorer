@@ -157,8 +157,9 @@ Commit `0feb6a516bdaa0e19b2b50a2fe1ba23adc988e0b`.
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, tag verified, in a worktree at the tag | 4,779 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261218`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
-**Its pair** is the MCP server's `d640281`, whose tier 1 passed against this build on macOS (7,819 passed, 39
-skipped, 0 failed); its Windows x64 half and its tag are the MCP session's to follow.
+**Its pair** is the MCP server's `mcp-stable-20261218b` (`d640281`, tag object `763d5d05`), whose tier 1 passed
+against this build on macOS (7,819 passed, 39 skipped) and Windows x64 (7,771 passed, 87 skipped), 0 failed.
+Carving is refused there unless `CDEXP_MCP_CARVE=1`.
 
 Not verified: what no run covered (the cloud commands against live accounts; the AWS shared-snapshot listing was
 tested with a fake EC2 only, the test account's sign-in having expired).
