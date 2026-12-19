@@ -2,6 +2,16 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### GUI: a file viewer, and Open inside for archives and images (2026-12-18)
+- **Added:** **View** on a file's menu shows it in the GUI: text (UTF-8, UTF-16 by its byte order mark, else
+  Windows-1252, the encoding said), images (jpg, png, gif, bmp, webp, ico; never SVG) drawn from the bytes, and a
+  hex dump of anything else. At most the viewer's cap is read (Settings, 1 to 100 MiB, 8 MiB by default); a longer
+  file is shown in part and says so, and a file over 100 MiB is downloaded instead. Nothing in a file runs. Each
+  view is recorded in an open case. The page policy allows `blob:` for images only.
+- **Added:** **Open inside** on an archive's or disk image's menu opens it as a disk of its own (the API's
+  `open-inner`, the CLI's `inner:`), in a tab, and the tree, tab and path line name it by its file and where it
+  was ("inner.zip (inside viewer)"), not its saved name. The owner's two requests of 2026-12-18.
+
 ### GUI API: a file viewer's route, and its size setting (2026-12-18)
 - **Added:** `GET .../view` gives a file's first bytes up to the viewer's cap, with `X-Cdexp-Size`,
   `X-Cdexp-View-Cap` and `X-Cdexp-View-Cut`, and is recorded in an open case as "GET view". A file over

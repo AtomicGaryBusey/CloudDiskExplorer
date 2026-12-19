@@ -312,6 +312,20 @@ function buildGroups(saved: DiskSummary[], browse: SubData | null): Map<string, 
 
 // -- component ------------------------------------------------------------------------------
 
+/** An image or archive opened inside another (inner:OUTER#VOLUME:PATH, the open-inner route): its file's name and where
+ *  it was, for the tree, as its saved name is only a hash ("inner-1a2b..."). Null for any other disk. */
+export function innerLabel(description: string): string | null {
+  if (!description.startsWith("inner:")) return null;
+  const cut = description.lastIndexOf("#");
+  if (cut < 0) return null;
+  const outer = description.slice("inner:".length, cut);
+  const where = description.slice(cut + 1);
+  const path = where.includes(":") ? where.slice(where.indexOf(":") + 1) : where;
+  const base = (p: string) => p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1) || p;
+  const from = outer.startsWith("inner:") ? base(outer.slice(outer.lastIndexOf("#") + 1)) : outer;
+  return `${base(path)} (inside ${from})`;
+}
+
 export function ExplorerTree(props: Props) {
   const { disks, diskInfo, activeLocation } = props;
   const [openItems, setOpenItems] = useState<Set<string>>(new Set(["azure", "local", "web", "unplaced", "other"]));
@@ -703,6 +717,7 @@ export function ExplorerTree(props: Props) {
 
   /** A saved disk: expands to its volumes. `secondary` says what it is in Azure when that differs from its name. */
   const renderDisk = (d: DiskSummary, icon?: React.ReactElement, secondary?: string | null) => {
+    secondary = secondary ?? innerLabel(d.description);
     const id = diskId(d.name);
     const state = diskInfo[d.name];
     const p = d.placement;

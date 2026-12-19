@@ -40,6 +40,7 @@ import {
   Copy20Regular,
   DatabaseSearchRegular,
   Delete20Regular,
+  DocumentSearch16Regular,
   Dismiss16Regular,
   FolderOpen16Regular,
   HardDrive20Regular,
@@ -48,6 +49,10 @@ import {
   WarningRegular,
 } from "@fluentui/react-icons";
 import { api, ApiError, entryKey, FIND_FILTERS, startDownload, type AnalysisKind, type Entry, type FindFilter, type Job, type VolumeInfo } from "./api";
+import { FileViewer } from "./FileViewer";
+
+/** File names cdexp may open as a disk of their own: archives and disk images (the server says when it cannot). */
+const CONTAINER = /\.(zip|7z|rar|r00|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|cab|jar|apk|docx|xlsx|pptx|e01|ex01|s01|l01|lx01|ad1|aff4|vhd|vhdx|avhdx|vmdk|vdi|qcow2?|hdd|hds|dmg|sparseimage|sparsebundle|iso|img|ima|dd|raw|bin|mdf|udf|adf|d64)$/i;
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { ContextMenuAt, type MenuPoint } from "./ContextMenu";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
@@ -80,6 +85,10 @@ interface Props {
   onBookmark?: (entry: Entry) => void;
   onBuildIndex: () => void;
   onAnalyze: (kind: AnalysisKind) => void;
+  /** Open a file as a disk of its own (an archive or image inside this volume): the owner's request, 2026-12-18. */
+  onOpenInside?: (entry: Entry) => void;
+  /** The disk's name as shown: an inner disk's file and where it was, else its saved name. */
+  diskLabel?: string;
   notify: (message: string, intent?: "success" | "error" | "info") => void;
 }
 
@@ -200,6 +209,8 @@ export function FolderView(props: Props) {
 
   // The right-click menu: the entries it applies to, and where it opened.
   const [menu, setMenu] = useState<{ entries: Entry[]; at: MenuPoint } | null>(null);
+  // The file viewer's entry (the owner's request of 2026-12-18)
+  const [viewing, setViewing] = useState<Entry | null>(null);
 
   const downloadVariant = async (entry: Entry, variant: "slack" | "record-slack", what: string) => {
     try {
@@ -232,6 +243,16 @@ export function FolderView(props: Props) {
         {one && one.kind === "dir" && !one.stream && (
           <MenuItem icon={<FolderOpen16Regular />} onClick={() => props.onNavigate(one.path)}>
             Open
+          </MenuItem>
+        )}
+        {one && (one.kind === "file" || one.stream) && (
+          <MenuItem icon={<DocumentSearch16Regular />} onClick={() => setViewing(one)}>
+            View
+          </MenuItem>
+        )}
+        {one && one.kind === "file" && !one.stream && props.onOpenInside && CONTAINER.test(one.name) && (
+          <MenuItem icon={<FolderOpen16Regular />} onClick={() => props.onOpenInside?.(one)}>
+            Open inside
           </MenuItem>
         )}
         {one && (one.kind !== "dir" || one.stream) && (
@@ -437,7 +458,7 @@ export function FolderView(props: Props) {
         <Breadcrumb size="small" aria-label="Location">
           <BreadcrumbItem>
             <BreadcrumbButton icon={<HardDrive20Regular />} onClick={() => props.onNavigate("/")} current={atRoot}>
-              {tab.disk} / {volumeTitle}
+              {props.diskLabel ?? tab.disk} / {volumeTitle}
             </BreadcrumbButton>
           </BreadcrumbItem>
           {segments.map((segment, i) => {
@@ -572,6 +593,10 @@ export function FolderView(props: Props) {
         <ContextMenuAt at={menu?.at ?? null} onClose={() => setMenu(null)} label="Item actions">
           {menu && <ItemActions />}
         </ContextMenuAt>
+        {viewing && (
+          <FileViewer disk={tab.disk} volume={tab.volume} entry={viewing} onClose={() => setViewing(null)}
+            notify={(text, kind) => notify(text, kind)} />
+        )}
       </div>
       <div className="statusbar" role="status">
         {!error && entries !== null && (

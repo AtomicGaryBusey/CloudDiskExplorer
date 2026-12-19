@@ -43,7 +43,7 @@ import { BookmarkDialog, NotesDialog, type BookmarkRequest } from "./CaseDialogs
 import { CaseMenu } from "./CaseManage";
 import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type UnlockRequest } from "./Dialogs";
 import { DiskOverview } from "./DiskOverview";
-import { ExplorerTree, type DiskState } from "./ExplorerTree";
+import { ExplorerTree, innerLabel, type DiskState } from "./ExplorerTree";
 import { FolderView, type FolderTabState } from "./FolderView";
 import { baseName, printable } from "./format";
 import { PropertiesPane, type PropertiesTarget } from "./PropertiesPane";
@@ -290,6 +290,22 @@ function Explorer() {
     setActiveId(tab.id);
   };
 
+  // A file opened as a disk of its own (the owner's request of 2026-12-18): listed with the other disks (the tree names
+  // it by the file and where it was), and its volume opened when it has one, else its overview.
+  const openInside = async (disk: string, volume: string, entry: Entry) => {
+    try {
+      const opened = await api.openInner(disk, volume, entry.path);
+      await loadDisks();
+      loadDisk(opened.name);
+      const volumes = opened.volumes ?? [];
+      if (volumes.length === 1) openFolder(opened.name, volumes[0].label, "/");
+      else openDisk(opened.name);
+      notify(`Opened ${entry.name} as a disk`, "success");
+    } catch (e) {
+      notify(`Could not open ${entry.name} inside: ${e instanceof Error ? e.message : e}`, "error");
+    }
+  };
+
   const openDisk = (disk: string) => {
     if (!(disk in diskInfo) || "error" in (diskInfo[disk] as object)) loadDisk(disk, true);
     const existing = tabs.find((t) => t.kind === "disk" && t.disk === disk);
@@ -411,8 +427,13 @@ function Explorer() {
         : { disk: activeTab.disk, volume: activeTab.volume, path: activeTab.path }
     : null;
 
+  // A disk opened inside another is shown by its file's name and where it was, not its saved name (a hash)
+  const shown = (disk: string) => {
+    const d = disks?.find((x) => x.name === disk);
+    return (d && innerLabel(d.description)) ?? disk;
+  };
   const tabTitle = (t: TabState) =>
-    printable(t.kind === "disk" ? t.disk : t.kind === "results" ? t.title : t.path === "/" ? `${t.disk} : ${t.volume}` : baseName(t.path));
+    printable(t.kind === "disk" ? shown(t.disk) : t.kind === "results" ? t.title : t.path === "/" ? `${shown(t.disk)} : ${t.volume}` : baseName(t.path));
 
   return (
     <div className="app">
@@ -600,7 +621,7 @@ function Explorer() {
                         className="tab-button"
                         role="tab"
                         aria-selected={t.id === activeId}
-                        title={printable(t.kind === "folder" ? `${t.disk} / ${t.volume}: ${t.path}` : t.kind === "results" ? t.title : t.disk)}
+                        title={printable(t.kind === "folder" ? `${shown(t.disk)} / ${t.volume}: ${t.path}` : t.kind === "results" ? t.title : shown(t.disk))}
                         onClick={() => setActiveId(t.id)}
                         onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
                       >
@@ -663,6 +684,8 @@ function Explorer() {
                       onBookmark={caseStatus?.open ? (entry) => setBookmark({ disk: t.disk, volume: t.volume, entry }) : undefined}
                       onBuildIndex={() => buildIndex(t.disk, t.volume)}
                       onAnalyze={(kind) => requestAnalysis(t.disk, t.volume, kind)}
+                      onOpenInside={(entry) => openInside(t.disk, t.volume, entry)}
+                      diskLabel={shown(t.disk)}
                       notify={notify}
                     />
                   )}

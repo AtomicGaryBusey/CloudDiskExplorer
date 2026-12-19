@@ -707,6 +707,10 @@ export const api = {
         ...(entry.deleted && entry.ref === null ? { deleted: true } : {}),   // not the live file at its path
       })
     ).data.ticket,
+  /** Open a file of a volume (a disk image or an archive) as a disk of its own, for browsing (POST .../open-inner):
+   *  `inner:DISK#VOLUME:PATH`, kept until the server stops or it is removed. Its name and volumes. */
+  openInner: async (disk: string, volume: string, path: string) =>
+    (await call<DiskInfo & { name: string }>("POST", `${volBase(disk, volume)}/open-inner`, { path })).data,
   /** Start an analysis on a volume, or (volume null) a disk-level one such as pageranges. */
   startAnalysis: async (disk: string, volume: string | null, kind: AnalysisKind, body: Record<string, unknown>) =>
     (
@@ -842,6 +846,8 @@ export interface Settings {
   /** For a web source with no strong version marker: give bytes already read again without asking the source
    *  (off in a fresh install: every read asks the source). */
   reuse_unversioned_reads: boolean;
+  /** The file viewer's cap in bytes: 8 MiB in a fresh install, 1 to 100 MiB (the owner's choice, 2026-12-18). */
+  viewer_max_bytes: number;
 }
 
 export const settingsApi = {
@@ -857,6 +863,53 @@ export function setKnownBadAsk(ask: ((entry: Entry, message: string) => Promise<
 
 /** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. False when the
  * examiner declined to download a file matched to a known-bad hash set. */
+/** What the file viewer shows: a file's first bytes up to the viewer's cap, its whole size, and whether it was cut. */
+export interface Viewed {
+  bytes: ArrayBuffer;
+  size: number;
+  cap: number;
+  cut: boolean;
+}
+
+/** A file's first bytes for the viewer (GET .../view, recorded in an open case as "GET view"). A known-bad file asks
+ *  first, as a download does; null when the examiner declines. */
+export async function viewFile(disk: string, volume: string, entry: Entry, stream = ""): Promise<Viewed | null> {
+  const fetchView = async (confirm: boolean) => {
+    const query = new URLSearchParams({ path: entry.path, stream });
+    if (entry.ref !== null && entry.ref !== undefined) query.set("ref", String(entry.ref));
+    if (entry.deleted && (entry.ref === null || entry.ref === undefined)) query.set("deleted", "1");   // as a ticket
+    if (confirm) query.set("confirm_known_bad", "1");
+    let response: Response;
+    try {
+      response = await fetch(`${volBase(disk, volume)}/view?${query}`, { headers: { "X-Cdexp-Token": token }, cache: "no-store" });
+    } catch {
+      throw new ApiError("Cannot reach the Cloud Disk Explorer server. Is it still running?", 0, "offline");
+    }
+    if (!response.ok) {
+      let err: { error?: string; code?: string } & Record<string, unknown> = {};
+      try {
+        err = await response.json();
+      } catch {
+        // not JSON: the status alone
+      }
+      throw new ApiError(err.error ?? `HTTP ${response.status}`, response.status, err.code ?? "error", null, err);
+    }
+    return {
+      bytes: await response.arrayBuffer(),
+      size: Number(response.headers.get("X-Cdexp-Size") ?? "0"),
+      cap: Number(response.headers.get("X-Cdexp-View-Cap") ?? "0"),
+      cut: response.headers.get("X-Cdexp-View-Cut") === "1",
+    };
+  };
+  try {
+    return await fetchView(false);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "known_bad" || !askKnownBad) throw e;
+    if (!(await askKnownBad(entry, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return null;
+    return await fetchView(true);
+  }
+}
+
 export async function startDownload(disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = ""):
     Promise<boolean> {
   let ticket: string;

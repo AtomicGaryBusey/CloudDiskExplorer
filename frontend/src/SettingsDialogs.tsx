@@ -9,6 +9,8 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Field,
+  SpinButton,
   Switch,
 } from "@fluentui/react-components";
 import { settingsApi, type Entry, type Settings } from "./api";
@@ -70,6 +72,22 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
             <span style={{ color: "var(--colorNeutralForeground3)" }}>
               On in a fresh install. Such files are marked known-bad in the folder view either way. Kept in Cloud
               Disk Explorer&apos;s configuration folder (gui/settings.json); with a case open, a change is recorded.
+            </span>
+            <Field label="The file viewer shows at most (MiB)">
+              <SpinButton
+                value={settings ? Math.round(settings.viewer_max_bytes / (1 << 20)) : 8}
+                min={1}
+                max={100}
+                disabled={!settings}
+                onChange={(_, d) => {
+                  const mib = d.value ?? (d.displayValue ? Number(d.displayValue) : NaN);
+                  if (Number.isInteger(mib) && mib >= 1 && mib <= 100) change({ viewer_max_bytes: mib * (1 << 20) });
+                }}
+              />
+            </Field>
+            <span style={{ color: "var(--colorNeutralForeground3)" }}>
+              8 MiB in a fresh install, from 1 to 100. A longer text or hex view shows the file&apos;s first part and
+              says so; an image larger than this is not drawn. A file over 100 MiB is downloaded, not viewed.
             </span>
             <Switch
               checked={settings?.reuse_unversioned_reads ?? false}

@@ -1234,6 +1234,17 @@ def test_renewing_an_azure_sas_refreshes_the_open_disk(server, monkeypatch):
     assert out == {"expires": "2026-12-18T12:00:00Z"} and refreshed == [("w", False)]
 
 
+def test_the_page_policy_lets_the_viewer_draw_blob_images_and_nothing_else():
+    """The file viewer draws an image from a blob URL the page's own script made (the owner's request of 2026-12-18):
+    img-src allows blob:, and no other directive does, so a blob never runs as a script, frame or object."""
+    from cdexp.gui import server as gui_server
+
+    rules = {part.split()[0]: part.split()[1:] for part in gui_server.CSP.split("; ")}
+    assert "blob:" in rules["img-src"]
+    assert [name for name, sources in rules.items() if "blob:" in sources] == ["img-src"]
+    assert rules["script-src"] == ["'self'"] and rules["default-src"] == ["'none'"]
+
+
 def test_the_file_viewer_route(server, fat_image, env):
     """The owner's request of 2026-12-18 (feature file-viewer): GET .../view gives a file's first bytes up to the
     viewer's cap (setting viewer_max_bytes: 8 MiB, 1 to 100 MiB), saying the file's size and whether it was cut; it

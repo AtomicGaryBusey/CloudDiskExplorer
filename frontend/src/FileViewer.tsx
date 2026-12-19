@@ -1,0 +1,160 @@
+// The file viewer (the owner's request of 2026-12-18): a file's first bytes, up to the viewer's cap (a setting, 1 to
+// 100 MiB), shown as text, as an image, or as a hex dump. Evidence is only shown: text goes into a <pre> as text, an
+// image is drawn from a blob with an image type the viewer sets itself (never SVG, never the file's own word), and
+// nothing from the file is run. Each view is recorded in an open case by the server ("GET view").
+import { useEffect, useMemo, useState } from "react";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Spinner,
+  Tab,
+  TabList,
+} from "@fluentui/react-components";
+import { ApiError, startDownload, viewFile, type Entry, type Viewed } from "./api";
+
+const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
+  "yaml", "yml", "reg", "bat", "cmd", "ps1", "sh", "py", "js", "css", "sql", "eml", "rtf", "url", "lst", "nfo"]);
+const IMAGES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", png: "image/png",
+  gif: "image/gif", bmp: "image/bmp", webp: "image/webp", ico: "image/x-icon" };
+const HEX_SHOWN = 64 * 1024;          // bytes drawn as hex at most: the rest of what was read is downloaded
+type Mode = "text" | "image" | "hex";
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+/** The text and the encoding it was read in: a byte order mark's, else UTF-8 where it decodes, else Windows-1252. */
+export function decodeText(bytes: Uint8Array): { text: string; encoding: string } {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+    return { text: new TextDecoder("utf-8").decode(bytes.subarray(3)), encoding: "UTF-8 (with a byte order mark)" };
+  if (bytes[0] === 0xff && bytes[1] === 0xfe)
+    return { text: new TextDecoder("utf-16le").decode(bytes.subarray(2)), encoding: "UTF-16 LE (with a byte order mark)" };
+  if (bytes[0] === 0xfe && bytes[1] === 0xff)
+    return { text: new TextDecoder("utf-16be").decode(bytes.subarray(2)), encoding: "UTF-16 BE (with a byte order mark)" };
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "UTF-8" };
+  } catch {
+    return { text: new TextDecoder("windows-1252").decode(bytes), encoding: "Windows-1252 (not valid UTF-8)" };
+  }
+}
+
+/** Offset, sixteen bytes in hex and their printable ASCII, a line each. */
+export function hexDump(bytes: Uint8Array, limit = HEX_SHOWN): string {
+  const lines: string[] = [];
+  const end = Math.min(bytes.length, limit);
+  for (let at = 0; at < end; at += 16) {
+    const row = bytes.subarray(at, Math.min(at + 16, end));
+    const hex = Array.from(row, (b) => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
+    const ascii = Array.from(row, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ".")).join("");
+    lines.push(`${at.toString(16).padStart(8, "0")}  ${hex}  ${ascii}`);
+  }
+  return lines.join("\n");
+}
+
+function sizeText(n: number): string {
+  return n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MiB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${n} bytes`;
+}
+
+export function FileViewer({ disk, volume, entry, onClose, notify }: {
+  disk: string;
+  volume: string;
+  entry: Entry;
+  onClose: () => void;
+  notify: (text: string, kind: "error" | "info") => void;
+}) {
+  const ext = extensionOf(entry.name);
+  const [viewed, setViewed] = useState<Viewed | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tooLarge, setTooLarge] = useState(false);
+  const [mode, setMode] = useState<Mode>(TEXT.has(ext) ? "text" : IMAGES[ext] ? "image" : "hex");
+  useEffect(() => {
+    let current = true;
+    viewFile(disk, volume, entry, entry.stream ?? "").then(
+      (v) => {
+        if (!current) return;
+        if (v === null) onClose();          // a known-bad file the examiner chose not to open
+        else setViewed(v);
+      },
+      (e) => {
+        if (!current) return;
+        if (e instanceof ApiError && e.code === "too_large_to_view") setTooLarge(true);
+        setError(e instanceof Error ? e.message : String(e));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [disk, volume, entry, onClose]);
+  const bytes = useMemo(() => (viewed ? new Uint8Array(viewed.bytes) : null), [viewed]);
+  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes) : null), [bytes, mode]);
+  const imageUrl = useMemo(() => {
+    // an image only where the whole file was read: a cut one would draw as broken
+    if (!viewed || mode !== "image" || viewed.cut || !IMAGES[ext]) return null;
+    return URL.createObjectURL(new Blob([viewed.bytes], { type: IMAGES[ext] }));
+  }, [viewed, mode, ext]);
+  useEffect(() => () => {
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+  }, [imageUrl]);
+
+  const download = () =>
+    startDownload(disk, volume, entry, entry.stream ?? "").then(
+      (started) => started && notify(`Downloading ${entry.name}`, "info"),
+      (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
+    );
+
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: "min(1100px, 95vw)", width: "95vw" }} aria-label={`View ${entry.name}`}>
+        <DialogBody>
+          <DialogTitle>{entry.name}</DialogTitle>
+          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {!viewed && !error && <Spinner label="Reading…" />}
+            {error && (
+              <span role="alert">
+                {tooLarge ? "This file is larger than the viewer shows (100 MiB): download it instead." : `Not shown: ${error}`}
+              </span>
+            )}
+            {viewed && (
+              <>
+                <TabList selectedValue={mode} onTabSelect={(_, d) => setMode(d.value as Mode)} size="small">
+                  <Tab value="text">Text</Tab>
+                  {IMAGES[ext] && <Tab value="image">Image</Tab>}
+                  <Tab value="hex">Hex</Tab>
+                </TabList>
+                <span data-testid="viewer-status" style={{ color: "var(--colorNeutralForeground3)" }}>
+                  {viewed.cut
+                    ? `The first ${sizeText(viewed.bytes.byteLength)} of ${sizeText(viewed.size)} (the viewer's limit, set in Settings).`
+                    : `${sizeText(viewed.size)}.`}
+                  {decoded ? ` Read as ${decoded.encoding}.` : ""}
+                  {mode === "hex" && viewed.bytes.byteLength > HEX_SHOWN ? ` Hex shows the first ${sizeText(HEX_SHOWN)}.` : ""}
+                </span>
+                {mode === "text" && decoded && (
+                  <pre data-testid="viewer-text" style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", margin: 0,
+                    fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>
+                )}
+                {mode === "image" && (imageUrl
+                  ? <img data-testid="viewer-image" src={imageUrl} alt={entry.name}
+                      style={{ maxWidth: "100%", maxHeight: "60vh", objectFit: "contain", alignSelf: "center" }} />
+                  : <span>The image is larger than the viewer&apos;s limit, so it cannot be drawn: download it, or raise the limit in Settings.</span>)}
+                {mode === "hex" && bytes && (
+                  <pre data-testid="viewer-hex" style={{ maxHeight: "60vh", overflow: "auto", margin: 0,
+                    fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{hexDump(bytes)}</pre>
+                )}
+              </>
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={download}>Download</Button>
+            <Button appearance="primary" onClick={onClose}>Close</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}

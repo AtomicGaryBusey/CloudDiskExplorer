@@ -100,7 +100,9 @@ SECURITY_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 # Fluent UI (Griffel) injects <style> elements at runtime, hence 'unsafe-inline' for styles only.
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+# img-src blob: for the file viewer's images: a blob URL is made only by the page's own script, from bytes it
+# fetched, and an <img> runs nothing (the owner's request of 2026-12-18); scripts, frames and objects stay 'self'/none
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 

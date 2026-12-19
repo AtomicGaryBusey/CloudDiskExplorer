@@ -364,6 +364,32 @@ filesystems do not show deleted entries.
 - Downloading or exporting a deleted file reads the clusters its metadata still points to. They may
   have been reused by other data, so treat the content as best effort.
 
+## Viewing a file
+
+Right-click a file and choose **View** to see it without downloading it. The viewer reads the file's first part and
+shows it in one of three ways, with tabs to switch:
+
+- **Text**: text files (`.txt`, `.log`, `.csv`, `.json`, `.xml`, `.ini` and the like), read as UTF-8 or UTF-16 where a
+  byte order mark says so, else as UTF-8 where it decodes, else as Windows-1252. The encoding used is said.
+- **Image**: `.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp` and `.ico`, drawn as an image. An image larger than the
+  viewer's limit is not drawn.
+- **Hex**: any other file, as offsets, bytes in hex and their printable characters (the first 64 KiB).
+
+The viewer shows at most 8 MiB of a file by default: **Settings** sets this from 1 to 100 MiB. A longer text or hex view
+shows the file's first part and says so. A file over 100 MiB is downloaded, not viewed. Nothing in a file is run: text
+is shown as text, and images are drawn with a type the viewer sets itself. With a case open, each view is written to
+its examination record as `GET view`, with the hash and size of what was shown. A file a hash-set job matched to a
+known-bad set asks first, as a download does.
+
+## Opening an archive or image inside a volume
+
+Right-click a file whose name says it is an archive or a disk image (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.cab`,
+`.E01`, `.vhd`, `.vhdx`, `.vmdk`, `.qcow2`, `.dmg`, `.iso`, `.img`, `.dd` and the like) and choose **Open inside**. It
+is opened as a disk of its own and listed under **Other disks** by the file's name and where it was ("inner.zip
+(inside meta)"). Its volume opens in a tab, ready to index and browse. It stays open until the GUI stops, or until it
+is removed. An archive or image inside that one opens the same way, up to four levels deep. This is the command line's
+`inner:DISK#VOLUME:PATH`, the API's `open-inner` and the MCP server's `cdexp_open_inner`.
+
 ## Downloading a file
 
 Select one file and click **Download**, double-click it, or press Enter. Your browser saves it under

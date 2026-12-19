@@ -26,6 +26,7 @@ import csv
 import glob
 import gzip
 import hashlib
+import io
 import json
 import lzma
 import os
@@ -139,6 +140,20 @@ class Sweep:
         with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
             tar.extract("zlib.aff4", img, filter="data")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
+        # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
+        from PIL import Image
+
+        made = io.BytesIO()
+        Image.new("RGB", (2, 2), (200, 30, 30)).save(made, "PNG")
+        png = made.getvalue()
+        with zipfile.ZipFile(img / "viewer.zip", "w") as z:
+            z.writestr("notes.txt", "Meeting at 10:00, café on the corner.\nSecond line.\n".encode("utf-8"))
+            z.writestr("dot.png", png)
+            z.writestr("blob.bin", bytes(range(256)) * 4)
+            nested = io.BytesIO()                       # an archive inside it, for Open inside
+            with zipfile.ZipFile(nested, "w") as inner:
+                inner.writestr("inside/hello.txt", "found inside the inner zip\n")
+            z.writestr("inner.zip", nested.getvalue())
         self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text(encoding="utf-8"))["password"]
         self.chain = (chain / "child" / newest, chain / "vms")
         return {"meta": str(img / "ntfs-meta.img"), "history": str(img / "history.vhd"), "emoji": str(img / "emoji.img"),
@@ -148,6 +163,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
+                "viewer": str(img / "viewer.zip"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -204,7 +220,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -245,6 +261,60 @@ class Sweep:
         return [m.inner_text().strip() for m in page.get_by_role("menuitem").all() if m.is_visible()]
 
     # -- the steps ---------------------------------------------------------------------------------------------
+
+    def step_viewer(self, page):
+        """The file viewer (the owner's request of 2026-12-18): View on a file's menu shows text with its encoding, an
+        image drawn, and a hex dump of anything else; nothing in the file runs."""
+        self.open_volume(page, "viewer")
+
+        def view(name):
+            page.get_by_text(name, exact=True).first.click(button="right")
+            page.wait_for_timeout(300)
+            page.get_by_role("menuitem", name="View").first.click()
+            page.wait_for_timeout(1200)
+            return page.get_by_role("dialog", name=f"View {name}")
+
+        dialog = view("notes.txt")
+        text = dialog.get_by_test_id("viewer-text")
+        self.record("viewer", "a text file is shown as text, its encoding said",
+                    text.count() == 1 and "café on the corner" in text.inner_text()
+                    and "Read as UTF-8" in dialog.get_by_test_id("viewer-status").inner_text())
+        self.shot(page, "viewer-text")
+        dialog.get_by_role("button", name="Close").click()
+        dialog = view("dot.png")
+        image = dialog.get_by_test_id("viewer-image")
+        self.record("viewer", "an image is drawn", image.count() == 1
+                    and image.evaluate("img => img.complete && img.naturalWidth === 2"))
+        self.shot(page, "viewer-image")
+        dialog.get_by_role("button", name="Close").click()
+        dialog = view("blob.bin")
+        hexed = dialog.get_by_test_id("viewer-hex")
+        self.record("viewer", "another file is shown as hex and ASCII",
+                    hexed.count() == 1 and hexed.inner_text().startswith("00000000  00 01 02 03"))
+        self.shot(page, "viewer-hex")
+        dialog.get_by_role("button", name="Close").click()
+        # Open inside (the owner's request of 2026-12-18): an archive in the folder opened as a disk of its own, its
+        # tab opened, the tree naming it by the file and where it was
+        page.get_by_text("inner.zip", exact=True).first.click(button="right")
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Open inside").first.click()
+        page.wait_for_timeout(2500)
+        build = page.get_by_role("button", name="Build index")
+        if build.count():
+            build.first.click()
+            page.wait_for_timeout(3000)
+        self.shot(page, "open-inside")
+        self.record("viewer", "Open inside opens an archive in the folder as a disk, its files listed",
+                    page.get_by_text("inside", exact=True).count() > 0)
+        other = page.get_by_role("treeitem", name=re.compile("^Other disks"))
+        if other.count() and other.first.get_attribute("aria-expanded") == "false":
+            other.first.locator("> div").first.click()
+            page.wait_for_timeout(500)
+        self.record("viewer", "the tree, tab and path name it by the file and where it was",
+                    page.get_by_role("treeitem", name=re.compile(r"inner\.zip \(inside viewer\)")).count() > 0
+                    and page.get_by_role("tab", name=re.compile(r"^inner\.zip \(inside viewer\) : 0")).count() > 0
+                    and page.get_by_text("inner.zip (inside viewer) / ", exact=False).count() > 0)
+        self.shot(page, "open-inside-tree")
 
     def step_folder(self, page):
         self.open_volume(page, "meta")
@@ -1339,8 +1409,8 @@ class Sweep:
         page.get_by_text("slack.bin", exact=True).first.click(button="right")
         page.wait_for_timeout(400)
         self.shot(page, "menu-file")
-        self.record("menus", "a file's right-click menu", self.menu_items(page)[:3] ==
-                    ["Download", "Download file slack", "Download MFT record slack"])
+        self.record("menus", "a file's right-click menu", self.menu_items(page)[:5] ==
+                    ["View", "Open inside", "Download", "Download file slack", "Download MFT record slack"])
         with page.expect_download() as info:
             page.get_by_role("menuitem", name="Download file slack").click()
         path = self.out / "downloads" / f"{self.tag}-menu-{info.value.suggested_filename}"
@@ -1766,7 +1836,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

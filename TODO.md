@@ -227,6 +227,29 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 - [ ] **D-526**: sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [ ] **D-807**: the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 
+## The owner's GUI requests of 2026-12-18: a file viewer, and expansion into archives and images
+
+Done the same day, before the rest of r1218 (the owner's order): **View** (text, images, hex; the cap a setting of
+1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
+command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
+text) had these already. Left:
+- [ ] Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
+- [ ] Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
+  command line's `inner:`. A content check (file-types) could offer it for any file.
+- [ ] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format.
+
+## The MCP server's round r1219 (scored 2026-12-18; order against r1218's rest is the owner's call)
+
+Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
+~/CloudDiskExplorer-evaldata/scores/r1219/score-r1219.md (from line 273) names each run, case and call.
+- [ ] One clock verdict per session, boot gaps labelled as gaps (W10's 04-29 stretch reads both slow and fast).
+- [ ] prefetch's and browser-history's clock_corrected to use sessions and affected_windows.
+- [ ] Linux log years placed before the file's creation.
+- [ ] ext-deleted: newest generation per inode, reused-block data runs, why a slack name has no row.
+- [ ] UDF / Data Leakage items. - [ ] nonzero-map items.
+- [ ] Windows: launched merging same-named programs, logon rows, IE :Host: rows.
+- [ ] XP UserAssist and Dhcp items. - [ ] exFAT / USB items. - [ ] per_store repeating long store paths.
+
 ## The MCP server's round r1218 (scored 2026-12-18; the owner's choices the same day)
 
 Scored on the 20261217 pair: asked findings 95.5% (r1217 99.4%), every loss in the Data Leakage PC case on results read
