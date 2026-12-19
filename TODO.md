@@ -277,7 +277,8 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
   (done 2026-12-19: host named), FileZilla (done 2026-12-19: network's file-transfer finding), recycle-bin hard-link notes (done 2026-12-19: the Burn folder's reason), programs in no
   Uninstall list (done 2026-12-19: launched's ran_not_installed).
 - [ ] XP UserAssist and Dhcp items (UserAssist, Dhcp vendor and prefetch done in r1218's; setupapi's reason done
-  2026-12-19; left: XP setupapi.log not parsed, no USBSTOR in the one XP image; Dhcp tied to an adapter, done 2026-12-19). - [ ] exFAT / USB items. - [x] per_store repeating long store paths: the MCP server shortens them in its replies (82f6669,
+  2026-12-19; left: XP setupapi.log not parsed, no USBSTOR in the one XP image; Dhcp tied to an adapter, done 2026-12-19). - [ ] exFAT / USB items (doc-meta's Word parts and picture-only note done 2026-12-19; mail-diff's help done;
+  left: a per-entry writer verdict). - [x] per_store repeating long store paths: the MCP server shortens them in its replies (82f6669,
   _per_store_named); cdexp keeps whole paths, which its store mapping reads (agreed 2026-12-19).
 
 Backlog (owner, 2026-12-18): the viewer's route for agents (`GET .../view` in the MCP server) waits on the

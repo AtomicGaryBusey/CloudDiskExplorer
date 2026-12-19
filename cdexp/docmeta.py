@@ -243,6 +243,21 @@ def _word_preview(data: bytes, found: dict, preview_chars: int | None = None) ->
     except (wordtext.WordTextError, struct.error) as exc:
         found["text_note"] = f"no text preview: {exc}"
         return
+    if not text:
+        # the text a .doc keeps outside its main text: headers and footers, text boxes, notes (the MCP server's round
+        # r1219: NGDC_blank.doc's 7 words were in one), each part named, the main text being empty
+        try:
+            parts = wordtext.part_texts(streams["WordDocument"], streams)
+        except (wordtext.WordTextError, struct.error):
+            parts = {}
+        if parts:
+            from .mailstore import PREVIEW, preview
+
+            found["text_preview"] = preview("\n".join(f"[{name}] {said}" for name, said in parts.items()),
+                                            preview_chars or PREVIEW)
+            found["text_note"] = ("the main text is empty: text_preview is the text of the document's "
+                                  + ", ".join(parts) + ", each marked by its part")
+            return
     if text:
         from .mailstore import PREVIEW, preview
 
@@ -251,6 +266,17 @@ def _word_preview(data: bytes, found: dict, preview_chars: int | None = None) ->
         # where its text is, when it has some: `words` and `characters` beside an empty main text read as a
         # contradiction (the cdexp MCP server's round r1113: NGDC_blank.doc, words 7 and characters 45)
         elsewhere = wordtext.other_parts(streams["WordDocument"])
+        try:
+            pictures = wordtext.pictures_only(streams["WordDocument"], streams)
+        except (wordtext.WordTextError, struct.error):
+            pictures = []
+        if pictures and not elsewhere:
+            # the main text is pictures only, and no other part holds text: said so, Word's counts explained
+            found["text_note"] = ("no text preview: the document's main text is only " + ", ".join(pictures)
+                                  + ", with no text of its own, and no header, footer, text box or note holds "
+                                    "any; words and characters are the counts Word last stored in its properties, "
+                                    "which can count a picture field's code (INCLUDEPICTURE ...), not text shown")
+            return
         found["text_note"] = ("no text preview: the document's main text is empty (read, and no characters in it; "
                               "pictures, text boxes, headers and footers are not its main text and are not read)"
                               + ("; it holds text elsewhere, by its own counts: " + ", ".join(

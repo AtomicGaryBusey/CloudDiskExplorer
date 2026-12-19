@@ -115,3 +115,26 @@ def test_crafted_piece_tables_and_fields_cost_little():
     big = "y" * (wordtext.MAX_CHARS + 500)
     word, tables = _doc([(big, True, 0)], len(big))
     assert len(wordtext.raw_text(word, tables)) == wordtext.MAX_CHARS
+
+
+def test_text_outside_the_main_text_and_a_picture_only_document():
+    """The MCP server's round r1219 (the USB case): NGDC_blank.doc gave no preview, and its 7 words were taken to be in a
+    header or text box. Its main text is one INCLUDEPICTURE field and no part holds text: doc-meta says that. A
+    document that does keep text in its headers or text boxes gives it, each part named."""
+    picture = '\x13 INCLUDEPICTURE "Image_0" \\* MERGEFORMAT \x14\x01\x15\r\r\r\t\t\r\r'
+    word, tables = _doc([(picture, True, 0)], len(picture))
+    assert wordtext.pictures_only(word, tables) == ["a linked picture (Image_0)"]
+    assert wordtext.part_texts(word, tables) == {}
+    word, tables = _doc([("\x01\r", True, 0)], 2)
+    assert wordtext.pictures_only(word, tables) == ["an embedded picture or object"]
+    word, tables = _doc([("Real text\r", True, 0)], 10)
+    assert wordtext.pictures_only(word, tables) == []
+    # main text empty; a header (ccpHdd at 0x54) and a text box (ccpTxbx at 0x64) hold text after it
+    body, header, box = "\r", "Confidential header\r", "Box words\r"
+    word, tables = _doc([(body + header + box, True, 0)], len(body))
+    word = bytearray(word)
+    struct.pack_into("<I", word, 0x54, len(header))
+    struct.pack_into("<I", word, 0x64, len(box))
+    assert wordtext.part_texts(bytes(word), tables) == {"headers and footers": "Confidential header",
+                                                        "text boxes": "Box words"}
+    assert wordtext.text(bytes(word), tables) is None                       # the main text alone, as before

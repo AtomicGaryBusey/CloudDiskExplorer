@@ -85,15 +85,21 @@ def pieces(word: bytes, tables: dict[str, bytes]) -> tuple[list[tuple[int, int, 
     return found, ccp_text
 
 
-def raw_text(word: bytes, tables: dict[str, bytes]) -> str:
-    """The main document's characters, control characters and all, at most MAX_CHARS."""
+def raw_text(word: bytes, tables: dict[str, bytes], start: int = 0, stop: int | None = None) -> str:
+    """The main document's characters (or, with start and stop, those CPs of the document's whole text), control
+    characters and all, at most MAX_CHARS."""
     found, ccp_text = pieces(word, tables)
-    end = min(ccp_text, MAX_CHARS)
+    stop = ccp_text if stop is None else stop
+    end = min(stop, start + MAX_CHARS)
     out, total = [], 0
     for first, last, place, compressed in found:
-        if first >= end or total >= end:
+        if first >= end or total >= end - start:
             break
-        count = min(last, end, first + end - total) - first     # the cap holds in all, whatever the pieces claim
+        if last <= start:
+            continue
+        place += (max(first, start) - first) * (1 if compressed else 2)
+        first = max(first, start)
+        count = min(last, end, first + (end - start) - total) - first   # the cap holds in all, whatever pieces claim
         if count <= 0:
             continue
         total += count
@@ -151,6 +157,49 @@ def other_parts(word: bytes) -> dict:
     if len(word) < 0x6C:
         return {}
     return {name: count for offset, name in OTHER_PARTS if 0 < (count := _u32(word, offset)) < 1 << 30}
+
+
+def pictures_only(word: bytes, tables: dict[str, bytes]) -> list[str]:
+    """The pictures a main text with no text of its own holds (INCLUDEPICTURE fields' sources, "an embedded picture or
+    object" for each 0x01 placeholder), or [] where it has text or none of those (the MCP server's round r1219:
+    NGDC_blank.doc's main text is one INCLUDEPICTURE field, read as "text in a header or text box")."""
+    import re as _re
+
+    raw = raw_text(word, tables)
+    if clean(raw).strip():
+        return []
+    found = [f"a linked picture ({m.group(1)[:200]})"
+             for m in _re.finditer(r'INCLUDEPICTURE\s+"([^"\x13-\x15]{0,400})"', raw[:MAX_CHARS])][:20]
+    loose = raw.count("\x01") - len(found)
+    if loose > 0:
+        found.append(f"{loose} embedded picture(s) or object(s)" if loose > 1 else "an embedded picture or object")
+    return found
+
+
+# The parts after the main text, in the order MS-DOC lays them out in one sequence of CPs (FibRgLw97: ccpFtn, ccpHdd,
+# ccpMcr, ccpAtn, ccpEdn, ccpTxbx, ccpHdrTxbx), each count at this offset of the FIB
+PART_ORDER = ((0x50, "footnotes"), (0x54, "headers and footers"), (0x58, None), (0x5C, "comments"),
+              (0x60, "endnotes"), (0x64, "text boxes"), (0x68, "text boxes of headers"))
+
+
+def part_texts(word: bytes, tables: dict[str, bytes]) -> dict[str, str]:
+    """{part: its text as Word shows it} of the parts after the main text that hold any (the MCP server's round r1219:
+    NGDC_blank.doc's 7 words were in such a part, and doc-meta read the main text alone). Each part's range follows
+    the one before it; a count past the document's text stops the walk."""
+    if len(word) < 0x6C:
+        return {}
+    _, ccp_text = pieces(word, tables)
+    at, out = ccp_text, {}
+    for offset, name in PART_ORDER:
+        count = _u32(word, offset)
+        if count <= 0 or count >= 1 << 30:
+            continue
+        if name is not None:
+            said = clean(raw_text(word, tables, at, at + count))
+            if said.strip():
+                out[name] = said.strip()
+        at += count
+    return out
 
 
 def text(word: bytes, tables: dict[str, bytes]) -> str | None:

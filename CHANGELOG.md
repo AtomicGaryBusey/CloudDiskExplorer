@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### doc-meta: a .doc's text outside its main text, and a picture-only document said (r1219, 2026-12-19)
+- **Added:** where a .doc's main text is empty, text_preview gives the text of its headers and footers, text
+  boxes and notes, each marked by its part. Where the main text is only pictures, text_note says so, naming an
+  INCLUDEPICTURE field's source. The MCP server's round r1219: NGDC_blank.doc's 7 words were taken to be in a
+  header or text box; its main text is one INCLUDEPICTURE field (Image_0) and no part holds text.
+
 ### network: FileZilla's servers and last tabs (r1219, 2026-12-19)
 - **Added:** each FileZilla profile is a `network` finding (`system` `file-transfer`): the servers it connected to
   and saved (host, port, protocol, user, logon type, whether a password is stored; never its value) and its tabs
