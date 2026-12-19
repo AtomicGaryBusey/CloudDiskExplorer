@@ -225,6 +225,7 @@ def run_journal(session, opts, log) -> Result:
 
     def rows():
         listed = 0
+        by_ref: dict = {"own": 0, "children": 0, "folder": False}
         try:
             left: dict = {}
             for record in reader(session.volume, session.disk, log, Counter()):
@@ -294,6 +295,11 @@ def run_journal(session, opts, log) -> Result:
                 if rules and not record.rules:
                     continue
                 tally.add(record)
+                if segment is not None:     # its own records, and its children's (records whose parent it is)
+                    own = record.ref[0] == segment and (sequence is None or record.ref[1] == sequence)
+                    by_ref["own" if own else "children"] += 1
+                    if own and record.attributes & journal.DIRECTORY:
+                        by_ref["folder"] = True
                 if opts.summary:
                     continue
                 listed += 1
@@ -325,6 +331,18 @@ def run_journal(session, opts, log) -> Result:
                                 f"renamed onto it")
         if versions[4]:
             result.notes.append(f"{versions[4]} range-tracking records (version 4) not listed")
+        if segment is not None and not refs:
+            # the records of the file itself and of the files in it, counted apart (the MCP server's round r1220: a
+            # folder's ref gave its own 3 records, and none of its files', with no word whether it was empty or the
+            # filter does not take children)
+            shown_ref = f"{segment}-{sequence}" if sequence is not None else str(segment)
+            result.summary["ref_records"] = {"own": by_ref["own"], "children": by_ref["children"]}
+            result.notes.append(
+                f"--ref {shown_ref}: {by_ref['own']} record(s) of the {'folder' if by_ref['folder'] else 'file'} "
+                f"itself, {by_ref['children']} of files in it (records whose parent it is)"
+                + (": no file was made in it, renamed into or out of it, or deleted from it while the journal kept "
+                   "the records it has now, as far as these filters show" if by_ref["folder"] and not
+                   by_ref["children"] else ""))
         if not opts.summary:
             result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
                                 + (f" ({len(rules)} rules)" if rules else ""))

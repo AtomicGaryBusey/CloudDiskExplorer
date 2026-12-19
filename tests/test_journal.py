@@ -735,3 +735,21 @@ def test_a_short_v3_record_and_a_page_across_two_runs_are_handled():
     volume = types.SimpleNamespace(fs=fs, is_contiguous=False)
     found = [r.name for r in journal.read(volume, None, lambda m: None, Counter())]
     assert found == ["f" * 1470, "across.txt"]
+
+
+def test_a_refs_own_records_and_its_childrens_are_counted_apart(env, image, capsys):
+    """The MCP server's round r1220: --ref of a folder gave its own 3 records and none of its files', with no word
+    whether it was empty or the filter does not take children. The note counts the two apart."""
+    renamed = _csv(capsys, str(image), "--name", "g1000.txt", "--reason", "RENAME_NEW_NAME")
+    folder, file_ref = renamed[0]["parent"], renamed[0]["file"]
+    cli.main(["journal", str(image), "--ref", folder])
+    out = capsys.readouterr()
+    rows = list(csv.DictReader(io.StringIO(out.out)))
+    children = sum(1 for r in rows if r["parent"] == folder)
+    own = sum(1 for r in rows if r["file"] == folder)
+    assert children and f"--ref {folder}: {own} record(s) of the " in out.err
+    assert f", {children} of files in it (records whose parent it is)" in out.err
+    assert "no file was made in it" not in out.err
+    cli.main(["journal", str(image), "--ref", file_ref])
+    err = capsys.readouterr().err
+    assert f"--ref {file_ref}: " in err and "of the file itself" in err

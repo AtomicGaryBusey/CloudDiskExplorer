@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### journal: --ref counts the file's own records and its children's apart (r1220, 2026-12-19)
+- **Added:** with `--ref`, a note and the summary's `ref_records` count the records of the file itself and of the
+  files in it (records whose parent it is); a folder with none says no file was made, renamed or deleted in it.
+  The MCP server's round r1220: a folder's ref gave its own 3 records and nothing to tell an empty folder from a
+  filter that does not take children.
+
 ### diff: a file made and moved between the two sides is added, not moved (r1220, r1221; 2026-12-19)
 - **Changed:** a file not in A, made and moved before B (a deleted entry in B at its old path), is an `added` row
   keeping `from` and the move's detail, counted in the summary's `added_then_moved`, not `moved`, which read as a
