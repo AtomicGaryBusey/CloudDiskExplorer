@@ -9325,8 +9325,10 @@ def run_sqlite(session, opts, log) -> Result:
     return _simple_result("sqlite", SQLITE_COLUMNS, rows)
 
 
-NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset", "live_bytes", "not_live", "not_live_ranges"]
+NONZERO_COLUMNS = ["offset", "length", "end", "disk_offset", "first_bytes_type", "live_bytes", "not_live",
+                   "not_live_ranges", "not_live_first_bytes"]
 MAX_NOT_LIVE_RANGES = 256       # a run's not-live ranges listed in its row (all are counted)
+MAX_NOT_LIVE_TYPED = 16         # a run's not-live ranges whose first bytes are matched against known formats
 
 
 def run_nonzero_map(session, opts, log) -> Result:
@@ -9380,6 +9382,34 @@ def run_nonzero_map(session, opts, log) -> Result:
         raise SystemExit(f"nonzero-map: {exc}")
 
     live_total, cut_ranges = [0], [0]
+    from . import filetype
+
+    def first_bytes(at: int, length: int) -> str | None:
+        """What the bytes at `at` begin with, by the formats file-types knows (the MCP server's round r1218: the
+        unplaced runs were untyped): a format's signature, "text", or None when nothing matches. A run starts at a
+        non-zero block, which can begin with zero sectors (a volume that does not start on a block of the scan):
+        those are skipped, and the match is said with where it is, "PNG image (at +3584)"."""
+        try:
+            volume.fh.seek(at)
+            block = volume.fh.read(min(length, granularity))
+        except (OSError, ValueError):
+            return None
+        skip = next((o for o in range(0, len(block), 512) if any(block[o:o + 512])), None)
+        if skip is None:
+            return None
+        start, left = at + skip, length - skip
+
+        def read(offset, n):
+            n = max(0, min(n, left - offset))
+            volume.fh.seek(start + offset)
+            return volume.fh.read(n)
+        try:
+            found = filetype.identify(read, left)
+        except (OSError, ValueError):
+            return None
+        if not found:
+            return None
+        return found["type"] + (f" (at +{skip})" if skip else "")
 
     def rows(result):
         item = head
@@ -9388,7 +9418,7 @@ def run_nonzero_map(session, opts, log) -> Result:
                 totals = item
                 break
             offset, length = item
-            in_live = gaps = gap_count = None
+            in_live = gaps = gap_count = typed = None
             if table is not None:
                 # where, not only how much: the parts of the run in no live file, as OFFSET+LENGTH of the volume
                 # (asked by the MCP server, 2026-11-12: with the total alone its "not recovered and not live" was
@@ -9404,9 +9434,12 @@ def run_nonzero_map(session, opts, log) -> Result:
                 gap_count = len(holes)
                 cut_ranges[0] += max(0, gap_count - MAX_NOT_LIVE_RANGES)
                 gaps = ";".join(f"{o}+{n}" for o, n in holes[:MAX_NOT_LIVE_RANGES])
+                typed = ";".join(f"{o}+{n}: {kind}" for o, n in holes[:MAX_NOT_LIVE_TYPED]
+                                 if (kind := first_bytes(o, n))) or None
             yield {"offset": offset, "length": length, "end": offset + length,
-                   "disk_offset": place + offset if place is not None else None, "live_bytes": in_live,
-                   "not_live": gaps, "not_live_ranges": gap_count}
+                   "disk_offset": place + offset if place is not None else None,
+                   "first_bytes_type": first_bytes(offset, length), "live_bytes": in_live,
+                   "not_live": gaps, "not_live_ranges": gap_count, "not_live_first_bytes": typed}
             item = next(found)
         result.summary.update(volume_size=volume.size, volume_disk_offset=place, scanned_from=start,
                               min_run=min_run, granularity=granularity, **totals)
@@ -9418,7 +9451,10 @@ def run_nonzero_map(session, opts, log) -> Result:
             f"volume's" + (f"; disk_offset adds its place on the disk, {place}" if place is not None else
                            " (it is not one range of the disk: no disk_offset)")
             + ". A zero block says only that its bytes are zero: unwritten, wiped, and a file's own zeros read "
-              "alike")
+              "alike. first_bytes_type is what a run's first bytes match among the formats file-types knows (a "
+              "signature, or text), empty when none: it says what begins there, not what the whole run is"
+            + (f"; not_live_first_bytes does the same for each of a run's first {MAX_NOT_LIVE_TYPED} not-live ranges "
+               f"that match one, as OFFSET+LENGTH: TYPE" if table is not None else ""))
         if no_extents:
             result.summary.update(live=False, live_not_available=volume.fs_type or "no file system")
             result.notes.append(

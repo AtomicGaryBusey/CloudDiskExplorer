@@ -5525,6 +5525,12 @@ boot sector), so a volume of mostly zeros gives a short map that says what it le
 (default 1000) are given; the scan stops there, and the summary's `next_offset` and a note give the `--start` to go
 on from. Numbers are decimal, or hex with `0x`. `-v at:OFFSET` maps a range the partition table does not list.
 
+Each run's `first_bytes_type` is what its first bytes match among the formats `file-types` knows (a signature, or
+`text`), empty when none: what begins there, not what the whole run is. Zero sectors at a run's start are skipped
+and the match says where it is (`PNG image (at +3584)`). With `--live`, `not_live_first_bytes` does the same for each
+of a run's first 16 not-live ranges that match one, as `OFFSET+LENGTH: TYPE` joined by `;`. On the Data Leakage PC,
+two of the first 30 runs begin with a Windows executable; file system structures match none.
+
 `--live` adds `live_bytes` to each run: how much of it lies in the extents of live files, and of folders' own
 blocks on NTFS, UDF, ext, XFS, FAT and exFAT (FAT12 and FAT16's root its fixed region; elsewhere a folder's blocks
 count as in no live file; a file's blocks count whole, its slack included; an APFS or HFS+ folder has no blocks of its

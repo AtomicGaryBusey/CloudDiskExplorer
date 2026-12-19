@@ -733,3 +733,29 @@ def test_live_gives_no_live_files_data_as_in_no_file_on_ntfs_and_ext(env, tmp_pa
         assert not found, f"live files' blocks given as in no live file, at {found[:5]}"
     finally:
         disk.close()
+
+
+def test_a_runs_first_bytes_are_typed(env, fat_image, tmp_path, capsys):  # noqa: F811
+    """The MCP server's round r1218: nonzero-map's runs in no live file were untyped. Each run's first bytes, and with
+    --live each not-live range's, are matched against the formats file-types knows; what begins there, said as such."""
+    import shutil
+
+    image = tmp_path / "planted.img"
+    shutil.copyfile(fat_image, image)
+    size = image.stat().st_size
+    at = size - (128 << 10)                 # the volume's last clusters, which no file of the fixture holds
+    png = bytes.fromhex("89504e470d0a1a0a0000000d") + b"IHDR" + bytes(range(1, 256)) * 400
+    with open(image, "r+b") as fh:
+        fh.seek(at)
+        fh.write(png[:96 << 10])
+    cli.main(["nonzero-map", "--live", "--min-run", "65536", "--format", "json", str(image)])
+    out = capsys.readouterr()
+    rows = [json.loads(line) for line in out.out.splitlines()]
+    planted = next(r for r in rows if r["offset"] <= at - (r["disk_offset"] - r["offset"]) < r["end"])
+    skip = at - planted["disk_offset"]     # the volume starts at byte 512: its 4 KiB blocks are not the disk's
+    assert planted["live_bytes"] == 0 and 0 < skip < 4096
+    assert planted["first_bytes_type"] == f"PNG image (at +{skip})"
+    assert planted["not_live_first_bytes"] == f"{planted['offset']}+{planted['length']}: PNG image (at +{skip})"
+    big = next(r for r in rows if r is not planted)
+    assert "PNG" not in (big["first_bytes_type"] or "")
+    assert "what begins there, not what the whole run is" in out.err

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### nonzero-map: what each run begins with (r1218, 2026-12-18)
+- **Added:** `first_bytes_type`, what a run's first bytes match among the formats file-types knows, and with
+  `--live` `not_live_first_bytes`, the same for each of a run's first 16 not-live ranges. Leading zero sectors
+  are skipped and the match says where (`PNG image (at +3584)`). It says what begins there, not what the run is.
+  The MCP server's round r1218: the runs in no live file were untyped.
+
 ### udf-history: when each entry left the tree (r1218, 2026-12-18)
 - **Added:** `last_named` and `removed` columns: the modified time (and offset) of the parent folder's latest
   version that still names an entry, and of the next one, the first that does not. Writing that version is the

@@ -271,7 +271,7 @@ ahead of the engineering review's remaining lows, and AWS listing shared snapsho
 - [ ] **Windows:** launched merging same-named programs and its progress; prefetch `files` filter; a reused-clusters
   warning on a deleted @ref; HACKPLANET paired only by portable_devices; ps-history lines tied to no run.
 - [ ] **Data Leakage disks** (fat-orphans' count split, 2026-12-18; EWF 0x11 declined: libewf's format documentation does not name it, and cdexp says so rather than guess): EWF media 0x11; UDF counts (done 2026-12-18: live counts beside the recorded ones); fat-orphans' count wording; check-disk zeros; UDF folder
-  deletion times (done 2026-12-18: udf-history `removed`); nonzero-map types; owner notes; burns' time against the Recycle Bin's.
+  deletion times (done 2026-12-18: udf-history `removed`); nonzero-map types (done 2026-12-18: first_bytes_type, not_live_first_bytes); owner notes; burns' time against the Recycle Bin's.
 - [ ] **Hacking Case:** XP UserAssist count offset; shim rows' empty paths; prefetch path for CD programs; Dhcp MAC
   vendors; a per-session IRC summary.
 - [ ] **USB diff and docs:** moved files hashed on one side; Recycle Bin user on removable media; IE cookies and Cryptnet
