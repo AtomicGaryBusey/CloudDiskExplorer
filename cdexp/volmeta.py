@@ -483,6 +483,27 @@ def _both_clocks(fields: dict, key: str, when: str | None, offset: str | None) -
         fields[f"{key}_local"] = when if not offset else None
 
 
+def _udf_live_counts(volume, fields: dict, notes: list, files: int, dirs: int) -> None:
+    """The live files and directories in the tree cdexp reads (the root counted, as writers count it), beside the
+    integrity descriptor's own numbers. Deleted names are not counted: the descriptor counts what was live."""
+    entries = getattr(volume.fs, "entries", None)
+    if entries is None:
+        return
+    try:
+        listed = entries()
+    except Exception as exc:          # noqa: BLE001 - the counts are an aside; the rest of volinfo stands
+        notes.append(f"the live tree could not be counted beside the recorded counts: {exc}")
+        return
+    live_files = sum(1 for e in listed if not e.deleted and e.kind != "dir")
+    live_dirs = 1 + sum(1 for e in listed if not e.deleted and e.kind == "dir")
+    fields.update(live_files=live_files, live_directories=live_dirs)
+    if (live_files, live_dirs) != (files, dirs):
+        notes.append(f"the integrity descriptor records {files} files and {dirs} directories; the tree has "
+                     f"{live_files} live files and {live_dirs} directories (the root counted). The recorded counts are "
+                     "whatever the writer last stored, and a writer may leave them out of date: the tree's count is "
+                     "the one to use")
+
+
 def _udf(volume, fields: dict, notes: list) -> None:
     from .udf import TAG_AVDP, _tag
 
@@ -546,6 +567,10 @@ def _udf(volume, fields: dict, notes: list) -> None:
         fields.update(files=files, directories=dirs, min_udf_read=f"{min_read >> 8:x}.{min_read & 0xFF:02x}",
                       min_udf_write=f"{min_write >> 8:x}.{min_write & 0xFF:02x}",
                       max_udf_write=f"{max_write >> 8:x}.{max_write & 0xFF:02x}")
+        # files and directories are what the last writer recorded, not a count (the MCP server's round r1218: DL rm#3
+        # says 0 files with 3 live): put the live tree's count beside them, and say when they differ
+        fields["counts_from"] = "the last writer's integrity descriptor (LVID), as it recorded them"
+        _udf_live_counts(volume, fields, notes, files, dirs)
     fs = volume.fs
     starts, lengths = getattr(fs, "partition_starts", {}) or {}, getattr(fs, "partition_lengths", {}) or {}
     block = getattr(fs, "block", 2048)

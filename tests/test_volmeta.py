@@ -55,6 +55,8 @@ def test_what_else_is_read(images):
     udf = _meta(images / "udf.img")["fields"]
     assert udf["domain"] == "*OSTA UDF Compliant" and udf["udf_revision"] == "2.01"
     assert udf["recorded"].endswith("Z") and udf["files"] == 0 and udf["directories"] == 1
+    assert (udf["live_files"], udf["live_directories"]) == (0, 1)      # an empty disc: they agree, so no note
+    assert not any("the tree has" in n for n in _meta(images / "udf.img")["notes"])
     hfs = _meta(images / "hfs.img")["fields"]
     assert hfs["last_mounted_by"] == "Mac OS X (journaled)" and "journaled" in hfs["attributes"]
     assert "Z" not in hfs["created_local"]          # local time, no offset (TN1150)
@@ -434,3 +436,16 @@ def test_btrfs_subvolumes(tmp_path):
     assert (plain["fields"]["subvolume_256"], plain["fields"]["subvolume_256_state"]) == ("/archive", "read-only")
     assert (plain["fields"]["subvolume_257"], plain["fields"]["subvolume_257_state"]) == ("/home", "read-write")
     assert not any("cdexp lists the default" in note for note in plain["notes"])
+
+
+def test_udf_counts_are_the_writers_and_the_live_tree_is_counted_beside_them(tmp_path):
+    """The MCP server's round r1218 (DL rm#3): volinfo said 0 files for a disc with 3 live. The integrity descriptor's
+    counts are what its last writer stored; the live tree's counts stand beside them, with a note when they differ."""
+    image = tmp_path / "rm3.img"
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / "udf-history-rm3.img.gz").read_bytes()))
+    meta = _meta(image)
+    fields = meta["fields"]
+    assert (fields["files"], fields["directories"]) == (0, 1)
+    assert (fields["live_files"], fields["live_directories"]) == (3, 1)
+    assert "integrity descriptor" in fields["counts_from"]
+    assert any("records 0 files and 1 directories; the tree has 3 live files" in n for n in meta["notes"])

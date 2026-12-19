@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### volinfo: a UDF disc's recorded counts and its live ones (r1218, 2026-12-18)
+- **Fixed:** `files` and `directories` on a UDF volume are what the last writer stored in its integrity
+  descriptor, and were read as a count: DL rm#3 says 0 files with 3 live. `counts_from` now says where they come
+  from, `live_files` and `live_directories` give the tree's own count (the root counted), and a note says when
+  they differ. The MCP server's round r1218.
+
 ### AWS: snapshots shared with the account are listed (D-604, 2026-12-18)
 - **Added:** `aws disks` and the GUI's AWS view list snapshots another account shared with this one
   (`RestorableByUserIds=self`) after the account's own, marked shared with the owner's account ID
