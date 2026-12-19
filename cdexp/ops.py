@@ -6183,13 +6183,14 @@ def run_burns(session, opts, log) -> Result:
         for row in run_journal(session, journal_opts, lambda m: None).rows if burns else ():
             path, reasons = row.get("path") or "", row.get("reasons") or []
             found = BURN_QUEUE.search(path)
-            if found and "FILE_CREATE" in reasons and row["file"] not in created:
-                created[row["file"]] = row["time"]
-            if found and "RENAME_OLD_NAME" in reasons:
-                leaving[row["file"]] = (row["time"], found.group(1))
-            elif "RENAME_NEW_NAME" in reasons and "/$recycle.bin/" in path.lower() and row["file"] in leaving:
-                when_left, name_left = leaving.pop(row["file"])
-                binned.append((when_left, name_left, row["file"]))
+            if row.get("time") and row.get("file"):     # one with neither says nothing of when or which
+                if found and "FILE_CREATE" in reasons and row["file"] not in created:
+                    created[row["file"]] = row["time"]
+                if found and "RENAME_OLD_NAME" in reasons:
+                    leaving[row["file"]] = (row["time"], found.group(1))
+                elif "RENAME_NEW_NAME" in reasons and "/$recycle.bin/" in path.lower() and row["file"] in leaving:
+                    when_left, name_left = leaving.pop(row["file"])
+                    binned.append((when_left, name_left, row["file"]))
             if not found or "FILE_DELETE" not in reasons:
                 continue
             when = seconds(row["time"])

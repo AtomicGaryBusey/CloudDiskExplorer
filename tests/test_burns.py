@@ -120,8 +120,13 @@ def test_a_name_burned_after_a_copy_of_it_was_binned_is_said_to_be_staged_again(
         ("9-1", f"{binpath}/$RX", "19:49:00", ["RENAME_NEW_NAME"]),
         ("7-7", f"{burn}/late", "19:49:34", ["FILE_DELETE", "CLOSE"]),
     ]
+    # records with no time, or no file (the commit security review of 4ee1f3d4): skipped, never a crash
+    broken = [{"file": None, "name": "de", "path": f"{burn}/de", "time": "2015-03-24T19:48:20.0000000Z",
+               "reasons": ["RENAME_OLD_NAME"]},
+              {"file": "8-1", "name": "de", "path": f"{burn}/de", "time": None, "reasons": ["RENAME_OLD_NAME"]},
+              {"file": "8-1", "name": "$RY", "path": f"{binpath}/$RY", "time": None, "reasons": ["RENAME_NEW_NAME"]}]
     rows = _journal_rows() + [{"file": f, "name": p.rsplit("/", 1)[1], "path": p, "time": f"2015-03-24T{t}.0000000Z",
-                               "reasons": r} for f, p, t, r in extra]
+                               "reasons": r} for f, p, t, r in extra] + broken
     monkeypatch.setattr(ops, "run_journal", lambda session, opts, log: types.SimpleNamespace(rows=rows))
     monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
     result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
