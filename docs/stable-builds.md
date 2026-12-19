@@ -154,7 +154,7 @@ Commit `0feb6a516bdaa0e19b2b50a2fe1ba23adc988e0b`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,781 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261218`'s | 610 of 610 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 57 min (suite 32) |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run --jobs 2`, the real `photorec_win` | 4,779 passed, 0 failed, 0 errors, 50 skipped (the same as `stable-20261218`'s, line for line), 0 ResourceWarnings | 15 reports, all met or partly met; 159 outcomes the same | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed, 2 skipped each; both installs passed | 92 min |
-| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run --keep 100`, tag verified, in a worktree at the tag, with the Postgres hash-set tests | 4,778 passed, 0 failed, 0 errors, 43 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 610 of 610 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 190 passed each; both installs passed | 109 min |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, tag verified, in a worktree at the tag | 4,779 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261218`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
 **Its pair** is the MCP server's `mcp-stable-20261218b` (`d640281`, tag object `763d5d05`), whose tier 1 passed
