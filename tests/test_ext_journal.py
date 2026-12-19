@@ -1270,8 +1270,12 @@ def test_earlier_files_are_counted_and_can_be_left_out_and_a_folder_excluded():
     generation = struct.unpack_from("<I", data, slot + 0x64)[0]
     struct.pack_into("<I", data, slot + 0x64, generation + 1)
     struct.pack_into("<II", data, slot + 0x90, COMMIT_SEC + 10, 0)          # a newer file: the journal's is earlier
-    rows, _ = _run(data, "ext-deleted")
+    rows, result = _run(data, "ext-deleted")
     assert len(rows) == 2 and rows[0]["earlier_files_count"] == 1
+    # the inodes with most earlier files named, and the options to narrow them said (the MCP server's round r1219:
+    # one inode 16 times among 15,835 rows, and --no-earlier-files not found)
+    most = next(n for n in result.notes if n.startswith("most earlier files: "))
+    assert f"inode {facts['inode']} (1" in most and "--no-earlier-files (API no_earlier_files) gives one row" in most
     # the earlier file's row gives the folder whose block named it, as the inode's own row does (the MCP server's
     # round r1218: 37292.c's earlier-file row had parent_dir null on the web server)
     earlier = rows[1]
@@ -1279,6 +1283,7 @@ def test_earlier_files_are_counted_and_can_be_left_out_and_a_folder_excluded():
     rows, result = _run(data, "ext-deleted", no_earlier_files=True)
     assert len(rows) == 1 and rows[0]["earlier_files_count"] == 1
     assert any("1 earlier file(s) left out by --no-earlier-files" in n for n in result.notes)
+    assert not any(n.startswith("most earlier files: ") for n in result.notes)       # asked already: not said
 
 
 def test_exclude_leaves_out_an_inode_by_its_folder_or_likely_path(tmp_path):

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext-deleted: the inodes with most earlier files named, and how to see one row each (r1219, 2026-12-19)
+- **Added:** a note names the three inodes with the most earlier-file rows (their likely name where known) and
+  says `--no-earlier-files` gives one row per inode, the newest, with `earlier_files_count`, and that `--exclude`
+  and `--uid` narrow by path and owner. The MCP server's round r1219: 15,835 rows on the webserver, one inode 16
+  times, and those options, there since r1212, were not found.
+
 ### text-logs: a last-write year on a day wtmp boots in another year only, flagged (r1219, 2026-12-19)
 - **Added:** a syslog line whose year came from the file's last write, on a day wtmp records boots in other years
   only, gets a note naming them ("it may be 2016"); the year is not changed (wtmp is rotated). On the webserver,

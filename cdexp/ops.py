@@ -10794,6 +10794,7 @@ def run_ext_deleted(session, opts, log) -> Result:
     # PostgreSQL's stats files buried the web server user's files)
     uids = {int(u) for u in getattr(opts, "uids", None) or ()}
     other_owner = {"count": 0}
+    churn: list = []                # (earlier files, inode, likely path) of inodes with earlier files
     log("reading the inode tables")
     found = dict(extdeleted.scan(layout, log, notes))
     copies: dict = collections.defaultdict(list)
@@ -11249,7 +11250,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
             others = list(earlier_files(number, now))
             orphaned = bool(now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"])
-            yield {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
+            main = {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
                    "gid": now["gid"], "size": None if size is None else now["size"], "links": now["links"],
                    # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime:
                    # then `deleted` is empty and orphan_next_inode has the link, never text in a time column (the
@@ -11282,6 +11283,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "earlier_file": None,
                    "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
                    if now_names.get(number) else None, "earlier_files_count": len(others)}
+            if others:      # the inodes with most earlier files, named in a note, so a churning path can be left out
+                churn.append((len(others), number, main.get("likely_name") or main.get("folder")))
+            yield main
             if no_earlier:
                 left_out["count"] += len(others)
             else:
@@ -11316,6 +11320,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 f"copies of their inodes (another generation or creation time): listed after the "
                                 f"inode's own row, earlier_file saying so; their likely_name is live in a copy "
                                 f"committed while they held the inode")
+        if churn and not no_earlier:
+            # where they come from, and how to see one row per inode (the MCP server's round r1219: 15,835 rows, one
+            # inode 16 times, PostgreSQL's stats churn; the options to narrow them were not found)
+            top = sorted(churn, reverse=True)[:3]
+            result.notes.append(
+                "most earlier files: " + "; ".join(f"inode {n} ({k}, likely {cli._printable(str(name))})" if name
+                                                    else f"inode {n} ({k})" for k, n, name in top)
+                + ". --no-earlier-files (API no_earlier_files) gives one row per inode, the newest, with "
+                  "earlier_files_count; --exclude GLOB leaves a path out and --uid N keeps one owner's")
         for key, text in (("copies", f"more than {MAX_COPIES_PER_INODE} journal copies of the inode: the first "
                                      f"{MAX_COPIES_PER_INODE} in the journal's order were read"),
                           ("names", f"more than {MAX_COPIES_PER_INODE} logged directory entries naming it: the "
