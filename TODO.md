@@ -245,6 +245,27 @@ text) had these already. Left:
   security tests' file-link cases do (RTX, 2026-12-19).
 
 
+## The MCP server's round r1221 (scored 2026-12-19, on the deployed 20261219 pair; after r1220's rest)
+
+Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 4b of
+~/CloudDiskExplorer-evaldata/scores/r1221/score-r1221.md names each run, case and call (10 groups).
+- [ ] 1. clock-changes: a short per-session verdict table before the prose (boot, until, right / off by N s /
+  estimated / unknown); a forward set at boot worded as one (8 runs: still long or self-contradicting after r1219/r1220).
+- [ ] 2. launched: 551-700 s on W10 (151-171 in r1220): find the regression; progress per source; a stable estimate.
+- [ ] 3. text-logs: collapse masking pid and port; continuation rows' time; a low-confidence year before a gap.
+- [ ] 4. ext: slack names joined to ext-deleted's times; `deleted` precision; since_backup's old value; a service
+  account's software installed or not.
+- [ ] 5. diff: added-then-moved label; a moved file's old entry; atime-only; mtime_a/mtime_b; inner disks' order.
+- [ ] 6. exFAT: "accessed before created" with the writer named (the flag compares UTC, which macOS keeps right: told
+  the MCP session 2026-12-19 that recorded signs differing is not two clocks); a writer column.
+- [ ] 7. UDF/FAT media: ls's folder under two names; fat-orphans geometry, child count, UTC; CLI words in notes;
+  doc-meta's "looked at" count; check-disk's wipe pattern.
+- [ ] 8. Windows: SDelete renames; ps-history lines with no later Prefetch run; exif's non-image file; lnk/usb pairing
+  confidence; (search_files regex over UTF-16 is the MCP server's).
+- [ ] 9. XP: pcap's station and the WZC BSSID; service_pack null with a reason; check-archive members, times, speed.
+- [ ] 10. DL PC: search-index on_volume; system's pointer to execution evidence and compare_with's difference;
+  shellbag FAT times' basis; recycle-bin name counts; recovered mail's per-field source; RecentFileCache.bcf.
+
 ## The MCP server's round r1220 (scored 2026-12-18, on the 20261218b pair; after r1219, the owner's order)
 
 Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash slips. Section 4b of
@@ -256,7 +277,8 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [ ] diff: added-then-moved, atime-only changes, btime inside images.
 - [x] UDF removed / last_named in plain words (removal column, 2026-12-19; ls tying a folder's two names still open).
 - [x] ext slack names pointing to ext-deleted's earlier files (earlier_files, 2026-12-19).
-- [ ] Linux persistence and sudoers items. - [ ] Windows: journal ref, sqlite, SDelete, launched, burns.
+- [ ] Linux: persistence's web-root scripts (sudoers times done, d3a9561b). - [ ] Windows: journal ref, sqlite,
+  SDelete, launched, burns.
 - [ ] XP and mail items. - [ ] Media items.
 
 ## The MCP server's round r1219 (scored 2026-12-18; order against r1218's rest is the owner's call)
