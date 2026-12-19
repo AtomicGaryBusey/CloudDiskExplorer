@@ -4676,6 +4676,8 @@ cdexp launched [-v LABEL] [--format csv|json] [-o FILE] DISK
 Every program Windows recorded as run, one row each, put together from `prefetch --list --run-counts`, `execution`
 (UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at
 29 characters as Prefetch cuts it, so programs of one name in different folders are one row (`paths` lists up to 8).
+Such a row's counts are its folders' sum: `folders` counts the folders a name was seen in, `per_path` gives each
+path's own sources and runs, and a note and the summary's `joined_folders` name every row that joins more than one.
 Columns: `program`, `ran` (`yes` where Prefetch, UserAssist or BAM records a run, or a jump list shows the program
 opened files; `no run recorded` where only the Shimcache or Amcache has it: a file Windows saw, which is not a
 run, and none of the others records one),

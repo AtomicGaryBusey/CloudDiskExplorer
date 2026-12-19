@@ -784,7 +784,8 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert (cleaner["ran"], cleaner["note"], cleaner["sources"]) == ("yes", None, "jumplists shimcache")
     assert cleaner["jump_list"].startswith("CCleaner (64-bit) (computed from") and "4 entries" in cleaner["jump_list"]     # a row that stands for 4 the same
     assert not any(r["program"].startswith("CCleaner (64-bit)") for r in rows.values())     # not a row of its own
-    assert result.summary == {"programs": 4, "ran": 4, "jump_list_programs": 2, "left_out": {"userassist": 1}}
+    assert result.summary == {"programs": 4, "ran": 4, "jump_list_programs": 2, "left_out": {"userassist": 1},
+                              "joined_folders": ["Eraser.exe"]}
     # with the Uninstall keys read: the programs that ran with none named in the summary (the MCP server's round r1219:
     # bettercap, Burp Suite and SDelete on the Windows 10 image, worked out by hand from the rows)
     from cdexp import winsys
@@ -905,8 +906,13 @@ def test_launched_says_each_folders_counts_for_one_programs_name(monkeypatch):
     monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=execution, notes=[]))
     monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
     monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
-    (row,) = list(ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None).rows)
+    result = ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    (row,) = list(result.rows)
     assert row["userassist_runs"] == 7                              # the joined row's sum, as before
+    # and said, not left to a column a call may not ask for (the MCP server's round r1220): two folders, by name
+    assert row["folders"] == 2 and result.summary["joined_folders"] == [row["program"]]
+    assert any(n.startswith(f"1 row(s) join programs of one name from different folders, their counts added "
+                            f"together: {row['program']} ") for n in result.notes)
     assert row["per_path"] == ("D:\\Drivers\\Whois\\whois.exe: prefetch 3 run(s), userassist 2 run(s) | "
                                "C:\\Program Files\\Whois\\whois.exe: shimcache, userassist 5 run(s)")
 

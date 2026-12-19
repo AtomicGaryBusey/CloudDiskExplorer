@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### launched: the rows that join programs from different folders, said (r1220, 2026-12-19)
+- **Added:** a `folders` column, and a note and `summary.joined_folders` naming each row that joins programs of
+  one name from more than one folder (its counts their sum; `per_path` splits them). The MCP server's round
+  r1220: whois.exe from D:\ and C:\ read as one program, its per-path counts in a column not asked for.
+
 ### journal: --ref's counts taken before any filter (commit review, 2026-12-19)
 - **Fixed:** the `--ref` note said every record was listed without checking `--under` and other filters, and
   counted renames by RENAME_NEW_NAME, which NTFS carries onto the file's later records until it closes. It now

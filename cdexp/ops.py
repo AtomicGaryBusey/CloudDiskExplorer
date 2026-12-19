@@ -6913,7 +6913,7 @@ def _userassist_count_note(entry: dict) -> str | None:
 MAX_RAN_NOT_INSTALLED = 200     # programs launched lists as ran with no Uninstall key matching
 LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
                     "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "uninstall_entry",
-                    "uninstall_match", "sources", "paths", "per_path", "note"]
+                    "uninstall_match", "sources", "paths", "folders", "per_path", "note"]
 # Windows' known folders as UserAssist writes them, for matching a program's path to an Uninstall key's folder
 KNOWN_FOLDERS = {"{6d809377-6af0-444b-8957-a3773f02200e}": "c:\\program files",
                  "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}": "c:\\program files (x86)",
@@ -7171,6 +7171,11 @@ def run_launched(session, opts, log) -> Result:
                          "users": " | ".join(sorted(got["users"])) or None, "shimcache": got["shimcache"] or None,
                          "amcache": got["amcache"] or None, "sources": " ".join(sorted(got["sources"])),
                          "paths": " | ".join(got["paths"]) or None,
+                         # how many folders this name ran or was seen from: past 1, the row joins programs from
+                         # different folders and its counts are their sum (per_path splits them; the MCP server's
+                         # round r1220: whois.exe from D:\ and C:\ read as one program)
+                         "folders": len({p.casefold().replace("/", "\\").rsplit("\\", 1)[0]
+                                         for p in got["paths"]}) or None,
                          "per_path": _per_path_text(got["per_path"]),
                          "jump_list": None,
                          "note": None if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
@@ -7193,7 +7198,7 @@ def run_launched(session, opts, log) -> Result:
             made.append({"program": app, "ran": "yes", "last_run": got["last"], "last_run_from": "jumplists",
                          "prefetch_runs": None, "prefetch_files": None, "prefetch_first": None,
                          "userassist_runs": None, "bam_last": None, "users": " | ".join(sorted(got["users"])) or None,
-                         "shimcache": None, "amcache": None, "sources": "jumplists", "paths": None, "jump_list": None,
+                         "shimcache": None, "amcache": None, "sources": "jumplists", "paths": None, "folders": None, "jump_list": None,
                          "uninstall_entry": None, "uninstall_match": None,
                          "note": f"a jump list's program, named by its AppID ({got['entries']} entries): it opened "
                                  f"files; not joined to an executable: its AppID was not computed from one's path"})
@@ -7212,6 +7217,14 @@ def run_launched(session, opts, log) -> Result:
                     + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(loose) > MAX_RAN_NOT_INSTALLED else "")
                     + "): copied in or unpacked, portable, part of Windows or of another program, or removed after; "
                       "where each ran from is in its paths")
+        joined = sorted(r["program"] for r in made if (r.get("folders") or 0) > 1)
+        result.summary["joined_folders"] = joined[:MAX_RAN_NOT_INSTALLED]
+        if joined:
+            # said once, by name, not left to a column a call may not ask for (the MCP server's round r1220)
+            result.notes.append(
+                f"{len(joined)} row(s) join programs of one name from different folders, their counts added "
+                f"together: {', '.join(joined[:10])}{' and more' if len(joined) > 10 else ''} (summary."
+                f"joined_folders; folders counts them, per_path gives each folder's own sources and runs)")
         result.notes.append(
             "one row per program: executables joined by file name (upper-cased and cut at 29 characters, as Prefetch "
             "cuts it), so programs of one name in different folders are one row (paths lists up to "
