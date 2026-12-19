@@ -2799,6 +2799,12 @@ may log in without a password, in the same columns:
 - **rc.local command**: each command line of `/etc/rc.local`, not comments or `exit 0`.
 - **ld.so preload**: each library in `/etc/ld.so.preload`, loaded into every program: seldom used at all, and a
   known place for a rootkit's library.
+- **web script**: a script file (PHP, JSP, ASP, CGI, Perl, Python, shell) under a web root: `/var/www`, `/srv/www`,
+  `/srv/http`, `/usr/share/nginx/html`, and each `DocumentRoot` (Apache) and `root` (nginx) the enabled
+  configuration names. A web shell is a script the server runs on request, persistence that cron and systemd do not
+  show. The 25 most recently changed are listed, by the inode's change time (which a copy or `touch` does not set back),
+  and the note counts them all: on the OSDFCon webserver image, its web shell `/var/www/html/jabc/scripts/update.php`
+  (changed 2019-10-05) is first of 431. Its content is not judged: read it, or run `yara` over the root.
 - **authorized key**: each key of `~/.ssh/authorized_keys` and `authorized_keys2` of root, every `/home` folder,
   and every `/etc/passwd` account whose home is elsewhere (a service account's `/var/www`): `program` is its type
   and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its options

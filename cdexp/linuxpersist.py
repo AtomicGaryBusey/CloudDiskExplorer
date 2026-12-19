@@ -540,6 +540,56 @@ def _init(reader: Reader) -> None:
                    note="it also has script blocks: read the file with cat" if script and runs else None)
 
 
+WEB_ROOTS = ("/var/www", "/srv/www", "/srv/http", "/usr/share/nginx/html")
+WEB_CONFIGS = ("/etc/apache2/apache2.conf", "/etc/apache2/sites-enabled", "/etc/apache2/conf-enabled",
+               "/etc/httpd/conf/httpd.conf", "/etc/httpd/conf.d", "/etc/nginx/nginx.conf", "/etc/nginx/sites-enabled",
+               "/etc/nginx/conf.d")
+WEB_SCRIPT_EXTENSIONS = ("php", "php3", "php4", "php5", "php7", "phtml", "phar", "inc", "jsp", "jspx", "asp", "aspx",
+                         "cgi", "pl", "py", "sh")
+MAX_WEB_SCRIPTS = 25            # listed, the most recently changed first; the rest counted
+MAX_WEB_ROOTS = 32
+WEB_ROOT_LINE = re.compile(r"^\s*(?:DocumentRoot|root)\s+[\"']?(/[^\s\"';]+)", re.IGNORECASE)
+
+
+def _web_scripts(reader: Reader) -> None:
+    """Script files under the web roots, the most recently changed first: a web shell is a script the server runs on
+    request, so persistence that cron and systemd do not show (the MCP server's round r1220: a root-owned PHP web
+    shell under the DocumentRoot was not flagged). Its roots: the usual ones, and each DocumentRoot (Apache) and root
+    (nginx) the enabled configuration names."""
+    roots = list(WEB_ROOTS)
+    for config in WEB_CONFIGS:
+        row = reader.live(config)
+        rows = reader.children(config) if row is not None and row["kind"] == "dir" else [row]
+        for each in rows:
+            if each is None or each["kind"] != "file":
+                continue
+            for raw in (reader.text(each) or "").splitlines():
+                found = WEB_ROOT_LINE.match(raw)
+                if found and found.group(1).rstrip("/") not in roots and len(roots) < MAX_WEB_ROOTS:
+                    roots.append(found.group(1).rstrip("/") or "/")
+    roots = [r for r in dict.fromkeys(roots) if r != "/" and reader.live(r) is not None
+             and reader.live(r)["kind"] == "dir"]
+    # the outermost only: /var/www/html under /var/www is counted once
+    roots = [r for r in roots if not any(r.startswith(o + "/") for o in roots if o != r)]
+    if not roots:
+        return
+    ends = " OR ".join("lower(name) LIKE ?" for _ in WEB_SCRIPT_EXTENSIONS)
+    where = ("deleted = 0 AND kind = 'file' AND (" + " OR ".join("path LIKE ? ESCAPE '\\'" for _ in roots) + ") AND ("
+             + ends + ")")
+    escape = lambda text: text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
+    params = [escape(r) + "/%" for r in roots] + [f"%.{e}" for e in WEB_SCRIPT_EXTENSIONS]
+    total = reader.index.db.execute(f"SELECT count(*) FROM entries WHERE {where}", params).fetchone()[0]
+    if not total:
+        return
+    rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} ORDER BY coalesce(ctime, mtime) DESC, "
+                                        f"path LIMIT ?", params + [MAX_WEB_SCRIPTS]))
+    said = (f"a script under a web root ({', '.join(roots)}), run by the web server on request: where a web shell "
+            f"lands. {total} such file(s) there; the {len(rows)} most recently changed (by the inode's change time) "
+            f"are listed: look at those changed at the time of an intrusion, and read them, or run yara over the root")
+    for row in rows:
+        reader.add(row, "web script", program=row["path"], note=said)
+
+
 def _rc_local(reader: Reader) -> None:
     for path in ("/etc/rc.local", "/etc/rc.d/rc.local"):
         row = reader.live(path)
@@ -891,6 +941,7 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
     part("shell start files", lambda: _shell(reader))
     part("PAM", lambda: _pam(reader))
     part("setuid and setgid files", lambda: _setuid(reader))
+    part("web roots' scripts", lambda: _web_scripts(reader))
     for home, user in _homes(reader):
         part(f"{home} shell start files", lambda home=home, user=user: [
             _shell_file(reader, reader.live(f"{home}/{name}"), "user", user) for name in SHELL_USER])

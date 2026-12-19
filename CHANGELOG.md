@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### persistence: scripts under a Linux root's web roots (r1220, 2026-12-19)
+- **Added:** a `web script` kind: script files under the usual web roots and each Apache `DocumentRoot` or nginx
+  `root`, the 25 most recently changed (by the inode's change time), the note counting them all. The MCP server's
+  round r1220: a root-owned PHP web shell under the DocumentRoot was not flagged; on the webserver image it is now
+  the first row of 431 scripts.
+
 ### accounts: each sudoers file's times beside its rules (r1220, 2026-12-19)
 - **Added:** `sudoers_times` on Linux accounts findings, and a line per file in the CLI: each sudoers file read,
   with its modified and changed times. The MCP server's round r1220: whether /etc/sudoers had been changed was

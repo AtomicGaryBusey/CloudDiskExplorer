@@ -280,7 +280,7 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [ ] diff: added-then-moved, atime-only changes, btime inside images.
 - [x] UDF removed / last_named in plain words (removal column, 2026-12-19; ls tying a folder's two names still open).
 - [x] ext slack names pointing to ext-deleted's earlier files (earlier_files, 2026-12-19).
-- [ ] Linux: persistence's web-root scripts (sudoers times done, d3a9561b). - [ ] Windows: journal ref, sqlite,
+- [x] Linux: persistence's web-root scripts (web script, 2026-12-19); sudoers times (d3a9561b). - [ ] Windows: journal ref, sqlite,
   SDelete, launched, burns.
 - [ ] XP and mail items. - [ ] Media items.
 

@@ -501,3 +501,24 @@ def test_rows_carry_the_inode_change_time_and_the_note_points_to_accounts(tmp_pa
     assert preload["changed"] == "2023-11-14T22:13:20Z", preload
     assert ops.PERSISTENCE_COLUMNS.index("changed") == ops.PERSISTENCE_COLUMNS.index("modified") + 1
     assert any("`accounts` reads it" in n for n in result.notes)
+
+
+def test_scripts_under_the_web_roots_are_listed_the_most_recently_changed_first(tmp_path, monkeypatch):
+    """The MCP server's round r1220: a root-owned PHP web shell under the DocumentRoot was not flagged. Script files
+    under the usual web roots and each DocumentRoot (Apache) or root (nginx) the configuration names are listed, the
+    most recently changed first (the inode's change time), capped, with the count of all of them."""
+    monkeypatch.setitem(CONTENTS, "/etc/apache2/sites-enabled/000-default.conf",
+                        b"<VirtualHost *:80>\n  DocumentRoot \"/srv/site\"\n</VirtualHost>\n")
+    for path in ("/var/www/html/index.php", "/var/www/html/readme.txt", "/srv/site/shell.phtml", "/srv/site/old.php",
+                 "/srv/other/not-a-root.php"):
+        monkeypatch.setitem(CONTENTS, path, b"<?php ?>")
+    ix = _volume(tmp_path, monkeypatch)
+    for path, ctime in (("/srv/site/shell.phtml", 3), ("/var/www/html/index.php", 2), ("/srv/site/old.php", 1)):
+        ix.db.execute("UPDATE entries SET ctime = ? WHERE path = ?", (WHEN + ctime * 10**9, path))
+    monkeypatch.setattr(linuxpersist, "MAX_WEB_SCRIPTS", 2)
+    rows, notes, _ = linuxpersist.find(None, None, ix)
+    web = [r for r in rows if r["kind"] == "web script"]
+    assert [r["path"] for r in web] == ["/srv/site/shell.phtml", "/var/www/html/index.php"]
+    assert "under a web root (/var/www, /srv/site)" in web[0]["note"] and "3 such file(s) there; the 2 most recently " \
+        "changed" in web[0]["note"]
+    assert not any("web roots' scripts: not read" in n for n in notes)

@@ -5296,7 +5296,8 @@ def run_persistence(session, opts, log) -> Result:
                 result.notes.append(
                     "a Linux root: what it starts by itself and who may log in without a password. One row per cron "
                     "job, cron script, systemd unit, init script, upstart job, rc.local command, ld.so.preload "
-                    "library and SSH authorized key; schedule is a cron job's time fields, a unit's WantedBy, a "
+                    "library, SSH authorized key and web script (the web roots' most recently changed scripts, "
+                    "where a web shell lands); schedule is a cron job's time fields, a unit's WantedBy, a "
                     "script's runlevels, or an authorized key's options; disabled says whether a unit or script "
                     "is enabled; created, modified and changed (the inode's change time, which a copy or touch does "
                     "not keep as modified) are the file's own times (UTC): look first at entries written at the time "
