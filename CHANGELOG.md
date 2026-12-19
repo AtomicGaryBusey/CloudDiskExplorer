@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### recycle-bin: a record with no SID folder says where the account may be (r1218, 2026-12-18)
+- **Added:** a record in the Recycle Bin folder itself (a removable drive's, or XP's on FAT) says in its note that
+  which account deleted it is not recorded on the volume, and that it is on the computer that did, whose drive
+  letter `original_path` gives. The MCP server's round r1218: user null with nowhere to look.
+
 ### diff: a moved file made after A is compared with its old deleted entry in B (r1218, 2026-12-18)
 - **Added:** with `--hash`, a file made after side A and moved before B (no copy on side A) is compared with the
   deleted entry B keeps at its old place: `the same as its old deleted entry in B`, `differs` (its clusters may

@@ -1376,6 +1376,15 @@ def run_recycle_bin(session, opts, log) -> Result:
             loose = None if in_bin else ("the record file is not in a Recycle Bin folder (copied out of one, or "
                                          "carved and saved): user is unknown, and contents is where its item would "
                                          "be beside it")
+            if in_bin and user is None and not loose:
+                # In the Recycle Bin folder itself, no SID folder: as Windows keeps one on a FAT or exFAT removable
+                # drive. Who deleted it is not on this volume (the MCP server's round r1218: user null with only
+                # "none on removable drives" to say why, and nowhere to look)
+                loose = ("no SID folder (Windows makes none on a removable drive, and XP none on FAT): which account "
+                         "deleted it "
+                         "is not recorded on this volume. It is on the computer that did: original_path's drive "
+                         "letter was the drive's there, and that account's shortcuts, jump lists and shell bags may "
+                         "name the path")
             for item in items:
                 contents = recyclebin.contents_name(item, row["path"])
                 kind = kind_of(contents)
@@ -1400,7 +1409,8 @@ def run_recycle_bin(session, opts, log) -> Result:
         yield from rows()
         result.summary.update(record_files=len(candidates), unreadable=len(problems))
         result.notes.append(f"{len(candidates)} Recycle Bin record file(s) (INFO2, $I); deleted times are UTC; "
-                            f"user is the folder's SID (none on removable drives); an item not on the volume is "
+                            f"user is the folder's SID (none on removable drives, where Windows makes no SID folder: each such row's "
+                            f"note says where the account may be found instead); an item not on the volume is "
                             f"looked for in its shadow copies, which contents_kind names (read one as -v LABEL@vssN), "
                             f"and records only in a shadow copy are listed too, record_file naming it; "
                             f"a folder's size is that of everything in it; removed is when an item whose contents "

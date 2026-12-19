@@ -2410,7 +2410,8 @@ It reads every record file the index has, live or deleted: Windows XP and earlie
 `RECYCLER\<SID>\INFO2`, or `RECYCLED\INFO2` on FAT), and Windows Vista and later's `$I` files (one per item,
 `$Recycle.Bin\<SID>\$I...`, or `$RECYCLE.BIN\$I...` on a removable drive). Each row: `original_path`, `deleted`,
 `size`, `format` (`INFO2 v5`, `$I v1` to Windows 8.1, `$I v2` from Windows 10), `user` (the SID folder; none on a
-removable drive), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
+removable drive or XP's FAT, where the row's note says the account is not recorded on the volume and where it may
+be found: the computer that deleted it, whose drive letter `original_path` gives), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
 zeroed; the UTF-16 copy of the path still names it; a `$I` record keeps no such flag, so for it `purged` is whether
 its `$R` contents are no longer a live file or folder on the volume, and its note says so), `removed` and
 `removed_how` (when an item whose contents are gone left the bin, which no record file keeps: on NTFS, from the

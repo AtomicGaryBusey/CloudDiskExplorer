@@ -482,3 +482,32 @@ def test_a_recycled_file_with_a_name_outside_the_bin_says_so(tmp_path, monkeypat
     assert "had another name outside the bin while it lay there (a hard link): /Users/report.txt" in purged["note"]
     assert restored["other_names"] is None and "outside the bin" not in (restored["note"] or "")
     assert "other_names" in ops.RECYCLE_COLUMNS
+
+
+def test_a_bin_with_no_sid_folder_says_where_the_account_may_be(tmp_path, monkeypatch):
+    """The MCP server's round r1218 (the USB case): user and SID were null with only "none on removable drives" to say
+    why. A record in the Recycle Bin folder itself, with no SID folder, says that no account is recorded on the volume
+    and where it may be; one in a SID folder does not."""
+    i_file = (BIN / "usb-0716-$I8FAFWF.doc").read_bytes()
+    contents = {"/$RECYCLE.BIN/$I8FAFWF.doc": i_file, "/$Recycle.Bin/S-1/$IABC.txt": i_file}
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for folder in ("/$RECYCLE.BIN", "/$Recycle.Bin", "/$Recycle.Bin/S-1"):
+        parent, name = folder.rsplit("/", 1)
+        rows.append((folder, parent or "/", name, "dir", 0, 10 + len(rows), 0))
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent, name, "file", len(data), 10 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="exfat", label="0"))
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(path=None), lambda m: None)
+    found = {r["record_file"]: r for r in result.rows}
+    flat = found["/$RECYCLE.BIN/$I8FAFWF.doc"]
+    assert flat["user"] is None and flat["note"].startswith("no SID folder")
+    assert "not recorded on this volume" in flat["note"] and "drive letter" in flat["note"]
+    sid = found["/$Recycle.Bin/S-1/$IABC.txt"]
+    assert sid["user"] == "S-1" and "no SID folder" not in (sid["note"] or "")
