@@ -785,6 +785,18 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert cleaner["jump_list"].startswith("CCleaner (64-bit) (computed from") and "4 entries" in cleaner["jump_list"]     # a row that stands for 4 the same
     assert not any(r["program"].startswith("CCleaner (64-bit)") for r in rows.values())     # not a row of its own
     assert result.summary == {"programs": 4, "ran": 4, "jump_list_programs": 2, "left_out": {"userassist": 1}}
+    # with the Uninstall keys read: the programs that ran with none named in the summary (the MCP server's round r1219:
+    # bettercap, Burp Suite and SDelete on the Windows 10 image, worked out by hand from the rows)
+    from cdexp import winsys
+
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [
+        {"programs": [{"name": "Eraser 6.2", "install_location": "C:\\Program Files\\Eraser"}]}])
+    keyed = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(),
+                             lambda m: None)
+    list(keyed.rows)
+    assert keyed.summary["ran_not_installed"] == sorted([long_exe, "CCleaner64.exe", "Notepad (64-bit)"])
+    assert any(n.startswith("3 program(s) ran with no Uninstall key matching them (summary.ran_not_installed)")
+               for n in keyed.notes)
 
 
 def test_launched_names_the_uninstall_entry_or_none():

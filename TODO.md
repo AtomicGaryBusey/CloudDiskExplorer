@@ -275,7 +275,7 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
   per-file counts are the MCP server's (it agreed 2026-12-19).
 - [ ] Windows: launched merging same-named programs (done in r1218's: per_path), logon rows (done 2026-12-19: columns), IE :Host: rows
   (done 2026-12-19: host named), FileZilla, recycle-bin hard-link notes (done 2026-12-19: the Burn folder's reason), programs in no
-  Uninstall list.
+  Uninstall list (done 2026-12-19: launched's ran_not_installed).
 - [ ] XP UserAssist and Dhcp items (UserAssist, Dhcp vendor and prefetch done in r1218's; setupapi's reason done
   2026-12-19; left: XP setupapi.log not parsed, no USBSTOR in the one XP image; Dhcp tied to an adapter, done 2026-12-19). - [ ] exFAT / USB items. - [x] per_store repeating long store paths: the MCP server shortens them in its replies (82f6669,
   _per_store_named); cdexp keeps whole paths, which its store mapping reads (agreed 2026-12-19).

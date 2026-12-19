@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### launched: the programs that ran with no Uninstall key, listed (r1219, 2026-12-19)
+- **Added:** `summary.ran_not_installed`, the programs that ran with no Uninstall key matching them (up to 200),
+  and a note with the reasons that can be (copied in or unpacked, portable, part of Windows or another program,
+  removed after). On the Windows 10 image 122, bettercap, Burp Suite and SDelete among them. The MCP server's
+  round r1219: worked out by hand.
+
 ### recycle-bin: why a Burn folder's item had another name (r1219, 2026-12-19)
 - **Added:** the hard-link note of an item binned from a Burn folder says why it likely had another name: Windows
   stages a file added to a disc from the same volume as a hard link of it, so the other name is likely the file

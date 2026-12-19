@@ -6873,6 +6873,7 @@ def _userassist_count_note(entry: dict) -> str | None:
     return f"version 3: run_count is the stored count, {stored}, less the 5 Windows starts it at"
 
 
+MAX_RAN_NOT_INSTALLED = 200     # programs launched lists as ran with no Uninstall key matching
 LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
                     "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "uninstall_entry",
                     "uninstall_match", "sources", "paths", "per_path", "note"]
@@ -7163,6 +7164,17 @@ def run_launched(session, opts, log) -> Result:
         yield from made
         result.summary.update(programs=len(programs), ran=sum(1 for r in made if r["ran"] == "yes"),
                               jump_list_programs=len(apps), **({"left_out": dict(left_out)} if left_out else {}))
+        # Ran, and installed by no Uninstall key: listed (the MCP server's round r1219: worked out by hand from the
+        # rows, bettercap, Burp Suite and SDelete on the Windows 10 image); only where Uninstall keys were read
+        if uninstall:
+            loose = sorted(r["program"] for r in made if r["ran"] == "yes" and not r["uninstall_entry"])
+            result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]
+            if loose:
+                result.notes.append(
+                    f"{len(loose)} program(s) ran with no Uninstall key matching them (summary.ran_not_installed"
+                    + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(loose) > MAX_RAN_NOT_INSTALLED else "")
+                    + "): copied in or unpacked, portable, part of Windows or of another program, or removed after; "
+                      "where each ran from is in its paths")
         result.notes.append(
             "one row per program: executables joined by file name (upper-cased and cut at 29 characters, as Prefetch "
             "cuts it), so programs of one name in different folders are one row (paths lists up to "
