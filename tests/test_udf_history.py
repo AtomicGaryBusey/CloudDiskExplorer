@@ -372,3 +372,41 @@ def test_an_unrecorded_extent_reads_as_zeros_and_the_rest_follows():
     version = udfhistory.Version(offset=0, unique_id=1, is_dir=False, size=20, times={},
                                  runs=[(0, 8), (None, 4), (8, 8)], embedded=None)
     assert udfhistory.read(fs, version) == b"A" * 8 + bytes(4) + b"B" * 8
+
+
+def test_a_folder_says_when_it_left_the_tree(env, disc, capsys):
+    """The MCP server's round r1218: no deletion time per UDF folder. Each row gives the modified time of its parent's
+    latest version still naming it (last_named) and of the next, the first that does not (removed): rm#3's five
+    folders were renamed (still named) and then deleted in one later root version."""
+    rows = {r["path"]: r for r in _rows(capsys, str(disc), "--no-hash")}
+    folders = [rows[p] for p in ("/de", "/pd", "/prog", "/prop", "/tr")]
+    assert {f["removed"] for f in folders} == {"2015-03-24T20:58:06.162908928Z (@107495424)"}
+    assert {f["last_named"] for f in folders} == {"2015-03-24T20:57:03.029597952Z (@107450368)"}
+    assert all(f["last_named"] < f["removed"] for f in folders)
+    assert all(r["removed"] for r in rows.values() if r["kind"] == "file")
+    # the rename is not a removal: the last version naming /de names it "de", its old name already deleted; the next
+    # marks both deleted
+    from cdexp import udf, udfhistory
+
+    with open(disc, "rb") as fh:
+        de = next(f for f in udfhistory.history(udf.UdfFS(fh)) if f.path == "/de")
+    assert [(n, c, d) for n, c, d, _ in de.last_named.names if n in ("de", "design")] == \
+        [("design", None, True), ("de", 16, False)]
+    assert [(n, c, d) for n, c, d, _ in de.removed_by.names if n in ("de", "design")] == \
+        [("design", None, True), ("de", None, True)]
+
+
+def test_a_deleted_identifier_that_kept_its_address_is_the_removal():
+    """Not every writer clears a deleted identifier's address (Windows does, rm#3): one that keeps it still names the
+    child, deleted, and that version is the removal, not the last naming it."""
+    from cdexp.udfhistory import Version, removal
+
+    def folder(offset, names):
+        return Version(offset, 5, True, 0, {"mtime": None}, [], None, names)
+
+    first = folder(100, [("a", 7, False, True)])
+    renamed = folder(200, [("a", 7, True, True), ("b", 7, False, True)])
+    gone = folder(300, [("a", 7, True, True), ("b", 7, True, True)])       # deleted, its address kept
+    assert removal(7, {7: [(5, "a"), (5, "b")]}, {5: [first, renamed, gone]}) == (renamed, gone)
+    assert removal(7, {7: [(5, "b")]}, {5: [first, renamed]}) == (renamed, None)      # still named: not removed
+    assert removal(8, {}, {5: [first]}) == (None, None)

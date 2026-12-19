@@ -70,6 +70,11 @@ class Found:
     contents: str               # "recorded", or why not
     live_overlap: bool = False
     all_versions: list = field(default_factory=list)    # every File Entry found for it, in the order scanned
+    # When it left the tree, from its parent's versions in the order scanned (the MCP server's round r1218: no
+    # deletion time per folder): the latest that still names it (a live identifier with its unique ID), and the next,
+    # the first that does not. A rename keeps it named; a folder deleted with its parent has no removal of its own.
+    last_named: Version | None = None
+    removed_by: Version | None = None
 
 
 def _fids(data: bytes):
@@ -204,6 +209,20 @@ def live_ids(fs) -> tuple[set[int], list[tuple[int, int]]]:
     return ids, ranges
 
 
+def removal(uid: int, named: dict, by_id: dict) -> tuple[Version | None, Version | None]:
+    """The parent's latest version (in the order scanned) still naming `uid` with a live identifier, and the next one,
+    the first that does not. A deleted identifier that kept its address names it no longer: it is the removal."""
+    if uid not in named:
+        return None, None
+    parent = named[uid][-1][0]
+    mine = [v for v in by_id.get(parent, []) if v.is_dir]
+    naming = [i for i, v in enumerate(mine) if any(child == uid and not deleted for _, child, deleted, _ in v.names)]
+    if not naming:
+        return None, None
+    last = naming[-1]
+    return mine[last], (mine[last + 1] if last + 1 < len(mine) else None)
+
+
 def history(fs, log=lambda message: None) -> list[Found]:
     """Entries earlier directory versions name that the current tree does not reach, with paths and contents."""
     versions = scan(fs, log)
@@ -247,8 +266,9 @@ def history(fs, log=lambda message: None) -> list[Found]:
         overlap = any(o < lo + ln and lo < o + n for o, n in version.runs if o is not None for lo, ln in live_ranges)
         if overlap:
             contents += "; a live file's data is in the same place: it may have been overwritten"
+        last_named, removed_by = removal(uid, named, by_id)
         out.append(Found(uid, path_of(uid) or f"/(unknown {uid})", [n for _, n in named.get(uid, [])], version,
-                         len(mine), contents, overlap, list(mine)))
+                         len(mine), contents, overlap, list(mine), last_named, removed_by))
     return out
 
 

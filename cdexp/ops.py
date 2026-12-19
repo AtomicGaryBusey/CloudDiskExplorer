@@ -10069,7 +10069,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
 
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
-                       "unique_id", "entry_offset", "versions", "version_times",
+                       "unique_id", "entry_offset", "versions", "version_times", "last_named", "removed",
                        "contents", "inside", "data_runs", "data_map", "runs_complete", "unread_bytes", "modified",
                        "created", "changed", "accessed", "sha256", "extracted"]
 
@@ -10139,6 +10139,21 @@ def unread_in_runs(session, runs) -> int | None:
     except Exception:
         return None
     return total
+
+
+def _udf_removal(item) -> dict:
+    """When an entry left the tree: `last_named` is the modified time of its parent's latest version that still named
+    it, `removed` that of the next version, the first that does not (both with the version's offset). Writing that
+    version is the removal, so `removed` is when it was recorded; `last_named` is the bound before it. Both null when
+    the parent's versions do not show it (a folder deleted with its parent has no removal of its own)."""
+    def said(version):
+        if version is None:
+            return None
+        return f"{cli._time_full(version.times.get('mtime')) or 'not recorded'} (@{version.offset})"
+    removed = said(item.removed_by)
+    if item.last_named is not None and item.removed_by is None:
+        removed = "not in a later version of its folder found: with its folder, or the scan found no later one"
+    return {"last_named": said(item.last_named), "removed": removed}
 
 
 def _udf_version_times(item) -> str | None:
@@ -10269,6 +10284,7 @@ def run_udf_history(session, opts, log) -> Result:
                    "earlier_names_json": json.dumps(item.names[:-1], ensure_ascii=False) if item.names[:-1] else None,
                    "unique_id": item.unique_id, "entry_offset": version.offset,
                    "versions": item.versions, "version_times": _udf_version_times(item),
+                   **_udf_removal(item),
                    "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "data_map": data_map, "runs_complete": complete,

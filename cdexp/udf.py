@@ -768,8 +768,9 @@ class UdfFS:
                     out.append(Entry(child, name, "dir" if characteristics & CHAR_DIR else "file", 0,
                                      attributes=characteristics, deleted=True,
                                      note=f"{exc}: listed by name alone, its times and contents not here; udf-history "
-                                          f"reads the disc's earlier directory versions for its times, its other "
-                                          f"names (a renamed folder's) and its contents"))
+                                          f"reads the disc's earlier directory versions for its times, when it was "
+                                          f"removed (removed), its other names (a renamed folder's, so a folder "
+                                          f"renamed then deleted is listed here once per name) and its contents"))
                     continue
                 raise
             file_type = child_fe[27]

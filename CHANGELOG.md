@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### udf-history: when each entry left the tree (r1218, 2026-12-18)
+- **Added:** `last_named` and `removed` columns: the modified time (and offset) of the parent folder's latest
+  version that still names an entry, and of the next one, the first that does not. Writing that version is the
+  removal. A rename keeps the entry named. On DL rm#3 the five renamed folders were removed in one root version at
+  20:58:06Z. The note on a deleted name in `ls` says so, and says a renamed then deleted folder is listed there
+  once per name. The MCP server's round r1218.
+
 ### volinfo: a UDF disc's recorded counts and its live ones (r1218, 2026-12-18)
 - **Fixed:** `files` and `directories` on a UDF volume are what the last writer stored in its integrity
   descriptor, and were read as a count: DL rm#3 says 0 files with 3 live. `counts_from` now says where they come
