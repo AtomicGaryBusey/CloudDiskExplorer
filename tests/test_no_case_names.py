@@ -31,3 +31,18 @@ def test_no_string_in_cdexp_names_a_test_case():
     found += [f"{path.relative_to(root)}" for path in sorted(root.rglob("*")) if path.suffix in (".html", ".js", ".css")
               and CASES.search(path.read_text(encoding="utf-8", errors="replace"))]
     assert found == []
+
+
+# Where a change came from (an evaluation round, the MCP server's report) is for comments: the examined agent reads
+# the tool's output, and a round's name there is internal text it should not see (the MCP server's round r1220:
+# fat-orphans' note said "the MCP server's round r1218: ... worked out by hand" in every Data Leakage run)
+ROUNDS = re.compile(r"(?i)\bround r?\d|MCP server's|\beval(?:uation)? round|asked by the MCP")
+
+
+def test_no_string_in_cdexp_names_an_evaluation_round():
+    root = pathlib.Path(cdexp.__file__).parent
+    found = [f"{path.relative_to(root)}:{line}: {text[:120]!r}" for path in sorted(root.rglob("*.py"))
+             for line, text in _strings(path) if ROUNDS.search(text)]
+    found += [f"{path.relative_to(root)}" for path in sorted(root.rglob("*")) if path.suffix in (".html", ".js", ".css")
+              and ROUNDS.search(path.read_text(encoding="utf-8", errors="replace"))]
+    assert found == []

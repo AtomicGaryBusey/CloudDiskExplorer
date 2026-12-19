@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Output names no evaluation round (r1220, 2026-12-18)
+- **Fixed:** fat-orphans' note named an evaluation round ("the MCP server's round r1218: ... worked out by
+  hand"), internal text the examined agent read in every Data Leakage run. Removed, and a test now refuses any
+  string in cdexp, or in the GUI's bundle, that names a round or the MCP server, as it refuses test-case names.
+
 ### diff: each row's category, and the certificate cache as noise (r1218, 2026-12-18)
 - **Added:** a `category` column (cookies, certificate cache, Office copies, browser cache, search index, macOS
   metadata, swap) and `summary.categories`, to filter by. Cookies are not made noise: they name the sites visited.
