@@ -6274,6 +6274,10 @@ cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PA
            [--json] DISK_A DISK_B
 ```
 
+A file whose only change is its accessed time is counted in the summary's `accessed_only`, with a note, and not
+listed: reading a file sets it, so they are many. `--atime` (API `atime: true`) lists each as `modified`, its detail
+`accessed only: A -> B`. A file with no accessed time on a side is not counted.
+
 Every row carries its own `created` and `modified` time (side B's; side A's for a removed file) and, where side A had
 the file (modified, moved, deleted in B), `modified_a`, A's modified time: an added file, inside an image too, is dated
 without an `ls` of its own. FAT's times are its writer's local clock, with no zone.

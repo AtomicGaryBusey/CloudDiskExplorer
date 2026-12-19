@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: a change to the accessed time alone, counted and listed with --atime (r1220, 2026-12-19)
+- **Added:** the summary's `accessed_only` counts files whose accessed time alone changed, with a note; `--atime`
+  (API `atime: true`) lists them as modified. The MCP server's round r1220: `$I8FAFWF.doc` read 07-03 -> 07-05 was
+  found only by comparing find by hand.
+
 ### diff: each row's times, and side A's modified time (r1220, r1221; 2026-12-19)
 - **Added:** `created`, `modified` and `modified_a` columns: the row's own times (B's; A's for a removed file) and
   A's modified time where A had the file. The MCP server's rounds r1220 (added files inside an image undated) and

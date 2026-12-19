@@ -987,3 +987,23 @@ def test_each_row_carries_its_times_and_a_s_modified_time(tmp_path):
         ("removed", t(4), None)
     assert (by["/sub/old.txt"]["change"], by["/sub/old.txt"]["modified_a"]) == ("moved", t(6))
     assert ("modified_a", "modified_a") in result.columns
+
+
+def test_a_change_to_the_accessed_time_alone_is_counted_and_listed_with_atime(tmp_path):
+    """The MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05 was found only by comparing find by hand. A file
+    whose accessed time alone changed is counted (summary accessed_only, with a note) and, with --atime, listed as
+    modified; one with no accessed time on a side is not counted."""
+    entries = [("/read.doc", "file", 5, 40, 1 * SEC, 2 * SEC, 0), ("/untouched.doc", "file", 6, 41, 1 * SEC, 2 * SEC, 0),
+               ("/no-atime.doc", "file", 7, 42, 1 * SEC, 2 * SEC, 0)]
+    a, b = _index(tmp_path / "a", entries), _index(tmp_path / "b", entries)
+    for ix, when in ((a, 3), (b, 50)):
+        ix.db.execute("UPDATE entries SET atime = ? WHERE path = '/read.doc'", (when * SEC,))
+        ix.db.execute("UPDATE entries SET atime = ? WHERE path = '/untouched.doc'", (3 * SEC,))
+    b.db.execute("UPDATE entries SET atime = ? WHERE path = '/no-atime.doc'", (60 * SEC,))
+    changes, _, result = _diff(_session(a), _session(b))
+    assert changes == set() and result.summary["accessed_only"] == 1
+    assert any(n.startswith("1 file(s) changed only their accessed time") for n in result.notes)
+    changes, rows, result = _diff(_session(a), _session(b), atime=True)
+    assert changes == {("modified", "/read.doc", None)} and result.summary["accessed_only"] == 1
+    assert rows[0]["detail"] == f"accessed only: {cli._time(3 * SEC)} -> {cli._time(50 * SEC)}"
+    assert not any("changed only their accessed time" in n for n in result.notes)

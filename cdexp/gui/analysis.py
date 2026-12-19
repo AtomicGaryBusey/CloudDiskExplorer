@@ -137,7 +137,7 @@ KINDS = {
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
                     "hash_max_size": None, "folder_depth": 3, "into_images": False, "older_first": False,
-                    "label_a": None,
+                    "atime": False, "label_a": None,
                     "label_b": None, "json": False}),
 }
 TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}
@@ -839,6 +839,7 @@ class Analyses:
                 raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
             opts["hash_max_size"] = cap
             opts["into_images"] = body.get("into_images") is True
+            opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
         return argparse.Namespace(**opts)
 

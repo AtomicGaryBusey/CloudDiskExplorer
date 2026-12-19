@@ -13194,6 +13194,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     changes = []
     offsets: Counter = Counter()    # B's modified time less A's, in whole minutes, for each matching file that differs
     in_a: dict = {}                 # id() of a B row deleted in B -> the live row A had at that path
+    accessed_only, list_atime = [0], bool(getattr(opts, "atime", False))
     hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
     every = sorted(set(old) | set(new))
     progress["total"] = len(every)
@@ -13234,6 +13235,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     what.append(f"record {before['ref']} -> {after['ref']}")
                 if streams(before) != streams(after):
                     what.append("streams changed")
+                if not what and before["atime"] is not None and after["atime"] is not None \
+                        and not same_time(before["atime"], after["atime"]):
+                    # its accessed time alone (the MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05,
+                    # found only by comparing find by hand): counted always, listed with --atime, as reading a
+                    # file sets it and they are many
+                    accessed_only[0] += 1
+                    if list_atime:
+                        what.append(f"accessed only: {cli._time(before['atime'])} -> {cli._time(after['atime'])}")
                 if hashing and before["kind"] == after["kind"] == "file" and before["size"] != after["size"]:
                     hashed[id(after)] = "not hashed: sizes differ"
                 elif hashing and before["kind"] == after["kind"] == "file" and too_big(after):
@@ -13405,9 +13414,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                              ("created", "created"), ("modified", "modified"), ("modified_a", "modified_a"),
                              ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
                     + [("noise", "noise"), ("category", "category")], rows, {"txt": as_text, "json": as_json},
-                    {"counts": counts, "a": labels[0], "b": labels[1],
+                    {"counts": counts, "a": labels[0], "b": labels[1], "accessed_only": accessed_only[0],
                      "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"],
                      "categories": dict(category_counts.most_common())})
+    if accessed_only[0] and not list_atime:
+        result.notes.append(f"{accessed_only[0]} file(s) changed only their accessed time (summary accessed_only): not "
+                            f"listed, as reading a file sets it; --atime (API atime: true) lists them as modified")
     if category_counts:
         result.notes.append("category names what kind of file a row is, to filter by: " + ", ".join(
             f"{n} {name}" for name, n in category_counts.most_common()) + " (summary.categories). A category is not "
