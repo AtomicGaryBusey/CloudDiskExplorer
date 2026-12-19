@@ -809,6 +809,10 @@ def test_a_deleted_inode_by_its_number_and_a_folders_deleted_names(tmp_path):
     shown = entry_json(slack[0], "ext")
     assert shown["carved"].startswith("a deleted name left in this folder's own directory blocks")
     assert shown["ext_recovery"]["inode"] == facts["inode"] and shown["ext_recovery"]["uid"] is None
+    # where its inode's earlier files are named (the MCP server's round r1220: an earlier file of a slack name's inode
+    # surfaced only in ext-deleted, and ls did not point there)
+    assert shown["ext_recovery"]["earlier_files"].startswith(f"ext-deleted lists inode {facts['inode']}: its last "
+                                                              f"file's row, and a row for each earlier file")
     # its path's "not found" says what it is, with the inode to open it by (2026-11-19: the CLI's and the API's)
     said, inode = cli.slack_name(volume, folder, "notes.txt")
     assert inode == facts["inode"] and f"open it by its inode as @{facts['inode']}" in said

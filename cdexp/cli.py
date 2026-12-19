@@ -1812,6 +1812,12 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                                 f"as inode_fields, not as this name's, and nothing is read through it")
         shared = ref is not None and (sharing.get(number, 0) > 1 or mismatch)
         if ref is not None:
+            # where the files that held this inode before its last are named (the MCP server's round r1220: /tmp's
+            # 37292.c surfaced only in ext-deleted, as an earlier file of the inode a slack name gave, and ls did not
+            # point there): ext-deleted reads the journal's copies of the inode, too slow to read for each listing
+            extra["earlier_files"] = (f"ext-deleted lists inode {number}: its last file's row, and a row for each "
+                                      f"earlier file the journal kept a copy of (earlier_file), with their names and "
+                                      f"times; this name may be one of them")
             # several names, or a later file of another type, one inode's fields: kept, as the inode's, and not
             # shown as this name's own, its owner and mode too (the MCP server's round r1204: /tmp's ccK6FJ39.s and
             # ca-certificates.template, both on inode 1177373, read as sharing one file's times and size; round

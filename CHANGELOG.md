@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### ext: a slack name points to its inode's earlier files (r1220, 2026-12-19)
+- **Added:** where a deleted name in a folder's directory blocks gives a deleted inode, `ls` and the API's
+  `ext_recovery` carry `earlier_files`: ext-deleted lists that inode, with a row for each earlier file the journal
+  kept, and this name may be one of them. The MCP server's round r1220: an earlier file of a slack name's inode
+  surfaced only in ext-deleted.
+
 ### udf-history: the removal in plain words (r1220, 2026-12-19)
 - **Added:** a `removal` column: under which name its folder last listed the entry, and when the folder was
   written without it, in one sentence. The MCP server's round r1220: `last_named` and `removed` were two times and
