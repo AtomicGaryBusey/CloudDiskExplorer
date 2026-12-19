@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### evtx: Dhcp 1007's card named by its vendor (r1218, 2026-12-18)
+- **Added:** the decoded text of a Dhcp 1007 event gives the MAC address's vendor from an OUI list, as a BSSID's
+  is, or why none is named. On the Hacking Case the card is Xircom's. The MCP server's round r1218.
+
 ### prefetch: no path for a program names candidates, and claims no other volume (r1218, 2026-12-18)
 - **Fixed:** a prefetch file with no path for its own program said it was "likely started from another volume".
   On the Hacking Case's XP volume WHOIS.EXE, LSASS.EXE and SVCHOST.EXE are on that volume and missing from their

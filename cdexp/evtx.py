@@ -446,8 +446,14 @@ def _dhcp_1007(strings: list[str]) -> str | None:
             "APIPA)" if address.startswith("169.254.") else ""
     # (the event names the card by its MAC address only: no adapter name or GUID is in it, so which adapter it was
     # comes from elsewhere, e.g. the registry's network cards or Tcpip 4201 by time; the MCP server's round r1113)
-    return (f"the network card with MAC address {shown} configured its IP address itself: {address}{apipa}. The "
-            f"event names no adapter, only that MAC address")
+    # its vendor, as a BSSID's is given (the MCP server's round r1218), or why none is named
+    from . import macaddr
+
+    info = macaddr.describe(mac) or {}
+    vendor = (f" (vendor {info['vendor']}, by {info['vendor_from']})" if info.get("vendor") else
+              f" (no vendor named: {info.get('vendor_from')})")
+    return (f"the network card with MAC address {shown}{vendor} configured its IP address itself: {address}{apipa}. "
+            f"The event names no adapter, only that MAC address")
 
 
 

@@ -439,23 +439,34 @@ def test_the_clearing_check_says_it_saw_every_record_under_a_filter(tmp_path, mo
         result.notes)
 
 
-def test_dhcp_1007_names_the_cards_mac_and_its_own_address():
+def test_dhcp_1007_names_the_cards_mac_and_its_own_address(monkeypatch, tmp_path):
     """The cdexp MCP server's round 37: Windows XP's Dhcp 1007 (the CFReDS Hacking Case's SysEvent.Evt): the card's
-    MAC and the address it gave itself are the event's strings; its binary data is a zero status, not the MAC."""
-    from cdexp import evtx
+    MAC and the address it gave itself are the event's strings; its binary data is a zero status, not the MAC. With
+    its vendor from an OUI list, as a BSSID's, or why none (the MCP server's round r1218)."""
+    from cdexp import evtx, macaddr
+
+    monkeypatch.setenv("CDEXP_OUI", "/no/such/list")
 
     def record(strings, provider="Dhcp", event_id=1007):
         return evtx.Record(record=6, time_created=None, event_id=event_id, level=3, provider=provider,
                            channel="System", computer=None, user_sid=None,
                            data={"Data": strings, "Binary": "00000000"}, chunk=0)
     assert evtx.decode(record(["0010A4933E09", "169.254.242.213"])) == (
-        "the network card with MAC address 00:10:A4:93:3E:09 configured its IP address itself: 169.254.242.213 "
+        "the network card with MAC address 00:10:A4:93:3E:09 (no vendor named: the OUI list /no/such/list could not "
+        "be read (No such file or directory)) configured its IP address itself: 169.254.242.213 "
         "(169.254.0.0/16: an address the card gave itself, as Windows does when no DHCP server answers; APIPA). "
         "The event names no adapter, only that MAC address")
     assert "itself: 10.0.0.5. The event names no adapter" in evtx.decode(record(["0010A4933E09", "10.0.0.5"]))
     assert evtx.decode(record(["not a mac", "169.254.1.1"])) is None
     assert evtx.decode(record(["0010A4933E09"])) is None                           # a string missing
     assert evtx.decode(record(["0010A4933E09", "169.254.1.1"], event_id=1006)) is None
+    oui = tmp_path / "oui.txt"
+    oui.write_text("00-10-A4   (hex)\t\tXircom\n0010A4     (base 16)\t\tXircom\n")
+    monkeypatch.setenv("CDEXP_OUI", str(oui))
+    macaddr._load.cache_clear()
+    assert "MAC address 00:10:A4:93:3E:09 (vendor Xircom, by oui.txt (prefix /24)) configured" in \
+        evtx.decode(record(["0010A4933E09", "10.0.0.5"]))
+    assert "(no vendor named: locally administered" in evtx.decode(record(["0210A4933E09", "10.0.0.5"]))
 
 
 def _rec(provider, event_id, data):
