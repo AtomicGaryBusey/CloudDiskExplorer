@@ -270,8 +270,11 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
   2019-10-05 boot); mail.log's mtime-dated Apr 16 lines are flagged "may be 2016". system's kernel-log boots not checked yet.
 - [x] ext-deleted: newest generation per inode (done 2026-12-19: --no-earlier-files said in a note, with the
   churning inodes), reused-block data runs (done 2026-12-19: the holder named), why a slack name has no row (done 2026-12-19: in use or free, said).
-- [ ] UDF / Data Leakage items. - [ ] nonzero-map items.
-- [ ] Windows: launched merging same-named programs, logon rows, IE :Host: rows.
+- [x] UDF / Data Leakage items (done in r1218's: counts, removal times; EWF 0x11 declined).
+- [x] nonzero-map items: cdexp's part done (first_bytes_type); not_recovered's cap, entropy and
+  per-file counts are the MCP server's (it agreed 2026-12-19).
+- [ ] Windows: launched merging same-named programs (done in r1218's: per_path), logon rows, IE :Host: rows
+  (done 2026-12-19: host named), FileZilla, recycle-bin hard-link notes, programs in no Uninstall list.
 - [ ] XP UserAssist and Dhcp items. - [ ] exFAT / USB items. - [ ] per_store repeating long store paths.
 
 Backlog (owner, 2026-12-18): the viewer's route for agents (`GET .../view` in the MCP server) waits on the
