@@ -3166,7 +3166,11 @@ record of a burn): `session`, `started` and `ended` (UTC, from the staging files
 folder, "Files Ready to Be Written to the Disc", during the burn or within 120 s of it: Windows removes them once
 written, so likely what the burn wrote, an inference by time), `queued_detail` (the same as a JSON list, each with
 its deletion record: `name`, `deleted`, `file` (MFT segment and sequence) and `folder`, so a name used again by
-another file is told apart), `drive_events` (`TIME event 133 (record N)`) and a
+another file is told apart; `staged`, when that file was created in the Burn folder, while the journal still holds
+it; and `earlier_copy_binned` (`at`, `file`) when another file of the same name had been moved from the Burn folder
+to the Recycle Bin before it was staged: a second copy, staged again. On the Data Leakage PC, burn 4's de, pd, prog,
+prop and tr were staged at 20:40:55 and deleted at 20:43:20, and the Recycle Bin's 19:51:47 for those names is the
+first copies', de's being file 23461-21), `drive_events` (`TIME event 133 (record N)`) and a
 `note` (every staging file deleted by its end; or no FIL/POST pair among them). A cdrom event with no staging files
 near it gets a row of its own. Event 133 is the drive taken for exclusive use; `evtx`'s `decoded` column names the
 caller that asked ("Windows" suggests Windows' own burning, an inference). The burn type is not inferred: these are

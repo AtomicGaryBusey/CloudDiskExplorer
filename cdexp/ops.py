@@ -6172,11 +6172,25 @@ def run_burns(session, opts, log) -> Result:
     def in_a_burn(when) -> bool:
         return when is not None and any(b["started"] is not None and b["started"] - BURN_GAP_SECONDS <= when
                                         <= (b["ended"] or b["started"]) + BURN_GAP_SECONDS for b in burns)
+    # When each file in a Burn folder was created there, and which were moved from it to the Recycle Bin (a rename
+    # into $Recycle.Bin): a name burned after a copy of it was binned is a second copy, staged again (the MCP server's
+    # round r1218: burn 4's 20:43:20 against the Recycle Bin's 19:51:47 for the same names, left unexplained)
+    created: dict = {}              # file -> time of its FILE_CREATE in a Burn folder
+    leaving: dict = {}              # file -> (time, name in the Burn folder) of its last rename away from a name there
+    binned: list = []               # (time, name in the Burn folder, file) moved to the Recycle Bin
     try:
         journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
         for row in run_journal(session, journal_opts, lambda m: None).rows if burns else ():
-            found = BURN_QUEUE.search(row.get("path") or "")
-            if not found or "FILE_DELETE" not in (row.get("reasons") or []):
+            path, reasons = row.get("path") or "", row.get("reasons") or []
+            found = BURN_QUEUE.search(path)
+            if found and "FILE_CREATE" in reasons and row["file"] not in created:
+                created[row["file"]] = row["time"]
+            if found and "RENAME_OLD_NAME" in reasons:
+                leaving[row["file"]] = (row["time"], found.group(1))
+            elif "RENAME_NEW_NAME" in reasons and "/$recycle.bin/" in path.lower() and row["file"] in leaving:
+                when_left, name_left = leaving.pop(row["file"])
+                binned.append((when_left, name_left, row["file"]))
+            if not found or "FILE_DELETE" not in reasons:
                 continue
             when = seconds(row["time"])
             if not in_a_burn(when):     # only deletions near a burn are kept, so others cannot crowd them out
@@ -6189,6 +6203,13 @@ def run_burns(session, opts, log) -> Result:
                             "folder": bool(row.get("_directory"))}))
     except SystemExit:
         pass                        # said once, by the staging files' pass
+    for _when, name, _folder, detail in queued:
+        detail["staged"] = created.get(detail["file"])
+        before = [b for b in binned if b[1] == name and b[2] != detail["file"]
+                  and (detail["staged"] is None or b[0] <= detail["staged"])]
+        if before:
+            when_binned, _, file_binned = max(before)
+            detail["earlier_copy_binned"] = {"at": when_binned, "file": file_binned}
     if dropped:
         notes.append(f"{dropped} more deletion(s) from the Burn folders during burns past the first "
                      f"{MAX_BURN_QUEUED}: not in queued_files")
@@ -6254,7 +6275,11 @@ def run_burns(session, opts, log) -> Result:
                             f"and udf-history reads such a disc itself. queued_files: files deleted from a "
                             f"user's Burn folder ('Files Ready to Be Written to the Disc') during the burn or within "
                             f"{BURN_GAP_SECONDS} s of it, which Windows removes once written: likely what it "
-                            f"wrote, an inference by time")
+                            f"wrote, an inference by time. queued_detail gives each one's file (MFT record), when "
+                            f"that file was created in the Burn folder (staged, when the journal still holds it), "
+                            f"and earlier_copy_binned when another file of the same name had been moved from the "
+                            f"Burn folder to the Recycle Bin before it was staged: a second copy, staged again, so "
+                            f"the Recycle Bin's time for that name is the first copy's")
         result.notes.extend(notes)
 
     result.rows = rows()

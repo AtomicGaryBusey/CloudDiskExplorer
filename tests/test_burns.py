@@ -88,3 +88,48 @@ def test_a_flood_of_deletions_crowds_out_nothing_and_a_cap_is_said(monkeypatch):
     rows = list(result.rows)
     assert result.summary["queued_dropped"] == 1
     assert any("1 more deletion(s) from the Burn folders during burns past the first 1" in n for n in result.notes)
+
+
+def test_a_name_burned_after_a_copy_of_it_was_binned_is_said_to_be_staged_again(monkeypatch):
+    """The MCP server's round r1218: on the DL PC burn 4 deleted de, pd, prog, prop and tr at 20:43:20, while the
+    Recycle Bin recorded those names binned at 19:51:47. The journal settles it: those were the first copies (de was
+    file 23461-21), moved to the bin; second copies (de 74756-8) were staged at 20:40:55 and burned. Each queued file
+    says when it was staged and, when a same-named copy had been binned before that, which file and when."""
+    import json
+
+    burn = "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn"
+    binpath = "/$Recycle.Bin/S-1-5-21-1-2-3-1000"
+    extra = [
+        # the first copy: created as design, renamed de, moved to the Recycle Bin
+        ("23461-21", f"{burn}/design", "19:47:50", ["FILE_CREATE"]),
+        ("23461-21", f"{burn}/design", "19:47:55", ["RENAME_OLD_NAME"]),
+        ("23461-21", f"{burn}/de", "19:47:55", ["RENAME_NEW_NAME"]),
+        ("23461-21", f"{burn}/de", "19:48:10", ["RENAME_OLD_NAME"]),
+        ("23461-21", f"{binpath}/$RT12FO0", "19:48:10", ["RENAME_NEW_NAME"]),
+        # the second copy, staged after it and deleted by the burn
+        ("74756-8", f"{burn}/de", "19:48:30", ["FILE_CREATE"]),
+        ("74756-8", f"{burn}/de", "19:49:32", ["FILE_DELETE", "CLOSE"]),
+        # renamed within the Burn folder only: not binned, so no earlier copy for "notes"
+        ("5-5", f"{burn}/notes", "19:48:00", ["RENAME_OLD_NAME"]),
+        ("5-5", f"{burn}/notes2", "19:48:00", ["RENAME_NEW_NAME"]),
+        ("6-6", f"{burn}/notes", "19:48:40", ["FILE_CREATE"]),
+        ("6-6", f"{burn}/notes", "19:49:33", ["FILE_DELETE", "CLOSE"]),
+        # binned only after this copy was staged: not an earlier copy
+        ("7-7", f"{burn}/late", "19:48:50", ["FILE_CREATE"]),
+        ("9-1", f"{burn}/late", "19:49:00", ["RENAME_OLD_NAME"]),
+        ("9-1", f"{binpath}/$RX", "19:49:00", ["RENAME_NEW_NAME"]),
+        ("7-7", f"{burn}/late", "19:49:34", ["FILE_DELETE", "CLOSE"]),
+    ]
+    rows = _journal_rows() + [{"file": f, "name": p.rsplit("/", 1)[1], "path": p, "time": f"2015-03-24T{t}.0000000Z",
+                               "reasons": r} for f, p, t, r in extra]
+    monkeypatch.setattr(ops, "run_journal", lambda session, opts, log: types.SimpleNamespace(rows=rows))
+    monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    first = next(r for r in list(result.rows) if r["session"] == 1)
+    detail = {d["name"]: d for d in json.loads(first["queued_detail"])}
+    assert detail["de"]["staged"] == "2015-03-24T19:48:30.0000000Z"
+    assert detail["de"]["earlier_copy_binned"] == {"at": "2015-03-24T19:48:10.0000000Z", "file": "23461-21"}
+    assert "earlier_copy_binned" not in detail["notes"] and detail["notes"]["staged"] == "2015-03-24T19:48:40.0000000Z"
+    assert "earlier_copy_binned" not in detail["late"]
+    assert detail["plans.docx"]["staged"] is None          # its creation is not in the journal
+    assert any("a second copy, staged again" in n for n in result.notes)

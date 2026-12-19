@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### burns: a name staged again after a copy of it was binned (r1218, 2026-12-18)
+- **Added:** each `queued_detail` item gives `staged`, when its file was created in the Burn folder, and
+  `earlier_copy_binned` (`at`, `file`) when a same-named file had been moved from the Burn folder to the Recycle
+  Bin before it was staged. On the DL PC burn 4's folders (deleted 20:43:20) were second copies staged at
+  20:40:55; the Recycle Bin's 19:51:47 for those names is the first copies' (de: file 23461-21, then 74756-8).
+  The MCP server's round r1218 left that unexplained.
+
 ### owner: a clause many rows share is said once (r1218, 2026-12-18)
 - **Changed:** a long clause (40 characters or more) that at least three rows' notes share is replaced in each
   row by `[N]` and said once in the notes as `[N] in K rows' notes: TEXT`; each row keeps what is its own. On
