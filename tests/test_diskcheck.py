@@ -70,6 +70,11 @@ def test_planted_data_is_reported_and_exported(env, tmp_path):
     assert {p.name for p in out.iterdir()} == {f"outside-{100 * 512}-512.bin", f"outside-{11 * MiB + 65536}-512.bin"}
     assert (out / f"outside-{100 * 512}-512.bin").read_bytes() == SECRET
     assert {e["sha256"] for e in report["extracted"]} == {__import__("hashlib").sha256(SECRET).hexdigest()}
+    # the rest outside partitions said as zeros, not left to a search (the MCP server's round r1218)
+    rest = report["outside partitions, the rest"]
+    unpartitioned = report["unpartitioned bytes"]
+    written = report["written outside partitions"]
+    assert rest == f"{unpartitioned - written} bytes read as zeros (or were never written)" and written > 0
     buffer = io.StringIO()
     with redirect_stdout(buffer):
         cli.main(["check-disk", str(disk)])

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### check-disk: the rest outside partitions said (2026-12-18)
+- **Added:** the summary's "outside partitions, the rest": how many bytes outside the partitions are in no region
+  found, so read as zeros (or were never written). On the Data Leakage case's rm#2, the 2.9 GB beside a 1 MiB fill
+  pattern was confirmed as zeros by a search of its own. The MCP server's round r1218.
+
 ### fat-orphans: the count split as the rows give it (2026-12-18)
 - **Changed:** the note's count of orphaned directories says how many have a row of their own and how many are named
   by one of those, given in that orphan's entry row. On the Data Leakage case's rm#2, "7 orphaned directories"

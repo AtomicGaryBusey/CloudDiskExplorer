@@ -13879,6 +13879,12 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
                "unexplained": f"{len(report['unexplained'])} region(s), "
                               f"{sum(r.end - r.start for r in report['unexplained'])} bytes",
                "file systems not listed": report["file_systems"], "extracted": extracted}
+    # the rest of the space outside partitions, said, not left to be inferred (the MCP server's round r1218: on rm#2
+    # the ~2.9 GB beside the 1 MiB found was taken to be zeros by a search of its own)
+    if isinstance(report["unpartitioned"], int):
+        rest = max(0, report["unpartitioned"] - summary["written outside partitions"])
+        summary["outside partitions, the rest"] = (f"{rest} bytes read as zeros (or were never written)" if rest
+                                                   else "none: every byte outside partitions is in a region above")
     if mirror is not None:
         summary["mirror copies"] = (f"{len(mirror)} range(s) differ, {sum(n for _, n in mirror)} bytes" if mirror
                                     else f"all {disk.copies} copies agree")
