@@ -160,6 +160,11 @@ the engineering review's lows since `stable-20261217` (batches 21 to 24 and more
 against this build on macOS (7,791 passed, 39 skipped) and Windows x64 (7,743 passed, 87 skipped), 0 failed.
 Carving is refused there unless `CDEXP_MCP_CARVE=1`.
 
+**Deployed** on Windows 11 x64 with its pair, with the owner's confirmation there (2026-12-18): both tags verified,
+installed clean (`0.1.1.dev0+g5ac6d251`, the locked install with hashes; the MCP server by `uv sync --frozen`), the
+server started again by the first tool call with no `/mcp`, `server_info` at `5ac6d251` with tag
+`mcp-stable-20261218`, neither tree dirty, `doctor` 23 ok and 2 missing, an export verified.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261217: b12eefda (named 2026-12-17)
