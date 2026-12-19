@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### usb: why setupapi is null (r1219, 2026-12-19)
+- **Added:** `setupapi_note` where no setupapi.dev.log was read: on Windows XP, that it keeps
+  WINDOWS/setupapi.log, whose format is not read (first installs from the registry alone); else that the log is
+  missing, or could not be read. The MCP server's round r1219: `setupapi: null` with no reason on the Hacking Case.
+
 ### evtx: a logon's account, type and address as columns (r1219, 2026-12-19)
 - **Added:** `account`, `logon_type` and `logon_address` columns, filled for the Security log's 4624, 4625, 4634,
   4647 and 4648 from their fields, empty for any other event. The MCP server's round r1219: a filter on decoded's

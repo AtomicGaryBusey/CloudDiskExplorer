@@ -239,3 +239,19 @@ def test_an_unpaired_volume_says_what_would_decide_which_it_was():
     assert alone["would_decide"].startswith("its disk signature is e221034c, and no paired volume's is known (device(s) "
                                             "4C530012550531106501), so the registry cannot tell which it was") and \
         "bytes 440 to 443" in alone["would_decide"]
+
+
+def test_a_null_setupapi_says_why(monkeypatch):
+    """The MCP server's round r1219 (the Hacking Case, XP): setupapi was null with no reason. XP keeps
+    WINDOWS/setupapi.log, a format not read; otherwise the Vista-on log is missing or could not be read."""
+    from cdexp import timezone, winsys
+
+    files = {"/WINDOWS/setupapi.log": {"path": "/WINDOWS/setupapi.log", "kind": "file"}}
+    monkeypatch.setattr(timezone, "_lookup", lambda index, path: files.get(path))
+    said = winsys.setupapi_note(None, "/WINDOWS", None)
+    assert said.startswith("no setupapi.dev.log (Windows Vista and later keep it in Windows/inf): this Windows keeps "
+                           "Windows XP's /WINDOWS/setupapi.log, whose format is not read")
+    files.clear()
+    assert winsys.setupapi_note(None, "/Windows", None) == "no setupapi.dev.log found at /Windows/inf/setupapi.dev.log"
+    there = {"path": "/Windows/INF/setupapi.dev.log", "kind": "file"}
+    assert winsys.setupapi_note(None, "/Windows", there) == "/Windows/INF/setupapi.dev.log could not be read"

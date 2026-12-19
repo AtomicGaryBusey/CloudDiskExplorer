@@ -810,6 +810,21 @@ def find_system(volume, disk, index) -> list[dict]:
     return found + _macos("system", volume, disk, index)
 
 
+def setupapi_note(index, windows: str, log_row) -> str:
+    """Why a finding's setupapi is null (the MCP server's round r1219: "setupapi: null" with no reason on XP): XP keeps
+    Windows/setupapi.log, another format, not read; else the Vista-on log is missing, or could not be read."""
+    from . import timezone
+
+    xp_row = timezone._lookup(index, windows + "/setupapi.log")
+    if xp_row is not None and xp_row["kind"] == "file":
+        return (f"no setupapi.dev.log (Windows Vista and later keep it in Windows/inf): this Windows keeps Windows XP's "
+                f"{xp_row['path']}, whose format is not read, so a device's first install time comes from the "
+                f"registry alone")
+    if log_row is not None and log_row["kind"] == "file":
+        return f"{log_row['path']} could not be read"
+    return f"no setupapi.dev.log found at {windows}/inf/setupapi.dev.log"
+
+
 def find_usb(volume, disk, index) -> list[dict]:
     """The USB storage devices from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, every user's
     NTUSER.DAT and the installation's setupapi.dev.log (usb.py)."""
@@ -848,6 +863,8 @@ def find_usb(volume, disk, index) -> list[dict]:
                     finding["setupapi"] = log_row["path"]
                 except Exception:
                     pass
+            if text is None:
+                finding["setupapi_note"] = setupapi_note(index, windows, log_row)
             finding.update(logs=logs, replay=timezone.replay_json(replayed),
                            **usb.summary(system, software, users, text))
             registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in users))
