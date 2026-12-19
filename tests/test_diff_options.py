@@ -215,17 +215,22 @@ def test_made_and_moved_between_them(tmp_path, monkeypatch):
                                 ("/sr.pdf", "file", 64529, 6, 9 * SEC, 8 * SEC, 1),       # created time differs
                                 ("/brief.txt", "file", 2, 7, SEC, SEC, 1)])
     changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True)
-    assert ("moved", "/NGDC things/s1.pdf", "/s1.pdf") in changes
-    assert next(r for r in rows if r["change"] == "moved")["detail"] == (
-        "same created time and size; the old one is a deleted entry in B, not in A: made and moved between them; "
-        "when it moved is not recorded: exFAT keeps no change time, and the moved entry carries the file's own times")
+    # not in A at all: added, keeping where it was made (the MCP server's rounds r1220 and r1221: counted as moved)
+    assert ("added", "/NGDC things/s1.pdf", "/s1.pdf") in changes
+    made = next(r for r in rows if r["path"] == "/NGDC things/s1.pdf")
+    assert made["detail"] == (
+        "made and moved between them: same created time and size; the old one is a deleted entry in B, not in A: made "
+        "and moved between them; when it moved is not recorded: exFAT keeps no change time, and the moved entry "
+        "carries the file's own times")
+    assert made["modified_a"] is None and result.summary["added_then_moved"] == 1
+    assert result.summary["counts"]["moved"] == 0
     assert ("added", "/NGDC things/sr.pdf", None) in changes and ("deleted", "/sr.pdf", None) in changes
     assert ("deleted", "/brief.txt", None) in changes
     # With --hash the deleted entry's contents are read from B, where it is: the same contents make it a move.
     contents = {("b", "/sr.pdf"): b"pdf", ("b", "/NGDC things/sr.pdf"): b"pdf"}
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[(volume.label, row["path"])]]))
     changes, rows, _ = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True, hash=True)
-    assert ("moved", "/NGDC things/sr.pdf", "/sr.pdf") in changes
+    assert ("added", "/NGDC things/sr.pdf", "/sr.pdf") in changes
     assert ("deleted", "/brief.txt", None) in changes
     # The MCP server's round r1212: without --deleted the moves read as added; the note says why, and how to pair them
     changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"))
@@ -377,7 +382,7 @@ def test_a_moves_side_a_copy_is_the_live_one(tmp_path, monkeypatch):
         return iter([contents[(volume.label, row["path"])]])
     monkeypatch.setattr(files, "stream", stream)
     _, rows, _ = _diff(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)
-    moved = {r["path"]: r["hash"] for r in rows if r["change"] == "moved"}
+    moved = {r["path"]: r["hash"] for r in rows if r.get("from")}     # a made-and-moved one is added, with from
     assert moved == {"/sub/x.pdf": "same",
                      "/sub/made.pdf": "not on side A: made after A; its old deleted entry in B unreadable"}
     # The MCP server's round r1218: made after A, its old deleted entry in B still readable: compared with that
@@ -393,7 +398,7 @@ def test_a_moves_side_a_copy_is_the_live_one(tmp_path, monkeypatch):
             return iter([readable[key]])
         monkeypatch.setattr(files, "stream", stream_old)
         _, rows, _ = _diff(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)
-        assert {r["path"]: r["hash"] for r in rows if r["change"] == "moved"}["/sub/made.pdf"] == said
+        assert {r["path"]: r["hash"] for r in rows if r.get("from")}["/sub/made.pdf"] == said
 
 
 def test_one_time_offset_for_every_file_is_named(tmp_path):

@@ -6377,9 +6377,10 @@ move's.
 deleted entry is `deleted` (`live in A, deleted in B`); a deleted entry in B that A does not have was made and deleted
 between the two (`not in A: made and deleted between them`). A path deleted on both sides is not listed. Without the
 option, deleted entries are left out on both sides. Either kind of deleted entry can be the old place of a move: on
-FAT and exFAT a move leaves the old entry deleted, so a file made after A and moved before B is `moved` with `the old
-one is a deleted entry in B, not in A: made and moved between them` (Digital Corpora's NGDC drive, 2012-07-03 against
-2012-07-16: four PDFs made in the root and moved into `NGDC things`).
+FAT and exFAT a move leaves the old entry deleted, so a file made after A and moved before B is `added`, not `moved`
+(A never had it), its detail beginning `made and moved between them`, and `from` naming where it was made; the
+summary's `added_then_moved` counts them (Digital Corpora's NGDC drive, 2012-07-03 against 2012-07-16: four PDFs made in
+the root and moved into `NGDC things`).
 
 A modified file named as a disk image (`.vmdk`, `.vhd`, `.vhdx`, `.e01`, `.dd`, `.img`, `.raw`, `.iso`, `.dmg`) says
 so, with the call that diffs what is inside it, ready to use: `--into-images` in the same call, or the two

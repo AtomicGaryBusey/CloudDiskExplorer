@@ -12875,7 +12875,9 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
                                      volume_b=sides[1].volume.label)
         for row in found:
             rows.append({**row, "path": f"{after['path']}#{row['path']}",
-                         **({"from": f"{before['path']}#{row['from']}"} if row.get("from") else {}),
+                         # an added file's `from` is where it was made in B (made and moved between them)
+                         **({"from": f"{(after if row['change'] == 'added' else before)['path']}#{row['from']}"}
+                            if row.get("from") else {}),
                          "detail": "inside the image" + (f"; {row['detail']}" if row.get("detail") else "")})
     if len(images) > MAX_INNER_DIFFS:
         inside["(more)"] = {"error": f"{len(images) - MAX_INNER_DIFFS} more changed images not looked inside: the "
@@ -13195,6 +13197,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     offsets: Counter = Counter()    # B's modified time less A's, in whole minutes, for each matching file that differs
     in_a: dict = {}                 # id() of a B row deleted in B -> the live row A had at that path
     accessed_only, list_atime = [0], bool(getattr(opts, "atime", False))
+    added_then_moved = [0]
     hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
     every = sorted(set(old) | set(new))
     progress["total"] = len(every)
@@ -13356,8 +13359,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             # server's round 14: an agent read the move's time from the file's modified time)
             how += (f"; when it moved is not recorded: {'exFAT' if b.volume.fs_type == 'exfat' else 'FAT'} keeps no "
                     f"change time, and the moved entry carries the file's own times")
-        moved_rows.append(("moved", arrived[1], how, gone[1]["path"]))
-        in_a.setdefault(id(arrived[1]), in_a.get(id(gone[1]), gone[1]))   # A's row (a deleted one's live copy)
+        if gone[0] == "deleted" and gone[2].startswith("not in A"):
+            # not in A at all: added, and moved before B (the MCP server's rounds r1220 and r1221: counted as
+            # "moved", which reads as a file A had). An added row that keeps where it was made, in `from`
+            moved_rows.append(("added", arrived[1], "made and moved between them: " + how, gone[1]["path"]))
+            added_then_moved[0] += 1
+        else:
+            moved_rows.append(("moved", arrived[1], how, gone[1]["path"]))
+            in_a.setdefault(id(arrived[1]), in_a.get(id(gone[1]), gone[1]))   # A's row (a deleted one's live copy)
     if moved_ids:
         changes[:] = [c for c in changes if id(c) not in moved_ids] + moved_rows
     for source, target in sorted(moved_dirs.items()):
@@ -13379,10 +13388,10 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         earlier = in_a.get(id(row))
         found.update(created=_ns_text(row["btime"]), modified=_ns_text(row["mtime"]),
                      modified_a=_ns_text(earlier["mtime"]) if earlier is not None else None)
-        if kind == "moved":
+        if len(change) > 3:          # a move's source; an added file's, where it was made and moved from
             found["from"] = change[3]
         found["noise"] = bool(DIFF_NOISE.search(relative(row["path"], roots[1] if kind != "removed" else roots[0]))
-                              or (kind == "moved" and DIFF_NOISE.search(change[3] or "")))
+                              or (len(change) > 3 and DIFF_NOISE.search(change[3] or "")))
         found["category"] = _diff_category(relative(row["path"], roots[1] if kind != "removed" else roots[0]))
         if found["category"]:
             category_counts[found["category"]] += 1
@@ -13415,6 +13424,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                              ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
                     + [("noise", "noise"), ("category", "category")], rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1], "accessed_only": accessed_only[0],
+                     "added_then_moved": added_then_moved[0],
                      "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"],
                      "categories": dict(category_counts.most_common())})
     if accessed_only[0] and not list_atime:

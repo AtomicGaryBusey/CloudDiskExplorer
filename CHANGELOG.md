@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### diff: a file made and moved between the two sides is added, not moved (r1220, r1221; 2026-12-19)
+- **Changed:** a file not in A, made and moved before B (a deleted entry in B at its old path), is an `added` row
+  keeping `from` and the move's detail, counted in the summary's `added_then_moved`, not `moved`, which read as a
+  file A had. The MCP server's rounds r1220 and r1221 (the USB case's four PDFs).
+
 ### API: the diff-atime feature (2026-12-19)
 - **Added:** `diff-atime` in `features`, so a client can tell a cdexp that applies diff's `atime` from an older one
   that ignores it. Asked by the MCP server.
