@@ -45,10 +45,14 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode()
             hdrs["Content-Type"] = "application/json"
-        conn.request(method, path, body=data, headers=hdrs)
-        response = conn.getresponse()
-        raw = response.read()
-        conn.close()
+        try:
+            conn.request(method, path, body=data, headers=hdrs)
+            response = conn.getresponse()
+            raw = response.read()
+        finally:
+            # closed on a timeout too: an open socket left by one test failed another's teardown as an unraisable
+            # warning (RTX, Windows ARM64, 2026-12-19)
+            conn.close()
         self.bodies.append(raw)
         assert response.getheader("Access-Control-Allow-Origin") is None  # never any CORS
         if path.startswith("/api"):
