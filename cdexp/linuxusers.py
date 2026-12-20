@@ -473,6 +473,13 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
             user["since_backup"] = [f"duplicate name: line {user['line']}; the system uses line {now['line']}"]
             continue
         changed = [label for label, key in PASSWD_FIELDS if now.get(key) != was.get(key)]
+        # what each changed passwd field was in the backup (the MCP server's round r1221: "shell" changed for mail, and
+        # the old shell never established). passwd's fields only, never its password field nor shadow's: a password
+        # is said only as changed, never shown
+        was_values = {key: was.get(key) for label, key in PASSWD_FIELDS
+                      if key != "password" and now.get(key) != was.get(key)}
+        if was_values:
+            user["backup_values"] = was_values
         if user["name"] in moved:
             then_line, now_line = moved[user["name"]]
             changed.append(f"line moved (line {then_line} in the backup, line {now_line} now)")

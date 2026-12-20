@@ -3618,6 +3618,9 @@ def linux_accounts_lines(finding: dict) -> list[str]:
         if since:
             lines.append(f"  since backup:     " + ("added (not in passwd-)" if since == "added" else
                                                      "changed: " + _printable(", ".join(since))))
+            was = user.get("backup_values") or {}
+            if was:
+                lines.append("  in the backup:    " + _printable(", ".join(f"{k} {v}" for k, v in was.items())))
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
     lines.append(f"groups:          {len(finding['groups'])}")
     backup = finding.get("backup")

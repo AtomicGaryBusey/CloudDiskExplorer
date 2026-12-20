@@ -467,7 +467,7 @@ def test_accounts_against_their_backups(tmp_path, monkeypatch):
     files as they were before the last useradd, usermod, passwd and the like. Dave was added, mallory removed, bob's
     shell and alice's password changed (said as "password", never its hash), alice joined sudo, group old removed."""
     old_passwd = PASSWD.replace("dave:x:1003:1003::/home/dave:/bin/bash\n", "mallory:x:1005:1005::/home/m:/bin/bash\n") \
-        .replace("/home/bob:/bin/sh", "/home/bob:/bin/bash")
+        .replace("/home/bob:/bin/sh", "/home/bob:/bin/bash").replace("bob:x:1001", "bob:OLDPASSWDFIELD:1001")
     old_shadow = SHADOW.replace(f"alice:$y$j9T${SALT}${HASH}", "alice:$y$j9T$OLDSALTVALUE$OLDHASHVALUE")
     old_group = GROUP.replace("sudo:x:27:alice", "sudo:x:27:") + "old:x:99:mallory\n"
     ix = _etc(tmp_path, monkeypatch, {"/etc/passwd-": old_passwd.encode(), "/etc/shadow-": old_shadow.encode(),
@@ -475,8 +475,15 @@ def test_accounts_against_their_backups(tmp_path, monkeypatch):
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     users = {u["name"]: u for u in finding["users"]}
     assert users["dave"]["since_backup"] == "added"
-    assert users["bob"]["since_backup"] == ["shell"] and users["alice"]["since_backup"] == ["password"]
+    assert users["bob"]["since_backup"] == ["password field", "shell"] and users["alice"]["since_backup"] == ["password"]
     assert users["root"]["since_backup"] is None
+    # what bob's shell was (the MCP server's round r1221: the old shell never established); alice's password changed,
+    # and no value of it is given, nor of anything in shadow
+    assert users["bob"]["backup_values"] == {"shell": "/bin/bash"}
+    assert "  in the backup:    shell /bin/bash" in cli.accounts_lines(finding)
+    assert "backup_values" not in users["alice"] and "backup_values" not in users["root"]
+    assert "OLDHASHVALUE" not in str(finding) and "OLDSALTVALUE" not in str(finding)
+    assert "OLDPASSWDFIELD" not in str(finding)                # passwd's own password field: never shown either
     backup = finding["backup"]
     assert [u["name"] for u in backup["removed"]] == ["mallory"] and (backup["added"], backup["changed"]) == (1, 2)
     changes = {c["group"]: c for c in backup["group_changes"]}
