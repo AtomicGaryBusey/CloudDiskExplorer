@@ -435,6 +435,28 @@ def unexplained_kind(kind: str) -> bool:
     return kind == "unexplained" or kind.startswith("unexplained: ")
 
 
+# Single bytes a known overwrite method writes as a whole pass: Gutmann's (1996) passes 5 and 6 (0x55, 0xAA) and
+# 10 to 25 (0x00, 0x11, ... 0xFF). Only what the published method states; a pattern not here is said to match none.
+GUTMANN_BYTES = {n * 0x11: f"pass {10 + n} (0x{n * 0x11:02X})" for n in range(16)}
+GUTMANN_BYTES[0x55] = "pass 5 or 15 (0x55)"
+GUTMANN_BYTES[0xAA] = "pass 6 or 20 (0xAA)"
+
+
+def fill_pattern(head: bytes) -> dict | None:
+    """The repeated unit of a fill region's first sector, from its first bytes (the MCP server's round r1221: "likely
+    a wipe tool's", the pattern not named), and which known overwrite pass writes it, if any. Only the first sector's:
+    a region of sectors filled in turn holds others (first_bytes and an extract show them)."""
+    for period in (1, 2, 4, 8, 16):
+        unit = head[:period]
+        if len(head) >= 2 * period and head == (unit * (len(head) // period + 1))[:len(head)]:
+            known = GUTMANN_BYTES.get(unit[0]) if period == 1 else None
+            return {"unit": unit.hex(" "), "same_bytes_as": f"Gutmann's method, {known}" if known else None,
+                    "note": ("the same bytes that pass writes; one byte repeated is a common fill, so this does not "
+                             "say which tool wrote it") if known else
+                    "matches no single-byte pass of Gutmann's method, the one list cdexp checks: not attributed"}
+    return None
+
+
 def _fill(sector: bytes) -> str | None:
     """A sector of one short pattern repeated (1 to 16 bytes): what a fill or wipe tool writes, said of the region.
     It stays unexplained (flagged, counted, extracted): a pattern of up to 16 bytes per sector can still carry data,

@@ -265,3 +265,12 @@ def test_fill_patterns_are_named(env, tmp_path):
     # A pattern can still carry data (16 bytes a sector): a fill is named, never cleared
     report = _report(["check-disk", str(disk)])
     assert {64 * 512, 200 * 512, 300 * 512} <= {r["offset"] for r in report["regions"] if r["finding"]}
+    # the first sector's pattern named, and set beside the one list of overwrite passes cdexp checks; a match is
+    # the same bytes, never an attribution (the MCP server's round r1221: "likely a wipe tool's", not named)
+    by = {r["offset"]: r for r in report["regions"]}
+    assert by[64 * 512]["fill_pattern"] == {
+        "unit": "cc 33", "same_bytes_as": None,
+        "note": "matches no single-byte pass of Gutmann's method, the one list cdexp checks: not attributed"}
+    assert by[200 * 512]["fill_pattern"]["same_bytes_as"] == "Gutmann's method, pass 25 (0xFF)"
+    assert "does not say which tool wrote it" in by[200 * 512]["fill_pattern"]["note"]
+    assert by[300 * 512]["fill_pattern"] is None

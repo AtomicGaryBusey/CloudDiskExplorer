@@ -14837,7 +14837,8 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     log("surveying the space outside the partitions")
     report = diskcheck.survey(disk)
     rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
-             "first_bytes": r.head[:16].hex(), "finding": diskcheck.unexplained_kind(r.kind) and r.nonzero > 0}
+             "first_bytes": r.head[:16].hex(), "finding": diskcheck.unexplained_kind(r.kind) and r.nonzero > 0,
+             "fill_pattern": diskcheck.fill_pattern(r.head) if "repeated" in r.kind else None}
             for r in report["regions"]]
     mirror = None
     if getattr(disk, "copies", 1) > 1 and hasattr(disk, "compare_copies"):
