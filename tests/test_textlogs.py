@@ -580,6 +580,18 @@ def test_group_folds_alike_lines_wherever_they_are_in_a_file(tmp_path, monkeypat
     with pytest.raises(SystemExit, match="not both"):
         ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], collapse=True, group=True),
                           lambda m: None)
+    # the commit security review of 7bb51b40: ports kept by their distinct count, the rest counted and said; and no
+    # more than MAX_TEXT_GROUPS rows of a file held back, the rest of it given as it comes, said
+    monkeypatch.setattr(ops, "MAX_COLLAPSED_PORTS", 2)
+    capped = list(ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], group=True),
+                                    lambda m: None).rows)
+    assert capped[0]["note"].endswith("their ports: 5000, 5001 and 1 more")
+    monkeypatch.setattr(ops, "MAX_TEXT_GROUPS", 1)
+    held = ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], group=True), lambda m: None)
+    out = list(held.rows)
+    assert [r["line"] for r in out] == [1, 2, 3, 4, 5, 6, 7]      # the first held, then the file as it comes
+    assert held.summary["grouped_past_cap"] == 6 and any("past the first 1 rows a file holds back" in n
+                                                         for n in held.notes)
     from cdexp.gui import analysis
     from cdexp.gui import server as gui_server
 

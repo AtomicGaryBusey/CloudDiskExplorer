@@ -6219,58 +6219,88 @@ def _grouped(rows):
     four with its own pid and port, none of them one after another, so --collapse folded none. Access-log requests
     and continuation lines are rows of their own, as in --collapse."""
     def wrapped(result):
-        order: list = []            # a group's key, or ("row", row) for a line given as it is
-        groups: dict = {}
-        folded, past = [0], [0]
-        for row in rows(result):
-            message = row["message"]
-            if row["kind"] in (None, "continuation", "apache-access") or not isinstance(message, str) \
-                    or row["repeated"]:
-                order.append(("row", row))
-                continue
-            key = (row["file"], row["kind"], row["host"], row["program"], COLLAPSE_NUMBER.sub("#", message))
-            held = groups.get(key)
-            if held is None:
-                if len(groups) >= MAX_TEXT_GROUPS:
-                    past[0] += 1
-                    order.append(("row", row))
+        folded, past, groups_total = [0], [0], [0]
+        state = {"file": None, "order": [], "groups": {}, "held": 0, "full": False}
+
+        def flush():
+            """One file's rows, in order: each group as its first line with what it folded in. Grouped per file and
+            given out at its end, so no more than MAX_TEXT_GROUPS rows of one file are ever held back (the commit
+            security review of 7bb51b40: every row of every file was held to the end)."""
+            for item in state["order"]:
+                if item[0] == "row":
+                    yield item[1]
                     continue
-                groups[key] = held = {"row": dict(row), "pids": set(), "ports": []}
-                order.append(key)
+                held = state["groups"][item]
+                row = held["row"]
+                if row["collapsed"]:
+                    said = [f"{1 + row['collapsed']} lines alike in this file, wherever they are"]
+                    if len(held["pids"]) > 1:
+                        said.append(f"written by {len(held['pids'])}{'+' if held['pids_more'] else ''} processes "
+                                    f"(pids)")
+                    ports = list(held["ports"])
+                    if len(ports) > 1:
+                        said.append("their ports: " + ", ".join(ports)
+                                    + (f" and {held['ports_more']} more" if held["ports_more"] else ""))
+                    row["note"] = "; ".join(filter(None, [row.get("note"), "; ".join(said)]))
+                    row["pid"] = None if len(held["pids"]) > 1 else row.get("pid")
+                yield row
+            state.update(order=[], groups={}, held=0, full=False)
+
+        for row in rows(result):
+            if row["file"] != state["file"]:
+                yield from flush()
+                state["file"] = row["file"]
+            message = row["message"]
+            if state["full"] or row["kind"] in (None, "continuation", "apache-access") \
+                    or not isinstance(message, str) or row["repeated"]:
+                if state["full"]:
+                    past[0] += 1
+                    yield row               # past this file's cap: given as it comes, nothing held back
+                else:
+                    state["order"].append(("row", row))
+                    state["held"] += 1
+                continue
+            key = (row["kind"], row["host"], row["program"], COLLAPSE_NUMBER.sub("#", message))
+            held = state["groups"].get(key)
+            if held is None:
+                if state["held"] >= MAX_TEXT_GROUPS:
+                    yield from flush()      # what is held so far, then the rest of the file as it comes
+                    state["file"], state["full"] = row["file"], True
+                    past[0] += 1
+                    yield row
+                    continue
+                state["groups"][key] = held = {"row": dict(row), "pids": set(), "pids_more": False, "ports": {},
+                                               "ports_more": 0}
+                state["order"].append(key)
+                state["held"] += 1
+                groups_total[0] += 1
             else:
                 held["row"]["collapsed"] = (held["row"]["collapsed"] or 0) + 1
                 held["row"]["last_time"] = row["time"]
                 folded[0] += 1
-            if row.get("pid") is not None and len(held["pids"]) < MAX_TEXT_GROUPS:
-                held["pids"].add(row["pid"])
-            if len(held["ports"]) < MAX_COLLAPSED_PORTS + 1:
-                held["ports"] += COLLAPSE_NUMBER.findall(message)
-        for item in order:
-            if item[0] == "row":
-                yield item[1]
-                continue
-            held = groups[item]
-            row = held["row"]
-            if row["collapsed"]:
-                said = [f"{1 + row['collapsed']} lines alike in this file, wherever they are"]
-                if len(held["pids"]) > 1:
-                    said.append(f"written by {len(held['pids'])} processes (pids)")
-                distinct = list(dict.fromkeys(held["ports"]))
-                if len(distinct) > 1:
-                    said.append("their ports: " + ", ".join(distinct[:MAX_COLLAPSED_PORTS])
-                                + (" and more" if len(distinct) > MAX_COLLAPSED_PORTS else ""))
-                row["note"] = "; ".join(filter(None, [row.get("note"), "; ".join(said)]))
-                row["pid"] = None if len(held["pids"]) > 1 else row.get("pid")
-            yield row
+            if row.get("pid") is not None:
+                if len(held["pids"]) < MAX_COLLAPSED_PORTS + 1:
+                    held["pids"].add(row["pid"])
+                elif row["pid"] not in held["pids"]:
+                    held["pids_more"] = True
+            for port in COLLAPSE_NUMBER.findall(message):     # distinct ports, capped by their count, the rest counted
+                if port in held["ports"]:
+                    continue
+                if len(held["ports"]) < MAX_COLLAPSED_PORTS:
+                    held["ports"][port] = None
+                else:
+                    held["ports_more"] += 1
+        yield from flush()
         result.summary["grouped_lines"] = folded[0]
-        result.summary["groups"] = len(groups)
+        result.summary["groups"] = groups_total[0]
         result.notes.append(f"--group: {folded[0]} line(s) folded into the first line alike in their file (the same "
                             f"kind, host, program and message, a connection's port aside), wherever they are: "
                             f"collapsed counts them, last_time is the last; pid is empty where several processes "
                             f"wrote them, the note says how many")
         if past[0]:
-            result.notes.append(f"--group: {past[0]} line(s) past the first {MAX_TEXT_GROUPS} distinct messages are "
-                                f"given as they are")
+            result.summary["grouped_past_cap"] = past[0]
+            result.notes.append(f"--group: {past[0]} line(s) given as they are, past the first {MAX_TEXT_GROUPS} rows "
+                                f"a file holds back (summary.grouped_past_cap)")
     return wrapped
 
 

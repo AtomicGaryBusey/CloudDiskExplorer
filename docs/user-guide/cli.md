@@ -3679,8 +3679,9 @@ order each first appears, `collapsed` the lines folded in and `last_time` the la
 how many processes wrote them (`pid` is then empty) and the ports. sshd writes each refused connection as a block of
 lines with its own pid and port, so `--collapse` folds none of them; on the OSDFCon webserver image `--group` makes
 its 210 "maximum authentication attempts" lines one row. Access-log requests and continuation lines stay rows of
-their own; past 100,000 distinct messages, lines are given as they are, and said. `--collapse` and `--group`
-together are refused.
+their own. Each file is grouped on its own and given out at its end; past 100,000 rows held back in one file, the rest
+of it is given as it comes (`summary.grouped_past_cap`, and said). Ports are listed up to 50 distinct, the rest
+counted (`and N more`). `--collapse` and `--group` together are refused.
 
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
 out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which

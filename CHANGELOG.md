@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: --group bounded per file, its ports counted (commit review, 2026-12-19)
+- **Fixed:** `--group` held every row of every file to the end; it groups each file on its own now, given out at
+  its end, holding at most 100,000 rows of one file (the rest given as it comes, counted in
+  `summary.grouped_past_cap`). Its ports are capped by distinct count, the rest said as `and N more`.
+
 ### text-logs: --group folds alike lines wherever they are in a file (r1221, 2026-12-19)
 - **Added:** `--group` (API `group: true`, feature `text-logs-group`): one row per message of a file alike in kind,
   host, program and message (a port aside), wherever the lines are, with how many processes wrote them. The MCP
