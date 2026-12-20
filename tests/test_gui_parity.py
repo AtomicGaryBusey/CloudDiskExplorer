@@ -775,3 +775,36 @@ def test_a_jobs_progress_phase_is_read_from_its_progress_line():
     whole = analysis.phase_of("read 300 of 1000 bytes: 2 runs")
     assert (whole["bytes_done"], whole["bytes_total"], whole["phase"]) == (300, 1000, None)
     assert analysis.phase_of("opening the image /x.vmdk") is None
+
+
+def test_a_jobs_chunks_not_decoded_are_counted_as_a_field():
+    """The MCP server's list of notes it matched by their words (2026-12-19, item 7): it counted a job's notes saying
+    "a record could not be decoded" (evtx.py's, per chunk, from any analysis that reads a log). The job's summary gives
+    chunks_not_decoded; none, and the field is left out."""
+    import time as _time
+
+    from cdexp import evtx, ops
+    from cdexp.gui.analysis import Analyses
+    from cdexp.gui.jobs import JobManager
+
+    class App:
+        jobs = JobManager()
+
+    def run(notes):
+        def build(job, log):
+            result = ops.Result("evtx", [("x", "x")], [], {})
+            result.notes.extend(notes)
+            return result
+        analyses = Analyses(App())
+        job = App.jobs.jobs[analyses._run("Event logs", "evtx", "d", "0", build)["job"]["id"]]
+        for _ in range(300):
+            if job.status != "running":
+                break
+            _time.sleep(0.01)
+        assert job.status == "done", job.message
+        return analyses.results[job.id].result.summary
+
+    said = [f"System.evtx chunk 3: {evtx.UNDECODED_MARK} (ValueError); the records after it ...",
+            f"Security.evtx chunk 9: {evtx.UNDECODED_MARK} (KeyError); the records after it ...", "another note"]
+    assert run(said)["chunks_not_decoded"] == 2
+    assert "chunks_not_decoded" not in run(["another note"])

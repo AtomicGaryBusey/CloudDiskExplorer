@@ -1124,6 +1124,8 @@ class Analyses:
 
     def _run(self, title: str, kind: str, name: str, label: str | None, build) -> dict:
         def work(job: Job) -> str:
+            from .. import evtx as evtx_mod
+
             def log(message: str) -> None:
                 # "N of M ..." lines (fat-orphans, udf-history, free-search) give the job its progress; the line is
                 # kept before a cancel is taken, so a cancelled job says how far it got
@@ -1205,6 +1207,12 @@ class Analyses:
                                          "Run it again")
                 job.meta["read_failures"] = failed
                 job.meta["failed_reads"] = failures["requests"]
+            # event-log chunks with a record that could not be decoded (evtx.py says so per chunk, in every analysis
+            # that reads a log): counted as a field, not left to a client to count the notes' words (the MCP server's
+            # list of notes it matched by their words, 2026-12-19, item 7)
+            undecoded = sum(1 for n in result.notes if evtx_mod.UNDECODED_MARK in n)
+            if undecoded:
+                result.summary["chunks_not_decoded"] = undecoded
             if result.summary.get("missing_readers"):   # evidence this install could not read (mail without libpff)
                 job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}

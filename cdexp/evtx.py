@@ -67,6 +67,10 @@ class Header:
     problems: list[str] = field(default_factory=list)
 
 
+# the words of a chunk's note when a record in it could not be decoded: counted into a job's
+# summary.chunks_not_decoded (gui/analysis.py), so keep them as they are
+UNDECODED_MARK = "a record could not be decoded"
+
 def _value(value):
     """A decoded value as plain JSON: sub-values resolved, bytes as hex, times as ISO text."""
     if hasattr(value, "sub_id") and hasattr(value, "get"):    # dissect.eventlog's BxmlSub: a template's value
@@ -351,7 +355,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
             out.append(_record(raw, number))
     except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
         # (said of this chunk alone: "the chunk's later records are not read" was taken for the rest of the log)
-        problems.append(f"{where}: a record could not be decoded ({type(exc).__name__}); the records after it in "
+        problems.append(f"{where}: {UNDECODED_MARK} ({type(exc).__name__}); the records after it in "
                         f"this one 64 KiB chunk are not read, and the log's other chunks are")
     # Each record's own header number: an exported log (wevtutil epl) numbers its headers from 1 and keeps the live
     # log's EventRecordID in the data (seen on Windows 11), and the file header counts the headers. Paired only when
