@@ -3046,6 +3046,8 @@ def run_doc_meta(session, opts, log) -> Result:
                 note = "; ".join(filter(None, [note, reused(row)]))
             yield meta_row(path, deleted, meta, note)
         recovered_read = recovered_listed = 0
+        from .bounded import Capped
+        recovered_zips = Capped(MAX_RECOVERED_NAMED)     # zips that are not OOXML packages: named, not dropped unsaid
         for item in (recovered or {}).get("items", []):
             where = f"recovered by {item['source']} from its data runs ({item['runs_text']})"
             try:
@@ -3053,7 +3055,8 @@ def run_doc_meta(session, opts, log) -> Result:
                 recovered_read += 1
                 note = where
             except docmeta.NotOOXML:
-                continue                            # a zip that is not a document
+                recovered_zips.add(item["path"])    # a zip that is not a document
+                continue
             except Exception as exc:
                 meta, note = {}, f"{where}; not read: {str(exc)[:200]}"
             if meta.get("pdf_note"):
@@ -3066,13 +3069,20 @@ def run_doc_meta(session, opts, log) -> Result:
             result.notes.append(f"{created_after_saved[0]} document(s) created after their last save, by their own "
                                 f"properties: each one's note says by how much")
         if recovered is not None:
-            result.summary.update(recovered=recovered_listed, recovered_read=recovered_read)
+            result.summary.update(recovered=recovered_listed, recovered_read=recovered_read,
+                                  recovered_not_documents=recovered.get("not_documents", 0)
+                                  + len(recovered_zips) + recovered_zips.dropped,
+                                  recovered_unread=recovered.get("unread", 0))
             if "source" in recovered:
                 result.notes.append(f"{recovered_listed} document(s) among the files {recovered['source']} recovers "
                                     f"({recovered['checked']} looked at by their first bytes), {recovered_read} read "
                                     f"from their data runs; a recovered file's runs may hold other data since, which "
                                     f"its reading shows")
             result.notes.extend(recovered["notes"])
+            if len(recovered_zips) or recovered_zips.dropped:
+                result.notes.append(f"{len(recovered_zips) + recovered_zips.dropped} recovered zip file(s) looked at "
+                                    f"are not OOXML packages (no [Content_Types].xml): "
+                                    + recovered_zips.said(show=cli._printable))
         if by_content:
             result.summary["by_content"] = len(sniffed) - zips
             result.notes.append(f"{len(sniffed) - zips} document(s) found by their contents under names that are not "
@@ -3099,6 +3109,9 @@ def run_doc_meta(session, opts, log) -> Result:
 MAX_RECOVERED_CHECKS = 20_000   # recovered files whose first bytes doc-meta reads for a document's
 
 
+MAX_RECOVERED_NAMED = 50       # recovered files looked at and left out, named in a note (the rest counted)
+
+
 def recovered_documents(session, opts, log) -> dict:
     """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT and exFAT,
     udf-history on UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's, a zip's or a PDF's, read from
@@ -3117,7 +3130,13 @@ def recovered_documents(session, opts, log) -> dict:
     log(f"recovering deleted files with {source}")
     result = run(session, argparse.Namespace(no_hash=True, extract=None), log)
     wanted = [p.rstrip("/").lower() + "/" for p in (opts.path or [])]
+    from .bounded import Capped
+
     items, checked, capped = [], 0, False
+    # looked at and left out: not a document by its first bytes, or its runs not read; named, so "N looked at"
+    # against fewer rows is accounted for (the MCP server's round r1221: "18 looked at", 17 rows, the 18th
+    # desktop.ini named nowhere)
+    not_documents, unread = Capped(MAX_RECOVERED_NAMED), Capped(MAX_RECOVERED_NAMED)
     fh = session.volume.fh
     for row in result.rows:
         runs_text = row.get("data_runs")
@@ -3149,13 +3168,16 @@ def recovered_documents(session, opts, log) -> dict:
             else:
                 runs = [(int(a), int(b)) for a, b in (part.split("+") for part in runs_text.split(";"))]
         except ValueError:
+            unread.add(path)
             continue
         read, _ = filetype.runs_reader(fh, runs, size)
         try:
             head = read(0, 8)
         except Exception:
+            unread.add(path)
             continue
         if not docmeta.is_document_start(head):
+            not_documents.add(path)
             continue
         if size > docmeta.MAX_FILE:
             items.append({"path": path, "source": source, "runs_text": runs_text,
@@ -3165,7 +3187,14 @@ def recovered_documents(session, opts, log) -> dict:
         items.append({"path": path, "source": source, "runs_text": runs_text,
                       "read": lambda read=read, size=size: read(0, size)})
     notes = [f"more than {MAX_RECOVERED_CHECKS} recovered files: the rest were not looked at"] if capped else []
-    return {"items": items, "notes": notes, "source": source, "checked": checked}
+    if len(not_documents) or not_documents.dropped:
+        notes.append(f"{len(not_documents) + not_documents.dropped} recovered file(s) looked at are not documents by "
+                     f"their first bytes: " + not_documents.said(show=cli._printable))
+    if len(unread) or unread.dropped:
+        notes.append(f"{len(unread) + unread.dropped} recovered file(s) looked at could not be read from their data "
+                     f"runs: " + unread.said(show=cli._printable))
+    return {"items": items, "notes": notes, "source": source, "checked": checked,
+            "not_documents": len(not_documents) + not_documents.dropped, "unread": len(unread) + unread.dropped}
 
 
 SEARCH_INDEX_COLUMNS = ["database", "doc_id", "store", "path", "url", "item_type", "size", "created", "modified",

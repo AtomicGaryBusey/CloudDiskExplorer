@@ -349,6 +349,12 @@ def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
     assert found["/tr/file0.txt"]["note"].startswith("recovered by udf-history from its data runs (")
     assert result.summary["recovered"] == 2 and result.summary["recovered_read"] == 2
     assert any(n.startswith("2 document(s) among the files udf-history recovers (4 looked at") for n in result.notes)
+    # each file looked at and left out is named, so "4 looked at" against 2 rows is accounted for (the MCP server's
+    # round r1221: "18 looked at", 17 rows, the 18th named nowhere)
+    assert "1 recovered file(s) looked at are not documents by their first bytes: /tr/file3.txt" in result.notes
+    assert "1 recovered zip file(s) looked at are not OOXML packages (no [Content_Types].xml): /tr/file2.txt" \
+        in result.notes
+    assert result.summary["recovered_not_documents"] == 2 and result.summary["recovered_unread"] == 0
     under = ops.run_doc_meta(session, types.SimpleNamespace(path=["/elsewhere"], recovered=True), lambda m: None)
     assert list(under.rows) == []
     # data_map puts each run at its place in the file: a hole (an unrecorded extent) ends what is read, where
