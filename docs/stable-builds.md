@@ -49,7 +49,9 @@ The owner chose the tiers on 2026-12-04: macOS and Windows x64 are the two prima
 5. **Tier 2.** The tier-2 platforms run the named build and report. Their results are added to its record.
 6. **Using it.** Only a named stable build is:
    - released: docs/releasing.md, "Making a release", starts from one;
-   - deployed by the platform engineers on their machines ("Deploying a named build", below);
+   - deployed by the platform engineers on their machines ("Deploying a named build", below), on their own judgment
+     of when: no owner confirmation per stable or per machine (the owner's decision of 2026-12-19, given to every
+     session). The evidence bar is unchanged: tier 1 passed, the tag verified with the release key;
    - pinned by the MCP server for an evaluation round.
 
 ## Deploying a named build
@@ -104,8 +106,8 @@ the owner (the platform sessions, after more than eight deploys; written down at
 
 1. **Stop the old processes** by the full path of their executables: every process running from the stable
    checkouts' environments (the MCP server's executable, its Python, and any `cdexp` there). This also ends the
-   servers of other sessions using that path, so the owner's deploy pop-up says so. They start again on their own
-   at their next call.
+   servers of other sessions using that path, so the deploying session says so in its report. They start again on
+   their own at their next call.
 2. **Install both builds completely** (step 4 here, and the MCP repository's install from its lock), with **no MCP
    call in between**: a call before the install is finished starts a half-updated server.
 3. **Call any MCP tool** (`cdexp_server_info`). Claude Code starts the server on the new build, and the call answers
