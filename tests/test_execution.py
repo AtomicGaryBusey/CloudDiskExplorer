@@ -928,7 +928,9 @@ def test_launched_says_its_progress_as_a_job_reads_it(monkeypatch):
     said = []
     list(ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), said.append).rows)
     progress = [analysis.progress_of(m) for m in said if analysis.progress_of(m) is not None]
-    assert progress == [0.0, 0.25, 0.5, 0.75]
+    # by each source's share of the time, not quarters (the MCP server's round r1221: the estimate grew 431 -> 1,323 s)
+    assert progress == [0.0, 0.58, 0.73, 0.86] and sum(ops.LAUNCHED_SHARES) == 100
+    assert [m.split(";")[0] for m in said if m.startswith("read ")][1] == "read 58 of 100 (source 2 of 4)"
 
 
 def test_prefetch_files_matching_keeps_the_runs_that_loaded_such_a_file(tmp_path, monkeypatch):

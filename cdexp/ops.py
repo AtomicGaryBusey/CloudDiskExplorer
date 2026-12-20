@@ -7139,6 +7139,9 @@ def _per_path_text(per_path: dict) -> str | None:
     return " | ".join(parts)
 
 
+LAUNCHED_SHARES = (58, 15, 13, 14)     # each source's share of launched's time, per cent (the W10 image, measured)
+
+
 def run_launched(session, opts, log) -> Result:
     """Every program Windows recorded as run, one row each, across Prefetch (run counts and last run), UserAssist (a
     user's launches from Explorer), BAM (last run, per user), the Shimcache and Amcache (files Windows saw, which is
@@ -7188,9 +7191,12 @@ def run_launched(session, opts, log) -> Result:
         else:
             held["sources"][source] = (held["sources"].get(source) or 0) + runs
 
-    # each step as "read K of 4 sources", which a GUI job and the MCP server take its progress from: launched ran
-    # 315 s with none (the MCP server's round r1218)
-    log("read 0 of 4 sources; reading execution evidence in the registry (UserAssist, Shimcache, Amcache, BAM)")
+    # each step as "read K of 100", which a GUI job and the MCP server take its progress from: launched ran 315 s with
+    # none (the MCP server's round r1218). In hundredths by each source's share of the time, not quarters: the
+    # registry's step is over half the run (measured on the Windows 10 image: 58, 15, 13 and 14 per cent), and an
+    # estimate taken from equal quarters grew from 431 s to 1,323 s (the MCP server's round r1221)
+    log(f"read 0 of 100 (source 1 of 4); reading execution evidence in the registry (UserAssist, Shimcache, Amcache, "
+        f"BAM)")
     try:
         execution = run_execution(session, _types.SimpleNamespace(**KINDS["execution"][1]), lambda m: None)
         for row in execution.rows:
@@ -7216,7 +7222,7 @@ def run_launched(session, opts, log) -> Result:
         notes.extend(f"execution: {n}" for n in execution.notes if "not found" in n or "not read" in n)
     except SystemExit as exc:
         notes.append(f"the registry's execution evidence not read: {exc}")
-    log("read 1 of 4 sources; reading Prefetch's run counts")
+    log(f"read {LAUNCHED_SHARES[0]} of 100 (source 2 of 4); reading Prefetch's run counts")
     try:
         prefetch_opts = _types.SimpleNamespace(**{**KINDS["prefetch"][1], "list_only": True, "run_counts": True})
         for row in run_prefetch(session, prefetch_opts, lambda m: None).rows:
@@ -7235,7 +7241,7 @@ def run_launched(session, opts, log) -> Result:
                 got["prefetch_first"] = row["file_created"]
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
-    log("read 2 of 4 sources; reading the installed programs (Uninstall keys)")
+    log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from . import winsys
 
@@ -7244,7 +7250,7 @@ def run_launched(session, opts, log) -> Result:
     except Exception as exc:     # not Windows, or a hive not read: said, the column left empty
         uninstall = []
         notes.append(f"the installed programs (Uninstall keys) not read: {cli._printable(str(exc))[:200]}")
-    log("read 3 of 4 sources; reading jump lists")
+    log(f"read {sum(LAUNCHED_SHARES[:3])} of 100 (source 4 of 4); reading jump lists")
     apps: dict = {}
     try:
         for row in run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None).rows:

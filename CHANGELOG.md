@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### launched: progress by each source's share of the time (r1221, 2026-12-19)
+- **Changed:** launched's progress lines are `read N of 100 (source K of 4)`, N by each source's measured share
+  (the registry 58%, Prefetch 15%, Uninstall keys 13%, jump lists 14%, on the Windows 10 image), not equal
+  quarters. The MCP server's round r1221: an estimate taken from quarters grew from 431 s to 1,323 s.
+
 ### clock-changes: one verdict per session, as a table first (r1221, 2026-12-19)
 - **Added:** each session's `verdict` (set forward/back at boot, fast/slow until corrected, estimated, unknown) and
   a first note giving them as a table, a line a session. A first correction within two minutes of the boot is said
