@@ -1017,3 +1017,32 @@ def test_a_change_to_the_accessed_time_alone_is_counted_and_listed_with_atime(tm
     assert changes == {("modified", "/read.doc", None)} and result.summary["accessed_only"] == 1
     assert rows[0]["detail"] == f"accessed only: {cli._time(3 * SEC)} -> {cli._time(50 * SEC)}"
     assert not any("changed only their accessed time" in n for n in result.notes)
+
+
+def test_a_moved_files_old_entry_on_its_own_clusters_is_the_move(tmp_path, monkeypatch):
+    """The MCP server's round r1221 (the USB case, exFAT): a file made after A and moved before B read "its old
+    deleted entry in B unreadable", though that entry's clusters were exactly the moved file's (in use again because
+    the moved file holds them). The same first cluster and size is said as the move itself."""
+    import json
+
+    a = _index(tmp_path / "a", [("/kept.txt", "file", 5, 1, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/kept.txt", "file", 5, 1, SEC, SEC, 0),
+                                ("/NGDC things", "dir", 0, 2, None, None, 0),
+                                ("/NGDC things/s1.pdf", "file", 189553, 3, 7 * SEC, 6 * SEC, 0),
+                                ("/s1.pdf", "file", 189553, 4, 7 * SEC, 6 * SEC, 1)])
+    b.db.execute("UPDATE entries SET ntfs = ? WHERE path = '/s1.pdf'",
+                 (json.dumps({"exfat_deleted": {"cluster": 77, "contents": "clusters in use again"}}),))
+    b.db.commit()
+
+    def stream(volume, disk, row):
+        if row["deleted"]:
+            raise OSError("in use again")
+        return iter([b"pdf"])
+    monkeypatch.setattr(files, "stream", stream)
+    side_b = _session(b, "exfat", "b")
+    for cluster, said in ((77, "names the moved file's own first cluster and size: the same data, moved"),
+                          (99, "its old deleted entry in B unreadable")):
+        side_b.volume.fs = types.SimpleNamespace(entry_at=lambda ref, c=cluster: types.SimpleNamespace(first_cluster=c))
+        _, rows, _ = _diff(_session(a, "exfat", "a"), side_b, deleted=True, hash=True)
+        moved = next(r for r in rows if r["path"] == "/NGDC things/s1.pdf")
+        assert said in moved["hash"], moved["hash"]

@@ -13446,6 +13446,18 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     def key_of(path: str) -> str:
         return path.lower() if case_insensitive else path
 
+    def same_clusters(session, old_row, new_row) -> bool:
+        """exFAT: a deleted entry and a live one that name one first cluster and size (a move leaves the old entry
+        naming the clusters the new one holds). False where either cannot be told."""
+        if session.volume.fs_type != "exfat" or old_row["size"] != new_row["size"]:
+            return False
+        try:
+            old_cluster = (cli._ntfs_extra(old_row).get("exfat_deleted") or {}).get("cluster")
+            new_cluster = session.volume.fs.entry_at(int(new_row["ref"])).first_cluster
+        except Exception:
+            return False
+        return isinstance(old_cluster, int) and old_cluster >= 2 and old_cluster == new_cluster
+
     def born_alike(x, y) -> bool | None:
         """Whether two entries of one record number were created at the same moment: a move or rename keeps a
         record's created time, a record used again for another file or folder has that one's (the cdexp MCP server's
@@ -13701,7 +13713,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 # so "the same before and after the move" had to be shown another way). Its clusters may have been
                 # reused since, so a difference says that, not that the file changed
                 old = digest(b, gone[1])
-                if old is None:
+                if old is None and same_clusters(b, gone[1], arrived[1]):
+                    # its clusters are in use again because the moved file holds them: the same first cluster and
+                    # size is the move itself, the data never copied (the MCP server's round r1221: "unreadable",
+                    # though the old entry's clusters were exactly the new file's)
+                    hashed[id(arrived[1])] = ("not on side A: made after A; its old deleted entry in B names the moved "
+                                              "file's own first cluster and size: the same data, moved, not copied")
+                elif old is None:
                     hashed[id(arrived[1])] = "not on side A: made after A; its old deleted entry in B unreadable"
                 elif second is None:
                     hashed[id(arrived[1])] = "not on side A: made after A; unreadable on side B"
