@@ -9015,7 +9015,12 @@ def run_shellbags(session, opts, log) -> Result:
                             f"key holding the value (its last write; on the row at mru_position 0 that is "
                             f"probably when the item was last opened, the last change the key records), folder_written the folder's own subkey "
                             f"(written when something inside it was opened or reordered, not when the folder itself "
-                            f"was opened); item_* are the shell item's own (FAT times, 2-second steps)")
+                            f"was opened); item_* are the shell item's own copy of the folder's times, as Explorer "
+                            f"saw them then: MS-DOS date-times in UTC (libfwsi's format documents it, and a "
+                            f"folder's NTFS created time read against its shell item's agrees), rounded up to 2 "
+                            f"seconds. On a FAT or exFAT volume, which records its writer's local clock, Windows "
+                            f"converted that to UTC by the machine's zone when it read it. A modified time before the "
+                            f"created time is a copy's: a copy keeps the modified time and gets a new created time")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

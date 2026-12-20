@@ -455,6 +455,11 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     assert "not when the zip was opened" in first["note"] and "key_written, with this at MRU position 0" in first["note"]
     assert "no time here dates its opening" in other["note"]
     assert any("not when the folder itself was opened" in n for n in result.notes)
+    # the shell item's own times: UTC, rounded up to 2 s, and how a FAT volume's local clock got there (the MCP
+    # server's round r1221, two runs: whether these were local or UTC was unclear)
+    said = next(n for n in result.notes if "item_* are" in n)
+    assert "MS-DOS date-times in UTC" in said and "converted that to UTC by the machine's zone" in said
+    assert "a copy keeps the modified time" in said
 
 
 def test_a_file_that_is_not_a_shortcut_says_what_it_holds(tmp_path, monkeypatch):

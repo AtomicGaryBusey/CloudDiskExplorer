@@ -4447,7 +4447,10 @@ time of the key holding the value: it dates the change of that key's MRU positio
 written when something inside it was opened or reordered, not when the folder itself was; a ZIP_CONTENT row's note says
 so, as it is easily read as the zip's opening), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
 the folder's modified time when it was recorded, and its created and accessed times from the BEEF0004 extension block;
-FAT times in UTC, in 2-second steps), `mft_entry` and `mft_sequence` (the folder's MFT reference, Windows 7 and later),
+MS-DOS date-times in UTC, rounded up to 2 seconds: on the Data Leakage PC, `C:\Windows`'s created
+03:20:08.96Z reads 03:20:10Z. A folder on a FAT or exFAT volume, which records its writer's local clock, has them
+converted to UTC by the machine's zone when Windows read them; a modified time before the created time is a copy's),
+`mft_entry` and `mft_sequence` (the folder's MFT reference, Windows 7 and later),
 `device` and `note`. A phone or camera opened in Explorer (Windows Portable Devices) is named as Explorer showed it
 ("LG Q7"), and it and every folder on it carry `device`, `USB\VID_xxxx&PID_xxxx\SERIAL` from its interface path:
 the serial `usb` gives its portable device (on the Africa DFIR 2021 Windows 10 image, LMQ725K2C1B72A). Shell items
