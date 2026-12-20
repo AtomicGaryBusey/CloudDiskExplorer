@@ -20,6 +20,9 @@ TST_INFO = "1.2.840.113549.1.9.16.1.4"
 ATTR_CONTENT_TYPE = "1.2.840.113549.1.9.3"
 ATTR_MESSAGE_DIGEST = "1.2.840.113549.1.9.4"
 TIME_STAMPING = "1.3.6.1.5.5.7.3.8"
+ANY_EKU = "2.5.29.37.0"
+ATTR_SIGNING_CERT = "1.2.840.113549.1.9.16.2.12"      # ESS signingCertificate (RFC 2634): SHA-1 of the certificate
+ATTR_SIGNING_CERT_V2 = "1.2.840.113549.1.9.16.2.47"   # ESS signingCertificateV2 (RFC 5035), SHA-256 by default
 MAX_TOKEN = 64 * 1024
 
 
@@ -237,6 +240,11 @@ def verify_token(token: bytes, digest: bytes, nonce: int, roots: list | None = N
             pair = _children(token, a[1], a[2])
             values = _children(token, pair[1][1], pair[1][2])
             attrs[_oid(token[pair[0][1]:pair[0][2]])] = token[values[0][1]:values[0][2]] if values else b""
+        # the signed ESS signing-certificate attribute names this certificate by its hash, so another certificate
+        # with the same issuer and serial cannot stand in for it (RFC 3161 2.4.1 requires the attribute; RFC 5816
+        # allows its v2; the engineering review's D-202)
+        said("its signed attributes name this certificate (ESS signing-certificate)",
+             _ess_binds(attrs, cert.public_bytes(_der())))
         said("its signed attributes name a TSTInfo and its digest",
              _oid(attrs.get(ATTR_CONTENT_TYPE, b"\x00")) == TST_INFO and
              attrs.get(ATTR_MESSAGE_DIGEST) == hashlib.new(dalg, tst).digest())
@@ -257,10 +265,13 @@ def verify_token(token: bytes, digest: bytes, nonce: int, roots: list | None = N
         out["tsa"] = cert.subject.rfc4514_string()
         out["tsa_sha256"] = hashlib.sha256(cert.public_bytes(_der())).hexdigest()
         said("its certificate is for timestamping only", for_timestamping(cert))
+        said("its certificate is not a CA's and has no critical extension cdexp does not process",
+             _leaf_ok(cert), "; ".join(_unprocessed_critical(cert)))
         said("its time is within the certificate's validity", when is not None and
              cert.not_valid_before_utc <= when <= cert.not_valid_after_utc)
         if roots:
-            said("its certificate chains to a trusted root", _chains(cert, certs, roots, when))
+            said("its certificate chains to a trusted root", _chains(cert, certs, roots, when),
+                 "revocation is not checked (no CRL or OCSP is fetched)")
         else:
             said("its certificate chains to a trusted root", False, "no roots given (--tsa-roots): not checked")
             checks[-1] = (checks[-1][0], None, checks[-1][2])
@@ -283,6 +294,56 @@ def for_timestamping(cert) -> bool:
     return eku.critical and [u.dotted_string for u in eku.value] == [TIME_STAMPING]
 
 
+# Extensions this module acts on, or that change nothing it decides; a critical one outside these (NameConstraints,
+# PolicyConstraints, one it does not know) is refused, as RFC 5280 6.1.4 asks of a verifier that cannot process it
+PROCESSED_EXTENSIONS = {"2.5.29.19", "2.5.29.15", "2.5.29.37", "2.5.29.14", "2.5.29.35", "2.5.29.17", "2.5.29.32",
+                        "1.3.6.1.5.5.7.1.1", "2.5.29.31"}
+
+
+def _unprocessed_critical(cert) -> list[str]:
+    """The critical extensions of `cert` cdexp does not process, by OID (the engineering review's D-202)."""
+    return [f"a critical extension not processed: {e.oid.dotted_string}" for e in cert.extensions
+            if e.critical and e.oid.dotted_string not in PROCESSED_EXTENSIONS]
+
+
+def _leaf_ok(cert) -> bool:
+    """A TSA's certificate is an end entity: BasicConstraints ca false or absent, and no critical extension cdexp does
+    not process."""
+    from cryptography import x509
+
+    try:
+        if cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
+            return False
+    except x509.ExtensionNotFound:
+        pass
+    return not _unprocessed_critical(cert)
+
+
+def _ess_binds(attrs: dict, cert_der: bytes) -> bool:
+    """Whether the signed attributes' ESS signing-certificate names `cert_der` by its hash: signingCertificateV2's
+    first ESSCertIDv2 (hashAlgorithm SHA-256 by default, or SHA-384 or SHA-512), else signingCertificate's first
+    ESSCertID (SHA-1). Absent, or shaped otherwise, is False."""
+    for oid, default in ((ATTR_SIGNING_CERT_V2, "sha256"), (ATTR_SIGNING_CERT, "sha1")):
+        body = attrs.get(oid)
+        if body is None:
+            continue
+        try:
+            certs = _children(body, 0, len(body))                     # the SigningCertificate's fields
+            ids = _children(body, certs[0][1], certs[0][2])            # certs: SEQUENCE OF ESSCertID(v2)
+            first = _children(body, ids[0][1], ids[0][2])
+            algorithm = default
+            if oid == ATTR_SIGNING_CERT_V2 and first[0][0] == 0x30:    # hashAlgorithm given
+                alg = _children(body, first[0][1], first[0][2])
+                algorithm = DIGESTS.get(_oid(body[alg[0][1]:alg[0][2]]))
+                first = first[1:]
+            if algorithm is None or first[0][0] != 0x04:
+                return False
+            return body[first[0][1]:first[0][2]] == hashlib.new(algorithm, cert_der).digest()
+        except (IndexError, ValueError, TspError):
+            return False
+    return False
+
+
 def _der():
     from cryptography.hazmat.primitives.serialization import Encoding
 
@@ -302,6 +363,16 @@ def _may_issue(issuer, when, below: int) -> bool:
         return False
     if not basic.ca or not usage.key_cert_sign:
         return False
+    # an issuer's own constraints this module honours or refuses: a critical extension it does not process, and an
+    # extendedKeyUsage that leaves timestamping out (the engineering review's D-202)
+    if _unprocessed_critical(issuer):
+        return False
+    try:
+        uses = {u.dotted_string for u in issuer.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value}
+        if not uses & {TIME_STAMPING, ANY_EKU}:
+            return False
+    except x509.ExtensionNotFound:
+        pass
     if basic.path_length is not None and below > basic.path_length:
         return False
     return when is None or issuer.not_valid_before_utc <= when <= issuer.not_valid_after_utc

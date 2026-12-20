@@ -114,3 +114,61 @@ def test_a_timestamp_answer_past_its_cap_is_not_read_whole():
         server.shutdown()
         server.server_close()
     assert sent[0] < 10 << 20, sent[0]
+
+
+def _cert(*extensions, ca=True):
+    """A self-signed certificate with these (extension, critical) pairs, BasicConstraints and KeyUsage for a CA."""
+    from datetime import datetime, timezone
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
+    builder = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+               .serial_number(1).not_valid_before(datetime(2020, 1, 1, tzinfo=timezone.utc))
+               .not_valid_after(datetime(2040, 1, 1, tzinfo=timezone.utc))
+               .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+               .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False, key_encipherment=False,
+                                            data_encipherment=False, key_agreement=False, key_cert_sign=ca,
+                                            crl_sign=ca, encipher_only=False, decipher_only=False), critical=True))
+    for extension, critical in extensions:
+        builder = builder.add_extension(extension, critical=critical)
+    return builder.sign(key, hashes.SHA256())
+
+
+def test_the_chain_and_the_signer_are_held_to_what_rfc_3161_and_5280_ask():
+    """The engineering review's D-202: a CA's certificate could sign as the TSA, an intermediate's EKU and NameConstraints
+    and any unknown critical extension were not looked at, and the token's ESS signing-certificate attribute was not
+    bound to the signer's certificate. Each is now checked; the OpenSSL tokens above pass every one."""
+    from datetime import datetime, timezone
+
+    from cryptography.x509.oid import ExtendedKeyUsageOID, ObjectIdentifier
+
+    when = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    assert not tsp._leaf_ok(_cert())                                         # a CA's certificate as the TSA's
+    assert tsp._leaf_ok(_cert(ca=False))
+    odd = x509.UnrecognizedExtension(ObjectIdentifier("1.2.3.4.5"), b"\x05\x00")
+    odd_critical = _cert((odd, True), ca=False)
+    assert tsp._unprocessed_critical(odd_critical) == ["a critical extension not processed: 1.2.3.4.5"]
+    assert not tsp._leaf_ok(odd_critical)
+    assert tsp._leaf_ok(_cert((odd, False), ca=False))                     # not critical: ignored, as RFC 5280 allows
+    assert tsp._may_issue(_cert(), when, 0)
+    code_only = x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING])
+    assert not tsp._may_issue(_cert((code_only, False)), when, 0)          # an intermediate that may not timestamp
+    assert tsp._may_issue(_cert((x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), False)), when, 0)
+    constrained = x509.NameConstraints(permitted_subtrees=[x509.DNSName("example.org")], excluded_subtrees=None)
+    assert not tsp._may_issue(_cert((constrained, True)), when, 0)         # not processed: refused
+    # the ESS attribute: the signer's certificate by its hash, v2 (SHA-256 by default) or v1 (SHA-1)
+    import hashlib
+
+    der = b"a certificate's DER"
+    v2 = tsp._enc(0x30, tsp._enc(0x30, tsp._enc(0x04, hashlib.sha256(der).digest())))
+    assert tsp._ess_binds({tsp.ATTR_SIGNING_CERT_V2: v2}, der)
+    assert not tsp._ess_binds({tsp.ATTR_SIGNING_CERT_V2: v2}, b"another certificate")
+    v1 = tsp._enc(0x30, tsp._enc(0x30, tsp._enc(0x04, hashlib.sha1(der).digest())))
+    assert tsp._ess_binds({tsp.ATTR_SIGNING_CERT: v1}, der) and not tsp._ess_binds({}, der)
+    result = tsp.verify_token(_token("rsa"), DIGEST, _nonce(), [ROOT])
+    assert ("its signed attributes name this certificate (ESS signing-certificate)", True, "") in result["checks"]
+    assert any(d == "revocation is not checked (no CRL or OCSP is fetched)" for _, _, d in result["checks"])
