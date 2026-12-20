@@ -479,7 +479,14 @@ def test_a_recycled_file_with_a_name_outside_the_bin_says_so(tmp_path, monkeypat
     assert [o["path"] for o in purged["other_names"]] == ["/Users/report.txt", "/Users/x7Qz!wiped",
                                                           "/Users/$Rlooks-binned.txt"]
     assert purged["other_names"][1]["last_seen"] == _iso(T + 3 * NS)
-    assert "had another name outside the bin while it lay there (a hard link): /Users/report.txt" in purged["note"]
+    assert "had 3 other names outside the bin while it lay there (a hard link): " in purged["note"]
+    assert "/Users/report.txt, last seen" in purged["note"] and "the newest" not in purged["note"]
+    # past OTHER_NAMES_SAID: a count and the newest, every one in other_names (the MCP server's round r1221)
+    monkeypatch.setattr(ops, "OTHER_NAMES_SAID", 2)
+    cut = {r["original_path"]: r for r in ops.run_recycle_bin(session, types.SimpleNamespace(),
+                                                               lambda m: None).rows}[r"E:\report.txt"]
+    assert "(the newest 2; every one in other_names)" in cut["note"] and "/Users/report.txt" not in cut["note"]
+    assert len(cut["other_names"]) == 3
     assert restored["other_names"] is None and "outside the bin" not in (restored["note"] or "")
     assert "other_names" in ops.RECYCLE_COLUMNS
     assert "Burn folder" not in purged["note"]

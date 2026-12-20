@@ -1033,6 +1033,8 @@ MAX_SHADOW_RECORDS = 10_000      # record files read from shadow copies' Recycle
 MAX_SHADOW_RECORD_BYTES = 256 << 20   # and their bytes, in all
 
 
+OTHER_NAMES_SAID = 3     # a recycled file's other names said in its note (all in other_names)
+
 def run_recycle_bin(session, opts, log) -> Result:
     """The Recycle Bin's records (recyclebin.py): every INFO2 and $I file the index has, live or deleted, with what
     each says was deleted, where from and when, and whether the item itself is still beside it."""
@@ -1206,8 +1208,14 @@ def run_recycle_bin(session, opts, log) -> Result:
         if not found:
             return None, None
         listed = [{"path": path, "last_seen": seen} for path, seen in found.items()]
-        return listed, ("the change journal shows this file had another name outside the bin while it lay there (a "
-                        "hard link): " + ", ".join(f"{cli._printable(p)}, last seen {s}" for p, s in found.items())
+        # a count and the newest few, all of them in other_names (the MCP server's round r1221: eight names a row
+        # made a long note)
+        newest = sorted(found.items(), key=lambda kv: str(kv[1] or ""), reverse=True)[:OTHER_NAMES_SAID]
+        return listed, ("the change journal shows this file had " + (
+                            "another name" if len(found) == 1 else f"{len(found)} other names")
+                        + " outside the bin while it lay there (a hard link): "
+                        + ", ".join(f"{cli._printable(p)}, last seen {s}" for p, s in newest)
+                        + (f" (the newest {len(newest)}; every one in other_names)" if len(found) > len(newest) else "")
                         + "; so it was not wholly recycled, and that name's own end (renamed, removed) is in the "
                           "journal's records (journal --lifecycles)"
                         # why a Burn folder's file has such a name (the MCP server's round r1219: pictures in
