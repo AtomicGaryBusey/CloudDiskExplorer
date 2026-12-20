@@ -245,6 +245,19 @@ text) had these already. Left:
   security tests' file-link cases do (RTX, 2026-12-19).
 
 
+## Lifecycle (the owner's choice, 2026-12-19): faster development, simpler testing, lower cost
+
+- [x] Daily stable rhythm: one candidate a day at a fixed time; RTX's per-commit set on the day's head, not every
+  commit (started 2026-12-19).
+- [ ] Shared helpers for bounded work (a capped collection that counts and says what it drops, a bounded per-key
+  accumulator, a guarded conversion of an evidence time) and a test that flags raw `len(x) < MAX` caps and unguarded
+  `fromtimestamp`: 15 of 78 commits on 2026-12-19 were security-review follow-ups of those patterns. Next.
+- [ ] Split cdexp/ops.py (15,004 lines) and cli.py (8,921) into a module per analysis, a group at a time, no
+  behaviour change.
+- [ ] An index on file names in the index database, if missing: measure first.
+- [ ] CHANGELOG generated from commit messages, not edited by hand.
+- [ ] A summary field behind every important note: agree the convention with the MCP session.
+
 ## Asked by the MCP server, queued (after r1221's groups; not before its round r1222 is scored)
 
 - [ ] A volume's free-cluster ranges as runs (FAT, exFAT, NTFS; ext and others where a bitmap is read), as a route or a
