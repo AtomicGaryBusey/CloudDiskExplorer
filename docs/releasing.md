@@ -130,8 +130,12 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
 
 1. Start from a named stable build ([stable-builds.md](stable-builds.md)): a release is made only from a build
    that both tier-1 platforms (macOS and Windows x64) have passed.
-2. Make sure the CHANGELOG's `## Unreleased` section says everything this release changes.
-3. Prepare the release: `python tools/release.py prepare 0.1.1`. This dates the CHANGELOG section
+2. Make sure the CHANGELOG's `## Unreleased` section says everything this release changes. Its newest entries
+   are written from the commit messages by `tools/changelog.py` (one per commit since its marker, commits that
+   touch only TODO.md or the stable record left out; `--check` says whether they are current), so a commit's
+   message is its CHANGELOG entry: entries before 2026-12-19 were written by hand and are kept.
+3. Prepare the release: `python tools/release.py prepare 0.1.1`. This writes the generated entries, dates the
+   CHANGELOG section
    (`## 0.1.1 (YYYY-MM-DD)`), sets the version in `pyproject.toml` and `cdexp/__init__.py`, and writes the three
    lock files with `uv pip compile --universal --generate-hashes`. That step reads the package index.
 4. Run the full test suite, on macOS and on Windows (docs/platforms.md). Then `git add requirements.lock

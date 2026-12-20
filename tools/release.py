@@ -112,6 +112,11 @@ def prepare(version: str) -> None:
         raise SystemExit(f"{SIGNERS.relative_to(ROOT)} is missing: the release key's public half goes there first")
     changelog = ROOT / "CHANGELOG.md"
     text = changelog.read_text(encoding="utf-8")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import changelog as generated     # tools/changelog.py: the section's newest entries, from the commit messages
+
+    if generated.BEGIN.search(text):
+        text = generated.render(text)
     heading = re.search(r"^## Unreleased.*$", text, re.M)
     if heading is None:
         raise SystemExit("CHANGELOG.md has no '## Unreleased' section")
@@ -129,7 +134,10 @@ def next_version(version: str) -> None:
     changelog = ROOT / "CHANGELOG.md"
     text = changelog.read_text(encoding="utf-8")
     first = re.search(r"^## ", text, re.M)
-    changelog.write_text(text[:first.start()] + f"## Unreleased ({dev})\n\n" + text[first.start():],
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout.strip()            # the release commit: the next block's commits follow it
+    changelog.write_text(text[:first.start()] + f"## Unreleased ({dev})\n\n<!-- commits since {head} -->\n"
+                         f"<!-- end of commits -->\n\n" + text[first.start():],
                          encoding="utf-8")
     set_version(dev)
     print(f"opened {dev}: commit it")

@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.1.dev0)
 
+<!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+<!-- end of commits -->
+
 ### index: file names looked up through an index of their own (2026-12-19)
 - **Changed:** the index database has an index on `name` (case-insensitive, as find's LIKE is), made once when an
   older index is opened (0.2 s on the Windows 10 image). An exact name took 353 ms there, a prefix 96 ms; both are
