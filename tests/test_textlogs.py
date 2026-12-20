@@ -597,3 +597,27 @@ def test_group_folds_alike_lines_wherever_they_are_in_a_file(tmp_path, monkeypat
 
     assert "text-logs-group" in gui_server.FEATURES
     assert analysis.Analyses._options("text-logs", {"group": True}).group is True
+
+
+def test_group_holds_back_no_more_than_its_cap_of_rows_no_group_takes(tmp_path, monkeypatch):
+    """The commit security review of 3101bbfe: rows --group never groups (access-log requests) were held back with no
+    check of the cap. They count against it like any other."""
+    access = "".join(f'10.0.0.{n} - - [05/Oct/2019:12:00:0{n} +0200] "GET /{n} HTTP/1.1" 200 5 "-" "x"\n'
+                     for n in range(4))
+    path = "/var/log/apache2/access.log"
+    contents = {path: access.encode()}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
+            ("/var/log", "/var", "log", "dir", 0, 3, 0), ("/var/log/apache2", "/var/log", "apache2", "dir", 0, 4, 0),
+            (path, "/var/log/apache2", "access.log", "file", len(access), 5, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    monkeypatch.setattr(ops, "MAX_TEXT_GROUPS", 2)
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=[path], group=True), lambda m: None)
+    out = list(result.rows)
+    assert [r["line"] for r in out] == [1, 2, 3, 4] and all(r["kind"] == "apache-access" for r in out)
+    assert result.summary["grouped_past_cap"] == 2

@@ -6251,24 +6251,24 @@ def _grouped(rows):
                 yield from flush()
                 state["file"] = row["file"]
             message = row["message"]
-            if state["full"] or row["kind"] in (None, "continuation", "apache-access") \
-                    or not isinstance(message, str) or row["repeated"]:
-                if state["full"]:
-                    past[0] += 1
-                    yield row               # past this file's cap: given as it comes, nothing held back
-                else:
-                    state["order"].append(("row", row))
-                    state["held"] += 1
+            groupable = row["kind"] not in (None, "continuation", "apache-access") and isinstance(message, str) \
+                and not row["repeated"]
+            key = (row["kind"], row["host"], row["program"], COLLAPSE_NUMBER.sub("#", message)) if groupable else None
+            held = state["groups"].get(key) if groupable else None
+            # the cap on every row that would be held back, groupable or not (the commit security review of 3101bbfe:
+            # rows of no group were held with no check)
+            if not state["full"] and held is None and state["held"] >= MAX_TEXT_GROUPS:
+                yield from flush()          # what is held so far, then the rest of the file as it comes
+                state["file"], state["full"] = row["file"], True
+            if state["full"]:
+                past[0] += 1
+                yield row                   # past this file's cap: given as it comes, nothing held back
                 continue
-            key = (row["kind"], row["host"], row["program"], COLLAPSE_NUMBER.sub("#", message))
-            held = state["groups"].get(key)
+            if not groupable:
+                state["order"].append(("row", row))
+                state["held"] += 1
+                continue
             if held is None:
-                if state["held"] >= MAX_TEXT_GROUPS:
-                    yield from flush()      # what is held so far, then the rest of the file as it comes
-                    state["file"], state["full"] = row["file"], True
-                    past[0] += 1
-                    yield row
-                    continue
                 state["groups"][key] = held = {"row": dict(row), "pids": set(), "pids_more": False, "ports": {},
                                                "ports_more": 0}
                 state["order"].append(key)
