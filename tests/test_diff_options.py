@@ -172,6 +172,12 @@ def test_a_moved_directory_keeps_its_case(tmp_path):
     assert ("added", "/Users/Coral/AppData", None) in changes and len(changes) == 2
     changes, _, _ = _diff(_session(a), _session(b), root_a="/Users", root_b="/Users")   # under a root too
     assert ("moved", "/Users/Coral/AppData/IE History", "/Users/Coral/IE History") in changes
+    # the root by the volume's case rule (the engineering review's D-719: --root-a /users failed, "not a folder")
+    assert _diff(_session(a), _session(b), root_a="/users", root_b="/USERS")[0] == changes
+    import pytest
+
+    with pytest.raises(SystemExit, match="not a folder"):           # where case counts, the wrong case is not it
+        _diff(_session(a, "ext"), _session(b, "ext"), root_a="/users", root_b="/Users")
 
 
 def test_hash_says_what_it_did_with_each_row(tmp_path, monkeypatch):

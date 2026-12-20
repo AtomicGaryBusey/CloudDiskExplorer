@@ -13236,10 +13236,15 @@ def _diff_root(session, given: str | None) -> str:
     """Where one side of a diff is compared from: the folder given, or a Time Machine backup's own folder."""
     if given:
         root = "/" + given.strip("/")
-        found = session.index.db.execute("SELECT kind FROM entries WHERE path = ? AND deleted = 0", (root,)).fetchone()
-        if root != "/" and (found is None or found["kind"] != "dir"):
+        if root == "/":
+            return root
+        # by the volume's own case rule, as every other path is looked up: on NTFS, FAT or APFS --root-a /users is
+        # /Users, given back as stored so the comparison's paths are the volume's (the engineering review's D-719)
+        found = [r for r in session.index.lookup_all(root, case_insensitive=getattr(session, "case_insensitive", False))
+                 if not r["deleted"] and r["kind"] == "dir"]
+        if not found:
             raise SystemExit(f"not a folder on {session.volume.label}: {given}")
-        return root
+        return found[0]["path"]
     top = [row["path"] for row in session.index.db.execute(
         "SELECT path FROM entries WHERE parent_path = '/' AND kind = 'dir' AND deleted = 0")]
     backups = [path for path in top if TM_BACKUP_FOLDER.match(path)]
