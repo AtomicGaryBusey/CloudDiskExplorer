@@ -1570,7 +1570,8 @@ def _carved_evtx(session, told: list, log):
 
 
 EVTX_RANGE_COLUMNS = ["file", "format", "oldest_record", "oldest_written", "newest_record", "newest_written",
-                      "chunks", "chunks_with_records", "header_chunks", "next_record", "dirty", "read", "note"]
+                      "chunks", "chunks_with_records", "header_chunks", "next_record", "dirty", "read", "doubt",
+                      "note"]
 
 
 def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Result:

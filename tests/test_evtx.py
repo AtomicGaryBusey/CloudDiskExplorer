@@ -644,6 +644,7 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     assert (got["oldest_record"], got["newest_record"], got["next_record"], got["dirty"]) == (1, 5, 6, False)
     assert abs(got["oldest_written"] - ns(records[0])) < 1000 and abs(got["newest_written"] - ns(records[-1])) < 1000
     assert told == [] and sum(reads) == 128 + 536 + 24           # headers only: 688 bytes of a 69,632-byte log
+    assert got["doubt"] is None                                  # nothing in doubt: no name (the MCP server's list)
     # a log that wrapped: the chunks in any order, an unused one between, and one whose header fails its checksum
     chunk = data[4096:4096 + 0x10000]
     bad = bytearray(_renumbered(chunk, 900, 999))
@@ -653,6 +654,7 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     got = evtx.record_range(lambda o, n: wrapped[o:o + n], len(wrapped), told)
     assert (got["oldest_record"], got["newest_record"], got["chunks"], got["chunks_with_records"]) == (1, 105, 4, 2)
     assert told[0] == "1 chunk(s) whose header fails its checksum: not counted" and len(told) == 2
+    assert got["doubt"] == "chunk_checksum_failed"              # the stale next_record is no doubt of the numbers
     assert told[1].startswith("next_record (6) is the file header's and is stale: the log holds records up to 105")
     # a chunk header that names other numbers than its records' own headers: the records' are given, and it is said
     lying = bytearray(chunk)
@@ -676,6 +678,9 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
     for junk in (b"", b"ElfFile\0" + bytes(200), data[:4096], data[:4500], bytes(70000)):
         got = evtx.record_range(lambda o, n: junk[o:o + n], len(junk), [])
         assert got["oldest_record"] is None and got["newest_record"] is None
+    assert evtx.record_range(lambda o, n: data[:4500][o:o + n], 4500, [])["doubt"] == "cut_short"
+    assert evtx.record_range(lambda o, n: bytes(70000)[o:o + n], 70000, [])["doubt"] == \
+        "no_file_header cut_short"                                 # 70,000 bytes: no header, and a chunk cut short
     # the command: one row per log, an .evt read whole (its live records only)
     first = record(7, T, 1, "A", ["one"])
     second = record(8, T + 60, 2, "B", ["two"])
@@ -696,6 +701,7 @@ def test_a_logs_oldest_and_newest_record_from_its_headers(tmp_path, monkeypatch)
         ("evt", "whole file", 7, 8, 9)
     assert sys_["oldest_written"] == "2004-08-20T11:06:41.0000000Z" and sys_["newest_written"].startswith("2004-08-20T11:07:41")
     assert junk["oldest_record"] is None and "no EVTX file header" in junk["note"]
+    assert "no_file_header" in junk["doubt"] and app["doubt"] is None
     assert result.summary["files"] == 3 and result.summary["with_records"] == 2 and result.summary["ranges"] is True
     assert "".join(result.render("csv")).splitlines()[0].startswith("file,format,oldest_record,oldest_written")
 

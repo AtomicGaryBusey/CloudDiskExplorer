@@ -3903,7 +3903,11 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   `chunks` is how many 64 KiB chunks the file's size holds, used or not; `chunks_with_records` those with a record;
   `header_chunks` the file header's own count, which is lower on a log not closed cleanly. `next_record` is the file
   header's too: on such a log it is stale, and the note says how many records past it the log holds. `dirty` says
-  the header is marked so.
+  the header is marked so. `doubt` names, space-separated, why the numbers may not be the log's: `cut_short` (the
+  file ends inside a chunk, or before the chunks its header counts), `last_record_header_missing` (a chunk's last
+  record has no header where the chunk says: the newest may be later than given), `chunk_checksum_failed` (chunks
+  not counted), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
+  nothing of the numbers, and are not among them.
 - Oldest and newest are by record number, not by time. Where the clock was set back, a record between them can be
   the log's latest, and the oldest can be written after the newest: the note says so, and the two times then do not
   bound the log's times. (The Data Leakage PC's MUI log: record 1 was written a day after record 14.)

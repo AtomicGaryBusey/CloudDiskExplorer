@@ -256,15 +256,24 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
     out = {"oldest_record": None, "oldest_written": None, "newest_record": None, "newest_written": None,
            "chunks": whole + (rest >= need), "chunks_with_records": 0, "header_chunks": None,
            "next_record": None, "dirty": None}
+    # why the numbers may not be the log's, as names (the MCP server matched the notes' words; its list of
+    # 2026-12-19, item 6): set where each is found, beside the note that says it
+    doubt: list = []
+    out["doubt"] = None
     header = read_header(read_at(0, 128))
     problems.extend(header.problems)
+    if header.problems == ["no EVTX file header (ElfFile) at the start"]:
+        doubt.append("no_file_header")
     if not header.problems or header.problems != ["no EVTX file header (ElfFile) at the start"]:
         out["next_record"], out["dirty"], out["header_chunks"] = header.next_record, header.dirty, header.chunks
     if rest:
+        doubt.append("cut_short")
         problems.append(f"the file is cut short: its last chunk has only {rest} of {CHUNK_SIZE} bytes" +
                         ("" if rest >= need else ", too few for its header: not looked at") +
                         "; records at the chunk's end are missing, so the newest record may be one of them")
     if out["header_chunks"] is not None and out["header_chunks"] > whole + bool(rest):
+        if "cut_short" not in doubt:
+            doubt.append("cut_short")
         problems.append(f"the file header counts {out['header_chunks']} chunk(s) and the file's size holds "
                         f"{whole + bool(rest)}: the file is cut short, and the records of the missing chunks are "
                         f"not in these numbers")
@@ -304,6 +313,7 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
         if newest is None or last > newest[0]:
             newest = (last, last_written)
     if unsound:
+        doubt.append("chunk_checksum_failed")
         problems.append(f"{unsound} chunk(s) whose header fails its checksum: not counted")
     stale = False
     if oldest is not None:
@@ -311,6 +321,7 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
         out["newest_record"], out["newest_written"] = newest[0], _written_ns(newest[1])
         stale = out["next_record"] is not None and newest[0] >= out["next_record"]
         if lost:
+            doubt.append("last_record_header_missing")
             problems.append(f"{lost} chunk(s) have no record header where their header says their last record is "
                             f"(the highest number such a header names is {claimed}, not confirmed by any record): "
                             f"their first records are counted, so the newest record may be a later one than given")
@@ -327,6 +338,7 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
     if differs:
         problems.append(f"{differs} chunk header(s) name a first or last record number other than the record's own "
                         f"header does: the record headers' numbers are given")
+    out["doubt"] = " ".join(doubt) or None
     return out
 
 
