@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### burns: a file back in the Burn folder followed, and the cap said (commit review, 2026-12-19)
+- **Fixed:** a file that left the Burn folder and came back before a burn was missed from `in_folder_at_start`:
+  each stay is kept now. Only arrivals before the last burn began are followed, and any past the cap are counted
+  (`summary.in_folder_dropped`) and said.
+
 ### burns: what the Burn folder held as each burn began (r1220, 2026-12-19)
 - **Added:** an `in_folder_at_start` column: the items the Burn folder held as the burn began (made there or
   moved in, renames followed), each with when and how it left (deleted, recycled, moved out). The MCP server's

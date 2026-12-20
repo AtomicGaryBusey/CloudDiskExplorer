@@ -167,3 +167,28 @@ def test_what_the_burn_folder_held_as_a_burn_began_is_listed(monkeypatch):
     first = next(r for r in list(result.rows) if r["session"] == 1)
     assert first["in_folder_at_start"] == ("de/ (recycled 2015-03-24T19:51:47Z) | "
                                            "moved.txt (still there, or gone with no record)")
+
+
+def test_a_file_that_left_the_burn_folder_and_came_back_is_followed(monkeypatch):
+    """The commit security review: once an item left the Burn folder it was no longer followed, so a file moved out
+    and back before a burn was missed; and arrivals past the cap stopped in silence."""
+    burn = "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn"
+    extra = [
+        ("40-1", f"{burn}/back.txt", "19:46:00", ["FILE_CREATE"]),
+        ("40-1", f"{burn}/back.txt", "19:46:10", ["RENAME_OLD_NAME"]),
+        ("40-1", "/Users/u/Desktop/back.txt", "19:46:10", ["RENAME_NEW_NAME"]),     # out
+        ("40-1", "/Users/u/Desktop/back.txt", "19:46:20", ["RENAME_OLD_NAME"]),
+        ("40-1", f"{burn}/back.txt", "19:46:20", ["RENAME_NEW_NAME"]),             # and back, before the burn
+    ]
+    rows = _journal_rows() + [{"file": f, "name": p.rsplit("/", 1)[1], "path": p, "time": f"2015-03-24T{t}.0000000Z",
+                               "reasons": r} for f, p, t, r in extra]
+    monkeypatch.setattr(ops, "run_journal", lambda session, opts, log: types.SimpleNamespace(rows=rows))
+    monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
+    first = next(r for r in ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None).rows
+                 if r["session"] == 1)
+    assert first["in_folder_at_start"] == "back.txt (still there, or gone with no record)"
+    monkeypatch.setattr(ops, "MAX_BURN_QUEUED", 1)                 # its first stay fills the cap: the second is said
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    list(result.rows)
+    assert result.summary["in_folder_dropped"] == 1
+    assert any(n.startswith("1 arrival(s) in a Burn folder past the first 1 not followed") for n in result.notes)

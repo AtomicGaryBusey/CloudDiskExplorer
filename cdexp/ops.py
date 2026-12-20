@@ -6329,7 +6329,9 @@ def run_burns(session, opts, log) -> Result:
     # each item at a Burn folder's top: its name there (renames followed), when it came, and when and how it left,
     # for what the folder held as each burn began: staged items a user recycled after the burn are never "deleted
     # during it" (the MCP server's round r1220: burn 1's five folders, recycled at 19:51:47, two minutes after it)
-    tops: dict = {}                 # file -> {"name", "came", "left", "how"}
+    tops: dict = {}                 # file -> its stays there: [{"name", "came", "left", "how", "folder"}], oldest first
+    stays_dropped = [0]
+    last_start = max((b["started"] for b in burns if b["started"] is not None), default=None)
     try:
         journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
         for row in run_journal(session, journal_opts, lambda m: None).rows if burns else ():
@@ -6339,12 +6341,21 @@ def run_burns(session, opts, log) -> Result:
                 if found and "FILE_CREATE" in reasons and row["file"] not in created:
                     created[row["file"]] = row["time"]
                 top = found and "/" not in found.group(1)
-                held = tops.get(row["file"])
-                # made there, or moved in (a rename whose new name is there: how Explorer stages a file it moves)
-                if top and ("FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons) and held is None \
-                        and len(tops) < MAX_BURN_QUEUED:
-                    tops[row["file"]] = {"name": found.group(1), "came": row["time"], "left": None, "how": None,
-                                         "folder": bool(row.get("_directory"))}
+                stays = tops.get(row["file"])
+                held = stays[-1] if stays else None
+                # made there, or moved in (a rename whose new name is there: how Explorer stages a file it moves); a
+                # file that left and came back opens a new stay (the commit security review: tracking stopped at its
+                # first leaving). Only an arrival before the last burn began can be in a burn's folder
+                arrived = top and ("FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons) and \
+                    (held is None or held["left"] is not None)
+                when_came = seconds(row["time"])
+                if arrived and last_start is not None and when_came is not None and when_came <= last_start:
+                    if sum(len(v) for v in tops.values()) >= MAX_BURN_QUEUED:
+                        stays_dropped[0] += 1           # counted and said, never dropped in silence
+                    else:
+                        tops.setdefault(row["file"], []).append(
+                            {"name": found.group(1), "came": row["time"], "left": None, "how": None,
+                             "folder": bool(row.get("_directory"))})
                 elif held is not None and held["left"] is None:
                     if top and "RENAME_NEW_NAME" in reasons:
                         held["name"] = found.group(1)           # renamed within the folder (design -> de)
@@ -6405,7 +6416,7 @@ def run_burns(session, opts, log) -> Result:
         if b["started"] is None:
             return None
         held = []
-        for item in tops.values():
+        for item in (stay for stays in tops.values() for stay in stays):
             came, left = seconds(item["came"]), seconds(item["left"])
             if came is None or came > b["started"] or (left is not None and left < b["started"]):
                 continue
@@ -6451,7 +6462,11 @@ def run_burns(session, opts, log) -> Result:
                    "note": "a cdrom event with no staging files near it: a burn the journal no longer holds, or "
                            "another program's exclusive use of the drive"}
         result.summary.update(burns=len(burns), drive_events=len(events), events_without_staging=len(loose),
-                              staging_files=len(staged), **({"queued_dropped": dropped} if dropped else {}))
+                              staging_files=len(staged), **({"queued_dropped": dropped} if dropped else {}),
+                              **({"in_folder_dropped": stays_dropped[0]} if stays_dropped[0] else {}))
+        if stays_dropped[0]:
+            result.notes.append(f"{stays_dropped[0]} arrival(s) in a Burn folder past the first {MAX_BURN_QUEUED} not "
+                                f"followed: in_folder_at_start can miss them (summary.in_folder_dropped)")
         result.notes.append(f"{len(burns)} likely burn(s): {len(staged)} staging file(s) in the change journal, "
                             f"grouped by their names and times (an inference, not a record of a burn); "
                             f"{len(events)} cdrom event(s) (133, 113) in System.evtx, {len(loose)} with no staging "
