@@ -202,12 +202,13 @@ def test_ext_free_space_from_the_superblock():
     assert {k: fields[k] for k in ("block_size", "blocks", "free_blocks", "reserved_blocks", "free_inodes",
                                    "free_bytes")} == {"block_size": 1024, "blocks": 2048, "free_blocks": 933,
                                                       "reserved_blocks": 102, "free_inodes": 43, "free_bytes": 955392}
-    assert notes == []                                  # unmounted cleanly: no note about lazy counts
+    assert notes == [] and fields["clean_unmount"] is True     # unmounted cleanly: no note about lazy counts
     data = bytearray(raw)
     struct.pack_into("<H", data, 1024 + 58, 0)          # s_state: not clean
     fields, notes = {}, []
     volmeta._ext(SimpleNamespace(fh=io.BytesIO(bytes(data))), fields, notes)
     assert any("not unmounted cleanly, so they can be behind" in n for n in notes)
+    assert fields["clean_unmount"] is False              # as a field too (the MCP server's list, 2026-12-19, item 8)
 
 
 def test_ext_c_strings_end_at_their_nul_and_keep_what_follows(images, tmp_path):

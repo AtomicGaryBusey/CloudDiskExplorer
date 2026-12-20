@@ -382,6 +382,9 @@ def _ext(volume, fields: dict, notes: list) -> None:
                   free_inodes=free_inodes)
     if fields["block_size"] and fields["free_blocks"] <= blocks:
         fields["free_bytes"] = fields["free_blocks"] * fields["block_size"]
+    # as a field, not only the note's words (the MCP server's list of notes it matched by their words, 2026-12-19,
+    # item 8): false where the superblock's state is not clean, so its free counts can lag the block groups'
+    fields["clean_unmount"] = bool(state & 1)
     if "clean" not in fields["state"]:
         notes.append("free_blocks and free_inodes are the superblock's, which Linux writes at unmount: this volume was "
                      "not unmounted cleanly, so they can be behind its block groups' counts")
