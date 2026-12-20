@@ -10415,6 +10415,7 @@ MAX_OWNER_OFFSETS = 1000
 
 SHARED_CLAUSE_ROWS = 3        # a note's clause in at least this many rows is said once, in the result's notes
 SHARED_CLAUSE_LENGTH = 40     # and only one at least this long: a short one costs less than its reference
+SHARED_CLAUSE_LEAD_WORDS = 6    # a shared clause's first words, kept in each row with its [N]
 
 
 def shared_clauses(notes: list) -> tuple[list, list]:
@@ -10435,12 +10436,19 @@ def shared_clauses(notes: list) -> tuple[list, list]:
     shared = [t for t, c in counts.items() if c >= SHARED_CLAUSE_ROWS and len(t) >= SHARED_CLAUSE_LENGTH]
     order = sorted(shared, key=lambda t: min(i for i, row in enumerate(split) if any(x == t for _, x in row)))
     number = {t: n for n, t in enumerate(order, 1)}
+
+    def ref(text: str) -> str:
+        # its number and its first words, so a row reads on its own (the MCP server's round r1221: "block 33 of
+        # partition 8192: [2]; [1]" was unclear until the summary was read)
+        words = text.split()
+        lead = " ".join(words[:SHARED_CLAUSE_LEAD_WORDS])
+        return f"[{number[text]}: {lead}" + (" …]" if len(words) > SHARED_CLAUSE_LEAD_WORDS else "]")
     out = []
     for note, row in zip(notes, split):
         if note is None:
             out.append(None)
             continue
-        out.append("; ".join(head + (f"[{number[tail]}]" if tail in number else tail) for head, tail in row))
+        out.append("; ".join(head + (ref(tail) if tail in number else tail) for head, tail in row))
     return out, [(t, counts[t]) for t in order]
 
 

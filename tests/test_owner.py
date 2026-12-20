@@ -368,7 +368,10 @@ def test_a_long_clause_many_notes_share_is_said_once(env, tmp_path, capsys):
              "at 2: a long explanation that many rows repeat word for word; own part two",
              "at 3: a long explanation that many rows repeat word for word", None, "short; short"]
     out, legend = shared_clauses(notes)
-    assert out[:3] == ["at 1: [1]; own part one", "at 2: [1]; own part two", "at 3: [1]"] and out[3:] == [None, "short; short"]
+    # each [N] keeps the clause's first words, so a row reads on its own (the MCP server's round r1221)
+    assert out[:3] == ["at 1: [1: a long explanation that many rows …]; own part one",
+                       "at 2: [1: a long explanation that many rows …]; own part two",
+                       "at 3: [1: a long explanation that many rows …]"] and out[3:] == [None, "short; short"]
     assert legend == [("a long explanation that many rows repeat word for word", 3)]
     two, none = shared_clauses(notes[:2])
     assert two == notes[:2] and none == []                 # in two rows only: left as it was
