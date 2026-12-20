@@ -266,7 +266,8 @@ def test_gui_kind_and_feature():
 
 def test_no_path_reads_every_file_named_as_an_image_and_names_what_contents_found(tmp_path, monkeypatch):
     """The cdexp MCP server's round 17: a default path, and the files found by their contents named."""
-    contents = {"/DCIM/IMG_0001.JPG": (PHOTO, 0), "/DCIM/renamed.dat": (PHOTO, 0), "/DCIM/gone.jpg": (PHOTO, 1)}
+    contents = {"/DCIM/IMG_0001.JPG": (PHOTO, 0), "/DCIM/renamed.dat": (PHOTO, 0), "/DCIM/gone.jpg": (PHOTO, 1),
+                "/DCIM/photo.jpg.qce": (bytes(range(256)) * 8, 0)}
     session = _session(tmp_path, monkeypatch, contents)
     every = ops.run_exif(session, types.SimpleNamespace(path=None), lambda m: None)
     assert sorted(r["file"] for r in every.rows) == ["/DCIM/IMG_0001.JPG", "/DCIM/gone.jpg"]   # by name only
@@ -276,6 +277,9 @@ def test_no_path_reads_every_file_named_as_an_image_and_names_what_contents_foun
     assert found["/DCIM/renamed.dat"]["note"].startswith("found by its contents")
     assert found["/DCIM/IMG_0001.JPG"]["note"] is None or "found by its contents" not in found["/DCIM/IMG_0001.JPG"]["note"]
     assert any("1 are images: /DCIM/renamed.dat" in n for n in under.notes)
+    # and the one that is not, named with what it was read as (the MCP server's round r1221: a .qce, only counted)
+    said = next(n for n in under.notes if "without an image extension" in n)
+    assert said.startswith("2 file(s) without an image extension") and "; not images: /DCIM/photo.jpg.qce (" in said
     assert cli.build_parser().parse_args(["exif", "d"]).path == []
 
 

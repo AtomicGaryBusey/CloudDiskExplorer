@@ -2695,6 +2695,10 @@ def run_exif(session, opts, log) -> Result:
     index = session.index
     found, missing, capped = {}, [], []
     checks, walked, sniffed = 0, 0, set()
+    from .bounded import Capped
+    # read for their type and not images: named with what they were read as (the MCP server's round r1221: a .qce,
+    # Quick Crypto's ciphertext, was only counted as "1 file without an image extension … none is an image")
+    not_images = Capped(10)
     if not opts.path:       # every file the index has with an image's extension, live and deleted (no content read)
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND size > 0 ORDER BY path, deleted"):
             if other_video(row["name"]):
@@ -2732,7 +2736,10 @@ def run_exif(session, opts, log) -> Result:
                 if checks >= exif.MAX_EXIF_TYPE_CHECKS:
                     continue
                 checks += 1
-                if files.file_type(session.volume, row)["file_type"] not in exif.IMAGE_TYPES + mp4meta.VIDEO_TYPES:
+                read_as = files.file_type(session.volume, row)["file_type"]
+                if read_as not in exif.IMAGE_TYPES + mp4meta.VIDEO_TYPES:
+                    not_images.add(f"{cli._printable(row['path'])}{' (deleted)' if row['deleted'] else ''} "
+                                   f"({cli._printable(str(read_as or 'type not known'))})")
                     continue
                 sniffed.add((row["path"], row["deleted"], row["ref"]))
             found[(row["path"], row["deleted"], row["ref"])] = row
@@ -2796,7 +2803,8 @@ def run_exif(session, opts, log) -> Result:
                                 + (f"; {len(sniffed)} are images: " + ", ".join(
                                     cli._printable(k[0]) for k in sorted(sniffed)[:10])
                                    + (f" and {len(sniffed) - 10} more" if len(sniffed) > 10 else "")
-                                   if sniffed else "; none is an image"))
+                                   if sniffed else "; none is an image")
+                                + (f"; not images: {not_images.said()}" if len(not_images) else ""))
         if checks >= exif.MAX_EXIF_TYPE_CHECKS:
             result.notes.append(f"only {exif.MAX_EXIF_TYPE_CHECKS} files without an image extension were read for "
                                 f"their type; the rest were taken by extension only")
