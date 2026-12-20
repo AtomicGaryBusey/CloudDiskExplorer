@@ -27,6 +27,12 @@ def test_a_program_is_never_taken_from_the_current_folder_on_windows(tmp_path, m
     assert bare.lower() == os.path.abspath(real / "prog.exe").lower()   # a bare name, by PATHEXT (its case)
     assert find("", ".") is None and find() is None                      # only the current folder: nothing
     assert find(here) == os.path.abspath(here / "prog.exe")               # the current folder named on the PATH
+    # POSIX rules (shutil.which), checked from a folder with no planted copy: on a Windows host shutil.which looks in the
+    # current folder first unless NoDefaultCurrentDirectoryInExePath is set, which the Claude app sets for what it
+    # starts and a scheduled task does not (Windows x64's tier 1 of 1872f0db: the planted copy was found). The product
+    # on Windows never takes this branch.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
     found = winpath.program("prog.exe", environ={"PATH": str(real)}, windows=False)
     assert found == os.path.abspath(real / "prog.exe")
 
