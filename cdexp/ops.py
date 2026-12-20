@@ -7895,7 +7895,7 @@ def _simple_result(kind, columns, rows) -> Result:
 MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "body_format", "body_length", "body_preview", "identifier", "message_id",
-                "from_owner", "note", "body"]
+                "from_owner", "filled_from_index", "note", "body"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
 UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),
@@ -8072,7 +8072,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "attachment_mentioned": None,      # not known: the index holds no body or attachments
             "attachments_removed": None,
             "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
-            "from_owner": None, "message_id": None,
+            "from_owner": None, "message_id": None, "filled_from_index": "every field (only in the index)",
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
                     "or from a part of these stores not read); its fields are the index's",
             "body": None}
@@ -8142,6 +8142,10 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
                 m.update(body_format="text (Windows Search's index)", body_length=len(text),
                          body_preview=_mail_preview(text))
                 filled.append("body_preview")
+            # the fields taken from the index, as a column of their own (the MCP server's round r1221: an attachment
+            # named from the index read as the store's, the note saying so only at its end)
+            if filled:
+                m["filled_from_index"] = filled
             m["note"] = (m.get("note") or "") + (
                 f"; Windows Search's index ({indexed['path']}, item {item['doc_id']}, indexed "
                 f"{_ns_text(item['indexed'])}) holds a message with this subject and the same "
@@ -8342,6 +8346,7 @@ def run_mail(session, opts, log) -> Result:
                        "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),
                        "from_owner": None if not owned or (address := _mail_address(m)) is None
                        else address in owned,
+                       "filled_from_index": ", ".join(m.get("filled_from_index") or ()) or None,
                        "note": m.get("note"), "body": m.get("body")}
         # The folder the stores share, given once, each store named from it: Outlook Express keeps every folder of an
         # identity as a store of its own under one long path, which the note gave in full for each (the MCP server's

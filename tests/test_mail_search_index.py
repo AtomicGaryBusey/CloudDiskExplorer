@@ -60,6 +60,8 @@ def test_a_recovered_message_names_what_the_index_holds(monkeypatch):
     assert m["attachments"] == [{"name": "space_and_earth.mp4", "size": 1814110}] and not m["attachments_unknown"]
     assert m["body_format"] == "text (Windows Search's index)" and m["body_preview"].startswith("This is a sample.")
     assert note.endswith("to, attachments, body_preview filled from that item, not from the store")
+    # and as a field of its own (the MCP server's round r1221: the attachment read as the store's)
+    assert m["filled_from_index"] == ["to", "attachments", "body_preview"] and "filled_from_index" in ops.MAIL_COLUMNS
 
 
 def test_no_match_without_the_same_time_or_subject(monkeypatch):
@@ -113,6 +115,7 @@ def test_messages_only_the_index_holds_are_counted(monkeypatch):
     # Round 28: the message itself, as a row, not just the count
     row = ops._indexed_only_row(indexed["path"], only)
     assert row["store"] == indexed["path"] and row["note"].startswith("only in Windows Search's index")
+    assert row["filled_from_index"] == "every field (only in the index)"
     assert row["subject"] == only["subject"] and row["submitted"] == ops._ns_text(SENT + 79 * SEC)
     assert set(row) == set(ops.MAIL_COLUMNS)
     listed["re: good job, buddy."].append((SENT + 79 * SEC, None))

@@ -4206,14 +4206,14 @@ Outlook message with the same subject and the same sent time (or received time),
 that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
 and its indexed text where the recovered body is gone. What the recovered message lost is filled from that item: `to`
 (when the store kept none, or only a bare name), `cc`, `attachments` (when its attachment table was lost) and
-`body_preview` (its `body_format` then `text (Windows Search's index)`), and the note says which were filled from
-the index, not the store. A recovered message whose attachment table was lost and that no indexed item matches has
+`body_preview` (its `body_format` then `text (Windows Search's index)`), and `filled_from_index` names them (`to,
+attachments, body_preview`), as the note does: those fields are the index's, not the store's. A recovered message whose attachment table was lost and that no indexed item matches has
 an empty `attachment_count` (unknown), not 0.
 
 When the volume holds Outlook stores and Windows Search's index, the Outlook messages the index holds that match none
 in the stores (by subject and sent or received time) are listed too, last: messages indexed from a store since gone,
 or from parts of these stores not read. Each such row's `store` is the index's path, its `note` starts "only in
-Windows Search's index", and its fields are the index's (sender, recipients, folder as indexed, sent and received
+Windows Search's index", `filled_from_index` is `every field (only in the index)`, and its fields are the index's (sender, recipients, folder as indexed, sent and received
 times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). On the
 Data Leakage PC that is one, "RE: Last request" from spy, sent 2015-03-24 13:33:45 UTC, indexed from the Inbox ("No
 problem. U can directly deliver storage devices..."), which the OST no longer holds; `search-index` gives all the index
