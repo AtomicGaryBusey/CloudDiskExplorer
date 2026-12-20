@@ -280,6 +280,17 @@ def test_times_before_created_are_flagged():
     assert "flag" not in found["mtime"]                # a copy keeps its modified time: normal
     assert found["atime"]["flag"].startswith("accessed before it was created")
     assert "flag" not in found["ctime"] and "flag" not in found["btime"]
+    assert "the created time" not in found["atime"]["flag"]          # one writer: nothing more said
+    # exFAT, the accessed time macOS's (+240 inferred from the volume) and the created time another writer's (-240):
+    # the flag names both writers and says the order holds (the MCP server's round r1221)
+    import json
+
+    usb = {"path": "/doc.pdf", "btime": 100_000 * sec, "mtime": 100_000 * sec, "atime": 90_000 * sec, "ctime": None,
+           "ntfs": json.dumps({"utc_offsets": [-240, -240, 240]})}
+    mixed = z.times(usb, "exfat", None, z.MacTraces({240}))
+    assert mixed["atime"]["flag"].startswith("accessed before it was created")
+    assert "this time written by macOS (inferred from the volume), the created time written by a writer that keeps " \
+           "the offset's sign (Windows, Linux): compared in UTC" in mixed["atime"]["flag"]
     day = 86_400 * sec                                  # FAT keeps a date of last access, no time: compared by day
     fat = {"path": "/a", "btime": 3 * day + 10 * 3600 * sec, "mtime": 3 * day, "atime": 3 * day, "ctime": None}
     assert "flag" not in z.times(fat, "fat", None)["atime"]

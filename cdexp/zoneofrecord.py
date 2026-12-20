@@ -495,6 +495,15 @@ BEFORE_CREATED = {"atime": "accessed", "ctime": "changed (metadata)"}
 DAY_NS = 86_400 * 1_000_000_000
 
 
+def _writer_of(time: dict) -> str:
+    """Which kind of writer set an exFAT time, from its basis (pair's words): macOS where its inverted offset is
+    identified, another writer otherwise (an inference by the offset's sign, as writers says)."""
+    basis = str((time or {}).get("basis") or "")
+    if "macOS" in basis and ("inverts" in basis or "inverted" in basis):
+        return "written by macOS" + (" (inferred from the volume)" if "inferred from the volume" in basis else "")
+    return "written by a writer that keeps the offset's sign (Windows, Linux)"
+
+
 def _flag_before_created(row, fs_type, offsets: dict, out: dict) -> None:
     """A "flag" on each time of BEFORE_CREATED earlier than the entry's created time."""
     if "btime" not in out:
@@ -511,6 +520,13 @@ def _flag_before_created(row, fs_type, offsets: dict, out: dict) -> None:
         if int(row[key]) < created - created % step:
             out[key]["flag"] = (f"{what} before it was created: a copy sets this time, so it was carried over by a "
                                 f"tool, set by hand, or a clock changed")
+            # which writer set each, where they differ (the MCP server's round r1221: a Mac-written accessed time
+            # flagged beside a Windows-written created time, with no word of the writers): the times compared are
+            # UTC, which macOS keeps right though it inverts the offset, so the order holds across writers
+            mine, theirs = _writer_of(out[key]), _writer_of(out["btime"])
+            if mine != theirs:
+                out[key]["flag"] += (f"; this time {mine}, the created time {theirs}: compared in UTC, which both "
+                                     f"keep right, so the order holds across the two writers")
 
 # -- where a volume's zone comes from ---------------------------------------------------------------
 
