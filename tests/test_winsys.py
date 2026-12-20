@@ -411,6 +411,9 @@ def test_an_empty_service_pack_says_why():
         assert found["service_pack"] is None and any(n.startswith(said) for n in found["notes"]), found["notes"]
     found = winsys.summary(registry.open_hive(_xp_software())[0], None)
     assert found["service_pack"] == "Service Pack 2" and not any("CSDVersion" in n for n in found["notes"])
+    # where a program with no Uninstall key is found (the MCP server's round r1221: CCleaner, uninstalled)
+    assert any(n.startswith("programs are those the Uninstall keys list now") and "ran_not_installed" in n
+               for n in found["notes"])
 
 
 def test_system_summary_shutdown_and_programs():
@@ -437,8 +440,9 @@ def test_system_summary_shutdown_and_programs():
     assert zip_["wow64"] and zip_["key"] == "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip"
     assert zip_["install_date"] is None                  # a REG_DWORD, not the string Windows' list reads
     assert found["programs_unnamed"] == 2          # (the cdexp MCP server's round 16 asked for the count)
-    assert found["notes"] == ["2 subkeys of Microsoft\\Windows\\CurrentVersion\\Uninstall have no DisplayName "
-                              "(updates, components): not listed"]
+    assert found["notes"][0] == ("2 subkeys of Microsoft\\Windows\\CurrentVersion\\Uninstall have no DisplayName "
+                                 "(updates, components): not listed")
+    assert len(found["notes"]) == 2 and found["notes"][1].startswith("programs are those the Uninstall keys")
 
 
 def test_damaged_and_missing_values_do_not_raise():

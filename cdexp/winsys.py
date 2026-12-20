@@ -643,6 +643,12 @@ def summary(software, system=None) -> dict:
         found["notes"].append("no SYSTEM hive read: last shutdown not shown")
     found["programs"], notes, found["programs_unnamed"] = _programs(software)
     found["notes"] += notes
+    # programs are what the Uninstall keys list now: one uninstalled since has none, and gives no time here (the MCP
+    # server's round r1221: CCleaner, installed, run and uninstalled, was found only through launched)
+    found["notes"].append("programs are those the Uninstall keys list now: a program uninstalled since (or one that "
+                          "never wrote a key, a portable one) is not here; launched's ran_not_installed lists the "
+                          "programs that ran with no Uninstall key, with what Windows recorded of their runs, and "
+                          "system compared with a shadow copy shows the keys since removed")
     return found
 
 
