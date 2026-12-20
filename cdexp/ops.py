@@ -6051,7 +6051,13 @@ def run_text_logs(session, opts, log) -> Result:
                                       "last-write time in UTC, which can be a year off for lines within a day of the "
                                       "new year")
                 mtime_local = mtime_local.replace(tzinfo=None)
-            textlogs.assign_years(lines, boots, mtime_local, notes_set, basis)
+            created = row["btime"]
+            created_local = None
+            if created is not None:     # the file's making, ext4's crtime: lines cannot be older than it
+                created_local = datetime.datetime.fromtimestamp(int(created) / 1e9, datetime.timezone.utc)
+                created_local = (created_local.astimezone(zone) if zone is not None else created_local).replace(
+                    tzinfo=None)
+            textlogs.assign_years(lines, boots, mtime_local, notes_set, basis, created_local)
             textlogs.resolve(lines, zone, notes_set)
             if any(ln.kind == "mirc" and ln.time_ns is None for ln in lines):
                 mirc_utc(lines)

@@ -317,7 +317,7 @@ def message_fields(program: str, message: str) -> dict:
 
 
 def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, str]], mtime_local, notes: set,
-                 mtime_basis: str = "the file's last-write time"):
+                 mtime_basis: str = "the file's last-write time", created_local=None):
     """Give the syslog lines their years, from rsyslog starts matched to wtmp boots (local times), else from the
     file's last-write time (local; or UTC where the zone is not known, which `mtime_basis` then says)."""
     syslog = [ln for ln in lines if ln.kind == "syslog"]
@@ -438,6 +438,26 @@ def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, s
     if flagged:
         notes.add("some lines took their year from a file's last write on a day wtmp records boots in another year "
                   "only: each one's note says which year it may be instead (flagged, not changed)")
+    # A file made in an earlier year than the one its lines were counted back to: any year from its making to its last
+    # write fits them, as a gap of more than a year is not seen; a line on the very day it was made most likely is
+    # that year (the MCP server's round r1221: the webserver's mail.err, made 2016-04-16, its first "Apr 16" lines
+    # read 2019 from a last write in 2019). Said in year_from, as low confidence; the year itself is not changed
+    low = 0
+    if created_local is not None:
+        made = created_local.year
+        for ln in syslog:
+            if ln.year_from != mtime_basis or ln.year is None or made >= ln.year:
+                continue
+            said = (f"low confidence: the file was made {created_local:%Y-%m-%d}, so any year from {made} to "
+                    f"{ln.year} fits a line counted back from its last write")
+            if (ln.local[0], ln.local[1]) == (created_local.month, created_local.day):
+                said += f"; this line is on the day it was made, so most likely {made}"
+            ln.year_from = f"{ln.year_from}; {said}"
+            low += 1
+        if low:
+            notes.add(f"{low} line(s) took their year from their file's last write though the file was made in an "
+                      f"earlier year: their year_from says so (low confidence), and names the year of making for "
+                      f"lines on the day the file was made")
 
 
 def resolve(lines: list[Line], zone, notes: set) -> None:

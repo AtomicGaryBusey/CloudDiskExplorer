@@ -621,3 +621,26 @@ def test_group_holds_back_no_more_than_its_cap_of_rows_no_group_takes(tmp_path, 
     out = list(result.rows)
     assert [r["line"] for r in out] == [1, 2, 3, 4] and all(r["kind"] == "apache-access" for r in out)
     assert result.summary["grouped_past_cap"] == 2
+
+
+def test_a_file_made_in_an_earlier_year_marks_its_counted_back_years_low_confidence():
+    """The MCP server's round r1221 (the webserver): mail.err, made 2016-04-16, had its first "Apr 16" lines read 2019,
+    counted back from a last write in 2019. A file made in an earlier year marks such lines' year_from low confidence,
+    with the years that fit, and names the year of making for a line on that very day; the year itself is unchanged."""
+    import datetime
+
+    lines, notes = textlogs.parse("Apr 16 16:00:01 web postfix/master[1]: fatal: one\n"
+                                  "Apr 17 20:00:02 web postfix/master[1]: fatal: two\n"), set()
+    textlogs.assign_years(lines, [], datetime.datetime(2019, 10, 5, 12, 0), notes,
+                          created_local=datetime.datetime(2016, 4, 16, 9, 0))
+    assert [ln.year for ln in lines] == [2019, 2019]
+    assert lines[0].year_from.endswith("; low confidence: the file was made 2016-04-16, so any year from 2016 to 2019 "
+                                       "fits a line counted back from its last write; this line is on the day it was "
+                                       "made, so most likely 2016")
+    assert "low confidence" in lines[1].year_from and "most likely" not in lines[1].year_from
+    assert any(n.startswith("2 line(s) took their year from their file's last write though the file was made") for n in
+               notes)
+    same, notes = textlogs.parse("Apr 16 16:00:01 web postfix/master[1]: fatal: one\n"), set()
+    textlogs.assign_years(same, [], datetime.datetime(2019, 10, 5, 12, 0), notes,
+                          created_local=datetime.datetime(2019, 4, 16, 9, 0))      # made that year: nothing said
+    assert "low confidence" not in same[0].year_from

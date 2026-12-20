@@ -3742,7 +3742,10 @@ from what:
   years are counted back from it. A gap of more than a year in the file cannot be seen then, and a note says so. A
   line so dated on a day wtmp records boots in other years only gets a `note` naming them (`it may be 2016`): the
   year is not changed, as wtmp is rotated and a boot in that year may be gone from it. On the webserver, mail.log's
-  `Apr 16` lines read 2019 from a last write of 2019-10-05, while wtmp's only boots on 04-16 are in 2016.
+  `Apr 16` lines read 2019 from a last write of 2019-10-05, while wtmp's only boots on 04-16 are in 2016. Where the
+  file was made (ext4's creation time) in an earlier year, such a line's `year_from` adds `low confidence: the file
+  was made 2016-04-16, so any year from 2016 to 2019 fits`, and for a line on the very day it was made, `so most
+  likely 2016`; the year is not changed. On the webserver: all 11 lines of mail.err.
 - `the file's last-write time in UTC (the volume's zone is not known)`: with no zone found, boots cannot be matched to
   local times, so the year rests on the last-write time in UTC. `time_local` is given and `time` is empty (no zone to
   convert with); a note says the year can be a year off for lines within a day of the new year.

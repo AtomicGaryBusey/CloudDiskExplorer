@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: a year counted back past the file's making marked low confidence (r1221, 2026-12-19)
+- **Added:** where a file was made in an earlier year than its lines were counted back to, their `year_from` says
+  `low confidence` with the years that fit, and names the year of making for a line on the day the file was made.
+  The MCP server's round r1221: the webserver's mail.err, made 2016-04-16, read its first `Apr 16` lines as 2019.
+
 ### text-logs: --group bounded per file, its ports counted (commit review, 2026-12-19)
 - **Fixed:** `--group` held every row of every file to the end; it groups each file on its own now, given out at
   its end, holding at most 100,000 rows of one file (the rest given as it comes, counted in
