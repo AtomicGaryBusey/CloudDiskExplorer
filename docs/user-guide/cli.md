@@ -4225,6 +4225,9 @@ named, a note also counts other programs' mail on the volume, which mail does no
 counted in `summary.stores_not_read` and said in the first note. `summary.per_store` gives one line per store read (the first 500): its
 messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
 time, and the owner's address where one was worked out; the GUI's and the MCP server's job results carry it.
+`summary.store_numbers` gives each store's number (`number`, `store`, named from `per_store_folder` where they share
+one), the number a message is named by (`N#IDENTIFIER`); a note says how many, and the command line prints the list,
+`store N = NAME`, one a line.
 
 Needs `pip install -e ".[mail]"` in the checkout (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
 first note and `summary.missing_readers` say so. libpff is native code, so it runs in a

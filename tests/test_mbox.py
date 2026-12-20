@@ -3,7 +3,7 @@ usb-0716's VM (2012 NGDC, Digital Corpora): Coral's Thunderbird Inbox, Sent and 
 
 import types
 
-from cdexp import files, mbox, ops
+from cdexp import cli, files, mbox, ops
 from cdexp.index import Index
 
 PLAIN = (b"From - Tue Jun 19 21:39:00 2012\r\n"
@@ -84,8 +84,10 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     folder = result.summary["per_store_folder"]
     assert folder == "/Users/Coral/AppData/Roaming/Thunderbird/Profiles/7rmkl1x3.default/Mail/pop3.live.com"
     shown = inbox["store"][len(folder) + 1:]
-    assert any(n.startswith("stores by number (per_store's index") and f"{inbox['index']} = {shown}" in n
-               and f"in {folder} (per_store_folder)" in n for n in result.notes), result.notes
+    # the numbers as a field, the note short (the MCP server's list of notes it matched by their words, 2026-12-19)
+    assert {"number": inbox["index"], "store": shown} in result.summary["store_numbers"]
+    assert any(n.startswith(f"{len(result.summary['store_numbers'])} store(s) numbered (summary.store_numbers")
+               and f"in {folder} (per_store_folder)" in n and " = " not in n for n in result.notes), result.notes
     assert inbox["store"].startswith("/")
     named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
     assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf
@@ -256,3 +258,15 @@ def test_a_forwarded_message_is_an_attachment_and_never_the_body():
     assert row["body_format"] == "html" and "outer html" in row["body"] and "inner text" not in row["body"]
     assert not row["sender"]                                  # no From: no sender, never the word "None"
 
+
+
+def test_the_command_line_prints_the_store_numbers_from_the_summary(monkeypatch, capsys):
+    """The numbers left the note for summary.store_numbers (the MCP server's list, 2026-12-19); the command line prints
+    them, one a line, so a reader there still has them."""
+    result = ops.Result("mail", [("store", "store")], [], {"csv": lambda rows, summary: iter(["store\n"])})
+    result.summary["store_numbers"] = [{"number": 1, "store": "Inbox.dbx"}, {"number": 2, "store": "Sent.dbx"}]
+    monkeypatch.setattr(ops, "run_mail", lambda session, args, log: result)
+    monkeypatch.setattr(cli, "Session", lambda args: types.SimpleNamespace(close=lambda: None))
+    cli.cmd_mail(types.SimpleNamespace(format="csv", output=None))
+    err = capsys.readouterr().err
+    assert "store 1 = Inbox.dbx" in err and "store 2 = Sent.dbx" in err

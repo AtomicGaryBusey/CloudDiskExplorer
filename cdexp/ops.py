@@ -8269,10 +8269,14 @@ def run_mail(session, opts, log) -> Result:
                                    + (f"; {messages - judged} more in stores whose account is not" if messages > judged
                                       else "") + "; from_owner, inferred per store)")
         if numbered:
-            result.notes.append("stores by number (per_store's index; name a message N#IDENTIFIER)"
-                                + (f", in {cli._printable(shared)} (per_store_folder)" if shared else "") + ": "
-                                + "; ".join(f"{n} = {cli._printable(named(p))}" for n, p in enumerate(numbered[:50], 1))
-                                + (f"; {len(numbered) - 50} more in per_store" if len(numbered) > 50 else ""))
+            # the numbers as a field, the note short: a client cut the list out of the note's words to keep its status
+            # message short (the MCP server's list of notes it matched by their words, 2026-12-19); the command line
+            # prints the list from the field (cli.cmd_mail)
+            result.summary["store_numbers"] = [{"number": n, "store": named(p)}
+                                               for n, p in enumerate(numbered[:MAX_STORES_SUMMARISED], 1)]
+            result.notes.append(f"{len(numbered)} store(s) numbered (summary.store_numbers, as per_store's index; name a "
+                                f"message N#IDENTIFIER)"
+                                + (f", in {cli._printable(shared)} (per_store_folder)" if shared else ""))
         if len(found) > MAX_STORES_SUMMARISED:
             result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
         unread_clients = {}

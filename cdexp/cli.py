@@ -4399,7 +4399,10 @@ def cmd_mail(args):
     from . import ops
 
     session = Session(args)
-    _emit(ops.run_mail(session, args, log), args.format, args.output)
+    result = ops.run_mail(session, args, log)
+    _emit(result, args.format, args.output)
+    for item in (result.summary.get("store_numbers") or [])[:50]:    # the numbers, one a line, for a reader here
+        log(f"store {item['number']} = {_printable(item['store'])}")
     session.close()
 
 
