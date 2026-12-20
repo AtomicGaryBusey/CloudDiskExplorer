@@ -162,6 +162,10 @@ Commit `f5510c3ea5aaedbc5e46335c8d2fb18fcd2fd011`.
 against this build on macOS (7,877 passed, 39 skipped) and Windows x64 (7,829 passed, 87 skipped), 0 failed; its
 record is the MCP server's `docs/stable-builds.md` (`b15d7e6`).
 
+**Deployed** on Windows 11 x64 with its pair, with the owner's OK there (2026-12-19): both tags verified with the
+release key, the locked install with hashes (the MCP server by `uv sync --frozen`), `server_info` at `f5510c3e` with
+tag `mcp-stable-20261219b`, neither tree dirty, `doctor` 23 ok and 2 missing, an export verified.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261219: 23026cb1 (named 2026-12-19)
