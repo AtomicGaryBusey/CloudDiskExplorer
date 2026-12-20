@@ -290,13 +290,16 @@ Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 
   records show each slow run beside 8-12 other jobs, three runs' servers reading one blob at once. Left: progress per
   source, and a steadier estimate (431 -> 1,323 s): done 2026-12-19, progress in hundredths by each source's measured
   share.
-- [ ] 3. text-logs: (collapse masking pid and port done 2026-12-19: --group, the lines were never consecutive); continuation rows' time; a low-confidence year before a gap (done 2026-12-19: by the file's making).
-- [ ] 4. ext: slack names joined to ext-deleted's times; `deleted` precision; since_backup's old value; a service
-  account's software installed or not.
-- [ ] 5. diff: added-then-moved label; a moved file's old entry; atime-only; mtime_a/mtime_b; inner disks' order.
-- [ ] 6. exFAT: "accessed before created" with the writer named (the flag compares UTC, which macOS keeps right: told
+- [x] 3. text-logs: (collapse masking pid and port done 2026-12-19: --group, the lines were never consecutive); continuation rows' time (cdexp gives time_before since fd2d0e39; the run's rows lacked the key: asked the MCP session 2026-12-20 to check its columns); a low-confidence year before a gap (done 2026-12-19: by the file's making).
+- [x] 4. ext: slack names joined to ext-deleted's times; `deleted` precision; since_backup's old value; a service
+  account's software installed or not. (done 2026-12-19/20: earlier_files, the times note, backup_values,
+  packages_by_name)
+- [x] 5. diff: added-then-moved label; a moved file's old entry; atime-only; mtime_a/mtime_b; inner disks' order.
+  (done 2026-12-20: the old entry's shared cluster, inside_images' sides_order; into_images up front is the MCP's)
+- [x] 6. (done 2026-12-20: the flag names both writers) exFAT: "accessed before created" with the writer named (the flag compares UTC, which macOS keeps right: told
   the MCP session 2026-12-19 that recorded signs differing is not two clocks); a writer column.
-- [ ] 7. UDF/FAT media: ls's folder under two names; fat-orphans geometry, child count, UTC; CLI words in notes;
+- [x] 7. (done 2026-12-20: doc-meta's left-out files named, the orphan's pointer, fill_pattern, volinfo's
+  partitions over at:, owner's references; the two names measured and queued, the MCP pairs them) UDF/FAT media: ls's folder under two names; fat-orphans geometry, child count, UTC; CLI words in notes;
   doc-meta's "looked at" count; check-disk's wipe pattern.
 - [ ] 8. Windows: SDelete renames; ps-history lines with no later Prefetch run; exif's non-image file; lnk/usb pairing
   confidence; (search_files regex over UTF-16 is the MCP server's).
