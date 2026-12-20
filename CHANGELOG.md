@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: the mIRC nicks seen speaking, by log and across logs (r1220, 2026-12-19)
+- **Added:** `summary.mirc_nicks_by_log` and `summary.mirc_nicks_across_logs`, with a note naming the nicks
+  speaking in more than one log (the user's own most likely, an inference). The MCP server's round r1220: the
+  summary gave `mirc.ini`'s nick `Mr` while the logs show `mrevilrulez` and `mrevil` speaking.
+
 ### burns: a file back in the Burn folder followed, and the cap said (commit review, 2026-12-19)
 - **Fixed:** a file that left the Burn folder and came back before a burn was missed from `in_folder_at_start`:
   each stay is kept now. Only arrivals before the last burn began are followed, and any past the cap are counted

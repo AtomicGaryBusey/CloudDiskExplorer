@@ -515,3 +515,33 @@ def test_a_last_write_year_on_a_day_wtmp_boots_in_another_year_only_is_flagged()
     textlogs.assign_years(same, _boots("2016-04-16T13:08:49", "2019-04-16T09:00:00"),
                           datetime.datetime(2019, 10, 5, 13, 24), notes)
     assert same[0].note is None                                     # a boot that day in its own year too
+
+
+def test_the_nicks_seen_speaking_are_given_by_log_and_across_logs(tmp_path, monkeypatch):
+    """The MCP server's round r1220 (the Hacking Case): the summary gave mirc.ini's nick "Mr" while the logs show
+    "mrevilrulez" and "mrevil" speaking, found only by filtering rows. Every nick seen speaking is given by log, and
+    those speaking in more than one log are named, as the user's own most likely (an inference)."""
+    folder = "/Program Files/mIRC/logs"
+    other = (b"\r\nSession Start: Fri Aug 20 10:42:03 2004\r\nSession Ident: #LuxShell\r\n"
+             b"[10:42] <mrevilrulez> glib smarm cuyk\r\n[10:42] <Joke4u> welcome\r\n"
+             b"Session Close: Fri Aug 20 10:43:21 2004\r\n")
+    contents = {f"{folder}/#Elite.Hackers.UnderNet.log": MIRC, f"{folder}/#LuxShell.UnderNet.log": other}
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for path in ("/Program Files", "/Program Files/mIRC", folder):
+        rows.append((path, path.rsplit("/", 1)[0] or "/", path.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[1], "file", len(data), 20 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda: None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+    list(result.rows)
+    assert result.summary["mirc_nicks_by_log"] == {
+        f"{folder}/#Elite.Hackers.UnderNet.log": ["mrevilrulez (1)", "bob (1)"],
+        f"{folder}/#LuxShell.UnderNet.log": ["mrevilrulez (1)", "Joke4u (1)"]}
+    assert result.summary["mirc_nicks_across_logs"] == ["mrevilrulez (2 logs)"]
+    assert any("speaking in more than one log: mrevilrulez (2 logs)" in n for n in result.notes)

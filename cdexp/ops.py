@@ -5959,6 +5959,8 @@ def run_text_logs(session, opts, log) -> Result:
     sessions: list = []
     sessions_cut = [0]
 
+    MAX_MIRC_NICKS = 50             # nicks listed per log, the most lines first
+
     def mirc_sessions(path, lines):
         """One summary per mIRC session (the MCP server's round r1218: a per-session IRC summary): its file, start
         and close lines' times, ident (the channel or query), line count, its lines' first and last times and the
@@ -6087,11 +6089,30 @@ def run_text_logs(session, opts, log) -> Result:
                            _continuation_note(ln) if ln.kind == "continuation" else None, ln.note])) or None}
         result.summary.update(counts, problems=len(problems))
         if sessions:
+            by_log: dict = {}           # file -> every nick seen speaking in it, with its lines
             for s in sessions:
                 speakers = s.pop("_speakers")
                 s["speakers"] = len(speakers)
                 s["top_speakers"] = [f"{nick} ({n})" for nick, n in speakers.most_common(MIRC_TOP_SPEAKERS)]
+                by_log.setdefault(s["file"], collections.Counter()).update(speakers)
             result.summary["mirc_sessions"] = sessions
+            if by_log:
+                # every nick seen speaking, by log (the MCP server's round r1220: mirc.ini's nick "Mr" in the summary,
+                # while the logs show "mrevilrulez" and "mrevil" speaking, found only by filtering rows), and the
+                # nicks speaking in more than one log: the user's own, most likely, as the one who is in every channel
+                # it logged (an inference: two people can share channels)
+                result.summary["mirc_nicks_by_log"] = {
+                    path: [f"{nick} ({n})" for nick, n in counted.most_common(MAX_MIRC_NICKS)]
+                    for path, counted in sorted(by_log.items())}
+                logs_of = collections.Counter(nick for counted in by_log.values() for nick in counted)
+                across = [f"{nick} ({n} logs)" for nick, n in logs_of.most_common() if n > 1][:MIRC_TOP_SPEAKERS]
+                result.summary["mirc_nicks_across_logs"] = across
+                if across:
+                    result.notes.append(
+                        "mirc_nicks_by_log (in the summary): every nick seen speaking, by log; speaking in more than "
+                        "one log: " + ", ".join(across) + ". The user's own nick most likely among these, as the one "
+                        "in every channel it logged (an inference: two people can share channels); mirc.ini's nick is "
+                        "the one set, not necessarily the one used")
             result.notes.append(
                 f"mirc_sessions (in the summary): {len(sessions)} mIRC session(s), each with its file, start and close "
                 f"(UTC, as the lines' times), ident (the channel or query it logged), its lines and their first and "

@@ -3698,7 +3698,11 @@ Each mIRC session is summed up in `summary.mirc_sessions`: its `file`, `start` a
 times) and `start_line`, `ident` (the channel or query), `lines` and their `first` and `last` times, `speakers`
 and `top_speakers` (up to 10, `nick (lines)`), from every line whatever the filters show (at most 2,000
 sessions). On the Hacking Case: 12 sessions, `#CyberCafe` the longest (201 lines, 15 speakers). Feature
-`text-logs-mirc-sessions`.
+`text-logs-mirc-sessions`. `summary.mirc_nicks_by_log` gives every nick seen speaking in each log (up to 50,
+`nick (lines)`), and `summary.mirc_nicks_across_logs` those speaking in more than one: the user's own nick most likely,
+as the one in every channel it logged (an inference: two people can share channels). `mirc.ini`'s nick is the one
+set, not necessarily the one used: on the Hacking Case it is `Mr`, while `mrevilrulez` speaks in 3 logs and `mrevil`
+in the EFnet one.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by
