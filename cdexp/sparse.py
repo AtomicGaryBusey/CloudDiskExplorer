@@ -104,9 +104,12 @@ def merged(ranges) -> list[tuple[int, int]]:
 
 
 def holds_data(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
-    """Whether any of `ranges` (merged, in order) overlaps [start, end)."""
+    """Whether any of `ranges` (merged, in order) overlaps [start, end). An empty [start, end) holds nothing, even
+    where a range covers start (the engineering review's D-526)."""
     import bisect
 
+    if end <= start:
+        return False
     i = bisect.bisect_right(ranges, (start, float("inf"))) - 1
     if i >= 0 and ranges[i][0] + ranges[i][1] > start:
         return True

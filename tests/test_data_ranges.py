@@ -20,6 +20,7 @@ def test_merged_joins_what_touches_and_holds_data_finds_overlaps():
     assert ranges == [(0, 5), (10, 10)]
     assert sparse.holds_data(ranges, 4, 6) and sparse.holds_data(ranges, 19, 40)
     assert not sparse.holds_data(ranges, 5, 10) and not sparse.holds_data(ranges, 20, 99)
+    assert sparse.holds_data(ranges, 4, 5) and not sparse.holds_data(ranges, 4, 4)     # empty: nothing (D-526)
 
 
 def test_a_layer_that_cannot_say_gives_the_whole_range():
