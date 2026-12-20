@@ -174,8 +174,8 @@ that file passed there under the Task Scheduler with the variable unset (8 passe
 
 **Its pair** is the MCP server's `e218a9e`, whose tier 1 passed against this build on macOS (7,893 passed) and
 Windows x64 (7,845 passed, 87 skipped, the same skips as its run against `stable-20261219b`; under the Task
-Scheduler, so without NoDefaultCurrentDirectoryInExePath, which none of its tests needed), 0 failed. The MCP server
-names its pair tag and records it there.
+Scheduler, so without NoDefaultCurrentDirectoryInExePath, which none of its tests needed), 0 failed: named
+`mcp-stable-20261220` (tag object `8556d32b`), its record the MCP server's `docs/stable-builds.md` (`f6b8212`).
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
