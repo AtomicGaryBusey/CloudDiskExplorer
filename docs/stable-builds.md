@@ -143,6 +143,40 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261220: 1872f0db (named 2026-12-20)
+
+The eighteenth named build, the first of the daily rhythm (the owner's choice of 2026-12-19), named on my own
+judgment under the owner's standing word of 2026-12-19. It carries the rest of the MCP server's round r1220 and the
+start of r1221: diff's made-and-moved files as `added` and `--atime`'s feature, journal `--ref` counts, the UTF-16
+SQLite fix, launched's folders and progress in hundredths, burns' folder at start, text-logs' `--group`, mail's
+store numbers, the name index, the generated CHANGELOG, `bounded.py` and the MCP field list (summary fields behind
+each note). Not in it, and on `main` after it: the rest of round r1221 (diff's shared-cluster wording and inner
+side order, exFAT's writers in the before-created flag, doc-meta's, fat-orphans', check-disk's, volinfo's, owner's,
+ps-history's, exif's and the shortcuts' items) and the test fix below.
+Commit `1872f0dbd90b0021406f19a791d419ba85694811`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,829 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | locked and unpinned installs passed | 57 min |
+| Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run`, started by the Task Scheduler (a first: a clean environment) | 4,826 passed, **1 failed** (below), 0 errors, 50 skipped (the same files and reasons as `stable-20261219b`'s), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 68 min |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, in a clean worktree at the commit | 4,827 passed, 0 failed, 42 skipped (the same 42 as before) | as reported: passed | as reported: passed | as reported: passed | 107 min |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, in a worktree at the commit | 4,827 passed, 0 failed | as reported: passed | as reported: passed | as reported: passed | |
+
+**The one failure, and why the build is named with it.** `tests/test_winpath.py::
+test_a_program_is_never_taken_from_the_current_folder_on_windows` failed on Windows x64 only. Its last check runs
+the POSIX rules (`windows=False`, `shutil.which`) from the folder holding a planted `prog.exe`. On a Windows host
+`shutil.which` looks in the current folder first unless `NoDefaultCurrentDirectoryInExePath` is set; the Claude app
+sets it for every process it starts, and this run, the first the Task Scheduler started, did not have it. Windows x64
+reproduced it both ways at this commit (passed with the variable, failed without), and no other test failed, so
+nothing else leans on it. The product is not affected: on Windows `winpath.program` never takes that branch. The
+test is fixed on `main` in `18b20337` (the check run from a folder with no planted copy, the variable cleared), and
+that file passed there under the Task Scheduler with the variable unset (8 passed). The next candidate carries it.
+
+**Its pair** is the MCP server's run of `e218a9e` against this build: tier 1 on macOS 7,893 passed, 0 failed; Windows
+x64's starts now that this is tagged. The MCP server names its own pair and records it there.
+
+Not verified: what no run covered (the cloud commands against live accounts).
+
 ### stable-20261219b: f5510c3e (named 2026-12-19, tag object `55fa59d5`)
 
 The seventeenth named build, asked for by the MCP server's session so agents get round r1221's server fixes, and
