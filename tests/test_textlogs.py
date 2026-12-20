@@ -545,3 +545,43 @@ def test_the_nicks_seen_speaking_are_given_by_log_and_across_logs(tmp_path, monk
         f"{folder}/#LuxShell.UnderNet.log": ["mrevilrulez (1)", "Joke4u (1)"]}
     assert result.summary["mirc_nicks_across_logs"] == ["mrevilrulez (2 logs)"]
     assert any("speaking in more than one log: mrevilrulez (2 logs)" in n for n in result.notes)
+
+
+def test_group_folds_alike_lines_wherever_they_are_in_a_file(tmp_path, monkeypatch):
+    """The MCP server's round r1221 (the Linux case): 103 sshd "maximum authentication attempts" lines, each in a block
+    of four with its own pid and port, none one after another, so --collapse folded none. --group folds the lines of a
+    file alike in kind, host, program and message (a port aside) wherever they are, in order of first appearance, and
+    says how many processes wrote them; --collapse and --group together are refused."""
+    block = ("Oct  5 12:42:{s:02d} web sshd[{pid}]: error: maximum authentication attempts exceeded for root from "
+             "10.0.0.9 port {port} ssh2 [preauth]\n"
+             "Oct  5 12:42:{s:02d} web sshd[{pid}]: Disconnecting: Too many authentication failures for root [preauth]\n")
+    auth = "".join(block.format(s=s, pid=100 + s, port=5000 + s) for s in range(3)) + \
+        "Oct  5 12:43:00 web sudo: alice : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/bin/ls\n"
+    contents = {"/var/log/auth.log": auth.encode()}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
+            ("/var/log", "/var", "log", "dir", 0, 3, 0), ("/var/log/auth.log", "/var/log", "auth.log", "file",
+                                                          len(auth), 4, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    collapsed = ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], collapse=True),
+                                  lambda m: None)
+    assert len(list(collapsed.rows)) == 7                    # nothing one after another: --collapse folds none
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], group=True), lambda m: None)
+    out = list(result.rows)
+    assert [(r["line"], r["collapsed"], r["pid"]) for r in out] == [(1, 2, None), (2, 2, None), (7, None, None)]
+    assert out[0]["note"] == "3 lines alike in this file, wherever they are; written by 3 processes (pids); their " \
+                             "ports: 5000, 5001, 5002"
+    assert result.summary["grouped_lines"] == 4 and result.summary["groups"] == 3
+    with pytest.raises(SystemExit, match="not both"):
+        ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], collapse=True, group=True),
+                          lambda m: None)
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+
+    assert "text-logs-group" in gui_server.FEATURES
+    assert analysis.Analyses._options("text-logs", {"group": True}).group is True

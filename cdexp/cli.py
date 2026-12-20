@@ -8257,6 +8257,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--collapse", action="store_true",
                    help="one row for a run of lines with the same host, program and message, one after another: "
                         "collapsed counts the lines folded in, last_time is the last one's time")
+    p.add_argument("--group", action="store_true",
+                   help="one row for the lines of a file alike in host, program and message (a port aside) wherever "
+                        "they are, in order of first appearance; the note counts the processes that wrote them")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

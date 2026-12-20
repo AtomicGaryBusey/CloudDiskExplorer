@@ -3673,6 +3673,15 @@ port (`from 10.0.0.5 port 51234`, as sshd writes it) fold too; no other number i
 evidence (`uid=0` against `uid=1000`). Such a row's `note` lists every port folded, in order
 (`summary.collapsed_numbers_only` counts those lines).
 
+`--group` (API `group: true`, feature `text-logs-group`) folds the lines of a file alike in kind, host, program and
+message (a port aside, as above) wherever they are, not only one after another: one row per such message, in the
+order each first appears, `collapsed` the lines folded in and `last_time` the last. Its `note` says how many lines,
+how many processes wrote them (`pid` is then empty) and the ports. sshd writes each refused connection as a block of
+lines with its own pid and port, so `--collapse` folds none of them; on the OSDFCon webserver image `--group` makes
+its 210 "maximum authentication attempts" lines one row. Access-log requests and continuation lines stay rows of
+their own; past 100,000 distinct messages, lines are given as they are, and said. `--collapse` and `--group`
+together are refused.
+
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
 out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which
 has none of its own; empty when the row has no time), `time_before` (for a continuation, the next timed line's

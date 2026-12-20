@@ -262,7 +262,7 @@ Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 
   records show each slow run beside 8-12 other jobs, three runs' servers reading one blob at once. Left: progress per
   source, and a steadier estimate (431 -> 1,323 s): done 2026-12-19, progress in hundredths by each source's measured
   share.
-- [ ] 3. text-logs: collapse masking pid and port; continuation rows' time; a low-confidence year before a gap.
+- [ ] 3. text-logs: (collapse masking pid and port done 2026-12-19: --group, the lines were never consecutive); continuation rows' time; a low-confidence year before a gap.
 - [ ] 4. ext: slack names joined to ext-deleted's times; `deleted` precision; since_backup's old value; a service
   account's software installed or not.
 - [ ] 5. diff: added-then-moved label; a moved file's old entry; atime-only; mtime_a/mtime_b; inner disks' order.

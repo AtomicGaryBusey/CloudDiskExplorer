@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### text-logs: --group folds alike lines wherever they are in a file (r1221, 2026-12-19)
+- **Added:** `--group` (API `group: true`, feature `text-logs-group`): one row per message of a file alike in kind,
+  host, program and message (a port aside), wherever the lines are, with how many processes wrote them. The MCP
+  server's round r1221: sshd's refused connections, a block of lines each with its own pid and port, were never
+  one after another, so `--collapse` folded none; the webserver's 210 such lines are now one row.
+
 ### launched: progress by each source's share of the time (r1221, 2026-12-19)
 - **Changed:** launched's progress lines are `read N of 100 (source K of 4)`, N by each source's measured share
   (the registry 58%, Prefetch 15%, Uninstall keys 13%, jump lists 14%, on the Windows 10 image), not equal

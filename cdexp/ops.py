@@ -6193,8 +6193,12 @@ def run_text_logs(session, opts, log) -> Result:
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
+    if getattr(opts, "collapse", False) and getattr(opts, "group", False):
+        raise SystemExit("give --collapse (runs of lines one after another) or --group (alike lines anywhere in a "
+                         "file), not both")
     return _simple_result("text-logs", TEXT_LOG_COLUMNS,
-                          _collapsed(rows) if getattr(opts, "collapse", False) else rows)
+                          _collapsed(rows) if getattr(opts, "collapse", False) else
+                          _grouped(rows) if getattr(opts, "group", False) else rows)
 
 
 # the client port of a connection ("from 10.0.0.5 port 51234"), the one number --collapse masks when it compares
@@ -6202,6 +6206,72 @@ def run_text_logs(session, opts, log) -> Result:
 # (the commit security review of 4b189472: every free-standing number was, after '=' included)
 COLLAPSE_NUMBER = __import__("re").compile(r"(?<=\bport )\d{1,5}\b")
 MAX_COLLAPSED_PORTS = 50
+
+
+MAX_TEXT_GROUPS = 100_000      # distinct messages --group keeps; lines past them are given as they are, counted
+
+
+def _grouped(rows):
+    """--group: the lines of one file with the same kind, host, program and message (a connection's port masked, as
+    --collapse does) as one row wherever they are in it, in the order each first appears: `collapsed` the lines folded
+    in, `last_time` the last one's time, and a note with how many processes (pids) wrote them and the ports folded.
+    The MCP server's round r1221: 103 near-identical sshd "maximum authentication attempts" lines, each in a block of
+    four with its own pid and port, none of them one after another, so --collapse folded none. Access-log requests
+    and continuation lines are rows of their own, as in --collapse."""
+    def wrapped(result):
+        order: list = []            # a group's key, or ("row", row) for a line given as it is
+        groups: dict = {}
+        folded, past = [0], [0]
+        for row in rows(result):
+            message = row["message"]
+            if row["kind"] in (None, "continuation", "apache-access") or not isinstance(message, str) \
+                    or row["repeated"]:
+                order.append(("row", row))
+                continue
+            key = (row["file"], row["kind"], row["host"], row["program"], COLLAPSE_NUMBER.sub("#", message))
+            held = groups.get(key)
+            if held is None:
+                if len(groups) >= MAX_TEXT_GROUPS:
+                    past[0] += 1
+                    order.append(("row", row))
+                    continue
+                groups[key] = held = {"row": dict(row), "pids": set(), "ports": []}
+                order.append(key)
+            else:
+                held["row"]["collapsed"] = (held["row"]["collapsed"] or 0) + 1
+                held["row"]["last_time"] = row["time"]
+                folded[0] += 1
+            if row.get("pid") is not None and len(held["pids"]) < MAX_TEXT_GROUPS:
+                held["pids"].add(row["pid"])
+            if len(held["ports"]) < MAX_COLLAPSED_PORTS + 1:
+                held["ports"] += COLLAPSE_NUMBER.findall(message)
+        for item in order:
+            if item[0] == "row":
+                yield item[1]
+                continue
+            held = groups[item]
+            row = held["row"]
+            if row["collapsed"]:
+                said = [f"{1 + row['collapsed']} lines alike in this file, wherever they are"]
+                if len(held["pids"]) > 1:
+                    said.append(f"written by {len(held['pids'])} processes (pids)")
+                distinct = list(dict.fromkeys(held["ports"]))
+                if len(distinct) > 1:
+                    said.append("their ports: " + ", ".join(distinct[:MAX_COLLAPSED_PORTS])
+                                + (" and more" if len(distinct) > MAX_COLLAPSED_PORTS else ""))
+                row["note"] = "; ".join(filter(None, [row.get("note"), "; ".join(said)]))
+                row["pid"] = None if len(held["pids"]) > 1 else row.get("pid")
+            yield row
+        result.summary["grouped_lines"] = folded[0]
+        result.summary["groups"] = len(groups)
+        result.notes.append(f"--group: {folded[0]} line(s) folded into the first line alike in their file (the same "
+                            f"kind, host, program and message, a connection's port aside), wherever they are: "
+                            f"collapsed counts them, last_time is the last; pid is empty where several processes "
+                            f"wrote them, the note says how many")
+        if past[0]:
+            result.notes.append(f"--group: {past[0]} line(s) past the first {MAX_TEXT_GROUPS} distinct messages are "
+                                f"given as they are")
+    return wrapped
 
 
 def _collapsed(rows):
