@@ -7502,6 +7502,8 @@ def run_forte_agent(session, opts, log) -> Result:
     index = session.index
     notes: list = []
 
+    accounts: list = []
+
     def rows(result):
         folders = [r["parent_path"] or "/" for r in index.db.execute(
             "SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND lower(name) = 'agent.ini' "
@@ -7525,6 +7527,10 @@ def run_forte_agent(session, opts, log) -> Result:
             who = forteagent.account(ini.decode("latin-1")) if ini else {}
             if who:
                 counts["accounts"] += 1
+                # in the summary and a note too, not only a row among the articles (the MCP server's round r1220:
+                # the default page mixed 38 article rows with it, found only by filtering kind != article)
+                accounts.append({"folder": folder, "name": who["name"], "address": who["address"],
+                                 "news_server": who["news_server"], "mail_server": who["mail_server"]})
                 yield dict.fromkeys(FORTE_COLUMNS) | {
                     "folder": folder, "kind": "account", "name": who["name"], "address": who["address"],
                     "server": ", ".join(f"{k} {v}" for k, v in (("news", who["news_server"]),
@@ -7591,7 +7597,13 @@ def run_forte_agent(session, opts, log) -> Result:
                         "message_id": article["message_id"], "newsgroups": article["newsgroups"],
                         "newsreader": article["newsreader"], "body": article["body"],
                         "from_this_account": mine}
-        result.summary.update(folders=len(folders), **counts)
+        result.summary.update(folders=len(folders), account_details=accounts, **counts)
+        for one in accounts:
+            result.notes.append(
+                f"account in {cli._printable(one['folder'])}: {cli._printable(one['name'] or '-')} "
+                f"<{cli._printable(one['address'] or '-')}>, news server {cli._printable(one['news_server'] or '-')}, "
+                f"mail server {cli._printable(one['mail_server'] or '-')} (summary.account_details; its row is "
+                f"kind account)")
         result.notes.append(
             f"{len(folders)} Forté Agent Data folder(s): {counts['subscribed']} subscribed group(s) of "
             f"{counts['groups_listed']} listed, {counts['articles']} full article(s) kept, "

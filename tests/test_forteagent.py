@@ -94,8 +94,14 @@ def test_the_command(tmp_path, monkeypatch):
         next(r for r in found if r["kind"] == "folder")["note"] == "no article store"
     mine = [r for r in found if r["kind"] == "article" and r["from_this_account"]]
     assert [r["subject"] for r in mine] == ["test"]
+    details = result.summary.pop("account_details")
     assert result.summary == {"folders": 1, "accounts": 1, "groups_listed": 5, "subscribed": 2, "agent_folders": 1,
                               "articles": 2, "from_this_account": 1}
+    # the account in the summary and a note, not only a row among the articles (the MCP server's round r1220)
+    assert [(d["address"], d["news_server"], d["mail_server"]) for d in details] == [
+        (account["address"], "news.example.net", "smtp.example.net")]
+    assert any(n.startswith("account in ") and f"<{account['address']}>, news server news.example.net, mail server "
+               "smtp.example.net" in n for n in result.notes)
     assert any("subscribed is GROUPS.IDX's flag 0x80, an inference" in n for n in result.notes)
 
 

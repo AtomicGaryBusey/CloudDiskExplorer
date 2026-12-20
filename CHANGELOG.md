@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### forte-agent: the account in the summary and a note (r1220, 2026-12-19)
+- **Added:** `summary.account_details` and a note per account (name, address, news and mail servers), besides
+  its row. The MCP server's round r1220: the default page mixed 38 article rows with the account row.
+
 ### text-logs: the mIRC nicks seen speaking, by log and across logs (r1220, 2026-12-19)
 - **Added:** `summary.mirc_nicks_by_log` and `summary.mirc_nicks_across_logs`, with a note naming the nicks
   speaking in more than one log (the user's own most likely, an inference). The MCP server's round r1220: the

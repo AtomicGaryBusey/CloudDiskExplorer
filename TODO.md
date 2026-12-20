@@ -283,7 +283,7 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [x] ext slack names pointing to ext-deleted's earlier files (earlier_files, 2026-12-19).
 - [x] Linux: persistence's web-root scripts (web script, 2026-12-19); sudoers times (d3a9561b). - [x] Windows: (journal ref done 2026-12-19: ref_records; sqlite's "no schema" was UTF-16 read as UTF-8, fixed; SDelete's renames: none in the journal, said, 2026-12-19; launched's joined folders said, 2026-12-19; burns' in_folder_at_start, 2026-12-19). Windows items done.
   SDelete, launched, burns.
-- [ ] XP and mail items (text-logs nicks done 2026-12-19: mirc_nicks_by_log). - [ ] Media items.
+- [ ] XP and mail items (text-logs nicks done 2026-12-19: mirc_nicks_by_log; forte-agent account_details). - [ ] Media items.
 
 ## The MCP server's round r1219 (scored 2026-12-18; order against r1218's rest is the owner's call)
 
