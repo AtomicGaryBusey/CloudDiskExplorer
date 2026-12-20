@@ -609,6 +609,14 @@ def summary(software, system=None) -> dict:
              "edition": _text(values, "EditionID"), "registered_owner": _text(values, "RegisteredOwner"),
              "registered_organization": _text(values, "RegisteredOrganization"),
              "system_root": _text(values, "SystemRoot"), "install_date": None, "install_time": None, "notes": opened}
+    # Why service_pack is empty, where it is (the MCP server's round r1221: null read as either "none" or "not read")
+    if found["service_pack"] is None:
+        raw = values.get("CSDVersion")
+        found["notes"].append(
+            "service_pack: no CSDVersion value in the key: no service pack recorded (installing one writes it), not "
+            "a value that could not be read" if raw is None else
+            "service_pack: CSDVersion is empty: no service pack recorded" if isinstance(raw, str) else
+            f"service_pack: CSDVersion is not text ({type(raw).__name__}): not read")
     date = values.get("InstallDate")                     # REG_DWORD, seconds since 1970 (UTC)
     if isinstance(date, int) and date > 0:
         found["install_date"] = date * 1_000_000_000

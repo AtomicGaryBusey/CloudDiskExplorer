@@ -360,7 +360,7 @@ def test_gui_routes(tmp_path, monkeypatch):
 SHUTDOWN = 127380951931092164                          # 2004-08-27 15:46:33.109 UTC, the Hacking Case's ShutdownTime
 
 
-def _xp_software(damaged: bool = False):
+def _xp_software(damaged: bool = False, csd=(hw.REG_SZ, "Service Pack 2")):
     """A SOFTWARE hive with CurrentVersion as Windows XP writes it (the Hacking Case's values), Uninstall subkeys with
     and without a DisplayName, and a 32-bit program under WOW6432Node."""
     software = hw.Key("SOFTWARE")
@@ -371,7 +371,9 @@ def _xp_software(damaged: bool = False):
     nt.value("ProductName", hw.REG_DWORD if damaged else hw.REG_SZ, 7 if damaged else "Microsoft Windows XP")
     nt.value("RegisteredOrganization", hw.REG_SZ, "N/A").value("RegisteredOwner", hw.REG_SZ, "Greg Schardt")
     nt.value("CurrentVersion", hw.REG_SZ, "5.1").value("CurrentBuildNumber", hw.REG_SZ, "2600")
-    nt.value("CSDVersion", hw.REG_SZ, "Service Pack 2").value("SystemRoot", hw.REG_SZ, "C:\\WINDOWS")
+    if csd is not None:
+        nt.value("CSDVersion", *csd)
+    nt.value("SystemRoot", hw.REG_SZ, "C:\\WINDOWS")
     if damaged:
         nt.value("InstallTime", hw.REG_BINARY, b"\x01\x02")
     uninstall = microsoft.key("Windows").key("CurrentVersion").key("Uninstall")
@@ -395,6 +397,20 @@ def _xp_system(shutdown=struct.pack("<Q", SHUTDOWN)):
     if shutdown is not None:
         windows.value("ShutdownTime", hw.REG_BINARY, shutdown)
     return hw.hive(system)
+
+
+def test_an_empty_service_pack_says_why():
+    """The MCP server's round r1221 (the Hacking Case): service_pack came back null, read either as "no service pack"
+    or "not read". A note says which: no CSDVersion value (none recorded), an empty one, or one not text."""
+    from cdexp import registry
+
+    for csd, said in ((None, "service_pack: no CSDVersion value in the key: no service pack recorded"),
+                      ((hw.REG_SZ, ""), "service_pack: CSDVersion is empty: no service pack recorded"),
+                      ((hw.REG_DWORD, 2), "service_pack: CSDVersion is not text (")):
+        found = winsys.summary(registry.open_hive(_xp_software(csd=csd))[0], None)
+        assert found["service_pack"] is None and any(n.startswith(said) for n in found["notes"]), found["notes"]
+    found = winsys.summary(registry.open_hive(_xp_software())[0], None)
+    assert found["service_pack"] == "Service Pack 2" and not any("CSDVersion" in n for n in found["notes"])
 
 
 def test_system_summary_shutdown_and_programs():

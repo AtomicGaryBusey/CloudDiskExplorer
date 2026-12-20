@@ -301,7 +301,8 @@ Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 
 - [x] 7. (done 2026-12-20: doc-meta's left-out files named, the orphan's pointer, fill_pattern, volinfo's
   partitions over at:, owner's references; the two names measured and queued, the MCP pairs them) UDF/FAT media: ls's folder under two names; fat-orphans geometry, child count, UTC; CLI words in notes;
   doc-meta's "looked at" count; check-disk's wipe pattern.
-- [ ] 8. Windows: SDelete renames; ps-history lines with no later Prefetch run; exif's non-image file; lnk/usb pairing
+- [x] 8. (done 2026-12-20: SDelete's renames were in journal --ref's counts, 697d40ec/09ddcada, after the
+  run's build and in stable-20261220; ps-history's why_no_likely_run; exif names non-images; usb_pairing) Windows: SDelete renames; ps-history lines with no later Prefetch run; exif's non-image file; lnk/usb pairing
   confidence; (search_files regex over UTF-16 is the MCP server's).
 - [ ] 9. XP: pcap's station and the WZC BSSID; service_pack null with a reason; check-archive members, times, speed.
 - [ ] 10. DL PC: search-index on_volume; system's pointer to execution evidence and compare_with's difference;
