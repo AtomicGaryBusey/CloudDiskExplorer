@@ -256,7 +256,8 @@ text) had these already. Left:
   behaviour change.
 - [x] An index on file names (done 2026-12-19: exact 353 ms -> under 1 ms, prefix 96 -> under 1 on W10's 268,816
   entries; suffix and middle matches still scan).
-- [ ] CHANGELOG generated from commit messages, not edited by hand.
+- [x] CHANGELOG generated from commit messages, not edited by hand (done 2026-12-19: tools/changelog.py; the
+  block is written at release).
 - [ ] A summary field behind every important note (agreed with the MCP session 2026-12-19). Its list, the notes it
   still matches by their words, most fragile first:
   1. mail's "stores by number (...): 1 = A; ..." in the status: a count field, the list out of the message.
