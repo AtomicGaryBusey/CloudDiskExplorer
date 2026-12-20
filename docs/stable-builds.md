@@ -143,7 +143,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261220: 1872f0db (named 2026-12-20)
+### stable-20261220: 1872f0db (named 2026-12-20, tag object `dfe06c61`)
 
 The eighteenth named build, the first of the daily rhythm (the owner's choice of 2026-12-19), named on my own
 judgment under the owner's standing word of 2026-12-19. It carries the rest of the MCP server's round r1220 and the
@@ -160,7 +160,7 @@ Commit `1872f0dbd90b0021406f19a791d419ba85694811`.
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,829 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | locked and unpinned installs passed | 57 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run`, started by the Task Scheduler (a first: a clean environment) | 4,826 passed, **1 failed** (below), 0 errors, 50 skipped (the same files and reasons as `stable-20261219b`'s), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 68 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, in a clean worktree at the commit | 4,827 passed, 0 failed, 42 skipped (the same 42 as before) | as reported: passed | as reported: passed | as reported: passed | 107 min |
-| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, in a worktree at the commit | 4,827 passed, 0 failed | as reported: passed | as reported: passed | as reported: passed | |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, in a worktree at the commit, before the tag; the tag's signature then verified there as naming that commit | 4,827 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 33 min |
 
 **The one failure, and why the build is named with it.** `tests/test_winpath.py::
 test_a_program_is_never_taken_from_the_current_folder_on_windows` failed on Windows x64 only. Its last check runs
