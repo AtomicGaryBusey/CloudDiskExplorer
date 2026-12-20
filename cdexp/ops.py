@@ -13244,7 +13244,18 @@ def _diff_root(session, given: str | None) -> str:
                  if not r["deleted"] and r["kind"] == "dir"]
         if not found:
             raise SystemExit(f"not a folder on {session.volume.label}: {given}")
-        return found[0]["path"]
+        # one folder only: an exact match first; several that differ only in case (a case-sensitive folder on NTFS,
+        # or a crafted image) and none exact are refused by name, never one picked silently (the commit security
+        # review of 8dfaa016)
+        exact = [r for r in found if r["path"] == root]
+        paths = sorted({r["path"] for r in found})
+        if exact:
+            return exact[0]["path"]
+        if len(paths) > 1:
+            raise SystemExit(f"{len(paths)} folders on {session.volume.label} match {given} but for case: "
+                             + ", ".join(cli._printable(p) for p in paths[:10])
+                             + (f" and {len(paths) - 10} more" if len(paths) > 10 else "") + "; give one exactly")
+        return paths[0]
     top = [row["path"] for row in session.index.db.execute(
         "SELECT path FROM entries WHERE parent_path = '/' AND kind = 'dir' AND deleted = 0")]
     backups = [path for path in top if TM_BACKUP_FOLDER.match(path)]

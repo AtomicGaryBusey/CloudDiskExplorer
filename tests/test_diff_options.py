@@ -178,6 +178,13 @@ def test_a_moved_directory_keeps_its_case(tmp_path):
 
     with pytest.raises(SystemExit, match="not a folder"):           # where case counts, the wrong case is not it
         _diff(_session(a, "ext"), _session(b, "ext"), root_a="/users", root_b="/Users")
+    # two folders that differ only in case (the commit security review of 8dfaa016): an exact one is taken, else
+    # both are named and neither picked
+    twin = _index(tmp_path / "twin", [("/Users", "dir", 0, 20, None, None, 0), ("/users", "dir", 0, 21, None, None, 0),
+                                      ("/users/x.txt", "file", 1, 22, SEC, SEC, 0)])
+    assert ops._diff_root(_session(twin), "/users") == "/users" and ops._diff_root(_session(twin), "/Users") == "/Users"
+    with pytest.raises(SystemExit, match="2 folders on 0 match /USERS but for case: /Users, /users"):
+        ops._diff_root(_session(twin), "/USERS")
 
 
 def test_hash_says_what_it_did_with_each_row(tmp_path, monkeypatch):
