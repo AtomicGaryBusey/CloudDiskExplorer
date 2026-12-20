@@ -1040,7 +1040,8 @@ def test_a_moved_files_old_entry_on_its_own_clusters_is_the_move(tmp_path, monke
         return iter([b"pdf"])
     monkeypatch.setattr(files, "stream", stream)
     side_b = _session(b, "exfat", "b")
-    for cluster, said in ((77, "names the moved file's own first cluster and size: the same data, moved"),
+    for cluster, said in ((77, "names the same first cluster and size as the moved file, as a move leaves it (from "
+                                "the directory entries; contents not compared)"),
                           (99, "its old deleted entry in B unreadable")):
         side_b.volume.fs = types.SimpleNamespace(entry_at=lambda ref, c=cluster: types.SimpleNamespace(first_cluster=c))
         _, rows, _ = _diff(_session(a, "exfat", "a"), side_b, deleted=True, hash=True)

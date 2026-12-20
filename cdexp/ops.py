@@ -13714,11 +13714,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 # reused since, so a difference says that, not that the file changed
                 old = digest(b, gone[1])
                 if old is None and same_clusters(b, gone[1], arrived[1]):
-                    # its clusters are in use again because the moved file holds them: the same first cluster and
-                    # size is the move itself, the data never copied (the MCP server's round r1221: "unreadable",
-                    # though the old entry's clusters were exactly the new file's)
-                    hashed[id(arrived[1])] = ("not on side A: made after A; its old deleted entry in B names the moved "
-                                              "file's own first cluster and size: the same data, moved, not copied")
+                    # its clusters are in use again, held by the moved file: the two entries name one first cluster
+                    # and size, as a move leaves them (the MCP server's round r1221: "unreadable", though the old
+                    # entry's clusters were the new file's). Said as what the entries name: directory entries are
+                    # the evidence's own and can be edited, and the contents are not compared (the commit security
+                    # review of dac3c3cc)
+                    hashed[id(arrived[1])] = ("not on side A: made after A; its old deleted entry in B names the same "
+                                              "first cluster and size as the moved file, as a move leaves it (from the "
+                                              "directory entries; contents not compared)")
                 elif old is None:
                     hashed[id(arrived[1])] = "not on side A: made after A; its old deleted entry in B unreadable"
                 elif second is None:
