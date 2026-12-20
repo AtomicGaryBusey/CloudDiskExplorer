@@ -969,7 +969,10 @@ On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `art
 Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
 `replay`, `system` (the SYSTEM hive's path, or `null`), `notes`, on an inner image's disk `guest_clock` (feature `guest-clock`: `guest_shutdown` and
 `host_modified`, ns since 1970; `offset_seconds`, the guest's less the host's; `host_file`, `host_fs` and a `note`: an
-anchor, a host's later write of the file makes the guest look behind), and:
+anchor, a host's later write of the file makes the guest look behind), with `?against=LABEL` (feature
+`system-against`: another volume of this disk, such as a shadow copy `1@vss1`, its index built) `programs_against`,
+as `cdexp system --against` gives it (`volume`, `added`, `removed`, `changed`, matched by Uninstall key; or `error`
+where that volume has no SOFTWARE hive at the path; the same volume is a `400`), and:
 
 ```json
 {"key": "Microsoft\\Windows NT\\CurrentVersion", "product_name": "Microsoft Windows XP", "current_version": "5.1",

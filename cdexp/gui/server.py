@@ -58,7 +58,7 @@ from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, L
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["export-output-identity", "registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "diff-atime", "text-logs-group", "job-progress-phase", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "text-logs-collapse-repeated", "clock-corrected-evtx-prefetch", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["system-against", "export-output-identity", "registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "diff-atime", "text-logs-group", "job-progress-phase", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "text-logs-collapse-repeated", "clock-corrected-evtx-prefetch", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-hash-max-size", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -1822,7 +1822,7 @@ class App:
         meta["notes"] = [scrub(note) for note in meta["notes"]]
         return {"volume": label, **meta}
 
-    def windows_view(self, name, label, view: str) -> dict:
+    def windows_view(self, name, label, view: str, query=None) -> dict:
         """`cdexp accounts`, `cdexp network` and `cdexp system`: what each Windows installation's hives say about its
         accounts, its network, or the system and its installed programs. An unreadable hive is an error finding, not
         a failed request."""
@@ -1843,6 +1843,17 @@ class App:
                 anchor = cli.guest_clock(finding.get("shutdown_time"), outer)
                 if anchor:
                     finding["guest_clock"] = anchor
+        against = str((query or {}).get("against") or "").strip()
+        if view == "system" and against:
+            # each installation's programs against another volume of this disk (a shadow copy such as 1@vss1): what
+            # the CLI's --against gives (the MCP server's round r1221: the difference offered as a call, not made).
+            # The other volume is opened after this one's locks are let go: never two volumes' locks at once
+            if against == label:
+                raise ApiError(400, "against names this same volume", "bad_request")
+            other = self.volume(name, against)
+            with fs_locked(other), other.index_lock:
+                theirs = winsys.find_system(other.open_volume(), other.disk_state.disk, other.require_index())
+            cli.programs_against(found, theirs, against)
         for finding in found:
             for field in ("error", "software_error", "system_error"):
                 if finding.get(field):
@@ -2824,7 +2835,7 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "disks", name, "volumes", label, "timezone"):
                 return self._json(200, app.timezone(name, label))
             case ("GET", "disks", name, "volumes", label, ("accounts" | "network" | "system" | "usb") as view):
-                return self._json(200, app.windows_view(name, label, view))
+                return self._json(200, app.windows_view(name, label, view, query))
             case ("GET", "disks", name, "volumes", label, "registry"):
                 return self._json(200, app.registry_key(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):

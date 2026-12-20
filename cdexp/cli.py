@@ -4278,6 +4278,24 @@ def guest_clock(shutdown_ns, outer: dict | None) -> dict | None:
                         "its writer's local clock with no zone: the offset may include that zone" if local else ""))}
 
 
+def programs_against(found: list, theirs: list, label: str) -> None:
+    """Each Windows installation's programs in `found` against the same installation's in `theirs` (another volume
+    of the disk, a shadow copy such as 1@vss1), matched by the hive's path: `programs_against` on each finding. The
+    CLI's --against and the GUI API's against= alike."""
+    from . import winsys
+
+    by_path = {f.get("artifact"): f for f in theirs if f.get("system") not in ("macos", "linux") and not f.get("error")}
+    for finding in found:
+        if finding.get("system") in ("macos", "linux") or finding.get("error"):
+            continue
+        then = by_path.get(finding.get("artifact"))
+        if then is None:
+            finding["programs_against"] = {"volume": label, "error": "no SOFTWARE hive at this path there"}
+            continue
+        finding["programs_against"] = {"volume": label, **winsys.compare_programs(finding["programs"],
+                                                                                    then["programs"])}
+
+
 def cmd_system(args):
     """The product, version, owner, install date, last shutdown and installed programs of each Windows installation
     on a volume; for an inner image, the guest's clock against the host's (guest_clock)."""
@@ -4299,19 +4317,9 @@ def cmd_system(args):
         disk (a shadow copy such as 1@vss1), matched by the hive's path."""
         other = Session(argparse.Namespace(**{**vars(args), "volume": args.against}))
         try:
-            theirs = {f.get("artifact"): f for f in winsys.find_system(other.volume, other.disk, other.index)
-                      if f.get("system") not in ("macos", "linux") and not f.get("error")}
+            programs_against(found, winsys.find_system(other.volume, other.disk, other.index), args.against)
         finally:
             other.close()
-        for finding in found:
-            if finding.get("system") in ("macos", "linux") or finding.get("error"):
-                continue
-            then = theirs.get(finding.get("artifact"))
-            if then is None:
-                finding["programs_against"] = {"volume": args.against, "error": "no SOFTWARE hive at this path there"}
-                continue
-            finding["programs_against"] = {"volume": args.against,
-                                           **winsys.compare_programs(finding["programs"], then["programs"])}
 
     _registry_view(args, winsys.find_system, system_lines,
                    "SOFTWARE hive (.../System32/config/SOFTWARE), macOS SystemVersion.plist or Linux /etc/os-release",

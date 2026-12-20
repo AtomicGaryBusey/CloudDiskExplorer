@@ -693,6 +693,39 @@ def test_system_against_another_volume_says_what_was_added_removed_and_changed(f
     assert lines[1].startswith("  added   Eraser") and lines[2].startswith("  removed CCleaner")
 
 
+
+def test_the_system_route_compares_with_another_volume(monkeypatch):
+    """The MCP server's round r1221 (the Data Leakage PC): iCloud's removal was found by reading the shadow copy's
+    registry by hand, as --against was CLI-only. The system route takes against=LABEL (feature system-against) and
+    gives each installation's programs_against, as the CLI does; the same volume is refused."""
+    import threading
+    from types import SimpleNamespace
+
+    import pytest
+
+    from cdexp import winsys
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    base = "Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+    states = {label: SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), require_index=lambda: None,
+                                     open_volume=lambda label=label: SimpleNamespace(fs_type="ntfs", label=label),
+                                     disk_state=SimpleNamespace(disk=None, source="/images/pc.e01"))
+              for label in ("1", "1@vss1")}
+    programs = {"1": [_program(base + "New", "Eraser")], "1@vss1": [_program(base + "Gone", "iCloud")]}
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [
+        {"artifact": "/Windows/System32/config/SOFTWARE", "programs": programs[volume.label]}])
+    app = gui_server.App.__new__(gui_server.App)
+    app.volume = lambda name, label: states[label]
+    found = app.windows_view("d", "1", "system", {"against": "1@vss1"})["found"][0]
+    against = found["programs_against"]
+    assert against["volume"] == "1@vss1" and [p["name"] for p in against["removed"]] == ["iCloud"]
+    assert [p["name"] for p in against["added"]] == ["Eraser"] and "system-against" in gui_server.FEATURES
+    assert "programs_against" not in app.windows_view("d", "1", "system")["found"][0]
+    with pytest.raises(ApiError):
+        app.windows_view("d", "1", "system", {"against": "1"})
+
+
 def test_a_key_held_twice_is_never_matched_and_every_entry_under_it_is_listed():
     """The commit security review of bfeb0c37: Windows keeps subkey names unique whatever their case, but a crafted
     hive need not, and matching by key would keep one entry and drop the other. Neither is matched; both are listed."""
