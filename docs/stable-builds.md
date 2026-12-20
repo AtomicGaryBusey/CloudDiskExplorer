@@ -158,9 +158,9 @@ Commit `f5510c3ea5aaedbc5e46335c8d2fb18fcd2fd011`.
 | Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, in a clean worktree at the commit, with the Postgres hash-set and network tests | 4,820 passed, 0 failed, 0 errors, 42 skipped (the same 42 as `stable-20261219`'s), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 190 passed each; both installs passed | 111 min |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 5`, in a worktree at the commit, before the tag; the tag's signature then verified there as naming that commit | 4,820 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
-**Its pair** is the MCP server's `89c0e71` (`89c0e71eca425097ee793e4c1e87334b6fd52184`), whose tier 1 passed against
-this build on macOS (7,877 passed, 39 skipped, 0 failed); its Windows x64 half and its tag are the MCP session's to
-follow.
+**Its pair** is the MCP server's `mcp-stable-20261219b` (`89c0e71`, tag object `d6c819d0`), whose tier 1 passed
+against this build on macOS (7,877 passed, 39 skipped) and Windows x64 (7,829 passed, 87 skipped), 0 failed; its
+record is the MCP server's `docs/stable-builds.md` (`b15d7e6`).
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
