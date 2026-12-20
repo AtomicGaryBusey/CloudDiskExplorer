@@ -13,6 +13,7 @@ Read from the evidence as files; nothing here writes.
 
 from __future__ import annotations
 
+import bisect
 import re
 import stat as statmod
 from datetime import date, timedelta
@@ -567,12 +568,20 @@ def find_accounts(volume, disk, index) -> list[dict]:
     if status_text is not None:
         from . import packages
 
-        installed = {pkg for pkg, _, _, status in packages.dpkg_status(status_text)
-                     if pkg and (status or "").endswith(" installed")}
+        # sorted once by their lower-case names, each account's range found by bisection: every account against
+        # every package was accounts x packages, both from the evidence (the commit security review of 2fbeeea5)
+        installed = sorted({(pkg.lower(), pkg) for pkg, _, _, status in packages.dpkg_status(status_text)
+                            if pkg and (status or "").endswith(" installed")})
     for user in users:
         named = user["name"].lower()
-        user["packages_by_name"] = None if installed is None or not named else sorted(
-            pkg for pkg in installed if pkg.lower().startswith(named))[:MAX_PACKAGES_BY_NAME]
+        if installed is None or not named:
+            user["packages_by_name"] = None
+        else:
+            found, at = [], bisect.bisect_left(installed, (named, ""))
+            while at < len(installed) and installed[at][0].startswith(named) and len(found) < MAX_PACKAGES_BY_NAME:
+                found.append(installed[at][1])
+                at += 1
+            user["packages_by_name"] = found
         home = _row(index, user["home"]) if user.get("home") else None
         user["home_exists"] = None if not user.get("home") else (home is not None and home["kind"] == "dir")
         if user["name"] in shadow:

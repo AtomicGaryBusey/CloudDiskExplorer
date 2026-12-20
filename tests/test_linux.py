@@ -679,6 +679,15 @@ def test_an_accounts_software_is_looked_for_by_its_name(tmp_path, monkeypatch):
     mysql = next(u for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix2)[0]["users"]
                  if u["name"] == "mysql")
     assert mysql["packages_by_name"] == ["mysql-server"] and mysql["home_exists"] is False   # config-files: not installed
+    # found by bisection over the sorted names, at most MAX_PACKAGES_BY_NAME (the commit security review of 2fbeeea5)
+    (tmp_path / "d").mkdir()
+    many = "".join(f"Package: mysql-tool{n}\nStatus: install ok installed\nVersion: 1\n\n" for n in range(9))
+    ix3 = _etc(tmp_path / "d", monkeypatch, {"/etc/passwd": (PASSWD + "mysql:x:115:125::/nonexistent:/bin/false\n").encode(),
+                                             "/var/lib/dpkg/status": many.encode()})
+    monkeypatch.setattr(linuxusers, "MAX_PACKAGES_BY_NAME", 2)
+    capped = next(u for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix3)[0]["users"]
+                  if u["name"] == "mysql")
+    assert capped["packages_by_name"] == ["mysql-tool0", "mysql-tool1"]
     plain = _etc(tmp_path / "c", monkeypatch)
     assert all(u["packages_by_name"] is None
                for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, plain)[0]["users"])
