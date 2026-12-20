@@ -182,6 +182,11 @@ Ring-0 claim held): both tags verified with the release key, the locked install 
 sync --frozen`), `server_info` at `1872f0db` with tag `mcp-stable-20261220`, neither tree dirty, `doctor` 23 ok and
 2 missing, an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261219b`.
 
+**Deployed** on Windows 11 ARM64 (the RTX laptop) with its pair under the standing delegation (2026-12-20), after
+both tier 2 runs passed there (the MCP server's: 7,848 passed, 84 skipped, 0 failed): `doctor` 20 ok and 2 optional
+missing (aws, OpenZFS, as before), `server_info` at `1872f0db` not dirty, an export verified. Rollback there:
+`stable-20261219b`.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261219b: f5510c3e (named 2026-12-19, tag object `55fa59d5`)
