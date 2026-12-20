@@ -223,7 +223,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 ### Left with the lows from the mediums
 
 - [ ] **D-501** (4Kn): parttable.py's display table assumes 512-byte sectors, so a 4Kn GPT disk is not shown as GPT there (display only).
-- [ ] **D-510**: minstore._checkpoint_checksum compares self_offset+ref_size with len(page), not len(body): False where None is meant.
+- [x] **D-510** (fixed 2026-12-20: bounded by the checksummed clusters): minstore._checkpoint_checksum compares self_offset+ref_size with len(page), not len(body): False where None is meant.
 - [ ] **D-526**: sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [ ] **D-807**: the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 

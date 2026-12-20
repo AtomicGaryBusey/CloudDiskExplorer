@@ -287,7 +287,12 @@ class Minstore:
         if not ref.checksum or ref.checksum_type == CHECKSUM_NONE:
             return None
         clusters = max(1, sum(1 for lcn in ref.lcns if lcn not in (0, 0xFFFFFFFFFFFFFFFF)))
-        body = bytearray(page[:clusters * self.cluster])
+        length = clusters * self.cluster
+        # the checksum covers those clusters: a page short of them, or a reference outside them, cannot be checked
+        # (None), never a mismatch from zeroing past the body's end (the engineering review's D-510)
+        if len(page) < length or self_offset + ref_size > length:
+            return None
+        body = bytearray(page[:length])
         body[self_offset:self_offset + ref_size] = bytes(ref_size)
         return _digest(ref.checksum_type, bytes(body), len(ref.checksum)) == ref.checksum
 
