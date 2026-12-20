@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### zipscan: an offset into the volume, without a PATH (r1220, 2026-12-19)
+- **Added:** `--offset` without PATH (API `offset` alone) scans the volume's bytes from there, translated by the
+  volume's start; the rows stay disk offsets and a note gives the start. The MCP server's round r1220: the volume's
+  offsets were turned into the disk's by hand (+65,536).
+
 ### mail: a headline of how many messages the owner sent (r1220, 2026-12-19)
 - **Added:** the first note says how many messages the stores' own account sent, of those in stores whose account
   is known (from others, with no sender to tell, and in stores whose account is not, apart), and

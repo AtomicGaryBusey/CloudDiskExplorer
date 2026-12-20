@@ -4526,12 +4526,16 @@ image).
 
 ```
 cdexp zipscan [-v LABEL] [--format csv|json] [-o FILE] DISK PATH [--offset N] [--length N]
+cdexp zipscan [-v LABEL] [--format csv|json] [-o FILE] DISK --offset N [--length N]
 cdexp zipscan [--format csv|json] [-o FILE] DISK --disk-offset N [--length N]
 ```
 
 PATH is a file of the volume; `--offset` starts that many bytes into it and `--length` scans that many (decimal, or
 hex with `0x`). Without PATH, `--disk-offset` scans the disk's own bytes from that offset (as `read` and `owner
---disk-offset` address them), and `-v` is not needed. At most 256 MiB are scanned. When the range is longer, the first
+--disk-offset` address them), and `-v` is not needed; `--offset` without PATH scans the volume's bytes from that
+offset (as `fat-orphans` and the other volume tools give them), on a volume that lies in one piece on the disk, up to its
+end: the rows' offsets are still the disk's, and a note gives the volume's start to subtract. At most 256 MiB are
+scanned. When the range is longer, the first
 progress line says so before anything is read, and a note and the summary's `next_offset` give where to scan from
 next: 136 KiB before the scan's end, the most a record can be, so one lying across the end is whole in the next scan
 (records in that overlap are given by both).

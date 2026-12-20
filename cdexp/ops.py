@@ -2816,6 +2816,7 @@ def run_zipscan(session, opts, log) -> Result:
             raise SystemExit(str(exc))
 
     path = getattr(opts, "path", None) or None
+    volume_start = None             # with --offset and no PATH: where the volume starts on the disk
     offset, length = number(getattr(opts, "offset", None), "the offset"), number(getattr(opts, "length", None),
                                                                                  "the length")
     disk_offset = number(getattr(opts, "disk_offset", None), "the disk offset")
@@ -2834,10 +2835,25 @@ def run_zipscan(session, opts, log) -> Result:
             raise SystemExit(f"{cli._printable(path)} could not be read: {str(exc)[:200]}")
         size, start, where = entry["size"], offset or 0, f"{cli._printable(entry['path'])}"
     else:
-        if disk_offset is None:
-            raise SystemExit("give a PATH to scan a file, or --disk-offset (and --length) to scan bytes of the disk")
+        if offset is not None and disk_offset is not None:
+            raise SystemExit("give --offset (into the volume) or --disk-offset (into the disk), not both")
         if offset is not None:
-            raise SystemExit("--offset is into a PATH; for the disk give --disk-offset")
+            # an offset into the volume, as other tools give them (the MCP server's round r1220: the volume's
+            # offsets turned into the disk's by hand, +65,536): read on the disk from the volume's start, where
+            # the volume lies in one piece there
+            volume = session.volume
+            if not getattr(volume, "is_contiguous", False) or volume.offset is None:
+                raise SystemExit("this volume does not lie in one piece on the disk, so a volume offset has no one "
+                                 "disk offset: give --disk-offset")
+            if not 0 <= offset < volume.size:
+                raise SystemExit(f"the volume has {volume.size} bytes; offset {offset} is past its end")
+            disk_offset = volume.offset + offset
+            volume_start = volume.offset
+            if length is None or offset + length > volume.size:
+                length = volume.size - offset          # within the volume, not on past its end
+        if disk_offset is None:
+            raise SystemExit("give a PATH to scan a file, --offset (and --length) to scan bytes of the volume, or "
+                             "--disk-offset to scan bytes of the disk")
         fh, size, start, where = session.disk, session.disk.size, disk_offset, "the disk"
     if start >= size and size:
         raise SystemExit(f"{where} has {size} bytes; offset {start} is past its end")
@@ -2867,8 +2883,12 @@ def run_zipscan(session, opts, log) -> Result:
         result.notes.append(f"{counts['bytes']} bytes of {where} from {start}: {counts['members']} member(s), "
                             f"{counts['paired']} with both a local header and a central entry, "
                             f"{counts['mismatched']} where the two disagree, {counts['end_records']} end record(s); "
-                            f"offsets are {'the disk' if not path else 'the file'}'s; dos_time is as written (local, "
-                            f"no zone), mtime, atime and ctime from the extra fields are UTC")
+                            f"offsets are {'the disk' if not path else 'the file'}'s"
+                            + (f" (the volume starts at disk byte {volume_start}: subtract it for the volume's "
+                               f"offset; volume offset {start - volume_start} was asked for)"
+                               if volume_start is not None else "")
+                            + "; dos_time is as written (local, no zone), mtime, atime and ctime from the extra "
+                              "fields are UTC")
         if counts["end_records_implausible"]:
             result.notes.append(f"{counts['end_records_implausible']} end record(s) are not confirmed (the "
                                 f"implausible column says why): their signature is there, but their fields put "

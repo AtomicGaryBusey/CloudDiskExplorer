@@ -657,11 +657,12 @@ class Analyses:
                     raise ApiError(400, str(exc), "bad_request")
             if path and "disk_offset" in numbers:
                 raise ApiError(400, "give path (a file, with offset into it) or disk_offset, not both", "bad_request")
-            if not path and "disk_offset" not in numbers:
-                raise ApiError(400, "give path (a file to scan, with offset into it) or disk_offset (bytes of the disk "
-                               "to scan, with length): neither was given", "bad_request")
-            if not path and "offset" in numbers:
-                raise ApiError(400, "offset is into path; for the disk give disk_offset", "bad_request")
+            if not path and "disk_offset" not in numbers and "offset" not in numbers:
+                raise ApiError(400, "give path (a file to scan, with offset into it), offset alone (bytes of the "
+                               "volume) or disk_offset (bytes of the disk), with length: none was given", "bad_request")
+            if not path and "offset" in numbers and "disk_offset" in numbers:
+                raise ApiError(400, "give offset (into the volume) or disk_offset (into the disk), not both",
+                               "bad_request")
             body = dict(body, path=path or None)
             opts.update(path=path or None, offset=numbers.get("offset"), length=numbers.get("length"),
                         disk_offset=numbers.get("disk_offset"))

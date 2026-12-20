@@ -244,7 +244,21 @@ def test_the_command_over_a_file_and_the_disk(tmp_path, monkeypatch):
     on_disk = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset=None, length=str(len(archive)),
                                                              disk_offset="4096"), lambda m: None)
     assert [r["offset"] for r in on_disk.rows if r["record"] == "both"] == [4096, 4096 + 39]
+    # an offset into the volume, without a path (the MCP server's round r1220: the volume's offsets turned into the
+    # disk's by hand): read from the volume's start on the disk, the rows' offsets the disk's, the start said
+    session.volume = types.SimpleNamespace(fs_type="ntfs", label="0", is_contiguous=True, offset=2048,
+                                           size=disk.size - 2048)
+    in_volume = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="2048", length=None,
+                                                               disk_offset=None), lambda m: None)
+    assert [r["offset"] for r in in_volume.rows if r["record"] == "both"] == [4096, 4096 + 39]
+    assert any("(the volume starts at disk byte 2048: subtract it for the volume's offset; volume offset 2048 was "
+               "asked for)" in n for n in in_volume.notes)
+    session.volume = types.SimpleNamespace(fs_type="ntfs", label="0", is_contiguous=False, offset=None, size=10)
+    with pytest.raises(SystemExit, match="does not lie in one piece"):
+        ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="0", length=None, disk_offset=None),
+                        lambda m: None)
     for bad in (dict(path=None, offset=None, length=None, disk_offset=None),
+                dict(path=None, offset="0", length=None, disk_offset="0"),
                 dict(path="/doc.bin", offset=None, length=None, disk_offset="0"),
                 dict(path="/nowhere", offset=None, length=None, disk_offset=None),
                 dict(path=None, offset=None, length=None, disk_offset="99999999")):
@@ -345,10 +359,13 @@ def test_the_gui_says_which_of_path_and_disk_offset_is_wrong():
     from cdexp.gui import analysis
     from cdexp.gui.state import ApiError
 
-    with pytest.raises(ApiError, match="neither was given"):
+    with pytest.raises(ApiError, match="none was given"):
         analysis.Analyses._options("zipscan", {})
     with pytest.raises(ApiError, match="not both"):
         analysis.Analyses._options("zipscan", {"path": "/a", "disk_offset": 1})
+    with pytest.raises(ApiError, match="not both"):                          # a volume offset and a disk offset
+        analysis.Analyses._options("zipscan", {"offset": 0, "disk_offset": 1})
+    assert analysis.Analyses._options("zipscan", {"offset": "0x10000"}).offset == "65536"     # the volume's bytes
 
 
 def test_many_locators_are_checked_in_linear_time():

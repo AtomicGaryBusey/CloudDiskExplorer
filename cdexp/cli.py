@@ -8386,10 +8386,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                              "disagreement flagged; no EOCD needed")
     p.add_argument("path", nargs="?", metavar="PATH", help="a file of the volume (default: with --disk-offset, the "
                                                            "disk's bytes)")
-    p.add_argument("--offset", metavar="N", help="start this many bytes into PATH (decimal, or hex with 0x)")
+    p.add_argument("--offset", metavar="N", help="start this many bytes into PATH, or without PATH into the volume "
+                                                 "(decimal, or hex with 0x)")
     p.add_argument("--length", metavar="N", help="scan this many bytes (default to the end; at most "
                                                  "256 MiB are scanned)")
-    p.add_argument("--disk-offset", metavar="N", help="without PATH: scan the disk's bytes from this offset")
+    p.add_argument("--disk-offset", metavar="N", help="without PATH: scan the disk's bytes from this offset (or "
+                                                     "give --offset without PATH: the volume's bytes from there)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
