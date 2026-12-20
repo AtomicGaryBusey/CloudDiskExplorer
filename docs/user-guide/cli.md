@@ -5494,7 +5494,10 @@ says that is what a quick format leaves (new FATs and an empty root over the old
 have left their entries in the root, marked deleted. It is said as consistent with a reformat, not proof. Whether an
 orphan's own entries are marked deleted is no sign either way: Windows 11 left a deleted folder's file entry unmarked
 (`winorph.vhd`). On the CFReDS Data Leakage USB stick: 7 directories of earlier files, 0 live entries, 1 of 261,120
-clusters in use.
+clusters in use. The same are fields of the summary, beside the notes: `consistent_with_quick_format`, `live_entries`,
+`deleted_entries`, `clusters_in_use` and `clusters_total`, and the orphans counted as `orphans_with_own_row` and
+`orphans_named_by_another` (with `orphaned_directories`, `directories_found`, `free_clusters`,
+`impossible_fat_entries` and `fat_copies_differ`).
 
 ```sh
 cdexp fat-orphans usb01

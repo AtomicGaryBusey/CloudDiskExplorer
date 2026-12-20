@@ -918,7 +918,12 @@ def run_fat_orphans(session, opts, log) -> Result:
             "SELECT SUM(deleted = 0), SUM(deleted != 0) FROM entries WHERE path != '/' AND path NOT LIKE "
             "'/System Volume Information%'").fetchone()
         live, deleted_names = live or 0, deleted_names or 0
-        if found and live <= 2 and not deleted_names and used <= max(16, total_clusters // 1000):
+        quick_format = bool(found and live <= 2 and not deleted_names and used <= max(16, total_clusters // 1000))
+        # as fields, not only words in a note (the MCP server's round r1220: one 1,500-character paragraph mixing the
+        # counts, the caveats and how to read on)
+        result.summary.update(live_entries=live, deleted_entries=deleted_names, clusters_in_use=used,
+                              clusters_total=total_clusters, consistent_with_quick_format=quick_format)
+        if quick_format:
             result.notes.append(
                 f"{len(found)} directories of earlier files remain in free clusters, while the live file system is "
                 f"all but empty ({live} entries, {used} of {total_clusters} clusters in use) and holds no deleted "
@@ -981,9 +986,13 @@ def run_fat_orphans(session, opts, log) -> Result:
             result.notes.append(f"the second FAT differs from the first in {stats['copies_differ']} entries (the "
                                 f"search goes by the first)")
         nested = sum(1 for c, _, _ in found if c in named_in)
+        result.summary.update(orphans_with_own_row=len(found) - nested, orphans_named_by_another=nested)
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
                             f"volume): {len(found) - nested} with a row each of its own (name empty), {nested} named "
-                            f"by one of those, given in its entry's row there; each is read from its first cluster, and on from it when that is full (its FAT chain was freed: see the note on that). An "
+                            f"by one of those, given in its entry's row there (summary.orphans_with_own_row and "
+                            f"orphans_named_by_another)")
+        result.notes.append(f"how an orphan is read: from its first cluster, and on from it when that is full (its FAT "
+                            f"chain was freed: see the note on that). An "
                             f"orphan's own name and times were in its parent's entry for it: another orphan that "
                             f"lists it gives them, in its entry's row there (whose contents names the orphan@CLUSTER its "
                             f"own entries are under; it has no row of its own), else they are lost and `path` says "

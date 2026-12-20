@@ -284,7 +284,8 @@ Asked 98.7% (r1219 99.4%), 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 2 hash 
 - [x] Linux: persistence's web-root scripts (web script, 2026-12-19); sudoers times (d3a9561b). - [x] Windows: (journal ref done 2026-12-19: ref_records; sqlite's "no schema" was UTF-16 read as UTF-8, fixed; SDelete's renames: none in the journal, said, 2026-12-19; launched's joined folders said, 2026-12-19; burns' in_folder_at_start, 2026-12-19). Windows items done.
   SDelete, launched, burns.
 - [x] XP and mail items (text-logs nicks: mirc_nicks_by_log; forte-agent account_details; mail's sent_by_owner
-  headline; the Dhcp card's vendor was d30c4f6f, after r1220's build; done 2026-12-19). - [ ] Media items (zipscan by volume offset done 2026-12-19).
+  headline; the Dhcp card's vendor was d30c4f6f, after r1220's build; done 2026-12-19). - [x] Media items (zipscan by volume offset; fat-orphans' fields and split note; done 2026-12-19. search_bytes'
+  per-pattern limit and doc-meta's whole column in one call are the MCP server's tools').
 
 ## The MCP server's round r1219 (scored 2026-12-18; order against r1218's rest is the owner's call)
 

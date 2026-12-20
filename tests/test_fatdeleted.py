@@ -379,6 +379,39 @@ def test_a_quick_format_is_said_where_the_root_holds_nothing(env, windows, tmp_p
         fh.write(bytes(root_entries * 32))               # an empty root
     said = err(copy)
     assert "what a quick format leaves" in said and "Consistent with the volume reformatted, not proof" in said
+    # and as fields, not only words (the MCP server's round r1220: a 1,500-character paragraph of counts and caveats)
+    import argparse
+    import types as _types
+
+    from cdexp import ops
+    from cdexp.gui.analysis import KINDS
+
+    def summary(image):
+        session = cli.Session(argparse.Namespace(disk=str(image), volume="auto", rebuild=False))
+        try:
+            result = ops.run_fat_orphans(session, _types.SimpleNamespace(**KINDS["fat-orphans"][1]), lambda m: None)
+            list(result.rows)
+            return result.summary
+        finally:
+            session.close()
+    after, before = summary(copy), summary(windows / "winorph.vhd")
+    assert after["consistent_with_quick_format"] is True and before["consistent_with_quick_format"] is False
+    assert (after["live_entries"], after["deleted_entries"]) == (0, 0) and before["deleted_entries"] > 0
+    assert after["orphans_with_own_row"] + after["orphans_named_by_another"] == after["orphaned_directories"]
+    # an empty volume with no orphans either is not called a quick format: nothing of earlier files is left
+    blank = tmp_path / "blank.vhd"
+    shutil.copyfile(copy, blank)
+    disk = cli.open_any(str(blank))
+    try:
+        size = next(v.size for v in volumes(disk) if v.fs_type == "fat")
+    finally:
+        disk.close()
+    data = base + (reserved + fats * fat_sectors) * sector + root_entries * 32
+    with open(blank, "r+b") as fh:
+        fh.seek(data)
+        fh.write(bytes(base + size - data))             # the data area zeroed: no directory left in it
+    empty = summary(blank)
+    assert empty["orphaned_directories"] == 0 and empty["consistent_with_quick_format"] is False
 
 
 @pytest.fixture(scope="module")

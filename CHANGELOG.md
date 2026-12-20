@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### fat-orphans: its verdict and counts as fields, the long note split (r1220, 2026-12-19)
+- **Added:** `consistent_with_quick_format`, `live_entries`, `deleted_entries`, `clusters_in_use`,
+  `clusters_total`, `orphans_with_own_row` and `orphans_named_by_another` in the summary; the orphaned
+  directories' note split into its counts and how an orphan is read. The MCP server's round r1220: one
+  1,500-character paragraph mixed the counts, the caveats and how to read on.
+
 ### zipscan: an offset into the volume, without a PATH (r1220, 2026-12-19)
 - **Added:** `--offset` without PATH (API `offset` alone) scans the volume's bytes from there, translated by the
   volume's start; the rows stay disk offsets and a note gives the start. The MCP server's round r1220: the volume's
