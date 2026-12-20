@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### mail: a headline of how many messages the owner sent (r1220, 2026-12-19)
+- **Added:** the first note says how many messages the stores' own account sent, of those in stores whose account
+  is known (from others, with no sender to tell, and in stores whose account is not, apart), and
+  `summary.sent_by_owner`. The MCP server's round r1220: 2,035 rows, mostly news headers, to see whether the
+  user posted anything; on the Hacking Case, 0 of 2,035.
+
 ### forte-agent: the account in the summary and a note (r1220, 2026-12-19)
 - **Added:** `summary.account_details` and a note per account (name, address, news and mail servers), besides
   its row. The MCP server's round r1220: the default page mixed 38 article rows with the account row.

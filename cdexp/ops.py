@@ -7961,6 +7961,7 @@ def run_mail(session, opts, log) -> Result:
         # filled a job's message (the MCP server's round r1216: 12 KB of a 13 KB status was paths)
         numbered: list = []
         kinds, from_owner = Counter(), Counter()
+        unjudged = [0]
         for (path, deleted), row in sorted(found.items()):
             numbered.append(path)
             number = len(numbered)
@@ -8027,6 +8028,8 @@ def run_mail(session, opts, log) -> Result:
                 kinds["news" if m.get("newsgroups") else "mail"] += 1
                 address = _mail_address(m) if owned else None
                 from_owner["unknown" if address is None else "yes" if address in owned else "no"] += 1
+                if not owned:
+                    unjudged[0] += 1            # a store whose account is not known: none of its told either way
                 # every message of the store goes to the index cross-check, asked for or not: compared with the
                 # asked-for rows alone, every other message read as "only in Windows Search's index" (the MCP
                 # server's round r1214: 13 such rows with `message` on the Data Leakage PC)
@@ -8106,6 +8109,17 @@ def run_mail(session, opts, log) -> Result:
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store,
                               **({"per_store_folder": shared} if shared else {}),
                               kinds=dict(kinds), from_owner=dict(from_owner))
+        if owners:
+            # the headline first: how many the owner sent, of how many (the MCP server's round r1220: 2,035 rows,
+            # mostly news headers, to see whether the user posted anything; from_owner's counts helped, a line saying
+            # it outright would be clearer)
+            result.summary["sent_by_owner"] = from_owner.get("yes", 0)
+            judged = sum(from_owner.values()) - unjudged[0]
+            result.notes.insert(0, f"sent by the stores' own account: {from_owner.get('yes', 0)} of {judged} "
+                                   f"message(s) in stores whose account is known ({from_owner.get('no', 0)} from "
+                                   f"others, {from_owner.get('unknown', 0) - unjudged[0]} with no sender to tell"
+                                   + (f"; {messages - judged} more in stores whose account is not" if messages > judged
+                                      else "") + "; from_owner, inferred per store)")
         if numbered:
             result.notes.append("stores by number (per_store's index; name a message N#IDENTIFIER)"
                                 + (f", in {cli._printable(shared)} (per_store_folder)" if shared else "") + ": "

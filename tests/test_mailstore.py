@@ -447,6 +447,11 @@ def test_outlook_express_messages_from_the_users_own_accounts(tmp_path, monkeypa
     by = {r["subject"]: r["from_owner"] for r in result.rows}
     assert by == {"mine": True, "sent mail": True, "theirs": False, "no address": None, "elsewhere": None}
     (said,) = [n for n in result.notes if n.startswith("from_owner:")]
+    # the headline first: how many the owner sent, of those it could be told for (the MCP server's round r1220)
+    assert result.summary["sent_by_owner"] == 2
+    assert result.notes[0] == ("sent by the stores' own account: 2 of 4 message(s) in stores whose account is known (1 "
+                               "from others, 1 with no sender to tell; 1 more in stores whose account is not; "
+                               "from_owner, inferred per store)")
     assert "evil@example.org, whoknowsme@example.net, from Outlook Express's accounts in /Documents and Settings/" \
            "Mr. Evil/NTUSER.DAT (Internet Account Manager)" in said
 
