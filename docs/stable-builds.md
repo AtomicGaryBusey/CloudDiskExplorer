@@ -172,8 +172,10 @@ nothing else leans on it. The product is not affected: on Windows `winpath.progr
 test is fixed on `main` in `18b20337` (the check run from a folder with no planted copy, the variable cleared), and
 that file passed there under the Task Scheduler with the variable unset (8 passed). The next candidate carries it.
 
-**Its pair** is the MCP server's run of `e218a9e` against this build: tier 1 on macOS 7,893 passed, 0 failed; Windows
-x64's starts now that this is tagged. The MCP server names its own pair and records it there.
+**Its pair** is the MCP server's `e218a9e`, whose tier 1 passed against this build on macOS (7,893 passed) and
+Windows x64 (7,845 passed, 87 skipped, the same skips as its run against `stable-20261219b`; under the Task
+Scheduler, so without NoDefaultCurrentDirectoryInExePath, which none of its tests needed), 0 failed. The MCP server
+names its pair tag and records it there.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
