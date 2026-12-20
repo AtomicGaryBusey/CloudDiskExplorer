@@ -3522,7 +3522,7 @@ def cmd_volinfo(args):
     from . import volmeta
 
     session = Session(args)
-    meta = volmeta.read(session.volume)
+    meta = volmeta.read(session.volume, session.disk)
     if args.json:
         print(json.dumps({"volume": session.volume.label, **meta}, indent=2))
     else:

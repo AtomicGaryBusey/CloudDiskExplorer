@@ -29,9 +29,12 @@ UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 HFS_EPOCH = datetime(1904, 1, 1, tzinfo=timezone.utc)
 
 
-def read(volume) -> dict:
-    """{"fs_type", "fields": {key: value}, "notes": [...]} for an opened volume."""
+def read(volume, disk=None) -> dict:
+    """{"fs_type", "fields": {key: value}, "notes": [...]} for an opened volume. With `disk`, a volume read at an
+    offset (at:OFFSET) also says which listed partitions lie over it, and how much of it they cover."""
     result = {"fs_type": volume.fs_type, "fields": {}, "notes": []}
+    if disk is not None and str(volume.label).startswith("at:"):
+        _covered_by_partitions(volume, disk, result)
     reader = READERS.get(volume.fs_type)
     if not volume.fs_type:
         result["notes"].append("no recognized file system here: nothing to read (`read` shows the bytes)")
@@ -44,6 +47,36 @@ def read(volume) -> dict:
     except Exception as exc:     # a crafted or damaged structure: what was read so far, and why it stopped
         result["notes"].append(f"stopped reading: {type(exc).__name__}: {exc}")
     return result
+
+
+def _covered_by_partitions(volume, disk, result: dict) -> None:
+    """The partitions the table lists that lie over a volume found at an offset: each one's share of it (the MCP
+    server's round r1221: an old FAT at:16384 gave its old free count, and how much of it the current partition had
+    written over was worked out from check-disk). Written over or not is not known from this: a partition's
+    place is where it may have written, not what it did."""
+    from .disk import volumes
+
+    start, end = volume.offset, volume.offset + volume.size
+    over = []
+    try:
+        listed = [v for v in volumes(disk, detect=False) if v.offset is not None and v.size]
+    except Exception:
+        return
+    for part in listed:
+        lo, hi = max(start, part.offset), min(end, part.offset + part.size)
+        if lo < hi:
+            over.append({"partition": part.label, "from": lo - start, "bytes": hi - lo})
+    if not over:
+        return
+    covered = sum(o["bytes"] for o in over)
+    result["fields"]["listed_partitions_over_it"] = over
+    result["fields"]["bytes_under_listed_partitions"] = covered
+    result["notes"].append(
+        f"{covered} of this volume's {volume.size} bytes ({100 * covered / volume.size:.1f}%) lie under "
+        f"{len(over)} partition{'s' if len(over) > 1 else ''} the table lists ("
+        + ", ".join(f"{o['partition']}: {o['bytes']} bytes from this volume's byte {o['from']}" for o in over)
+        + "): where they may have written over it. Which bytes they did write is not known from this (check-disk "
+          "and fat-orphans show what is left)")
 
 
 # -- shared helpers -------------------------------------------------------------------------------

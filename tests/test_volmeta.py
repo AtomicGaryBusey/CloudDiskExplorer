@@ -450,3 +450,26 @@ def test_udf_counts_are_the_writers_and_the_live_tree_is_counted_beside_them(tmp
     assert (fields["live_files"], fields["live_directories"]) == (3, 1)
     assert "integrity descriptor" in fields["counts_from"]
     assert any("records 0 files and 1 directories; the tree has 3 live files" in n for n in meta["notes"])
+
+
+def test_a_volume_at_an_offset_says_which_partitions_lie_over_it(monkeypatch):
+    """The MCP server's round r1221: an old FAT at:16384 gave its old free count, and how much of it the current
+    partition lay over was worked out from check-disk. A volume read at an offset now names the listed partitions
+    over it and their share, as where they may have written, not as what they wrote."""
+    import types
+
+    from cdexp import disk as disk_module, volmeta
+
+    parts = [types.SimpleNamespace(label="0", offset=1 << 20, size=4 << 20),
+             types.SimpleNamespace(label="1", offset=64 << 20, size=1 << 20)]
+    monkeypatch.setattr(disk_module, "volumes", lambda disk, detect=False: parts)
+    old = types.SimpleNamespace(label="at:16384", offset=16384, size=2 << 20, fs_type=None)
+    meta = volmeta.read(old, object())
+    assert meta["fields"]["listed_partitions_over_it"] == [{"partition": "0", "from": (1 << 20) - 16384,
+                                                             "bytes": 16384 + (1 << 20)}]
+    assert meta["fields"]["bytes_under_listed_partitions"] == 16384 + (1 << 20)
+    assert any("may have written over it. Which bytes they did write is not known" in n for n in meta["notes"])
+    # a listed volume, or no disk given: nothing said
+    assert "listed_partitions_over_it" not in volmeta.read(types.SimpleNamespace(**{**vars(old), "label": "0"}),
+                                                           object())["fields"]
+    assert "listed_partitions_over_it" not in volmeta.read(old)["fields"]

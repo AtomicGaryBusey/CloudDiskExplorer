@@ -1470,7 +1470,11 @@ Below the fields, notes say what disagrees or needs care:
 - a FAT root directory label that differs from the boot sector's, deleted label entries, and a type string that
   disagrees with the cluster count;
 - dirty flags (NTFS, exFAT), a journal that needs recovery (ext), an open UDF integrity descriptor, an HFS+ volume not
-  unmounted cleanly: the volume was in use, or not shut down, when it was imaged.
+  unmounted cleanly: the volume was in use, or not shut down, when it was imaged;
+- for a volume read at an offset (`-v at:OFFSET`), the partitions the table lists over it
+  (`listed_partitions_over_it`, `bytes_under_listed_partitions`): where they may have written over it, as on rm#2,
+  whose old FAT at:16384 lies partly under the current partition. Which of those bytes they did write is not known
+  from this: `check-disk` and `fat-orphans` show what is left.
 
 Every value is printed escaped (see [Output conventions](#output-conventions)); `--json` gives the raw values.
 

@@ -1818,7 +1818,7 @@ class App:
         state = self.volume(name, label)
         with fs_locked(state):
             volume = state.open_volume()
-            meta = volmeta.read(volume)
+            meta = volmeta.read(volume, state.disk_state.disk if label.startswith("at:") else None)
         meta["notes"] = [scrub(note) for note in meta["notes"]]
         return {"volume": label, **meta}
 
