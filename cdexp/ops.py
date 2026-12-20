@@ -8862,12 +8862,14 @@ def _clock_sessions(boots: list, bigs: list) -> list:
                      key=lambda t: (t[0], t[1]))
     olds = [old for old, _, _ in changes]
     out, measured = [], []
+    first_old: list = []            # each session's first large change's old time, kept as it is built
     for i, start in enumerate(boots[:MAX_CLOCK_SESSIONS]):
         end = boots[i + 1] if i + 1 < len(boots) else None
         mine = changes[bisect.bisect_left(olds, start):bisect.bisect_left(olds, end) if end is not None else None]
         corrections = [{"at": _ns_text(old), "seconds": round(abs(old - new) / 1e9),
                         "clock_was": "fast" if new < old else "slow",
                         "by": f"{c['source']} (record {c['record']})"} for old, new, c in mine[:MAX_CLOCK_SESSIONS]]
+        first_old.append(mine[0][0] if mine else None)
         if mine:
             measured.append(mine[0][0] - mine[0][1])        # positive: the clock was fast
         out.append({"boot": _ns_text(start), "until": _ns_text(end) if end is not None else None,
@@ -8892,9 +8894,9 @@ def _clock_sessions(boots: list, bigs: list) -> list:
     for i, row in enumerate(out):
         first = row["corrections"][0] if row["corrections"] else None
         if first is not None:
-            start = boots[i]
-            at_ns = next(old for old, _, _ in changes if _ns_text(old) == first["at"])
-            if 0 <= at_ns - start <= SET_AT_BOOT_NS:
+            # the value kept as the row was built: a search of every change by its text, for each session, was
+            # quadratic in the changes (the commit security review of a518983c)
+            if 0 <= first_old[i] - boots[i] <= SET_AT_BOOT_NS:
                 row["verdict"] = (f"set {'forward' if first['clock_was'] == 'slow' else 'back'} {first['seconds']} s "
                                   f"at boot ({first['at']}): its times after that on the corrected clock")
             else:
