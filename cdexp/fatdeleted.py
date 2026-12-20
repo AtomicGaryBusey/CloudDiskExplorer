@@ -547,7 +547,7 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
             yield c, parent, entries
         checked += len(pending)
         stats["checked"] = checked
-        log(f"checked {checked} of {total} free clusters, {found} directories found")
+        log(f"checked {checked} of {total} free clusters (phase 1 of 2), {found} directories found")
         pending.clear()
 
     for c in free_clusters(fs, impossible=True):

@@ -765,7 +765,7 @@ def _reading_progress(log, total: int, what: str, total_bytes: int | None = None
             # uneven (one 14 MB file among hundreds of small ones), so a pace by entries misleads, and a client can
             # estimate from the bytes (the cdexp MCP server's estimate of a fat-orphans job, 2026-11-12)
             of = f" of {total_bytes}" if total_bytes is not None else ""
-            log(f"read {done} of {total} {what}, {state['bytes']}{of} bytes")
+            log(f"read {done} of {total} {what} (phase 2 of 2), {state['bytes']}{of} bytes")
     return tick
 
 

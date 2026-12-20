@@ -169,8 +169,8 @@ def scan(fs, log=lambda message: None) -> list[Version]:
                 if _tag(raw) not in (TAG_FE, TAG_EFE) or raw[27] not in LISTED or not descriptor_ok(raw):
                     continue    # not a file entry, or one of the volume's own (the VAT's, a stream directory's)
                 found.append(_version(fs, raw, (batch + i) * fs.block, partref))
-            log(f"read {batch + count - first} of {end - first} blocks of partition {number}: {len(found)} file "
-                f"entries")
+            log(f"read {batch + count - first} of {end - first} blocks of partition {number} (phase 1 of 2): "
+                f"{len(found)} file entries")
     return found
 
 

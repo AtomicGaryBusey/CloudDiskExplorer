@@ -221,6 +221,37 @@ def progress_of(message: str) -> float | None:
     return min(1.0, int(found[1]) / max(1, int(found[2]))) if found else None
 
 
+PHASE_LINE = re.compile(r"(?:checked|read) (?P<done>\d{1,18}) of (?:up to )?(?P<total>\d{1,18})(?P<rest>.*)$", re.S)
+PHASE_UNIT = re.compile(r"\s*(?P<unit>[A-Za-z][A-Za-z ]{0,40}?)(?=\s*(?:\(|,|:|$| of partition))")
+PHASE_PART = re.compile(r"\bof (?P<part>partition \d{1,9})\b")
+PHASE_MARK = re.compile(r"\((?:phase|source) (?P<phase>\d{1,3}) of (?P<phases>\d{1,3})\)")
+PHASE_BYTES = re.compile(r"(?P<done>\d{1,20})(?: of (?P<total>\d{1,20}))? bytes\b")
+
+
+def phase_of(message: str) -> dict | None:
+    """A job's progress_phase from a line that begins "checked N of M" or "read N of M" (feature job-progress-phase;
+    the MCP server's list of notes it matched by their words, 2026-12-19, item 3): {name, done, total, bytes_done,
+    bytes_total, phase, phases, part}, each an integer, a short word or null; null for any other line. `phase` and
+    `phases` come from a "(phase K of P)" (or "(source K of P)") marker, `part` from "of partition N" (udf-history
+    scans each partition on its own, so `done` starting again there is a new part, not going back)."""
+    found = PHASE_LINE.match(message.strip())
+    if found is None:
+        return None
+    rest = found["rest"]
+    unit = PHASE_UNIT.match(rest)
+    part = PHASE_PART.search(rest)
+    mark = PHASE_MARK.search(rest)
+    sized = PHASE_BYTES.search(rest) if not (unit and unit["unit"].strip() == "bytes") else None
+    name = unit["unit"].strip() if unit else None
+    done, total = int(found["done"]), int(found["total"])
+    whole_bytes = name == "bytes"
+    return {"name": name, "done": done, "total": total,
+            "bytes_done": done if whole_bytes else int(sized["done"]) if sized else None,
+            "bytes_total": total if whole_bytes else (int(sized["total"]) if sized and sized["total"] else None),
+            "phase": int(mark["phase"]) if mark else None, "phases": int(mark["phases"]) if mark else None,
+            "part": part["part"] if part else None}
+
+
 def results_dir() -> Path:
     path = cli.CONFIG / "gui" / "results"
     private.mkdir(path)
@@ -1097,6 +1128,7 @@ class Analyses:
                 # "N of M ..." lines (fat-orphans, udf-history, free-search) give the job its progress; the line is
                 # kept before a cancel is taken, so a cancelled job says how far it got
                 job.update(message.strip(), progress_of(message))
+                job.meta["progress_phase"] = phase_of(message)
                 job.check_cancelled()
 
             stored = None

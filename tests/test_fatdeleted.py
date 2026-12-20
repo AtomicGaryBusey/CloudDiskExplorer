@@ -545,10 +545,10 @@ def test_orphans_entries_are_read_with_progress(env, windows, capsysbinary):
     # entries are uneven)
     import re
 
-    first = re.search(r"read 0 of 1 entries of the directories found, 0 of (\d+) bytes", said)
+    first = re.search(r"read 0 of 1 entries of the directories found \(phase 2 of 2\), 0 of (\d+) bytes", said)
     assert first and int(first[1]) > 0
     cli.main(["fat-orphans", "--no-hash", "--format", "json", str(windows / "winorph.vhd")])
-    assert b"read 0 of 1 entries of the directories found, 0 bytes" in capsysbinary.readouterr().err
+    assert b"read 0 of 1 entries of the directories found (phase 2 of 2), 0 bytes" in capsysbinary.readouterr().err
 
 
 def test_the_summary_counts_the_rows_with_unread_bytes(env, windows, server, tmp_path, capsysbinary):  # noqa: F811

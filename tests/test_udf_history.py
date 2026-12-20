@@ -253,7 +253,9 @@ def test_the_files_found_are_read_with_progress(env, disc, capsys):
     the files found were typed and hashed. That second phase says how far it is, in the form the GUI job reads."""
     cli.main(["udf-history", "--format", "json", str(disc)])
     said = capsys.readouterr().err
-    assert re.search(r"read 0 of \d+ file entries found, 0 of \d+ bytes", said)
+    assert re.search(r"read 0 of \d+ file entries found \(phase 2 of 2\), 0 of \d+ bytes", said)
+    # and the scan before it is phase 1 of 2, by partition (the MCP server's list, 2026-12-19, item 3)
+    assert re.search(r"read \d+ of \d+ blocks of partition \d+ \(phase 1 of 2\): ", said)
 
 
 def test_unread_bytes_counts_a_runs_bytes_in_sectors_the_image_could_not_read():
@@ -338,7 +340,7 @@ def test_the_reading_line_gives_the_bytes_there_are_to_read(env, disc, capsys):
     said = capsys.readouterr()
     rows = [json.loads(line) for line in said.out.splitlines()]
     total = sum(r["size"] for r in rows if r["kind"] == "file" and r["sha256"])
-    lines = re.findall(r"read (\d+) of (\d+) file entries found, (\d+) of (\d+) bytes", said.err)
+    lines = re.findall(r"read (\d+) of (\d+) file entries found \(phase 2 of 2\), (\d+) of (\d+) bytes", said.err)
     assert lines and all(int(of) == total for _, _, _, of in lines) and total > 0
     assert int(lines[-1][2]) <= total
 

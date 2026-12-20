@@ -755,3 +755,23 @@ def test_a_cancelled_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path,
     assert time.time() < deadline, "the cancel did not stop the stand-in PhotoRec"
     assert done["status"] == "cancelled", done                    # Codex's review of 3e9b87e6: cancelled, not error
     assert "not wholly removed" in done["message"] and "input.raw: in use" in done["message"], done["message"]
+
+
+def test_a_jobs_progress_phase_is_read_from_its_progress_line():
+    """The MCP server's list of notes it matched by their words (2026-12-19, item 3): a job's phase, its counts and
+    bytes, which phase of how many, and the part (udf-history's partition), as fields (feature job-progress-phase),
+    from the "checked/read N of M" lines; null for any other line."""
+    from cdexp.gui import analysis, server
+
+    assert "job-progress-phase" in server.FEATURES
+    assert analysis.phase_of("checked 120 of 4000 free clusters (phase 1 of 2), 3 directories found") == {
+        "name": "free clusters", "done": 120, "total": 4000, "bytes_done": None, "bytes_total": None, "phase": 1,
+        "phases": 2, "part": None}
+    second = analysis.phase_of("read 5 of 40 entries of the directories found (phase 2 of 2), 1200 of 9000 bytes")
+    assert (second["name"], second["bytes_done"], second["bytes_total"], second["phase"]) == (
+        "entries of the directories found", 1200, 9000, 2)
+    udf = analysis.phase_of("read 10 of 200 blocks of partition 1 (phase 1 of 2): 4 file entries")
+    assert (udf["name"], udf["part"], udf["phase"], udf["phases"]) == ("blocks", "partition 1", 1, 2)
+    whole = analysis.phase_of("read 300 of 1000 bytes: 2 runs")
+    assert (whole["bytes_done"], whole["bytes_total"], whole["phase"]) == (300, 1000, None)
+    assert analysis.phase_of("opening the image /x.vmdk") is None
