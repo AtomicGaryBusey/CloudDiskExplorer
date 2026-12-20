@@ -659,3 +659,26 @@ def test_each_sudoers_file_s_times_are_given_beside_its_rules(tmp_path, monkeypa
     lines = cli.accounts_lines(finding)
     assert "  /etc/sudoers: modified 2014-05-13T16:53:20Z, changed 2016-04-03T00:00:00Z" in lines
     assert "  /etc/sudoers.d/90-dave: modified -, changed -" in lines
+
+
+def test_an_accounts_software_is_looked_for_by_its_name(tmp_path, monkeypatch):
+    """The MCP server's round r1221 (the webserver): "no analysis says whether a service in /etc/passwd (webmin) is
+    actually installed". Each account lists the installed packages whose name begins with its own (mysql:
+    mysql-server), and whether its home folder is on the volume; null where dpkg's status was not read."""
+    status = ("Package: mysql-server\nStatus: install ok installed\nVersion: 5.5\n\n"
+              "Package: mysql-common\nStatus: deinstall ok config-files\nVersion: 5.5\n\n"
+              "Package: bash\nStatus: install ok installed\nVersion: 4.3\n")
+    ix = _etc(tmp_path, monkeypatch, {"/var/lib/dpkg/status": status.encode()})
+    users = {u["name"]: u for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]["users"]}
+    assert users["root"]["packages_by_name"] == [] and users["alice"]["packages_by_name"] == []
+    assert all("packages_by_name" in u and "home_exists" in u for u in users.values())
+    (tmp_path / "b").mkdir()
+    (tmp_path / "c").mkdir()
+    ix2 = _etc(tmp_path / "b", monkeypatch, {"/etc/passwd": (PASSWD + "mysql:x:115:125::/nonexistent:/bin/false\n").encode(),
+                                             "/var/lib/dpkg/status": status.encode()})
+    mysql = next(u for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix2)[0]["users"]
+                 if u["name"] == "mysql")
+    assert mysql["packages_by_name"] == ["mysql-server"] and mysql["home_exists"] is False   # config-files: not installed
+    plain = _etc(tmp_path / "c", monkeypatch)
+    assert all(u["packages_by_name"] is None
+               for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, plain)[0]["users"])

@@ -526,6 +526,9 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
             "removed": removed, "group_changes": group_changes}
 
 
+MAX_PACKAGES_BY_NAME = 5       # installed packages named like an account, listed for it
+
+
 def find_accounts(volume, disk, index) -> list[dict]:
     """The accounts of a Linux root on the volume (/etc/passwd), with shadow, group and sudoers; [] if none."""
     passwd_row = _row(index, "/etc/passwd")
@@ -554,7 +557,24 @@ def find_accounts(volume, disk, index) -> list[dict]:
             break
     by_token = sudo_index(rules, aliases, notes)
     links = 0
+    # whether an account's software is installed: the packages dpkg's status lists as installed whose name begins
+    # with the account's (mysql: mysql-server; postgres: postgresql), and whether its home folder is on the volume
+    # (the MCP server's round r1221: "no analysis says whether a service in /etc/passwd, webmin, is actually
+    # installed"). A match by name, an inference: a service's package can be named otherwise, or not come from dpkg
+    installed = None
+    status_row = _row(index, "/var/lib/dpkg/status")
+    status_text = _read_text(volume, disk, status_row, notes) if status_row is not None else None
+    if status_text is not None:
+        from . import packages
+
+        installed = {pkg for pkg, _, _, status in packages.dpkg_status(status_text)
+                     if pkg and (status or "").endswith(" installed")}
     for user in users:
+        named = user["name"].lower()
+        user["packages_by_name"] = None if installed is None or not named else sorted(
+            pkg for pkg in installed if pkg.lower().startswith(named))[:MAX_PACKAGES_BY_NAME]
+        home = _row(index, user["home"]) if user.get("home") else None
+        user["home_exists"] = None if not user.get("home") else (home is not None and home["kind"] == "dir")
         if user["name"] in shadow:
             user["password"] = shadow[user["name"]]
         elif user["password"] is None and shadow_text is not None:

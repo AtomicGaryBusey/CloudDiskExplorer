@@ -1814,7 +1814,10 @@ and `nopasswd`) and `since_backup`.
 `/etc/passwd-`, `shadow-` and `group-` are the copies `useradd`, `usermod`, `userdel`, `passwd`, `groupadd`, `vipw`
 and the like write of each file as it was before their change, so comparing them shows what the last such change
 did. Each account gets `since_backup` (absent from the backup: `added`; else the fields changed, a password only as
-`password`, never its hash) and `backup_values`, what each changed passwd field was in the backup (on the OSDFCon webserver, `mail`'s
+`password`, never its hash), `packages_by_name` (the installed packages in dpkg's status whose name begins with the
+account's: `mysql` has `mysql-server`; an empty list for none, null where the status was not read; a match by name,
+an inference) and `home_exists` (on the OSDFCon webserver, `webmin` has no package but its home is there), and
+`backup_values`, what each changed passwd field was in the backup (on the OSDFCon webserver, `mail`'s
 `{"shell": "/usr/sbin/nologin"}`; never a password field, nor anything from shadow), and the finding a `backup` part: when the backup and passwd were last written, the
 accounts the backup has and passwd does not (`removed`), and group changes (joined, left, a group added or removed).
 A hand edit of `/etc/passwd` leaves the backup as it was, so the difference then spans more than one change; an edit
