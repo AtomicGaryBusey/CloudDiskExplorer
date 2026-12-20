@@ -15,6 +15,7 @@ Every member's bytes are read once, so the whole archive is read (and, when remo
 
 from __future__ import annotations
 
+import time
 import zlib
 from typing import Iterator
 
@@ -63,12 +64,14 @@ def _without_checks(stream, kind: str) -> int:
     return n
 
 
+PROGRESS_SECONDS = 5      # at most this long between progress lines while members are checked
 NO_CHECK = {"xz": "made with --check=none", "zstd": "without a content checksum"}
 
 
 def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     """One row per member with data, plus rows for the archive itself."""
     log = log or (lambda _m: None)
+    log("listing the archive's members")
     try:
         members = fs.entries()
     except ArchiveError as exc:
@@ -105,9 +108,14 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     # what it read from a pipe with the pipe's mode (checked on a 4.4 GB member, 2026-11-09)
     files = [m for m in members if (m.kind in ("file", "symlink") or (m.kind == "other" and m.size))
              and m.ref is not None and not m.hardlink]
+    # progress by count and by time: a few large members (or an archive read through nested images) are as slow as
+    # many small ones (the MCP server's round r1221: a 6-member zip ran 85 s, 60 of them with nothing said)
+    log(f"checking {len(files)} member(s)")
+    said = time.monotonic()
     for n, member in enumerate(files, 1):
-        if n % 200 == 0:
+        if n % 200 == 0 or time.monotonic() - said >= PROGRESS_SECONDS:
             log(f"  {n}/{len(files)} members")
+            said = time.monotonic()
         # its recorded time and where that comes from (the MCP server's round r1221: whether check-archive lists
         # members, and when they were written, could not be told): a writer's local clock (an MS-DOS time) is given
         # without Z, as no zone is recorded

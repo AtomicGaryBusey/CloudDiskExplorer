@@ -1524,3 +1524,19 @@ def test_an_empty_password_is_tried_and_a_read_past_the_end_sets_no_size(tmp_pat
     gz.gz = types.SimpleNamespace(seek=lambda at: at, read=lambda n: b"")
     gz._size, gz.pos, gz._save = None, 10_000, lambda at_least=1: None
     assert gz.read(100) == b"" and gz._size is None
+
+
+def test_check_archive_says_each_phase_and_progress_by_time(monkeypatch):
+    """The MCP server's round r1221 (the USB case): a 6-member zip ran 85 s, 60 of them with no progress shown, as
+    progress came every 200 members. Each phase is said, and progress at least every PROGRESS_SECONDS."""
+    from cdexp import archive
+    from cdexp.archive import check as checker
+
+    said = []
+    clock = iter(range(0, 10_000, 7))                    # each member read takes 7 s
+    monkeypatch.setattr(checker.time, "monotonic", lambda: next(clock))
+    with open(HERE / "basic.zip", "rb") as fh:
+        rows = list(checker.check(archive.open_archive(fh, name_hint="basic.zip"), log=said.append))
+    assert said[0] == "listing the archive's members" and said[1].startswith("checking ")
+    progress = [s for s in said if s.startswith("  ")]
+    assert rows and len(progress) >= len([r for r in rows if not r["path"].startswith("(")]) - 1, said

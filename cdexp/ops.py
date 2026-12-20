@@ -12518,6 +12518,7 @@ def run_check_archive(session, opts, log) -> Result:
             raise SystemExit(f"not found: {cli._printable(path)}")
         if row["kind"] != "file":
             raise SystemExit(f"{cli._printable(path)} is a {row['kind']}, not an archive file")
+        log(f"opening {cli._printable(path)} where it lies, as an archive")
         try:
             fh, _, _ = files.open_entry(session.volume, row)
             fs = open_archive(fh, name_hint=row["name"])
