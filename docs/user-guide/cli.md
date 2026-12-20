@@ -3261,7 +3261,11 @@ machine, so compare them.
 events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
-of that offset, labelled as not measured there.
+of that offset, labelled as not measured there. Each session has one `verdict` in a few words, and the first note gives
+them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
+within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
+corrected`, `estimated about N s fast|slow (no correction logged)`, or `unknown: no correction logged`. On the Windows
+10 image the 04-29 19:58 session reads `set forward 18002 s at boot`.
 
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
 time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a

@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### clock-changes: one verdict per session, as a table first (r1221, 2026-12-19)
+- **Added:** each session's `verdict` (set forward/back at boot, fast/slow until corrected, estimated, unknown) and
+  a first note giving them as a table, a line a session. A first correction within two minutes of the boot is said
+  as the clock set at boot. The MCP server's round r1221: 8 runs found the verdicts long or self-contradicting; W10's
+  18,002 s forward set at boot read as a clock that slow.
+
 ### fat-orphans: its verdict and counts as fields, the long note split (r1220, 2026-12-19)
 - **Added:** `consistent_with_quick_format`, `live_entries`, `deleted_entries`, `clusters_in_use`,
   `clusters_total`, `orphans_with_own_row` and `orphans_named_by_another` in the summary; the orphaned

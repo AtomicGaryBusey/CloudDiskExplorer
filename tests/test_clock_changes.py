@@ -809,7 +809,10 @@ def test_one_row_per_session_with_its_offset_or_the_others_as_an_estimate(monkey
     assert uncorrected["offset_at_boot"] == "not known: no correction logged"
     assert uncorrected["estimate"].startswith("about 10799 s fast, as 2 of the 2 corrected sessions") and \
         "an estimate, not measured" in uncorrected["estimate"]
-    assert "estimate" not in first and result.notes[0].startswith("3 session(s) from one boot to the next")
+    assert "estimate" not in first and result.notes[1].startswith("3 session(s) from one boot to the next")
+    # the one-line-a-session table first (the MCP server's round r1221)
+    assert result.notes[0].startswith("per session, one verdict each (summary.sessions[].verdict): 1) ")
+    assert "estimated about 10799 s fast (no correction logged)" in result.notes[0]
 
 
 def test_one_boots_several_start_events_are_one_session():
@@ -915,3 +918,18 @@ def test_a_time_in_a_session_with_an_estimate_gets_it_offered():
     assert ops.estimated_note(sessions, cli._when("2021-04-30T06:00:00Z")) is None       # no estimate
     assert ops.estimated_note(sessions, cli._when("2021-04-28T06:00:00Z")) is None       # before every session
     assert ops.estimated_note(sessions, None) is None
+
+
+def test_each_session_has_one_verdict_and_a_set_at_boot_is_said_as_one():
+    """The MCP server's round r1221: 8 runs found the verdicts long or self-contradicting, and a change seconds after a
+    boot read as a clock 18002 s slow. Each session has one verdict, given first as a table; a first correction
+    within two minutes of the boot is the clock set at boot."""
+    s = 1_000_000_000
+    change = {"source": "System log, Kernel-General 1", "record": 1}
+    bigs = [(5 * s, 5 * s + 18002 * s, change),                      # 5 s after boot 0: set forward at boot
+            (4000 * s + 600 * s, 4000 * s + 600 * s - 7198 * s, change)]   # 10 minutes after boot 2: fast till then
+    sessions = ops._clock_sessions([0, 4000 * s, 9000 * s], bigs)
+    assert sessions[0]["verdict"] == (f"set forward 18002 s at boot ({ops._ns_text(5 * s)}): its times after that on "
+                                      f"the corrected clock")
+    assert sessions[1]["verdict"] == f"7198 s fast from boot until {ops._ns_text(4600 * s)}, then corrected"
+    assert sessions[2]["verdict"] == "unknown: no correction logged"

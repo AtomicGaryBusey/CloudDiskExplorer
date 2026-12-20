@@ -255,7 +255,7 @@ text) had these already. Left:
 
 Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 4b of
 ~/CloudDiskExplorer-evaldata/scores/r1221/score-r1221.md names each run, case and call (10 groups).
-- [ ] 1. clock-changes: a short per-session verdict table before the prose (boot, until, right / off by N s /
+- [x] 1. (done 2026-12-19: verdict, table note) clock-changes: a short per-session verdict table before the prose (boot, until, right / off by N s /
   estimated / unknown); a forward set at boot worded as one (8 runs: still long or self-contradicting after r1219/r1220).
 - [ ] 2. launched: 551-700 s on W10 (151-171 in r1220) is not a regression (2026-12-19): the same work in both builds
   by profile (79.9 M calls; the analysis 16-20 s, the rest the EWF's Azure Blob reads), and the MCP server's job

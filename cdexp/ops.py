@@ -8841,6 +8841,9 @@ SLOW_START_WITHIN_NS = 24 * 3600 * 10**9   # a slow start's correction looked fo
 SLOW_START_OFF_NS = 24 * 3600 * 10**9      # and the machine off at most a day between the sessions
 
 
+SET_AT_BOOT_NS = 120 * 1_000_000_000      # a first correction this soon after boot: the clock set at boot
+
+
 def _clock_sessions(boots: list, bigs: list) -> list:
     """One row per session, from a boot to the next (the MCP server's round r1218: 18 verdict lines, some read as
     contradicting each other, where a report wanted "boot, offset at boot, corrected or not"): its large changes
@@ -8883,6 +8886,24 @@ def _clock_sessions(boots: list, bigs: list) -> list:
                     row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
                                        f"of the {len(measured)} corrected sessions were at their boot: an estimate, "
                                        f"not measured in this session")
+    # one verdict per session, in a few words (the MCP server's round r1221: 8 runs found the verdicts long or
+    # self-contradicting; a change made seconds after boot read as "written on a clock 18002 s slow"): a first
+    # correction within SET_AT_BOOT_NS of the boot is the clock set at boot, its records after it on the right clock
+    for i, row in enumerate(out):
+        first = row["corrections"][0] if row["corrections"] else None
+        if first is not None:
+            start = boots[i]
+            at_ns = next(old for old, _, _ in changes if _ns_text(old) == first["at"])
+            if 0 <= at_ns - start <= SET_AT_BOOT_NS:
+                row["verdict"] = (f"set {'forward' if first['clock_was'] == 'slow' else 'back'} {first['seconds']} s "
+                                  f"at boot ({first['at']}): its times after that on the corrected clock")
+            else:
+                row["verdict"] = (f"{first['seconds']} s {first['clock_was']} from boot until {first['at']}, then "
+                                  f"corrected")
+        elif row.get("estimate"):
+            row["verdict"] = "estimated " + row["estimate"].split(",")[0] + " (no correction logged)"
+        else:
+            row["verdict"] = "unknown: no correction logged"
     return out
 
 
@@ -9304,6 +9325,10 @@ def run_clock_changes(session, opts, log) -> Result:
                                    + (f", {estimated} with the other sessions' offset offered as an estimate"
                                       if estimated else "")
                                    + ". The verdicts below give each stretch's detail")
+            # the table first: one line a session, before the prose (the MCP server's round r1221)
+            table = "; ".join(f"{n}) {s['boot']} to {s['until'] or 'the log end'}: {s['verdict']}"
+                              for n, s in enumerate(sessions, 1))
+            result.notes.insert(0, f"per session, one verdict each (summary.sessions[].verdict): {table}")
         # the steps back no change logged, on their own: an inference, never another window's end (the commit security
         # review of 1f082e16), by the time the clock was set back to
         result.summary["inferred_windows"] = [
