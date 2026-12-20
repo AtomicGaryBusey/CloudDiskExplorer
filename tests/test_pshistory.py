@@ -115,12 +115,19 @@ def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monke
     assert likely[("x", 1)].startswith("2021-04-28T17:10:00Z: an inference, as this is its 1 of 2 lines")
     assert likely[("x", 2)].startswith("2021-04-28T17:30:00Z: an inference, as this is its 2 of 2 lines")
     assert likely[("x", 3)] is None and likely[("x", 4)] is None and likely[("y", 1)] is None
+    # each line left unpaired says why, in the counts' terms (the MCP server's round r1221: the 4th nmap line, none)
+    why = {(r["user"], r["line"]): r["why_no_likely_run"] for r in rows}
+    assert why[("x", 1)] is None and why[("x", 2)] is None
+    assert why[("x", 3)].startswith("1 lines run it, Prefetch counts 9 runs: more runs than lines")
+    assert why[("x", 4)] == why[("y", 1)] == "2 histories run it: which line was which run is not known"
     # our commit security review of 83a8f8a4: "nmap" and "nmap.exe" are one program (three lines against two runs:
     # none paired), and a history not read whole turns every pairing off
     (tmp_path / "b").mkdir()
     session = _session(tmp_path / "b", monkeypatch, {base: b"nmap -sn a\nnmap.exe -A b\nnmap c\n"})
     rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert all(r["likely_run"] is None for r in rows)
+    assert all(r["why_no_likely_run"].startswith("3 lines run it, Prefetch counts 2 runs: more lines than runs")
+               for r in rows)
     # x's history runs whoami once, and Prefetch counts one run; y's history is cut short before its own whoami: the
     # pairing would rest on x's being the only one, which the part not read could deny
     (tmp_path / "c").mkdir()
@@ -135,6 +142,8 @@ def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monke
     cut = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert [r["command"] for r in cut if r["user"] == "x"] == ["whoami"]
     assert all(r["likely_run"] is None for r in cut)
+    assert {r["why_no_likely_run"] for r in cut if r["program"]} == {
+        "a history was not read whole, so no line is paired with a run"}
     # our commit security review of 5306a5a3: "nmap" resolving to NMAP.EXE and NMAP.COM, "nmap.exe" to NMAP.EXE
     # alone, are keys that share an entry: the lines of one are runs the other's count leaves out, so none is paired
     monkeypatch.setattr(pshistory, "MAX_COMMANDS", 10000)
@@ -145,6 +154,7 @@ def test_a_line_is_paired_with_a_run_only_where_the_counts_agree(tmp_path, monke
     monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=both))
     rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert all(r["likely_run"] is None for r in rows)
+    assert all(r["why_no_likely_run"].startswith("its Prefetch entries share a name") for r in rows)
 
 def test_prefetch_that_cannot_be_read_is_said_and_the_lines_still_come(tmp_path, monkeypatch):
     import types

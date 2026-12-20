@@ -8742,7 +8742,8 @@ def run_jumplists(session, opts, log) -> Result:
 
 
 PS_HISTORY_COLUMNS = ["history", "user", "deleted", "history_modified", "line", "command", "first_word", "program",
-                      "prefetch_executables", "prefetch_run_count", "prefetch_run_times", "likely_run", "note"]
+                      "prefetch_executables", "prefetch_run_count", "prefetch_run_times", "likely_run",
+                      "why_no_likely_run", "note"]
 
 
 def run_ps_history(session, opts, log) -> Result:
@@ -8763,6 +8764,8 @@ def run_ps_history(session, opts, log) -> Result:
 
         from .gui.analysis import KINDS
 
+        # said, as it is most of the time taken (the MCP server's round r1221: over 60 s on a 564-byte history)
+        log("reading Prefetch for the programs' run times (most of this job's time)")
         try:
             for row in run_prefetch(session, _types.SimpleNamespace(**KINDS["prefetch"][1]), lambda m: None).rows:
                 name = str(row.get("executable") or "").lower()
@@ -8831,7 +8834,9 @@ def run_ps_history(session, opts, log) -> Result:
             for place, (line, command) in enumerate(listed):
                 program, kind = pshistory.program(command)
                 seen = ran(program) if program and kind == "program" else None
-                likely = None
+                likely = why = None
+                if seen is not None and not whole:
+                    why = "a history was not read whole, so no line is paired with a run"
                 if seen is not None and whole:
                     mine = uses.get(tuple(seen[0]), [])
                     times = sorted(seen[2])
@@ -8843,6 +8848,20 @@ def run_ps_history(session, opts, log) -> Result:
                         k = mine.index((source, place))
                         likely = (f"{times[k]}: an inference, as this is its {k + 1} of {len(mine)} lines in the "
                                   f"only history that runs it, and Prefetch counts {len(times)} runs, each time kept")
+                    else:
+                        # why not, in the counts' own terms (the MCP server's round r1221: the 4th nmap line had no
+                        # likely run and no word of why)
+                        why = ("its Prefetch entries share a name with another form of this program, whose lines "
+                               "are not counted here" if overlapping else
+                               f"{len({s for s, _ in mine})} histories run it: which line was which run is not known"
+                               if len({s for s, _ in mine}) > 1 else
+                               f"{len(mine)} lines run it, Prefetch counts {seen[1]} runs: more lines than runs (a "
+                               f"line whose program did not start, or ran while Prefetch was off or before its "
+                               f"file was made)" if len(mine) > seen[1] else
+                               f"{len(mine)} lines run it, Prefetch counts {seen[1]} runs: more runs than lines (it "
+                               f"was also started from elsewhere)" if len(mine) < seen[1] else
+                               f"Prefetch counts {seen[1]} runs but keeps {len(times)} of their times (eight at "
+                               f"most)")
                 note = None
                 if len(command) > pshistory.MAX_COMMAND:
                     note = f"the command is {len(command)} characters: the first {pshistory.MAX_COMMAND} are given"
@@ -8855,7 +8874,8 @@ def run_ps_history(session, opts, log) -> Result:
                        "first_word": kind, "program": program,
                        "prefetch_executables": seen[0] if seen else None,
                        "prefetch_run_count": seen[1] if seen else None,
-                       "prefetch_run_times": seen[2] if seen else None, "likely_run": likely, "note": note}
+                       "prefetch_run_times": seen[2] if seen else None, "likely_run": likely,
+                       "why_no_likely_run": why, "note": note}
         result.summary.update(files=len(found), commands=commands, programs=programs, with_run_times=with_runs,
                               problems=len(problems))
         result.notes.append(
