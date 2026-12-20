@@ -128,12 +128,29 @@ def test_the_command_reads_a_deleted_account_folder(tmp_path, monkeypatch):
     cloud = next(r for r in found if r["event"] == "cloud entry")
     assert cloud["state"] == "older copy" and cloud["doc_id"] == "0Bz0ye6gXtiZaVl8yVU5mWHlGbWc"
     assert any("deleted, read where their data still is" in n for n in result.notes)
+    # as fields (the MCP server's list, 2026-12-19, item 4): deleted, and its bytes no longer SQLite's
+    assert result.summary["databases_state"][folder] == {
+        "snapshot.db": {"present": True, "deleted": True, "sqlite": False},
+        "sync_config.db": {"present": False, "deleted": False, "sqlite": None}}
+    assert result.summary["shadows"] == []                     # no shadow copies on this stand-in volume
     assert any("only its -wal is read" in n for n in result.notes)
     # every event of the folder, the log's and the databases', goes through the lost-ino match (round r1204)
     seen = []
     monkeypatch.setattr(gdrive, "match_lost_inos", lambda events: seen.append({e.get("source") for e in events}))
     list(ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert seen and {"sync_log.log", "snapshot.db"} <= seen[0]
+    # a volume with shadow copies: the hint names them, and the summary gives them as {label, made}
+    from cdexp import cli as cli_mod
+    from cdexp import disk
+
+    made = 1_427_140_800 * 10**9                                 # 2015-03-23T20:00:00Z
+    monkeypatch.setattr(disk, "shadow_copies", lambda fh: [(1, made, None), (2, made + 3600 * 10**9, None)])
+    session.volume = types.SimpleNamespace(fs_type="ntfs", label="0", fs=None, fh=object())
+    shadowed = ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None)
+    list(shadowed.rows)
+    assert shadowed.summary["shadows"] == [{"label": "0@vss1", "made": cli_mod._time(made)},
+                                           {"label": "0@vss2", "made": cli_mod._time(made + 3600 * 10**9)}]
+    assert any("run google-drive on 0@vss1 (made " in n for n in shadowed.notes)
 
 
 def test_the_api_and_cli_take_it():

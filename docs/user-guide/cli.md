@@ -3526,7 +3526,10 @@ uploaded at 20:32:45 UTC, shared from the context menu at 20:34, and deleted at 
 link. The client signed out on 2015-03-25 at 15:22:47 and deleted its databases; both were written over since, and
 their `-wal` files still hold the deleted rows (the MD5s and sizes). When the databases are deleted on an NTFS volume
 with shadow copies, a note names them (`1@vss1`, made 2015-03-25 14:57:27, before the sign-out): run `google-drive`
-there, where they are live (on the Data Leakage PC, `sync_config.db` with the account's address).
+there, where they are live (on the Data Leakage PC, `sync_config.db` with the account's address). The same are
+fields of the summary: `databases_state` gives, by account folder, each database's `present`, `deleted` and `sqlite`
+(whether its first bytes are SQLite's header, null where none was read: a deleted one whose clusters were used again
+is deleted and not SQLite), and `shadows` the shadow copies the note names, each `label` and `made`.
 
 ### sticky-notes
 

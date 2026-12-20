@@ -10162,6 +10162,9 @@ GDRIVE_FILES = re.compile(r"(?i)^(?P<folder>/(?:users|documents and settings)/[^
 MAX_GDRIVE_FILE = 256 << 20
 
 
+MAX_GDRIVE_SHADOWS = 64        # shadow copies listed in google-drive's summary
+
+
 def run_google_drive(session, opts, log) -> Result:
     """Google Drive's desktop client (gdrive.py): each account folder's sync_log.log, snapshot.db and sync_config.db
     with their -wal files, live or deleted (signing out deletes the databases), in every user's AppData (or under
@@ -10194,24 +10197,33 @@ def run_google_drive(session, opts, log) -> Result:
     def read(row):
         return _read_capped(session, row, MAX_GDRIVE_FILE) if row is not None else None
 
+    shadows_found: dict = {}
+
     def shadows_hint() -> str:
-        """Where the databases may still be live: this volume's shadow copies (NTFS), by label and date."""
+        """Where the databases may still be live: this volume's shadow copies (NTFS), by label and date; kept as the
+        summary's shadows too ([{label, made}]: the MCP server matched the hint's words, its list of 2026-12-19)."""
         label = str(getattr(session.volume, "label", ""))
         if not ntfs or "@vss" in label or not hasattr(session.volume, "fh"):
             return ""
-        try:
-            from .disk import shadow_copies
+        if "found" not in shadows_found:
+            try:
+                from .disk import shadow_copies
 
-            found = shadow_copies(session.volume.fh)
-        except Exception:
-            return ""
+                shadows_found["found"] = shadow_copies(session.volume.fh)
+            except Exception:
+                shadows_found["found"] = []
+        found = shadows_found["found"]
         if not found:
             return ""
         named = ", ".join(f"{label}@vss{index} (made {cli._time(created)})" for index, created, _ in found[:8])
         return (f"; the volume's shadow copies may hold them live: run google-drive on {named}"
                 + (f" and {len(found) - 8} more" if len(found) > 8 else ""))
 
+    states: dict = {}
+
     def rows(result):
+        from . import sqlitecarve
+
         listed = 0
         for folder, files in sorted(folders.items()):
             notes: list = []
@@ -10223,8 +10235,17 @@ def run_google_drive(session, opts, log) -> Result:
                     text = read(files["sync_log.log"][0]).decode("utf-8", "replace")
                     events += list(gdrive.log_events(text, notes))
                 for name in ("snapshot.db", "sync_config.db"):
+                    held = files.get(name)
+                    # each database's state, as fields: present, deleted (read where its data still is), and sqlite
+                    # (whether its first bytes are SQLite's header; null where none was read). A deleted file whose
+                    # clusters were used again is both deleted and not SQLite (the MCP server matched the note's
+                    # words; its list of 2026-12-19, item 4)
+                    state = states.setdefault(folder, {})[name] = {
+                        "present": held is not None, "deleted": bool(held and held[1]), "sqlite": None}
                     if name in files or name + "-wal" in files:
                         data = read(files.get(name, (None, False))[0])
+                        if data is not None and held is not None:
+                            state["sqlite"] = data.startswith(sqlitecarve.HEADER)
                         wal = read(files.get(name + "-wal", (None, False))[0])
                         events += list(gdrive.database_rows(name, data, wal, notes))
                 gdrive.match_lost_inos(events)
@@ -10249,7 +10270,10 @@ def run_google_drive(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(folder)}: deleted, read where their data still is: "
                                 + ", ".join(sorted(gone)) + shadows_hint())
             problems.extend(f"{cli._printable(folder)}: {cli._printable(n)}" for n in notes)
-        result.summary.update(folders=len(folders), rows=listed, problems=len(problems))
+        label = str(getattr(session.volume, "label", ""))
+        result.summary.update(folders=len(folders), rows=listed, problems=len(problems), databases_state=states,
+                              shadows=[{"label": f"{label}@vss{index}", "made": cli._time(created)}
+                                       for index, created, _ in shadows_found.get("found", [])[:MAX_GDRIVE_SHADOWS]])
         result.notes.append(f"{len(folders)} Google Drive account folder(s), {listed} row(s); times UTC (the log's "
                             f"lines carry their offset); state: a database row live, in an older copy of its page, "
                             f"or deleted (read from free space: a deleted row, or one an update left behind); "
