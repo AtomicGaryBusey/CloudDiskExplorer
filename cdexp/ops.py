@@ -868,7 +868,12 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "kind": "dir", "size": None, "file_type": None, "type_mismatch": None, "sha256": None,
                        "data_runs": None, "unread_bytes": None, "first_cluster": cluster,
                        "data_offset": fatdeleted.cluster_offset(fs, cluster),
-                       "contents": f"directory of {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}",
+                       # pointing to its rows, as an entry's row does, with its folders counted (the MCP server's
+                       # round r1221: "5 entries" matched to the 5 folder rows only by decoding its bytes)
+                       "contents": f"directory of {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}"
+                                   + (f" ({sum(e.is_directory() for e, _ in entries)} of them folders)"
+                                      if any(e.is_directory() for e, _ in entries) else "")
+                                   + f", listed as the rows of orphan@{cluster}",
                        "name_from": "unrecoverable: no entry in its parent names it any more"
                        + ("; times from its own \".\" entry" if dot is not None else ""),
                        "created": cli._time_local(_time(dot, "ctime")) if dot is not None else None,
