@@ -7202,7 +7202,7 @@ def run_prefetch(session, opts, log) -> Result:
 
 EXECUTION_COLUMNS = ["source", "path", "time", "time_is", "run_count", "focus_count", "focus_time_ms", "position",
                      "sha1", "size", "link_date", "user", "artifact", "key", "note"]
-EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")
+EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam", "recentfilecache")
 
 
 def _userassist_count_note(entry: dict) -> str | None:
@@ -7633,12 +7633,29 @@ def run_execution(session, opts, log) -> Result:
                 informed.append("no Amcache.hve on this volume: Windows 8 and later keep one (Windows 7 only with "
                                 "later compatibility updates), so none is usual on Windows 7 and earlier"
                                 + (f"; Windows 7's RecentFileCache.bcf is here ({cli._printable(recent['path'])}), "
-                                   f"which execution does not read" if recent else ""))
+                                   f"read as source recentfilecache" if recent else ""))
             for hive_row in hives:
                 for e in hive_of(hive_row, execution.amcache) or ():
                     yield row("amcache", e["path"], time=when(e["written"]), time_is="key written", sha1=e["sha1"],
                               size=e["size"], link_date=e["link_date"], artifact=hive_row["path"], key=e["key"],
                               note=f"product {e['product']}" if e["product"] else None)
+        if "recentfilecache" in sources:
+            # Windows 7's list of programs the Application Experience service saw start since its last inventory
+            # run (the MCP server's round r1221: named and left unread). Its entries carry no time: the file's own
+            # last write is given, and said to be the file's
+            for cache in execution.recentfilecache_files(index):
+                try:
+                    paths, notes = execution.recentfilecache(_read_capped(session, cache, execution.MAX_RFC_FILE))
+                except Exception as exc:
+                    problems.append(f"{cli._printable(cache['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                    continue
+                problems.extend(f"{cli._printable(cache['path'])}: {n}" for n in notes)
+                for position, path in enumerate(paths):
+                    yield row("recentfilecache", path, time=when(cache["mtime"]),
+                              time_is="the cache file's last write (its entries carry no time)", position=position,
+                              artifact=cache["path"],
+                              note="started since the Application Experience service's last inventory run, which "
+                                   "empties the list (Windows 7): a program started, not when")
         if "bam" in sources:
             hives, more = timezone.config_hives(index, "system")
             log(f"reading BAM and DAM from {len(hives)} SYSTEM hive(s)")

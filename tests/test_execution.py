@@ -627,7 +627,8 @@ def test_the_execution_command(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, contents)
     result = ops.run_execution(session, types.SimpleNamespace(sources=None), lambda m: None)
     found = list(result.rows)
-    assert result.summary == {"userassist": 3, "shimcache": 2, "amcache": 2, "bam": 0, "problems": 2}   # XP: no BAM
+    assert result.summary == {"userassist": 3, "shimcache": 2, "amcache": 2, "bam": 0, "recentfilecache": 0,
+                              "problems": 2}   # XP: no BAM
     evil = next(r for r in found if r["user"] == "Mr. Evil")
     assert evil["run_count"] == 4 and evil["time_is"] == "last run" and evil["time"] == _iso(T0)
     shim = [r for r in found if r["source"] == "shimcache"]
@@ -975,3 +976,34 @@ def test_prefetch_with_no_path_names_candidates_and_claims_no_other_volume(tmp_p
     assert "likely" not in whois["note"] and "where it ran from is not known from this file" in whois["note"]
     assert rows["00000002"]["executable_candidates_here"] == []
     assert rows["00000003"]["executable_candidates_here"] == ["/Downloads/" + long_name]
+
+
+def _rfc(*paths, tail=b""):
+    import struct
+
+    out = bytes.fromhex("feffeeff11220000") + struct.pack("<III", 3, 1, 0xF14C9212)
+    for path in paths:
+        out += struct.pack("<I", len(path)) + path.encode("utf-16-le") + b"\x00\x00"
+    return out + tail
+
+
+def test_recentfilecache_bcf_is_read():
+    """The MCP server's round r1221 (the Data Leakage PC): execution and launched named Windows 7's
+    RecentFileCache.bcf and left it unread. Its paths are read in order (the Data Leakage PC's has 21, CCleaner's
+    two among them); a wrong magic, an impossible count or a cut-off entry is said, never read past."""
+    import pytest
+
+    from cdexp import execution
+
+    paths, notes = execution.recentfilecache(_rfc(r"c:\program files\ccleaner\ccleaner64.exe", r"c:\windows\x.exe"))
+    assert paths == [r"c:\program files\ccleaner\ccleaner64.exe", r"c:\windows\x.exe"] and notes == []
+    with pytest.raises(ValueError, match="not a RecentFileCache.bcf"):
+        execution.recentfilecache(b"MZ" + bytes(30))
+    paths, notes = execution.recentfilecache(_rfc(r"c:\a.exe", tail=(10 ** 6).to_bytes(4, "little")))
+    assert paths == [r"c:\a.exe"] and notes == ["an entry at byte 42 gives 1000000 characters: read stopped there"]
+    paths, notes = execution.recentfilecache(_rfc(r"c:\a.exe", tail=(50).to_bytes(4, "little") + b"c\x00"))
+    assert paths == [r"c:\a.exe"] and notes[0].endswith("runs past the end of the file: read stopped there")
+    # the characters fit, the closing NUL does not: still cut off
+    paths, notes = execution.recentfilecache(_rfc(r"c:\a.exe", tail=(1).to_bytes(4, "little") + b"c\x00"))
+    assert paths == [r"c:\a.exe"] and notes[0].endswith("runs past the end of the file: read stopped there")
+    assert "recentfilecache" in __import__("cdexp.ops", fromlist=["x"]).EXECUTION_SOURCES

@@ -4708,7 +4708,13 @@ and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact`
 - **Amcache** (`Amcache.hve`, Windows 8 on and 7 with updates): `Root\InventoryApplicationFile` and the older
   `Root\File` keys: the path, the SHA-1 of the file's first 31,457,280 bytes (its leading `0000` removed), the size,
   the PE link date, and `time` the key's last write. With no `Amcache.hve` on the volume (usual on Windows 7 and
-  earlier) a note says so, and names Windows 7's `RecentFileCache.bcf` when it is there (not read).
+  earlier) a note says so, and names Windows 7's `RecentFileCache.bcf` when it is there.
+- **RecentFileCache.bcf** (Windows 7's `Windows\AppCompat\Programs`): the programs the Application Experience
+  service saw start since its last inventory run, which empties the list, in the file's order (`position`). The
+  entries carry no time: `time` is the cache file's own last write, and `time_is` says so. A file whose first bytes
+  are not the cache's, an impossible length or an entry cut off is said, never read past. On the Data Leakage PC it
+  lists 21 programs, CCleaner's two among them, which no Uninstall key names any more. `launched` counts it among
+  each program's `sources`.
 - **BAM and DAM** (the Background and Desktop Activity Moderators, in the SYSTEM hive's current control set:
   `Services\bam\State\UserSettings\SID`, or `Services\bam\UserSettings\SID` on Windows 10 1709 to 1803, and the same
   under `dam`): each program's last run, per user. `path` is the program as Windows names it, a device path

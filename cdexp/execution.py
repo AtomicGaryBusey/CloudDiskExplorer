@@ -379,3 +379,43 @@ def load(volume, disk, index, row):
     """(hive, replay as JSON) for a hive file and its transaction logs."""
     hive, replayed, _logs = timezone.load_hive(volume, disk, index, row)
     return hive, timezone.replay_json(replayed)
+
+
+# -- RecentFileCache.bcf (Windows 7) ---------------------------------------------------------------------------------
+
+RFC_MAGIC = bytes.fromhex("feffeeff11220000")
+RFC_HEADER = 20                  # the magic, two DWORDs (3, 1 on Windows 7) and a checksum
+MAX_RFC_ENTRIES = 10_000         # paths read from one cache file (the rest counted in a note)
+MAX_RFC_PATH = 32_767            # characters: Windows' own limit; a longer count is damage, and stops the read
+MAX_RFC_FILE = 16 << 20          # bytes of one cache file read
+
+
+def recentfilecache_files(index) -> list:
+    """The live RecentFileCache.bcf files (Windows 7's AppCompat\\Programs), shortest path first."""
+    return index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
+                            "lower(name) = 'recentfilecache.bcf' ORDER BY length(path), path LIMIT 4").fetchall()
+
+
+def recentfilecache(data: bytes) -> tuple[list[str], list[str]]:
+    """(the paths, in the file's order; notes) of a RecentFileCache.bcf: Windows 7's list of programs the Application
+    Experience service saw start since its last inventory run. A 20-byte header (magic FE FF EE FF 11 22 00 00), then
+    each entry a DWORD count of UTF-16 characters, the path, and a NUL. No times are kept: the file's own last write
+    is the only one (the MCP server's round r1221: the source was named and left unread)."""
+    if len(data) < RFC_HEADER or not data.startswith(RFC_MAGIC):
+        raise ValueError("not a RecentFileCache.bcf: its first bytes are not FE FF EE FF 11 22 00 00")
+    paths, notes, at = [], [], RFC_HEADER
+    while at + 4 <= len(data):
+        count = int.from_bytes(data[at:at + 4], "little")
+        if count == 0 or count > MAX_RFC_PATH:
+            notes.append(f"an entry at byte {at} gives {count} characters: read stopped there")
+            break
+        end = at + 4 + 2 * count
+        if end + 2 > len(data):
+            notes.append(f"the entry at byte {at} runs past the end of the file: read stopped there")
+            break
+        if len(paths) >= MAX_RFC_ENTRIES:
+            notes.append(f"more than {MAX_RFC_ENTRIES} entries: the first {MAX_RFC_ENTRIES} given")
+            break
+        paths.append(data[at + 4:end].decode("utf-16-le", "replace"))
+        at = end + 2
+    return paths, notes
