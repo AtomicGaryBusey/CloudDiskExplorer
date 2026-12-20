@@ -8527,7 +8527,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "headers are compared with the central directory. Exits 1 if any member fails")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--csv", action="store_true", help="print one CSV row per member")
-    p.add_argument("--all", action="store_true", help="list members that check out too (by default only the others)")
+    p.add_argument("--all", action="store_true", help="list members that check out too (by default only the others): "
+                                                      "with it, every member, with its recorded time")
     p.add_argument("--path", help="an archive file inside the volume (-v) to check, read where it lies, instead of "
                                   "an archive opened as the disk; or a folder, for every archive under it")
 

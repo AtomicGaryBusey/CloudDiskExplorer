@@ -108,7 +108,20 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     for n, member in enumerate(files, 1):
         if n % 200 == 0:
             log(f"  {n}/{len(files)} members")
+        # its recorded time and where that comes from (the MCP server's round r1221: whether check-archive lists
+        # members, and when they were written, could not be told): a writer's local clock (an MS-DOS time) is given
+        # without Z, as no zone is recorded
+        basis = member.info.get("time")
+        local = isinstance(basis, str) and basis.startswith("MS-DOS")
+        when = None
+        if member.mtime is not None:
+            from .. import cli
+
+            when = cli._time_full(member.mtime)
+            if local and when.endswith("Z"):
+                when = when[:-1]
         row = {"path": member.path, "status": "ok", "method": member.info.get("method", ""), "size": member.size,
+               "modified": when, "time_basis": basis if isinstance(basis, str) else None,
                "stored_crc": "", "read_crc": "", "detail": ""}
         stored = member.info.get("crc32")
         if stored is not None:

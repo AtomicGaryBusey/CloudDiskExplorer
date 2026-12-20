@@ -12486,6 +12486,7 @@ def run_index_slack(session, opts, log) -> Result:
 # -- check-archive ----------------------------------------------------------------------------------
 
 ARCHIVE_COLUMNS = [("status", "status"), ("archive", "archive"), ("path", "path"), ("method", "compression"), ("size", "size"),
+                   ("modified", "modified"), ("time_basis", "time basis"),
                    ("stored_crc", "stored CRC-32"), ("read_crc", "read CRC-32"), ("detail", "detail")]
 
 
@@ -12547,7 +12548,8 @@ def run_check_archive(session, opts, log) -> Result:
                ("ok", "bad", "warning", "unchecked")) + "\n")
         for r in rows:
             if show_all or r["status"] != "ok":
-                yield f"[{r['status']}] {cli._printable(r['path'])}" + (f": {cli._printable(r['detail'])}" if r["detail"] else "") + "\n"
+                when = f" (modified {r['modified']})" if show_all and r.get("modified") else ""
+                yield f"[{r['status']}] {cli._printable(r['path'])}{when}" + (f": {cli._printable(r['detail'])}" if r["detail"] else "") + "\n"
 
     def as_json(rows, summary):
         yield json.dumps({"archive": summary["archive"], "members": list(rows), "counts": summary["counts"],

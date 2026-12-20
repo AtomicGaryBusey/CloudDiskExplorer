@@ -5034,9 +5034,10 @@ archive can show one name in a listing and extract another. Problems met while l
 stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
-The report lists the members that are not `ok` (`--all`: every member) after a count by status. `--json`
-and `--csv` give one row per member: `status` (ok, bad, warning, unchecked), `path`, `method`, `size`,
-`stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`. Text output
+The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by
+status. `--json` and `--csv` give one row per member: `status` (ok, bad, warning, unchecked), `path`, `method`,
+`size`, `modified` and `time_basis` (where the time comes from: a zip's MS-DOS time is the writer's local clock with
+no zone, so it is given without `Z`; its UTC extra fields' times with it), `stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`. Text output
 escapes names and tool messages; CSV guards formula-like cells (see [Output conventions](#output-conventions)).
 
 A copy of the test fixture `basic.zip` whose first member's name was changed in its local header only:

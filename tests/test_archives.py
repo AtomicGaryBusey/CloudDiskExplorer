@@ -362,6 +362,32 @@ def _tampered(tmp_path, name: str, edit) -> Path:
     return out
 
 
+def test_check_archive_gives_each_members_time_and_its_basis(tmp_path, capsys, env):  # noqa: F811
+    """The MCP server's round r1221 (the Hacking Case, the USB case): whether check-archive lists members, and when
+    they were written, could not be told. With --all every member is listed with its recorded time; an MS-DOS time,
+    the writer's local clock, comes without Z and says so, a UTC extra field's with Z."""
+    import json
+    import struct
+    import zipfile
+
+    out = tmp_path / "times.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(zipfile.ZipInfo("dos.txt", date_time=(2004, 8, 26, 15, 5, 10)), b"local clock")
+        utc = zipfile.ZipInfo("utc.txt", date_time=(2004, 8, 26, 15, 5, 10))
+        utc.extra = struct.pack("<HHBi", 0x5455, 5, 1, 1093532710)           # 2004-08-26T15:05:10Z
+        z.writestr(utc, b"utc")
+    cli.main(["check-archive", "--json", str(out)])
+    members = {m["path"]: m for m in json.loads(capsys.readouterr().out)["members"]}
+    dos, stamped = members["/dos.txt"], members["/utc.txt"]
+    assert dos["modified"].startswith("2004-08-26T15:05:10") and not dos["modified"].endswith("Z")
+    assert dos["time_basis"].startswith("MS-DOS time: the writer's local clock")
+    assert stamped["modified"].startswith("2004-08-26T15:05:10") and stamped["modified"].endswith("Z")
+    assert stamped["time_basis"].startswith("UTC (the extended timestamp extra field")
+    cli.main(["check-archive", "--all", str(out)])
+    text = capsys.readouterr().out
+    assert "[ok] /dos.txt (modified 2004-08-26T15:05:10" in text and "[ok] /utc.txt (modified" in text
+
+
 def test_check_archive(tmp_path, capsys):
     for name in ("basic.zip", "solid.7z", "mszip.cab", "notes.txt.gz", "pax.tar.xz"):
         cli.main(["check-archive", str(HERE / name)])
