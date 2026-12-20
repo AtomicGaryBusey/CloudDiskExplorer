@@ -431,3 +431,34 @@ def test_a_dns_answer_cut_short_keeps_the_answers_before_it():
     first = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([192, 0, 2, 1])
     cut = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([192, 0])          # 2 of its 4 bytes
     assert pcap.dns(header + question + first + cut) == [("dns answer", "example.com -> 192.0.2.1")]
+
+
+def test_a_capture_mac_that_is_a_remembered_networks_access_point_is_said(monkeypatch):
+    """The MCP server's round r1221 (the Hacking Case, three runs): the capture's gateway MAC (00:c0:02:b9:00:78)
+    was matched to the remembered SpeedStream network's BSSID by hand. A flow MAC that is a remembered wireless
+    network's BSSID (WZC) or a remembered network's gateway (NetworkList) is said, as likely the capture's network."""
+    import types
+
+    from cdexp import files, ops, winsys
+
+    data = {"/a.pcapng": _pcapng_with_interface([("192.168.254.2", "10.0.0.9", "020000000002")], options=False)}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **kw: iter([data[row["path"]]]))
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=False: [
+        {"path": path, "name": path[1:], "kind": "file", "deleted": 0}])
+    session = types.SimpleNamespace(index=index, case_insensitive=True, volume=None, disk=None)
+    for profile, said in (({"name": "SpeedStream", "bssid": "02:00:00:00:00:09", "source": "WZC", "signatures": []},
+                           "02:00:00:00:00:09: the BSSID of the wireless network SpeedStream this volume's Windows "
+                           "remembered (WZC)"),
+                          ({"name": "Home", "bssid": None, "source": "NetworkList",
+                            "signatures": [{"gateway_mac": "02:00:00:00:00:09"}]},
+                           "02:00:00:00:00:09: the gateway MAC of the network Home this volume's Windows remembered"),
+                          ({"name": "Elsewhere", "bssid": "02:00:00:00:00:77", "source": "WZC", "signatures": []},
+                           None)):
+        monkeypatch.setattr(winsys, "find_network", lambda volume, disk, index, p=profile: [
+            {"artifact": "/WINDOWS/system32/config/software", "adapters": [], "profiles": [p]}])
+        flow = next(r for r in ops.run_pcap(session, types.SimpleNamespace(path=["/a.pcapng"]), lambda m: None).rows
+                    if r["kind"] == "flow")
+        if said is None:
+            assert flow["mac_known_as"] is None
+        else:
+            assert flow["mac_known_as"].startswith(said), flow["mac_known_as"]

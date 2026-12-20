@@ -1861,7 +1861,7 @@ def run_evtx(session, opts, log) -> Result:
 
 PCAP_COLUMNS = ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination",
                 "destination_port", "packets", "bytes", "name", "detail", "source_mac", "destination_mac",
-                "user_agents", "http", "request", "status", "local_side", "local_from"]
+                "user_agents", "http", "request", "status", "local_side", "local_from", "mac_known_as"]
 MAX_SNIFFED = 2000              # files with no extension whose first bytes are checked for a capture's signature
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only when their header says so
 MAX_PCAP_FILES = 1000
@@ -1973,6 +1973,41 @@ def run_pcap(session, opts, log) -> Result:
                                 own.setdefault(address, f"this volume's Windows recorded {address} for its adapter "
                                                         f"{cli._printable(str(named))}{how} ({finding['artifact']})")
         return own
+
+    remembered: dict | None = None    # MAC -> what this volume's Windows remembered it as (a network's BSSID, gateway)
+
+    def network_macs() -> dict:
+        """The MAC addresses of the networks this volume's Windows remembered: XP's wireless networks' access points
+        (WZC's BSSID) and later Windows' gateways (NetworkList's signatures), read once (the MCP server's round r1221,
+        three runs: the capture's gateway MAC and the SpeedStream network's BSSID were matched by hand)."""
+        nonlocal remembered
+        if remembered is None:
+            remembered = {}
+            from . import winsys
+
+            try:
+                findings = winsys.find_network(session.volume, session.disk, index)
+            except Exception:
+                findings = []
+            for finding in findings:
+                for profile in finding.get("profiles") or []:
+                    name = cli._printable(str(profile.get("name") or "(no name)"))
+                    if profile.get("bssid"):
+                        remembered.setdefault(profile["bssid"].lower(), (
+                            f"the BSSID of the wireless network {name} this volume's Windows remembered "
+                            f"({profile.get('source') or 'WZC'}): a home access point is often the gateway too, so a "
+                            f"capture with it was likely made on that network"))
+                    for signature in profile.get("signatures") or []:
+                        if signature.get("gateway_mac"):
+                            remembered.setdefault(signature["gateway_mac"].lower(), (
+                                f"the gateway MAC of the network {name} this volume's Windows remembered "
+                                f"(NetworkList): a capture with it was likely made on that network"))
+        return remembered
+
+    def known_macs(*macs) -> str | None:
+        found = [f"{mac}: {network_macs()[mac.lower()]}" for mac in dict.fromkeys(m for m in macs if m)
+                 if mac.lower() in network_macs()]
+        return "; ".join(found) or None
 
     logged: dict | None = None  # address -> [time ns] of the System log's W32Time 35 naming it as this machine's
 
@@ -2086,7 +2121,7 @@ def run_pcap(session, opts, log) -> Result:
                        "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
                        "detail": None, "source_mac": flow.a_mac, "destination_mac": flow.b_mac,
                        "user_agents": "; ".join(flow.user_agents) or None, "http": None, "request": None,
-                       "status": None})
+                       "status": None, "mac_known_as": known_macs(flow.a_mac, flow.b_mac)})
             try:
                 exchanges = pcap.http_exchanges(capture)
             except Exception as exc:          # never at the cost of the capture's other rows
