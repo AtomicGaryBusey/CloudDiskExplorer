@@ -4323,7 +4323,10 @@ damaged). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBo
 gives it), that volume's label and the USB device `usb` pairs it with, and how (`paired by ...`: recorded, likely or
 not proven), or why none is; EMDMgmt lists fixed volumes too, so the examined volume's own serial is said to be that
 and not counted in `summary.usb_volume`. On the Data Leakage PC the four shortcuts to `E:\RM#1\...` name the SanDisk
-Cruzer Fit 4C530012450531101593, paired by time (not proven). A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
+Cruzer Fit 4C530012450531101593, paired by time (not proven). `usb_pairing` says how the volume was
+matched, in a few words of its own: `by serial, with a device`, `by serial, no device`, `by label only: likely, not
+proven` (no EMDMgmt record; the one Windows Portable Devices volume with the shortcut's label) or `this volume's own
+serial`. A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
 (as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
 the bytes may not be the shortcut's own. Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
 

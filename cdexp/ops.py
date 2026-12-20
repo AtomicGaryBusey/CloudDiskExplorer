@@ -7630,10 +7630,10 @@ LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "ta
                 "target_size", "drive_type", "volume_serial", "volume_label", "network_share", "machine_id",
                 "droid_mac", "description", "relative_path", "id_list_path"]
 LNK_COLUMNS = ["lnk", "user", "deleted", "lnk_created", "lnk_modified", "lnk_accessed"] + LINK_COLUMNS \
-    + ["usb_volume", "note"]
+    + ["usb_volume", "usb_pairing", "note"]
 JUMPLIST_COLUMNS = ["jumplist", "user", "app_id", "application", "kind", "stream", "entry", "mru_position",
                     "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS \
-    + ["times", "usb_volume", "note"]
+    + ["times", "usb_volume", "usb_pairing", "note"]
 SHELLBAG_COLUMNS = ["hive", "user", "key", "slot", "mru_position", "path", "item_type", "key_written",
                     "folder_written", "item_modified", "item_created", "item_accessed", "mft_entry", "mft_sequence",
                     "device", "note"]
@@ -8538,6 +8538,16 @@ def _usb_volume_matcher(session, problems: list):
     by_label: dict = {}                     # a Windows Portable Devices volume label -> its devices
     usb_matched = Counter()
     own = [None]
+    # How each pairing was made, as its own short field (the MCP server's round r1221: "paired by label only,
+    # likely, not proven" came at the end of usb_volume's text, cut off where the text was): the strongest of a
+    # serial's records. "by serial" is EMDMgmt's record of the volume serial; its device pairing's own grounds are
+    # in usb_volume ("paired by ...")
+    levels: dict = {}
+
+    def pairing(serial, label=None):
+        if (serial, label) not in levels:
+            usb_volume(serial, label)
+        return levels.get((serial, label))
 
     def usb_volume(serial, label=None):
         nonlocal usb_volumes
@@ -8562,8 +8572,15 @@ def _usb_volume_matcher(session, problems: list):
                             by_label.setdefault(p["friendly_name"], set()).add(p["device_serial"])
             except Exception as exc:
                 problems.append(f"usb_volume: the registry's USB records were not read: {str(exc)[:200]}")
-        said = []
+        said, level = [], None
         mine = own[0] is not None and serial.upper() == own[0].upper()
+        rank = {"by serial, with a device": 3, "by serial, no device": 2, "by label only: likely, not proven": 1,
+                "this volume's own serial": 0}
+
+        def better(new):
+            nonlocal level
+            if level is None or rank[new] > rank[level]:
+                level = new
         for v, devices in usb_volumes.get(serial, ()):
             text = "EMDMgmt" + (f": label {v['label']!r}" if v.get("label") else "")
             device = devices.get((v.get("device_serial") or "").upper())
@@ -8574,9 +8591,12 @@ def _usb_volume_matcher(session, problems: list):
                 text += f", paired by {v['paired_by']}" if v.get("paired_by") else ""
                 if mine:            # both said: a USB volume can carry any serial, the examined one's too
                     text += "; the volume examined has this serial too"
+                better("by serial, with a device")
             elif mine:
                 text += "; the volume examined has this serial: this is that volume's own entry, no USB device's"
+                better("this volume's own serial")
             else:
+                better("by serial, no device")
                 text += "; no device paired" + (f" ({v['unpaired']})" if v.get("unpaired") else "") \
                     + (f"; which it was: {v['would_decide']}" if v.get("would_decide") else "")
             if text not in said:
@@ -8589,11 +8609,13 @@ def _usb_volume_matcher(session, problems: list):
             said.append(f"Windows Portable Devices: a volume labelled {label!r} on device {device}, paired by label "
                         f"only, likely, not proven (a volume label is anyone's to set; EMDMgmt has no record of "
                         f"serial {serial})")
+            better("by label only: likely, not proven")
+        levels[(serial, label)] = level
         if said and not mine:
             usb_matched["shortcuts"] += 1
         return " | ".join(said) or None
 
-    return usb_volume, usb_matched
+    return usb_volume, usb_matched, pairing
 
 
 def _usb_volume_note(result, usb_matched, what="shortcut(s)"):
@@ -8628,7 +8650,7 @@ def run_lnk(session, opts, log) -> Result:
                 elsewhere[row["path"].rsplit("/", 1)[0] or "/"] += 1
     log(f"reading {len(found)} shortcut file(s)")
     problems = []
-    usb_volume, usb_matched = _usb_volume_matcher(session, problems)
+    usb_volume, usb_matched, usb_pairing = _usb_volume_matcher(session, problems)
 
     def rows(result):
         for (path, _deleted), row in sorted(found.items()):
@@ -8646,7 +8668,9 @@ def run_lnk(session, opts, log) -> Result:
                    "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),
                    "lnk_accessed": _ns_text(row["atime"]), **_link_row(link),
                    "usb_volume": usb_volume(link.volume_serial if link else None,
-                                            link.volume_label if link else None), "note": note}
+                                            link.volume_label if link else None),
+                   "usb_pairing": usb_pairing(link.volume_serial if link else None,
+                                              link.volume_label if link else None), "note": note}
         covered = ("the PATHs given" if opts.path else "every .lnk on the volume" if every
                    else "the users' Recent folders (Windows' and Office's, XP's too), Desktops (their subfolders too) and "
                         "network shortcuts "
@@ -8690,7 +8714,7 @@ def run_jumplists(session, opts, log) -> Result:
                                      lambda name: shortcuts.jumplist_kind(name) is not None)
     log(f"reading {len(found)} jump list file(s)")
     problems = []
-    usb_volume, usb_matched = _usb_volume_matcher(session, problems)
+    usb_volume, usb_matched, usb_pairing = _usb_volume_matcher(session, problems)
     repeated = [0]
 
     def rows(result):
@@ -8724,6 +8748,8 @@ def run_jumplists(session, opts, log) -> Result:
                        **_link_row(item.link), "times": 1,
                        "usb_volume": usb_volume(item.link.volume_serial if item.link else None,
                                                 item.link.volume_label if item.link else None),
+                       "usb_pairing": usb_pairing(item.link.volume_serial if item.link else None,
+                                                  item.link.volume_label if item.link else None),
                        "note": "; ".join(notes) or None}
                 # A customDestinations-ms file holds the same shortcut many times over (a browser's tasks, Getting
                 # Started's: the MCP server's eval round r1205, where they filled the page). Rows of one file that

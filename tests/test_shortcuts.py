@@ -725,6 +725,7 @@ def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, 
         else:
             assert "the volume examined has this serial" in row["usb_volume"] and "4C53" in row["usb_volume"]
         assert result.summary["usb_volume"] == counted
+        assert row["usb_pairing"] == "by serial, with a device"          # EMDMgmt's record names the device
     # a jump list's entries are shortcuts too
     jump = f"{recent}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms"
     session = _session(tmp_path, monkeypatch, {jump: make_cfb({"1": make_lnk(),
@@ -738,7 +739,7 @@ def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, 
     usb_finding["volume_names"][0]["volume_serial"] = "0000-0001"
     monkeypatch.setattr(volmeta, "read", lambda volume: {"fields": {"serial": "CA0C-7A48"}})
     (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)
-    assert row["usb_volume"] is None
+    assert row["usb_volume"] is None and row["usb_pairing"] is None
 
 
 def test_a_cd_burning_shell_item_is_named():
@@ -785,8 +786,10 @@ def test_a_shortcuts_volume_is_paired_by_label_where_emdmgmt_has_no_record(tmp_p
     assert row["usb_volume"].startswith("Windows Portable Devices: a volume labelled 'EVIDENCE' on device "
                                         "AA00000000000873, paired by label only, likely, not proven")
     assert result.summary["usb_volume"] == 1
+    # how sure, in a short field of its own (the MCP server's round r1221: the end of usb_volume's text, cut off)
+    assert row["usb_pairing"] == "by label only: likely, not proven"
     two = dict(one, portable_devices=one["portable_devices"] + [
         {"kind": "volume", "friendly_name": "EVIDENCE", "device_serial": "BB11"}])
     monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [two])
     (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)
-    assert row["usb_volume"] is None
+    assert row["usb_volume"] is None and row["usb_pairing"] is None
