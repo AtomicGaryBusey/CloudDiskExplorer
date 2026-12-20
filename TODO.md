@@ -245,6 +245,12 @@ text) had these already. Left:
   security tests' file-link cases do (RTX, 2026-12-19).
 
 
+## Asked by the MCP server, queued (after r1221's groups; not before its round r1222 is scored)
+
+- [ ] A volume's free-cluster ranges as runs (FAT, exFAT, NTFS; ext and others where a bitmap is read), as a route or a
+  `nonzero-map` option, for its search_bytes to walk the way it walks recovered runs: search over free space only
+  (r1220 DL r3 item 10). Asked 2026-12-19.
+
 ## The MCP server's round r1221 (scored 2026-12-19, on the deployed 20261219 pair; after r1220's rest)
 
 Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 4b of
