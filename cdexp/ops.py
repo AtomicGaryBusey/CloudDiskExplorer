@@ -6256,7 +6256,8 @@ LOGIN_DEFAULT = ("/var/run/utmp", "/run/utmp", "/var/log/lastlog", "/var/lib/las
 
 
 BURN_COLUMNS = ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "queued_files", "queued_detail",
-                "drive_events", "note"]
+                "in_folder_at_start", "drive_events", "note"]
+MAX_BURN_AT_START = 200         # items a Burn folder held when a burn began, listed per burn
 # Windows' Burn folder, "Files Ready to Be Written to the Disc": what a user queues for a disc, deleted once written
 BURN_QUEUE = __import__("re").compile(r"(?i)/(?:appdata/local/microsoft/windows/burn/burn"
                                       r"|local settings/application data/microsoft/cd burning)/(.+)$")
@@ -6325,6 +6326,10 @@ def run_burns(session, opts, log) -> Result:
     created: dict = {}              # file -> time of its FILE_CREATE in a Burn folder
     leaving: dict = {}              # file -> (time, name in the Burn folder) of its last rename away from a name there
     binned: list = []               # (time, name in the Burn folder, file) moved to the Recycle Bin
+    # each item at a Burn folder's top: its name there (renames followed), when it came, and when and how it left,
+    # for what the folder held as each burn began: staged items a user recycled after the burn are never "deleted
+    # during it" (the MCP server's round r1220: burn 1's five folders, recycled at 19:51:47, two minutes after it)
+    tops: dict = {}                 # file -> {"name", "came", "left", "how"}
     try:
         journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
         for row in run_journal(session, journal_opts, lambda m: None).rows if burns else ():
@@ -6333,6 +6338,21 @@ def run_burns(session, opts, log) -> Result:
             if row.get("time") and row.get("file"):     # one with neither says nothing of when or which
                 if found and "FILE_CREATE" in reasons and row["file"] not in created:
                     created[row["file"]] = row["time"]
+                top = found and "/" not in found.group(1)
+                held = tops.get(row["file"])
+                # made there, or moved in (a rename whose new name is there: how Explorer stages a file it moves)
+                if top and ("FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons) and held is None \
+                        and len(tops) < MAX_BURN_QUEUED:
+                    tops[row["file"]] = {"name": found.group(1), "came": row["time"], "left": None, "how": None,
+                                         "folder": bool(row.get("_directory"))}
+                elif held is not None and held["left"] is None:
+                    if top and "RENAME_NEW_NAME" in reasons:
+                        held["name"] = found.group(1)           # renamed within the folder (design -> de)
+                    elif "RENAME_NEW_NAME" in reasons and not found:
+                        held["left"], held["how"] = row["time"], (
+                            "recycled" if "/$recycle.bin/" in path.lower() else "moved out")
+                    elif found and "FILE_DELETE" in reasons:
+                        held["left"], held["how"] = row["time"], "deleted"
                 if found and "RENAME_OLD_NAME" in reasons:
                     leaving[row["file"]] = (row["time"], found.group(1))
                 elif "RENAME_NEW_NAME" in reasons and "/$recycle.bin/" in path.lower() and row["file"] in leaving:
@@ -6379,6 +6399,23 @@ def run_burns(session, opts, log) -> Result:
     def stamp(value):
         return _dt.datetime.fromtimestamp(value, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
 
+    def at_start(b) -> str | None:
+        """What the Burn folder held as the burn began (at its top: a folder counts once), each with when and how it
+        left: deleted (as Windows clears what it wrote), recycled or moved out by someone, or still there."""
+        if b["started"] is None:
+            return None
+        held = []
+        for item in tops.values():
+            came, left = seconds(item["came"]), seconds(item["left"])
+            if came is None or came > b["started"] or (left is not None and left < b["started"]):
+                continue
+            gone = f"{item['how']} {item['left'][:19]}Z" if item["left"] else "still there, or gone with no record"
+            held.append((item["came"], f"{item['name']}{'/' if item['folder'] else ''} ({gone})"))
+        held.sort()
+        shown = [text for _, text in held[:MAX_BURN_AT_START]]
+        return (" | ".join(shown) + (f" | and {len(held) - MAX_BURN_AT_START} more" if len(held) > MAX_BURN_AT_START
+                                    else "")) if shown else None
+
     def rows():
         for n, b in enumerate(burns, 1):
             names = [f["name"] for f in b["files"]]
@@ -6402,12 +6439,14 @@ def run_burns(session, opts, log) -> Result:
                    # folder, so a name used again tells which file it was (the MCP server's round r1204, ask 2: burn 4's
                    # folders read as ones recycled 50 minutes earlier, which were other files of the same names)
                    "queued_detail": json.dumps([detail for _, detail in near], ensure_ascii=False) if near else None,
+                   "in_folder_at_start": at_start(b),
                    "drive_events": " | ".join(f"{e['time_created']} event {e['event_id']} (record {e['record']})"
                                               for e in b["events"]) or None,
                    "note": "; ".join(note) or None}
         for e in loose:
             yield {"session": None, "started": e["time_created"], "ended": None, "staging_files": None,
                    "folder": None, "burn_numbers": None, "queued_files": None, "queued_detail": None,
+                   "in_folder_at_start": None,
                    "drive_events": f"{e['time_created']} event {e['event_id']} (record {e['record']})",
                    "note": "a cdrom event with no staging files near it: a burn the journal no longer holds, or "
                            "another program's exclusive use of the drive"}

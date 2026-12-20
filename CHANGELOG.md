@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### burns: what the Burn folder held as each burn began (r1220, 2026-12-19)
+- **Added:** an `in_folder_at_start` column: the items the Burn folder held as the burn began (made there or
+  moved in, renames followed), each with when and how it left (deleted, recycled, moved out). The MCP server's
+  round r1220: burn 1 on the Data Leakage PC listed no queued files, its five staged folders recycled two minutes
+  after it, never "deleted during the burn".
+
 ### launched: the rows that join programs from different folders, said (r1220, 2026-12-19)
 - **Added:** a `folders` column, and a note and `summary.joined_folders` naming each row that joins programs of
   one name from more than one folder (its counts their sum; `per_path` splits them). The MCP server's round

@@ -138,3 +138,32 @@ def test_a_name_burned_after_a_copy_of_it_was_binned_is_said_to_be_staged_again(
     assert "earlier_copy_binned" not in detail["late"]
     assert detail["plans.docx"]["staged"] is None          # its creation is not in the journal
     assert any("a second copy, staged again" in n for n in result.notes)
+
+
+def test_what_the_burn_folder_held_as_a_burn_began_is_listed(monkeypatch):
+    """The MCP server's round r1220 (the DL PC): burn 1 listed no queued files, though five folders were staged in
+    Burn\\Burn before it: the user recycled them two minutes after it, so none was "deleted during the burn". Each
+    burn lists what the folder held as it began (renames within the folder followed, a file moved in counted), each
+    with when and how it left; one made and gone before the burn, or staged after it began, is not listed."""
+    burn = "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn"
+    binpath = "/$Recycle.Bin/S-1-5-21-1-2-3-1000"
+    extra = [
+        ("23461-21", f"{burn}/design", "19:46:16", ["FILE_CREATE"]),       # staged, renamed, recycled after the burn
+        ("23461-21", f"{burn}/design", "19:46:36", ["RENAME_OLD_NAME"]),
+        ("23461-21", f"{burn}/de", "19:46:36", ["RENAME_NEW_NAME"]),
+        ("23461-21", f"{burn}/de", "19:51:47", ["RENAME_OLD_NAME"]),
+        ("23461-21", f"{binpath}/$RT12FO0", "19:51:47", ["RENAME_NEW_NAME"]),
+        ("30-1", f"/Users/u/Desktop/moved.txt", "19:46:40", ["RENAME_OLD_NAME"]),   # moved in from the desktop
+        ("30-1", f"{burn}/moved.txt", "19:46:40", ["RENAME_NEW_NAME"]),
+        ("31-1", f"{burn}/flash.jpg", "19:47:00", ["FILE_CREATE"]),         # made and gone before the burn
+        ("31-1", f"{burn}/flash.jpg", "19:47:00", ["FILE_DELETE", "CLOSE"]),
+        ("32-1", f"{burn}/after.txt", "19:48:00", ["FILE_CREATE"]),         # staged once the burn had begun
+    ]
+    rows = _journal_rows() + [{"file": f, "name": p.rsplit("/", 1)[1], "path": p, "time": f"2015-03-24T{t}.0000000Z",
+                               "reasons": r, "_directory": f == "23461-21"} for f, p, t, r in extra]
+    monkeypatch.setattr(ops, "run_journal", lambda session, opts, log: types.SimpleNamespace(rows=rows))
+    monkeypatch.setattr(ops, "run_evtx", lambda session, opts, log: types.SimpleNamespace(rows=[]))
+    result = ops.run_burns(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+    first = next(r for r in list(result.rows) if r["session"] == 1)
+    assert first["in_folder_at_start"] == ("de/ (recycled 2015-03-24T19:51:47Z) | "
+                                           "moved.txt (still there, or gone with no record)")

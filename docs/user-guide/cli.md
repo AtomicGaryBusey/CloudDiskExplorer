@@ -3195,7 +3195,12 @@ another file is told apart; `staged`, when that file was created in the Burn fol
 it; and `earlier_copy_binned` (`at`, `file`) when another file of the same name had been moved from the Burn folder
 to the Recycle Bin before it was staged: a second copy, staged again. On the Data Leakage PC, burn 4's de, pd, prog,
 prop and tr were staged at 20:40:55 and deleted at 20:43:20, and the Recycle Bin's 19:51:47 for those names is the
-first copies', de's being file 23461-21), `drive_events` (`TIME event 133 (record N)`) and a
+first copies', de's being file 23461-21), `in_folder_at_start` (what the Burn folder held as the burn began, at
+its top, a folder counted once: each item the journal saw arrive, made there or moved in, renames within the folder
+followed, with when and how it left: `deleted` as Windows clears what it wrote, `recycled` or `moved out` by someone,
+or `still there, or gone with no record`; on the Data Leakage PC, burn 1's five folders, staged at 19:46 and recycled
+at 19:51:47, two minutes after it, so never among its queued files), `drive_events` (`TIME event 133 (record N)`)
+and a
 `note` (every staging file deleted by its end; or no FIL/POST pair among them). A cdrom event with no staging files
 near it gets a row of its own. Event 133 is the drive taken for exclusive use; `evtx`'s `decoded` column names the
 caller that asked ("Windows" suggests Windows' own burning, an inference). The burn type is not inferred: these are
