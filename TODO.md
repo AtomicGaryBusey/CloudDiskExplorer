@@ -256,7 +256,19 @@ text) had these already. Left:
   behaviour change.
 - [ ] An index on file names in the index database, if missing: measure first.
 - [ ] CHANGELOG generated from commit messages, not edited by hand.
-- [ ] A summary field behind every important note: agree the convention with the MCP session.
+- [ ] A summary field behind every important note (agreed with the MCP session 2026-12-19). Its list, the notes it
+  still matches by their words, most fragile first:
+  1. mail's "stores by number (...): 1 = A; ..." in the status: a count field, the list out of the message.
+  2. packages: rows typed outside the installer ("by a command run outside the installer"): a row field (by_hand).
+  3. fat-orphans and udf-history progress ("checked N of M ...", "read N of M entries ... B of T bytes"): a
+     progress_phase {name, done, total, bytes_done, bytes_total} on the job.
+  4. google-drive: databases_state, and shadows [{label, made}] for the shadow hint's "LABEL@vssN (made TIME)".
+  5. journal: summary.listed and summary.journal_records ("N of M records listed").
+  6. evtx ranges rows' doubt notes (cut short, no last record header, checksum failed, no file header): a doubt enum.
+  7. "a record could not be decoded" (any kind): summary.chunks_not_decoded.
+  8. ext volumes not unmounted cleanly (free bytes lagging): volmeta clean_unmount.
+  9. exFAT's macOS-wrote basis words: low, writers covers most.
+  10. mail's "PATH: None": a guard only, no field needed.
 
 ## Asked by the MCP server, queued (after r1221's groups; not before its round r1222 is scored)
 
