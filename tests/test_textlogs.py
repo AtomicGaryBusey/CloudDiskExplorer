@@ -644,3 +644,37 @@ def test_a_file_made_in_an_earlier_year_marks_its_counted_back_years_low_confide
     textlogs.assign_years(same, [], datetime.datetime(2019, 10, 5, 12, 0), notes,
                           created_local=datetime.datetime(2019, 4, 16, 9, 0))      # made that year: nothing said
     assert "low confidence" not in same[0].year_from
+
+
+def test_a_files_time_out_of_range_is_said_and_the_run_goes_on(tmp_path, monkeypatch):
+    """The commit security review of 5dfae38a: a creation (or last-write) time the clock cannot hold raised out of the
+    whole run; Windows does for any time before 1970. Such a time is said, not used for the lines' years, and every
+    file is still read."""
+    import datetime as real
+
+    log = "Apr 16 16:00:01 web postfix/master[1]: fatal: one\n"
+    contents = {"/var/log/mail.err": log.encode()}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
+            ("/var/log", "/var", "log", "dir", 0, 3, 0),
+            ("/var/log/mail.err", "/var/log", "mail.err", "file", len(log), 4, 0, -10**18, 1_570_000_000 * 10**9)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+
+    original = real.datetime
+
+    class Clock(original):                           # as Windows: before 1970 raises OSError
+        @classmethod
+        def fromtimestamp(cls, t, tz=None):
+            if t < 0:
+                raise OSError(22, "Invalid argument")
+            return original.fromtimestamp(t, tz)
+    monkeypatch.setattr(ops.datetime, "datetime", Clock)
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+    out = list(result.rows)
+    assert len(out) == 1 and out[0]["year_from"].startswith("the file's last-write time") and "low" not in out[0]["year_from"]
+    assert any(n.startswith("/var/log/mail.err: its creation time is out of range (") for n in result.notes)

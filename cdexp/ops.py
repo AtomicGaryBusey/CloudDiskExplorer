@@ -6038,11 +6038,21 @@ def run_text_logs(session, opts, log) -> Result:
             lines = textlogs.parse(data.decode("utf-8", "replace"))
             mtime = row["mtime"]
             mtime_local, basis = None, "the file's last-write time"
+
+            def local_of(ns, what):
+                """A file's time on the volume's clock, or None where the evidence's value is out of range: said, never
+                an end to the run (the commit security review of 5dfae38a: a forged creation time raised out of it)."""
+                try:
+                    at = datetime.datetime.fromtimestamp(int(ns) / 1e9, datetime.timezone.utc)
+                    return at.astimezone(zone) if zone is not None else at
+                except (OverflowError, ValueError, OSError):
+                    problems.append(f"{cli._printable(path)}: its {what} is out of range ({ns}): not used for its "
+                                    f"lines' years")
+                    return None
             if mtime is not None:
-                mtime_local = datetime.datetime.fromtimestamp(int(mtime) / 1e9, datetime.timezone.utc)
-                if zone is not None:
-                    mtime_local = mtime_local.astimezone(zone)
-                else:
+                mtime_local = local_of(mtime, "last-write time")
+            if mtime_local is not None:
+                if zone is None:
                     # the year still rests on the file's last write, in UTC (the cdexp MCP server's round r1109: no
                     # zone gave every syslog line a null time, "Oct 5 13:06:38" and all)
                     basis = "the file's last-write time in UTC (the volume's zone is not known)"
@@ -6051,12 +6061,10 @@ def run_text_logs(session, opts, log) -> Result:
                                       "last-write time in UTC, which can be a year off for lines within a day of the "
                                       "new year")
                 mtime_local = mtime_local.replace(tzinfo=None)
-            created = row["btime"]
             created_local = None
-            if created is not None:     # the file's making, ext4's crtime: lines cannot be older than it
-                created_local = datetime.datetime.fromtimestamp(int(created) / 1e9, datetime.timezone.utc)
-                created_local = (created_local.astimezone(zone) if zone is not None else created_local).replace(
-                    tzinfo=None)
+            if row["btime"] is not None:    # the file's making, ext4's crtime: lines cannot be older than it
+                created_local = local_of(row["btime"], "creation time")
+                created_local = created_local.replace(tzinfo=None) if created_local is not None else None
             textlogs.assign_years(lines, boots, mtime_local, notes_set, basis, created_local)
             textlogs.resolve(lines, zone, notes_set)
             if any(ln.kind == "mirc" and ln.time_ns is None for ln in lines):
