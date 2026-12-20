@@ -242,3 +242,30 @@ def test_a_full_hash_gives_sha384_beside_sha256_from_one_read():
     other = preserve.verify(Disk(data), Disk(data[:-1] + b"x"), lambda *_: None, False, True,
                             hash_with=preserve.digests_by_reading)
     assert not other["full_match"] and not other["ok"]
+
+
+def test_metadata_is_ascii_and_its_failure_keeps_the_custody_record(range_server, floppy, tmp_path, monkeypatch):
+    """The engineering review's D-208: a disk's saved name can be any Unicode, which an HTTP header cannot hold, so
+    the copy failed before it began; and the metadata PUT, after a resumed --compare run's full hash, could fail
+    before the custody record was saved, which was then lost. Values are percent-encoded (ASCII kept as is); a
+    failed metadata PUT is recorded in the custody record, which is still saved and uploaded."""
+    assert preserve.meta_value("case42 (copy) #1") == "case42 (copy) #1"
+    assert preserve.meta_value("Fall Börje 100%\n") == "Fall B%C3%B6rje 100%25%0A"
+    uploads = []
+    fake = FakeStorage(range_server(floppy), uploads)
+
+    def call(method, url, headers=None, **_):
+        if url.endswith("?comp=metadata"):
+            assert all(v.isascii() for v in headers.values())
+            raise OSError("HTTP 400: metadata refused")
+        uploads.append((method, url, headers))
+    fake.call = call
+    monkeypatch.setattr(preserve, "Storage", fake)
+    monkeypatch.setattr(preserve, "storage_token", lambda: "token")
+    monkeypatch.setattr(preserve, "examiner", lambda: "examiner@contoso.example")
+    record = preserve.preserve("Fall Börje", range_server(floppy), {}, "acct", "evidence", "b.vhd",
+                               log=lambda *_: None, custody_dir=tmp_path / "custody",
+                               read_url=lambda a, c, b: range_server(floppy), sha256=True)
+    assert record["verification"]["ok"]
+    assert record["destination"]["metadata_error"].startswith("the blob's metadata (its SHA-256) was not set: ")
+    assert Path(record["custody_file"]).exists() and any(u[1].endswith(".custody.json") for u in uploads)

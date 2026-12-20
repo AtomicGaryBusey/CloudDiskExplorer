@@ -119,7 +119,7 @@ class Storage:
 
     def start_copy(self, url: str, source: str, metadata: dict) -> dict:
         headers = {"x-ms-copy-source": source, "If-None-Match": "*"}   # never overwrite an existing blob
-        headers.update({f"x-ms-meta-{k}": v for k, v in metadata.items()})
+        headers.update({f"x-ms-meta-{k}": meta_value(v) for k, v in metadata.items()})
         response = self.call("PUT", url, headers=headers, expect=(202,))
         return {"copy_id": response.headers.get("x-ms-copy-id"), "status": response.headers.get("x-ms-copy-status")}
 
@@ -282,6 +282,15 @@ def verify(source, copy, log, sha256: bool, compare_full: bool, hash_with=None) 
             verification["full_match"] = read == copied
             verification["ok"] = verification["ok"] and verification["full_match"]
     return verification
+
+
+def meta_value(value) -> str:
+    """A blob metadata value as an HTTP header carries it: ASCII. A disk's saved name can be any Unicode, which a
+    header cannot hold, so the copy failed before it began (the engineering review's D-208): non-ASCII, control
+    characters and "%" are percent-encoded as UTF-8, everything else kept as it is, so an ASCII name reads unchanged."""
+    from urllib.parse import quote
+
+    return quote(str(value), safe="".join(chr(c) for c in range(0x20, 0x7F) if chr(c) != "%"))
 
 
 def save_custody(record: dict, custody_dir: Path, filename: str) -> Path:
@@ -480,9 +489,16 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
     verification = verify(source, copy, log, sha256, compare_full)
     record["verification"] = verification
     if verification.get("sha256"):
-        meta = {"x-ms-meta-cdexpsource": name, "x-ms-meta-cdexppreserved": record["started"],
+        meta = {"x-ms-meta-cdexpsource": meta_value(name), "x-ms-meta-cdexppreserved": meta_value(record["started"]),
                 "x-ms-meta-cdexpsha256": verification["sha256"]}
-        store.call("PUT", url + "?comp=metadata", headers=meta, expect=(200,))
+        # A failure here is recorded, never at the cost of the custody record: on a resumed --compare run it came
+        # after the full hash and before the record was saved, which was then lost (the engineering review's D-208)
+        try:
+            store.call("PUT", url + "?comp=metadata", headers=meta, expect=(200,))
+        except Exception as exc:
+            record["destination"]["metadata_error"] = (f"the blob's metadata (its SHA-256) was not set: "
+                                                       f"{str(exc)[:300]}")
+            log(f"warning: {record['destination']['metadata_error']}")
     if verification["ok"]:
         record["protection"] = protect(account, container, legal_hold, retention_days, subscription, log)
     elif legal_hold or retention_days:
