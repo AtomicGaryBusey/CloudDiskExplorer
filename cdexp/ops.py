@@ -6331,6 +6331,7 @@ def run_burns(session, opts, log) -> Result:
     # during it" (the MCP server's round r1220: burn 1's five folders, recycled at 19:51:47, two minutes after it)
     tops: dict = {}                 # file -> its stays there: [{"name", "came", "left", "how", "folder"}], oldest first
     stays_dropped = [0]
+    stays_kept = [0]                # a running count: a sum over every stay on each arrival was quadratic
     last_start = max((b["started"] for b in burns if b["started"] is not None), default=None)
     try:
         journal_opts = _types.SimpleNamespace(**KINDS["journal"][1])
@@ -6350,9 +6351,10 @@ def run_burns(session, opts, log) -> Result:
                     (held is None or held["left"] is not None)
                 when_came = seconds(row["time"])
                 if arrived and last_start is not None and when_came is not None and when_came <= last_start:
-                    if sum(len(v) for v in tops.values()) >= MAX_BURN_QUEUED:
+                    if stays_kept[0] >= MAX_BURN_QUEUED:
                         stays_dropped[0] += 1           # counted and said, never dropped in silence
                     else:
+                        stays_kept[0] += 1
                         tops.setdefault(row["file"], []).append(
                             {"name": found.group(1), "came": row["time"], "left": None, "how": None,
                              "folder": bool(row.get("_directory"))})
