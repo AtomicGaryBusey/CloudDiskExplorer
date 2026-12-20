@@ -307,7 +307,8 @@ Asked 98.7%, 25 of 26 rows 3/3, 0 leaks, 0 invented facts, 1 hash slip. Section 
 - [x] 9. (pcap's mac_known_as done 2026-12-20) XP: pcap's station and the WZC BSSID; service_pack null with a reason; check-archive members, times, speed.
   (done 2026-12-20: service_pack's reason; members' times and --all said; phases and timed progress. Left:
   measure the 85 s itself, a 6-member zip in an inner VM disk read at the same time as another job on it; pcap.)
-- [ ] 10. DL PC: search-index on_volume; system's pointer to execution evidence and compare_with's difference;
+- [x] 10. (done 2026-12-20: shellbag item times' basis, recycle-bin's count and newest, system's pointer and
+  against= on the API, RecentFileCache.bcf, mail's filled_from_index; on_volume's filter is the MCP server's) DL PC: search-index on_volume; system's pointer to execution evidence and compare_with's difference;
   shellbag FAT times' basis; recycle-bin name counts; recovered mail's per-field source; RecentFileCache.bcf.
 
 ## The MCP server's round r1220 (scored 2026-12-18, on the 20261218b pair; after r1219, the owner's order)
