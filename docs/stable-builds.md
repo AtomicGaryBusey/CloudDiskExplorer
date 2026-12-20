@@ -159,6 +159,7 @@ Commit `1872f0dbd90b0021406f19a791d419ba85694811`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,829 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | locked and unpinned installs passed | 57 min |
 | Windows 11 x64 (Ryzen 9 7940HS, 32 GB, python.org 3.13.14) | 1 | `tools/ci.py run`, started by the Task Scheduler (a first: a clean environment) | 4,826 passed, **1 failed** (below), 0 errors, 50 skipped (the same files and reasons as `stable-20261219b`'s), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 68 min |
+| Windows 11 x64, Azure VM (25H2, D16as_v7, Credential Guard on; stock: no 7-Zip, a non-admin account) | 1 (its baseline) | `tools/ci.py run --jobs 5` through the Postgres wrapper, the real `photorec_win`, network tests on | 4,823 passed, **3 failed** (below), 0 errors, 51 skipped (the laptop's 50 and one more needing 7-Zip), 0 ResourceWarnings | 15 reports, all met or partly met | 610 of 610 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 80 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, in a clean worktree at the commit | 4,827 passed, 0 failed, 42 skipped (the same 42 as before) | as reported: passed | as reported: passed | as reported: passed | 107 min |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, in a worktree at the commit, before the tag; the tag's signature then verified there as naming that commit | 4,827 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261219b`'s | 610 of 610 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 33 min |
 
@@ -171,6 +172,12 @@ reproduced it both ways at this commit (passed with the variable, failed without
 nothing else leans on it. The product is not affected: on Windows `winpath.program` never takes that branch. The
 test is fixed on `main` in `18b20337` (the check run from a folder with no planted copy, the variable cleared), and
 that file passed there under the Task Scheduler with the variable unset (8 passed). The next candidate carries it.
+
+**The Azure VM's three failures.** The same `test_winpath` failure (its runner sets no NoDefaultCurrentDirectoryInExePath
+either), and two PPMd archive tests: stock Windows' `System32\tar.exe` (bsdtar 3.8.9) skips a PPMd 7z member whose name
+it cannot convert and does not read a PPMd zip member from a pipe, and the VM has no 7-Zip to fall back to (the laptop
+passes through NanaZip). A product difference of stock Windows, not a fault of this build: from `769efd2f` the error
+names 7-Zip when none is installed, those tests skip without it, and `docs/platforms.md` records it.
 
 **Its pair** is the MCP server's `e218a9e`, whose tier 1 passed against this build on macOS (7,893 passed) and
 Windows x64 (7,845 passed, 87 skipped, the same skips as its run against `stable-20261219b`; under the Task
