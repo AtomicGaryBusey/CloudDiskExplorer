@@ -13240,8 +13240,14 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
         finally:
             for session in sides:
                 session.close()
+        # with the inner comparison's own side order, which images were acquired first and what the contents
+        # suggest (the MCP server's round r1221: the inner disks' order left to infer, though the outer images
+        # are ordered)
+        order = result.summary.get("sides_order") or {}
         inside[after["path"]] = dict(result.summary.get("counts", {}), volume_a=sides[0].volume.label,
-                                     volume_b=sides[1].volume.label)
+                                     volume_b=sides[1].volume.label,
+                                     sides_order={k: order.get(k) for k in ("older", "images_older", "likely_older",
+                                                                             "basis") if k in order} or None)
         for row in found:
             rows.append({**row, "path": f"{after['path']}#{row['path']}",
                          # an added file's `from` is where it was made in B (made and moved between them)

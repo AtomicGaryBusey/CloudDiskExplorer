@@ -6367,7 +6367,10 @@ to `--folder-depth` levels below the root compared (default 3: a change to `/Use
 too: each side's image is opened where it lies (as `inner:SOURCE#VOLUME:PATH` would open it), its largest file system
 indexed in the cache, and the two compared as volumes are, one level deep, up to 8 images. Their changes are rows of
 their own, with paths `IMAGE#PATH` (`/disk.img#/home/alice/notes.txt`) and details starting `inside the image`; a note
-counts each image's changes, or says why one could not be opened, and the rest of the diff is kept.
+counts each image's changes, or says why one could not be opened, and the rest of the diff is kept. The summary's
+`inside_images` gives each image's counts and its own `sides_order`: `older` is empty where the times cannot order
+the inner disks for certain (an inner disk shows a moment no later than its image's acquisition), with
+`images_older` (which image was acquired first) and, where the contents suggest it, `likely_older`, an inference.
 
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and

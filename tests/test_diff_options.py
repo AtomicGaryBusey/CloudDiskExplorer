@@ -527,6 +527,20 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
     monkeypatch.setattr(ops, "run_diff", real)
     rows = {r["path"]: r for r in json.loads(capsys.readouterr().out)}
     assert inner_orders == [False] and rows["/disk.img#/home/alice/notes.txt"]["change"] == "removed"
+    # each inner comparison's own side order, beside its counts (the MCP server's round r1221: left to infer)
+    import argparse
+
+    sides = [cli.Session(argparse.Namespace(disk=str(tmp_path / n), volume="auto", rebuild=False))
+             for n in ("a.zip", "b.zip")]
+    try:
+        opts = types.SimpleNamespace(only=None, into_images=True)
+        result = ops.run_diff(sides[0], sides[1], opts)
+        list(result.rows)
+    finally:
+        for side in sides:
+            side.close()
+    order = result.summary["inside_images"]["/disk.img"]["sides_order"]
+    assert order is not None and set(order) <= {"older", "images_older", "likely_older", "basis"} and order["basis"]
 
 
 def test_an_image_that_does_not_open_is_said(tmp_path, monkeypatch, capsys):
