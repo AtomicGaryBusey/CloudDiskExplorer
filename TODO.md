@@ -2255,6 +2255,15 @@ Probed read-only: version 8.6 has no command line for making images. The app bun
 `DiskWriter` burning helper (options such as `--source`, `--target`, `--erase`) and a privileged helper, so images
 would be made through its GUI, by the owner or by driving it on screen. Not started.
 
+- **A deleted UDF folder listed under each of its names, linked** (the MCP server's round r1221, rm#3): `find`
+  lists `/de` and `/design` (and four more pairs) as ten names alone, with no times, and only udf-history shows
+  they are five folders. Measured 2026-12-20 on the rm#3 fixture: Windows zeroes a deleted identifier's whole ICB,
+  its unique ID (implementation use) included, so all ten read 0 and the current root alone cannot link them. Only
+  the disc's earlier directory versions do (each name with unique ID 16, 19, 24, ...), which udf-history finds by
+  reading every block. Doing that at index time costs a full read of the disc (seconds for a local CD, much more
+  for a DVD or BD over blob storage). Options: run it at index time only below a size, or have `find` and `stat`
+  add udf-history's link when a finished udf-history job is at hand. Not started: a cost choice.
+
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 
 Each row says what is done; the rest was not researched or tested yet.
