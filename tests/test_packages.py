@@ -110,6 +110,9 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     assert dependency["note"] == ("installed as a dependency (automatic); by a command run outside the installer "
                                   "(apt's command line: typed by hand, or run by a script)")
     assert installer["note"] is None and "typed by hand" not in (upgrade["note"] or "")
+    # as a field too, not only the note's words (the MCP server's list, 2026-12-19): empty where no command line
+    assert (first["by_hand"], dependency["by_hand"], installer["by_hand"]) == (True, True, False)
+    assert log[0]["by_hand"] is None
     # The cdexp MCP server's round 29: the installs typed by hand, listed with how long after the installer
     (said,) = [n for n in result.notes if "run outside the installer, by hand or by a script" in n]
     assert said.startswith("1 install command(s) run outside the installer") and "installer's last ran 2016-04-03T16:06:12Z" in said

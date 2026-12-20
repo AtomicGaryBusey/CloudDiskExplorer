@@ -9703,7 +9703,7 @@ def run_webapps(session, opts, log) -> Result:
 
 
 PACKAGE_COLUMNS = ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status",
-                   "installed_now", "commandline", "requested_by", "note"]
+                   "installed_now", "commandline", "requested_by", "by_hand", "note"]
 PACKAGE_LOGS = __import__("re").compile(r"(?i)^/var/log/(?:dpkg\.log|apt/history\.log)(?:\.\d+)?(?:\.gz)?$")
 
 
@@ -9796,6 +9796,10 @@ def run_packages(session, opts, log) -> Result:
                         item = dict(item, note="; ".join(filter(None, [
                             item.get("note"), "by a command run outside the installer (apt's command line: typed "
                             "by hand, or run by a script)"])))
+                    # as a field too, where apt recorded the command line (the MCP server matched the note's words;
+                    # its list of 2026-12-19): true for a command run outside the installer, false for the installer's
+                    # own, empty where no command line was recorded (dpkg.log keeps none)
+                    item = dict(item, by_hand=by_hand(commandline) if commandline else None)
                     listed += 1
                     if listed > packages.MAX_ROWS:
                         # stopped here, and the summary and notes below still filled in (a return skipped them:
@@ -9815,7 +9819,7 @@ def run_packages(session, opts, log) -> Result:
                            "old_version": item.get("old_version"), "status": item.get("status"),
                            "installed_now": now,
                            "commandline": item.get("commandline"), "requested_by": item.get("requested_by"),
-                           "note": item.get("note")}
+                           "by_hand": item.get("by_hand"), "note": item.get("note")}
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
             if capped:

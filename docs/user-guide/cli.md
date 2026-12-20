@@ -3302,7 +3302,8 @@ cdexp packages [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 One row per record: `source`, `time` (UTC), `time_local`, `action`, `package`, `arch`, `version`, `old_version`,
-`status`, `commandline`, `requested_by`, `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
+`status`, `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
+the installer's own, empty where no command line was recorded), `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
 now`, or `listed (deinstall ok config-files)` and the like); from `/var/log/dpkg.log` and its rotated and `.gz`
 copies, each `install`, `upgrade`, `remove` and `purge`; from `/var/log/apt/history.log` and its copies, each package
 of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic`; from
