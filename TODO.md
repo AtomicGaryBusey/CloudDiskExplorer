@@ -254,7 +254,8 @@ text) had these already. Left:
   `fromtimestamp`: 15 of 78 commits on 2026-12-19 were security-review follow-ups of those patterns. Next.
 - [ ] Split cdexp/ops.py (15,004 lines) and cli.py (8,921) into a module per analysis, a group at a time, no
   behaviour change.
-- [ ] An index on file names in the index database, if missing: measure first.
+- [x] An index on file names (done 2026-12-19: exact 353 ms -> under 1 ms, prefix 96 -> under 1 on W10's 268,816
+  entries; suffix and middle matches still scan).
 - [ ] CHANGELOG generated from commit messages, not edited by hand.
 - [ ] A summary field behind every important note (agreed with the MCP session 2026-12-19). Its list, the notes it
   still matches by their words, most fragile first:

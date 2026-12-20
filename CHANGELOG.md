@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### index: file names looked up through an index of their own (2026-12-19)
+- **Changed:** the index database has an index on `name` (case-insensitive, as find's LIKE is), made once when an
+  older index is opened (0.2 s on the Windows 10 image). An exact name took 353 ms there, a prefix 96 ms; both are
+  now under 1 ms. A suffix or middle match (`*.pf`) is still a scan.
+
 ### Development: bounded helpers for work over evidence, and a ratchet (2026-12-19)
 - **Added:** `cdexp/bounded.py` (`Capped`, `Distinct`, `local_time`), and `tests/test_bounded.py`, which holds the
   raw forms they replace at their count, so new code uses them. text-logs' file times use `local_time`.

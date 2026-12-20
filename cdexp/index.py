@@ -48,6 +48,10 @@ CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
 CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS entries_ref ON entries(ref);
+-- find's `name LIKE` (case-insensitive, as LIKE is): an exact name or a prefix from the index, not a scan of every
+-- entry; on the Windows 10 image's 268,816 entries an exact name took 353 ms, now under 1 ms (2026-12-19). Built once
+-- when an index made before it is opened (0.2 s there)
+CREATE INDEX IF NOT EXISTS entries_name_nocase ON entries(name COLLATE NOCASE);
 """
 # entries_ref: an @N path (lookup_ref) scanned the whole table at every call (the engineering review's D-601). It is
 # made in an index of an earlier build the first time that index is opened (this script runs at every open), so no
