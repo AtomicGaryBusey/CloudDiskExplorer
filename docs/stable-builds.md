@@ -166,6 +166,10 @@ record is the MCP server's `docs/stable-builds.md` (`b15d7e6`).
 release key, the locked install with hashes (the MCP server by `uv sync --frozen`), `server_info` at `f5510c3e` with
 tag `mcp-stable-20261219b`, neither tree dirty, `doctor` 23 ok and 2 missing, an export verified.
 
+**Deployed** on Windows 11 ARM64 (the RTX laptop) with its pair, on the owner's approval there (2026-12-19), after
+both tier 2 runs passed (the MCP server's: 7,832 passed, 84 skipped, 0 failed): `doctor` 20 ok and 2 optional missing,
+`server_info` at `f5510c3e` not dirty, an export verified. Rollback there: `stable-20261219`.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261219: 23026cb1 (named 2026-12-19)
