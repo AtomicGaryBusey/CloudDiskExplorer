@@ -223,6 +223,13 @@ def test_zip_member_for_bsdtar_comes_from_the_entry_the_directory_lists():
 @pytest.mark.skipif(BSDTAR is None, reason="needs bsdtar")
 def test_zip_member_through_bsdtar_is_checked_against_the_directory_crc():
     """archives-18: output was accepted on bsdtar's exit code alone; its CRC-32 must match the directory's."""
+    import os
+
+    from cdexp.archive import external
+
+    if os.name == "nt" and not external.seven_zip():
+        # Windows' own tar.exe does not read a PPMd zip member from a pipe (Windows x64's Azure VM, stock): 7-Zip does
+        pytest.skip("on Windows, a PPMd zip member needs 7-Zip (tar.exe does not read it)")
     local = _local(b"good.txt", 98, 0, zlib.crc32(GOOD_PPMD_PLAIN), GOOD_PPMD, len(GOOD_PPMD_PLAIN))
     wrong = zlib.crc32(GOOD_PPMD_PLAIN) ^ 1
     data = _zip([local], [(b"good.txt", 98, 0, wrong, len(GOOD_PPMD), len(GOOD_PPMD_PLAIN), 0, 0, 63)])
@@ -911,3 +918,22 @@ def test_the_archive_is_fed_whole_and_its_handle_not_moved_meanwhile(monkeypatch
         with pytest.raises(ArchiveError) as refused:
             tool_extract(seven, Member(stored="*x", kind="file", size=1, ref=1), "*x")
         assert "not installed" not in str(refused.value) and "wildcard" in str(refused.value)
+
+
+def test_a_member_bsdtar_cannot_read_names_7zip_when_none_is_installed(monkeypatch):
+    """Windows x64's Azure VM (stock Windows 11, no 7-Zip): tar.exe skipped ppmd.7z's non-ASCII member, and the error
+    named only tar.exe's own words. Where no 7-Zip is installed, it says 7-Zip reads it."""
+    from cdexp.archive import external
+
+    member = type("M", (), {"info": {"method": "PPMd"}, "size": 10})()
+    fs = type("F", (), {"kind": "zip", "fh": io.BytesIO(b"x")})()
+    monkeypatch.setattr(external, "bsdtar", lambda: "tar.exe")
+    monkeypatch.setattr(external, "_run", lambda *a, **k: (1, io.BytesIO(), "tar.exe: Archive entry has empty or "
+                                                                           "unreadable filename ... skipping"))
+    monkeypatch.setattr(external, "seven_zip", lambda: None)
+    with pytest.raises(ArchiveError, match="7-Zip \\(7zz or 7z on the PATH\\) reads it, and none is installed"):
+        external._extract(fs, member, "docs/ä.txt")
+    monkeypatch.setattr(external, "seven_zip", lambda: "/usr/bin/7zz")
+    with pytest.raises(ArchiveError) as raised:
+        external._extract(fs, member, "docs/ä.txt")
+    assert "none is installed" not in str(raised.value)

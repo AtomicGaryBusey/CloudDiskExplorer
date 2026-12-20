@@ -322,7 +322,13 @@ def _extract(fs, member, name: str):
         if "solid archive support unavailable" in message:
             raise ArchiveError("bsdtar (libarchive) does not read RAR 4 solid archives past their first member; "
                                "a 7-Zip or unrar with RAR support would")
-        raise ArchiveError(f"bsdtar could not extract it ({method}): " + (message or f"{size} of {member.size} bytes"))
+        # Windows' own tar.exe skips a member whose name it cannot convert ("empty or unreadable filename"): no
+        # name passed differently reaches it, and only 7-Zip reads it (Windows x64's Azure VM, stock, no 7-Zip:
+        # ppmd.7z's non-ASCII member). Said, so the examiner knows what would
+        hint = "" if seven_zip() else ("; 7-Zip (7zz or 7z on the PATH) reads it, and none is installed" if
+                                       "unreadable filename" in message or os.name == "nt" else "")
+        raise ArchiveError(f"bsdtar could not extract it ({method}): " + (message or f"{size} of {member.size} bytes")
+                           + hint)
     return _checked(out, member, "bsdtar")
 
 

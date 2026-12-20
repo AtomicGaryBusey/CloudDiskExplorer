@@ -6,6 +6,7 @@ tests/fixtures/archives/libarchive/ (libarchive's own test archives; libarchive.
 """
 
 import gzip
+import os
 import hashlib
 import http.server
 import threading
@@ -85,6 +86,10 @@ def _contents(volume, disk, row) -> bytes:
 def test_fixture_archives_list_and_read(name, tmp_path):
     if name == "ppmd.7z" and not EXTERNAL:
         pytest.skip("PPMd is read through bsdtar or 7-Zip")
+    if name == "ppmd.7z" and os.name == "nt" and not external.seven_zip():
+        # Windows' own tar.exe skips its non-ASCII member ("empty or unreadable filename"): only 7-Zip reads it
+        # (Windows x64's Azure VM, stock)
+        pytest.skip("on Windows, PPMd with a non-ASCII member name needs 7-Zip (tar.exe cannot convert the name)")
     disk, volume, idx = _indexed(HERE / name, tmp_path)
     assert volume.fs_type == "archive"
     want = MANIFEST[name]
