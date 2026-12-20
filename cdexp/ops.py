@@ -11796,6 +11796,12 @@ def run_ext_deleted(session, opts, log) -> Result:
                                                     else f"inode {n} ({k})" for k, n, name in top)
                 + ". --no-earlier-files (API no_earlier_files) gives one row per inode, the newest, with "
                   "earlier_files_count; --exclude GLOB leaves a path out and --uid N keeps one owner's")
+        # why deleted has no fraction where the other times do (the MCP server's round r1221: "deleted holds whole
+        # seconds while created has nanoseconds", read as a loss)
+        result.notes.append("times are UTC: created, modified, changed and accessed to the nanosecond where ext4 keeps "
+                            "them (its extra fields); deleted in whole seconds, as ext keeps a deletion time (i_dtime) "
+                            "to the second, with no fraction: --after and --before (API after, before) take the "
+                            "deletion time")
         for key, text in (("copies", f"more than {MAX_COPIES_PER_INODE} journal copies of the inode: the first "
                                      f"{MAX_COPIES_PER_INODE} in the journal's order were read"),
                           ("names", f"more than {MAX_COPIES_PER_INODE} logged directory entries naming it: the "

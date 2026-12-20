@@ -593,6 +593,9 @@ def test_deleted_time_filters():
     rows, result = _run(data, "ext-deleted", after=datetime.datetime.fromtimestamp(DTIME, datetime.timezone.utc)
                         .isoformat())
     assert len(rows) == 1 and result.summary["outside_times"] == 0
+    # why deleted has no fraction where the other times do (the MCP server's round r1221)
+    assert any(n.startswith("times are UTC") and "deleted in whole seconds, as ext keeps a deletion time (i_dtime) to "
+               "the second" in n for n in result.notes)
     rows, result = _run(data, "ext-deleted", after=datetime.datetime.fromtimestamp(DTIME + 1, datetime.timezone.utc)
                         .isoformat())
     assert rows == [] and result.summary["outside_times"] == 1
