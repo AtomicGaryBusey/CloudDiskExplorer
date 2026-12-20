@@ -1,0 +1,50 @@
+"""cdexp/bounded.py's helpers, and the ratchet that keeps the raw forms they replace from growing (the owner's choice
+of 2026-12-19: 15 of 78 commits that day were commit-security-review follow-ups of these patterns)."""
+import datetime
+import re
+from pathlib import Path
+
+from cdexp import bounded
+
+ROOT = Path(__file__).resolve().parent.parent / "cdexp"
+# The raw forms' counts on 2026-12-19, outside bounded.py. Lower them when code moves to the helpers; never raise them:
+# new code uses Capped, Distinct and local_time
+RAW_CAPS_AT_MOST = 177                    # `len(x) < MAX_...` / `len(x) >= MAX_...`
+RAW_FROMTIMESTAMP_AT_MOST = 26            # a bare datetime.fromtimestamp of a value from the evidence
+CAP = re.compile(r"len\([^)]*\) *(?:<|>=) *MAX_")
+
+
+def _count(pattern) -> int:
+    return sum(len(pattern.findall(path.read_text(encoding="utf-8")))
+               for path in sorted(ROOT.rglob("*.py")) if path.name != "bounded.py")
+
+
+def test_capped_keeps_the_first_and_counts_the_rest():
+    kept = bounded.Capped(2)
+    assert [kept.add(x) for x in "abcd"] == [True, True, False, False]
+    assert list(kept) == ["a", "b"] and kept.dropped == 2 and kept.said() == "a, b and 2 more"
+    assert bounded.Capped(5).said() == ""
+
+
+def test_distinct_counts_values_not_sightings():
+    ports = bounded.Distinct(2)
+    for port in ("5000", "5000", "5001", "5001", "5002"):
+        ports.add(port)
+    assert list(ports) == ["5000", "5001"] and ports.said() == "5000, 5001 and at least 1 more"
+
+
+def test_local_time_never_raises_for_the_evidences_value():
+    at, why = bounded.local_time(1_570_274_000 * 10**9)
+    assert why is None and at == datetime.datetime(2019, 10, 5, 11, 13, 20, tzinfo=datetime.timezone.utc)
+    for value in (10**30, "x", None):
+        at, why = bounded.local_time(value)
+        assert at is None and why
+
+
+def test_the_raw_forms_do_not_grow():
+    """New code uses bounded.py: a raw cap or a bare fromtimestamp added anywhere fails here. Where old code moves to
+    the helpers, lower the count above."""
+    caps = _count(CAP)
+    stamps = _count(re.compile(r"\bfromtimestamp\("))
+    assert caps <= RAW_CAPS_AT_MOST, f"{caps} raw `len(x) < MAX_` caps: use bounded.Capped or bounded.Distinct"
+    assert stamps <= RAW_FROMTIMESTAMP_AT_MOST, f"{stamps} bare fromtimestamp calls: use bounded.local_time"

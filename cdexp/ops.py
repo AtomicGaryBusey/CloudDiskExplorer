@@ -6042,13 +6042,12 @@ def run_text_logs(session, opts, log) -> Result:
             def local_of(ns, what):
                 """A file's time on the volume's clock, or None where the evidence's value is out of range: said, never
                 an end to the run (the commit security review of 5dfae38a: a forged creation time raised out of it)."""
-                try:
-                    at = datetime.datetime.fromtimestamp(int(ns) / 1e9, datetime.timezone.utc)
-                    return at.astimezone(zone) if zone is not None else at
-                except (OverflowError, ValueError, OSError):
-                    problems.append(f"{cli._printable(path)}: its {what} is out of range ({ns}): not used for its "
-                                    f"lines' years")
-                    return None
+                from .bounded import local_time
+
+                at, why = local_time(ns, zone)
+                if at is None:
+                    problems.append(f"{cli._printable(path)}: its {what} is {why}: not used for its lines' years")
+                return at
             if mtime is not None:
                 mtime_local = local_of(mtime, "last-write time")
             if mtime_local is not None:

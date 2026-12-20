@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.1.dev0)
 
+### Development: bounded helpers for work over evidence, and a ratchet (2026-12-19)
+- **Added:** `cdexp/bounded.py` (`Capped`, `Distinct`, `local_time`), and `tests/test_bounded.py`, which holds the
+  raw forms they replace at their count, so new code uses them. text-logs' file times use `local_time`.
+
 ### text-logs: a year counted back past the file's making marked low confidence (r1221, 2026-12-19)
 - **Added:** where a file was made in an earlier year than its lines were counted back to, their `year_from` says
   `low confidence` with the years that fit, and names the year of making for a line on the day the file was made.
