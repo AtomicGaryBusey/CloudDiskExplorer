@@ -177,6 +177,11 @@ Windows x64 (7,845 passed, 87 skipped, the same skips as its run against `stable
 Scheduler, so without NoDefaultCurrentDirectoryInExePath, which none of its tests needed), 0 failed: named
 `mcp-stable-20261220` (tag object `8556d32b`), its record the MCP server's `docs/stable-builds.md` (`f6b8212`).
 
+**Deployed** on Windows 11 x64 with its pair under the standing delegation (2026-12-20, about 09:45 PST, with no
+Ring-0 claim held): both tags verified with the release key, the locked install with hashes (the MCP server by `uv
+sync --frozen`), `server_info` at `1872f0db` with tag `mcp-stable-20261220`, neither tree dirty, `doctor` 23 ok and
+2 missing, an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261219b`.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261219b: f5510c3e (named 2026-12-19, tag object `55fa59d5`)
