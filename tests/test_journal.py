@@ -774,3 +774,24 @@ def test_a_refs_renames_are_counted_and_none_are_folded(env, image, capsys):
         err = capsys.readouterr().err
         assert f"of {len(own)} the journal has; {renames} rename(s) in those" in err and \
             "the filters leave some out" in err, (extra, err)
+
+
+def test_the_records_listed_and_in_the_journal_are_fields(env, image):
+    """The MCP server's list of notes it still matched by their words (2026-12-19, item 5): "N of M records listed"
+    as summary.listed and summary.journal_records."""
+    import argparse
+    import types as _types
+
+    from cdexp import ops
+    from cdexp.gui.analysis import KINDS
+
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto", rebuild=False))
+    try:
+        opts = dict(KINDS["journal"][1], name="g1000.txt")
+        result = ops.run_journal(session, _types.SimpleNamespace(**opts), lambda m: None)
+        rows = list(result.rows)
+    finally:
+        session.close()
+    assert result.summary["listed"] == len(rows) > 0
+    assert result.summary["journal_records"] > len(rows)
+    assert f"{len(rows)} of {result.summary['journal_records']} records listed" in result.notes

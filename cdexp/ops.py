@@ -361,7 +361,10 @@ def run_journal(session, opts, log) -> Result:
                 + (": no file was made in it, renamed into or out of it, or deleted from it while the journal kept "
                    "the records it has now, as far as these filters show" if by_ref["folder"] and not
                    by_ref["children"] else ""))
+        # as fields, not only words (the MCP server's list of notes it matched by their words, 2026-12-19, item 5)
+        result.summary["journal_records"] = sum(versions[v] for v in (2, 3))
         if not opts.summary:
+            result.summary["listed"] = listed
             result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
                                 + (f" ({len(rules)} rules)" if rules else ""))
             if listed and not refs:
