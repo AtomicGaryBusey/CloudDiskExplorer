@@ -66,6 +66,9 @@ def _exfat_offsets(image: Path, name: str, offsets: bytes) -> None:
     image.write_bytes(bytes(data))
 # the cdexp entry point beside the interpreter running this: .venv/bin/cdexp, or .venv\Scripts\cdexp.exe on Windows
 CDEXP = Path(sys.executable).parent / ("cdexp.exe" if os.name == "nt" else "cdexp")
+# run as a module from this checkout (cwd REPO, PYTHONPATH REPO): the console script above imports whatever checkout
+# the environment's editable install names, which need not be this one
+CDEXP_CMD = [sys.executable, "-m", "cdexp"]
 LUKS_PASSPHRASE = "azvhd-test-passphrase"     # tests/fixtures/make-luks.sh: the fixture's test-only passphrase
 ARCHIVE_PASSWORD = "infected"                 # tests/fixtures/archives: encrypted-names.7z's test password
 
@@ -78,7 +81,10 @@ class Sweep:
         self.out, self.work, self.clouds = out, work, clouds
         self.shots = out / "shots"
         self.shots.mkdir(parents=True, exist_ok=True)
-        self.env = {**os.environ, "CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache")}
+        # this checkout's cdexp, never another one an editable install points at (2026-12-21: the console script
+        # loaded the main checkout's, so a worktree's GUI change was swept against the main checkout's old bundle)
+        self.env = {**os.environ, "CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache"),
+                    "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")]))}
         self.results: list[dict] = []
         self.gui = None
         self.url = self.base = self.token = ""
@@ -172,7 +178,7 @@ class Sweep:
 
     def start_gui(self):
         # cdexp writes redirected output in UTF-8 on every platform (cli._utf8_redirected_output)
-        self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
+        self.gui = subprocess.Popen([*CDEXP_CMD, "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
                                     encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT)
         deadline = time.time() + 60
@@ -243,7 +249,7 @@ class Sweep:
         page.screenshot(path=str(self.shots / f"{self.tag}-{self.n:02d}-{name}.png"))
 
     def cli(self, *args) -> bytes:
-        return subprocess.run([str(CDEXP), *args], env=self.env, capture_output=True, check=True).stdout
+        return subprocess.run([*CDEXP_CMD, *args], env=self.env, cwd=REPO, capture_output=True, check=True).stdout
 
     # -- navigation helpers ------------------------------------------------------------------------------------
 
