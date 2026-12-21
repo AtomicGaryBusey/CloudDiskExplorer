@@ -1298,6 +1298,16 @@ def test_static_files_answer_bad_paths_heads_and_missing_assets_rightly(server, 
 
     response, body = server.request("GET", "/%00", token=False)
     assert response.status == 400 and body == b"cdexp gui: not a path\n"
+    # as on Windows, where resolve() does not raise on a NUL and gives a path no file has (Windows ARM64's evening
+    # run of 3885abf2: a 200 with the page shell there): still the 400
+    import pathlib
+
+    real_resolve = pathlib.Path.resolve
+    monkeypatch.setattr(pathlib.Path, "resolve",
+                        lambda self, strict=False: self if "\x00" in str(self) else real_resolve(self, strict))
+    response, body = server.request("GET", "/%00", token=False)
+    assert response.status == 400 and body == b"cdexp gui: not a path\n"
+    monkeypatch.setattr(pathlib.Path, "resolve", real_resolve)
     built = tmp_path / "static"
     (built / "assets").mkdir(parents=True)
     (built / "index.html").write_text("<!doctype html>", encoding="utf-8")

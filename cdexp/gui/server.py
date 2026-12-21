@@ -3317,6 +3317,14 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, raw):
         path = unquote(raw).lstrip("/") or "index.html"
         root = STATIC.resolve()
+        if "\x00" in path:
+            # said before resolving: POSIX's resolve() raises on a NUL, Windows' does not and gives a path no file
+            # has, so the shell would be served with a 200 (Windows ARM64's evening run of 3885abf2)
+            body = b"cdexp gui: not a path\n"
+            self._headers(400, "text/plain; charset=utf-8", length=len(body))
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
         try:
             target = (STATIC / path).resolve()
             asset = target.is_relative_to(root) and target.is_file()
