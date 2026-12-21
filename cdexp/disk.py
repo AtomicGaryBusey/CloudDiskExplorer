@@ -973,6 +973,10 @@ def detect_encryption(fh) -> str | None:
     return None
 
 
+AT_UNLOCK_NOTE = ("; a volume found at an offset (at:OFFSET) is unlocked as BitLocker or LUKS only: an encrypted "
+                  "APFS or ZFS volume there is not opened as one yet")
+
+
 class UnlockError(Exception):
     pass
 

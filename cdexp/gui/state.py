@@ -1023,7 +1023,12 @@ class DiskState:
                     raise ApiError(400, f"no LUKS header at {header}: give LABEL:/PATH of the header file on "
                                         f"another volume of this disk", "bad_header")
             if not vol.encryption:
-                raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted", "not_encrypted")
+                # at:OFFSET said for what it is (the engineering review's D-817: an APFS or ZFS passphrase there
+                # read as "not encrypted"), as the CLI says it
+                from ..disk import AT_UNLOCK_NOTE
+
+                raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted"
+                               + (AT_UNLOCK_NOTE if label.startswith("at:") else ""), "not_encrypted")
             got = get_key(vol.encryption)
             what = {"bitlocker": "BitLocker", "luks": "LUKS"}[vol.encryption]
             if isinstance(got, dict):

@@ -5641,7 +5641,10 @@ def cmd_unlock(args):
         if header_ref:
             log(f"volume {args.volume} has no LUKS header of its own; using the detached header {header_ref}")
     if not vol.encryption:
-        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted")
+        from .disk import AT_UNLOCK_NOTE
+
+        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted"
+                         + (AT_UNLOCK_NOTE if args.volume.startswith("at:") else ""))
 
     # The recovery password or passphrase from a file, standard input or a hidden prompt too: on the command line
     # it is in the process list, which other users of the machine can read (the engineering review's D-310)

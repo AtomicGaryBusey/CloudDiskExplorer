@@ -76,6 +76,10 @@ def test_an_encrypted_volume_found_at_an_offset_is_unlocked(luks_image, tmp_path
         cli.main(["unlock", str(disk), "-v", "at:65536", "--passphrase", "wrong"])
     with pytest.raises(SystemExit, match="does not fit"):
         cli.main(["unlock", str(disk), "-v", f"at:{disk.stat().st_size}", "--passphrase", PASSPHRASE])
+    # an offset with no BitLocker or LUKS volume says what at: unlocks (the engineering review's D-817: an APFS or ZFS
+    # passphrase there read as plainly "not encrypted")
+    with pytest.raises(SystemExit, match="unlocked as BitLocker or LUKS only: an encrypted APFS or ZFS volume there"):
+        cli.main(["unlock", str(disk), "-v", "at:0", "--passphrase", PASSPHRASE])
     cli.main(["unlock", str(disk), "-v", "at:65536", "--passphrase", PASSPHRASE])
     assert b"unlocked luks volume at:65536: ext inside" in capsysbinary.readouterr().err
     expected = dict(line.split()[::-1] for line in (FIXTURES / "luks2.sha256").read_text(encoding="utf-8").splitlines())

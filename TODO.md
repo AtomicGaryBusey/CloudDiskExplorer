@@ -198,7 +198,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: Accept 'hidden' in the new_folder body and pass it through, or have the picker reload with its hidden flag.
 - [x] **D-816** (confirmed; fixed, see CHANGELOG 2026-12-18): state.py:Library.refresh compares cli.resolve_source(name) with state.source. For a transient or inner disk the name is not in the saved sources, so resolve_source raises SystemExit, source becomes None, the two differ, and refresh calls forget(name) every time (unless busy). Each GET /api/disks/NAME?refresh=1 therefore closes and reopens the transient disk.
   Fix: Resolve through self._source(name) (which consults transient) in refresh, catching ApiError.
-- [ ] **D-817** (partly): App.unlock takes `info` from the partition layout, which has no entry for an at:OFFSET label. So {'passphrase'} for APFS or ZFS, and {'keyfile_base64'} for ZFS, skip the archive branches and reach DiskState.unlock_volume, which raises 409 not_encrypted for anything that is not BitLocker or LUKS. The MCP server documents 'passphrase' as the APFS method, so its unlock of an at:OFFSET APFS volume fails.
+- [x] **D-817** (partly; 2026-12-20: said in the CLI and GUI that at:OFFSET unlocks BitLocker and LUKS only; the CLI has the same limit, so APFS and ZFS at an offset are queued below as a feature): App.unlock takes `info` from the partition layout, which has no entry for an at:OFFSET label. So {'passphrase'} for APFS or ZFS, and {'keyfile_base64'} for ZFS, skip the archive branches and reach DiskState.unlock_volume, which raises 409 not_encrypted for anything that is not BitLocker or LUKS. The MCP server documents 'passphrase' as the APFS method, so its unlock of an at:OFFSET APFS volume fails.
   Fix: When info is None and the label is at:..., detect the encryption from the volume itself (or try unlock_archive) before falling through to the BitLocker/LUKS path.
 - [ ] **D-818** (confirmed): ExplorerTree.tsx's onOpenChange loads containers and blobs only when a node is opened while `browsing` is true, and the effect that runs when browsing turns on loads only 'S' (subscription) nodes. An account or container node already open with browseAll off keeps containers or blobs undefined when browsing turns on, and loadState shows 'Loading…' forever.
   Fix: In the browsing effect, also load open AC and CT nodes whose data is undefined. Group saved disks per blob as a list and render each one.
@@ -233,6 +233,8 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
+- [ ] An encrypted APFS or ZFS volume found at an offset (at:OFFSET), opened and unlocked as one: today at:OFFSET
+  gets no file-system tree, so the CLI and GUI unlock it as BitLocker or LUKS only (from D-817, 2026-12-20).
 - [ ] Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
 - [ ] Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
   command line's `inner:`. A content check (file-types) could offer it for any file.
