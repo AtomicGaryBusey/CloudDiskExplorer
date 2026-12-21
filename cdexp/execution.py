@@ -403,7 +403,9 @@ def recentfilecache(data: bytes) -> tuple[list[str], list[str]]:
     is the only one (the MCP server's round r1221: the source was named and left unread)."""
     if len(data) < RFC_HEADER or not data.startswith(RFC_MAGIC):
         raise ValueError("not a RecentFileCache.bcf: its first bytes are not FE FF EE FF 11 22 00 00")
-    paths, notes, at = [], [], RFC_HEADER
+    from .bounded import Capped
+
+    kept, notes, at = Capped(MAX_RFC_ENTRIES), [], RFC_HEADER
     while at + 4 <= len(data):
         count = int.from_bytes(data[at:at + 4], "little")
         if count == 0 or count > MAX_RFC_PATH:
@@ -413,9 +415,8 @@ def recentfilecache(data: bytes) -> tuple[list[str], list[str]]:
         if end + 2 > len(data):
             notes.append(f"the entry at byte {at} runs past the end of the file: read stopped there")
             break
-        if len(paths) >= MAX_RFC_ENTRIES:
+        if not kept.add(data[at + 4:end].decode("utf-16-le", "replace")):
             notes.append(f"more than {MAX_RFC_ENTRIES} entries: the first {MAX_RFC_ENTRIES} given")
             break
-        paths.append(data[at + 4:end].decode("utf-16-le", "replace"))
         at = end + 2
-    return paths, notes
+    return list(kept), notes

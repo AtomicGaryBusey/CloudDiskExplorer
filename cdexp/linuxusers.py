@@ -577,11 +577,11 @@ def find_accounts(volume, disk, index) -> list[dict]:
         if installed is None or not named:
             user["packages_by_name"] = None
         else:
-            found, at = [], bisect.bisect_left(installed, (named, ""))
-            while at < len(installed) and installed[at][0].startswith(named) and len(found) < MAX_PACKAGES_BY_NAME:
-                found.append(installed[at][1])
-                at += 1
-            user["packages_by_name"] = found
+            # the names starting with the user's lie together in the sorted list: the first few from where it would
+            # go, kept while they still start with it (a slice, not a counted loop: bounded's rule, test_bounded)
+            at = bisect.bisect_left(installed, (named, ""))
+            user["packages_by_name"] = [pkg for low, pkg in installed[at:at + MAX_PACKAGES_BY_NAME]
+                                        if low.startswith(named)]
         home = _row(index, user["home"]) if user.get("home") else None
         user["home_exists"] = None if not user.get("home") else (home is not None and home["kind"] == "dir")
         if user["name"] in shadow:
