@@ -754,7 +754,13 @@ class Analyses:
                 if regex_risky(opts["grep"]):          # D-308: the job cannot be cancelled inside one match
                     raise ApiError(400, f"grep: {RISKY}", "bad_request")
             for key in ("after", "before"):
-                if opts[key] and cli._when(opts[key]) is None:
+                # _when refuses a bad time with SystemExit, which the handler does not catch: a dropped connection,
+                # not a 400 (the engineering review's D-806), as the other branches already guard
+                try:
+                    bad = opts[key] and cli._when(opts[key]) is None
+                except SystemExit as exc:
+                    raise ApiError(400, f"{key}: {exc}", "bad_request")
+                if bad:
                     raise ApiError(400, f"{key}: not an ISO 8601 time", "bad_request")
             opts["kinds"] = strings("kinds", {"log", "activity", "signpost", "statedump", "simpledump", "loss"})
             opts["levels"] = strings("levels", {"Default", "Info", "Debug", "Error", "Fault"})

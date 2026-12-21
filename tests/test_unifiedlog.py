@@ -361,6 +361,12 @@ def test_the_unified_log_command(tmp_path, monkeypatch):
     assert analysis.Analyses._options("unified-log", {"process": "Safari", "levels": ["Error"]}).process == "Safari"
     with pytest.raises(Exception, match="grep"):
         analysis.Analyses._options("unified-log", {"grep": "("})
+    # a bad time is the API's 400, never a SystemExit out of the handler thread (the engineering review's D-806)
+    from cdexp.gui.state import ApiError
+
+    with pytest.raises(ApiError) as refused:
+        analysis.Analyses._options("unified-log", {"after": "yesterday-ish"})
+    assert refused.value.status == 400 and str(refused.value).startswith("after: not an ISO 8601 time")
 
 
 def test_a_catalog_that_lies_about_times_hides_nothing_unless_fast():
