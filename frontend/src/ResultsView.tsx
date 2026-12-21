@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, MessageBar, MessageBarBody, Spinner, Toolbar, ToolbarButton, ToolbarDivider } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, ChevronLeft20Regular, ChevronRight20Regular, Save20Regular } from "@fluentui/react-icons";
-import { api, saveResult, type Job, type ResultFormat, type ResultPage } from "./api";
+import { api, hasResults, saveResult, type Job, type ResultFormat, type ResultPage } from "./api";
 import { ANALYSIS_TITLES } from "./AnalysisDialogs";
 import { formatCount, printable } from "./format";
 
@@ -67,7 +67,7 @@ export function ResultsView({
     [tab.jobId],
   );
 
-  const ready = job?.status === "done";
+  const ready = !!job && hasResults(job);       // a cancelled analysis's partial rows too (D-820)
   useEffect(() => {
     if (ready) load(0);
   }, [ready, load]);

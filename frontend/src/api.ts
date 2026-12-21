@@ -303,6 +303,14 @@ export interface Job {
   analysis?: AnalysisKind;
   /** Analysis jobs, once done: the row count and the formats the results can be saved in. */
   result?: { rows: number; formats: ResultFormat[] };
+  /** A cancelled analysis that kept the rows found before the cancel: how many. */
+  partial_rows?: number;
+}
+
+/** Whether an analysis has results to open: done, or cancelled with the rows found before the cancel kept (the
+ * engineering review's D-820: those were offered by the server, never by the GUI). */
+export function hasResults(job: Job): boolean {
+  return job.kind === "analysis" && (job.status === "done" || (job.status === "cancelled" && !!job.partial_rows));
 }
 
 export interface ResultColumn {

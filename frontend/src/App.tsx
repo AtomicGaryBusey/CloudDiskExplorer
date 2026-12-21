@@ -328,8 +328,14 @@ function Explorer() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || !activeId) return;
-      if (e.key === "ArrowLeft") goBack(activeId);
-      else if (e.key === "ArrowRight") goForward(activeId);
+      // preventDefault: in browsers where Alt+Left is Back it would otherwise leave the app too (D-820)
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goBack(activeId);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        goForward(activeId);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -371,7 +377,12 @@ function Explorer() {
     if (!window.confirm(`Remove "${name}" from the list? The saved URL is deleted; cached data stays.`)) return;
     try {
       await api.removeDisk(name);
-      setTabs((ts) => ts.filter((t) => t.disk !== name));
+      // as closeTab: the active tab moves to one left, never stays on a removed one (D-820)
+      setTabs((ts) => {
+        const rest = ts.filter((t) => t.disk !== name);
+        setActiveId((id) => (rest.some((t) => t.id === id) ? id : (rest[0]?.id ?? null)));
+        return rest;
+      });
       setDiskInfo(({ [name]: _, ...rest }) => rest);
       loadDisks();
     } catch (e) {

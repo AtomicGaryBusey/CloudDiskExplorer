@@ -11,7 +11,7 @@ import {
   ErrorCircle20Filled,
   Stop16Regular,
 } from "@fluentui/react-icons";
-import { api, saveResult, type Job } from "./api";
+import { api, hasResults, saveResult, type Job } from "./api";
 import { ContextMenuAt, isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
 import { FORMAT_LABELS } from "./ResultsView";
 import { printable } from "./format";
@@ -124,7 +124,7 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
                     />
                   </Tooltip>
                 )}
-                {job.kind === "analysis" && job.status === "done" && (
+                {hasResults(job) && (
                   <Button size="small" appearance="subtle" icon={<Open16Regular />} onClick={() => onOpenResults(job)}>
                     Open results
                   </Button>
@@ -157,12 +157,12 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
       <ContextMenuAt at={menu?.at ?? null} onClose={() => setMenu(null)} label="Activity actions">
         {menu && (
           <>
-            {menu.job.kind === "analysis" && menu.job.status === "done" && (
+            {hasResults(menu.job) && (
               <MenuItem icon={<Open16Regular />} onClick={() => onOpenResults(menu.job)}>
                 Open results
               </MenuItem>
             )}
-            {menu.job.status === "done" &&
+            {(menu.job.status === "done" || hasResults(menu.job)) &&
               (menu.job.result?.formats ?? []).map((f) => (
                 <MenuItem
                   key={f}
