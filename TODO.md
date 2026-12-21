@@ -490,8 +490,8 @@ Checked against the code on 2026-12-21: most were fixed in later rounds and neve
 - [x] pcap: the capturing interfaces' addresses (pcapng if_name); a flow's MAC that a remembered network has (cb785c75).
 - [x] (done 2026-12-21: url, requests, first and last, clients) `webapps` not linked to access-log requests: was open (an application's rows name no request in the server's
   access logs).
-- [ ] `exif` "gives no source path": its `file` column is the path read; what the round asked for beyond that (an
-  image's origin inside an archive or a copy?) is to be checked against the MCP session's score, section 4b.
+- [x] `exif` with no source path: runs over its default folders (f0b1ecb, feature exif-default-path; the MCP
+  server's record of r1215's follow-ups names it).
 
 ## Python versions (from a work Mac's deploy, 2026-12-03; fixed 2026-12-14)
 
