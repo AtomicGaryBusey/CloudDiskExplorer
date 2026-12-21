@@ -917,8 +917,11 @@ class App:
                            "busy")
         with self.lock:
             if state.index_job is not None:
-                job = self.jobs.get(state.index_job)
-                if job.status == "running":
+                try:
+                    job = self.jobs.get(state.index_job)
+                except ApiError:            # cleared from the list since: as good as finished (D-801)
+                    job = None
+                if job is not None and job.status == "running":
                     return {"job": job.to_json()}
             if state.is_indexed() and not rebuild:
                 return {"job": None, "indexed": True}
@@ -952,7 +955,12 @@ class App:
                                 f"what they hold is missing; index again to try them again")
                     return f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
                 finally:
-                    state.index_job = None
+                    # under the lock start_index holds while it starts this job and records its id, so a job that
+                    # ends at once (no file system) clears its id after it was recorded, never before; and only its
+                    # own (the engineering review's D-801: index_job was left pointing at a finished job)
+                    with self.lock:
+                        if state.index_job == job.id:
+                            state.index_job = None
 
             job = self.jobs.start("index", f"Index {name} / {label}", work, disk=name, volume=label)
             state.index_job = job.id

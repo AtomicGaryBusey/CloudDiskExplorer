@@ -1322,3 +1322,40 @@ def test_a_ref_past_sqlites_integers_is_not_found(tmp_path):
     ix._insert([("/", None, "", "dir", 0, 5, 0)])
     ix._finish({})
     assert ix.lookup_ref(5)["path"] == "/" and ix.lookup_ref(1 << 63) is None and ix.lookup_ref(-(1 << 64)) is None
+
+
+def test_an_index_job_that_ends_at_once_leaves_no_stale_id(monkeypatch):
+    """The engineering review's D-801: start_index started the job, then recorded its id; a job ending at once (a volume
+    with no file system) cleared the id before it was recorded, which then pointed at a finished job. The clearing
+    now waits for the record and clears only its own id; an id no longer listed counts as finished."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from cdexp.gui import jobs as gui_jobs
+    from cdexp.gui import server as gui_server
+
+    state = SimpleNamespace(index_job=None, fs_lock=threading.RLock(), is_indexed=lambda: False,
+                            open_volume=lambda: SimpleNamespace(fs_type=None))
+    app = gui_server.App.__new__(gui_server.App)
+    app.lock = threading.Lock()
+    app.volume = lambda name, label: state
+    registry = gui_jobs.JobManager()
+    real_start = registry.start
+
+    def slow_to_record(*args, **kwargs):           # the job runs to its end before start_index records its id
+        job = real_start(*args, **kwargs)
+        time.sleep(0.3)
+        return job
+    registry.start = slow_to_record
+    registry.list = lambda: []
+    app.jobs = registry
+    job_id = app.start_index("d", "0", {})["job"]["id"]
+    for _ in range(50):
+        if registry.get(job_id).status != "running":
+            break
+        time.sleep(0.05)
+    time.sleep(0.1)
+    assert registry.get(job_id).status == "error" and state.index_job is None
+    state.index_job = "no-such-job"                  # cleared from the list since: a new build starts
+    assert app.start_index("d", "0", {})["job"]["id"] != "no-such-job"
