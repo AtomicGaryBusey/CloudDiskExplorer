@@ -13,6 +13,18 @@ export function formatBytes(n: number | null | undefined): string {
   return `${value.toFixed(value < 10 ? 2 : value < 100 ? 1 : 0)} ${units[unit]}`;
 }
 
+/** A size as an exact integer: the server sends one past 2^53-1 as a decimal string, so JavaScript cannot round it
+ * (server.py's _js_exact), which a sum with + would join as text and a < would compare as text (the engineering
+ * review's D-803). Null where there is none or it is not an integer. */
+export function exactSize(n: number | string | null | undefined): bigint | null {
+  if (n === null || n === undefined) return null;
+  try {
+    return BigInt(n);
+  } catch {
+    return null;
+  }
+}
+
 export function formatCount(n: number): string {
   return n.toLocaleString("en-US");
 }

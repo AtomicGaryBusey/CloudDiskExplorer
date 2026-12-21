@@ -3,7 +3,14 @@ import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluent
 import type React from "react";
 import { useEffect, useState } from "react";
 import { api, startDownload, type DownloadVariant, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
-import { displayName, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable, streamNoun } from "./format";
+import { displayName, exactSize, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable, streamNoun } from "./format";
+
+/** Whether a file's valid data ends before its size, both known: compared as exact integers (D-803), never as text. */
+function validShort(valid: number | string | null | undefined, size: number | string | null | undefined): boolean {
+  const v = exactSize(valid);
+  const n = exactSize(size);
+  return v !== null && n !== null && v < n;
+}
 
 export type PropertiesTarget =
   | { kind: "entry"; disk: string; volume: string; entry: Entry; volumeInfo?: VolumeInfo }
@@ -375,7 +382,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
               ...(entry.kind === "dir" && entry.ntfs?.dir_data !== undefined
                 ? [["dir-data", "Download the hidden $DATA", "cdexp cat 'DIR::$DATA': the directory's unnamed $DATA attribute"]]
                 : []),
-              ...(entry.valid_data_length !== null && entry.valid_data_length !== undefined && entry.size !== null && entry.valid_data_length < entry.size
+              ...(validShort(entry.valid_data_length, entry.size)
                 ? [["raw", "Download raw (past valid data length)", "cdexp cat --raw: the clusters past the valid data length as stored on disk"]]
                 : []),
               ...(entry.dedup && "recalled" in entry.dedup && entry.dedup.recalled.length > 0

@@ -56,7 +56,7 @@ const CONTAINER = /\.(zip|7z|rar|r00|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|cab|jar|apk
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { ContextMenuAt, type MenuPoint } from "./ContextMenu";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
-import { displayName, fsLabel, formatBytes, formatCount, parentPath, printable, streamNoun } from "./format";
+import { displayName, exactSize, fsLabel, formatBytes, formatCount, parentPath, printable, streamNoun } from "./format";
 
 export interface FolderTabState {
   id: string;
@@ -610,7 +610,7 @@ export function FolderView(props: Props) {
               <span>
                 {formatCount(selectedEntries.length)} selected
                 {selectedEntries.every((e) => e.kind !== "dir") &&
-                  `, ${formatBytes(selectedEntries.reduce((s, e) => s + (e.size ?? 0), 0))}`}
+                  `, ${formatBytes(Number(selectedEntries.reduce((s, e) => s + (exactSize(e.size) ?? 0n), 0n)))}`}
               </span>
             )}
           </>
