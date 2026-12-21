@@ -256,7 +256,7 @@ text) had these already. Left:
   `fromtimestamp`: 15 of 78 commits on 2026-12-19 were security-review follow-ups of those patterns. Next.
 - [ ] Split cdexp/ops.py (15,004 lines) and cli.py (8,921) into a module per analysis, a group at a time, no
   behaviour change.
-  Started 2026-12-21: cdexp/analyses/ (linuxsoftware: webapps, packages; macos: seven; winexec: prefetch, execution; winshell: lnk, jumplists, shellbags, recent; linuxfs: six; mail: mail, mail-diff; winapps: six; linuxsys: text-logs, logins, installs, persistence), ops re-exporting the
+  Started 2026-12-21: cdexp/analyses/ (linuxsoftware: webapps, packages; macos: seven; winexec: prefetch, execution; winshell: lnk, jumplists, shellbags, recent; linuxfs: six; mail: mail, mail-diff; winapps: six; linuxsys: text-logs, logins, installs, persistence; records: evtx, pcap, browser-history), ops re-exporting the
   names; tools/split_ops.py moves a group.
 - [x] An index on file names (done 2026-12-19: exact 353 ms -> under 1 ms, prefix 96 -> under 1 on W10's 268,816
   entries; suffix and middle matches still scan).
