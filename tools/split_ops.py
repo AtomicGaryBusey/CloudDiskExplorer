@@ -61,20 +61,20 @@ def through_ops(path: Path) -> list[str]:
     imported = [a.name for node in tree.body if isinstance(node, ast.ImportFrom) and node.level == 2
                 and node.module == "ops" for a in node.names]
     defined = {name for node in tree.body for name in top_names(node)}
-    inside = sorted(name for name in defined & patched
-                    if any(name in used_names(node) for node in tree.body if name not in top_names(node)))
-    if inside:
-        sys.exit(f"{path.name}: a test patches ops.{inside[0]}, which this module uses itself: move it back")
-    rewrite = sorted(set(imported) & patched)
+    inside = {name for name in defined & patched
+              if any(name in used_names(node) for node in tree.body if name not in top_names(node))}
+    rewrite = sorted((set(imported) | inside) & patched)
     if not rewrite:
         return []
+    if "from .. import ops as _ops" in text:
+        text = text.replace("\n\nfrom .. import ops as _ops\n", "\n", 1)    # added once, below
     lines = text.split("\n")
     edits = []
     previous = None
     import_rows = {node.lineno for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == "ops"}
     for tok in tokenize.generate_tokens(io.StringIO(text).readline):
         if tok.type == tokenize.NAME and tok.string in rewrite and tok.start[0] not in import_rows \
-                and not (previous is not None and previous.string == "."):
+                and not (previous is not None and previous.string in (".", "def", "class")):
             edits.append(tok.start)
         if tok.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
             previous = tok
@@ -108,9 +108,10 @@ def main(module: str, doc: str, runs: list[str]) -> None:
             for owner in top_names(node) or ["<statement>"]:
                 users.setdefault(name, set()).add(owner)
     moving = set(runs)
+    held = patched_names()                   # a helper a test patches on ops stays there, called through ops
     while True:                              # helpers and constants only the moving code uses
         grown = {name for name, owners in users.items()
-                 if name in by_name and name not in moving and owners <= moving
+                 if name in by_name and name not in moving and name not in held and owners <= moving
                  and (name.isupper() or name.startswith("_")) and len(top_names(by_name[name])) == 1}
         if not grown:
             break
@@ -127,13 +128,9 @@ def main(module: str, doc: str, runs: list[str]) -> None:
                 outside.append(name)
             if re.search(rf"setattr\(\s*ops\s*,\s*[\"']{re.escape(name)}[\"']", text):
                 patched.add(name)
-    # A name a test patches on ops may move only where every use of it stays in ops (re-exported there, the
-    # patch replaces what those uses look up); used inside the moving code, the patch would no longer reach it
-    for name in sorted(patched):
-        inside = [n for n in moving if n != name and name in used_names(by_name[n])]
-        if inside:
-            sys.exit(f"a test monkeypatches ops.{name}, which {', '.join(sorted(inside))} (moving) uses: not moved")
-    exported = sorted(set(runs) | set(outside))
+    # a moving name a test patches on ops is re-exported there, and the moved code's own uses of it are looked up
+    # through ops (through_ops), as they were: the patch reaches them
+    exported = sorted(set(runs) | set(outside) | patched)
     needs = set()
     for node in nodes:
         needs |= used_names(node)

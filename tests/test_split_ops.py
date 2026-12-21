@@ -28,6 +28,13 @@ def test_no_moved_module_takes_a_patched_name_from_ops_by_value():
             if isinstance(node, ast.ImportFrom) and node.module == "ops" and node.level == 2:
                 wrong += [f"{path.name}: {a.name}" for a in node.names if a.name in patched]
     assert not wrong, f"imported by value, so a test's patch on ops cannot reach them: {wrong}"
+    # a patched name the module defines itself is called through ops there too (run_mail_diff's run_mail)
+    for path in sorted((ROOT / "cdexp" / "analyses").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        defined = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)} & patched
+        for node in tree.body:
+            calls = {c.func.id for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+            assert not calls & defined, f"{path.name}: {sorted(calls & defined)} called directly, past a test's patch"
 
 
 def test_every_moved_run_function_is_still_reached_through_ops():
