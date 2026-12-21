@@ -1,0 +1,126 @@
+"""Move a group of analyses out of cdexp/ops.py into cdexp/analyses/MODULE.py, with no change of behaviour (the owner's
+lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time).
+
+    python tools/split_ops.py MODULE "docstring" run_a run_b ...
+
+Moves each named top-level function, and every constant and private helper of ops that only the moving code uses
+(found from the syntax tree, to a fixed point). The new module imports what the moved code still needs from ops;
+relative imports inside it gain a level. ops re-exports, at its end, the run functions and every moved name anything
+outside ops refers to as `ops.NAME` (cdexp, tests, tools). Refuses, changing nothing, when a test monkeypatches a
+moving name on ops (the patch would no longer reach the moved code) or when the module exists already.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OPS = ROOT / "cdexp" / "ops.py"
+
+
+def top_names(node) -> list[str]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.Assign):
+        return [t.id for t in node.targets if isinstance(t, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [node.target.id]
+    return []
+
+
+def used_names(node) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def main(module: str, doc: str, runs: list[str]) -> None:
+    target = ROOT / "cdexp" / "analyses" / f"{module}.py"
+    if target.exists():
+        sys.exit(f"{target} exists already")
+    src = OPS.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    body = tree.body
+    by_name = {name: node for node in body for name in top_names(node)}
+    missing = [r for r in runs if r not in by_name]
+    if missing:
+        sys.exit(f"not in ops: {missing}")
+    users: dict[str, set[str]] = {}          # name -> top-level names whose node uses it
+    for node in body:
+        for name in used_names(node):
+            for owner in top_names(node) or ["<statement>"]:
+                users.setdefault(name, set()).add(owner)
+    moving = set(runs)
+    while True:                              # helpers and constants only the moving code uses
+        grown = {name for name, owners in users.items()
+                 if name in by_name and name not in moving and owners <= moving
+                 and (name.isupper() or name.startswith("_")) and len(top_names(by_name[name])) == 1}
+        if not grown:
+            break
+        moving |= grown
+    nodes = sorted({id(by_name[n]): by_name[n] for n in moving}.values(), key=lambda n: n.lineno)
+    outside = []
+    for path in list((ROOT / "cdexp").rglob("*.py")) + list((ROOT / "tests").rglob("*.py")) + \
+            list((ROOT / "tools").glob("*.py")):
+        if path == OPS or path == target:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name in moving:
+            if re.search(rf"\bops\.{re.escape(name)}\b", text):
+                outside.append(name)
+            if re.search(rf"setattr\(\s*ops\s*,\s*[\"']{re.escape(name)}[\"']", text):
+                sys.exit(f"{path.relative_to(ROOT)} monkeypatches ops.{name}: not moved")
+    exported = sorted(set(runs) | set(outside))
+    needs = set()
+    for node in nodes:
+        needs |= used_names(node)
+    module_names = set(by_name) | {(a.asname or a.name).split(".")[0] for node in body
+                                   if isinstance(node, (ast.Import, ast.ImportFrom)) for a in node.names}
+    needs = sorted((needs & module_names) - moving)
+    lines = src.split("\n")
+    spans = []
+    for node in nodes:
+        start = node.lineno - 1
+        while start > 0 and lines[start - 1].startswith("#"):      # its comment above it goes with it
+            start -= 1
+        if getattr(node, "decorator_list", None):
+            start = min(start, node.decorator_list[0].lineno - 1)
+        spans.append((start, node.end_lineno))
+    blocks = ["\n".join(lines[a:b]) for a, b in spans]
+    text = "\n\n\n".join(blocks)
+    text = re.sub(r"^(\s*)from \. import ", r"\1from .. import ", text, flags=re.M)
+    text = re.sub(r"^(\s*)from \.(\w)", r"\1from ..\2", text, flags=re.M)
+    imports, from_ops = [], []
+    import_nodes = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    for name in needs:
+        node = by_name.get(name)
+        if node is not None:
+            from_ops.append(name)
+            continue
+        for imp in import_nodes:
+            for alias in imp.names:
+                if (alias.asname or alias.name).split(".")[0] == name:
+                    if isinstance(imp, ast.ImportFrom):
+                        source = ("." * (imp.level + 1 if imp.level else 0)) + (imp.module or "")
+                        imports.append(f"from {source} import {alias.name}"
+                                       + (f" as {alias.asname}" if alias.asname else ""))
+                    else:
+                        imports.append(f"import {alias.name}" + (f" as {alias.asname}" if alias.asname else ""))
+    head = [f'"""{doc}"""', "", "from __future__ import annotations", ""] + sorted(set(imports))
+    if from_ops:
+        head.append(f"from ..ops import ({', '.join(from_ops)})")
+    target.write_text("\n".join(head) + "\n\n\n" + text.rstrip("\n") + "\n", encoding="utf-8")
+    for a, b in reversed(spans):
+        del lines[a:b]
+    out = re.sub(r"\n{4,}", "\n\n\n", "\n".join(lines)).rstrip("\n")
+    out += (f"\nfrom .analyses.{module} import ({', '.join(exported)})  # noqa: E402,F401\n")
+    OPS.write_text(out, encoding="utf-8")
+    print(f"moved {len(moving)} names to cdexp/analyses/{module}.py: {', '.join(sorted(moving))}")
+    print(f"ops re-exports: {', '.join(exported)}")
+    print(f"from ops: {', '.join(from_ops) or '-'}; imports: {'; '.join(sorted(set(imports))) or '-'}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
+    main(sys.argv[1], sys.argv[2], sys.argv[3:])
