@@ -160,7 +160,7 @@ wait (`ee6ecaef`), two sweep checks (`5a763c44`, `7c5eb939`) and an inner disk's
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,866 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 612 of 612 | 3.11 to 3.14: 191 passed each; locked and unpinned installs passed | 51 min |
 | Windows 11 x64, Azure VM (25H2, D16as_v7, Credential Guard on; stock: no 7-Zip, a non-admin account) | 1 | `tools/ci.py run --jobs 5` | 4,861 passed, 0 failed, 0 errors, 53 skipped (the same by script as its `02975175` run, the three "needs 7-Zip" among them), 0 ResourceWarnings | 15 reports, all met or partly met | 612 of 612 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 76 min |
 | Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, in a worktree at the commit, before the tag; the tag's signature then verified there as naming that commit | 4,864 passed, 0 failed | as reported: passed | as reported: passed | as reported: passed | 32 min |
-| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run`, in a clean worktree at the tag (its signature verified), Postgres, network tests, PhotoRec | 4,864 passed, 0 failed, 0 errors, 42 skipped (the same 42), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261220`'s | 612 of 612 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 190 passed each; both installs passed | 103 min |
 
 **Windows x64 tier 1 ran on the Azure VM, not the laptop.** The laptop's slot was taken by another project's nightly
 build until 09:10 PST; the VM, a tier 1 Windows x64 machine since `stable-20261220`, ran it instead, and the laptop's
