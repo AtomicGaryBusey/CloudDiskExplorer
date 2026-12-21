@@ -272,9 +272,9 @@ export interface UnlockRequest {
 
 type UnlockMethod = "keyvault" | "file" | "secret";
 
-const MAX_KEY_FILE = 64 * 1024; // the server's limit, decoded
+export const MAX_KEY_FILE = 64 * 1024; // the server's limit, decoded
 
-async function fileToBase64(file: File): Promise<string> {
+export async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

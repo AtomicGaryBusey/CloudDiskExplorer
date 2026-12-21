@@ -3,6 +3,7 @@ import { Fragment, useState } from "react";
 import { DataUsage16Regular, DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
 import { api, ApiError, encryptionName, isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
+import { fileToBase64, MAX_KEY_FILE } from "./Dialogs";
 import { formatBytes, formatCount, fsLabel, printable } from "./format";
 
 interface Props {
@@ -179,19 +180,29 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
  *  `cdexp unlock NAME -v image` does. The password is sent once and never shown or kept here after the request. */
 function ImageUnlock({ name, message, onUnlocked }: { name: string; message: string; onUnlocked: () => void }) {
   const [password, setPassword] = useState("");
+  const [keyFile, setKeyFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const submit = async () => {
+  // a password, or an encrypted AFF4 container's certificate private key, which the server takes as keyfile_base64
+  // and only a key file can give (the engineering review's D-823: only a password was offered)
+  const submit = async (withFile = false) => {
     setBusy(true);
     setError(null);
     try {
-      await api.unlockImage(name, password);
+      if (withFile && keyFile) {
+        if (keyFile.size > MAX_KEY_FILE) throw new Error(`the key file must be at most ${MAX_KEY_FILE / 1024} KiB`);
+        await api.unlockImage(name, { keyfile_base64: await fileToBase64(keyFile) });
+      } else {
+        await api.unlockImage(name, { password });
+      }
       setPassword("");
+      setKeyFile(null);
       onUnlocked();
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
       const shown = text.charAt(0).toUpperCase() + text.slice(1);   // server messages start in lower case
-      setError(e instanceof ApiError && e.code === "bad_key" ? `${shown}. Check the password and try again.` : shown);
+      setError(e instanceof ApiError && e.code === "bad_key"
+        ? `${shown}. Check the ${withFile ? "key file" : "password"} and try again.` : shown);
     } finally {
       setBusy(false);
     }
@@ -219,6 +230,21 @@ function ImageUnlock({ name, message, onUnlocked }: { name: string; message: str
         </Field>
         <Button type="submit" appearance="primary" icon={<LockOpen16Regular />} disabled={!password || busy}>
           {busy ? "Checking…" : "Unlock"}
+        </Button>
+      </form>
+      <form
+        style={{ display: "flex", gap: 8, alignItems: "end", maxWidth: 520, marginTop: 12 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (keyFile && !busy) submit(true);
+        }}
+      >
+        <Field label="Or a key file: an AFF4 container's certificate private key (PEM)" style={{ flex: 1 }}>
+          <input type="file" aria-label="Key file" disabled={busy}
+                 onChange={(e) => setKeyFile(e.target.files?.[0] ?? null)} />
+        </Field>
+        <Button type="submit" icon={<LockOpen16Regular />} disabled={!keyFile || busy}>
+          Unlock with key file
         </Button>
       </form>
     </div>
