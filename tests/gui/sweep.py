@@ -304,14 +304,21 @@ class Sweep:
         page.get_by_text("inner.zip", exact=True).first.click(button="right")
         page.wait_for_timeout(300)
         page.get_by_role("menuitem", name="Open inside").first.click()
-        page.wait_for_timeout(2500)
+        # waited for, not timed: on a cold Windows VM (Defender scanning) the inner disk's index had not even started
+        # within fixed waits of 2.5 s and 3 s (Windows x64's Azure VM run of 02975175)
         build = page.get_by_role("button", name="Build index")
-        if build.count():
+        inside = page.get_by_text("inside", exact=True)
+        deadline = time.time() + 30
+        while time.time() < deadline and not build.count() and not inside.count():
+            page.wait_for_timeout(250)
+        if build.count() and not inside.count():
             build.first.click()
-            page.wait_for_timeout(3000)
+        deadline = time.time() + 60
+        while time.time() < deadline and not inside.count():
+            page.wait_for_timeout(250)
         self.shot(page, "open-inside")
         self.record("viewer", "Open inside opens an archive in the folder as a disk, its files listed",
-                    page.get_by_text("inside", exact=True).count() > 0)
+                    inside.count() > 0)
         other = page.get_by_role("treeitem", name=re.compile("^Other disks"))
         if other.count() and other.first.get_attribute("aria-expanded") == "false":
             other.first.locator("> div").first.click()
