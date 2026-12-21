@@ -143,6 +143,31 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261221: 04e5a866 (named 2026-12-21)
+
+The nineteenth named build, the second of the daily rhythm, named on my own judgment under the owner's standing word
+of 2026-12-19. 91 commits after `stable-20261220`: the rest of the MCP server's round r1221, the fixes for the RTX
+laptop's evening run (`_static` refusing a NUL before resolving, git output read as UTF-8 in `tools/changelog.py` and
+`tools/release.py`, the timestamp ESS binding taken as v2/SHA-2 only), every remaining low of the 2026-12-15
+engineering review (tsp chain checks, 4Kn GPT, `exactSize` as BigInt, the CSV button's BOM, the ImageUnlock key
+file and the rest), PPMd without 7-Zip on Windows named in the error and skipped in tests, the GUI sweep run against
+its own checkout, and two raw caps moved to `bounded`. Not in it, and on `main` after it: the sweep's Open-inside
+wait (`ee6ecaef`), two sweep checks (`5a763c44`, `7c5eb939`) and an inner disk's job titles (`7b9044a4`, `1b83e435`,
+`ffd9f3be`). Commit `04e5a866105e8cb5a6f88eb186fc3730483c90d8`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run`, parts one after another | 4,866 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 612 of 612 | 3.11 to 3.14: 191 passed each; locked and unpinned installs passed | 51 min |
+| Windows 11 x64, Azure VM (25H2, D16as_v7, Credential Guard on; stock: no 7-Zip, a non-admin account) | 1 | `tools/ci.py run --jobs 5` | 4,861 passed, 0 failed, 0 errors, 53 skipped (the same by script as its `02975175` run, the three "needs 7-Zip" among them), 0 ResourceWarnings | 15 reports, all met or partly met | 612 of 612 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 76 min |
+| Linux ARM64 (the ZGX, Ubuntu 24.04) | 2 | `tools/ci.py run`, in a worktree at the commit | 4,864 passed, 0 failed | as reported: passed | as reported: passed | as reported: passed | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+
+**Windows x64 tier 1 ran on the Azure VM, not the laptop.** The laptop's slot was taken by another project's nightly
+build until 09:10 PST; the VM, a tier 1 Windows x64 machine since `stable-20261220`, ran it instead, and the laptop's
+run was cancelled before it started. The VM is the stricter of the two (stock Windows, no 7-Zip, non-admin).
+
+Not verified: what no run covered (the cloud commands against live accounts).
+
 ### stable-20261220: 1872f0db (named 2026-12-20, tag object `dfe06c61`)
 
 The eighteenth named build, the first of the daily rhythm (the owner's choice of 2026-12-19), named on my own
