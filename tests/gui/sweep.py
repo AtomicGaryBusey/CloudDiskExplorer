@@ -340,6 +340,16 @@ class Sweep:
         page.get_by_text("ea.txt", exact=True).first.click()
         page.wait_for_timeout(800)
         self.shot(page, "properties-file")
+        # Alt+Left and Alt+Right move through the active tab's history and are kept from the browser, where Alt+Left is
+        # Back and would leave the app (the engineering review's D-820): a cancelable keydown the app handles comes
+        # back defaultPrevented
+        kept = page.evaluate("""() => ["ArrowLeft", "ArrowRight"].map((key) => {
+            const event = new KeyboardEvent("keydown", {key, altKey: true, cancelable: true, bubbles: true});
+            window.dispatchEvent(event);
+            return event.defaultPrevented;
+        })""")
+        self.record("folder", "Alt+Left and Alt+Right stay in the app (the browser's Back and Forward kept out)",
+                    kept == [True, True], str(kept))
 
     def step_search(self, page):
         self.open_volume(page, "meta")
