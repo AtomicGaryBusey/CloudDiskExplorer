@@ -474,18 +474,24 @@ Evidence (run, case, call numbers) is in the MCP session's score, section 4b. Do
 answer wording (fcf73865), grep progress and cancel (35055cfe), STORE#IDENTIFIER with a long store path (11640546);
 next: text-logs "message repeated N times", the clock windows' shifts onto browser, Prefetch and evtx times.
 
-- [ ] ext: slack rows in `ls` still read as another file's; `ext-deleted` grouping by inode, or excluding by uid.
-- [ ] IE `browser-history`: each visit appears twice (local and UTC); `:Host:` rows add noise.
-- [ ] Windows: `launched` merges copies by name and cuts names; `recycle-bin`'s contents_sha256 null for an item still
-  present; `exif` gives no source path; `usb` does not join device names to LNK volume serials; `ps-history` repeats
-  Prefetch times on every line; `journal` placeholder swaps; Dhcp 1007's adapter; a list for `diff --under`.
-- [ ] USB/exFAT: the default `diff` reports moves as added; Sent mail with attachments null and no reason; `doc-meta`
-  says "main text is empty" beside 7 words; macOS-written access times.
-- [ ] FAT/UDF/raw: EWF media type 0x11 unnamed; `fat-orphans`' contiguity assumed; `nonzero-map` runs against listed
-  partitions; `doc-meta` reusing a recovery job; UDF root times null.
-- [ ] Linux: `kern.log` boots have no year; (done 2026-12-21: `info` and `volinfo` name a Linux swap area, describe_swap) a swap volume shows fs_type null with no word; `persistence`'s modified
-  range; `webapps` not linked to access-log requests.
-- [ ] pcap: the capturing interface, and a link from the gateway MAC to the wireless BSSID.
+Checked against the code on 2026-12-21: most were fixed in later rounds and never ticked here.
+
+- [x] ext: slack rows in `ls` (646480f9, fb7916ed); `ext-deleted`'s inode grouping and reallocated blocks (6178e3b7).
+- [x] IE `browser-history`: a visit in two containers is one (1bd04b11); `:Host:` records are kind host (a1efd1ed, 880a9a0e).
+- [x] Windows: `launched` per path (r1218's per_path); `recycle-bin`'s contents_sha256 note (b0d80289); `usb` and LNK
+  volume pairing (23ed1c08); `ps-history`'s Prefetch times (92c4e04f, 83a8f8a4); Dhcp 1007's adapter (b52033e8,
+  d30c4f6f); `journal`'s records as fields (c7e95fc1); `diff --under` (cli: `--under PATH`).
+- [x] USB/exFAT: `diff`'s made-and-moved files (`stable-20261220`); Sent mail's attachments unknown said;
+  `doc-meta`'s text outside the main text (20335ce3, 0c493599); macOS-written access times (zoneofrecord).
+- [x] FAT/UDF/raw: EWF media type 0x11 named as unnamed, never guessed (r1204, r1205); `fat-orphans`' contiguity said
+  as an assumption; `nonzero-map` (0feb6a51) and UDF (3643cf18); `doc-meta`'s recovered files (d486c1f5).
+- [x] Linux: `kern.log` years by wtmp's boots (8923f8fd, 981f87c7, a3d56656); a swap volume named (0176218a);
+  `persistence`'s web roots (742cb06e).
+- [x] pcap: the capturing interfaces' addresses (pcapng if_name); a flow's MAC that a remembered network has (cb785c75).
+- [ ] `webapps` not linked to access-log requests: still open (an application's rows name no request in the server's
+  access logs).
+- [ ] `exif` "gives no source path": its `file` column is the path read; what the round asked for beyond that (an
+  image's origin inside an archive or a copy?) is to be checked against the MCP session's score, section 4b.
 
 ## Python versions (from a work Mac's deploy, 2026-12-03; fixed 2026-12-14)
 
