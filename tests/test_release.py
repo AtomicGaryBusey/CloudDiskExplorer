@@ -976,3 +976,34 @@ def test_another_principals_ml_dsa_signer_listed_first_does_not_move_the_pairing
     path.write_text(_json.dumps({**real, "signers": [other, ours]}), encoding="utf-8")
     found = R.pq_signers(path)
     assert found["fingerprints"] == [ours["fingerprint"]] and len(found["keys"]) == 1
+
+
+def test_the_build_hook_removes_its_record_folder_once_the_wheel_is_written(monkeypatch):
+    """The engineering review's D-705: the wheel hook wrote _build.json into tempfile.mkdtemp() and never removed it,
+    one folder per build. finalize removes it once the wheel is written."""
+    import importlib.util
+    import sys
+    import types
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    base = type("BuildHookInterface", (), {})
+    for name in ("hatchling", "hatchling.builders", "hatchling.builders.hooks", "hatchling.builders.hooks.plugin"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    interface = types.ModuleType("hatchling.builders.hooks.plugin.interface")
+    interface.BuildHookInterface = base
+    monkeypatch.setitem(sys.modules, "hatchling.builders.hooks.plugin.interface", interface)
+    spec = importlib.util.spec_from_file_location("hatch_build_under_test", root / "hatch_build.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    from cdexp import about
+
+    monkeypatch.setattr(about, "commit", lambda: "0" * 40)
+    hook = module.CustomBuildHook()
+    hook.target_name, hook.root = "wheel", str(root)
+    data = {"force_include": {}}
+    hook.initialize("1.0", data)
+    (written,) = data["force_include"]
+    assert Path(written).is_file() and Path(written).name == "_build.json"
+    hook.finalize("1.0", data, "dist/x.whl")
+    assert not Path(written).parent.exists()

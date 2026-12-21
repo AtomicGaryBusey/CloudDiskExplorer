@@ -24,6 +24,17 @@ class CustomBuildHook(BuildHookInterface):
         found = commit()
         if found is None:
             return
-        record = Path(tempfile.mkdtemp()) / "_build.json"
+        # its folder remembered and removed once the wheel is written (finalize): one was left per build before
+        # (the engineering review's D-705)
+        self._record_dir = Path(tempfile.mkdtemp())
+        record = self._record_dir / "_build.json"
         record.write_text(json.dumps({"commit": found, "dirty": checkout_dirty(root)}), encoding="utf-8")
         build_data["force_include"][str(record)] = "cdexp/_build.json"
+
+    def finalize(self, version, build_data, artifact_path):
+        import shutil
+
+        folder = getattr(self, "_record_dir", None)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+            self._record_dir = None
