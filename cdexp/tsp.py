@@ -243,8 +243,12 @@ def verify_token(token: bytes, digest: bytes, nonce: int, roots: list | None = N
         # the signed ESS signing-certificate attribute names this certificate by its hash, so another certificate
         # with the same issuer and serial cannot stand in for it (RFC 3161 2.4.1 requires the attribute; RFC 5816
         # allows its v2; the engineering review's D-202)
-        said("its signed attributes name this certificate (ESS signing-certificate)",
-             _ess_binds(attrs, cert.public_bytes(_der())))
+        bound = _ess_binds(attrs, cert.public_bytes(_der()))
+        said("its signed attributes name this certificate (ESS signing-certificate)", bound,
+             "" if bound is not None else "only the SHA-1 form (ESSCertID v1): not checked, as this module holds to "
+                                           "SHA-2 (signingCertificateV2 is)")
+        if bound is None:
+            checks[-1] = (checks[-1][0], None, checks[-1][2])
         said("its signed attributes name a TSTInfo and its digest",
              _oid(attrs.get(ATTR_CONTENT_TYPE, b"\x00")) == TST_INFO and
              attrs.get(ATTR_MESSAGE_DIGEST) == hashlib.new(dalg, tst).digest())
@@ -319,11 +323,14 @@ def _leaf_ok(cert) -> bool:
     return not _unprocessed_critical(cert)
 
 
-def _ess_binds(attrs: dict, cert_der: bytes) -> bool:
+def _ess_binds(attrs: dict, cert_der: bytes) -> bool | None:
     """Whether the signed attributes' ESS signing-certificate names `cert_der` by its hash: signingCertificateV2's
-    first ESSCertIDv2 (hashAlgorithm SHA-256 by default, or SHA-384 or SHA-512), else signingCertificate's first
-    ESSCertID (SHA-1). Absent, or shaped otherwise, is False."""
-    for oid, default in ((ATTR_SIGNING_CERT_V2, "sha256"), (ATTR_SIGNING_CERT, "sha1")):
+    first ESSCertIDv2 (hashAlgorithm SHA-256 by default, or SHA-384 or SHA-512). None where only signingCertificate
+    (v1, SHA-1) is there: not checked, as this module uses SHA-2 alone (test_legacy_hashes; Windows ARM64's evening
+    run of 3885abf2 found the SHA-1 use). Absent, or shaped otherwise, is False."""
+    if attrs.get(ATTR_SIGNING_CERT_V2) is None and attrs.get(ATTR_SIGNING_CERT) is not None:
+        return None
+    for oid, default in ((ATTR_SIGNING_CERT_V2, "sha256"),):
         body = attrs.get(oid)
         if body is None:
             continue

@@ -13,7 +13,7 @@ CALL = re.compile(r"hashlib\.(?:md5|sha1)\(|hashlib\.new\(")
 FORMAT_CRYPTO = {("archive/crypto.py", 4), ("applecrypt.py", 1), ("ad1.py", 1)}
 # hashlib.new("sha512_256") (ZFS), and a timestamp token's digest, whose name only tsp.DIGESTS gives (SHA-2 alone):
 # not MD5 or SHA-1
-OTHER = {("zfs/blkptr.py", 1), ("tsp.py", 1)}
+OTHER = {("zfs/blkptr.py", 1), ("tsp.py", 2)}     # tsp.py: the token's digest and its ESS v2 hash, SHA-2 both
 
 
 def test_every_md5_and_sha1_that_identifies_data_says_it_is_not_for_security():
@@ -40,3 +40,9 @@ def test_the_timestamp_digest_is_only_ever_sha2():
     from cdexp import tsp
 
     assert set(tsp.DIGESTS.values()) <= {"sha256", "sha384", "sha512"}
+    # the ESS signing-certificate hash too: v2's algorithm from DIGESTS or SHA-256, and v1 (SHA-1) never computed
+    # (Windows ARM64's evening run of 3885abf2 found a SHA-1 use there)
+    import inspect
+
+    source = inspect.getsource(tsp._ess_binds)
+    assert "sha1" not in source.replace("SHA-1", "") and '"sha256"' in source

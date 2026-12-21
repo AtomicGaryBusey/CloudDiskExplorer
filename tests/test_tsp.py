@@ -167,8 +167,8 @@ def test_the_chain_and_the_signer_are_held_to_what_rfc_3161_and_5280_ask():
     v2 = tsp._enc(0x30, tsp._enc(0x30, tsp._enc(0x04, hashlib.sha256(der).digest())))
     assert tsp._ess_binds({tsp.ATTR_SIGNING_CERT_V2: v2}, der)
     assert not tsp._ess_binds({tsp.ATTR_SIGNING_CERT_V2: v2}, b"another certificate")
-    v1 = tsp._enc(0x30, tsp._enc(0x30, tsp._enc(0x04, hashlib.sha1(der).digest())))
-    assert tsp._ess_binds({tsp.ATTR_SIGNING_CERT: v1}, der) and not tsp._ess_binds({}, der)
+    # v1 (SHA-1) alone: not checked (None), as this module holds to SHA-2; neither: False
+    assert tsp._ess_binds({tsp.ATTR_SIGNING_CERT: b"any"}, der) is None and tsp._ess_binds({}, der) is False
     result = tsp.verify_token(_token("rsa"), DIGEST, _nonce(), [ROOT])
     assert ("its signed attributes name this certificate (ESS signing-certificate)", True, "") in result["checks"]
     assert any(d == "revocation is not checked (no CRL or OCSP is fetched)" for _, _, d in result["checks"])
