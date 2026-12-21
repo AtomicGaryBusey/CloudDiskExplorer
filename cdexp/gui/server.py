@@ -53,7 +53,7 @@ from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import AT_LABEL
-from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
+from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
                     hold_secret, iso_time, release_secret, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
@@ -962,7 +962,8 @@ class App:
                         if state.index_job == job.id:
                             state.index_job = None
 
-            job = self.jobs.start("index", f"Index {name} / {label}", work, disk=name, volume=label)
+            job = self.jobs.start("index", f"Index {inner_title(name, state.disk_state.source)} / {label}", work,
+                                  disk=name, volume=label)
             state.index_job = job.id
             return {"job": job.to_json()}
 

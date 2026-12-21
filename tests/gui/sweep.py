@@ -319,6 +319,10 @@ class Sweep:
         self.shot(page, "open-inside")
         self.record("viewer", "Open inside opens an archive in the folder as a disk, its files listed",
                     inside.count() > 0)
+        # its jobs named by its file and where it was, as the tree names it, never by its hash (the saved name)
+        self.record("viewer", "the inner disk's index job is titled by its file, not its hash",
+                    page.get_by_text(re.compile(r"^Index inner\.zip \(inside ")).count() > 0
+                    and page.get_by_text(re.compile(r"^Index inner-[0-9a-f]+ /")).count() == 0)
         other = page.get_by_role("treeitem", name=re.compile("^Other disks"))
         if other.count() and other.first.get_attribute("aria-expanded") == "false":
             other.first.locator("> div").first.click()

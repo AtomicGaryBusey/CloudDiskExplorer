@@ -1346,7 +1346,8 @@ def test_an_index_job_that_ends_at_once_leaves_no_stale_id(monkeypatch):
     from cdexp.gui import server as gui_server
 
     state = SimpleNamespace(index_job=None, fs_lock=threading.RLock(), is_indexed=lambda: False,
-                            open_volume=lambda: SimpleNamespace(fs_type=None))
+                            open_volume=lambda: SimpleNamespace(fs_type=None),
+                            disk_state=SimpleNamespace(source="/cases/d.img"))
     app = gui_server.App.__new__(gui_server.App)
     app.lock = threading.Lock()
     app.volume = lambda name, label: state
@@ -1423,3 +1424,16 @@ def test_storage_keys_are_read_and_changed_under_the_lock():
             assert not done.is_set()                  # waiting on the lock
         assert done.wait(2)
     assert app.held_keys() == ([], [])
+
+
+def test_an_inner_disks_job_is_titled_by_its_file_and_where_it_was():
+    """TODO (the owner's GUI requests of 2026-12-18): Activities titled an inner disk's jobs by its saved name, only a
+    hash ("Index inner-48e9bbdb4e5b / 0"); the tree names it by its file and where it was. A job's title does too,
+    with no secret of the outer source in it."""
+    from cdexp.gui.state import inner_title
+
+    assert inner_title("inner-1a2b", "inner:/cases/meta.img#0:/inner.zip") == "inner.zip (inside meta.img)"
+    assert inner_title("inner-9f", "inner:inner:/x/a.e01#1:/vm.vmdk#0:/docs.zip") == "docs.zip (inside vm.vmdk)"
+    shown = inner_title("inner-3c", "inner:https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=SECRET#1:/a/b.zip")
+    assert shown == "b.zip (inside d.vhd)"          # no SAS token, host, account or container (commit security review)
+    assert inner_title("meta", "/cases/meta.img") == "meta"                    # any other disk: its saved name
