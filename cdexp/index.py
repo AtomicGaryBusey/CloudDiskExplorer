@@ -294,6 +294,10 @@ class Index:
         return sorted(rows, key=lambda row: (row["deleted"], row["ref"]))   # as the other lookups order them
 
     def lookup_ref(self, ref: int):
+        # past SQLite's 64-bit integers no entry has the ref: not found, never an OverflowError (the engineering
+        # review's D-802: @N with N past 2^63-1)
+        if not -(1 << 63) <= ref < (1 << 63):
+            return None
         return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
 
     def children(self, path: str, include_deleted: bool = True, limit: int | None = None, offset: int = 0):

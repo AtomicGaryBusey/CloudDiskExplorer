@@ -1310,3 +1310,15 @@ def test_static_files_answer_bad_paths_heads_and_missing_assets_rightly(server, 
     monkeypatch.setattr(gui_server, "STATIC", tmp_path / "unbuilt")
     response, body = server.request("HEAD", "/", token=False)
     assert response.status == 503 and body == b""
+
+
+
+def test_a_ref_past_sqlites_integers_is_not_found(tmp_path):
+    """The engineering review's D-802: @N past 2^63-1 reached SQLite, which raised OverflowError; no entry has it."""
+    from cdexp.index import Index
+
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 5, 0)])
+    ix._finish({})
+    assert ix.lookup_ref(5)["path"] == "/" and ix.lookup_ref(1 << 63) is None and ix.lookup_ref(-(1 << 64)) is None
