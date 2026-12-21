@@ -349,7 +349,18 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
             unread.append(log["path"])
             continue
         try:
-            raw = b"".join(files.stream(reader.volume, reader.disk, log))[:budget + 1]
+            # read no more than the budget: a planted log of any size costs at most that (the commit security
+            # review of 74041888: the whole file was joined before the cut)
+            chunks, held = [], 0
+            for chunk in files.stream(reader.volume, reader.disk, log):
+                chunks.append(chunk[:budget + 1 - held])
+                held += len(chunks[-1])
+                if held > budget:
+                    break
+            raw = b"".join(chunks)
+            if held > budget:
+                reader.notes.append(f"{log['path']}: read to the {MAX_ACCESS_BYTES}-byte limit of access logs, the "
+                                    "rest not counted")
             data = textlogs.decompress(raw, log["name"])[:budget]
         except Exception as exc:
             reader.notes.append(f"{log['path']}: not read: {str(exc)[:200]}")

@@ -198,3 +198,27 @@ def test_with_no_access_log_the_requests_are_unknown_not_zero(tmp_path, monkeypa
     drupal = next(r for r in result.rows if r["folder"] == "/var/www/html/jabc")
     assert drupal["url"] == "/jabc" and drupal["requests"] is None
     assert any(n.startswith("no access log in /var/log/apache2") for n in result.notes)
+
+
+def test_an_access_log_is_read_no_further_than_the_budget(tmp_path, monkeypatch):
+    """The commit security review of 74041888: the whole log was joined before the byte limit cut it. The stream is
+    now left once the budget is read, and a note says the rest was not counted."""
+    line = b'10.0.0.5 - - [05/Oct/2019:13:17:48 +0000] "GET /jabc/ HTTP/1.1" 200 5\n'
+    contents = {"/etc/apache2/sites-enabled/000-default.conf": APACHE_SITE,
+                "/var/www/html/jabc/includes/bootstrap.inc": DRUPAL, "/var/log/apache2/access.log": b""}
+    session = _session(tmp_path, monkeypatch, contents)
+    pulled = []
+
+    def stream(volume, disk, row, **_):
+        if row["path"] != "/var/log/apache2/access.log":
+            yield contents[row["path"]]
+            return
+        for _ in range(1000):          # 1000 chunks of 100 lines on offer; the budget holds 3 lines
+            pulled.append(1)
+            yield line * 100
+    monkeypatch.setattr(files, "stream", stream)
+    monkeypatch.setattr(webapps, "MAX_ACCESS_BYTES", len(line) * 3)
+    result = ops.run_webapps(session, types.SimpleNamespace(), lambda m: None)
+    drupal = next(r for r in result.rows if r["folder"] == "/var/www/html/jabc")
+    assert drupal["requests"] == 3 and len(pulled) == 1
+    assert any("read to the" in n and "rest not counted" in n for n in result.notes)
