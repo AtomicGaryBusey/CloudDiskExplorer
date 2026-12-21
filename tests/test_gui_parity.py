@@ -808,3 +808,23 @@ def test_a_jobs_chunks_not_decoded_are_counted_as_a_field():
             f"Security.evtx chunk 9: {evtx.UNDECODED_MARK} (KeyError); the records after it ...", "another note"]
     assert run(said)["chunks_not_decoded"] == 2
     assert "chunks_not_decoded" not in run(["another note"])
+
+
+def test_the_download_buttons_csv_has_a_bom_and_its_provenance_hashes_those_bytes(gui):
+    """The engineering review's D-1001 (owner's choice 2026-12-20): a CSV the GUI's Download button saves starts with
+    UTF-8's byte order mark, so Excel reads it (as the CLI's -o), asked for with bom=1; its provenance hashes those
+    same bytes. Without the flag (the API's and the MCP server's downloads) nothing changes."""
+    import hashlib
+
+    job = _run(gui, "ntfs-slack", "index-slack", {"path": "/big"})
+    plain = _saved(gui, job, "csv")
+    ticket = gui.json("POST", f"/api/jobs/{job['id']}/result-ticket", {"format": "csv"}, expect=201)["ticket"]
+    response, marked = gui.request("GET", f"/api/jobs/{job['id']}/result/download?ticket={ticket}&bom=1", token=False)
+    assert response.status == 200 and marked == "\ufeff".encode() + plain and not plain.startswith(b"\xef\xbb\xbf")
+    with_bom = gui.json("GET", f"/api/jobs/{job['id']}/result/provenance?format=csv&bom=1")
+    without = gui.json("GET", f"/api/jobs/{job['id']}/result/provenance?format=csv")
+    assert (with_bom["sha256"], with_bom["size"]) == (hashlib.sha256(marked).hexdigest(), len(marked))
+    assert (without["sha256"], without["size"]) == (hashlib.sha256(plain).hexdigest(), len(plain))
+    ticket = gui.json("POST", f"/api/jobs/{job['id']}/result-ticket", {"format": "json"}, expect=201)["ticket"]
+    _, as_json = gui.request("GET", f"/api/jobs/{job['id']}/result/download?ticket={ticket}&bom=1", token=False)
+    assert not as_json.startswith(b"\xef\xbb\xbf")                     # a CSV's only

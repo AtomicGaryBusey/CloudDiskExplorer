@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from .. import __version__, applesparse, cli, files, optional, parallels, private, zoneofrecord
 from ..index import build_index
 from .export import collect_targets, export
-from .analysis import Analyses, clean_stale_results
+from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import AT_LABEL
 from .state import (fs_locked, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
@@ -2898,7 +2898,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(201, app.analyses.issue_ticket(job_id, self._body()))
             case ("GET", "jobs", job_id, "result", "provenance"):
                 # NAME.provenance.json for a result downloaded in `format` (the CLI's OUTPUT.provenance.json)
-                return self._json(200, self.app.analyses.provenance(job_id, query.get("format", "csv")))
+                return self._json(200, self.app.analyses.provenance(job_id, query.get("format", "csv"),
+                                                                    query.get("bom") == "1"))
             case ("GET", "jobs", job_id, "result", "download"):
                 return self._result_download(job_id, query)
             case ("POST", "disks", name, "locate"):
@@ -3261,6 +3262,8 @@ class Handler(BaseHTTPRequestHandler):
             first = next(chunks, b"") if self.command != "HEAD" else b""
         except Exception as exc:
             raise ApiError(500, f"cannot write the result: {scrub(exc)}", "internal") from None
+        if fmt == "csv" and query.get("bom") == "1" and self.command != "HEAD":
+            first = CSV_BOM + first     # the Download button's CSV, for Excel (D-1001)
         self._stream(content_type, {"Content-Disposition": disposition, "Cache-Control": "no-store"}, first, chunks)
 
     def _stream(self, content_type, extra, first, chunks):

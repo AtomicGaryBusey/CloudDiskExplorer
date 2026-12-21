@@ -252,6 +252,12 @@ def phase_of(message: str) -> dict | None:
             "part": part["part"] if part else None}
 
 
+# A CSV the GUI's own Download button saves starts with UTF-8's byte order mark, so Excel reads it as UTF-8, as the
+# CLI's -o does (the owner's choice of 2026-12-14, extended to the button 2026-12-20, D-1001); the API's and the MCP
+# server's downloads, which programs parse, stay plain UTF-8
+CSV_BOM = "\ufeff".encode("utf-8")
+
+
 def results_dir() -> Path:
     path = cli.CONFIG / "gui" / "results"
     private.mkdir(path)
@@ -1328,7 +1334,7 @@ class Analyses:
         parts = [job.meta.get("analysis") or "result", job.meta.get("disk") or "", job.meta.get("volume") or ""]
         return "-".join(p for p in parts if p) + "." + EXTENSIONS[fmt]
 
-    def provenance(self, job_id: str, fmt: str) -> dict:
+    def provenance(self, job_id: str, fmt: str, bom: bool = False) -> dict:
         """What NAME.provenance.json says of a result downloaded in `fmt`, as the CLI's OUTPUT.provenance.json does of
         an --output file (cli.provenance_of): the analysis, the volumes it read, the build, and the SHA-256 and size of
         the download, from the stored result rendered again (the same bytes a download of it gives)."""
@@ -1342,6 +1348,9 @@ class Analyses:
             raise ApiError(400, f"format must be one of {', '.join(stored.result.formats)}", "bad_request")
         job = self.app.jobs.get(job_id)
         digest, size = hashlib.sha256(), 0
+        if bom and fmt == "csv":            # the Download button's bytes, BOM first (D-1001): the hash is of those
+            digest.update(CSV_BOM)
+            size += len(CSV_BOM)
         for chunk in stored.result.render(fmt, stored.rows()):
             data = chunk.encode("utf-8")
             digest.update(data)
