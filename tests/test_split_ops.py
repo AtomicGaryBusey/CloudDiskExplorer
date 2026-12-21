@@ -25,7 +25,9 @@ def test_no_moved_module_takes_a_patched_name_from_ops_by_value():
     for path in sorted((ROOT / "cdexp" / "analyses").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "ops" and node.level == 2:
+            # from ops, or from another moved module (ops re-exports its names, and tests patch them on ops)
+            if isinstance(node, ast.ImportFrom) and node.level == 2 and (node.module == "ops"
+                                                                          or (node.module or "").startswith("analyses.")):
                 wrong += [f"{path.name}: {a.name}" for a in node.names if a.name in patched]
     assert not wrong, f"imported by value, so a test's patch on ops cannot reach them: {wrong}"
     # a patched name the module defines itself is called through ops there too (run_mail_diff's run_mail)

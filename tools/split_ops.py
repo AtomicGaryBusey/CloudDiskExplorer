@@ -158,7 +158,9 @@ def main(module: str, doc: str, runs: list[str]) -> None:
     import_nodes = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom))]
     for name in needs:
         node = by_name.get(name)
-        if node is not None:
+        moved_before = any(isinstance(imp, ast.ImportFrom) and (imp.module or "").startswith("analyses.")
+                           and any((al.asname or al.name) == name for al in imp.names) for imp in import_nodes)
+        if node is not None or moved_before:     # one moved before is taken through ops, where tests patch it
             from_ops.append(name)
             continue
         for imp in import_nodes:
