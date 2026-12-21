@@ -71,6 +71,8 @@ export interface FolderTabState {
 interface Props {
   tab: FolderTabState;
   active: boolean;
+  /** Changes when an index job ends or a volume is unlocked (App's reloadKey): the listing is read again. */
+  reloadKey?: number;
   volumeInfo: VolumeInfo | undefined;
   jobs: Job[];
   findLimit: number;
@@ -177,9 +179,15 @@ export function FolderView(props: Props) {
     [jobs, tab.disk, tab.volume],
   );
   const notIndexed = error?.code === "not_indexed";
+  // read again when an index job ends or a volume is unlocked (App's reloadKey), whatever the listing showed: a
+  // rebuild, or an unlock after a 423 "locked", left it stale until the user moved (the engineering review's D-821).
+  // Not on the first render, which loads already
+  const seenReload = useRef(props.reloadKey);
   useEffect(() => {
-    if (notIndexed && indexJob?.status === "done") load();
-  }, [notIndexed, indexJob?.status, load]);
+    if (props.reloadKey === seenReload.current) return;
+    seenReload.current = props.reloadKey;
+    load();
+  }, [props.reloadKey, load]);
 
   const source = search ? search.entries : entries ?? [];
   const rows = useMemo(() => {

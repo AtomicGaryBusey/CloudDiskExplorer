@@ -161,7 +161,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       },
     );
     return cols.map((c) => ({ ...c, width: widths[c.id] ?? c.width }));
-  }, [showPath, widths]);
+  }, [showPath, widths, fsType]); // fsType: the stream noun changes once an unlock shows the file system (D-821)
 
   useLayoutEffect(() => {
     const el = scroller.current;

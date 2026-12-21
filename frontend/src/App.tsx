@@ -678,6 +678,7 @@ function Explorer() {
                     <FolderView
                       tab={t}
                       active={t.id === activeId}
+                      reloadKey={reloadKey}
                       volumeInfo={(() => {
                         const s = diskInfo[t.disk];
                         return s && s !== "loading" && !("error" in s)
