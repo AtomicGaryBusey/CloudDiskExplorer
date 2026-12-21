@@ -19,6 +19,43 @@ import io
 
 from . import seeking
 
+# Disk images and containers by their own signatures, for a file whose name does not say what it is (a renamed archive
+# or image: the GUI offers Open inside by name, and by these from the viewer's first bytes). (offset, bytes, what).
+IMAGE_SIGNATURES = [
+    (0, b"EVF\x09\x0d\x0a\xff\x00", "EWF image (E01)"),
+    (0, b"EVF2\x0d\x0a\x81\x00", "EWF2 image (Ex01)"),
+    (0, b"LVF\x09\x0d\x0a\xff\x00", "EWF logical evidence (L01)"),
+    (0, b"vhdxfile", "VHDX image"),
+    (0, b"conectix", "VHD image"),
+    (0, b"KDMV", "VMDK image"),
+    (0, b"# Disk DescriptorFile", "VMDK descriptor"),
+    (0, b"QFI\xfb", "QCOW image"),
+    (0x40, b"\x7f\x10\xda\xbe", "VDI image"),
+    (512, b"EFI PART", "disk image (GPT)"),
+    (0x8001, b"CD001", "ISO 9660 image"),
+]
+ARCHIVE_TYPES = ("ZIP archive", "7-Zip archive", "RAR archive", "gzip data", "bzip2 data", "xz data", "Zstandard data",
+                 "Cabinet archive", "tar archive")
+
+
+def openable_as(head: bytes) -> str | None:
+    """What a file's first bytes say it is, where that is something cdexp opens inside (an archive or a disk image),
+    or None. Formats known only from their end (a fixed VHD's footer, a DMG's koly block) are not seen here; a ZIP
+    package (Office, JAR, APK) counts, as it is browsed as a ZIP."""
+    from . import filetype
+
+    for offset, magic, what in IMAGE_SIGNATURES:
+        if head[offset:offset + len(magic)] == magic:
+            return what
+    found = filetype.identify(lambda offset, length: head[offset:offset + length], len(head))
+    if found and (found["type"] in ARCHIVE_TYPES or "zip" in found["extensions"]
+                  or found["type"].startswith(("Office Open XML", "OpenDocument", "Java archive", "Android"))):
+        return found["type"]
+    if len(head) >= 512 and head[510:512] == b"\x55\xaa" and any(head[446 + 16 * n + 4] for n in range(4)) \
+            and all(head[446 + 16 * n] in (0, 0x80) for n in range(4)):
+        return "disk image (MBR)"          # a partition table: each entry's boot flag 0 or 0x80, one typed
+    return None
+
 
 def split_outer(source: str) -> tuple[str, str]:
     """(outer source, "[VOLUME:]PATH") of an inner: source, at the last "#" that a path follows ("/..." or

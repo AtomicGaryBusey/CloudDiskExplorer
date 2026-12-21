@@ -3146,6 +3146,12 @@ class Handler(BaseHTTPRequestHandler):
                 note = self._reused_note(state, volume, entry)
                 raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}" + (f"; {note}" if note else ""),
                                "read_failed") from None
+        if getattr(self, "_view_headers", None) and not stream:
+            # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
+            # content, not only by a name (a renamed archive or image)
+            from .. import inner
+
+            told["X-Cdexp-Openable"] = quote(inner.openable_as(first) or "", safe=" ()")
         # Sent with the volume's lock released, each later chunk read with it held: the lock was held while every
         # chunk was written, so a slow or stalled client (up to REQUEST_SECONDS) held up every other request that
         # needs the volume (the engineering review's D-814). No Content-Length, so a file whose recorded size is

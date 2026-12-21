@@ -61,11 +61,13 @@ function sizeText(n: number): string {
   return n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MiB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${n} bytes`;
 }
 
-export function FileViewer({ disk, volume, entry, onClose, notify }: {
+export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside }: {
   disk: string;
   volume: string;
   entry: Entry;
   onClose: () => void;
+  /** Open the file as a disk (Open inside), offered when its first bytes say cdexp can, whatever its name. */
+  onOpenInside?: () => void;
   notify: (text: string, kind: "error" | "info") => void;
 }) {
   const ext = extensionOf(entry.name);
@@ -150,6 +152,10 @@ export function FileViewer({ disk, volume, entry, onClose, notify }: {
             )}
           </DialogContent>
           <DialogActions>
+            {viewed?.openableAs && onOpenInside && !entry.stream && (
+              <Button data-testid="viewer-open-inside" title={`Its first bytes are those of a ${viewed.openableAs}`}
+                onClick={onOpenInside}>Open inside ({viewed.openableAs})</Button>
+            )}
             <Button onClick={download}>Download</Button>
             <Button appearance="primary" onClick={onClose}>Close</Button>
           </DialogActions>

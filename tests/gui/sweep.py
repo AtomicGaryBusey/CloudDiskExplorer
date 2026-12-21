@@ -160,6 +160,7 @@ class Sweep:
             with zipfile.ZipFile(nested, "w") as inner:
                 inner.writestr("inside/hello.txt", "found inside the inner zip\n")
             z.writestr("inner.zip", nested.getvalue())
+            z.writestr("records.dat", nested.getvalue())    # the same archive renamed: offered by its content
         self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text(encoding="utf-8"))["password"]
         self.chain = (chain / "child" / newest, chain / "vms")
         return {"meta": str(img / "ntfs-meta.img"), "history": str(img / "history.vhd"), "emoji": str(img / "emoji.img"),
@@ -298,6 +299,23 @@ class Sweep:
         self.record("viewer", "another file is shown as hex and ASCII",
                     hexed.count() == 1 and hexed.inner_text().startswith("00000000  00 01 02 03"))
         self.shot(page, "viewer-hex")
+        plain_offer = dialog.get_by_test_id("viewer-open-inside").count()
+        dialog.get_by_role("button", name="Close").click()
+        # a renamed archive: not offered by its name, offered by its first bytes in the viewer (TODO, the owner's GUI
+        # requests of 2026-12-18)
+        page.get_by_text("records.dat", exact=True).first.click(button="right")
+        page.wait_for_timeout(300)
+        by_name = page.get_by_role("menuitem", name="Open inside").count()
+        page.keyboard.press("Escape")
+        dialog = view("records.dat")
+        offer = dialog.get_by_test_id("viewer-open-inside")
+        deadline = time.time() + 10
+        while time.time() < deadline and not offer.count():
+            page.wait_for_timeout(200)
+        self.record("viewer", "a renamed archive is offered Open inside by its content in the viewer, not by its name",
+                    by_name == 0 and offer.count() == 1 and "(ZIP archive)" in offer.inner_text()
+                    and plain_offer == 0)
+        self.shot(page, "viewer-open-inside-by-content")
         dialog.get_by_role("button", name="Close").click()
         # Open inside (the owner's request of 2026-12-18): an archive in the folder opened as a disk of its own, its
         # tab opened, the tree naming it by the file and where it was

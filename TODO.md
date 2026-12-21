@@ -236,7 +236,7 @@ text) had these already. Left:
 - [ ] An encrypted APFS or ZFS volume found at an offset (at:OFFSET), opened and unlocked as one: today at:OFFSET
   gets no file-system tree, so the CLI and GUI unlock it as BitLocker or LUKS only (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
-- [ ] Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
+- [x] (done 2026-12-21: the viewer offers it by the first bytes, inner.openable_as) Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
   command line's `inner:`. A content check (file-types) could offer it for any file.
 - [ ] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format.
 

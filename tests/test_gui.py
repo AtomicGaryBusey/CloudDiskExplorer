@@ -1275,8 +1275,9 @@ def test_the_file_viewer_route(server, fat_image, env):
     assert response.status == 200 and len(raw) == 1 << 20
     assert response.headers["X-Cdexp-Size"] == str(3 * 1024 * 1024 + 123)
     assert response.headers["X-Cdexp-View-Cap"] == str(1 << 20) and response.headers["X-Cdexp-View-Cut"] == "1"
-    _, whole = server.request("GET", vol_url("t", label, "download", path=big["path"]))
-    assert raw == whole[:1 << 20]
+    assert response.headers["X-Cdexp-Openable"] == ""        # its first bytes are no archive or disk image
+    shown, whole = server.request("GET", vol_url("t", label, "download", path=big["path"]))
+    assert raw == whole[:1 << 20] and "X-Cdexp-Openable" not in shown.headers     # said by the viewer only
     record = (folder / case.RECORD).read_text(encoding="utf-8")
     assert any("GET view" in line and hashlib.sha256(raw).hexdigest() in line for line in record.splitlines())
     assert server.json("GET", vol_url("t", label, "view", path=big["path"], offset="5"), expect=400)

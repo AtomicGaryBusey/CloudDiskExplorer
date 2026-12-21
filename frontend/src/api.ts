@@ -883,6 +883,8 @@ export interface Viewed {
   size: number;
   cap: number;
   cut: boolean;
+  /** What the first bytes say the file is, where cdexp opens it inside (an archive or a disk image): "" otherwise. */
+  openableAs: string;
 }
 
 /** A file's first bytes for the viewer (GET .../view, recorded in an open case as "GET view"). A known-bad file asks
@@ -913,6 +915,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       size: Number(response.headers.get("X-Cdexp-Size") ?? "0"),
       cap: Number(response.headers.get("X-Cdexp-View-Cap") ?? "0"),
       cut: response.headers.get("X-Cdexp-View-Cut") === "1",
+      openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
     };
   };
   try {

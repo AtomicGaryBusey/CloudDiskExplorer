@@ -603,7 +603,9 @@ export function FolderView(props: Props) {
         </ContextMenuAt>
         {viewing && (
           <FileViewer disk={tab.disk} volume={tab.volume} entry={viewing} onClose={() => setViewing(null)}
-            notify={(text, kind) => notify(text, kind)} />
+            notify={(text, kind) => notify(text, kind)}
+            onOpenInside={props.onOpenInside ? () => { const file = viewing; setViewing(null); props.onOpenInside?.(file); }
+              : undefined} />
         )}
       </div>
       <div className="statusbar" role="status">
