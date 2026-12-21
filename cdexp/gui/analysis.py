@@ -291,8 +291,14 @@ class StoredResult:
             for _ in range(offset, stop):
                 yield json.loads(fh.readline())
 
-    def delete(self) -> None:
-        self.path.unlink(missing_ok=True)
+    def delete(self) -> bool:
+        """Remove the rows' file; False where it could not be (Windows refuses while a page of it is being read,
+        WinError 32): the caller tries again later, never fails over it (the engineering review's D-812)."""
+        try:
+            self.path.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
 
 
 
@@ -308,6 +314,7 @@ class Analyses:
     def __init__(self, app):
         self.app = app
         self.results: dict[str, StoredResult] = {}
+        self.undeleted: list[StoredResult] = []      # rows' files a delete could not remove yet (D-812)
         self.tickets: dict[str, tuple[float, str, str]] = {}
         self.lock = threading.Lock()
 
@@ -1358,11 +1365,15 @@ class Analyses:
         with self.lock:
             for job_id in job_ids:
                 stored = self.results.pop(job_id, None)
-                if stored is not None:
-                    stored.delete()
+                if stored is not None and not stored.delete():
+                    # held open (a page being read, on Windows): tried again at close, and a server's leftovers are
+                    # removed at the next start (clean_stale_results) if that fails too
+                    self.undeleted.append(stored)
 
     def close(self) -> None:
         self.forget(list(self.results))
+        with self.lock:
+            self.undeleted = [stored for stored in self.undeleted if not stored.delete()]
 
 
 def _pid_alive(pid: int) -> bool:

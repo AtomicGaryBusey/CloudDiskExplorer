@@ -1359,3 +1359,34 @@ def test_an_index_job_that_ends_at_once_leaves_no_stale_id(monkeypatch):
     assert registry.get(job_id).status == "error" and state.index_job is None
     state.index_job = "no-such-job"                  # cleared from the list since: a new build starts
     assert app.start_index("d", "0", {})["job"]["id"] != "no-such-job"
+
+
+def test_a_result_file_held_open_neither_fails_forget_nor_stays(monkeypatch):
+    """The engineering review's D-812: on Windows, deleting a result while a page of it is read raises PermissionError
+    (WinError 32), which path.unlink(missing_ok=True) does not catch, so DELETE /api/jobs failed. forget goes on,
+    and the file is tried again at close."""
+    from types import SimpleNamespace
+
+    from cdexp.gui import analysis
+
+    analyses = analysis.Analyses.__new__(analysis.Analyses)
+    analyses.__init__(SimpleNamespace())
+    tries = []
+
+    class Held:
+        def __init__(self, free_at):
+            self.free_at = free_at
+
+        def delete(self):
+            tries.append(self)
+            return len(tries) >= self.free_at
+    held, free = Held(free_at=3), Held(free_at=1)
+    analyses.results = {"1": held, "2": free}
+    analyses.forget(["1", "2"])                      # held: refused; free: gone; neither raises
+    assert analyses.results == {} and analyses.undeleted == [held]
+    analyses.close()                                  # tried again, and gone
+    assert analyses.undeleted == [] and tries.count(held) == 2
+    # the real file: an OSError from unlink is a False, not a raise
+    stored = analysis.StoredResult.__new__(analysis.StoredResult)
+    stored.path = SimpleNamespace(unlink=lambda missing_ok: (_ for _ in ()).throw(PermissionError(32, "in use")))
+    assert stored.delete() is False
