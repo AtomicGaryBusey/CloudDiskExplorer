@@ -3296,20 +3296,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, raw):
         path = unquote(raw).lstrip("/") or "index.html"
-        target = (STATIC / path).resolve()
         root = STATIC.resolve()
-        if not target.is_relative_to(root) or not target.is_file():
+        try:
+            target = (STATIC / path).resolve()
+            asset = target.is_relative_to(root) and target.is_file()
+        except (ValueError, OSError):
+            # a path no file system takes (a NUL in it): a 400, not a dropped connection, as this runs outside
+            # _dispatch's own guard (the engineering review's D-802)
+            body = b"cdexp gui: not a path\n"
+            self._headers(400, "text/plain; charset=utf-8", length=len(body))
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        if not asset:
             target = root / "index.html"  # single-page app: unknown paths get the shell
             if not target.is_file():
                 body = b"cdexp gui: the frontend is not built (see frontend/README.md)\n"
                 self._headers(503, "text/plain; charset=utf-8", length=len(body))
-                return self.wfile.write(body)
+                if self.command != "HEAD":                  # a HEAD's answer has no body (D-802)
+                    self.wfile.write(body)
+                return
         data = target.read_bytes()
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if content_type.startswith("text/") or target.suffix in (".js", ".json", ".svg"):
             content_type = {".js": "text/javascript", ".json": "application/json",
                             ".svg": "image/svg+xml"}.get(target.suffix, content_type) + "; charset=utf-8"
-        cache = "public, max-age=31536000, immutable" if "/assets/" in f"/{path}" else "no-store"
+        # immutable only for an asset itself served: the shell sent for a missing /assets/x.js is not one (D-802)
+        cache = "public, max-age=31536000, immutable" if asset and "/assets/" in f"/{path}" else "no-store"
         self._headers(200, content_type, {"Cache-Control": cache, "Content-Security-Policy": CSP}, len(data))
         if self.command != "HEAD":
             self.wfile.write(data)

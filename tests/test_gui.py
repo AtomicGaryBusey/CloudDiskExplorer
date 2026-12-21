@@ -1288,3 +1288,25 @@ def test_the_file_viewer_route(server, fat_image, env):
             "too_large_to_view"
     finally:
         gui_settings.VIEWER_MAX = monkey
+
+
+def test_static_files_answer_bad_paths_heads_and_missing_assets_rightly(server, tmp_path, monkeypatch):
+    """The engineering review's D-802: a NUL in a static path (GET /%00) dropped the connection, as _static runs
+    outside _dispatch's guard; the 503 for an unbuilt frontend wrote its body on HEAD too; and a missing /assets/x.js
+    got the page shell marked immutable for a year. Now: a 400; no body on HEAD; the shell is never immutable."""
+    from cdexp.gui import server as gui_server
+
+    response, body = server.request("GET", "/%00", token=False)
+    assert response.status == 400 and body == b"cdexp gui: not a path\n"
+    built = tmp_path / "static"
+    (built / "assets").mkdir(parents=True)
+    (built / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (built / "assets" / "app.js").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(gui_server, "STATIC", built)
+    response, _ = server.request("GET", "/assets/app.js", token=False)
+    assert response.status == 200 and "immutable" in response.getheader("Cache-Control")
+    response, body = server.request("GET", "/assets/missing.js", token=False)
+    assert response.status == 200 and body == b"<!doctype html>" and response.getheader("Cache-Control") == "no-store"
+    monkeypatch.setattr(gui_server, "STATIC", tmp_path / "unbuilt")
+    response, body = server.request("HEAD", "/", token=False)
+    assert response.status == 503 and body == b""
