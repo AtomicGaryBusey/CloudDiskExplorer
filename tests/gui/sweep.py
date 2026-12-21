@@ -519,7 +519,7 @@ class Sweep:
             self.record("unlocks", "a local LUKS volume's dialog starts at its passphrase",
                         page.get_by_role("radio", name="Passphrase").is_checked())
             page.get_by_role("dialog").locator("input[type=password]").first.fill(LUKS_PASSPHRASE)
-            page.get_by_role("dialog").get_by_role("button", name="Unlock").click()
+            page.get_by_role("dialog").get_by_role("button", name="Unlock", exact=True).click()
             page.wait_for_timeout(3000)
         self.record("unlocks", "LUKS unlocks", page.get_by_text(re.compile("LUKS \\(unlocked")).count() > 0)
         page.goto(self.url)
@@ -531,7 +531,7 @@ class Sweep:
             page.wait_for_timeout(700)
             self.shot(page, "archive-password")
             page.get_by_role("dialog").get_by_role("textbox").first.fill(ARCHIVE_PASSWORD)
-            page.get_by_role("dialog").get_by_role("button", name="Unlock").click()
+            page.get_by_role("dialog").get_by_role("button", name="Unlock", exact=True).click()
             page.wait_for_timeout(2500)
         self.record("unlocks", "the archive opens with its password", page.get_by_text("opened with the saved password").count() > 0)
         page.goto(self.url)
@@ -540,12 +540,16 @@ class Sweep:
         field = page.get_by_label("Image password")
         if field.count():
             self.shot(page, "image-locked")
+            # a key file can be given too: an encrypted AFF4 container's certificate private key (D-823)
+            self.record("unlocks", "a locked image offers a key file as well as a password",
+                        page.get_by_role("button", name="Unlock with key file").count() > 0
+                        and page.get_by_label("Key file").count() > 0)
             field.fill("wrong-guess")
-            page.get_by_role("button", name="Unlock").click()
+            page.get_by_role("button", name="Unlock", exact=True).click()
             page.wait_for_timeout(1500)
             self.record("unlocks", "a wrong image password is refused", page.get_by_text("does not unlock this image").count() > 0)
             field.fill(self.image_password)
-            page.get_by_role("button", name="Unlock").click()
+            page.get_by_role("button", name="Unlock", exact=True).click()
             page.wait_for_timeout(3000)
         self.shot(page, "image-unlocked")
         self.record("unlocks", "the encrypted DMG unlocks", page.get_by_text("encrypted (AES-256)").count() > 0)
@@ -559,7 +563,7 @@ class Sweep:
         if field.count():
             self.shot(page, "qcow-locked")
             field.fill(self.qcow_password)
-            page.get_by_role("button", name="Unlock").click()
+            page.get_by_role("button", name="Unlock", exact=True).click()
             try:            # the LUKS key derivation takes seconds, by design
                 page.get_by_text(re.compile("LUKS-encrypted")).first.wait_for(timeout=60000)
             except Exception:
@@ -632,11 +636,11 @@ class Sweep:
         self.record("apfs-unlock", "its dialog asks for a password or recovery key, nothing else",
                     dialog.get_by_text("Unlock APFS volume").count() > 0 and dialog.get_by_role("radio").count() == 0)
         dialog.locator("input[type=password]").first.fill("wrong-guess")
-        dialog.get_by_role("button", name="Unlock").click()
+        dialog.get_by_role("button", name="Unlock", exact=True).click()
         page.wait_for_timeout(1500)
         self.record("apfs-unlock", "a wrong password is refused", dialog.get_by_text("does not unlock").count() > 0)
         dialog.locator("input[type=password]").first.fill(self.apfs_password)
-        dialog.get_by_role("button", name="Unlock").click()
+        dialog.get_by_role("button", name="Unlock", exact=True).click()
         page.wait_for_timeout(2500)
         self.shot(page, "apfs-unlocked")
         self.record("apfs-unlock", "the volume unlocks and opens", page.get_by_text("unlocked with the saved password").count() > 0)
@@ -1291,7 +1295,7 @@ class Sweep:
             self.open_disk(page, disk)
             if disk == "bundle" and page.get_by_label("Image password").count():
                 page.get_by_label("Image password").fill(self.image_password)
-                page.get_by_role("button", name="Unlock").click()
+                page.get_by_role("button", name="Unlock", exact=True).click()
                 page.wait_for_timeout(3000)
             self.shot(page, f"disk-{disk}")
             clipped = page.locator(".volumes-table").first.evaluate(
