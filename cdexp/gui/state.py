@@ -774,22 +774,28 @@ MAX_KEY_TEXT = 1024          # passphrases and recovery passwords, in characters
 
 
 def inner_title(name: str, source: str) -> str:
-    """How a disk is named in a job's title: an image or archive opened inside another (inner:OUTER#VOLUME:PATH) by
+    """How a disk is named in a job's title: an image or archive opened inside another (inner:OUTER#[VOLUME:]PATH) by
     its file's name and the file it was inside, since its saved name is only a hash ("inner-1a2b..."); any other disk
-    by its saved name. The outer is named by its file alone: no query (a SAS token), host or folder of a URL."""
-    if not source.startswith("inner:") or "#" not in source:
+    by its saved name. A job's title goes further than the tree (the job list, the MCP server, logs), so an outer read
+    from a URL is named "a URL", never by its host, folders or file (the commit security reviews of this change); the
+    source is split as inner.py splits it, so a "#" in a file's name does not move the boundary."""
+    if not source.startswith("inner:"):
         return name
-    from .. import cli
-
-    outer, _, where = source[len("inner:"):].rpartition("#")
-    path = where.split(":", 1)[1] if ":" in where else where
+    from ..inner import split_outer
 
     def base(p: str) -> str:
         return p.replace("\\", "/").rsplit("/", 1)[-1] or p
-    # the outer named by its file alone, never a URL's host or folders (an account, a container): a job's title goes
-    # further than the tree, to the job list, the MCP server and logs (the commit security review of this change)
-    where_from = base(outer.rpartition("#")[2]) if outer.startswith("inner:") else base(cli._describe(outer))
-    return f"{base(path)} (inside {where_from})"
+
+    def file_of(selector: str) -> str:
+        return base(selector.split(":", 1)[1] if ":" in selector and not selector.startswith("/") else selector)
+    outer, selector = split_outer(source)
+    if outer.startswith("inner:"):
+        where_from = file_of(split_outer(outer)[1])
+    elif outer.lower().startswith(("http://", "https://")):
+        where_from = "a URL"
+    else:
+        where_from = base(outer)
+    return f"{file_of(selector)} (inside {where_from})"
 
 class DiskState:
     def __init__(self, name: str, source: str, disk, library: "Library | None" = None):
