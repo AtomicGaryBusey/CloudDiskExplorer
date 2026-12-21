@@ -50,11 +50,14 @@ export function GcpPanel({
   jobs,
   onStarted,
   notify,
+  onDisksChanged,
 }: {
   width: number;
   jobs: Job[];
   onStarted: (job: Job) => void;
   notify: (message: string, intent?: "success" | "error" | "info") => void;
+  /** The saved disks changed (a cleanup forgets the disks it deleted): the app lists them again. */
+  onDisksChanged?: () => void;
 }) {
   const [projects, setProjects] = useState<GcpProject[] | null>(null);
   const [project, setProject] = useState("");
@@ -81,6 +84,7 @@ export function GcpPanel({
     if (!id) return true;
     setLoading(true);
     setResources(null);
+    setLeftovers([]);       // never the previous project's beside this one, after a failed listing (D-819)
     setNote(null);
     try {
       setResources((await api.gcpResources(id)).resources);
@@ -225,6 +229,7 @@ export function GcpPanel({
                   notify(`Deleted ${deleted.length} leftover reader disk(s)`, "success");
                   loadOpened();
                   loadResources(project);
+                  onDisksChanged?.();     // the cleanup forgot the deleted disks' saved names too (D-819)
                 } catch (e) {
                   setError(errorText(e));
                 } finally {

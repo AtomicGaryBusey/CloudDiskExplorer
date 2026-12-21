@@ -65,6 +65,7 @@ export function AwsPanel({
     setLoading(true);
     setResources(null);
     setIdentity(null);
+    setListedRegion(null);  // a failed load names no region from the one before (D-819)
     try {
       const me = await api.awsIdentity(p, r);
       setIdentity(me);

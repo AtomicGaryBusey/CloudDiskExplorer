@@ -565,6 +565,7 @@ function Explorer() {
               track(job);
             }}
             notify={notify}
+            onDisksChanged={loadDisks}
           />
           </PanelBoundary>
         ) : sidebar === "aws" ? (
