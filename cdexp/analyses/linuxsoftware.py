@@ -4,8 +4,10 @@ serves, their URLs and requests) and `packages` (dpkg's and apt's logs and statu
 
 from __future__ import annotations
 
+from .. import ops as _ops
+
 from .. import cli
-from ..ops import Result, _read_capped, _simple_result
+from ..ops import Result, _simple_result
 
 
 WEBAPP_COLUMNS = ["application", "version", "folder", "root", "named_by", "marker", "marker_modified", "note", "url",
@@ -96,7 +98,7 @@ def run_packages(session, opts, log) -> Result:
                 if path.endswith("/Packages"):
                     problems.append(f"{path}: rpm's Berkeley DB package database is not read (rpmdb.sqlite is)")
                     continue
-                data = _read_capped(session, row, packages.MAX_LOG)
+                data = _ops._read_capped(session, row, packages.MAX_LOG)
                 if name == "status":
                     was = bool(row["deleted"])          # a deleted status: what it said, never what is installed now
                     found = ({"action": ("installed when this deleted status was written" if was else "installed now")

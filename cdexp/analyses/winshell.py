@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from .. import ops as _ops
+
 from .. import cli
 from .. import registry
 from collections import Counter
 import json
-from ..ops import (JUMPLIST_COLUMNS, LINK_COLUMNS, LNK_ANYWHERE, LNK_COLUMNS, LNK_FOLDERS_SHOWN, RECENT_COLUMNS, Result, SHELLBAG_COLUMNS, _artifact_files, _ns_text, _read_capped, _simple_result)
+from ..ops import (JUMPLIST_COLUMNS, LINK_COLUMNS, LNK_ANYWHERE, LNK_COLUMNS, LNK_FOLDERS_SHOWN, RECENT_COLUMNS, Result, SHELLBAG_COLUMNS, _ns_text, _simple_result)
 
 
 def run_recent(session, opts, log) -> Result:
@@ -212,7 +214,7 @@ def run_lnk(session, opts, log) -> Result:
     every = bool(getattr(opts, "all", False))
     if every and opts.path:
         raise SystemExit("lnk: give PATHs or --all, not both")
-    found, missing = _artifact_files(session, opts, LNK_ANYWHERE if every else shortcuts.USER_SHORTCUTS, is_lnk)
+    found, missing = _ops._artifact_files(session, opts, LNK_ANYWHERE if every else shortcuts.USER_SHORTCUTS, is_lnk)
     # What was covered, and with the default how many shortcuts lie elsewhere (Desktop, Start Menu, NetHood, ...),
     # by folder, so a reader knows what was left out (the MCP server's round r1110: the Hacking Case's 13 elsewhere)
     elsewhere: Counter = Counter()
@@ -228,7 +230,7 @@ def run_lnk(session, opts, log) -> Result:
         for (path, _deleted), row in sorted(found.items()):
             data = None
             try:
-                data = _read_capped(session, row, shortcuts.MAX_LNK)
+                data = _ops._read_capped(session, row, shortcuts.MAX_LNK)
                 link = shortcuts.parse_lnk(data)
                 note = "; ".join(link.problems) or None
             except Exception as exc:
@@ -282,7 +284,7 @@ def run_jumplists(session, opts, log) -> Result:
     DestList record (entry number, MRU position, last access, pin, access count) and its shortcut."""
     from .. import shortcuts
 
-    found, missing = _artifact_files(session, opts, shortcuts.JUMPLISTS,
+    found, missing = _ops._artifact_files(session, opts, shortcuts.JUMPLISTS,
                                      lambda name: shortcuts.jumplist_kind(name) is not None)
     log(f"reading {len(found)} jump list file(s)")
     problems = []
@@ -296,7 +298,7 @@ def run_jumplists(session, opts, log) -> Result:
             app_id = name.split(".", 1)[0].lower()
             told = []
             try:
-                data = _read_capped(session, row, shortcuts.MAX_JUMPLIST)
+                data = _ops._read_capped(session, row, shortcuts.MAX_JUMPLIST)
                 if kind == "automatic":
                     version, items = shortcuts.read_automatic(data, told)
                 else:
@@ -357,7 +359,7 @@ def run_shellbags(session, opts, log) -> Result:
         lower = name.lower()
         return "ntuser" if lower == "ntuser.dat" else "usrclass" if lower == "usrclass.dat" else None
 
-    found, missing = _artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: hive_kind(name) is not None)
+    found, missing = _ops._artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: hive_kind(name) is not None)
     found = {k: v for k, v in found.items() if not v["deleted"]}
     log(f"reading {len(found)} user hive(s)")
     problems = []

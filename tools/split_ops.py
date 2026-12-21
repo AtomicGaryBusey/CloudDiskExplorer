@@ -34,6 +34,63 @@ def used_names(node) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
 
+PATCHES = [re.compile(r"setattr\(\s*\w*ops\w*\s*,\s*[\"'](\w+)[\"']"),
+           re.compile(r"setattr\(\s*[\"']cdexp\.ops\.(\w+)[\"']")]
+
+
+def patched_names() -> set[str]:
+    """Every name a test replaces on ops (monkeypatch.setattr(ops, "NAME"), an alias of ops, or "cdexp.ops.NAME")."""
+    found = set()
+    for path in (ROOT / "tests").rglob("*.py"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for pattern in PATCHES:
+            found |= set(pattern.findall(text))
+    return found
+
+
+def through_ops(path: Path) -> list[str]:
+    """In a moved module, every name it takes from ops that a test patches there is looked up through ops at call
+    time (`_ops.NAME`), as the code did in ops: imported by value, the patch would not reach it and the test would
+    pass on the real function (a test that cannot fail). Returns the names rewritten."""
+    import io
+    import tokenize
+
+    text = path.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    patched = patched_names()
+    imported = [a.name for node in tree.body if isinstance(node, ast.ImportFrom) and node.level == 2
+                and node.module == "ops" for a in node.names]
+    defined = {name for node in tree.body for name in top_names(node)}
+    inside = sorted(name for name in defined & patched
+                    if any(name in used_names(node) for node in tree.body if name not in top_names(node)))
+    if inside:
+        sys.exit(f"{path.name}: a test patches ops.{inside[0]}, which this module uses itself: move it back")
+    rewrite = sorted(set(imported) & patched)
+    if not rewrite:
+        return []
+    lines = text.split("\n")
+    edits = []
+    previous = None
+    import_rows = {node.lineno for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == "ops"}
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if tok.type == tokenize.NAME and tok.string in rewrite and tok.start[0] not in import_rows \
+                and not (previous is not None and previous.string == "."):
+            edits.append(tok.start)
+        if tok.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
+            previous = tok
+    for row, col in sorted(edits, reverse=True):
+        line = lines[row - 1]
+        lines[row - 1] = line[:col] + "_ops." + line[col:]
+    text = "\n".join(lines)
+    kept = [n for n in imported if n not in rewrite]
+    text = re.sub(r"from \.\.ops import \(([^)]*)\)",
+                  (f"from ..ops import ({', '.join(kept)})" if kept else "") , text, count=1)
+    text = text.replace("from __future__ import annotations\n",
+                        "from __future__ import annotations\n\nfrom .. import ops as _ops\n", 1)
+    path.write_text(text, encoding="utf-8")
+    return rewrite
+
+
 def main(module: str, doc: str, runs: list[str]) -> None:
     target = ROOT / "cdexp" / "analyses" / f"{module}.py"
     if target.exists():
@@ -124,9 +181,17 @@ def main(module: str, doc: str, runs: list[str]) -> None:
     print(f"moved {len(moving)} names to cdexp/analyses/{module}.py: {', '.join(sorted(moving))}")
     print(f"ops re-exports: {', '.join(exported)}")
     print(f"from ops: {', '.join(from_ops) or '-'}; imports: {'; '.join(sorted(set(imports))) or '-'}")
+    rewritten = through_ops(target)
+    if rewritten:
+        print(f"looked up through ops (tests patch them there): {', '.join(rewritten)}")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--through-ops"]:          # the pass alone, over every moved module
+        for moved in sorted((ROOT / "cdexp" / "analyses").glob("*.py")):
+            if moved.name != "__init__.py":
+                print(moved.name, through_ops(moved))
+        sys.exit(0)
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     main(sys.argv[1], sys.argv[2], sys.argv[3:])

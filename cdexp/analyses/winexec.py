@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from .. import ops as _ops
+
 from .. import cli
 from .. import registry
 import collections
 import fnmatch
 import json
 import re
-from ..ops import (EXECUTION_COLUMNS, EXECUTION_SOURCES, PREFETCH_CANDIDATES, PREFETCH_COLUMNS, PREFETCH_DEFAULT, PREFETCH_LIST_COLUMNS, PREFETCH_NO_CREATED, PREFETCH_ONLY_HERE, Result, _csv_line, _jsonl, _read_capped, _simple_result, clock_corrected)
+from ..ops import (EXECUTION_COLUMNS, EXECUTION_SOURCES, PREFETCH_CANDIDATES, PREFETCH_COLUMNS, PREFETCH_DEFAULT, PREFETCH_LIST_COLUMNS, PREFETCH_NO_CREATED, PREFETCH_ONLY_HERE, Result, _csv_line, _jsonl, _simple_result, clock_corrected)
 
 
 def _json_cells(row: dict, columns: list[str]) -> list:
@@ -357,7 +359,7 @@ def run_execution(session, opts, log) -> Result:
             # last write is given, and said to be the file's
             for cache in execution.recentfilecache_files(index):
                 try:
-                    paths, notes = execution.recentfilecache(_read_capped(session, cache, execution.MAX_RFC_FILE))
+                    paths, notes = execution.recentfilecache(_ops._read_capped(session, cache, execution.MAX_RFC_FILE))
                 except Exception as exc:
                     problems.append(f"{cli._printable(cache['path'])}: not read: {cli._printable(str(exc))[:200]}")
                     continue
