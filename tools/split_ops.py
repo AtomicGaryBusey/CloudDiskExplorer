@@ -6,8 +6,8 @@ lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group
 Moves each named top-level function, and every constant and private helper of ops that only the moving code uses
 (found from the syntax tree, to a fixed point). The new module imports what the moved code still needs from ops;
 relative imports inside it gain a level. ops re-exports, at its end, the run functions and every moved name anything
-outside ops refers to as `ops.NAME` (cdexp, tests, tools). Refuses, changing nothing, when a test monkeypatches a
-moving name on ops (the patch would no longer reach the moved code) or when the module exists already.
+outside ops refers to as `ops.NAME` (cdexp, tests, tools). Refuses, changing nothing, when a test monkeypatches on ops
+a name the moving code itself uses (the patch would no longer reach it) or when the module exists already.
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def main(module: str, doc: str, runs: list[str]) -> None:
             break
         moving |= grown
     nodes = sorted({id(by_name[n]): by_name[n] for n in moving}.values(), key=lambda n: n.lineno)
-    outside = []
+    outside, patched = [], set()
     for path in list((ROOT / "cdexp").rglob("*.py")) + list((ROOT / "tests").rglob("*.py")) + \
             list((ROOT / "tools").glob("*.py")):
         if path == OPS or path == target:
@@ -69,7 +69,13 @@ def main(module: str, doc: str, runs: list[str]) -> None:
             if re.search(rf"\bops\.{re.escape(name)}\b", text):
                 outside.append(name)
             if re.search(rf"setattr\(\s*ops\s*,\s*[\"']{re.escape(name)}[\"']", text):
-                sys.exit(f"{path.relative_to(ROOT)} monkeypatches ops.{name}: not moved")
+                patched.add(name)
+    # A name a test patches on ops may move only where every use of it stays in ops (re-exported there, the
+    # patch replaces what those uses look up); used inside the moving code, the patch would no longer reach it
+    for name in sorted(patched):
+        inside = [n for n in moving if n != name and name in used_names(by_name[n])]
+        if inside:
+            sys.exit(f"a test monkeypatches ops.{name}, which {', '.join(sorted(inside))} (moving) uses: not moved")
     exported = sorted(set(runs) | set(outside))
     needs = set()
     for node in nodes:
