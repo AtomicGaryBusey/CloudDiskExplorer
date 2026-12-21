@@ -29,15 +29,21 @@ def read(disk) -> dict:
     try:
         size = disk.size
         disk.seek(0)
-        mbr = disk.read(SECTOR * 2)
+        mbr = disk.read(4096 * 2)          # a 4Kn disk's GPT header is at 4096 (the engineering review's D-501)
     except Exception as exc:                      # the table itself not read: said, never raised
         out["notes"].append(f"not read: {type(exc).__name__}")
         return out
     if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
         return out
     whole = _volume_boot_sector(mbr)
-    if mbr[SECTOR:SECTOR + 8] == b"EFI PART" and any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
-        return _gpt(disk, mbr[SECTOR:2 * SECTOR], size, out)
+    if any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
+        # the GPT header is at LBA 1: byte 512, or 4096 on a 4Kn disk, whose block numbers then count 4096-byte
+        # sectors (the engineering review's D-501: a 4Kn GPT disk was not shown as GPT here)
+        for sector in (SECTOR, 4096):
+            if mbr[sector:sector + 8] == b"EFI PART":
+                if sector != SECTOR:
+                    out["notes"].append("GPT header at 4096: a disk of 4096-byte sectors (4Kn), its blocks counted so")
+                return _gpt(disk, mbr[sector:sector + 92], size, out, sector)
     out["scheme"] = "mbr"
     extended_base = None
     for slot, (boot, kind, first, count) in enumerate(_mbr_entries(mbr)):
@@ -124,7 +130,7 @@ def _ebrs(disk, base: int, size: int, out: dict) -> None:
     out["notes"].append(f"more than {MAX_EBRS} EBRs: the rest are not listed")
 
 
-def _gpt(disk, header: bytes, size: int, out: dict) -> dict:
+def _gpt(disk, header: bytes, size: int, out: dict, sector: int = SECTOR) -> dict:
     out["scheme"] = "gpt"
     lba, count, entry_size = struct.unpack_from("<QII", header, 72)
     if not 128 <= entry_size <= 4096 or count == 0:
@@ -134,7 +140,7 @@ def _gpt(disk, header: bytes, size: int, out: dict) -> dict:
         out["notes"].append(f"{count} GPT entries: the first {MAX_GPT_ENTRIES} read")
         count = MAX_GPT_ENTRIES
     try:
-        disk.seek(lba * SECTOR)
+        disk.seek(lba * sector)
         table = disk.read(count * entry_size)
     except Exception as exc:
         out["notes"].append(f"GPT entries not read: {type(exc).__name__}")
@@ -147,8 +153,8 @@ def _gpt(disk, header: bytes, size: int, out: dict) -> dict:
         name = raw[56:128].decode("utf-16-le", errors="replace").split("\0", 1)[0]
         entry = {"in": "GPT", "slot": i, "type": str(uuid.UUID(bytes_le=raw[:16])),
                  "guid": str(uuid.UUID(bytes_le=raw[16:32])), "name": "".join(c if c.isprintable() else "?" for c in name),
-                 "start": first * SECTOR, "size": max(0, last - first + 1) * SECTOR, "attributes": f"0x{attributes:016x}"}
-        if (last + 1) * SECTOR > size:
+                 "start": first * sector, "size": max(0, last - first + 1) * sector, "attributes": f"0x{attributes:016x}"}
+        if (last + 1) * sector > size:
             entry["past_end"] = True
         out["entries"].append(entry)
     return out

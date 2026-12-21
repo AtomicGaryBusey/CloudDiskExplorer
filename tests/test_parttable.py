@@ -142,3 +142,27 @@ def test_a_gpt_partitions_volume_includes_its_last_sector():
     vols = [v for v in disk.volumes(Disk(data), detect=False) if v.label.isdigit()]
     assert [(v.offset, v.size) for v in vols] == [(e["start"], e["size"]) for e in table["entries"]]
     assert vols[0].size == 1 << 20
+
+
+def test_a_4kn_gpt_disk_is_read_as_gpt_in_4096_byte_sectors():
+    """The engineering review's D-501: the table assumed 512-byte sectors, so a 4Kn GPT disk (its header at 4096) was
+    not shown as GPT. Its header is found at 4096 and its blocks counted in 4096-byte sectors; a 512-byte one reads as
+    before."""
+    import uuid
+
+    def gpt_disk(sector: int) -> Disk:
+        data = bytearray(sector * 1024)
+        data[0:512] = _mbr([_entry(0, 0xEE, 1, 1023)])
+        header = bytearray(92)
+        header[0:8] = b"EFI PART"
+        struct.pack_into("<QII", header, 72, 2, 1, 128)          # entries at LBA 2, one of 128 bytes
+        data[sector:sector + 92] = header
+        entry = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le + uuid.uuid4().bytes_le \
+            + struct.pack("<QQQ", 256, 511, 0) + "data".encode("utf-16-le")
+        data[2 * sector:2 * sector + len(entry)] = entry
+        return Disk(bytes(data))
+    for sector in (512, 4096):
+        table = parttable.read(gpt_disk(sector))
+        (part,) = table["entries"]
+        assert table["scheme"] == "gpt" and (part["start"], part["size"]) == (256 * sector, 256 * sector), sector
+        assert ("GPT header at 4096" in " ".join(table["notes"])) == (sector == 4096)
