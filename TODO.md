@@ -483,7 +483,7 @@ next: text-logs "message repeated N times", the clock windows' shifts onto brows
   says "main text is empty" beside 7 words; macOS-written access times.
 - [ ] FAT/UDF/raw: EWF media type 0x11 unnamed; `fat-orphans`' contiguity assumed; `nonzero-map` runs against listed
   partitions; `doc-meta` reusing a recovery job; UDF root times null.
-- [ ] Linux: `kern.log` boots have no year; a swap volume shows fs_type null with no word; `persistence`'s modified
+- [ ] Linux: `kern.log` boots have no year; (done 2026-12-21: `info` and `volinfo` name a Linux swap area, describe_swap) a swap volume shows fs_type null with no word; `persistence`'s modified
   range; `webapps` not linked to access-log requests.
 - [ ] pcap: the capturing interface, and a link from the gateway MAC to the wireless BSSID.
 

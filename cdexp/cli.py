@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import fatdeleted, files, private
 from .blob import RemoteError, redact, scrub
-from .disk import (UnlockError, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
+from .disk import (UnlockError, describe_swap, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
 from .index import build_index, open_index
 
@@ -2550,6 +2550,8 @@ def cmd_info(args):
                     kind = f"storage-spaces member ({exc})"
             elif mdraid.is_md(vol.fh):
                 kind = mdraid.describe_member(vol.fh)
+            elif swap := describe_swap(vol.fh):
+                kind = swap
             elif any(mark in vol.description.lower() for mark in ("type=0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")):
                 from . import ldm
 

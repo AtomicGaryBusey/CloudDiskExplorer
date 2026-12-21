@@ -962,6 +962,48 @@ def _layout_cache(disk):
     return disk.cache_path / "volumes.json" if getattr(disk, "cache_path", None) else None
 
 
+# A Linux swap area: its signature ends the first page (linux/swap.h, union swap_header), on any page size a kernel
+# may have used. In place of SWAPSPACE2, a hibernation image's signature: the swap area then holds the memory the
+# system was hibernated with (the MCP server's round r1215: a swap volume showed fs_type null with no word).
+SWAP_PAGE_SIZES = (4096, 8192, 16384, 65536)
+SWAP_SIGNATURES = {b"SWAPSPACE2": None, b"SWAP-SPACE": "an old version 0 swap area",
+                   b"S1SUSPEND": "hibernated (swsusp)", b"S2SUSPEND": "hibernated (swsusp)",
+                   b"ULSUSPEND": "hibernated (uswsusp)", b"LINHIB0001": "hibernated (swsusp, old)"}
+
+
+def describe_swap(fh) -> str | None:
+    """"Linux swap ..." for a volume that is a Linux swap area (with its label, UUID and size where the version 1
+    header gives them, and a hibernation image named), or None."""
+    import uuid
+
+    for page in SWAP_PAGE_SIZES:
+        fh.seek(page - 10)
+        tail = fh.read(10)
+        found = next((sig for sig in SWAP_SIGNATURES if tail.startswith(sig)), None)
+        if found is None:
+            continue
+        fh.seek(1024)
+        head = fh.read(44)
+        said = [f"{page // 1024} KiB pages"]
+        if len(head) == 44 and found != b"SWAP-SPACE":
+            version, last_page = struct.unpack_from("<II", head)
+            if version == 1:
+                said.append(f"{last_page + 1} pages")
+                ident = head[12:28]
+                if any(ident):
+                    said.append(f"UUID {uuid.UUID(bytes=ident)}")
+                label = head[28:44].split(b"\0", 1)[0].decode("utf-8", "replace")
+                if label:
+                    said.append(f"label {label!r}")
+        state = SWAP_SIGNATURES[found]
+        if state and state.startswith("hibernated"):
+            said.append(f"{state}: it holds the memory the system was hibernated with")
+        elif state:
+            said.append(state)
+        return "linux swap (" + "; ".join(said) + ")"
+    return None
+
+
 def detect_encryption(fh) -> str | None:
     fh.seek(0)
     head = fh.read(16)

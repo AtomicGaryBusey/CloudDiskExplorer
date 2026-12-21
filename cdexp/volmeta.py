@@ -37,7 +37,16 @@ def read(volume, disk=None) -> dict:
         _covered_by_partitions(volume, disk, result)
     reader = READERS.get(volume.fs_type)
     if not volume.fs_type:
-        result["notes"].append("no recognized file system here: nothing to read (`read` shows the bytes)")
+        from .disk import describe_swap
+
+        fh = getattr(volume, "fh", None)
+        swap = describe_swap(fh) if fh is not None else None
+        if swap:
+            result["fields"]["content"] = swap
+            result["notes"].append(f"no file system: a {swap}; its pages are memory written out, read with `read` "
+                                   "or searched with search-bytes")
+        else:
+            result["notes"].append("no recognized file system here: nothing to read (`read` shows the bytes)")
         return result
     if reader is None:
         result["notes"].append(f"no metadata reader for {volume.fs_type} yet")

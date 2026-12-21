@@ -473,3 +473,33 @@ def test_a_volume_at_an_offset_says_which_partitions_lie_over_it(monkeypatch):
     assert "listed_partitions_over_it" not in volmeta.read(types.SimpleNamespace(**{**vars(old), "label": "0"}),
                                                            object())["fields"]
     assert "listed_partitions_over_it" not in volmeta.read(old)["fields"]
+
+
+def test_a_linux_swap_area_is_named_not_left_as_no_file_system(tmp_path):
+    """The MCP server's round r1215: a Linux swap volume showed fs_type null with no word. Its header is read: the
+    page size, pages, UUID and label, and a hibernation image named (the memory it was hibernated with)."""
+    import io
+    import struct
+    import uuid
+    from types import SimpleNamespace
+
+    from cdexp import volmeta
+    from cdexp.disk import describe_swap
+
+    def area(page: int, signature: bytes, label: bytes = b"swap0") -> io.BytesIO:
+        data = bytearray(page * 4)
+        struct.pack_into("<III", data, 1024, 1, 3, 0)
+        data[1036:1052] = uuid.UUID("12345678-1234-5678-1234-567812345678").bytes
+        data[1052:1052 + len(label)] = label
+        data[page - 10:page - 10 + len(signature)] = signature
+        return io.BytesIO(bytes(data))
+
+    said = describe_swap(area(4096, b"SWAPSPACE2"))
+    assert said == ("linux swap (4 KiB pages; 4 pages; UUID 12345678-1234-5678-1234-567812345678; label 'swap0')")
+    assert "64 KiB pages" in describe_swap(area(65536, b"SWAPSPACE2"))            # an arm64 kernel's 64K pages
+    hibernated = describe_swap(area(4096, b"S1SUSPEND"))
+    assert "hibernated (swsusp): it holds the memory" in hibernated
+    assert describe_swap(io.BytesIO(bytes(65536))) is None                          # zeros: not swap
+    volume = SimpleNamespace(fs_type=None, fh=area(4096, b"SWAPSPACE2"), label="2")
+    read = volmeta.read(volume)
+    assert read["fields"]["content"].startswith("linux swap") and "no file system: a linux swap" in read["notes"][0]
