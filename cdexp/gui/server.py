@@ -1929,8 +1929,19 @@ class App:
         return key
 
     def held_key(self, account: str) -> str | None:
-        held = self.storage_keys.get(account.lower())
+        with self.lock:
+            held = self.storage_keys.get(account.lower())
         return held[1] if held else None
+
+    def held_keys(self) -> tuple[list[str], list[str]]:
+        """(the accounts, their keys) held, read under the lock: every reply's redaction iterated the dict while a
+        request could change it, a rare RuntimeError (the engineering review's D-807)."""
+        with self.lock:
+            return sorted(self.storage_keys), [key for _, key in self.storage_keys.values()]
+
+    def forget_key(self, account: str) -> None:
+        with self.lock:
+            self.storage_keys.pop(account.lower(), None)
 
     def take_storage_key(self, body) -> dict:
         """Hold a storage account's secondary key for this session: fetched (key2 only), or typed in and
@@ -1952,7 +1963,8 @@ class App:
         except azure.AzureError as exc:
             message = str(exc).replace(key.strip(), "<redacted>") if key else str(exc)
             raise ApiError(422 if "secondary" in message else 502, scrub(message), "bad_key") from None
-        self.storage_keys[account.lower()] = (subscription, value)
+        with self.lock:
+            self.storage_keys[account.lower()] = (subscription, value)
         return {"account": account, "key": "secondary (key2), verified", "held": "in memory for this session"}
 
     def index_running(self, state: VolumeState) -> bool:
@@ -2556,7 +2568,7 @@ class Handler(BaseHTTPRequestHandler):
                     except ApiError:
                         pass
         body = json.dumps(_js_exact(payload)).encode()
-        held = [key for _, key in self.app.storage_keys.values()]
+        held = self.app.held_keys()[1]
         for secret in [*held_secrets(), *self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
             if secret.encode() in body:
                 body = body.replace(secret.encode(), b"<redacted>")
@@ -2921,11 +2933,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, _azure_call(lambda: _azure_module().blobs(
                     _subscription(query), account, _storage_name(query, "container"), app.held_key(account))))
             case ("GET", "azure", "storage-keys"):
-                return self._json(200, sorted(app.storage_keys))
+                return self._json(200, app.held_keys()[0])
             case ("POST", "azure", "storage-key"):
                 return self._json(200, app.take_storage_key(self._body()))
             case ("DELETE", "azure", "storage-key", account):
-                app.storage_keys.pop(account.lower(), None)
+                app.forget_key(account)
                 return self._json(200, {"forgotten": account})
             case ("GET", "azure", "subscriptions"):
                 return self._json(200, _azure_call(lambda: [{"id": s["id"], "name": s["name"],

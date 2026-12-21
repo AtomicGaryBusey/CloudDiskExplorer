@@ -1390,3 +1390,26 @@ def test_a_result_file_held_open_neither_fails_forget_nor_stays(monkeypatch):
     stored = analysis.StoredResult.__new__(analysis.StoredResult)
     stored.path = SimpleNamespace(unlink=lambda missing_ok: (_ for _ in ()).throw(PermissionError(32, "in use")))
     assert stored.delete() is False
+
+
+def test_storage_keys_are_read_and_changed_under_the_lock():
+    """The engineering review's D-807: every reply's redaction iterated storage_keys while another request could add
+    or forget one, a rare RuntimeError. Each read and change now holds the app's lock: here, while the test holds it,
+    none of them gets through."""
+    import threading
+    import time
+
+    from cdexp.gui import server as gui_server
+
+    app = gui_server.App.__new__(gui_server.App)
+    app.lock = threading.Lock()
+    app.storage_keys = {"acct": ("sub", "KEY2")}
+    assert app.held_keys() == (["acct"], ["KEY2"]) and app.held_key("ACCT") == "KEY2"
+    for call in (app.held_keys, lambda: app.held_key("acct"), lambda: app.forget_key("acct")):
+        done = threading.Event()
+        with app.lock:
+            threading.Thread(target=lambda: (call(), done.set()), daemon=True).start()
+            time.sleep(0.15)
+            assert not done.is_set()                  # waiting on the lock
+        assert done.wait(2)
+    assert app.held_keys() == ([], [])
