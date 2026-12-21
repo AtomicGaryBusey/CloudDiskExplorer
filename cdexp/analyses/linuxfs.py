@@ -1,0 +1,1878 @@
+"""Linux file-system recovery analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): ext-deleted, ext-journal, xfs-deleted, xfs-log, reiserfs-deleted and f2fs-deleted. ops re-exports their names."""
+
+from __future__ import annotations
+
+from .. import ops as _ops
+
+from .. import cli
+from .. import rawread
+from collections import Counter
+import bisect
+import collections
+import fnmatch
+import json
+import struct
+import uuid
+from ..ops import (COMPAT_HAS_JOURNAL, EXT_DELETED_COLUMNS, EXT_JOURNAL_COLUMNS, F2FS_DELETED_COLUMNS, JOURNAL_DEV, MAX_BITMAP_CHECKS, MAX_DIR_READ, MAX_HOLDER_LOOKUPS, MAX_NOW_NAME_BYTES, MAX_PARENT_DIRS, MAX_PARENT_RUNS, REISERFS_DELETED_COLUMNS, Result, XFS_ATTRIBUTE_BYTES, XFS_DELETED_COLUMNS, XFS_FTYPE_MODES, XFS_FTYPE_NAMES, XFS_HASH_MAX, XFS_LOG_COLUMNS, _counting_unread, _csv_line, _ext_layout, _jsonl, _ns_text, _run_columns, _simple_result, unread_in_runs, xfs_file_bytes)
+
+
+def run_xfs_deleted(session, opts, log) -> Result:
+    """XFS: deleted files from free inodes that still hold their extent records (xfsdeleted.py), named from the
+    entries left in directory blocks; each with its times, old extents, whether those blocks are still free, and for
+    free ones the data's type and SHA-256. No file is extracted."""
+    import hashlib
+
+    from .. import filetype, xfsdeleted as X
+
+    volume = session.volume
+    if volume.fs_type != "xfs":
+        raise SystemExit("xfs-deleted works on XFS volumes only")
+    fs = volume.fs
+    geo = X.Geometry(fs.sb)
+    hashing = not getattr(opts, "no_hash", False)
+    notes: list = []
+    log("reading the inode B+trees")
+    found = {}
+    for number, info in X.scan(fs, geo, notes, log):
+        found[number] = info
+        if len(found) >= X.MAX_DELETED:
+            notes.append(f"more than {X.MAX_DELETED} deleted inodes: the rest not read")
+            break
+    log(f"{len(found)} deleted inode(s) with extents; reading the free space and directories")
+    free = X.FreeMap(X.free_extents(fs, geo, notes))
+    names: dict = {}            # inode -> [path]; low 32 bits -> [path] where the high bits were overwritten
+    low_names: dict = {}
+    loose: list = []
+    for row in session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
+                                        "ref IS NOT NULL"):
+        try:
+            node = fs.get_inode(row["ref"])
+            if node.inode.di_format not in (2, 3):          # short-form directories keep no freed names
+                continue
+            stream = node.open()
+            data = stream.read(X.MAX_DIR_BYTES)
+        except Exception:
+            continue
+        for at in range(0, len(data), geo.dir_block):
+            if len(loose) >= X.MAX_NAMES:
+                break
+            for entry in X.freed_names(data[at:at + geo.dir_block], geo):
+                if len(loose) >= X.MAX_NAMES:
+                    break
+                path = (row["path"].rstrip("/") + "/" + cli._printable(
+                    entry["name"].decode("utf-8", "surrogateescape")))
+                if entry["inode"] is not None:
+                    names.setdefault(entry["inode"], []).append(path)
+                else:
+                    low_names.setdefault(entry["inode_low32"], []).append(path)
+                loose.append((entry, path))
+        if len(loose) >= X.MAX_NAMES:
+            notes.append(f"more than {X.MAX_NAMES} freed names: the rest of the directories not read")
+            break
+
+    def data_reader(extents):
+        return lambda offset, length: xfs_file_bytes(fs.fh, geo, extents, offset, length)
+
+    def rows(result):
+        counts: Counter = Counter()
+        matched = set()
+        found_low = {n & 0xFFFFFFFF for n in found}
+        for number, info in sorted(found.items()):
+            blocks = sum(c for _, _, c, _ in info["extents"])
+            span = max((fb + c for fb, _, c, _ in info["extents"]), default=0)    # to its last block, holes in it
+            state = X.block_state(info["extents"], geo, free)
+            these = names.get(number, []) + low_names.get(number & 0xFFFFFFFF, [])
+            matched.add(number)
+            file_type = digest = None
+            if state == "free":
+                read = data_reader(info["extents"])
+                try:
+                    found_type = filetype.identify(read, span * geo.block_size)
+                    file_type = found_type["type"] if found_type else None
+                    if hashing and span * geo.block_size <= XFS_HASH_MAX:
+                        digest = hashlib.sha256(read(0, span * geo.block_size)).hexdigest()
+                except Exception as exc:
+                    notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
+            counts[state] += 1
+            counts["named"] += bool(these)
+            yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
+                   "modified": _ns_text(info["modified"]), "accessed": _ns_text(info["accessed"]),
+                   "created": _ns_text(info["created"]), "blocks": blocks, "size_up_to": span * geo.block_size,
+                   "extents": "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
+                                        for fb, fsb, c, u in info["extents"]),
+                   "blocks_state": state, "file_type": file_type, "blocks_sha256": digest,
+                   "note": None if state == "free" else "some or all of its blocks were reused: what is there now "
+                                                        "may be another file's"}
+        for entry, path in loose:
+            number = entry["inode"]
+            if number in matched or (number is None and entry["inode_low32"] in found_low):
+                continue
+            counts["names_only"] += 1
+            which = number if number is not None else f"low 32 bits {entry['inode_low32']}"
+            yield {**{c: None for c in XFS_DELETED_COLUMNS}, "inode": number, "names": path,
+                   "note": f"a deleted name whose inode ({which}) is in use again or holds no extents"}
+        result.summary.update(deleted_inodes=len(found), **counts)
+        result.notes.append(
+            "times are UTC; deleted is the inode's change time (XFS records no deletion time: this is the last change it recorded, "
+            "near the removal of its last name or the inode's free; which of them is not checked here); the size is gone "
+            "(size_up_to is its blocks'); extents are FILE_BLOCK+COUNT@VOLUME_BYTE: read a free one with "
+            "export_range or `cdexp read`; blocks_state is the free space B+tree's: free blocks were not reused "
+            "since (or were, and freed again); blocks_sha256 is of the file's bytes up to its last block (size_up_to), "
+            "its blocks at their own offsets and holes and unwritten extents as zeros, as the file read (the size, and "
+            "so the file's own hash, is gone); names come from the entries left in block, leaf and node "
+            "directories (a short-form directory keeps none), matched to the inode by number")
+        result.notes.extend(notes)
+
+    return _simple_result("xfs-deleted", XFS_DELETED_COLUMNS, rows)
+
+
+def run_xfs_log(session, opts, log) -> Result:
+    """XFS: the log's inode copies, directory entries and freed extents, oldest first (xfslog.py), each inode copy
+    compared with the inode now; for a copy of a file no longer there, whether its blocks are free and, if they are,
+    its data's SHA-256 (the size is in the copy). Every record of the ring is read, those before the tail too."""
+    import hashlib
+
+    from .. import xfsdeleted as X, xfslog as L
+
+    volume = session.volume
+    if volume.fs_type != "xfs":
+        raise SystemExit("xfs-log works on XFS volumes only")
+    fs = volume.fs
+    sb = fs.sb
+    geo = X.Geometry(sb)
+    hashing = not getattr(opts, "no_hash", False)
+    notes: list = []
+    log_fh, log_at, label = fs.fh, None, getattr(opts, "log_volume", None)
+    if sb.sb_logstart:
+        if label:
+            raise SystemExit("--log-volume: this XFS volume's log is inside it, not on another device")
+        log_at = geo.fsb_to_byte(sb.sb_logstart)
+    elif not label:
+        raise SystemExit("this XFS volume's log is on another device (an external log, mounted with -o logdev=): "
+                         "name the volume of this disk that holds it with --log-volume LABEL (API log_volume)")
+    else:
+        # the log device has no superblock: the log is its first sb_logblocks blocks, and each record says which
+        # file system it is of (h_fs_uuid), checked against this one's for every record
+        from ..disk import get_volume
+
+        try:
+            other = get_volume(session.disk, label, getattr(session, "keys", None) or {})
+        except Exception as exc:
+            raise SystemExit(f"--log-volume {label}: {cli._printable(str(exc))[:200]}")
+        # the same volume: the same label, or the same place on the disk. Not equal offsets alone: an LVM, MD or LDM
+        # volume and a shadow copy have offset None, so any two of them read as one (the engineering review's D-715)
+        if other.label == volume.label or (other.offset is not None and other.offset == volume.offset):
+            raise SystemExit(f"--log-volume {label}: that is this volume")
+        if other.size < sb.sb_logblocks * sb.sb_blocksize:
+            raise SystemExit(f"--log-volume {label}: {other.size} bytes, smaller than the log this file system has "
+                             f"({sb.sb_logblocks * sb.sb_blocksize} bytes)")
+        log_fh, log_at = other.fh, 0
+
+    def read(offset, length):
+        log_fh.seek(log_at + offset)
+        return log_fh.read(length)
+
+    xlog = L.Log(read, sb.sb_logblocks * sb.sb_blocksize, bytes(sb.sb_uuid), notes)
+    log("finding the log's records")
+    recs = list(xlog.records())
+    if label:
+        if not recs:
+            raise SystemExit(f"--log-volume {label}: no log record of this file system there (its UUID "
+                             f"{uuid.UUID(bytes=bytes(sb.sb_uuid))})")
+        notes.append(f"the log read from volume {cli._printable(label)}, an external log device; each record names "
+                     f"this file system's UUID")
+    newest = max(recs, key=lambda r: r.lsn, default=None)
+    clean = newest is not None and L.unmounted(xlog, newest)
+    active_from = newest.tail if newest is not None and not clean else None
+    log(f"{len(recs)} record(s); reading their transactions")
+
+    outcome: list = []          # per transaction (by ordinal): (committed, its records' states), from the first pass
+
+    def items_of(first=False):
+        """(transaction, kind, parsed) of each item of interest, in log order: the same items in the same order each
+        time, so the facts of the first pass index those of the second."""
+        for event in L.events(xlog, recs, notes if first else []):
+            trans = event[1]
+            if event[0] == "start":
+                if first:
+                    counts["transactions"] += 1
+                    outcome.append(None)
+                continue
+            if event[0] == "end":
+                if first:
+                    counts["committed" if trans.committed else "not_committed"] += 1
+                    counts["start_overwritten"] += trans.header is None
+                    outcome[trans.ordinal] = (trans.committed, frozenset(trans.states))
+                continue
+            regions = event[2]
+            order = L.byte_order(trans)
+            kind = L.item_type(regions, order)
+            if first:
+                counts[L.ITEM_NAMES.get(kind, f"item {kind:#x}")] += 1
+                if kind in (L.LI_DQUOT, L.LI_QUOTAOFF):
+                    unread[L.ITEM_NAMES[kind] + " item"] += 1
+            try:
+                if kind == L.LI_INODE:
+                    found = L.inode_item(regions, order, geo)
+                    if found and "mode" in found:
+                        yield trans, "inode", found
+                elif kind == L.LI_BUF:
+                    found = L.buffer_item(regions, order)
+                    if first and found and found["type"] in L.NOT_READ_BUFFERS:
+                        unread[L.BLFT_NAMES[found["type"]] + " block"] += 1
+                    if first and found and not found["cancelled"]:
+                        blocks.add(found, trans.ordinal)
+                    if found and found["type"] in L.DIR_TYPES and not found["cancelled"]:
+                        found["owner"], found["entries"] = L.directory_entries(found["chunks"], geo)
+                        del found["chunks"]
+                        yield trans, "directory block", found
+                elif kind == L.LI_EFI:
+                    yield trans, "extents freed", L.efi_extents(regions, order)
+            except (struct.error, IndexError, ValueError) as exc:
+                if first:
+                    notes.append(f"transaction {trans.tid:#x}: an item not read ({str(exc)[:120]})")
+
+    # The first pass keeps only facts: the copies of each inode (to tell which file a name was, an inode number
+    # being used again), the blocks the used ones hold, and the directory entries.
+    import array
+    import bisect
+
+    counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
+    unread: Counter = Counter()     # quota and realtime items, logged but not decoded (limit xfslog-quota-realtime)
+    blocks = _XfsLogBlocks(fs, geo, notes)
+    resolved: dict = {}
+
+    def forks(found, ordinal):
+        """The B+tree's extents and the attributes of an inode copy, from the blocks as of its transaction."""
+        ino = found["inode"]
+        key = (ino, found["generation"], ordinal, found.get("btree_root") and tuple(found["btree_root"][1]),
+               found.get("attribute_btree_root") and tuple(found["attribute_btree_root"][1]))
+        if key in resolved:
+            return resolved[key]
+        out: dict = {}
+        sources: set = set()
+
+        def block(fsb):
+            raw, where = blocks.block(fsb, ordinal, ino)
+            if raw is not None:
+                sources.add(where)
+            return raw, where
+        if "btree_root" in found:
+            extents, problems = L.btree_extents(found["btree_root"], block, ino, geo, geo.v5)
+            out["extents"], out["problems"] = extents, problems
+            out["from"] = _xfs_blocks_from("its B+tree", sources)
+        elif found.get("btree_fork"):
+            out["problems"] = ["its B+tree root not read"]
+        attributes = found.get("attributes")
+        if "attribute_btree_root" in found:
+            sources = set()
+            attribute_extents, problems = L.btree_extents(found["attribute_btree_root"], block, ino, geo, geo.v5)
+            found = {**found, "attribute_extents": attribute_extents}
+            out.setdefault("problems", []).extend(f"its attribute fork's B+tree: {p}" for p in problems)
+        if "attribute_extents" in found:
+            sources = set() if "attribute_btree_root" not in found else sources
+            fork_blocks: dict = {}
+            for fb, fsb, count, _u in found["attribute_extents"]:
+                for k in range(min(count, L.MAX_ATTRS - len(fork_blocks))):      # MAX_ATTRS blocks in all
+                    fork_blocks[fb + k] = fsb + k
+            attributes = []
+            for fb in sorted(fork_blocks)[:L.MAX_ATTRS]:
+                raw, _where = block(fork_blocks[fb])
+                leaf = L.attribute_leaf(raw, ino, geo.v5) if raw is not None else None
+                for attribute in leaf or ():
+                    if "remote" in attribute:
+                        valueblk, valuelen = attribute.pop("remote")
+                        attribute["value"] = L.remote_value(
+                            lambda b: block(fork_blocks[b])[0] if b in fork_blocks else None,
+                            valueblk, valuelen, ino, geo.v5, geo.block_size)
+                        attribute["size"] = valuelen
+                    attributes.append(attribute)
+            out["attributes_from"] = _xfs_blocks_from(
+                "its attribute blocks" + (" and B+tree" if "attribute_btree_root" in found else ""), sources)
+        elif found.get("attribute_btree"):
+            out["attributes_from"] = "an attribute fork in B+tree form whose root was not read"
+        out["attributes"] = attributes
+        resolved[key] = out
+        return out
+
+    deferred: list = []         # (item index, ordinal, copy) of copies whose forks need the logged blocks
+    # inode -> arrays of (item index, transaction ordinal, generation, type) of its copies: a used copy's own
+    # generation and type; a freed copy's generation less one (XFS adds one when it frees an inode, and keeps the
+    # number when it gives the inode to a new file) and type 0, so each is the generation of the file it was
+    copies: dict = {}
+    low_inodes: dict = {}       # low 32 bits -> inode numbers over 32 bits seen (a freed entry keeps the low ones)
+    owners: dict = {}           # daddr -> directory inode, from any copy whose header was logged
+    entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state, file type)
+    claims = _XfsLogClaims(geo)
+    n_items = 0
+    for i, (trans, kind, found) in enumerate(items_of(first=True)):
+        n_items, t_index = i + 1, trans.ordinal
+        if kind == "inode":
+            seen = copies.get(found["inode"])
+            if seen is None:
+                seen = copies[found["inode"]] = (array.array("q"), array.array("q"), array.array("Q"),
+                                                 array.array("I"))
+            seen[0].append(i), seen[1].append(t_index)
+            seen[2].append(found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF)
+            seen[3].append(found["mode"] & 0o170000)
+            if found["mode"]:
+                if found["inode"] > 0xFFFFFFFF:
+                    low_inodes.setdefault(found["inode"] & 0xFFFFFFFF, set()).add(found["inode"])
+                if "btree_root" in found:
+                    deferred.append((i, t_index, found))     # its blocks may be logged later in the transaction
+                else:
+                    claims.add(i, (found["inode"], found["generation"]), found.get("extents") or ())
+            for e in found.get("entries", ())[1:]:
+                entry_facts.append((i, t_index, found["inode"], None, e["inode"], e["name"], "live", None))
+        elif kind == "directory block":
+            if found["owner"] is not None:
+                owners[found["daddr"]] = found["owner"]
+            for e in found["entries"]:
+                if e["name"] not in (b".", b".."):
+                    entry_facts.append((i, t_index, found["owner"], found["daddr"], e["inode"], e["name"],
+                                        e["state"], e.get("ftype")))
+    for i, t_index, found in deferred:
+        claims.add(i, (found["inode"], found["generation"]), forks(found, t_index).get("extents") or ())
+    del deferred
+    claims.done()
+
+    def copy_at(ino, i, t_index):
+        """Which of the inode's copies is the one in the same transaction, else the last before item i, else the
+        first after."""
+        seen = copies.get(ino)
+        if not seen:
+            return None
+        k = bisect.bisect_right(seen[0], i)
+        if k < len(seen[0]) and seen[1][k] == t_index:
+            return k
+        return k - 1 if k else 0
+
+    def generation_at(ino, i, t_index):
+        k = copy_at(ino, i, t_index)
+        return None if k is None else copies[ino][2][k]
+
+    # (inode, generation) -> (directory inode, its generation, name), or a set of them when more than one. A folder
+    # is a generation too: an inode number freed and used again for another folder must not lend it its path.
+    names: dict = {}
+    other_type: dict = {}       # the same with the entry's type, for freed entries of another type: shown, flagged
+    block_owner: dict = {}
+
+    def add(table, key, pair):
+        have = table.get(key)
+        if have is None:
+            table[key] = pair
+        elif isinstance(have, set):
+            have.add(pair)
+        elif have != pair:
+            table[key] = {have, pair}
+
+    for i, t_index, owner, daddr, ino, name, state, ftype in entry_facts:
+        if owner is None:
+            if daddr not in block_owner:
+                block_owner[daddr] = owners.get(daddr) or _xfs_block_owner(fs, daddr)
+            owner = block_owner[daddr]
+        owner_generation = generation_at(owner, i, t_index) if owner is not None else None
+        targets = (ino, *low_inodes.get(ino, ())) if state == "freed" else (ino,)
+        for target in targets:
+            k = copy_at(target, i, t_index)
+            # a freed entry can be older than every copy of the inode in the log: the name of a file that had the
+            # number before (deleted before the log begins, or within the same checkpoint). The file type it keeps
+            # (v5) tells it from a name of this copy's file, as a rename's old name is. The type is on the volume
+            # and can be edited, so such a name is still shown, flagged; it only builds no folder's path.
+            if k is not None and state == "freed" and ftype in XFS_FTYPE_MODES and copies[target][3][k] \
+                    and XFS_FTYPE_MODES[ftype] != copies[target][3][k]:
+                add(other_type, (target, copies[target][2][k]), (owner, owner_generation, name, ftype))
+                continue
+            add(names, (target, None if k is None else copies[target][2][k]), (owner, owner_generation, name))
+    del entry_facts
+
+    def pairs_of(table, key):
+        have = table.get(key)
+        return set() if have is None else have if isinstance(have, set) else {have}
+    log(f"{n_items} item(s) of interest; comparing with the volume")
+
+    paths: dict = {}
+
+    def path_of(ino, generation=None, depth=0):
+        """A directory's path at a generation: the index's when the inode on the volume is still that generation
+        (or no copy in the log says which it was), else from its names in the log, else "(directory inode N)"."""
+        key = (ino, generation)
+        if key in paths:
+            return paths[key]
+        row = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND kind = 'dir' AND deleted = 0",
+                                       (ino,)).fetchone() if ino is not None else None
+        current = inode_now(ino) if row and generation is not None else None
+        logged = pairs_of(names, key) if ino is not None else set()
+        if row and (generation is None or isinstance(current, tuple) and current[1] == generation):
+            text = row["path"]
+        elif logged and depth < 32:
+            parent, parent_generation, name = sorted(logged, key=lambda p: (p[0] is None, p[0] or 0, p[1] or 0,
+                                                                            p[2]))[0]
+            text = path_of(parent, parent_generation, depth + 1).rstrip("/") + "/" + cli._printable(
+                name.decode("utf-8", "surrogateescape"))
+        elif ino is None:
+            text = "(directory not known)"
+        elif row:
+            text = f"(directory inode {ino}, generation {generation}: another folder has its number now)"
+        else:
+            text = f"(directory inode {ino})"
+        paths[key] = text
+        return text
+
+    def joined(pairs):
+        return sorted({path_of(d, g).rstrip("/") + "/" + cli._printable(n.decode("utf-8", "surrogateescape"))
+                       for d, g, n in pairs})
+
+    def flagged(pairs):
+        """Names from freed entries of another type than the copy, each with that type."""
+        out = set()
+        for d, g, name, ftype in pairs:
+            out.add(path_of(d, g).rstrip("/") + "/" + cli._printable(name.decode("utf-8", "surrogateescape"))
+                    + f" (a freed entry of a {XFS_FTYPE_NAMES[ftype]}: perhaps an earlier file with this number)")
+        return sorted(out)
+
+    now: dict = {}
+
+    def inode_now(ino):
+        if ino not in now:
+            agno, agino = ino >> (geo.agblklog + geo.inopblog), ino & ((1 << (geo.agblklog + geo.inopblog)) - 1)
+            try:
+                fs.fh.seek(geo.inode_byte(agno, agino))
+                raw = fs.fh.read(geo.inode_size)
+                now[ino] = (struct.unpack_from(">H", raw, 2)[0], struct.unpack_from(">I", raw, 92)[0]) \
+                    if raw[:2] == b"IN" else "none" if len(raw) == geo.inode_size else None
+            except Exception:
+                now[ino] = None
+        return now[ino]
+
+    holders: dict = {}
+
+    def live_holder(ino):
+        """The live file that holds the inode number now, from the volume's index: ": PATH" (the evaluation round of
+        2026-12-05: the analysis said only "another file")."""
+        if ino not in holders:
+            hit = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 0 LIMIT 1",
+                                           (ino,)).fetchone()
+            holders[ino] = f": {hit[0]}" if hit else ": not in the index"
+        return holders[ino]
+
+    free = None
+    hashed: dict = {}
+
+    def rows(result):
+        nonlocal free
+        seen_only_log = set()
+        for index, (trans, kind, found) in enumerate(items_of()):
+            if kind == "directory block" and found["owner"] is None:
+                found["owner"] = block_owner.get(found["daddr"]) or owners.get(found["daddr"])
+            committed, states = outcome[trans.ordinal] or (False, frozenset())
+            state = ("committed" if committed else "not committed") + "".join(
+                f"; {s}" for s in sorted(states - {"checksum good", "no checksum"}))
+            if active_from is not None and trans.lsn >= active_from:
+                state += "; in the active log: replayed on the next mount"
+            row = {**{c: None for c in XFS_LOG_COLUMNS}, "lsn": L.lsn_text(trans.lsn >> 32, trans.lsn & 0xFFFFFFFF),
+                   "state": state, "transaction": f"{trans.tid:#010x}", "item": kind}
+            if kind == "inode":
+                ino = found["inode"]
+                fork = forks(found, trans.ordinal) if found["mode"] and (
+                    found.get("btree_fork") or "attribute_extents" in found or found.get("attribute_btree")) else {}
+                if "extents" in fork:
+                    found["extents"] = fork["extents"]
+                extents = found.get("extents")
+                # freed: XFS added one to the generation, and the names are the file's before
+                generation = found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF
+                row.update(inode=ino, kind=L.kind_of(found["mode"]), mode=f"{found['mode']:o}", size=found["size"],
+                           links=found["links"], generation=found["generation"],
+                           modified=_ns_text(found["modified"]), accessed=_ns_text(found["accessed"]),
+                           changed=_ns_text(found["changed"]), created=_ns_text(found["created"]),
+                           names=" | ".join(joined(pairs_of(names, (ino, generation)))
+                                            + flagged(pairs_of(other_type, (ino, generation)))) or None)
+                if extents:
+                    row["extents"] = "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
+                                               for fb, fsb, c, u in extents)
+                if found.get("btree_fork"):
+                    row["extents_from"] = fork.get("from")
+                    if not extents:
+                        row["extents"] = "(a B+tree of extents: not read)"
+                for problem in fork.get("problems", ())[:4]:
+                    notes.append(f"inode {ino} at {row['lsn']}: " + (problem if problem.startswith("its ") else
+                                                                       f"its B+tree of extents: {problem}"))
+                attributes = fork.get("attributes", found.get("attributes"))
+                if attributes is not None:
+                    row["attributes"] = " | ".join(f"{cli._printable(a['name'])}={_xfs_value_text(a['value'])}"
+                                                   for a in attributes[:64]) or None
+                    listed, room = [], XFS_ATTRIBUTE_BYTES       # all of them, values whole, to 1 MiB a row
+                    for a in attributes:
+                        value = a["value"]
+                        shown = None if value is None or len(value) > room else _xfs_value_text(value, len(value))
+                        room -= len(value) if shown is not None else 0
+                        listed.append({"name": cli._printable(a["name"]), "size": a.get("size", len(value or b"")),
+                                       "value": shown})
+                    row["attributes_json"] = json.dumps(listed, ensure_ascii=False)
+                row["attributes_from"] = fork.get("attributes_from") or (
+                    "the inode (short form)" if found.get("attributes") is not None else None)
+                if "link" in found:
+                    row["link"] = cli._printable(found["link"].decode("utf-8", "surrogateescape"))
+                if "entries" in found:
+                    row["directory"] = path_of(ino, generation)
+                    entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
+                                "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
+                    row["entries"] = " | ".join(f"{e['name']} -> {e['inode']}" for e in entries)
+                    row["entries_json"] = json.dumps(entries, ensure_ascii=False)
+                current = inode_now(ino)
+                if current is None:
+                    row["inode_now"] = "not read"
+                elif current == "none":
+                    row["inode_now"] = "no inode there on the volume (its chunk not written in place)"
+                elif current[0] == 0:
+                    row["inode_now"] = "free"
+                elif current[1] == found["generation"]:
+                    row["inode_now"] = "in use, the same file"
+                else:
+                    row["inode_now"] = f"in use by another file (generation {current[1]}{live_holder(ino)})"
+                if row["inode_now"] != "in use, the same file" and found["mode"] and extents:
+                    seen_only_log.add((ino, found["generation"]))
+                    if free is None:
+                        free = X.FreeMap(X.free_extents(fs, geo, notes))
+                    row["blocks_state"] = X.block_state(extents, geo, free)
+                    later = claims.reused(extents, index, (ino, found["generation"]))
+                    if later:
+                        row["blocks_state"] = f"used again later in the log (inode {later[0]}, generation {later[1]})"
+                    key = (tuple(extents), found["size"])
+                    if hashing and row["blocks_state"] == "free" and 0 <= found["size"] <= XFS_HASH_MAX:
+                        if key not in hashed:
+                            try:
+                                hashed[key] = hashlib.sha256(L.read_extents(fs.fh, geo, extents,
+                                                                            found["size"])).hexdigest()
+                            except Exception as exc:
+                                hashed[key] = None
+                                notes.append(f"inode {ino}: its blocks not read ({str(exc)[:120]})")
+                        row["sha256"] = hashed[key]
+            elif kind == "directory block":
+                row.update(block=found["daddr"] * L.BB,
+                           directory=path_of(found["owner"], generation_at(found["owner"], index, trans.ordinal)
+                                             if found["owner"] is not None else None),
+                           inode=found["owner"])
+                entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
+                            "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
+                row["entries"] = " | ".join(
+                    f"{e['name']} -> {e['inode']}{' (freed: low 32 bits)' if e['state'] == 'freed' else ''}"
+                    for e in entries) or None
+                row["entries_json"] = json.dumps(entries, ensure_ascii=False)
+            else:
+                row["extents"] = "; ".join(f"0+{c}@{geo.fsb_to_byte(fsb)}" for fsb, c in found) or None
+            yield row
+        if claims.exhausted:
+            notes.append("too many long extents in the log to compare them all: a blocks_state of free may be "
+                         "blocks a later copy in the log used again")
+        result.summary.update(records=len(recs), clean=clean, inodes_only_in_log=len(seen_only_log),
+                              **{k.replace(" ", "_"): v for k, v in sorted(counts.items())})
+        bad = Counter(r.state for r in recs if r.state not in ("checksum good", "no checksum", None))
+        if bad:
+            result.summary.update({k.replace(" ", "_"): v for k, v in bad.items()})
+        result.notes.append(
+            "lsn is CYCLE:BLOCK, the log's own order; times are UTC; extents are FILE_BLOCK+COUNT@VOLUME_BYTE; "
+            "inode_now compares the copy with the inode on the volume by generation; blocks_state (free space "
+            "B+tree) and sha256 (of SIZE bytes, holes as zeros) are given for a copy of a file no longer there; "
+            "names come from the directory entries in the log (a freed entry keeps only the low 32 bits of its "
+            "inode number); every record is read, those the volume no longer needs too, so a file made and deleted "
+            "between two writes of its inode in place can be here and nowhere else")
+        if clean:
+            result.notes.append("the log ends with an unmount record: the volume was unmounted cleanly")
+        elif newest is not None:
+            result.notes.append("the log does not end with an unmount record: the transactions from the tail on "
+                                "were not all written in place, so the volume may be older than them")
+        if unread:
+            result.notes.append("quota and realtime items in the log are not read: "
+                                + ", ".join(f"{n} {name}(s)" for name, n in sorted(unread.items())))
+        result.notes.extend(notes)
+
+    return _simple_result("xfs-log", XFS_LOG_COLUMNS, rows)
+
+
+def _xfs_value_text(value: bytes | None, limit: int = 256) -> str:
+    """An attribute value as text when it is printable UTF-8, else 0x and its hex; past limit bytes, cut and its
+    size given."""
+    if value is None:
+        return "(not read: its blocks are not this file's any more)"
+    cut = value[:limit]
+    try:
+        text = cut.decode("utf-8")
+        shown = text if text.isprintable() else "0x" + cut.hex()
+    except UnicodeDecodeError:
+        shown = "0x" + cut.hex()
+    return shown + (f"... ({len(value)} bytes)" if len(value) > limit else "")
+
+
+def _xfs_blocks_from(what: str, sources: set) -> str | None:
+    if not sources:
+        return None
+    if sources == {"log"}:
+        return f"{what} as logged"
+    if sources == {"volume"}:
+        return f"{what} on the volume (not in the log: as last written in place)"
+    return f"{what} as logged, and on the volume where the log has no copy"
+
+
+class _XfsLogBlocks:
+    """The log's copies of the B+tree, attribute leaf and remote value blocks, by disk address, to read a copy's
+    B+tree and attribute blocks as they were by its transaction. Kept to MAX_BYTES in all."""
+
+    MAX_BYTES = 256 << 20
+    BUDGET = 1 << 26                    # chunks laid over each other in all, across every block read
+
+    def __init__(self, fs, geo, notes):
+        self.fs, self.geo, self.notes = fs, geo, notes
+        self.copies: dict = {}          # daddr -> [(ordinal, {offset: 128 bytes})], in log order
+        self.held = 0
+        self.full = False
+        self.left = self.BUDGET
+
+    @staticmethod
+    def wanted(head: bytes) -> bool:
+        from .. import xfslog as L
+
+        return head[:4] in L.BMAP_MAGICS or head[:4] == b"XARM" or (
+            len(head) >= 10 and struct.unpack_from(">H", head, 8)[0] in L.ATTR_LEAF_MAGICS)
+
+    def add(self, item: dict, ordinal: int) -> None:
+        chunks = item["chunks"]
+        if not chunks or not (item["daddr"] in self.copies or self.wanted(chunks.get(0, b""))):
+            return
+        if item["length"] != self.geo.block_size:
+            return
+        chunks = {k: v for k, v in chunks.items() if 0 <= k < self.geo.block_size}    # none past the block
+        size = len(chunks) * 128
+        if self.held + size > self.MAX_BYTES:
+            if not self.full:
+                self.full = True
+                self.notes.append(f"more than {self.MAX_BYTES} bytes of logged B+tree and attribute blocks: the rest "
+                                  "read from the volume")
+            return
+        self.held += size
+        self.copies.setdefault(item["daddr"], []).append((ordinal, chunks))
+
+    def block(self, fsb: int, ordinal: int, ino: int):
+        """(bytes, "log" | "volume" | "both") of a file system block as of transaction `ordinal`: its logged copies
+        up to then, laid over each other; what they leave out from the volume when the volume's copy is this
+        inode's; (None, why) when there is neither."""
+        size = self.geo.block_size
+        byte = self.geo.fsb_to_byte(fsb)
+        out, covered = bytearray(size), set()
+        for when, chunks in self.copies.get(byte // 512, ()):
+            if when > ordinal:
+                break
+            self.left -= len(chunks)
+            if self.left < 0:
+                if self.left + len(chunks) >= 0:
+                    self.notes.append("too many logged copies of B+tree and attribute blocks to lay over each other: "
+                                      "the rest of the copies' blocks not read")
+                return None, "not read (too many logged copies of blocks)"
+            for offset, data in chunks.items():
+                out[offset:offset + len(data)] = data
+                covered.add(offset)
+        if len(covered) * 128 >= size:
+            return bytes(out), "log"
+        try:
+            self.fs.fh.seek(byte)
+            disk = self.fs.fh.read(size)
+        except Exception:
+            disk = b""
+        if len(disk) == size and _xfs_owned(disk, ino, self.geo.v5):
+            for offset in range(0, size, 128):
+                if offset not in covered:
+                    out[offset:offset + 128] = disk[offset:offset + 128]
+            return bytes(out), "both" if covered else "volume"
+        if covered:
+            return bytes(out), "log"
+        return None, "not in the log, and on the volume not this file's block (another file's, or never written there)"
+
+
+def _xfs_owned(raw: bytes, ino: int, v5: bool) -> bool:
+    """Whether a block is a B+tree, attribute leaf or remote value block of this inode (on v4, by its magic only)."""
+    from .. import xfslog as L
+
+    if raw[:4] in L.BMAP_MAGICS:
+        return not v5 or struct.unpack_from(">Q", raw, 56)[0] == ino
+    if raw[:4] == b"XARM":                        # xfs_attr3_rmt_hdr: the owner after the CRC and the UUID
+        return struct.unpack_from(">Q", raw, 32)[0] == ino
+    if struct.unpack_from(">H", raw, 8)[0] in L.ATTR_LEAF_MAGICS:
+        return not v5 or struct.unpack_from(">Q", raw, 48)[0] == ino
+    return False
+
+
+class _XfsLogClaims:
+    """The blocks each used inode copy of the log gives its file, to tell which a later copy used again. Lookups
+    share a budget of tree nodes visited, so a log of many extents cannot make them quadratic."""
+
+    BUDGET = 1 << 25
+
+    def __init__(self, geo):
+        self.geo = geo
+        self.claims: list = []
+        self.starts: list = []
+        self.size = 1
+        self.ends: list = [0, 0]
+        self.left = self.BUDGET
+
+    def add(self, index: int, who, extents) -> None:
+        """Item `index`'s copy of file `who` (inode, generation) holds these extents."""
+        for _fb, fsb, count, _u in extents:
+            start = self.block(fsb)
+            self.claims.append((start, start + count, index, who))
+
+    def done(self) -> None:
+        self.claims.sort()
+        self.starts = [c[0] for c in self.claims]
+        # a segment tree of the claims' ends, in start order: a lookup passes over every subtree whose claims all
+        # end before the range, so one long extent does not make each lookup read past every short one (with a
+        # window of the longest claim it did: 11,991 one-block extents of one file spent the whole budget)
+        size = 1
+        while size < len(self.claims):
+            size *= 2
+        self.size = size
+        self.ends = [0] * (2 * size)
+        for k, claim in enumerate(self.claims):
+            self.ends[size + k] = claim[1]
+        for k in range(size - 1, 0, -1):
+            self.ends[k] = max(self.ends[2 * k], self.ends[2 * k + 1])
+
+    def block(self, fsb: int) -> int:
+        return (fsb >> self.geo.agblklog) * self.geo.agblocks + (fsb & ((1 << self.geo.agblklog) - 1))
+
+    def reused(self, extents, index: int, owner) -> tuple | None:
+        """The first other file (inode, generation) a copy after item `index` gives any of these blocks to; None
+        if there is none, or the budget is spent (then exhausted is true)."""
+        import bisect
+
+        if not self.claims:
+            return None
+        for _fb, fsb, count, _u in extents:
+            lo = self.block(fsb)
+            hi = lo + count
+            last = bisect.bisect_left(self.starts, hi)      # claims [0, last) start before the range ends
+            stack = [(1, 0, self.size)]
+            while stack:
+                node, a, b = stack.pop()
+                self.left -= 1
+                if self.left < 0:
+                    return None
+                if a >= last or self.ends[node] <= lo:
+                    continue
+                if b - a == 1:
+                    _start, _end, i, who = self.claims[a]
+                    if i > index and who != owner:
+                        return who
+                    continue
+                mid = (a + b) // 2
+                stack.append((2 * node + 1, mid, b))
+                stack.append((2 * node, a, mid))
+        return None
+
+    @property
+    def exhausted(self) -> bool:
+        return self.left < 0
+
+
+def _xfs_block_owner(fs, daddr: int) -> int | None:
+    """The owner of the v5 directory block now at `daddr` (512-byte units) of the volume, if it is one."""
+    try:
+        fs.fh.seek(daddr * 512)
+        head = fs.fh.read(48)
+    except Exception:
+        return None
+    if head[:4] in (b"XDB3", b"XDD3"):
+        return struct.unpack_from(">Q", head, 40)[0]
+    return None
+
+
+def _pieces_reader(fs, pieces, size: int):
+    """read(offset, length) over F2FS pieces (holes as zeros), for filetype.describe."""
+    def read(offset: int, length: int) -> bytes:
+        end = min(offset + length, size)
+        if offset >= end:
+            return b""
+        out = bytearray(end - offset)
+        for start, run, at, inline in pieces:
+            lo, hi = max(offset, start), min(end, start + run)
+            if lo >= hi:
+                continue
+            if inline is not None:
+                out[lo - offset:hi - offset] = inline[lo - start:hi - start].ljust(hi - lo, b"\0")
+            elif at is not None:
+                fs.fh.seek(at + lo - start)
+                out[lo - offset:hi - offset] = fs.fh.read(hi - lo).ljust(hi - lo, b"\0")
+        return bytes(out)
+    return read
+
+
+def _live_overlap(entries):
+    """overlaps(offset, length): whether a live file's data runs hold any of those volume bytes now."""
+    import bisect
+
+    spans = sorted((at, at + n) for e in entries for at, n in (e.runs or []) if at is not None)
+    starts = [a for a, _ in spans]
+    widest = max((b - a for a, b in spans), default=0)
+
+    def overlaps(at: int, n: int) -> bool:
+        i = bisect.bisect_left(starts, at - widest)
+        while i < len(spans) and spans[i][0] < at + n:
+            if spans[i][1] > at:
+                return True
+            i += 1
+        return False
+    return overlaps
+
+
+def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
+    """The bytes of (file offset, length, volume offset or None, inline bytes or None) pieces, holes as zeros."""
+    def zeros(n: int):                  # a hole, in chunks: never one allocation of its whole length
+        for here in range(0, n, chunk):
+            yield bytes(min(chunk, n - here))
+
+    position = 0
+    for start, length, at, inline in pieces:
+        if start >= size:
+            break
+        if start > position:
+            yield from zeros(start - position)
+        length = min(length, size - start)
+        if inline is not None:
+            yield inline[:length].ljust(length, b"\0")
+        else:
+            for here in range(0, length, chunk):
+                n = min(chunk, length - here)
+                if at is None:
+                    yield bytes(n)
+                else:
+                    fh.seek(at + here)
+                    yield fh.read(n).ljust(n, b"\0")
+        position = start + length
+    if position < size:
+        yield from zeros(size - position)
+
+
+def run_reiserfs_deleted(session, opts, log) -> Result:
+    """ReiserFS: files and folders the journal's copies of leaves still hold and the live tree does not (cdexp/
+    reiserfs.py history): their stat data, the name a logged directory entry gave them, and the data their logged
+    items name."""
+    import hashlib
+    import stat as statmod
+
+    from .. import filetype
+    from ..reiserfs import ReiserFS
+
+    if session.volume.fs_type != "reiserfs" or not isinstance(session.volume.fs, ReiserFS):
+        raise SystemExit("reiserfs-deleted works on ReiserFS volumes only")
+    fs = session.volume.fs
+    found = fs.history(log)
+    hashing = not getattr(opts, "no_hash", False)
+    overlaps = _live_overlap(fs.entries())
+    result = Result("reiserfs-deleted", [(c, c.replace("_", " ")) for c in REISERFS_DELETED_COLUMNS], [], {})
+    budget = {"bytes": _ops.MAX_TOTAL_HASHED}
+
+    def rows():
+        for item in found:
+            info = item["stat"]
+            mode = info.get("mode")
+            kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                    if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
+            size = info.get("size", 0) if kind in ("file", "symlink") else 0
+            pieces = fs._pieces(item["object"], size, item["items"]) if size else []
+            runs, data_map, complete = _run_columns(pieces, size)
+            held = sum(n for _, n, at, inline in pieces if at is not None or inline is not None)
+            data = None if kind not in ("file", "symlink") else "empty" if not size else (
+                f"{held} of {size} bytes named by the logged items" + ("" if held >= size else
+                                                                      " (the rest: no logged item names it)"))
+            kinds, digest = {"file_type": None, "type_mismatch": None}, None
+            name = item["name"] or f"(object {item['object'][0]}/{item['object'][1]})"
+            if kind == "file" and size and held:
+                kinds = filetype.describe(name, _pieces_reader(fs, pieces, size), size)
+                if hashing and size <= budget["bytes"]:
+                    budget["bytes"] -= size
+                    sha = hashlib.sha256()
+                    for chunk in _read_pieces(fs.fh, pieces, size):
+                        sha.update(chunk)
+                    digest = sha.hexdigest()
+            parent = item["parent_path"]
+            path = (f"{parent.rstrip('/')}/{name}" if parent is not None else
+                    f"(folder {item['parent'][0]}/{item['parent'][1]})/{name}" if item["parent"] else f"?/{name}")
+            yield {"path": path, "name": item["name"], "kind": kind, "size": size if kind != "dir" else None,
+                   "object": f"{item['object'][0]}/{item['object'][1]}",
+                   "parent_object": f"{item['parent'][0]}/{item['parent'][1]}" if item["parent"] else None,
+                   "transaction": item["transaction"], "journal_block": item["journal_block"],
+                   "leaf_block": item["leaf"],
+                   "modified": cli._time_full(_ns_or_none(info.get("mtime"))),
+                   "changed": cli._time_full(_ns_or_none(info.get("ctime"))),
+                   "accessed": cli._time_full(_ns_or_none(info.get("atime"))), "data": data,
+                   "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
+                   "data_map": data_map, "runs_complete": complete,
+                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
+                   "sha256": digest, "found_in": item["found_in"]}
+        result.summary.update(found=len(found), free_space=sum(i["found_in"] == "free space" for i in found))
+        result.notes.append(f"{len(found)} file(s) and folder(s) the journal's copies of leaves, or leaves left in "
+                            f"free space, hold and the live tree does not (deleted, or made and removed between "
+                            f"commits). ReiserFS logs whole leaves; the journal is a ring, so only its latest "
+                            f"transactions are there; a leaf the tree let go when it shrank stays in free space until "
+                            f"written over (found_in says which; a free-space find has no transaction, and the "
+                            f"journal's copy wins where both hold one). A direct "
+                            f"item's bytes are read from that copy; an indirect item's blocks may have "
+                            f"been reused since (live_overlap: a live file holds some now). data_runs are volume "
+                            f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; data_map gives each "
+                            f"run's place in the file (FILEOFF@VOLOFF+LEN), and runs_complete is false when part of "
+                            f"the file has no run")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(REISERFS_DELETED_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in REISERFS_DELETED_COLUMNS])
+
+    result.rows = _counting_unread(session, result, rows())
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def _ns_or_none(seconds):
+    return seconds * 1_000_000_000 if seconds else None
+
+
+def run_f2fs_deleted(session, opts, log) -> Result:
+    """F2FS: files whose inodes' older copies are left in the log's node segments (cdexp/f2fs.py history): deleted
+    files, with their own name, folder, times and data where it is still named; --earlier adds earlier versions of
+    live files. Reads the segment summary area and every node segment."""
+    import hashlib
+    import stat as statmod
+
+    from .. import filetype
+    from ..f2fs import F2fsFS
+
+    if session.volume.fs_type != "f2fs" or not isinstance(session.volume.fs, F2fsFS):
+        raise SystemExit("f2fs-deleted works on F2FS volumes only")
+    fs = session.volume.fs
+    found = fs.history(log, earlier=bool(getattr(opts, "earlier", False)))
+    hashing = not getattr(opts, "no_hash", False)
+    overlaps = _live_overlap(fs.entries())
+    result = Result("f2fs-deleted", [(c, c.replace("_", " ")) for c in F2FS_DELETED_COLUMNS], [], {})
+    budget = {"bytes": _ops.MAX_TOTAL_HASHED}
+
+    def rows():
+        unknown = 0
+        for item in found:
+            ino = item["inode"]
+            mode = ino["mode"]
+            kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                    if statmod.S_ISLNK(mode) else "other")
+            pieces, notes = fs.history_pieces(item)
+            size = ino["size"] if kind in ("file", "symlink") else 0
+            runs, data_map, complete = _run_columns(pieces, size)
+            if kind not in ("file", "symlink"):
+                data = None
+            elif pieces and pieces[0][3] is not None:
+                data = "inline: held in the inode copy"
+            elif not size:
+                data = "empty"
+            else:
+                held = sum(n for _, n in runs)
+                data = (f"{held} of {size} bytes named by the inode copy and the nodes still its own"
+                        + (f" ({len(notes)} node(s) freed or reused: their part is unknown)" if notes else ""))
+                unknown += bool(notes)
+            kinds = {"file_type": None, "type_mismatch": None}
+            digest = None
+            if kind == "file" and size and pieces:
+                read = _pieces_reader(fs, pieces, size)
+                kinds = filetype.describe(item["name"], read, size)
+                if hashing and size <= budget["bytes"]:
+                    budget["bytes"] -= size
+                    sha = hashlib.sha256()
+                    for chunk in fs.read_pieces(pieces, size):
+                        sha.update(chunk)
+                    digest = sha.hexdigest()
+            parent = item["parent_path"]
+            path = (f"{parent.rstrip('/')}/{item['name']}" if parent is not None
+                    else f"(folder inode {ino['parent']})/{item['name']}")
+            yield {"path": path, "name": item["name"], "kind": kind, "size": size if kind != "dir" else None,
+                   "state": item["state"], "node_id": item["nid"], "parent_inode": ino["parent"],
+                   "copies": item["copies"], "inode_block": item["block"],
+                   "modified": cli._time_full(ino["mtime"]), "changed": cli._time_full(ino["ctime"]),
+                   "accessed": cli._time_full(ino["atime"]), "created": cli._time_full(ino["btime"]),
+                   "data": data, "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
+                   "data_map": data_map, "runs_complete": complete,
+                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
+                   "sha256": digest}
+        deleted = sum(1 for f in found if f["state"].startswith("deleted"))
+        result.summary.update(found=len(found), deleted=deleted)
+        result.notes.append(f"{len(found)} file(s) found in older inode copies ({deleted} deleted). F2FS writes "
+                            f"every change of a node to a new block, so a deleted file's inode stays in a node "
+                            f"segment, with its own name and folder, until the segment is cleaned. Its data is "
+                            f"what that copy names: inline bytes, the inode's own addresses, and nodes still its "
+                            f"own; live_overlap says a live file holds some of those blocks now (its data was "
+                            f"written over); data_runs are volume byte OFFSET+LENGTH ranges, read with "
+                            f"{rawread.how_to_read()}; data_map gives each run's place in the file "
+                            f"(FILEOFF@VOLOFF+LEN), and runs_complete is false when part of the file has no run")
+        if unknown:
+            result.notes.append(f"{unknown} file(s) have part of their data in nodes since freed or reused")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(F2FS_DELETED_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in F2FS_DELETED_COLUMNS])
+
+    result.rows = _counting_unread(session, result, rows())
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def _ext_time(ns) -> str | None:
+    return cli._time_full(ns, nine=True) if ns is not None else None
+
+
+def _ext_dtime(seconds) -> str | None:
+    return _ext_time(seconds * 1_000_000_000) if seconds else None
+
+
+def _external_journal(session, opts, fs, notes):
+    """The jbd2 journal's bytes on another volume of the same disk, named with --journal-volume (an external journal:
+    mke2fs -O journal_dev, its own ext superblock, the jbd2 superblock in the block after it), checked to be the one
+    this file system names (s_journal_uuid); or None. With no volume named, an external journal gets a note saying where
+    it is (the round 14 item: external journals)."""
+    import uuid as _uuid
+
+    from ..disk import SubFile, get_volume
+
+    sb = fs.sb
+    wanted = bytes(sb.s_journal_uuid)
+    external = bool(sb.s_feature_compat & COMPAT_HAS_JOURNAL) and not sb.s_journal_inum
+    label = getattr(opts, "journal_volume", None)
+    if not label:
+        if external:
+            notes.append(f"the journal is on another device (an external journal, UUID {_uuid.UUID(bytes=wanted)}), "
+                         f"not read: name its volume with --journal-volume LABEL (API journal_volume)")
+        return None
+    if not external:
+        raise SystemExit("--journal-volume: this volume's journal is inside it, not on another device")
+    try:
+        other = get_volume(session.disk, label, getattr(session, "keys", None) or {})
+    except Exception as exc:
+        raise SystemExit(f"--journal-volume {label}: {cli._printable(str(exc))[:200]}")
+    other.fh.seek(1024)
+    head = other.fh.read(1024)
+    if len(head) < 1024 or struct.unpack_from("<H", head, 0x38)[0] != 0xEF53 or \
+            not struct.unpack_from("<I", head, 0x60)[0] & JOURNAL_DEV:
+        raise SystemExit(f"--journal-volume {label}: not an ext external journal device (no journal_dev superblock)")
+    if head[0x68:0x78] != wanted:
+        raise SystemExit(f"--journal-volume {label}: its UUID {_uuid.UUID(bytes=head[0x68:0x78])} is not the one "
+                         f"this file system's journal has ({_uuid.UUID(bytes=wanted)})")
+    block = 1024 << min(struct.unpack_from("<I", head, 0x18)[0], 6)
+    # the jbd2 superblock is in the block after the ext superblock's; the journal's block numbers (s_first, s_maxlen)
+    # count from the device's start, as the kernel's do (ext4_get_dev_journal)
+    start = (1024 // block + 1) * block
+    notes.append(f"the journal read from volume {cli._printable(label)}, an external journal device (UUID "
+                 f"{_uuid.UUID(bytes=wanted)})")
+    return SubFile(other.fh, 0, other.size), start
+
+
+def _ext_journal(fs, notes, log, external=None):
+    """(journal, its transactions oldest first), or (None, []) with a note. `external`: the journal's bytes on another
+    device (_external_journal)."""
+    from .. import jbd2
+
+    if external is not None:
+        try:
+            journal = jbd2.Journal(external[0], notes, superblock_at=external[1])
+        except (ValueError, OSError, EOFError) as exc:
+            notes.append(f"no journal read: {exc}")
+            journal = None
+    elif fs.sb.s_feature_compat & COMPAT_HAS_JOURNAL and not fs.sb.s_journal_inum:
+        return None, []                             # an external journal not named: _external_journal noted it
+    else:
+        journal = jbd2.Journal.open(fs, notes)
+    if journal is None:
+        return None, []
+    log("reading the journal")
+    txs = journal.transactions(log)
+    notes.append(f"journal: {journal.last - journal.first} blocks of {journal.block_size} bytes, {len(txs)} "
+                 f"transactions ({sum(t.intact for t in txs)} intact), sequence {journal.sequence} at the log start; "
+                 + ("the log is not empty (the volume was not unmounted cleanly): the transactions from there on "
+                    "are replayed on the next mount, and their blocks may not all be on the volume yet"
+                    if journal.start
+                    else "the log is empty (unmounted cleanly)"))
+    return journal, txs
+
+
+def _tx_text(tx) -> str:
+    return f"sequence {tx.sequence}, committed {_ext_time(tx.commit_ns) or '(no commit block)'}"
+
+
+def _earlier_name(heard, created: int):
+    """(name, when, basis) of an inode's earlier file, the one before the file made at `created`: the name live in
+    the last journal copy committed before then (live-before-reuse), or with none live, the deleted entry first seen
+    latest before then, a deleted entry appearing as its file is unlinked (latest-deleted-entry-before-reuse; a tie
+    names no one file). `heard`: (transaction, block, entry) of the names the journal's directory copies hold."""
+    name, when = None, None
+    for tx, _, entry in heard:
+        if entry["state"] == "live" and tx.commit_ns is not None and tx.commit_ns < created and \
+                (when is None or tx.commit_ns >= when):
+            name, when = entry["name"], tx.commit_ns
+    if name is not None:
+        return name, when, "live-before-reuse"
+    first_seen: dict = {}
+    for tx, _, entry in heard:
+        if tx.commit_ns is not None and tx.commit_ns < created:
+            first_seen[entry["name"]] = min(tx.commit_ns, first_seen.get(entry["name"], tx.commit_ns))
+    if not first_seen:
+        return None, None, None
+    latest = max(first_seen.values())
+    if list(first_seen.values()).count(latest) != 1:
+        return None, None, None
+    return next(n for n, t in first_seen.items() if t == latest), latest, "latest-deleted-entry-before-reuse"
+
+
+def run_ext_deleted(session, opts, log) -> Result:
+    """ext: deleted inodes from every group's inode table (cdexp/extdeleted.py), with the names and earlier extents
+    the journal's copies of inode-table and directory blocks still hold (cdexp/jbd2.py). No file is extracted."""
+    import hashlib
+    import stat as statmod
+
+    from .. import extdeleted, filetype, jbd2
+
+    fs, layout, notes = _ext_layout(session, "ext-deleted")
+    hashing = not getattr(opts, "no_hash", False)
+    since, until = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
+    excludes = [g.lower() for g in getattr(opts, "exclude", None) or ()]
+    no_earlier = bool(getattr(opts, "no_earlier_files", False))
+    excluded, left_out = {"count": 0}, {"count": 0}
+    outside = {"count": 0}
+    # --uid N: only inodes whose last owner is one of these (the MCP server's round r1217: 17 generations of
+    # PostgreSQL's stats files buried the web server user's files)
+    uids = {int(u) for u in getattr(opts, "uids", None) or ()}
+    other_owner = {"count": 0}
+    churn: list = []                # (earlier files, inode, likely path) of inodes with earlier files
+    log("reading the inode tables")
+    found = dict(extdeleted.scan(layout, log, notes))
+    copies: dict = collections.defaultdict(list)
+    names: dict = collections.defaultdict(list)
+    capped: dict = {"copies": set(), "names": set(), "names_now": set(), "names_listed": set()}   # inodes cut short
+    block_dir: dict = {}            # a directory's first block, as the journal logged it: its own inode (".")
+    dir_parent: dict = {}           # a directory inode's parent ("..")
+    dir_name: dict = {}             # a directory inode's name, and the block that named it
+    txs = []
+    if found:
+        journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
+        if journal is not None:
+            for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
+                if kind == "inode table":
+                    for number, inode in decoded:
+                        if number in found and inode and len(copies[number]) < _ops.MAX_COPIES_PER_INODE:
+                            copies[number].append((tx, inode))
+                        elif number in found and inode:
+                            capped["copies"].add(number)
+                elif kind == "directory":
+                    for entry in decoded:
+                        if entry["inode"] in found and len(names[entry["inode"]]) < _ops.MAX_COPIES_PER_INODE:
+                            names[entry["inode"]].append((tx, tag.fs_block, entry))
+                        elif entry["inode"] in found:
+                            capped["names"].add(entry["inode"])
+                    if len(block_dir) < MAX_PARENT_DIRS:
+                        own = next((e["inode"] for e in decoded[:2] if e["name"] == b"." and e["state"] == "live"), None)
+                        up = next((e["inode"] for e in decoded[:2] if e["name"] == b".." and e["state"] == "live"),
+                                  None)
+                        if own:
+                            block_dir[tag.fs_block] = own
+                            if up:
+                                dir_parent[own] = up
+                        for e in decoded:
+                            if e["type"] == "directory" and e["state"] == "live" and e["name"] not in (b".", b"..") \
+                                    and len(dir_name) < MAX_PARENT_DIRS:
+                                dir_name[e["inode"]] = (e["name"], tag.fs_block)
+    bs = layout.block_size
+    # Names on the volume now: deleted entries left in the slack of the live directories' blocks, naming a deleted
+    # inode (the cdexp MCP server's round 14). Read through the index's directories, whose blocks indexing read.
+    now_names: dict = collections.defaultdict(list)
+    index = getattr(session, "index", None)
+    if found and index is not None:
+        log("reading the live directories' blocks for deleted names")
+        read_bytes = 0
+        for count, row in enumerate(index.db.execute(
+                "SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL")):
+            if count >= MAX_PARENT_DIRS or read_bytes >= MAX_NOW_NAME_BYTES:
+                notes.append(f"names in the live directories' slack: read in the first {count} directories only")
+                break
+            try:
+                data = fs.get_inode(row["ref"]).open().read(MAX_DIR_READ)
+            except Exception:
+                continue
+            read_bytes += len(data)
+            for at in range(0, len(data) - bs + 1, bs):
+                for entry in extdeleted.dir_entries(data[at:at + bs], layout.inodes_count, layout.filetype) or ():
+                    if entry["state"] == "slack" and entry["inode"] in found and \
+                            len(now_names[entry["inode"]]) < _ops.MAX_NAMES_PER_INODE:
+                        now_names[entry["inode"]].append(row["path"].rstrip("/") + "/" + extdeleted.name_text(
+                            entry["name"]))
+                    elif entry["state"] == "slack" and entry["inode"] in found:
+                        capped["names_now"].add(entry["inode"])
+    result = Result("ext-deleted", [(c, c.replace("_", " ")) for c in EXT_DELETED_COLUMNS], [], {})
+    owners: list | None = None
+    owner_starts: list = []
+    live_dirs: dict = {}
+
+    def directory_of(block):
+        """The directory whose data held file system block `block`: the one the journal's copy of it names (its "."
+        entry), else the live directory whose extents hold it now; its path from the live index, or rebuilt from the
+        journal's ".." entries and names, a part it cannot place given as "(deleted directory, inode N)"."""
+        if block is None:
+            return None
+        if block in block_dir:
+            return directory_path(block_dir[block])
+        return live_owner(block)
+
+    def live_owner(block):
+        import bisect
+
+        live_owners()
+        at = bisect.bisect_right(owner_starts, block) - 1
+        if at >= 0 and block < owners[at][1]:
+            return owners[at][2]
+        return None
+
+    def directory_path(inode, depth=0):
+        live_owners()
+        if inode in live_dirs:
+            return live_dirs[inode]
+        if inode == 2:
+            return "/"
+        if depth > 64 or inode not in dir_name:
+            return f"(deleted directory, inode {inode})"
+        name, block = dir_name[inode]
+        parent = dir_parent.get(inode) or block_dir.get(block)
+        above = directory_path(parent, depth + 1) if parent and parent != inode else \
+            (live_owner(block) or "(deleted directory)")
+        return f"{above.rstrip('/')}/{extdeleted.name_text(name)}"
+
+    def live_owners():
+        """The live directories' extents as (first block, end block, path) ranges, sorted: one entry per run, not
+        per block, and MAX_PARENT_RANGES in all."""
+        nonlocal owners, owner_starts
+        if owners is None:
+            owners = []
+            if getattr(session, "index", None) is None:
+                return
+            rows_ = session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
+                                             "ref IS NOT NULL LIMIT ?", (MAX_PARENT_DIRS + 1,)).fetchall()
+            if len(rows_) > MAX_PARENT_DIRS:
+                notes.append(f"more than {MAX_PARENT_DIRS} directories: parent_dir is looked for in the first only")
+            for row_ in rows_[:MAX_PARENT_DIRS]:
+                live_dirs[row_["ref"]] = row_["path"]
+                try:
+                    runs = fs.get_inode(row_["ref"]).dataruns()
+                except Exception:
+                    continue
+                for start, count in runs[:MAX_PARENT_RUNS]:
+                    if start is not None and count:
+                        owners.append((start, start + count, row_["path"]))
+                if len(owners) >= _ops.MAX_PARENT_RANGES:
+                    notes.append(f"more than {_ops.MAX_PARENT_RANGES} directory extents: parent_dir is looked for in "
+                                 f"the first only")
+                    break
+            owners.sort()
+            owner_starts = [start for start, _, _ in owners]
+
+    def earlier(number, now):
+        """The latest intact journal copy of the same file (same generation and type) that still gives its data."""
+        for tx, inode in reversed(copies.get(number, [])):
+            if (tx.intact and inode["generation"] == now["generation"]
+                    and statmod.S_IFMT(inode["mode"]) == statmod.S_IFMT(now["mode"])
+                    and inode["size"] and (extdeleted.inline_data(inode) or extdeleted.extents(inode))):
+                return tx, inode
+        return None, None
+
+    budget = {"checks": _ops.MAX_TOTAL_BITMAP_CHECKS, "bytes": _ops.MAX_TOTAL_HASHED}
+    other_files = {"rows": 0, "omitted": 0}
+
+    def earlier_files(number, now):
+        """A row for each other file the journal's copies show held this inode number before its last file (another
+        generation, or another creation time): its own times, size, data and likely name, from its latest intact
+        copy (the cdexp MCP server's round 14). Not hashed or typed: read data_runs where wanted."""
+        others: dict = {}
+        for tx, inode in copies.get(number, []):
+            if not tx.intact or not inode.get("mode") or (inode["generation"] == now["generation"]
+                                                           and inode.get("crtime") == now.get("crtime")):
+                continue
+            others[(inode["generation"], inode.get("crtime"))] = (tx, inode)     # the latest copy of each
+        # the newest by the journal's own order (not by crtime, which is the inode's: an edit could move it), and
+        # what the cap leaves out counted and said (the commit security review)
+        by_order = sorted(others.items(), key=lambda kv: kv[1][0].order)
+        newest = by_order[max(0, len(by_order) - _ops.MAX_EARLIER_FILES):]      # ([-0:] would keep them all)
+        other_files["omitted"] += len(others) - len(newest)
+        ordered = sorted(newest, key=lambda kv: kv[1][0].order)
+        for i, ((generation, made), (tx, inode)) in enumerate(ordered):
+            other_files["rows"] += 1
+            # i_dtime is a link in the orphan list, not a time, when it is no more than the inode count and the inode
+            # has no links: as for the last file, so an earlier file's is not taken as a moment in 1970 (its name
+            # then lost, no commit falling before it) (the engineering review's D-717)
+            orphan = bool(inode["dtime"]) and inode["dtime"] <= layout.inodes_count and not inode["links"]
+            dtime = None if orphan else inode["dtime"]
+            # its name: live in a copy committed while it held the inode, from its making to its deletion (with a
+            # second's grace, as the deletion time is whole seconds), and before the next file of the number was made
+            ends = [t for t in (ordered[i + 1][0][1] if i + 1 < len(ordered) else now.get("crtime"),
+                                dtime * 1_000_000_000 + 1_000_000_000 if dtime else None)
+                    if t is not None]
+            until = min(ends) if ends else None
+            live = [(t.commit_ns, entry["name"], block) for t, block, entry in names.get(number, [])
+                    if entry["state"] == "live" and t.commit_ns is not None and (made is None or t.commit_ns >= made)
+                    and (until is None or t.commit_ns < until)]
+            name, name_block = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
+            inline = extdeleted.inline_data(inode)
+            runs, recovery = None, None
+            if inline:
+                recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
+            elif inode["size"] and extdeleted.extents(inode):
+                recovery, runs, _ = recover(inode, [])
+            size = inode["size"]
+            if size == 0 and not inline and statmod.S_ISREG(inode["mode"]) and not extdeleted.extents(inode):
+                # the journal's copy is of the inode after it was cleared: 0 is not "an empty file" here either
+                # (the cdexp MCP server's round r1113: 37292.c still read as size 0 in an earlier file's row)
+                size = None
+                recovery = ("its size is not known: this copy of the inode has 0, cleared with its blocks when "
+                            "the file was deleted (a file that was empty reads the same)")
+            yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
+                   # the folder whose block named it: an earlier file's row had none, so 37292.c's /tmp was
+                   # inferred from the inode's other row (the MCP server's round r1218)
+                   "parent_dir": directory_of(name_block) if name is not None else None,
+                   "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
+                   "size": size, "links": inode["links"], "deleted": _ext_dtime(dtime) if dtime else None,
+                   "orphan_next_inode": inode["dtime"] if orphan else None,
+                   "modified": _ext_time(inode["mtime"]), "changed": _ext_time(inode["ctime"]),
+                   "accessed": _ext_time(inode["atime"]), "created": _ext_time(inode["crtime"]),
+                   "likely_name": extdeleted.name_text(name) if name is not None else None,
+                   "likely_from": ("live in the last directory copy committed while it held this inode"
+                                   if name is not None else None),
+                   "likely_basis": "live-while-held" if name is not None else None,
+                   "earlier_from": _tx_text(tx), "recovery": recovery,
+                   "inline_data": (extdeleted.name_text(inline) if inline.isascii() else "hex:" + inline.hex())
+                   if inline else None,
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
+                   "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
+                                    f"journal's copy of its inode; the row before is the inode's last file")}
+
+    holders = {"table": None, "looked": 0}
+
+    def holder_text(block):
+        """Which live file holds `block` now, by owner's extent table (built once, when first needed; the MCP
+        server's round r1219: a data run's block in use now, with no word whose), at most MAX_HOLDER_LOOKUPS."""
+        from .. import owner
+
+        index = getattr(session, "index", None)
+        if index is None:               # no index to name a holder by
+            return ""
+        if holders["looked"] >= MAX_HOLDER_LOOKUPS:
+            holders["cut"] = holders.get("cut", 0) + 1
+            return ""
+        holders["looked"] += 1
+        try:
+            if holders["table"] is None:
+                holders["table"] = owner.build(session.volume, index, lambda m: None)
+            found = owner.lookup(session.volume, index, holders["table"], block * bs)
+        except Exception:      # noqa: BLE001 - a name is an aside: the counts stand without it
+            return ""
+        live = [o for o in found["owners"] if not o["deleted"]]
+        if live:
+            what = "a live folder" if live[0]["kind"] == "dir" else "a live file"
+            return f"; block {block}, its first in use, is {cli._printable(live[0]['path'])}'s now ({what})"
+        return (f"; block {block}, its first in use, is no live file's the index has (the file system's own "
+                f"structures, a directory, or an unindexed file)")
+
+    def recover(inode, tree_notes):
+        """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous)."""
+        extents = extdeleted.extents(inode, layout.read_block, tree_notes)
+        size = inode["size"]
+        runs, position, whole = [], 0, True
+        in_use = checked = total = 0
+        first_used = None               # the first block in use now: whose it is, named below
+        for logical, block, count, uninit in extents:
+            if logical * bs != position or uninit:
+                whole = False
+            for b in range(block, block + count):
+                if checked >= MAX_BITMAP_CHECKS or budget["checks"] <= 0:
+                    break
+                checked += 1
+                budget["checks"] -= 1
+                if layout.block_in_use(b) is not False:
+                    in_use += 1
+                    if first_used is None:
+                        first_used = b
+            total += count
+            length = min(count * bs, max(0, size - logical * bs))
+            if length:
+                if runs and runs[-1][0] + runs[-1][1] == block * bs:
+                    runs[-1] = (runs[-1][0], runs[-1][1] + length)
+                else:
+                    runs.append((block * bs, length))
+            position = (logical + count) * bs
+        if position < size:
+            whole = False
+        if checked < total:
+            text = f"{total} blocks: only the first {checked} checked against the block bitmap"
+        elif in_use == 0:
+            text = "recoverable: the journal gives its blocks and none is in use now (they may still have been " \
+                   "overwritten while free)"
+        elif in_use < total:
+            text = f"partly reallocated: {in_use} of {total} blocks are in use now"
+        else:
+            text = f"reallocated: all {total} blocks are in use now"
+        if first_used is not None:
+            text += holder_text(first_used)
+        if not whole:
+            text += "; sparse, uninitialized or cut short, so data_runs do not give the file byte for byte"
+        if tree_notes:
+            text += "; " + "; ".join(dict.fromkeys(tree_notes))
+        return text, runs if whole else None, extents
+
+    def rows():
+        for number, now in found.items():
+            inline = extdeleted.inline_data(now)
+            current = extdeleted.extents(now)
+            # One inode number can have named several files over time (it is reused): the names in journal order,
+            # and the likely one at deletion: live in the last directory copy committed before the inode's dtime.
+            dtime = now["dtime"]
+            orphan = bool(dtime) and dtime <= layout.inodes_count and not now["links"]   # i_dtime is a link then
+            deleted_ns = dtime * 1_000_000_000 if dtime and not orphan else None
+            if (since is not None or until is not None) and (
+                    deleted_ns is None or (since is not None and deleted_ns < since)
+                    or (until is not None and deleted_ns >= until)):
+                outside["count"] += 1       # filtered before any of its data is read
+                continue
+            if uids and now["uid"] not in uids:
+                other_owner["count"] += 1   # and so is this
+                continue
+            heard: dict = {}
+            likely, likely_ns, likely_block = None, None, None
+            earlier_name, earlier_ns, earlier_basis = None, None, None
+            created = now.get("crtime")
+            for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
+                heard.setdefault((entry["name"], block, entry["state"]), []).append(tx)
+                before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
+                # and not before this inode's last file was made, where the inode records when (a name live in a copy
+                # committed before it is an earlier file's of the same inode number: the OSDFCon webserver's 1177364,
+                # 37292.c live until 11:23:45, its file made at 11:24:03; the MCP server's eval round r1104)
+                own = not created or tx.commit_ns is None or tx.commit_ns >= created
+                if entry["state"] == "live" and before and own and (likely_ns is None or tx.commit_ns >= likely_ns):
+                    likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
+            likely_from = "live in the last directory copy before its deletion" if likely is not None else None
+            likely_basis = "live-before-deletion" if likely is not None else None
+            if likely is None and deleted_ns is not None and names.get(number):
+                # Made and removed between two commits (dpkg's .dpkg-tmp files, session files), a file is never live
+                # in a copy: its name, when it is the only one ever heard for the inode and every copy holding it was
+                # committed after the deletion (a deleted entry appears once the file is unlinked; one already
+                # deleted before was an earlier file's). An inode reused by files of other names, as gcc's
+                # temporaries are, keeps none: they disagree. The journal is a ring: "after" can be years after.
+                only = {entry["name"] for _, _, entry in names[number]}
+                seen = [tx.commit_ns for tx, _, _ in names[number]]
+                if len(only) == 1 and seen and None not in seen and min(seen) >= deleted_ns:
+                    likely = next(iter(only))
+                    likely_block = next(block for _, block, _ in names[number])
+                    likely_from = ("the only name heard for this inode, in deleted directory entries, all in copies "
+                                   "committed after its deletion (an earlier file of the same inode could have had it)")
+                    likely_basis = "only-name-after-deletion"
+            if likely is None and created and names.get(number):
+                # The inode's times are its last file's: a name already in a copy committed before that file was
+                # made is an earlier file's of the same inode number (the webserver's ofs-lib.c and ofs-lib.so, whose
+                # inodes gcc's temporaries reused a minute later). One name first seen after it was made is its own.
+                first: dict = {}
+                for tx, block, entry in names[number]:
+                    if tx.commit_ns is not None:
+                        first[entry["name"]] = min(tx.commit_ns, first.get(entry["name"], tx.commit_ns))
+                own = [n for n, seen in first.items() if seen >= created]
+                if len(own) == 1:
+                    likely = own[0]
+                    likely_block = next(block for _, block, entry in names[number] if entry["name"] == likely)
+                    likely_from = (f"the only name first seen after this inode's file was made ({_ext_time(created)});"
+                                   f" the others were in copies committed before: earlier files of the same inode")
+                    likely_basis = "only-name-after-creation"
+                elif not own and first:
+                    likely_from = (f"none: every name heard was in a copy committed before this inode's file was "
+                                   f"made ({_ext_time(created)}), so they are earlier files' of the same inode "
+                                   f"number (see names); this file's own name is not in the journal")
+                    # the earlier file's own name, by the same rule as likely_name, its end being this file's making:
+                    # live in the last copy committed before it (the MCP server's round r1204: on the OSDFCon
+                    # webserver, inodes 1177372 and 1177379 held gcc's temporaries, made a second after the
+                    # exploit's ofs-lib.so, whose name the agents dug out of names by hand)
+                    earlier_name, earlier_ns, earlier_basis = _earlier_name(names[number], created)
+            if likely is None and likely_from is None and names.get(number):
+                # names heard, none chosen: say why, so an empty likely_name beside a list of names is not read as an
+                # oversight (the cdexp MCP server's eval runs of 2026-11-04)
+                only = {entry["name"] for _, _, entry in names[number]}
+                why = ["no name was live in a directory copy committed before its deletion" if deleted_ns is not None
+                       else "its deletion time is not recorded (on the orphan list, or zero), so no copy can be "
+                            "placed before the deletion"]
+                if len(only) > 1:
+                    why.append(f"the {len(only)} names heard differ, and nothing tells which was this file's (an "
+                               f"inode number is reused by files of other names)")
+                elif deleted_ns is not None:
+                    why.append("its one name was in a copy committed before its deletion as a deleted entry: an "
+                               "earlier file's of the same inode number")
+                if not created:
+                    why.append("the inode has no creation time (ext3, or 128-byte inodes) to tell this file's names "
+                               "from an earlier file's")
+                else:
+                    after_made = {entry["name"] for tx, _, entry in names[number]
+                                  if tx.commit_ns is not None and tx.commit_ns >= created}
+                    if len(after_made) > 1:
+                        why.append(f"{len(after_made)} names were first seen after this file was made "
+                                   f"({_ext_time(created)})")
+                likely_from = "none: " + "; ".join(why) + " (see names)"
+            # No name heard in the journal at all, and one name for it in a live directory's slack, which ls shows
+            # (the MCP server's round r1203: likely_name null where ls showed the name). Such an entry keeps no time,
+            # so it could be an earlier file's of the same inode number: given with its own basis, never over a
+            # journal name and never where the slack holds several
+            slack_name = None
+            slack_paths = list(dict.fromkeys(now_names.get(number, ())))
+            if likely is None and likely_from is None and not names.get(number) and len(slack_paths) == 1:
+                slack_name = slack_paths[0]
+                likely_from = ("the only name for this inode, in a deleted entry in a live directory's slack (as ls "
+                               "shows it); the journal heard none, and such an entry keeps no time, so an earlier "
+                               "file of the same inode number could have had it")
+                likely_basis = "only-name-in-slack-now"
+            # names past the cap are left out, but never the likely one: likely_name is always among names
+            if len(heard) > _ops.MAX_NAMES_PER_INODE:
+                capped["names_listed"].add(number)
+            heard = {key: txs for i, (key, txs) in enumerate(heard.items())
+                     if i < _ops.MAX_NAMES_PER_INODE or (likely is not None and key[0] == likely)}
+            # when the likely name was seen: its copies' first and last commits, beside the inode's own times (the MCP
+            # server's eval round r1104: agents rebuilt a file's lifetime from the journal's sequences by hand)
+            seen = sorted(tx.commit_ns for tx, _, entry in names.get(number, [])
+                          if likely is not None and entry["name"] == likely and tx.commit_ns is not None)
+            likely_seen = (None if not seen else _ext_time(seen[0]) if seen[0] == seen[-1]
+                           else f"{_ext_time(seen[0])} to {_ext_time(seen[-1])}")
+            # the folder: the live directory whose data block held the likely name, else the one all its names were in
+            blocks_heard = {block for _, block, _ in names.get(number, [])}
+            parent = directory_of(likely_block) if likely_block is not None else (
+                directory_of(next(iter(blocks_heard))) if len({directory_of(b) for b in blocks_heard}) == 1 else None)
+            # --exclude GLOB: an inode whose folder, or likely path, matches is left out with its earlier files,
+            # before any of its data is read (the MCP server's round r1212: PostgreSQL's pg_stat_tmp churn filled
+            # pages, and its agents dropped those inodes by hand)
+            if excludes:
+                folder_of = parent if parent is not None or not slack_name else slack_name.rsplit("/", 1)[0] or "/"
+                path_of = None
+                if folder_of is not None and likely is not None:
+                    path_of = folder_of.rstrip("/") + "/" + extdeleted.name_text(likely)
+                elif slack_name:
+                    path_of = slack_name
+                if any(fnmatch.fnmatch(x.lower(), g) for g in excludes for x in (folder_of, path_of) if x):
+                    excluded["count"] += 1
+                    continue
+            # (A file made and removed between two commits is never live in a copy: no name is marked for it. Picking
+            # the name first seen near the deletion was tried on the OSDFCon webserver and chose wrongly among the
+            # gcc temporaries that reused the same inodes.)
+            # each name with the copies holding it: their sequences and commit times (round 20: times per earlier name)
+            def seen_in(txs):
+                times = [t.commit_ns for t in txs if t.commit_ns is not None]
+                when = "" if not times else f", committed {_ext_time(min(times))}" + (
+                    f" to {_ext_time(max(times))}" if max(times) != min(times) else "")
+                return ("sequence " + (f"{txs[0].sequence}" if len(txs) == 1 else
+                                       f"{txs[0].sequence} to {txs[-1].sequence} in {len(txs)} copies") + when)
+            # The same names as a JSON list of objects: a name can hold " | " and "(...)", which in the joined text
+            # could pass for another entry or its detail (the cdexp MCP server's review)
+            names_json = json.dumps([{"name": extdeleted.name_text(name), "dir_block": block, "state": how,
+                                      "sequences": [t.sequence for t in txs], "likely": name == likely}
+                                     for (name, block, how), txs in heard.items()],
+                                    separators=(",", ":"), ensure_ascii=False) if heard else None
+            heard = [f"{extdeleted.name_text(name)}{' [likely its name when deleted]' if name == likely else ''} "
+                     f"(dir block {block}, {how}, {seen_in(txs)})"
+                     for (name, block, how), txs in heard.items()]
+            tx, then = earlier(number, now)
+            recovery, runs, digest, earlier_extents = None, None, None, None
+            kind = {"file_type": None, "type_mismatch": None}
+            # the name a file type is judged against: the likely one, where there is one (not the first heard)
+            name = (likely if likely is not None else names[number][0][2]["name"] if names.get(number) else b""
+                    ).decode("utf-8", "surrogateescape")
+            data = inline if inline else (extdeleted.inline_data(then) if then else None)
+            if data:
+                recovery = "inline data: held in the inode" if inline else \
+                    f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
+                kind = filetype.describe(name, lambda o, n: data[o:o + n], len(data))
+                digest = hashlib.sha256(data).hexdigest() if hashing else None
+            elif current:
+                recovery, runs, _ = recover(now, [])
+                recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks")
+            elif then is not None:
+                recovery, runs, found_extents = recover(then, [])
+                earlier_extents = extdeleted.extents_text(found_extents)
+            elif now["kind"] == "symlink":
+                recovery = ("no target left: the inode holds none (zeroed) and the journal holds no copy of it"
+                            if not copies.get(number) else
+                            "no target left: the inode holds none (zeroed), and no intact journal copy gives it")
+            elif not statmod.S_ISREG(now["mode"]) and not statmod.S_ISDIR(now["mode"]):
+                recovery = "no data (not a file or directory)"
+            elif copies.get(number):
+                recovery = "not recoverable from the journal: no intact copy of the same file gives its blocks"
+            else:
+                recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
+            size = then["size"] if then is not None and not current else now["size"]
+            if size == 0 and not data and not current and then is None and statmod.S_ISREG(now["mode"]):
+                # ext3 and ext4 clear a deleted inode's size with its block map: 0 here is not "an empty file" (the
+                # MCP server's round r1112: 37292.c read as empty). Unknown, and said
+                size = None
+                recovery += "; its size is not known: the inode's is 0, cleared with its blocks when it was " \
+                            "deleted (a file that was empty reads the same)"
+            target = extdeleted.name_text(data) if data and now["kind"] == "symlink" else None
+            if runs and not data and size > budget["bytes"]:
+                recovery += f"; not hashed or typed: the scan's {_ops.MAX_TOTAL_HASHED >> 30} GiB for that is used up"
+            elif runs and not data:
+                budget["bytes"] -= size
+                read, pieces = filetype.runs_reader(layout.fh, runs, size)
+                kind = filetype.describe(name, read, size)
+                if now["kind"] == "symlink" and 0 < size <= 4096 and recovery.startswith("recoverable"):
+                    # a slow symlink: its target is its one block's bytes, where no block is in use again
+                    target = extdeleted.name_text(read(0, size))
+                if hashing:
+                    sha = hashlib.sha256()
+                    for chunk in pieces():
+                        sha.update(chunk)
+                    digest = sha.hexdigest()
+            # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
+            # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
+            others = list(earlier_files(number, now))
+            orphaned = bool(now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"])
+            main = {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
+                   "gid": now["gid"], "size": None if size is None else now["size"], "links": now["links"],
+                   # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime:
+                   # then `deleted` is empty and orphan_next_inode has the link, never text in a time column (the
+                   # MCP server's round r1217: ext-deleted mixed times and text)
+                   "deleted": None if orphaned else _ext_dtime(now["dtime"]),
+                   "orphan_next_inode": now["dtime"] if orphaned else None,
+                   "modified": _ext_time(now["mtime"]), "changed": _ext_time(now["ctime"]),
+                   "accessed": _ext_time(now["atime"]), "created": _ext_time(now["crtime"]),
+                   "inode_in_use": layout.inode_in_use(number),
+                   "extents_zeroed": not current and inline is None,
+                   "inline_data": (extdeleted.name_text(data) if data.isascii() else "hex:" + data.hex())
+                   if data else None,
+                   # a fast symlink's target (in the inode, or the journal's copy of it), named as one (the cdexp MCP
+                   # server's round 31)
+                   "link_target": target,
+                   "names": " | ".join(heard) or None, "names_json": names_json,
+                   "likely_name": extdeleted.name_text(likely) if likely is not None else
+                   slack_name.rsplit("/", 1)[-1] if slack_name else None,
+                   "likely_from": likely_from, "likely_basis": likely_basis, "likely_seen": likely_seen,
+                   "earlier_name": extdeleted.name_text(earlier_name) if earlier_name is not None else None,
+                   "earlier_name_seen": _ext_time(earlier_ns) if earlier_ns is not None else None,
+                   "earlier_name_basis": earlier_basis,
+                   "parent_dir": parent if parent is not None or not slack_name else
+                   slack_name.rsplit("/", 1)[0] or "/", "journal_copies": len(copies.get(number, [])),
+                   "earlier_size": then["size"] if then is not None else None,
+                   "earlier_extents": earlier_extents,
+                   "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None, **kind, "sha256": digest,
+                   "earlier_file": None,
+                   "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
+                   if now_names.get(number) else None, "earlier_files_count": len(others)}
+            if others:      # the inodes with most earlier files, named in a note, so a churning path can be left out
+                churn.append((len(others), number, main.get("likely_name") or main.get("folder")))
+            yield main
+            if no_earlier:
+                left_out["count"] += len(others)
+            else:
+                yield from others
+        recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
+        result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
+                              earlier_files=other_files["rows"], earlier_files_omitted=other_files["omitted"],
+                              named_now=len(now_names))
+        if holders.get("cut"):
+            result.notes.append(f"{holders['cut']} reallocated row(s) past the first {MAX_HOLDER_LOOKUPS} do not name "
+                                f"whose their first block in use is (owner OFFSET does, for any one)")
+        if excluded["count"]:
+            result.notes.append(f"{excluded['count']} deleted inode(s) left out by --exclude (their folder or likely "
+                                f"path matched), with their earlier files")
+        result.summary["excluded"] = excluded["count"]
+        if uids:
+            result.notes.append(f"--uid {', '.join(str(u) for u in sorted(uids))}: {other_owner['count']} deleted "
+                                f"inode(s) of other owners left out, with their earlier files (an earlier file of a "
+                                f"kept inode is listed whoever owned it)")
+            result.summary["other_owner"] = other_owner["count"]
+        if left_out["count"]:
+            result.notes.append(f"{left_out['count']} earlier file(s) left out by --no-earlier-files: each inode's row "
+                                f"counts its own in earlier_files_count")
+        if other_files["omitted"]:
+            result.notes.append(f"{other_files['omitted']} earlier file(s) not listed: more than {_ops.MAX_EARLIER_FILES} "
+                                f"of one inode number; the newest by the journal's order are listed")
+        if now_names:
+            result.notes.append(f"{len(now_names)} deleted inode(s) are named by deleted entries left in the slack of "
+                                f"the live directories' blocks, on the volume now (names_now, a JSON list of paths): "
+                                f"such an entry keeps no time, so it may be an earlier file's of the same inode "
+                                f"number; it sets likely_name (likely_basis only-name-in-slack-now) only where "
+                                f"the journal heard no name for the inode and the slack holds one")
+        if other_files["rows"]:
+            result.notes.append(f"{other_files['rows']} earlier file(s) of the same inode numbers, from the journal's "
+                                f"copies of their inodes (another generation or creation time): listed after the "
+                                f"inode's own row, earlier_file saying so; their likely_name is live in a copy "
+                                f"committed while they held the inode")
+        if churn and not no_earlier:
+            # where they come from, and how to see one row per inode (the MCP server's round r1219: 15,835 rows, one
+            # inode 16 times, PostgreSQL's stats churn; the options to narrow them were not found)
+            top = sorted(churn, reverse=True)[:3]
+            result.notes.append(
+                "most earlier files: " + "; ".join(f"inode {n} ({k}, likely {cli._printable(str(name))})" if name
+                                                    else f"inode {n} ({k})" for k, n, name in top)
+                + ". --no-earlier-files (API no_earlier_files) gives one row per inode, the newest, with "
+                  "earlier_files_count; --exclude GLOB leaves a path out and --uid N keeps one owner's")
+        # why deleted has no fraction where the other times do (the MCP server's round r1221: "deleted holds whole
+        # seconds while created has nanoseconds", read as a loss)
+        result.notes.append("times are UTC: created, modified, changed and accessed to the nanosecond where ext4 keeps "
+                            "them (its extra fields); deleted in whole seconds, as ext keeps a deletion time (i_dtime) "
+                            "to the second, with no fraction: --after and --before (API after, before) take the "
+                            "deletion time")
+        for key, text in (("copies", f"more than {_ops.MAX_COPIES_PER_INODE} journal copies of the inode: the first "
+                                     f"{_ops.MAX_COPIES_PER_INODE} in the journal's order were read"),
+                          ("names", f"more than {_ops.MAX_COPIES_PER_INODE} logged directory entries naming it: the "
+                                    f"first {_ops.MAX_COPIES_PER_INODE} were read"),
+                          ("names_now", f"more than {_ops.MAX_NAMES_PER_INODE} names in the live directories' slack: "
+                                        f"names_now holds the first {_ops.MAX_NAMES_PER_INODE}"),
+                          ("names_listed", f"more than {_ops.MAX_NAMES_PER_INODE} names heard: names lists "
+                                           f"{_ops.MAX_NAMES_PER_INODE} of them, and always the likely one")):
+            if capped[key]:
+                shown = ", ".join(str(n) for n in sorted(capped[key])[:10])
+                more = f" and {len(capped[key]) - 10} more" if len(capped[key]) > 10 else ""
+                result.notes.append(f"{len(capped[key])} inode(s) cut short ({shown}{more}): {text}")
+        result.summary["inodes_cut_short"] = len(set().union(*capped.values()))
+        result.notes.extend(dict.fromkeys(layout.notes + notes))
+        if since is not None or until is not None:
+            result.summary["outside_times"] = outside["count"]
+            result.notes.append(f"--after/--before: {outside['count']} deleted inodes deleted outside those times, or "
+                                f"with no deletion time (on the orphan list), are left out")
+        result.notes.append(f"{len(found)} deleted inodes; the journal holds an earlier copy giving the data of "
+                            f"{recoverable}. ext4 zeroes a deleted file's extents, the journal is a ring that keeps "
+                            f"only its last transactions, and freed blocks may have been reused: parent_dir is the "
+                            f"directory whose block held the name, as the journal's copy of that block names it (its "
+                            f"\".\" entry) or else the live directory that holds the block now, its path rebuilt "
+                            f"from the journal where the directory is gone; data_runs are "
+                            f"volume byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; likely_from says "
+                            f"what gave likely_name: an entry live before the deletion, the inode's only name "
+                            f"heard, in deleted entries all seen after it, or the only name first seen after the "
+                            f"inode's file was made; or why none was given")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EXT_DELETED_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EXT_DELETED_COLUMNS])
+
+    wanted = [w.lower() for w in getattr(opts, "names", None) or []]
+
+    def named(given):
+        """--name GLOB: only inodes one of whose names matches, any case: likely_name, a name the journal heard
+        (names_json) or one in a live directory's slack (names_now) (the MCP server's round r1203: names not
+        searchable). The scan is the same; only the rows given change."""
+        skipped = 0
+        for r in given:
+            known = [r["likely_name"]] if r["likely_name"] else []
+            try:
+                known += [n["name"] for n in json.loads(r["names_json"] or "[]")]
+                known += [p.rsplit("/", 1)[-1] for p in json.loads(r["names_now"] or "[]")]
+            except (ValueError, TypeError, KeyError):
+                pass
+            if any(fnmatch.fnmatchcase(k.lower(), w) for k in known for w in wanted):
+                yield r
+            else:
+                skipped += 1
+        result.summary["skipped_by_name"] = skipped
+        result.notes.append(f"--name: {skipped} row(s) none of whose names (likely_name, names, names_now) matched "
+                            f"are left out")
+
+    result.rows = _counting_unread(session, result, named(rows()) if wanted else rows())
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def run_ext_journal(session, opts, log) -> Result:
+    """ext: every transaction the jbd2 journal still holds, with the blocks it logged, what each is, and what the
+    journal's copy says against the volume now: inode fields and extents that differ, directory entries (with the
+    deleted ones in rec_len slack). See cdexp/jbd2.py."""
+    from .. import extdeleted, jbd2
+
+    fs, layout, notes = _ext_layout(session, "ext-journal")
+    journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
+    result = Result("ext-journal", [(c, c.replace("_", " ")) for c in EXT_JOURNAL_COLUMNS], [], {})
+    counts: Counter = Counter()
+
+    def state(tx):
+        text = "intact" if tx.intact else "incomplete or partly overwritten"
+        return text + (", in the log: replayed on the next mount" if tx.pending else "")
+
+    def rows():
+        if journal is None:
+            result.notes.extend(dict.fromkeys(layout.notes + notes))
+            return
+        listed = set()
+        for tx, tag, kind, group, decoded in jbd2.logged_blocks(journal, layout, txs, log):
+            listed.add(tx.sequence)
+            counts[kind] += 1
+            row = {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
+                   "journal_block": tag.journal_block, "block": tag.fs_block, "block_type": kind, "group": group,
+                   "inodes": None, "changes": None, "entries": None, "entries_changed": None, "changes_json": None, "entries_json": None}
+            if kind == "inode table" and decoded is not None:
+                per = layout.per_block
+                first = layout.classify(tag.fs_block)[2]
+                row["inodes"] = f"{first}-{first + per - 1}"
+                changes, listed_changes = [], []
+                for number, then in decoded:
+                    if then is None:
+                        continue
+                    diff = jbd2.inode_diff(then, layout.read_inode(number), _ext_time)
+                    if diff:
+                        changes.append(f"inode {number}: " + "; ".join(diff))
+                        listed_changes.append({"inode": number, "changes": diff})
+                row["changes"] = " | ".join(changes) or None
+                row["changes_json"] = json.dumps(listed_changes, separators=(",", ":"),
+                                                 ensure_ascii=False) if listed_changes else None
+            elif kind == "directory":
+                now = extdeleted.dir_entries(layout.read_block(tag.fs_block), layout.inodes_count,
+                                             layout.filetype) or []
+                live_now = {(e["inode"], e["name"]) for e in now if e["state"] == "live"}
+                parts, named = [], []
+                for e in decoded:
+                    if e["state"] == "slack":
+                        how = "deleted (in slack)"
+                    elif (e["inode"], e["name"]) in live_now:
+                        how = "live, still"
+                    else:
+                        how = "live then, gone now"
+                    parts.append(f"{extdeleted.name_text(e['name'])} -> {e['inode']} ({how})")
+                    named.append({"name": extdeleted.name_text(e["name"]), "inode": e["inode"], "state": how})
+                row["entries"] = " | ".join(parts) or None
+                # only those that differ from the volume now: a whole directory block (/etc's) was one cell, and a
+                # search for a name in it matched every name holding it (the MCP server's round r1218: "php" in php5)
+                row["entries_changed"] = " | ".join(p for p, e in zip(parts, named) if e["state"] != "live, still") \
+                    or None
+                row["entries_json"] = json.dumps(named, separators=(",", ":"), ensure_ascii=False) if named else None
+            if tag.flags & jbd2.FLAG_ESCAPE:
+                row["changes"] = "; ".join(filter(None, [row["changes"], "escaped (starts with the jbd2 magic)"]))
+            yield row
+        for tx in txs:
+            for block in tx.revoked:
+                counts["revoked"] += 1
+                yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
+                       "journal_block": None, "block": block, "block_type": "revoked", "group": None, "inodes": None,
+                       "changes": "earlier copies of this block are not replayed", "entries": None, "entries_changed": None,
+                       "changes_json": None, "entries_json": None}
+            if tx.sequence not in listed and not tx.revoked:
+                yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
+                       "journal_block": tx.commit_block, "block": None, "block_type": "(no blocks logged)",
+                       "group": None, "inodes": None, "changes": None, "entries": None, "entries_changed": None, "changes_json": None,
+                       "entries_json": None}
+        result.summary.update(transactions=len(txs), intact=sum(t.intact for t in txs), **{
+            k.replace(" ", "_"): v for k, v in counts.items() if k in ("inode table", "directory", "revoked")})
+        result.notes.extend(dict.fromkeys(layout.notes + notes))
+        result.notes.append("logged blocks: " + (", ".join(f"{n} {k}" for k, n in counts.most_common()) or "none")
+                            + ". The journal is a ring: it holds only the last transactions, and a copy shows the "
+                              "block as that transaction left it")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EXT_JOURNAL_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EXT_JOURNAL_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
