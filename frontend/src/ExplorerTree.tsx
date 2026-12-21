@@ -491,14 +491,17 @@ export function ExplorerTree(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Subscriptions already open when browsing becomes possible (toggle on, or tenants arrived).
+  // Nodes already open when browsing becomes possible (toggle on, or tenants arrived): subscriptions, and storage
+  // accounts and containers too, which otherwise stayed "Loading…" for good (the engineering review's D-818)
   useEffect(() => {
     if (!browsing) return;
     for (const id of openItems) {
-      const [kind, sub] = id.split(SEP);
-      if (kind === "S" && subData[sub] === undefined) loadSub(sub);
+      const [kind, a, b, c] = id.split(SEP);
+      if (kind === "S" && subData[a] === undefined) loadSub(a);
+      if (kind === "AC" && containers[nodeId(a, lc(b))] === undefined) loadContainers(a, b);
+      if (kind === "CT" && blobs[nodeId(a, lc(b), c)] === undefined) loadBlobs(a, b, c);
     }
-  }, [browsing, openItems, subData, loadSub]);
+  }, [browsing, openItems, subData, containers, blobs, loadSub, loadContainers, loadBlobs]);
 
   // -- saved disks grouped by placement --------------------------------------------------------
 
