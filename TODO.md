@@ -736,8 +736,8 @@ to CHANGELOG, and its line here says so.
     the same offsets); the GUI; PhotoRec on Linux (done: the ZGX's Ubuntu PhotoRec 7.1, test_carve 8 passed 2026-12-14, the NIST images earlier at 14dd905b) and Windows (done: Windows 11 x64's TestDisk 7.2, test_carve 7 passed 2026-12-14; ARM64's 7.3-WIP with the NIST images at 1abbf1b9); the video carving set (images.tar.bz2, 12 GB) if wanted.
 
 Owner decisions of 2026-11-25 on the rest: the Windows reruns wait for a more substantive batch; the Windows VM's
-Python and C:\cdexp-scratch\repro stay; the staged upstream pull requests, the unfiled upstream reports and the
-vendor reports stay held; the Extreme SSD offload stays. Backlogged, for after a more polished product and input
+Python and C:\cdexp-scratch\repro stay; the staged upstream pull requests and the unfiled upstream reports stay
+held; the Extreme SSD offload stays. Backlogged, for after a more polished product and input
 from industry peers the owner trusts: encryption at rest of the cache and index (the owner leans no), outreach to
 NIST CFTT or a validating lab, and legal review of the practitioner material. CFReDS, NIST Federated Testing and
 NSRL: the owner asked their sizes first (measured 2026-11-25 by HEAD requests: NSRL RDSv3 2026.03.1 Modern PC
