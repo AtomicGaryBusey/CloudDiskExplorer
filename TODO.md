@@ -212,7 +212,7 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
   Fix: Fetch api.entry for every kind (details stay optional), or include the zone in ls responses.
 - [ ] **D-823** (partly): Confirmed: DiskOverview's ImageUnlock offers only a password, although App.unlock_image accepts keyfile_base64 (the certificate key of an AFF4 or AD1). Such images cannot be opened from the GUI. CaseManage's FolderPicker shows only a warning when the first listing fails (`error && !list`), with no Up or Home button, which is a dead end. saveReport calls URL.revokeObjectURL right after link.click().
   Fix: Add a key-file input to ImageUnlock for AFF4 and AD1. Render the picker's navigation bar even when the first load fails. Defer revokeObjectURL (setTimeout).
-- [ ] **D-824** (partly): Confirmed: the AnalysisDialogs reset effect (deps [request, home]) leaves exactly 22 setters unreset (AllRegions, CarveFree, DiffQuiet, DiskOffset, ExtractDeleted, FreeCase, FreeHex, FreeLimit, FreeTexts, Integrity, JournalVolume, MaxSizeGiB, Offsets, OldPages, RamSlack, SlackToo, SqliteStates, SqliteTables, SrumTables, UnownedToo, YaraFile, YaraRules).
+- [x] **D-824** (partly; fixed 2026-12-21: the 22 reset; a source guard test holds every setter to the reset): Confirmed: the AnalysisDialogs reset effect (deps [request, home]) leaves exactly 22 setters unreset (AllRegions, CarveFree, DiffQuiet, DiskOffset, ExtractDeleted, FreeCase, FreeHex, FreeLimit, FreeTexts, Integrity, JournalVolume, MaxSizeGiB, Offsets, OldPages, RamSlack, SlackToo, SqliteStates, SqliteTables, SrumTables, UnownedToo, YaraFile, YaraRules).
   Fix: Reset the 22 fields in the request effect, or remount the dialog per request with a key.
 
 ### CSV, Excel, encoding and display

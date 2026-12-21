@@ -503,6 +503,30 @@ export function AnalysisDialog({
     setHashShow("matches");
     setHashDeleted(false);
     setHashMaxMiB("");
+    // the 22 the reset left out, so one request's choices never carry into the next (the engineering review's
+    // D-824), each to its useState start
+    setAllRegions(false);
+    setCarveFree(false);
+    setDiffQuiet(false);
+    setDiskOffset(false);
+    setExtractDeleted(false);
+    setFreeCase(false);
+    setFreeHex("");
+    setFreeLimit("");
+    setFreeTexts("");
+    setIntegrity(false);
+    setJournalVolume("");
+    setMaxSizeGiB("16");
+    setOffsets("");
+    setOldPages(false);
+    setRamSlack(false);
+    setSlackToo(false);
+    setSqliteStates([]);
+    setSqliteTables("");
+    setSrumTables([]);
+    setUnownedToo(false);
+    setYaraFile("");
+    setYaraRules("");
     if (request.kind === "hashset") {
       setHashSets(null);
       api.hashSets().then(
