@@ -525,6 +525,44 @@ class Sweep:
                     side is not None and side.name.endswith(data.name.split("-results-", 1)[1] + ".provenance.json")
                     and found.get("sha256") == hashlib.sha256(data.read_bytes()).hexdigest()
                     and found.get("size") == data.stat().st_size, f"{names}; {found.get('sha256')}")
+        # A CSV saved with the button starts with UTF-8's BOM, for Excel, and its provenance hashes those bytes (the
+        # engineering review's D-1001, the owner's choice); the Recycle Bin's results are CSV
+        page.get_by_role("tab", name=re.compile(r"^history : 0")).first.click()     # the folder tab, not the results
+        page.wait_for_timeout(500)
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Recycle Bin…").first.click()
+        page.wait_for_timeout(500)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        save_csv = page.get_by_role("button", name="Save as CSV")
+        deadline = time.time() + 60
+        while time.time() < deadline and not save_csv.count():
+            page.wait_for_timeout(250)
+        csv_saved = []
+
+        def keep_csv(download):
+            csv_saved.append(download)
+
+        page.on("download", keep_csv)
+        if save_csv.count():
+            save_csv.first.click()
+        deadline = time.time() + 20
+        while len(csv_saved) < 2 and time.time() < deadline:
+            page.wait_for_timeout(200)
+        page.remove_listener("download", keep_csv)
+        csv_files = {}
+        for download in csv_saved:
+            path = self.out / "downloads" / f"{self.tag}-csv-{download.suggested_filename}"
+            path.parent.mkdir(exist_ok=True)
+            download.save_as(path)
+            csv_files[download.suggested_filename] = path
+        rows = next((p for n, p in csv_files.items() if not n.endswith(".provenance.json")), None)
+        told = next((p for n, p in csv_files.items() if n.endswith(".provenance.json")), None)
+        told = json.loads(told.read_text(encoding="utf-8")) if told else {}
+        raw = rows.read_bytes() if rows else b""
+        self.record("results", "a CSV saved with the button starts with a BOM, and its provenance hashes those bytes",
+                    raw.startswith(b"\xef\xbb\xbf") and told.get("sha256") == hashlib.sha256(raw).hexdigest(),
+                    f"{sorted(csv_files)}; starts {raw[:3]!r}")
 
     def step_unlocks(self, page):
         self.open_disk(page, "luks")
