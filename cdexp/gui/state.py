@@ -791,7 +791,9 @@ def inner_title(name: str, source: str) -> str:
     outer, selector = split_outer(source)
     if outer.startswith("inner:"):
         where_from = file_of(split_outer(outer)[1])
-    elif outer.lower().startswith(("http://", "https://")):
+    elif "://" in outer:
+        # a URL anywhere in it, a composite's (chain:, parents:, md: ...) included: never its last segment, which
+        # can hold a SAS token's query (the commit security review of 1b83e435)
         where_from = "a URL"
     else:
         where_from = base(outer)

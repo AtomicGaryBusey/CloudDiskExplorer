@@ -1437,4 +1437,8 @@ def test_an_inner_disks_job_is_titled_by_its_file_and_where_it_was():
     shown = inner_title("inner-3c", "inner:https://acct.blob.core.windows.net/c/case-4711.vhd?sv=1&sig=SECRET#1:/a/b.zip")
     assert shown == "b.zip (inside a URL)"          # no SAS token, host, folder or file name (commit security reviews)
     assert inner_title("inner-4d", "inner:/cases/rm#2.dd#0:/x#y.zip") == "x#y.zip (inside rm#2.dd)"     # "#" in names
+    for composite in ("chain:https://a.blob.core.windows.net/c/p.vhd?sig=SECRET+https://a.blob.core.windows.net/c/d.vhd?sig=SECRET",
+                      "parents:https://h/f/?sig=SECRET#https://h/c.vhd?sig=SECRET"):
+        shown = inner_title("inner-5e", f"inner:{composite}#1:/x.zip")
+        assert shown == "x.zip (inside a URL)" and "SECRET" not in shown, shown       # URLs inside a composite too
     assert inner_title("meta", "/cases/meta.img") == "meta"                    # any other disk: its saved name
