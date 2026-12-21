@@ -153,3 +153,48 @@ def test_a_web_root_of_slash_finds_its_applications(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, contents, [])
     rows = list(ops.run_webapps(session, types.SimpleNamespace(), lambda m: None).rows)
     assert ("WordPress", "6.4.2", "/blog") in {(r["application"], r["version"], r["folder"]) for r in rows}, rows
+
+
+def test_each_application_is_linked_to_its_requests_in_the_access_logs(tmp_path, monkeypatch):
+    """The MCP server's round r1215: the applications found were not linked to the access log's requests. Each row's
+    URL comes from the configuration; a request counts for the longest URL beginning its path, from rotated and
+    gzipped logs too; a usual root no configuration names gets no URL, never a guessed one."""
+    import gzip
+
+    access = (b'10.0.0.5 - - [05/Oct/2019:13:17:48 +0200] "GET /jabc/?q=user HTTP/1.1" 200 512 "-" "curl"\n'
+              b'10.0.0.6 - - [06/Oct/2019:09:00:00 +0000] "POST /jabc/index.php HTTP/1.1" 200 10\n'
+              b'10.0.0.5 - - [04/Oct/2019:23:59:59 +0000] "GET /wiki/Main_Page HTTP/1.1" 200 10\n'
+              b'10.0.0.7 - - [04/Oct/2019:10:00:00 +0000] "GET /jabcd0cs/ HTTP/1.1" 200 10\n'
+              b'not a request line\n')
+    older = gzip.compress(b'10.0.0.9 - - [01/Oct/2019:08:00:00 +0000] "GET /jabc/node/1 HTTP/1.1" 200 10\n')
+    contents = {
+        "/etc/apache2/sites-enabled/000-default.conf": APACHE_SITE,
+        "/etc/apache2/conf-enabled/wiki.conf": ALIAS,
+        "/var/www/html/jabc/includes/bootstrap.inc": DRUPAL,
+        "/var/www/html/jabcd0cs/version.php": ODM,
+        "/opt/wiki/includes/Defines.php": MEDIAWIKI,
+        "/srv/www/blog/wp-includes/version.php": WORDPRESS,       # a usual root no configuration names
+        "/var/log/apache2/access.log": access,
+        "/var/log/apache2/access.log.2.gz": older,
+    }
+    session = _session(tmp_path, monkeypatch, contents)
+    rows = {r["folder"]: r for r in ops.run_webapps(session, types.SimpleNamespace(), lambda m: None).rows}
+    drupal = rows["/var/www/html/jabc"]
+    assert drupal["url"] == "/jabc"
+    assert (drupal["requests"], drupal["clients"]) == (3, 3)                       # the gzipped one counted too
+    assert (drupal["first_request"], drupal["last_request"]) == ("2019-10-01T08:00:00Z", "2019-10-06T09:00:00Z")
+    odm = rows["/var/www/html/jabcd0cs"]                     # /jabcd0cs is not under /jabc: the longest URL wins
+    assert (odm["url"], odm["requests"], odm["first_request"]) == ("/jabcd0cs", 1, "2019-10-04T10:00:00Z")
+    wiki = rows["/opt/wiki"]                                                        # an Alias: its first word
+    assert (wiki["url"], wiki["requests"]) == ("/wiki", 1)
+    blog = rows["/srv/www/blog"]
+    assert (blog["url"], blog["requests"]) == (None, None)                          # no URL guessed
+
+
+def test_with_no_access_log_the_requests_are_unknown_not_zero(tmp_path, monkeypatch):
+    contents = {"/etc/apache2/sites-enabled/000-default.conf": APACHE_SITE,
+                "/var/www/html/jabc/includes/bootstrap.inc": DRUPAL}
+    result = ops.run_webapps(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(), lambda m: None)
+    drupal = next(r for r in result.rows if r["folder"] == "/var/www/html/jabc")
+    assert drupal["url"] == "/jabc" and drupal["requests"] is None
+    assert any(n.startswith("no access log in /var/log/apache2") for n in result.notes)

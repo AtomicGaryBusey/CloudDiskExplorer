@@ -9779,7 +9779,8 @@ def run_clock_changes(session, opts, log) -> Result:
     return _simple_result("clock-changes", CLOCK_COLUMNS, rows)
 
 
-WEBAPP_COLUMNS = ["application", "version", "folder", "root", "named_by", "marker", "marker_modified", "note"]
+WEBAPP_COLUMNS = ["application", "version", "folder", "root", "named_by", "marker", "marker_modified", "note", "url",
+                  "requests", "first_request", "last_request", "clients"]
 ZFS_HISTORY_COLUMNS = ["time", "txg", "kind", "command", "event", "detail", "dataset", "hostname", "uid", "zone"]
 
 

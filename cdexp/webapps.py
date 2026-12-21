@@ -13,7 +13,13 @@ does not know, or something put there by hand, is a row to read, not left out.
 The table is each project's own source: Drupal's `define('VERSION', ...)` (7) and `const VERSION` (8 and later),
 WordPress's `$wp_version`, Joomla's version classes, phpMyAdmin's, phpPgAdmin's `$appVersion`, OpenDocMan's
 `current_version`, MediaWiki's `$wgVersion` and `MW_VERSION`, Moodle's `$release`, Nextcloud's and ownCloud's
-`$OC_VersionString`, Roundcube's `RCMAIL_VERSION`; and Webmin, a server of its own, by its `version` file."""
+`$OC_VersionString`, Roundcube's `RCMAIL_VERSION`; and Webmin, a server of its own, by its `version` file.
+
+Each row's URL, where the configuration gives one (a DocumentRoot or root serves its folder at "/", an Apache Alias at
+its first word; an nginx alias's location and a usual root no configuration names are not guessed), and the requests
+the web server's access logs hold for it (Apache's and nginx's combined or common format, rotated and gzipped ones
+too): how many, the first and last, and from how many addresses. A request counts for the row whose URL is the
+longest that begins its path (the MCP server's round r1215: the applications found were not linked to the requests)."""
 
 from __future__ import annotations
 
@@ -70,6 +76,10 @@ SERVER_PACKAGES = re.compile(r"^(?:apache2|apache2-bin|nginx|nginx-(?:core|full|
 SERVER_SOURCE = "dpkg's status: installed now"
 REMOVED_NOTE = ": the package removed, not served now (packages lists when)"
 MAX_STATUS = 64 << 20
+ACCESS_LOG_FOLDERS = ("/var/log/apache2", "/var/log/httpd", "/var/log/nginx")
+MAX_ACCESS_LOGS = 64            # access log files read
+MAX_ACCESS_BYTES = 512 << 20    # bytes of access logs read in all, uncompressed
+MAX_CLIENTS = 100_000           # distinct addresses counted per row
 WEBMIN = ("/usr/share/webmin/version", "/usr/libexec/webmin/version", "/etc/webmin/version")
 
 APACHE_LINE = re.compile(r"^\s*(DocumentRoot|Alias|AliasMatch|ScriptAlias)\s+(.+?)\s*$", re.IGNORECASE)
@@ -149,8 +159,14 @@ def sites(reader: Reader) -> list[dict]:
                     target = words[-1] if directive.lower() in ("alias", "aliasmatch", "scriptalias") \
                         and server == "Apache" else words[0]
                     if target.startswith("/"):
+                        kind = directive.lower()
+                        # the URL it serves the folder at: a root's is "/" (the path below it is the URL's); an
+                        # Apache Alias's its first word; an nginx alias's is its location's, not read here
+                        url = "/" if kind in ("documentroot", "root") else \
+                            words[0] if server == "Apache" and kind in ("alias", "scriptalias") and len(words) > 1 \
+                            and words[0].startswith("/") else None
                         found.append({"root": posixpath.normpath(target), "server": server, "directive": directive,
-                                      "config": f"{named}:{number}"})
+                                      "config": f"{named}:{number}", "url": url})
     return found
 
 
@@ -169,9 +185,12 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
     reader = Reader(volume, disk, index, notes)
     named = sites(reader)
     roots: dict[str, list[str]] = {}
+    urls: dict[str, str] = {}    # root -> the URL the configuration serves it at (the first named)
     aliases: set = set()         # an alias names one application's folder: its own subfolders are not listed apart
     for site in named:
         roots.setdefault(site["root"], []).append(f"{site['server']} {site['directive']} ({site['config']})")
+        if site["url"]:
+            urls.setdefault(site["root"], site["url"])
         if site["directive"].lower() in ("alias", "aliasmatch", "scriptalias"):
             aliases.add(site["root"])
     for root in USUAL_ROOTS:
@@ -195,6 +214,8 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
             if target is not None and target["kind"] == "dir" and target["path"] not in roots:
                 roots[target["path"]] = [f"linked from {child['path']}"]
                 aliases.add(target["path"])
+                if root in urls:     # served below the root's URL by the link's own name
+                    urls.setdefault(target["path"], urls[root].rstrip("/") + "/" + child["name"])
     if len(roots) > MAX_ROOTS:
         notes.append(f"more than {MAX_ROOTS} web roots: the first {MAX_ROOTS} are read")
     rows: list[dict] = []
@@ -208,6 +229,8 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
                          "note": "named in the configuration but not on this volume (or not a folder)"})
             continue
         base = top["path"]
+        if root in urls:
+            urls.setdefault(base, urls[root])
         # "/" for a root of /: base + "/" was "//", which no path begins with, so a DocumentRoot of / found nothing
         # (the engineering review's D-441)
         prefix = base.rstrip("/") + "/"
@@ -278,7 +301,106 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
             rows.append({"application": package, "version": version, "folder": None, "root": None,
                          "named_by": SERVER_SOURCE, "marker": "/var/lib/dpkg/status", "marker_modified": None,
                          "note": "the web server's or PHP's package"})
-    return rows[:MAX_ROWS], notes
+    rows = rows[:MAX_ROWS]
+    for row in rows:
+        row["url"] = _url(row, urls)
+    _requests(reader, rows)
+    return rows, notes
+
+
+def _url(row: dict, urls: dict) -> str | None:
+    """The URL a row's folder is served at, from its root's; None where the configuration gives none."""
+    root, folder = row.get("root"), row.get("folder")
+    if not root or not folder or root not in urls:
+        return None
+    base = urls[root]
+    if folder == root:
+        return base
+    return base.rstrip("/") + "/" + posixpath.relpath(folder, root)
+
+
+def _requests(reader: Reader, rows: list[dict]) -> None:
+    """Each row with a URL: the requests the access logs hold for it (see the module's note). Rows with no URL, or with
+    no access log on the volume, get None; a URL no request reached gets 0."""
+    import datetime
+
+    from . import bounded, textlogs
+
+    for row in rows:
+        row.update(requests=None, first_request=None, last_request=None, clients=None)
+    served = sorted({row["url"] for row in rows if row["url"]}, key=len, reverse=True)
+    if not served:
+        return
+    db = reader.index.db
+    logs = db.execute(
+        f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND parent_path IN "
+        f"({','.join('?' * len(ACCESS_LOG_FOLDERS))}) AND name LIKE '%access%' ORDER BY path LIMIT ?",
+        (*ACCESS_LOG_FOLDERS, MAX_ACCESS_LOGS + 1)).fetchall()
+    if not logs:
+        reader.notes.append("no access log in " + ", ".join(ACCESS_LOG_FOLDERS) + ": no requests counted")
+        return
+    if len(logs) > MAX_ACCESS_LOGS:
+        reader.notes.append(f"more than {MAX_ACCESS_LOGS} access logs: the first {MAX_ACCESS_LOGS} are read")
+        logs = logs[:MAX_ACCESS_LOGS]
+    stats = {url: {"count": 0, "first": None, "last": None, "clients": bounded.Distinct(MAX_CLIENTS)} for url in served}
+    budget, unread, other = MAX_ACCESS_BYTES, [], 0
+    for log in logs:
+        if budget <= 0:
+            unread.append(log["path"])
+            continue
+        try:
+            raw = b"".join(files.stream(reader.volume, reader.disk, log))[:budget + 1]
+            data = textlogs.decompress(raw, log["name"])[:budget]
+        except Exception as exc:
+            reader.notes.append(f"{log['path']}: not read: {str(exc)[:200]}")
+            continue
+        budget -= len(data)
+        for line in data.decode("utf-8", "replace").splitlines():
+            found = textlogs.ACCESS.match(line)
+            if not found:
+                continue
+            parts = found["request"].split()
+            path = parts[1].split("?", 1)[0] if len(parts) > 1 else ""
+            url = next((u for u in served if path == u.rstrip("/") or path.startswith(u.rstrip("/") + "/")
+                        or u == "/"), None)
+            if url is None:
+                other += 1
+                continue
+            try:
+                when = datetime.datetime.strptime(found["when"], "%d/%b/%Y:%H:%M:%S %z").astimezone(
+                    datetime.timezone.utc)
+            except (ValueError, OverflowError):
+                when = None
+            got = stats[url]
+            got["count"] += 1
+            got["clients"].add(found["addr"])
+            if when is not None:
+                got["first"] = when if got["first"] is None else min(got["first"], when)
+                got["last"] = when if got["last"] is None else max(got["last"], when)
+    if unread:
+        reader.notes.append(f"{MAX_ACCESS_BYTES} bytes of access logs read: {len(unread)} not read "
+                            f"({', '.join(unread[:5])}{', ...' if len(unread) > 5 else ''})")
+    for url, got in stats.items():
+        if got["clients"].dropped:
+            reader.notes.append(f"{url}: more than {MAX_CLIENTS} addresses; clients counts the first {MAX_CLIENTS}")
+    shared: dict = {}
+    for row in rows:
+        if row["url"] and row["folder"]:
+            shared.setdefault(row["url"], set()).add(row["folder"])
+    for url, folders in sorted(shared.items()):
+        if len(folders) > 1:
+            reader.notes.append(f"{url} is the URL of {len(folders)} folders ({', '.join(sorted(folders)[:4])}"
+                                f"{', ...' if len(folders) > 4 else ''}): other virtual hosts or servers, and the "
+                                "access log does not say which host a request was for, so each shows the same requests")
+    for row in rows:
+        got = stats.get(row["url"]) if row["url"] else None
+        if got is None:
+            continue
+        row.update(requests=got["count"], clients=len(got["clients"]),
+                   first_request=got["first"].strftime("%Y-%m-%dT%H:%M:%SZ") if got["first"] else None,
+                   last_request=got["last"].strftime("%Y-%m-%dT%H:%M:%SZ") if got["last"] else None)
+    reader.notes.append(f"requests from {len(logs)} access log(s) counted against each row's URL (the longest that "
+                        f"begins a request's path)" + (f"; {other} request(s) under no row's URL" if other else ""))
 
 
 def _dpkg(reader: Reader) -> dict:

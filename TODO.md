@@ -488,7 +488,7 @@ Checked against the code on 2026-12-21: most were fixed in later rounds and neve
 - [x] Linux: `kern.log` years by wtmp's boots (8923f8fd, 981f87c7, a3d56656); a swap volume named (0176218a);
   `persistence`'s web roots (742cb06e).
 - [x] pcap: the capturing interfaces' addresses (pcapng if_name); a flow's MAC that a remembered network has (cb785c75).
-- [ ] `webapps` not linked to access-log requests: still open (an application's rows name no request in the server's
+- [x] (done 2026-12-21: url, requests, first and last, clients) `webapps` not linked to access-log requests: was open (an application's rows name no request in the server's
   access logs).
 - [ ] `exif` "gives no source path": its `file` column is the path read; what the round asked for beyond that (an
   image's origin inside an archive or a copy?) is to be checked against the MCP session's score, section 4b.
