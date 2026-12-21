@@ -28,7 +28,8 @@ TRAILER = re.compile(r"^(Co-Authored-By|Signed-off-by):", re.I)
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout
 
 
 def entries(since: str) -> list[str]:

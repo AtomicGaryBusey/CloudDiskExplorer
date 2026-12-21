@@ -135,7 +135,7 @@ def next_version(version: str) -> None:
     text = changelog.read_text(encoding="utf-8")
     first = re.search(r"^## ", text, re.M)
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True).stdout.strip()            # the release commit: the next block's commits follow it
+                          text=True, encoding="utf-8", errors="replace").stdout.strip()            # the release commit: the next block's commits follow it
     changelog.write_text(text[:first.start()] + f"## Unreleased ({dev})\n\n<!-- commits since {head} -->\n"
                          f"<!-- end of commits -->\n\n" + text[first.start():],
                          encoding="utf-8")
