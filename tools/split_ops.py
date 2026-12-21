@@ -109,6 +109,10 @@ def main(module: str, doc: str, runs: list[str]) -> None:
                 users.setdefault(name, set()).add(owner)
     moving = set(runs)
     held = patched_names()                   # a helper a test patches on ops stays there, called through ops
+    for other in (ROOT / "cdexp" / "analyses").glob("*.py"):    # and one a module moved before takes from ops
+        for node in ast.walk(ast.parse(other.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module == "ops" and node.level == 2:
+                held |= {a.name for a in node.names}
     while True:                              # helpers and constants only the moving code uses
         grown = {name for name, owners in users.items()
                  if name in by_name and name not in moving and name not in held and owners <= moving
