@@ -178,6 +178,10 @@ verified with the release key, `server_info` at both commits, not dirty, `doctor
 as before), an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261222`
 with `mcp-stable-20261222b`.
 
+**Deployed** on Linux ARM64 (the ZGX) with its pair under the standing delegation (2026-12-22), after the pair's tier 2
+there (8,065 passed, 46 skipped, 0 failed): `server_info` at both commits, not dirty, `doctor` 25 ok and none missing, 2
+of 2 exports verified. Rollback there: `stable-20261222` with `mcp-stable-20261222b`.
+
 Known in it, fixed on `main` after it (`51938fdf`): `--clock-corrected` never offers the offset measured at a virtual
 machine's last shutdown, as documented; no time is wrong for it. `clock-changes` lists
 steps back "no change logged" at boots that are only the order the event log service writes in, and says the session
