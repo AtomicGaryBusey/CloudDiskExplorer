@@ -9,7 +9,7 @@ from collections import Counter
 import itertools
 import bisect
 import re
-from ..ops import (BEFORE_FIRST_BOOT, BOOT_EVENTS_NS, CHANGE_RECORD_WITHIN, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
+from ..ops import (BEFORE_FIRST_BOOT, BOOT_EVENTS_NS, BOOT_START_WITHIN, CHANGE_RECORD_WITHIN, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
 
 SECOND_RECORD = "logon, second record"     # of a logon with two sessions (evtx.second_of_logon)
 
@@ -751,6 +751,15 @@ def run_clock_changes(session, opts, log) -> Result:
                               key=lambda t: t[0])
         forward_olds = [old for old, _, _ in set_forwards]
 
+        def boot_at(path, r2, t2):
+            """Which of this log's starts the records from r2 on begin with (its index in starts_by_log), or None.
+            Windows 10's Security log has 14 to 22 records of the boot's first processes before its own start, 4608."""
+            mine = starts_by_log.get(path, [])
+            i = bisect.bisect_left(mine, (r2, float("-inf")))
+            near = i < len(mine) and (mine[i][0] < r2 + 5 or mine[i][0] <= r2 + BOOT_START_WITHIN
+                                      and 0 <= mine[i][1] - t2 <= BOOT_EVENTS_NS)
+            return i if near else None
+
         def slow_start(path, r2, t1, t2):
             """The first forward correction after t2 that the step fits: logged in the step's own log after the boot
             and before that log's next start (the commit security review of f1512feb: one from anywhere, or after a
@@ -760,11 +769,10 @@ def run_clock_changes(session, opts, log) -> Result:
             # BOOT_EVENTS_NS of each other, Kernel-General 12 and EventLog 6005 among them); each log's starts sorted
             # once, looked up by bisection (the commit security review of 24986eb5: re-sorted on every step)
             mine = starts_by_log.get(path, [])
-            numbers = [n for n, _ in mine]
-            i = bisect.bisect_left(numbers, r2)
-            own = mine[i][1] if i < len(mine) and mine[i][0] < r2 + 5 else None
-            if own is None:
+            i = boot_at(path, r2, t2)
+            if i is None:
                 return None
+            own = mine[i][1]
             j = i
             while j < len(mine) and mine[j][1] - own <= BOOT_EVENTS_NS:
                 j += 1
@@ -833,7 +841,6 @@ def run_clock_changes(session, opts, log) -> Result:
             n = bisect.bisect_left(own, r1)
             return n < len(own) and own[n] <= r2 + CHANGE_RECORD_WITHIN
         capped_candidates = 0
-        starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
         starts_by_log: dict = {}
         for e in events:
             if e[1] in STARTS and e[4] is not None and e[0] is not None:
@@ -920,7 +927,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 listed[kind] += 1
                 if explained is not None:
                     explained = explained[0]
-                boot = any((path, n) in starts_at for n in range(r2, r2 + 5))
+                boot = boot_at(path, r2, t2) is not None
                 slow = slow_start(path, r2, t1, t2) if boot else None
                 steps.append(({"logged": None, "old_time": _ns_text(t1), "new_time": _ns_text(t2),
                                  "jump_seconds": round((t2 - t1) / 1e9, 3), "large": True, "wrong_since": None,
@@ -951,7 +958,10 @@ def run_clock_changes(session, opts, log) -> Result:
                                                 "virtual machine's time sync does either)" if boot else
                                                 ": set back with no change logged") + "; an inference "
                                             "from the order the log wrote its records"),
-                                 "process": None, "user": None, "log": path, "record": None}, t1, t2))
+                                 "process": None, "user": None, "log": path, "record": None,
+                                 # the clock the step started, until the correction that set it right: clock_windows
+                                 "_slow_until": slow[0]["old_time"] if slow else None,
+                                 "_slow_by": slow[1] if slow else None}, t1, t2))
             for kind, n in unlisted.items():
                 if n:
                     problems.append(f"{cli._printable(path)}: {n} more step(s) back "

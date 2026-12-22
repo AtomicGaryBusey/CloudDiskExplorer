@@ -1332,6 +1332,11 @@ def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
     forward = [boot(1, at(2, 19)), change(2, at(2, 20), at(3, 1))]
     (undated,) = run(forward, asked[-1:], "forward")[1]
     assert undated["verdict"] == "not_known" and "1 large clock change record(s)" in undated["note"]
+    # a log whose only step is at its first boot (the commit security review of 3b549474)
+    first = [boot(2, at(2, 19)), _clock_record(3, "Microsoft-Windows-Kernel-General", 13, at(1, 1)),
+             _clock_record(4, "Microsoft-Windows-Kernel-General", 12, at(2, 18, 59))]
+    (one,) = run(first, asked[:1], "first")[1]
+    assert one["verdict"] == "not_known" and "1 step(s) back" in one["note"]
     # a log that is not there
     (gone,) = run([boot(1, at(2, 19))], asked[:1], "e", {})[1]
     assert gone["verdict"] == "not_known" and "Security.evtx" in gone["note"]
@@ -1390,3 +1395,32 @@ def test_every_record_of_one_change_goes_to_the_step_it_is_at(monkeypatch, tmp_p
     began = time.process_time()
     assert all(steps("many", System=many, Security=[set_back(n, "s") for n in range(1, 3000)]))
     assert time.process_time() - began < 5
+
+
+def test_a_slow_start_flags_its_own_stretch_not_the_session_before(monkeypatch, tmp_path):
+    """Found 2026-12-22 on the Windows 10 image: the 04-30 boot's step back read, in its own reason, as that session's
+    slow start, while --clock-corrected still flagged the evening before as 17554 s fast. Windows 10's Security log has
+    the boot's first processes before its 4608, so its step was not known to be at a boot."""
+    def at(hour, minute=0, second=0):
+        return datetime.datetime(2012, 7, 5, hour, minute, second, tzinfo=UTC)
+    audit = "Microsoft-Windows-Security-Auditing"
+    session_before = [_clock_record(1, audit, 4608, at(12)), _clock_record(2, audit, 4624, at(20))]
+
+    def security(gap, late=0):
+        n = 3 + gap
+        return [*session_before, *(_clock_record(k, audit, 4688, at(15, 5)) for k in range(3, n)),
+                _clock_record(n, audit, 4608, at(15, 5, 2) + datetime.timedelta(seconds=late)),
+                _clock_record(n + 1, audit, 4616, at(20, 10), {"PreviousTime": at(15, 7), "NewTime": at(20, 10)})]
+    system = [_clock_record(1, "EventLog", 6005, at(12))]
+
+    def windows(folder, records):
+        (tmp_path / folder).mkdir()
+        return ops.clock_windows(_clock_session(monkeypatch, tmp_path / folder, {"System": system, "Security": records}))
+    (slow,) = windows("near", security(20))
+    assert (ops._ns_text(slow["since"])[11:19], ops._ns_text(slow["old"])[11:19]) == ("15:05:00", "15:07:00")
+    fixed, said = ops.clock_fix([slow], cli._when("2012-07-05T15:06:00Z"))
+    assert fixed is None and "18180 s slow, then 2012-07-05T20:09:00" in said
+    assert ops.clock_fix([slow], cli._when("2012-07-05T18:00:00Z"))[1] is None       # the session before: not flagged
+    # a start too many records on, or too long after, is not this step's
+    for n, records in enumerate((security(40), security(20, late=301))):
+        assert [w["error"] > 0 for w in windows(f"far{n}", records)] == [True]

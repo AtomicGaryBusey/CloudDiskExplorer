@@ -13,6 +13,8 @@
 - **Fixed:** at a boot, the event log service writes the session before's last records after its own start. That order was
   read as the clock set back with no change logged, and the session before as run fast. Such steps are now listed as
   records written late, counted in `summary.steps_written_late`, and no longer mark other commands' times.
+- **Fixed:** at a boot whose clock came up slow and was set forward, the session before is no longer flagged as fast;
+  the slow stretch is, as slow.
 - **Fixed:** the records of the image Windows was installed from, before a log's first boot, no longer make every later
   time read as one on a clock years fast.
 - **Fixed:** a set-back logged after quiet minutes was not matched to its own step, which read as one no change logged.
