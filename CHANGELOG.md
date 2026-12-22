@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### journal --lifecycles --under: files are followed out of the folder (r1224, 2026-12-22)
+- **Fixed:** a file moved out of the folder and then deleted, or deleted by Windows through `/$Extend/$Deleted`, had a
+  lifecycle that stopped at the folder's edge, with its deletion missing. It is followed from the folder on, and the
+  files of a recycled folder into the bin.
+- **Added:** `deleted_as` `recycled with its folder`, for a file with no record of its own since its folder was recycled.
+
 ### clock-changes: a logon with two records is one event (2026-12-22)
 - **Fixed:** `events_in_window` and `summary.events_in_windows` counted both 4624 records of a logon with two sessions.
   The second is listed as `logon, second record` and counted apart. Two records are one logon only where their numbers

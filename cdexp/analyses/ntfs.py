@@ -109,6 +109,17 @@ def run_journal(session, opts, log) -> Result:
                             f"such a name at any time, under its other names too (renamed to or from one, then "
                             f"written or deleted under the other)")
 
+    # --lifecycles --under: a file that was in the folder is followed out of it, and one whose folder was recycled
+    # into the bin (the MCP server's round r1224: a file moved out, or gone with its recycled folder, had a lifecycle
+    # that stopped there, its deletion left out as a record outside the folder)
+    follow = bool(inside and getattr(opts, "lifecycles", False) and not opts.summary)
+    followed: set = set()           # (segment, sequence) of files seen in the folder, before any filter
+    origins: dict = {}              # an item's path in a bin, any case -> [the path it was renamed from, when]
+    unfollowed = [0]
+    if follow:
+        result.notes.append("a file that was in the folder is followed from then on, wherever it was moved, and the "
+                            "files of a folder that was recycled are followed into the bin (names shows each path); "
+                            "its records from before it came to the folder are not listed")
     replacements: dict = {}         # see _replacement
     # Files renamed into a Recycle Bin, seen before any filter: a lifecycle's deleted_as says "recycled" though an
     # exclude of the bin left out the rename's record (the MCP server's round r1110, item 9)
@@ -142,6 +153,9 @@ def run_journal(session, opts, log) -> Result:
                     into = paths.path(record) or ""
                     when = cli._time_full(record.time) if record.time is not None else "an unknown time"
                     from_bin = bool(renamed_from and RECYCLE_BIN.match(renamed_from))
+                    if renamed_from and not from_bin and RECYCLE_BIN.match(into) and (
+                            len(origins) < MAX_LIFECYCLES or into.casefold() in origins):
+                        origins[into.casefold()] = [renamed_from, when]
                     if RECYCLE_BIN.match(into) and not from_bin and \
                             (len(recycled) < MAX_LIFECYCLES or show(record.ref) in recycled):
                         # [its path in the bin, when, when deleted from it, where it was moved out to, when]: a
@@ -170,6 +184,12 @@ def run_journal(session, opts, log) -> Result:
                     if gone is not None and gone[2] is None and gone[3] is None and \
                             RECYCLE_BIN.match(paths.path(record) or ""):
                         gone[2] = cli._time_full(record.time) if record.time is not None else "an unknown time"
+                if follow and tuple(record.ref) not in followed and \
+                        _before_bin(paths.path(record) or "", origins).casefold().startswith(inside):
+                    if len(followed) < MAX_LIFECYCLES:
+                        followed.add(tuple(record.ref))
+                    else:
+                        unfollowed[0] += 1
                 if segment is not None and record.ref[0] == segment and (sequence is None or
                                                                          record.ref[1] == sequence):
                     # the file's own records as the journal has them, before any filter: what was listed is
@@ -187,7 +207,8 @@ def run_journal(session, opts, log) -> Result:
                 if closes_only and not record.reason & 0x80000000:
                     continue
                 record.path = paths.path(record)
-                if inside and not (record.path or "").casefold().startswith(inside) and not (
+                if inside and not (record.path or "").casefold().startswith(inside) and \
+                        tuple(record.ref) not in followed and not (
                         keep_unresolved and (record.path or "").startswith(journal.UNRESOLVED)):
                     continue
                 if any(rx.fullmatch(record.path or "") for rx in excludes):
@@ -219,11 +240,15 @@ def run_journal(session, opts, log) -> Result:
                        **({"rules": record.rules} if rules else {}),
                        "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
                        "_segment": (record.ref[0] << 32 | record.ref[1]) if refs else record.ref[0],
-                       "_directory": bool(record.attributes & journal.DIRECTORY)}
+                       "_directory": bool(record.attributes & journal.DIRECTORY),
+                       "_parent": tuple(record.parent)}
         except Exception as exc:
             if isinstance(exc, (SystemExit, KeyboardInterrupt)):
                 raise
             raise SystemExit(f"the change journal is not readable: {type(exc).__name__}: {exc}")
+        if unfollowed[0]:
+            result.notes.append(f"more than {MAX_LIFECYCLES} files were in the folder: {unfollowed[0]} records of later "
+                                f"ones are listed only where their path is in it")
         result.summary["report"] = tally.as_dict(cli._time_full)
         if replacements and listed:
             result.notes.append(f"took_name_of and name_taken_by mark a name given up (deleted, or renamed away) and "
@@ -307,7 +332,7 @@ def run_journal(session, opts, log) -> Result:
 
     result.rows = rows()
     if getattr(opts, "lifecycles", False) and not opts.summary:
-        result.rows = _lifecycles(result.rows, result, recycled)
+        result.rows = _lifecycles(result.rows, result, recycled, getattr(paths, "directory", None), origins)
         if getattr(opts, "lifecycle_reason", None):
             result.rows = _lifecycles_with(result.rows, result, opts.lifecycle_reason)
         result.columns = [(c, c.replace("_", " ")) for c in LIFECYCLE_COLUMNS]
@@ -351,7 +376,40 @@ def _lifecycles_with(lives, result, names):
                         f"reasons kept whole, {left} without one left out")
 
 
-def _lifecycles(records, result, recycled=None):
+def _bin_item(path) -> str | None:
+    """The part of a path in a Recycle Bin that names the item recycled (/$Recycle.Bin/SID/$RABCDEF), None elsewhere."""
+    if not RECYCLE_BIN.match(path or ""):
+        return None
+    parts = path.split("/")
+    depth = 3 if parts[1].lower() == "recycled" else 4      # Windows 9x has no owner's folder in between
+    return "/".join(parts[:depth]) if len(parts) >= depth else None
+
+
+def _before_bin(path, origins) -> str:
+    """A path in a Recycle Bin as it was before its item was recycled, where the journal has that rename."""
+    item = _bin_item(path)
+    origin = origins.get(item.casefold()) if item else None
+    return origin[0] + path[len(item):] if origin else path
+
+
+def _with_its_folder(life, folder, origins) -> str | None:
+    """What to say of a file whose last record is outside the bin and whose folder is in one now: the folder was
+    recycled after it, and a folder's files get no record of that."""
+    item = _bin_item(folder)
+    if item is None or _bin_item(life["path"]):
+        return None
+    origin = origins.get(item.casefold())
+    name = (life["path"] or "").rsplit("/", 1)[-1]
+    return (f"recycled with its folder: " + (f"{cli._printable(origin[0])} was moved into the Recycle Bin at "
+                                             f"{origin[1]}" if origin else "a folder above it is in the Recycle Bin")
+            + f", which puts this file at {cli._printable(folder)}/{cli._printable(name)}; an inference from its "
+            f"folder, as a folder's files get no record of their own then. "
+            + ("Gone from the volume since, with no delete record among those listed"
+               if str(life.get("file_now") or "").startswith("deleted") else
+               "No record listed deletes it from there"))
+
+
+def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     """journal --lifecycles: the journal's rows (as filtered) gathered into one row per file (MFT segment and sequence),
     in the order each first appears: its names in order, first and last records, its creation and deletion, how many
     records and closes, the union of its reasons; and where a file took a name another gave up (deleted, or renamed
@@ -359,6 +417,7 @@ def _lifecycles(records, result, recycled=None):
     download placeholder deleted and the partial download renamed onto its name)."""
     files: dict = {}
     order: list = []
+    parents: dict = {}                # file -> its last record's folder, by reference
     left: dict = {}                   # (parent, name in lower case) -> (file that gave it up, when)
     # (parent, name in lower case) -> (file that took it, when, how): a delete whose record comes after the new file's
     # (Windows 10's POSIX deletes free the name at once, and write FILE_DELETE when the last handle closes), at the
@@ -378,6 +437,7 @@ def _lifecycles(records, result, recycled=None):
                                  "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": []}
             order.append(key)
         life["records"] += 1
+        parents[key] = row.get("_parent")
         life["closes"] += "CLOSE" in reasons
         life["last"] = row["time"]
         life["reasons"] |= reasons
@@ -437,6 +497,9 @@ def _lifecycles(records, result, recycled=None):
         life = files[key]
         held = recycled.get(key)
         life["deleted_as"] = _deleted_as(life, held)
+        if directory is not None and not life["deleted"] and not (held and held[3] is None) and parents.get(key):
+            # every record has been read: this is where the folder is at the journal's end
+            life["deleted_as"] = _with_its_folder(life, directory(parents[key]), origins or {}) or life["deleted_as"]
         # the names of a file one name of which was recycled, in a column and not in deleted_as's sentence (the MCP
         # server's round r1224); none once it was moved out of the bin, as deleted_as says none then
         outside = held[5] if held and held[3] is None and len(held) > 5 else {}

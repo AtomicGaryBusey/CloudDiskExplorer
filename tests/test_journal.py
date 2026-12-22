@@ -801,3 +801,59 @@ def test_the_records_listed_and_in_the_journal_are_fields(env, image):
     assert result.summary["listed"] == len(rows) > 0
     assert result.summary["journal_records"] > len(rows)
     assert f"{len(rows)} of {result.summary['journal_records']} records listed" in result.notes
+
+
+def test_lifecycles_under_a_folder_follow_its_files_out_of_it(monkeypatch):
+    """The MCP server's round r1224 (r1216 before it): with --under, a file moved out of the folder and deleted, or
+    one whose folder was recycled and the bin emptied, had a lifecycle that stopped at the folder's edge. The real
+    Paths, over made records."""
+    from cdexp import ops
+
+    live = [(30, "/Users/a/Documents"), (31, "/$Recycle.Bin/S-1-5-21-1-2-3-1001"), (32, "/Users/a/Desktop")]
+    folder = journal.DIRECTORY
+
+    def rec(reason, ref, parent, name, second, attributes=0):
+        return journal.Record(second, 1_793_000_000_000_000_000 + second * 10 ** 9, reason, ref, parent, name,
+                              attributes, 0, 0, 2)
+    docs, binned, desk, plans, sub = (30, 1), (31, 1), (32, 1), (50, 1), (51, 1)
+    records = [rec(0x100, plans, docs, "Plans", 1, folder), rec(0x100, sub, plans, "sub", 2, folder),
+               rec(0x100, (40, 1), plans, "a.txt", 3), rec(0x100, (41, 1), sub, "b.txt", 4),
+               rec(0x100, (42, 1), docs, "moved.txt", 5), rec(0x100, (43, 1), desk, "never.txt", 6),
+               rec(0x1000, (42, 1), docs, "moved.txt", 10), rec(0x2000 | 0x80000000, (42, 1), desk, "moved.txt", 10),
+               rec(0x200, (42, 1), desk, "moved.txt", 11), rec(0x200, (43, 1), desk, "never.txt", 12),
+               rec(0x1000, plans, docs, "Plans", 20, folder),
+               rec(0x2000 | 0x80000000, plans, binned, "$RAB12CD", 20, folder),
+               rec(0x200, (40, 1), plans, "a.txt", 30),                      # deleted in the bin, with a record
+               rec(0x200, (44, 1), sub, "old.txt", 31),                      # its only record: older than the journal
+               rec(0x200, (45, 1), binned, "$RZZZZZZ.txt", 32)]              # recycled from where, not known
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
+    header = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=1, Flags=1))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
+        mft=types.SimpleNamespace(get=lambda path: header))), disk=None,
+        index=types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *a: live)))
+
+    def lives(under, lifecycles=True):
+        opts = types.SimpleNamespace(rules=None, ref=None, name=None, reason=None, since=None, until=None,
+                                     summary=False, lifecycles=lifecycles, under=under)
+        result = ops.run_journal(session, opts, lambda m: None)
+        return list(result.rows), result
+
+    rows, result = lives("/users/a/documents")
+    found = {r["file"]: r for r in rows}
+    assert set(found) == {"50-1", "51-1", "40-1", "41-1", "42-1", "44-1"}               # not 43 and 45, never in it
+    assert found["42-1"]["path"] == "/Users/a/Desktop/moved.txt" and found["42-1"]["deleted_as"] == "deleted"
+    in_bin = "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RAB12CD"
+    for ref, name in (("40-1", "a.txt"), ("44-1", "sub/old.txt")):
+        assert found[ref]["path"] == f"{in_bin}/{name}" and found[ref]["deleted"]
+        assert found[ref]["deleted_as"].startswith("recycled: deleted from inside a Recycle Bin")
+    with_it = found["41-1"]["deleted_as"]
+    assert with_it.startswith("recycled with its folder: /Users/a/Documents/Plans was moved into the Recycle Bin at ")
+    assert f"puts this file at {in_bin}/sub/b.txt" in with_it and "No record listed deletes it" in with_it
+    assert found["50-1"]["deleted_as"].startswith("recycled: moved into the Recycle Bin")
+    assert any("followed from then on" in n for n in result.notes)
+    assert result.summary["deleted_as"]["recycled with its folder"] == 2                # b.txt and the folder sub
+    # the folder named is itself the one recycled; and records, not lifecycles, stay those in the folder
+    assert {r["file"] for r in lives("/Users/a/Documents/Plans")[0]} == {"51-1", "40-1", "41-1", "44-1"}
+    plain, result = lives("/Users/a/Documents", lifecycles=False)
+    assert all(r["path"].startswith("/Users/a/Documents/") for r in plain)
+    assert not any("followed from then on" in n for n in result.notes)
