@@ -143,7 +143,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261222b: 22463b8b (named 2026-12-22)
+### stable-20261222b: 22463b8b (named 2026-12-22, tag object `6144b772`)
 
 The twenty-first named build, the second of its day, named on my own judgment under the owner's standing word of
 2026-12-19: the MCP server had a security fix to release and features that need this build. 25 commits after
