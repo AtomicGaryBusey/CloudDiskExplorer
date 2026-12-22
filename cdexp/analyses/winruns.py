@@ -9,7 +9,7 @@ from collections import Counter
 import itertools
 import bisect
 import re
-from ..ops import (BOOT_EVENTS_NS, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
+from ..ops import (BOOT_EVENTS_NS, CHANGE_RECORD_WITHIN, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
 
 SECOND_RECORD = "logon, second record"     # of a logon with two sessions (evtx.second_of_logon)
 
@@ -743,7 +743,7 @@ def run_clock_changes(session, opts, log) -> Result:
         # change near it did, so one crafted record hid a step); and an explained step is still listed, said so
         set_backs = sorted(((new, c, old) for c, old, new in changes
                             if new is not None and old is not None and new < old and c["large"]), key=lambda t: t[0])
-        logged_new = [new for new, _, _ in set_backs]
+        by_record = {(c["log"], c["record"]): c for _, c, _ in set_backs if c["record"] is not None}
         # Large forward corrections by the time they were made (old): a boot's step back can be the next session
         # starting slow, set right later (the MCP server's round r1219: W10's 04-30 00:51 to 04-29 19:58 step read as
         # "the session before ran fast", while that session was set forward 18002 s at 00:58:42)
@@ -787,44 +787,49 @@ def run_clock_changes(session, opts, log) -> Result:
                     return c, round((new - old) / 1e9), round(off / 1e9)
                 return None         # the first in the session decides: a later one is another change
             return None
-        # each logged set-back explains one step at most: following[i] leads past the used ones (path-halved), so a
-        # log of many set-backs to one time is not looked through again for every step (the commit security review
-        # of ace078ff: the used ones were rescanned, quadratic)
-        # For each log apart: one physical change is a step in each log it touches, and at most one in each
-        following = {path: list(range(len(set_backs) + 1)) for path in written}
-        own_change = {(c["log"], c["record"]): i for i, (_, c, _) in enumerate(set_backs) if c["record"] is not None}
+        # The records of one set-back together, whichever log has them (the same old and new time within CLOCK_SAME_NS):
+        # `made` by its new time, each [new, old, its first record, log path: its record numbers there]. Worked out once,
+        # before any step takes one: looked up as steps used them up, a second copy could explain a second step, and
+        # each look was a search (the commit security review of 78ec5d21)
+        made, near = [], {}
+        for new, change, old in set_backs:
+            cell = (new // CLOCK_SAME_NS, old // CLOCK_SAME_NS)
+            one = next((g for dn in (-1, 0, 1) for do in (-1, 0, 1)
+                        if (g := near.get((cell[0] + dn, cell[1] + do))) is not None
+                        and abs(g[0] - new) <= CLOCK_SAME_NS and abs(g[1] - old) <= CLOCK_SAME_NS), None)
+            if one is None:
+                one = [new, old, change, {}]
+                made.append(one)
+                near.setdefault(cell, one)
+            if change["record"] is not None:
+                one[3].setdefault(change["log"], []).append(change["record"])
+        for one in made:
+            for found_records in one[3].values():
+                found_records.sort()
+        made_new = [one[0] for one in made]
+        made_at = {(path, number): k for k, one in enumerate(made) for path, found_records in one[3].items()
+                   for number in found_records}
+        # each set-back explains one step of a log at most: following[path][k] leads past the used ones (path-halved),
+        # so a log of many set-backs to one time is not looked through again for every step (the commit security
+        # review of ace078ff: the used ones were rescanned, quadratic)
+        following = {path: list(range(len(made) + 1)) for path in written}
 
-        def unused(i, path):
+        def unused(k, path):
             after = following[path]
-            while after[i] != i:
-                after[i] = after[after[i]]
-                i = after[i]
-            return i
+            while after[k] != k:
+                after[k] = after[after[k]]
+                k = after[k]
+            return k
 
-        def use(i, path):
-            """This set-back explains a step of this log: no other step there, nor does the other log's record of the
-            same change (else a change both logs have explained two steps of one)."""
-            following[path][i] = i + 1
-            other = copy_of(i, path)
-            if other is not None:
-                following[path][other] = other + 1
-
-        def copy_of(i, path):
-            """The other log's record of the same change, not used for a step of `path` yet: its index, or None."""
-            new, change, old = set_backs[i]
-            at, looked = unused(bisect.bisect_left(logged_new, new - CLOCK_SAME_NS), path), 0
-            while at < len(logged_new) and logged_new[at] <= new + CLOCK_SAME_NS and looked < _ops.MAX_STEP_CANDIDATES:
-                looked += 1
-                if set_backs[at][1]["log"] != change["log"] and abs(set_backs[at][2] - old) <= CLOCK_SAME_NS:
-                    return at
-                at = unused(at + 1, path)
-            return None
-
-        def logged_before(i, path, r1):
-            """This log has the change before the step's earlier record, so it did not make the step: another did
-            (the commit security review of 64f43afb)."""
-            own = i if set_backs[i][1]["log"] == path else copy_of(i, path)
-            return own is not None and set_backs[own][1]["log"] == path and (set_backs[own][1]["record"] or 0) < r1
+        def at_step(k, path, r1, r2):
+            """Whether this log's own record of the set-back, where it has one, is at the step: one logged before it
+            or long after it did not make it, another did (the commit security reviews of 64f43afb and 78ec5d21).
+            Windows writes a change's record a few after the first at the new time."""
+            own = made[k][3].get(path)
+            if not own:
+                return True
+            n = bisect.bisect_left(own, r1)
+            return n < len(own) and own[n] <= r2 + CHANGE_RECORD_WITHIN
         capped_candidates = 0
         starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
         starts_by_log: dict = {}
@@ -848,10 +853,11 @@ def run_clock_changes(session, opts, log) -> Result:
             # same time, took the change and was explained by it (the commit security review of 2026-12-22)
             reserved = {}
             for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
-                mine = own_change.get((path, r2)) if t1 - t2 > UNLOGGED_STEP_NS else None
-                if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
-                    reserved[r2] = (set_backs[mine][1], set_backs[mine][2], set_backs[mine][0])
-                    use(mine, path)
+                mine = made_at.get((path, r2)) if t1 - t2 > UNLOGGED_STEP_NS else None
+                if mine is not None and unused(mine, path) == mine and made[mine][1] >= t1 and \
+                        abs(made[mine][0] - t2) <= UNLOGGED_STEP_NS:
+                    reserved[r2] = (by_record.get((path, r2)) or made[mine][2], made[mine][1], made[mine][0])
+                    following[path][mine] = mine + 1
             for i, ((r1, t1), (r2, t2)) in enumerate(zip(ordered_rt, ordered_rt[1:]), 1):
                 if t1 - t2 <= UNLOGGED_STEP_NS:
                     continue
@@ -865,15 +871,17 @@ def run_clock_changes(session, opts, log) -> Result:
                 # than the record before: the change, whatever its size, as the log was quiet up to it (2026-12-22:
                 # on the 2012 USB scenario's virtual machine 4616s after quiet minutes read as steps no change logged)
                 explained = reserved.get(r2)
-                at, looked = unused(bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS), path), 0
-                while explained is None and at < len(logged_new) and logged_new[at] <= t2 + UNLOGGED_STEP_NS:
+                at, looked = unused(bisect.bisect_left(made_new, t2 - UNLOGGED_STEP_NS), path), 0
+                while explained is None and at < len(made_new) and made_new[at] <= t2 + UNLOGGED_STEP_NS:
                     if looked >= _ops.MAX_STEP_CANDIDATES:
                         capped_candidates += 1
                         break
                     looked += 1
-                    change, old, new_at = set_backs[at][1], set_backs[at][2], set_backs[at][0]
-                    if abs((old - new_at) - (t1 - t2)) <= UNLOGGED_STEP_NS and not logged_before(at, path, r1):
-                        use(at, path)
+                    new_at, old, change, own = made[at]
+                    if path in own:             # named by this log's own record of it
+                        change = by_record.get((path, own[path][0])) or change
+                    if abs((old - new_at) - (t1 - t2)) <= UNLOGGED_STEP_NS and at_step(at, path, r1, r2):
+                        following[path][at] = at + 1
                         explained = (change, old, new_at)
                         break
                     at = unused(at + 1, path)

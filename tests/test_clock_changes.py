@@ -534,9 +534,10 @@ def test_many_set_backs_to_one_time_are_not_looked_through_again_for_every_step(
         return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
                            computer=None, user_sid=None, data=data or {}, chunk=0)
     records, n = [], 1
-    for _ in range(3000):                 # 3,000 set-backs of an hour to 10:00, none the size of the steps below
+    # 3,000 set-backs, no two the same change, of half an hour to an hour to about 10:00: none the size of the steps
+    for i in range(3000):
         records.append(event(n, "Microsoft-Windows-Kernel-General", 1, at(0),
-                             {"OldTime": at(60), "NewTime": at(0)}))
+                             {"OldTime": at(60 - (i % 600) / 20), "NewTime": at((i // 600) / 20)}))
         n += 1
     for _ in range(3000):                 # 3,000 steps of two hours back to 10:00
         records.append(event(n, "EventLog", 6005, at(120)))
@@ -1315,3 +1316,38 @@ def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
         with pytest.raises(SystemExit):
             ops.run_clock_changes(None, types.SimpleNamespace(check_times=bad), None)
     assert "checked_times" not in ops.run_clock_changes(session, None, lambda m: None).summary
+
+
+def test_every_record_of_one_change_goes_to_the_step_it_is_at(monkeypatch, tmp_path):
+    """The commit security review of 78ec5d21: two Security records of one change explained a step each; a change
+    logged long after a step explained it; and each candidate was searched for its other copies, for every step."""
+    def at(hour, minute=0):
+        return datetime.datetime(2012, 7, 5, hour, minute, tzinfo=UTC)
+
+    def plain(n, when):
+        return _clock_record(n, "Service Control Manager", 7036, when)
+
+    def set_back(n, log="System"):
+        if log == "System":
+            return _clock_record(n, "Microsoft-Windows-Kernel-General", 1, at(13), {"OldTime": at(16), "NewTime": at(13)})
+        return _clock_record(n, "Microsoft-Windows-Security-Auditing", 4616, at(13),
+                             {"PreviousTime": at(16), "NewTime": at(13)})
+
+    def steps(folder, **logs):
+        (tmp_path / folder).mkdir()
+        result = ops.run_clock_changes(_clock_session(monkeypatch, tmp_path / folder, logs), None, lambda m: None)
+        return [r["source"].startswith("no change logged") for r in result.rows if r["logged"] is None]
+    twice = [plain(1, at(16)), plain(2, at(13)), plain(3, at(16)), plain(4, at(13))]
+    # only the Security log has the change, in two records: one of the System log's two steps is it
+    assert steps("two", System=twice, Security=[set_back(1, "s"), set_back(2, "s")]) == [False, True]
+    # the change's own record long after the step, with no step at it
+    late = [*twice[:2], *(plain(n, at(13, n)) for n in range(3, 9)), set_back(9)]
+    late[-1] = set_back(9)
+    assert steps("late", System=[*late[:2], *[plain(n, at(12, 59)) for n in range(3, 9)], late[-1]]) == [True]
+    # a few records after it, as Windows writes it
+    assert steps("few", System=[*twice[:2], set_back(3)]) == [False]
+    # many candidates, none at any step: looked through once a step, up to the cap
+    many = [set_back(n) for n in range(1, 3000)] + [plain(3000 + n, at(16 if n % 2 else 13)) for n in range(1, 3000)]
+    began = time.process_time()
+    assert all(steps("many", System=many, Security=[set_back(n, "s") for n in range(1, 3000)]))
+    assert time.process_time() - began < 5

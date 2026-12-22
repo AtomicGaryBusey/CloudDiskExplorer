@@ -170,7 +170,7 @@ def test_clock_changes_checks_the_times_asked_for(gui):
         assert response.status == 400 and b"check_times" in raw, bad
     job = _run(gui, "ntfs-slack", "clock-changes", {"check_times": ["2012-07-02T19:30:00Z"]})
     assert job["status"] == "done", job
-    (checked,) = job["summary"]["checked_times"]
+    (checked,) = gui.json("GET", f"/api/jobs/{job['id']}/result")["summary"]["checked_times"]
     assert checked["verdict"] == "no_wrong_clock_shown" and checked["corrected"] is None
 
 
