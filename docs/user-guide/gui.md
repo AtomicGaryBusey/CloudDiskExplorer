@@ -224,6 +224,9 @@ name among the rest.
 | Up one level | | Backspace |
 | Back, Forward | | Alt+Left, Alt+Right |
 | The item's menu | Right-click | Shift+F10, or the Menu key |
+| Sort by a column | Click its heading | Tab to its heading, then Enter |
+| Widen or narrow a column | Drag its edge | Shift+Right, Shift+Left on its heading |
+| Resize a pane | Drag its edge | Tab to the divider, then the arrow keys |
 
 **Right-click menus.** A right-click on an item opens its menu at the pointer; Shift+F10 or the Menu key opens it
 under the focused item, and Escape closes it and returns the focus where it was. A right-click on an item that is not
@@ -234,6 +237,9 @@ selected selects it first; on one that is, the menu applies to the whole selecti
 | A file or folder in the grid (and search results) | Open (folder) or Download (file); for an NTFS item, Download file slack and Download MFT record slack; Export…; Copy path; Show in folder (search results); Properties. With several selected: Export N items… and Copy paths |
 | A disk, volume, folder or cloud item in the Explorer tree | The same items as its ... button: for a disk, Open overview, Refresh, Check disk…, Page ranges…, Remove from list; for a volume, Unlock… or Open in new tab, Build index, Analyze |
 | A job in Activities | Open results and Save as (an analysis), Cancel (running), Copy output folder path (an export), Copy message |
+
+What works without a mouse, zoomed in or with a screen reader, and what does not yet, is in
+[ACCESSIBILITY.md](../../ACCESSIBILITY.md).
 
 The rarer downloads (raw past the valid data length, before recall, a directory's hidden $DATA) stay in the
 Properties pane, which has the file's full details.

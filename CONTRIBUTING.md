@@ -4,7 +4,8 @@ Thank you for helping. Cloud Disk Explorer is a forensic tool: people use its ou
 are held to that standard. The tool must be correct, must not change what it reads, and must stay
 safe when the evidence is hostile.
 
-Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). A change to the GUI also
+follows [ACCESSIBILITY.md](ACCESSIBILITY.md#for-contributors).
 
 - [Development setup](#development-setup)
 - [Project layout](#project-layout)

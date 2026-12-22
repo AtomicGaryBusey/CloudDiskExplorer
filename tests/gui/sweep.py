@@ -880,6 +880,65 @@ class Sweep:
                     page.get_by_text(re.compile("UTC unknown")).count() == unknown_before
                     and page.get_by_text(re.compile(r"America/New_York \(")).count() == 0)
 
+    def step_accessibility(self, page):
+        """What the accessibility audit of 2026-12-22 found and fixed (ACCESSIBILITY.md): without a mouse, zoomed in,
+        in a contrast theme, and what a screen reader is told of the file list."""
+        self.open_volume(page, "fat-win")               # it holds deleted entries
+        faint = """() => { const lum = c => { const v = c.match(/[\\d.]+/g).slice(0, 3).map(n => n / 255)
+              .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+              return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            const back = lum(getComputedStyle(document.querySelector(".editor")).backgroundColor);
+            const all = [...document.querySelectorAll(".grid-row.deleted .name-text")].map(e => lum(getComputedStyle(e).color));
+            return all.length ? Math.min(...all.map(l => (Math.max(l, back) + 0.05) / (Math.min(l, back) + 0.05))) : 0; }"""
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            page.wait_for_timeout(200)
+            ratio = page.evaluate(faint)
+            self.record("accessibility", f"a deleted entry's name is readable ({scheme})", ratio >= 4.5, f"{ratio:.2f}:1")
+        page.emulate_media(color_scheme="light")
+        self.open_volume(page, "meta")
+        grid = page.get_by_role("grid").first
+        grid.focus()
+        spoken = """g => { const row = document.getElementById(g.getAttribute("aria-activedescendant"));
+            return row && g.contains(row) && row.classList.contains("focused") ? row.getAttribute("aria-rowindex") : null; }"""
+        rows = []
+        for _ in range(3):
+            page.keyboard.press("ArrowDown")
+            rows.append(grid.evaluate(spoken))
+        self.record("accessibility", "the arrow keys name each row they reach to a screen reader",
+                    None not in rows and len(set(rows)) == 3, str(rows))
+        head = page.get_by_role("columnheader").first
+        before, tabs = head.get_attribute("aria-sort"), page.get_by_role("tab").count()
+        head.get_by_role("button").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(300)
+        self.record("accessibility", "Enter on a column's heading sorts, and opens nothing",
+                    head.get_attribute("aria-sort") != before and page.get_by_role("tab").count() == tabs
+                    and not page.get_by_role("dialog").count(), str(head.get_attribute("aria-sort")))
+        width = head.bounding_box()["width"]
+        page.keyboard.press("Shift+ArrowRight")
+        self.record("accessibility", "Shift+Right widens a column", head.bounding_box()["width"] > width)
+        divider = page.get_by_role("separator", name="Explorer width")
+        value = int(divider.get_attribute("aria-valuenow"))
+        divider.focus()
+        page.keyboard.press("ArrowLeft")
+        self.record("accessibility", "the arrow keys move a pane's divider", int(divider.get_attribute("aria-valuenow")) < value)
+        page.emulate_media(forced_colors="active")
+        page.wait_for_timeout(200)
+        marked = page.evaluate("""() => { const at = q => getComputedStyle(document.querySelector(q));
+            return at(".grid-row.focused").outlineStyle !== "none"
+                && at(".grid-row.selected").backgroundColor !== at(".grid-row:not(.selected)").backgroundColor; }""")
+        self.record("accessibility", "a contrast theme shows the selected and the current row", marked)
+        self.shot(page, "accessibility-contrast-theme")
+        page.emulate_media(forced_colors="none")
+        page.set_viewport_size({"width": self.width // 2, "height": self.height // 2})      # as a page zoomed to 200%
+        page.wait_for_timeout(400)
+        grid.scroll_into_view_if_needed()
+        box = grid.bounding_box()
+        self.record("accessibility", "at 200% zoom the file list is there and can be scrolled to",
+                    box["width"] >= 150 and box["height"] >= 100 and box["y"] < self.height // 2, str(box))
+        self.shot(page, "accessibility-zoom")
+
     def step_fat_check(self, page):
         """Check volume on a FAT volume Windows made: the dialog says what it checks, and the volume is clean."""
         self.open_volume(page, "fat-win")
@@ -1936,7 +1995,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

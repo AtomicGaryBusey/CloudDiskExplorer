@@ -104,7 +104,7 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             <th style={{ padding: "4px 12px 4px 0", textAlign: "right" }}>Size</th>
             <th className="col-desc" style={{ padding: "4px 12px 4px 0" }}>Description</th>
             <th style={{ padding: "4px 12px 4px 0" }}>Index</th>
-            <th />
+            <th aria-label="Actions" />
           </tr>
         </thead>
         <tbody>

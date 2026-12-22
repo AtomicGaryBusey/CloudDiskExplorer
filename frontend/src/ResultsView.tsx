@@ -148,24 +148,24 @@ export function ResultsView({
         {Object.keys(coverage).length > 0 && (
           <dl className="facts">
             {Object.entries(coverage).map(([k, v]) => (
-              <span key={k} style={{ display: "contents" }}>
+              <div key={k} style={{ display: "contents" }}>
                 <dt>{k}</dt>
                 <dd className="mono">{cell(v)}</dd>
-              </span>
+              </div>
             ))}
           </dl>
         )}
         {extra.length > 0 && (
           <dl className="facts">
             {extra.map(([k, v]) => (
-              <span key={k} style={{ display: "contents" }}>
+              <div key={k} style={{ display: "contents" }}>
                 <dt>{k}</dt>
                 <dd className="mono">
                   {Array.isArray(v) && v.every((x) => typeof x === "string")
                     ? v.map((line, i) => <div key={i}>{cell(line)}</div>)
                     : cell(v)}
                 </dd>
-              </span>
+              </div>
             ))}
           </dl>
         )}
@@ -203,7 +203,7 @@ export function ResultsView({
               />
             </div>
             {page.rows.length > 0 && (
-              <div className="results-table-wrap">
+              <div className="results-table-wrap" role="region" aria-label="Result rows" tabIndex={0}>
                 <table className="results-table">
                   <thead>
                     <tr>

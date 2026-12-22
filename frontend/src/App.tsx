@@ -64,7 +64,14 @@ function useDarkMode() {
   return dark;
 }
 
-function Splitter({ direction, onDrag }: { direction: "v" | "h"; onDrag: (delta: number) => void }) {
+function Splitter({ direction, onDrag, label, value, min, max }: {
+  direction: "v" | "h";
+  onDrag: (delta: number) => void;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+}) {
   const [dragging, setDragging] = useState(false);
   const start = (ev: React.MouseEvent) => {
     ev.preventDefault();
@@ -88,7 +95,18 @@ function Splitter({ direction, onDrag }: { direction: "v" | "h"; onDrag: (delta:
       className={`splitter-${direction}${dragging ? " dragging" : ""}`}
       role="separator"
       aria-orientation={direction === "v" ? "vertical" : "horizontal"}
+      aria-label={label}
+      aria-valuenow={value}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      tabIndex={0}
       onMouseDown={start}
+      onKeyDown={(e) => {
+        const by = (direction === "v" ? { ArrowLeft: -16, ArrowRight: 16 } : { ArrowUp: -16, ArrowDown: 16 }) as Record<string, number>;
+        if (!(e.key in by) || e.altKey || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        onDrag(by[e.key]);
+      }}
     />
   );
 }
@@ -450,7 +468,7 @@ function Explorer() {
     <div className="app">
       <header className="titlebar">
         <HardDrive16Regular />
-        <span className="title">Cloud Disk Explorer</span>
+        <h1 className="title">Cloud Disk Explorer</h1>
         <span className="subtitle">read-only disk image browser{info ? ` · v${info.about?.version ?? info.version}` : ""}</span>
         <span className="spacer" />
         {caseStatus && (
@@ -621,7 +639,8 @@ function Explorer() {
           onAnalyze={(disk, volume, kind) => requestAnalysis(disk, volume, kind)}
         />
         )}
-        <Splitter direction="v" onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 800))} />
+        <Splitter direction="v" label="Explorer width" value={explorerWidth} min={180} max={800}
+          onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 800))} />
         <div className="center">
           <div className="workspace">
             <main className="editor">
@@ -723,14 +742,16 @@ function Explorer() {
             </main>
             {propsOpen && (
               <>
-                <Splitter direction="v" onDrag={(d) => setPropsWidth((w) => clamp(w - d, 220, 720))} />
+                <Splitter direction="v" label="Properties width" value={propsWidth} min={220} max={720}
+                  onDrag={(d) => setPropsWidth((w) => clamp(w - d, 220, 720))} />
                 <PropertiesPane target={target} width={propsWidth} onClose={() => setPropsOpen(false)} notify={notify}
                                 onZoneChanged={() => setReloadKey((n) => n + 1)} />
               </>
             )}
           </div>
           {activitiesOpen && (
-            <Splitter direction="h" onDrag={(d) => setActivitiesHeight((h) => clamp(h - d, 80, 600))} />
+            <Splitter direction="h" label="Activities height" value={activitiesHeight} min={80} max={600}
+              onDrag={(d) => setActivitiesHeight((h) => clamp(h - d, 80, 600))} />
           )}
           <ActivitiesPane
             jobs={jobs}

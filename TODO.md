@@ -7,6 +7,17 @@ Research items (Storage Spaces, ZFS, VM disk formats, archives) are planned in
 [docs/design/research-backlog.md](docs/design/research-backlog.md): each with its value, needs, check and blocker,
 and an order.
 
+## Accessibility of the GUI (first audit 2026-12-22; ACCESSIBILITY.md says what is known)
+
+- [ ] A person's test with a screen reader: VoiceOver on macOS, NVDA on Windows. No tool replaces it.
+- [ ] Select several separate files with the keyboard (Ctrl+arrows to move, Ctrl+Space to add or remove).
+- [ ] The current row follows the selected file when the list is sorted.
+- [ ] The Close buttons out of the tab list's ARIA role, or Delete on a tab to close it.
+- [ ] Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
+- [ ] Date columns wide enough for wider text spacing.
+- [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
+  when it is published; Firefox, Safari and Windows' contrast themes.
+
 ## The engineering review's lows (Antigravity review of 2026-12-15; filed 2026-12-16)
 
 Every high and medium cdexp finding of that review is fixed (batches 1 to 10 in the review repo, the last at 53a04c36).

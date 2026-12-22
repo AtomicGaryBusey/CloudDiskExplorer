@@ -1,0 +1,56 @@
+name: Accessibility barrier
+description: Something is hard or impossible to use, for example with a screen reader, a keyboard or zoom.
+labels: [accessibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. You do not have to say anything about yourself or a disability.
+
+        **This issue is public.** Leave out case names, evidence, user names and secrets, in the text and in any
+        screenshot. What we know already is in
+        [ACCESSIBILITY.md](https://github.com/AtomicGaryBusey/CloudDiskExplorer/blob/main/ACCESSIBILITY.md).
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What were you trying to do, and what got in the way?
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where was it?
+      options:
+        - The GUI
+        - The command line
+        - The installer or setup
+        - The documentation
+        - Somewhere else
+    validations:
+      required: true
+  - type: dropdown
+    id: effect
+    attributes:
+      label: How much does it affect you?
+      options:
+        - I cannot do the task
+        - I can do it, but with difficulty or another way
+        - It is an annoyance
+        - I would rather not say
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: What you use
+      description: Your operating system, browser or terminal, and any assistive technology, with versions if you know them.
+      placeholder: |
+        Windows 11, Edge 143, NVDA 2026.2
+    validations:
+      required: false
+  - type: textarea
+    id: wish
+    attributes:
+      label: What would work better for you?
+    validations:
+      required: false

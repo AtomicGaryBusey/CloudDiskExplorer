@@ -137,7 +137,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                   {mode === "hex" && viewed.bytes.byteLength > HEX_SHOWN ? ` Hex shows the first ${sizeText(HEX_SHOWN)}.` : ""}
                 </span>
                 {mode === "text" && decoded && (
-                  <pre data-testid="viewer-text" style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", margin: 0,
+                  <pre data-testid="viewer-text" role="region" aria-label="File contents, as text" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", margin: 0,
                     fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>
                 )}
                 {mode === "image" && (imageUrl
@@ -145,7 +145,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                       style={{ maxWidth: "100%", maxHeight: "60vh", objectFit: "contain", alignSelf: "center" }} />
                   : <span>The image is larger than the viewer&apos;s limit, so it cannot be drawn: download it, or raise the limit in Settings.</span>)}
                 {mode === "hex" && bytes && (
-                  <pre data-testid="viewer-hex" style={{ maxHeight: "60vh", overflow: "auto", margin: 0,
+                  <pre data-testid="viewer-hex" role="region" aria-label="File contents, as a hex dump" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", margin: 0,
                     fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{hexDump(bytes)}</pre>
                 )}
               </>

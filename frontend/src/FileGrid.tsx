@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from "react";
 import type React from "react";
 import {
   ArrowSortDown16Regular,
@@ -266,6 +266,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
   };
 
   const onKeyDown = (ev: React.KeyboardEvent) => {
+    if (ev.target !== ev.currentTarget) return;   // a column's button: its Enter sorts, and does not open a file
     if (isMenuShortcut(ev) && onContextMenu && rows.length) {
       ev.preventDefault();
       const row = scroller.current?.querySelector(`[aria-rowindex="${focus + 2}"]`);
@@ -300,6 +301,9 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
     }
   };
 
+  const resizeBy = (column: Column, by: number) =>
+    setWidths((w) => ({ ...w, [column.id]: Math.max(60, column.width + by) }));
+
   const startResize = (ev: React.MouseEvent, column: Column) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -315,6 +319,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
     window.addEventListener("mouseup", up);
   };
 
+  const gridId = useId();   // names each row, for the grid's aria-activedescendant: the row a screen reader speaks
   const totalWidth = columns.reduce((sum, c) => sum + c.width, 0);
 
   return (
@@ -325,6 +330,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       aria-label={label}
       aria-rowcount={rows.length + 1}
       aria-multiselectable
+      aria-activedescendant={focus >= first && focus < Math.min(last, rows.length) ? `${gridId}-${focus}` : undefined}
       tabIndex={0}
       onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
       onKeyDown={onKeyDown}
@@ -342,20 +348,30 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
         {columns.map((c) => {
           const active = sort.column === c.id;
           return (
-            <button
+            <div
               key={c.id}
               role="columnheader"
               aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
-              className={`grid-hcell${c.right ? " right" : ""}`}
+              className="grid-hwrap"
               style={{ width: c.width }}
-              onClick={() =>
-                onSort({ column: c.id, direction: active && sort.direction === "asc" ? "desc" : "asc" })
-              }
             >
-              {c.label}
-              {active && (sort.direction === "asc" ? <ArrowSortUp16Regular /> : <ArrowSortDown16Regular />)}
-              <span className="col-resizer" onMouseDown={(e) => startResize(e, c)} onClick={(e) => e.stopPropagation()} />
-            </button>
+              <button
+                className={`grid-hcell${c.right ? " right" : ""}`}
+                aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
+                onClick={() =>
+                  onSort({ column: c.id, direction: active && sort.direction === "asc" ? "desc" : "asc" })
+                }
+                onKeyDown={(e) => {
+                  if (!e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+                  e.preventDefault();
+                  resizeBy(c, e.key === "ArrowRight" ? 16 : -16);   // what dragging the column's edge does
+                }}
+              >
+                {c.label}
+                {active && (sort.direction === "asc" ? <ArrowSortUp16Regular /> : <ArrowSortDown16Regular />)}
+              </button>
+              <span className="col-resizer" onMouseDown={(e) => startResize(e, c)} />
+            </div>
           );
         })}
       </div>
@@ -370,6 +386,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
             return (
               <div
                 key={key}
+                id={`${gridId}-${index}`}
                 role="row"
                 aria-rowindex={index + 2}
                 aria-selected={isSelected}

@@ -1224,6 +1224,10 @@ Cloud and Compute Engine are trademarks of Google LLC. Other names belong to the
 
 The same statement is shown by `cdexp about` and in the GUI's **About** box (`cdexp/about.py`).
 
+## Accessibility
+
+[ACCESSIBILITY.md](ACCESSIBILITY.md) says what has been checked, what does not work yet, and how to report a barrier.
+
 ## License
 
 AGPL-3.0-or-later; see [LICENSE](LICENSE). The dissect libraries it builds on are AGPL-3.0 as well.

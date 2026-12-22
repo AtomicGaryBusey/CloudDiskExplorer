@@ -8,8 +8,10 @@ body,
   margin: 0;
 }
 
+/* Below the .app's least size (a small window, or a page zoomed to 200%) the page scrolls: with the overflow hidden the
+   file list shrank to nothing and could not be reached. */
 body {
-  overflow: hidden;
+  overflow: auto;
 }
 
 .provider {
@@ -18,6 +20,8 @@ body {
 
 .app {
   height: 100%;
+  min-width: 1000px;
+  min-height: 560px;
   display: flex;
   flex-direction: column;
   background: var(--colorNeutralBackground3);
@@ -40,10 +44,9 @@ body {
   user-select: none;
 }
 .titlebar .title {
+  margin: 0;
+  font-size: inherit;
   font-weight: var(--fontWeightSemibold);
-}
-.titlebar .subtitle {
-  opacity: 0.8;
 }
 .titlebar .spacer {
   flex: 1;
@@ -55,10 +58,8 @@ body {
   padding: 1px 8px;
   border-radius: var(--borderRadiusMedium);
   border: 1px solid var(--colorNeutralForegroundOnBrand);
-  opacity: 0.85;
 }
 .titlebar .case-status.case-open {
-  opacity: 1;
   font-weight: var(--fontWeightSemibold);
 }
 
@@ -157,6 +158,10 @@ body {
   flex: none;
   cursor: row-resize;
   z-index: 2;
+}
+.splitter-v:focus-visible,
+.splitter-h:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
 }
 .splitter-v:hover,
 .splitter-h:hover,
@@ -332,9 +337,15 @@ body {
   min-width: max-content;
   height: 30px;
 }
+.grid-hwrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
 .grid-hcell {
   all: unset;
   box-sizing: border-box;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -343,7 +354,6 @@ body {
   color: var(--colorNeutralForeground2);
   cursor: pointer;
   white-space: nowrap;
-  position: relative;
 }
 .grid-hcell:hover {
   background: var(--colorSubtleBackgroundHover);
@@ -383,8 +393,9 @@ body {
 .grid-row.focused {
   box-shadow: inset 0 0 0 1px var(--colorStrokeFocus2);
 }
+/* Dimmed, but readable: the "disabled" colour is under 2:1 on the background, and a deleted entry is evidence. */
 .grid-row.deleted .grid-cell {
-  color: var(--colorNeutralForegroundDisabled);
+  color: var(--colorNeutralForeground3);
 }
 .grid-row.deleted .name-text {
   text-decoration: line-through;
@@ -821,7 +832,6 @@ body {
 }
 .titlebar button.case-status:hover,
 .titlebar button.case-status:focus-visible {
-  opacity: 1;
   background: rgba(255, 255, 255, 0.14);
 }
 .folder-picker {
@@ -894,4 +904,29 @@ body {
 .resource-search .no-results {
   padding: 10px 4px;
   color: var(--colorNeutralForeground2);
+}
+
+/* Windows' contrast themes (and any forced-colours mode) drop backgrounds and shadows, which is all that marked these. */
+@media (forced-colors: active) {
+  .grid-row.selected {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .grid-row.selected .grid-cell,
+  .grid-row.selected .grid-cell * {
+    color: HighlightText;
+  }
+  .grid-row.focused {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+  .grid:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .tab.active,
+  .activitybar .active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
