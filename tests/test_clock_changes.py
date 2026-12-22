@@ -1435,6 +1435,12 @@ def test_a_slow_start_flags_its_own_stretch_not_the_session_before(monkeypatch, 
             "new_time": "2012-07-05T15:05:00Z", "_slow_until": "2012-07-05T15:00:00Z", "_slow_by": 60}
     (only,) = ops.clock_windows(session, changes=types.SimpleNamespace(rows=[step]))
     assert only["error"] > 0 and not only["doubt"]
+    # one step in two logs, read as a slow start in one of them: the firm reading answers, whichever comes first (the
+    # commit security review of 7debb660)
+    firm, soft = {**step, "_slow_until": None}, {**step, "_slow_until": "2012-07-05T15:07:00Z", "log": "t"}
+    for rows in ([firm, soft], [soft, firm]):
+        found = ops.clock_windows(session, changes=types.SimpleNamespace(rows=rows))
+        assert "fast throughout" in ops.clock_fix(found, cli._when("2012-07-05T18:00:00Z"))[1]
     # a start too many records on, or too long after, is not this step's
     for n, records in enumerate((security(40), security(20, late=301))):
         assert [w["error"] > 0 for w in windows(f"far{n}", records)] == [True]

@@ -1375,7 +1375,7 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
                         "again": None, "log": change["log"], "inferred": True, "both": (low, until)}
                     doubt = True
             if high is not None and low is not None and high > low:
-                windows[("inferred", high, low)] = {
+                windows[("inferred", high, low, doubt)] = {      # both readings kept, the firm one first
                     "since": low, "old": high, "error": high - low, "record": None, "again": None,
                     "log": change["log"], "inferred": True, "both": (low, high), "doubt": doubt}
             continue
