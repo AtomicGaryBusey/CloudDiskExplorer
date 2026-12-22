@@ -314,8 +314,10 @@ def test_a_message_with_no_room_for_an_attachment_says_none_was_likely_attached(
     assert "the message is multipart/alternative" in alternative
     # room for one, or not known: neither is called likelier
     mixed = note(b"multipart/mixed; boundary=b", f"--b\nContent-Type: text/plain\n\n{said}\n--b--\n")
+    nested = note(b"multipart/alternative; boundary=o", f"--o\nContent-Type: multipart/mixed; boundary=b\n\n--b\n"
+                  f"Content-Type: text/plain\n\n{said}\n--b--\n--o--\n")
     old = note(b"text/plain", f"{said}\n\nbegin 644 plan.doc\nM\n`\nend\n")
     cut = note(b"text/plain", size=mbox.MAX_MESSAGE * 2)
-    for text in (mixed, old, cut):
+    for text in (mixed, nested, old, cut):
         assert "none was attached when it was written, or its parts were taken out" in text and "most likely" not in text
     assert "no attachment in this copy" not in note(b"text/plain", "See you on Monday.")
