@@ -204,3 +204,84 @@ def test_the_packages_workflow_signs_and_uploads_nothing():
     assert "upload" not in text.split("jobs:", 1)[1] and "gh release" not in text
     used = re.findall(r"uses: (\S+)", text)
     assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) for u in used), used
+
+
+APP, INSTALLER = "A" * 40, "B" * 40
+IDENTITIES = (f'  1) {APP} "Developer ID Application: SOMEONE (TEAM123456)"\n'
+              f'  2) {INSTALLER} "Developer ID Installer: SOMEONE (TEAM123456)"\n'
+              f'  3) {"C" * 40} "Apple Development: someone (OTHER12345)"\n'
+              f'  4) {"D" * 40} "Developer ID Installer: ANOTHER (OTHER12345)"\n')
+
+
+@pytest.fixture
+def commands(package, monkeypatch):
+    """What the signing step would run: none of Apple's tools is run by a test."""
+    ran = []
+    answers = {"security": IDENTITIES, "submit": '{"id": "1-2", "status": "Accepted"}', "log": "the reason"}
+
+    def run(*args, **kwargs):
+        ran.append([str(a) for a in args])
+        return next((v for k, v in answers.items() if k in ran[-1][:3]), "")
+
+    monkeypatch.setattr(package, "run", run)
+    return ran, answers
+
+
+def test_signing_takes_a_developer_id_of_each_kind_from_one_team(package, commands):
+    assert package.Signing(APP.lower(), INSTALLER, "p").names[0] == "Developer ID Application: SOMEONE (TEAM123456)"
+    for app, installer, why in ((INSTALLER, APP, "not a valid Developer ID Application"), (APP, "C" * 40, "Apple Development"),
+                                (APP, "E" * 40, "not listed"), (APP, "D" * 40, "different teams")):
+        with pytest.raises(SystemExit, match=why):
+            package.Signing(app, installer, "p")
+
+
+def test_nothing_is_signed_without_the_owners_typed_word(package, commands, monkeypatch):
+    ran, _ = commands
+    signing = package.Signing(APP, INSTALLER, "p")
+    ran.clear()
+    monkeypatch.setattr("builtins.input", lambda *a: "1.2.3")
+    with pytest.raises(SystemExit, match="there is none here"):        # as a test has none, nor an agent's shell
+        signing.confirm("1.2.3")
+    tty = type("Terminal", (), {"isatty": lambda self: True, "write": lambda self, s: len(s), "flush": lambda self: None})()
+    monkeypatch.setattr(package.sys, "stdin", tty)
+    monkeypatch.setattr(package.sys, "stdout", tty)
+    monkeypatch.setattr("builtins.input", lambda *a: "yes")
+    with pytest.raises(SystemExit, match="not signed"):
+        signing.confirm("1.2.3")
+    assert ran == []
+    monkeypatch.setattr("builtins.input", lambda *a: "1.2.3")
+    signing.confirm("1.2.3")
+    assert ran == [["xcrun", "notarytool", "history", "--keychain-profile", "p"]]
+
+
+def test_every_program_is_signed_with_the_hardened_runtime_the_python_last(package, commands, tmp_path):
+    ran, _ = commands
+    signing = package.Signing(APP, INSTALLER, "p")
+    ran.clear()
+    (tmp_path / "python" / "bin").mkdir(parents=True)
+    (tmp_path / "python" / "lib").mkdir()
+    wanted = [tmp_path / "python" / "lib" / f"{k:03}.so" for k in range(60)] + [tmp_path / "python" / "bin" / "python3"]
+    for path in wanted:
+        path.write_bytes(b"\xcf\xfa\xed\xfe")
+        path.chmod(0o755)
+    (tmp_path / "python" / "lib" / "text.py").write_text("x")
+    signing.programs(tmp_path)
+    signed = [c for c in ran if "--sign" in c]
+    assert [p for c in signed for p in c[c.index(APP) + 1:]] == [str(p) for p in wanted]
+    assert all(c[:6] == ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign"] for c in signed)
+    assert not any("--entitlements" in c for c in signed) and sum("--verify" in c for c in ran) == len(signed) == 2
+
+
+def test_a_package_apple_refuses_stops_with_its_reason(package, commands, tmp_path):
+    ran, answers = commands
+    signing = package.Signing(APP, INSTALLER, "p")
+    signing.notarize(tmp_path / "x.pkg")
+    assert [c[1] for c in ran if c[1:2] == ["stapler"]] == ["stapler", "stapler"] and ran[-1][0] == "spctl"
+    ran.clear()
+    answers["submit"] = 'Processing\n{"id": "1-2", "status": "Invalid"}\n'
+    with pytest.raises(SystemExit, match="answered Invalid:\nthe reason"):
+        signing.notarize(tmp_path / "x.pkg")
+    assert not any("staple" in c for c in ran)
+    answers["submit"] = "no answer"
+    with pytest.raises(SystemExit, match="gave no answer"):
+        signing.notarize(tmp_path / "x.pkg")

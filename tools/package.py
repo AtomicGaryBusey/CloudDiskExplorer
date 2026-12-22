@@ -2,12 +2,15 @@
 no Python, venv or pip (docs/strategy/packaged-builds.md).
 
     python tools/package.py macos --out DIR [--wheel FILE] [--allow-dirty]
+    python tools/package.py macos --out DIR [--wheel FILE] --sign HASH --sign-installer HASH --notary-profile NAME
     python tools/package.py linux --out DIR [--wheel FILE] [--allow-dirty]
 
 each on its own system and for its own processor, make DIR/CloudDiskExplorer-VERSION-macos-ARCH-unsigned.pkg or
 DIR/clouddiskexplorer-VERSION-linux-ARCH.tar.gz, and check the copy inside with `cdexp doctor` and the black-box tests
-before it is wrapped. They sign nothing and install nothing: signing and notarization are separate steps that only the
-owner starts.
+before it is wrapped. They install nothing, and sign nothing without the second line's three options. That line signs
+the programs and the package with the owner's Developer ID certificates (HASH: as `security find-identity -v` lists
+them) and sends the package to Apple's notary service. Only the owner runs it: it asks for a typed answer on a terminal,
+and stops where there is none.
 
 What goes in is pinned: the interpreter by its SHA-256 (release/interpreters.json), every library by requirements.lock's
 hashes, as wheels only. The cdexp wheel is --wheel's, a release's, or else built here from the commit checked out.
@@ -198,7 +201,7 @@ def problems(home: Path) -> list[str]:
 def check(home: Path, version: str, stamp: dict, work: Path) -> None:
     """The copy in the package, run as a user runs it: from its launcher, through a link, from another folder."""
     link = work / "bin" / "cdexp"
-    link.parent.mkdir()
+    link.parent.mkdir(parents=True)
     link.symlink_to(home / "bin" / "cdexp")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CDEXP_", "PYTHON"))}
     env |= {"CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache"), "PYTHONPATH": str(ROOT)}
@@ -239,9 +242,64 @@ def said(package: Path, home: Path, signed: str) -> Path:
     return package
 
 
-def macos(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
+class Signing:
+    """The owner's certificates and notary credential, for one run they start. Identities are given by hash: this
+    Mac's keychain holds two of one name."""
+
+    def __init__(self, application: str, installer: str, profile: str):
+        self.application, self.installer, self.profile = application.upper(), installer.upper(), profile
+        listed = dict(re.findall(r'\b([0-9A-F]{40}) "([^"]*)"', run("security", "find-identity", "-v")))
+        self.names = []
+        for digest, kind in ((self.application, "Developer ID Application"), (self.installer, "Developer ID Installer")):
+            name = listed.get(digest, "")
+            if not name.startswith(kind + ": "):
+                raise SystemExit(f"{digest} is not a valid {kind} identity in the keychain "
+                                 f"({name or 'not listed by security find-identity -v'})")
+            self.names.append(name)
+        teams = {name.rsplit("(", 1)[-1] for name in self.names}
+        if len(teams) != 1:
+            raise SystemExit(f"the two certificates are of different teams: {' and '.join(self.names)}")
+
+    def confirm(self, version: str) -> None:
+        """The owner's word for this run, typed on a terminal: a script or a scheduled job has none to type on."""
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise SystemExit("signing asks its owner first, on a terminal: there is none here")
+        print(f"This signs Cloud Disk Explorer {version} as\n  {self.names[0]}\n  {self.names[1]}\n"
+              f"and sends the package to Apple's notary service, which keeps a record of it.")
+        if input(f"Type {version} to go on: ").strip() != version:
+            raise SystemExit("not signed")
+        run("xcrun", "notarytool", "history", "--keychain-profile", self.profile)      # the credential works, or stop now
+
+    def programs(self, home: Path) -> None:
+        """Every program and library in the package, the libraries first, with the hardened runtime and no exception
+        to it: cdexp loads nothing but the package's own libraries and the system's."""
+        paths = sorted(mach_o(home), key=lambda p: (os.access(p, os.X_OK) and p.parent.name == "bin", str(p)))
+        for some in (paths[k:k + 50] for k in range(0, len(paths), 50)):
+            run("codesign", "--force", "--options", "runtime", "--timestamp", "--sign", self.application, *some)
+            run("codesign", "--verify", "--strict", *some)
+        print(f"signed {len(paths)} programs and libraries")
+
+    def notarize(self, package: Path) -> None:
+        """Apple's check, its ticket put in the package, and the package judged as a user's Mac will judge it."""
+        said = run("xcrun", "notarytool", "submit", package, "--keychain-profile", self.profile, "--wait",
+                   "--output-format", "json")
+        answer = json.loads(said[said.find("{"):said.rfind("}") + 1] or "{}")
+        if not answer.get("id"):
+            raise SystemExit(f"notarytool gave no answer to read:\n{said}")
+        if answer.get("status") != "Accepted":
+            why = run("xcrun", "notarytool", "log", answer["id"], "--keychain-profile", self.profile)
+            raise SystemExit(f"Apple's notary service answered {answer.get('status')}:\n{why}")
+        run("xcrun", "stapler", "staple", package)
+        run("xcrun", "stapler", "validate", package)
+        run("pkgutil", "--check-signature", package)
+        run("spctl", "--assess", "--type", "install", package)
+
+
+def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | None = None) -> Path:
     if sys.platform != "darwin":
         raise SystemExit("the macOS package is built on a Mac")
+    if signing and allow_dirty:
+        raise SystemExit("uncommitted changes are not signed: commit them first")
     arch = platform.machine()
     with tempfile.TemporaryDirectory(prefix="cdexp-package-") as folder:
         work = Path(folder).resolve()
@@ -251,6 +309,10 @@ def macos(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
         newer = needs_newer(home, arch, MINIMUM_MACOS)
         if newer:
             raise SystemExit(f"the package says macOS {MINIMUM_MACOS}, and holds:\n  " + "\n  ".join(newer))
+        if signing:
+            signing.confirm(version)
+            signing.programs(home)
+            check(home, version, {}, work / "signed")       # again: the hardened runtime can refuse what ran before
         paths = root / "private/etc/paths.d" / FOLDER           # /etc is a link to /private/etc
         paths.parent.mkdir(parents=True)
         paths.write_text(f"{INSTALL}/bin\n", encoding="utf-8")
@@ -268,9 +330,14 @@ def macos(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
         resources.mkdir()
         shutil.copy2(ROOT / "LICENSE", resources / "LICENSE")
         out.mkdir(parents=True, exist_ok=True)
-        package = out / f"CloudDiskExplorer-{version}-macos-{arch}-unsigned.pkg"
-        run("productbuild", "--distribution", distribution, "--package-path", work, "--resources", resources, package)
-        return said(package, home, "unsigned: for testing, not for publishing")
+        name = f"CloudDiskExplorer-{version}-macos-{arch}"
+        package = work / f"{name}.pkg" if signing else out / f"{name}-unsigned.pkg"
+        run("productbuild", "--distribution", distribution, "--package-path", work, "--resources", resources,
+            *(("--sign", signing.installer, "--timestamp") if signing else ()), package)
+        if not signing:
+            return said(package, home, "unsigned: for testing, not for publishing")
+        signing.notarize(package)           # in the work folder until Apple accepts it: a refused one is not left in out
+        return said(Path(shutil.copy2(package, out / package.name)), home, "signed, notarized and stapled")
 
 
 def linux(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
@@ -307,18 +374,25 @@ def archive(home: Path, name: str, package: Path) -> None:
             tar.add(path, arcname=name if path == home else f"{name}/{rel}", recursive=False, filter=plain)
 
 
+def mach_o(home: Path) -> list[Path]:
+    """The programs and libraries: Mach-O files, or several in one."""
+    out = []
+    for path in sorted(home.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with open(path, "rb") as fh:
+            if fh.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                out.append(path)
+    return out
+
+
 def needs_newer(home: Path, arch: str, oldest: str) -> list[str]:
     """The programs and libraries whose own load commands ask for a later macOS than the package says it runs on."""
     def number(text: str) -> tuple:
         return tuple(int(n) for n in (text + ".0").split(".")[:2])
 
     out = []
-    for path in sorted(home.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        with open(path, "rb") as fh:
-            if fh.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):      # Mach-O, or several in one
-                continue
+    for path in mach_o(home):
         said = re.search(r"^ *(?:minos|version) (\d+(?:\.\d+)*)$", run("otool", "-arch", arch, "-l", path), re.M)
         if said and number(said[1]) > number(oldest):
             out.append(f"{path.relative_to(home)}: needs macOS {said[1]}")
@@ -340,8 +414,17 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True, help="the folder the package goes in")
     ap.add_argument("--wheel", type=Path, help="a cdexp wheel, as from a release (default: built from this commit)")
     ap.add_argument("--allow-dirty", action="store_true", help="package uncommitted changes, for a test")
+    ap.add_argument("--sign", metavar="HASH", help="macOS: the Developer ID Application identity (the owner only)")
+    ap.add_argument("--sign-installer", metavar="HASH", help="macOS: the Developer ID Installer identity")
+    ap.add_argument("--notary-profile", metavar="NAME", help="macOS: notarytool's keychain profile")
     args = ap.parse_args()
-    {"macos": macos, "linux": linux}[args.platform](args.out, args.wheel, args.allow_dirty)
+    asked = (args.sign, args.sign_installer, args.notary_profile)
+    if any(asked) and not (all(asked) and args.platform == "macos"):
+        ap.error("--sign, --sign-installer and --notary-profile go together, for macos")
+    if args.platform == "macos":
+        macos(args.out, args.wheel, args.allow_dirty, Signing(*asked) if all(asked) else None)
+    else:
+        linux(args.out, args.wheel, args.allow_dirty)
     return 0
 
 

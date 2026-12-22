@@ -4,7 +4,7 @@ A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are li
 
 **Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
 arm64), and the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64). Not
-built yet: the macOS signing and notarization, the Windows packages. No package is published.
+built yet: the Windows packages. The macOS signing and notarization is written and has not been run. No package is published.
  It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
 from the sources listed; check them again before buying.
 
@@ -100,14 +100,22 @@ Python 3.13). The workflow itself has not run yet: it needs a release tag that h
 | A Developer ID Application identity, which signs the programs inside the package | In the login keychain (`security find-identity -v` lists it) |
 | A Developer ID Installer identity, which signs the `.pkg` itself | **Not there yet:** the owner creates it (Xcode > Settings > Accounts > Manage Certificates, or the developer site) |
 | A stored notarization credential | A `notarytool` keychain profile exists from the owner's other project. Its name is not written here; the release step takes it as an option |
-| The hardened runtime and a secure timestamp on every Mach-O file | Part of the build step, which is not written yet: `codesign --options runtime --timestamp` |
+| The hardened runtime and a secure timestamp on every Mach-O file | In `tools/package.py`, not run yet: `codesign --options runtime --timestamp`, with no exceptions to the runtime (cdexp loads only the package's libraries and the system's) |
 
-The steps of a signed build, each one a command the owner starts:
+The owner runs a signed build in a terminal, with the two certificates' hashes from `security find-identity -v`:
 
-1. Build the app folder from the pinned Python and the locked wheels (no signing: an agent can do this alone).
-2. Sign every Mach-O file inside it, innermost first, with the Application identity.
+```sh
+python tools/package.py macos --out DIR --wheel RELEASE_WHEEL --sign HASH --sign-installer HASH --notary-profile NAME
+```
+
+It shows the certificates' names and asks for the version to be typed before it signs anything; with no terminal to ask
+on (a script, an agent's shell, a scheduled job) it stops. Then, stopping at the first failure:
+
+1. Build the app folder from the pinned Python and the locked wheels, and check it, as for an unsigned package.
+2. Sign every Mach-O file inside it, innermost first, with the Application identity, and run every check again on the signed programs.
 3. Build the `.pkg` (`pkgbuild`, `productbuild`) and sign it with the Installer identity.
-4. Submit it to Apple's notary service, wait for the answer, and staple the ticket.
+4. Submit it to Apple's notary service, wait for the answer, and staple the ticket. If Apple refuses it, its
+   log is shown and no package is left behind.
 5. Check it as a user's Mac will: `spctl --assess --type install` and `pkgutil --check-signature`.
 
 Step 1 and an unsigned `.pkg` for testing can be built before the certificate exists, and `tools/package.py` does it:
