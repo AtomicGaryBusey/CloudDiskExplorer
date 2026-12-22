@@ -20,8 +20,9 @@ how, and where the limits are. It also explains how to report a vulnerability.
 
 **Don't report security vulnerabilities in public issues.**
 
-Use GitHub's private vulnerability reporting: on the repository page, open **Security**, then
-**Report a vulnerability**. <!-- TODO: replace with the repository's private vulnerability reporting URL once published, e.g. https://github.com/OWNER/cdexp/security/advisories/new -->
+Use GitHub's private vulnerability reporting: open
+[Report a vulnerability](https://github.com/AtomicGaryBusey/CloudDiskExplorer/security/advisories/new) (you need a
+GitHub account). Only the maintainers see the report.
 
 Include:
 
@@ -36,7 +37,7 @@ otherwise.
 
 ## Supported versions
 
-Cloud Disk Explorer is in early development (0.1.0.dev0). Security fixes go into the main branch. There are no
+Cloud Disk Explorer is in early development (0.1.1.dev0). Security fixes go into the main branch. There are no
 maintained release branches yet.
 
 ## Assets and trust boundaries
