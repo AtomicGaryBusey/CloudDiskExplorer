@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### diff: files whose accessed time alone changed are named (r1224, 2026-12-22)
+- **Added:** the note names the first 5, and `summary.accessed_only_files` the first 20 by path, with both times.
+- **Fixed:** with `--hash`, a file with the same size and modified time but other contents was also counted in
+  `accessed_only`, as if nothing else had changed. It was listed as modified, and still is.
+
 ### udf-history: a file that went with its folder says so (r1224, 2026-12-22)
 - **Changed:** `removed` and `removal` said only that no later version of its folder was found. They name the folder
   that was removed, and when, marked as inferred: the 17 files of the Data Leakage disc's five folders.

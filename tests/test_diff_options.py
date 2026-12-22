@@ -1046,6 +1046,32 @@ def test_a_change_to_the_accessed_time_alone_is_counted_and_listed_with_atime(tm
     assert not any("changed only their accessed time" in n for n in result.notes)
 
 
+def test_files_whose_accessed_time_alone_changed_are_named(tmp_path, monkeypatch):
+    """The MCP server's round r1224: accessed_only was a number, its files found only by a second diff with --atime.
+    And with --hash, one whose contents differ (a forged modified time) is not among them."""
+    from cdexp import files
+
+    entries = [(f"/read{n:02}.doc", "file", 5, 40 + n, 1 * SEC, 2 * SEC, 0) for n in range(23)]
+    a, b = _index(tmp_path / "a", entries), _index(tmp_path / "b", entries)
+    for ix, when in ((a, 3), (b, 50)):
+        ix.db.execute("UPDATE entries SET atime = ?", (when * SEC,))
+    changes, _, result = _diff(_session(a), _session(b))
+    named = result.summary["accessed_only_files"]
+    assert changes == set() and result.summary["accessed_only"] == 23
+    assert [f["path"] for f in named] == [f"/read{n:02}.doc" for n in range(20)]
+    then, now = cli._time_full(3 * SEC), cli._time_full(50 * SEC)
+    assert named[0] == {"path": "/read00.doc", "accessed_a": then, "accessed": now}
+    note = next(n for n in result.notes if "changed only their accessed time" in n)
+    assert f"/read04.doc ({then} -> {now}); and 18 more" in note and "/read05.doc" not in note
+
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter(
+        [b"forged" if row["path"] == "/read01.doc" and volume.label == "b" else b"same"]))
+    changes, rows, result = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"), hash=True)
+    assert changes == {("modified", "/read01.doc", None)} and rows[0]["detail"] == "contents differ (SHA-256)"
+    assert result.summary["accessed_only"] == 22
+    assert "/read01.doc" not in {f["path"] for f in result.summary["accessed_only_files"]}
+
+
 def test_a_moved_files_old_entry_on_its_own_clusters_is_the_move(tmp_path, monkeypatch):
     """The MCP server's round r1221 (the USB case, exFAT): a file made after A and moved before B read "its old
     deleted entry in B unreadable", though that entry's clusters were exactly the moved file's (in use again because

@@ -13,6 +13,9 @@ import json
 import time
 from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_windows, diff_order, seconds_with_fraction, select_collect)
 
+MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
+MAX_ACCESSED_SAID = 5       # and of them, those its note names
+
 
 def _diff_root(session, given: str | None) -> str:
     """Where one side of a diff is compared from: the folder given, or a Time Machine backup's own folder."""
@@ -375,6 +378,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     offsets: Counter = Counter()    # B's modified time less A's, in whole minutes, for each matching file that differs
     in_a: dict = {}                 # id() of a B row deleted in B -> the live row A had at that path
     accessed_only, list_atime = [0], bool(getattr(opts, "atime", False))
+    accessed_files: list = []
     added_then_moved = [0]
     hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
     every = sorted(set(old) | set(new))
@@ -416,14 +420,6 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     what.append(f"record {before['ref']} -> {after['ref']}")
                 if streams(before) != streams(after):
                     what.append("streams changed")
-                if not what and before["atime"] is not None and after["atime"] is not None \
-                        and not same_time(before["atime"], after["atime"]):
-                    # its accessed time alone (the MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05,
-                    # found only by comparing find by hand): counted always, listed with --atime, as reading a
-                    # file sets it and they are many
-                    accessed_only[0] += 1
-                    if list_atime:
-                        what.append(f"accessed only: {cli._time(before['atime'])} -> {cli._time(after['atime'])}")
                 if hashing and before["kind"] == after["kind"] == "file" and before["size"] != after["size"]:
                     hashed[id(after)] = "not hashed: sizes differ"
                 elif hashing and before["kind"] == after["kind"] == "file" and too_big(after):
@@ -440,6 +436,17 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                         hashed[id(after)] = "differs"
                     else:
                         hashed[id(after)] = "same"
+                if not what and before["atime"] is not None and after["atime"] is not None \
+                        and not same_time(before["atime"], after["atime"]):
+                    # its accessed time alone (the MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05,
+                    # found only by comparing find by hand): counted always, listed with --atime, as reading a
+                    # file sets it and they are many. After the hashes: a file whose contents differ changed more than that
+                    accessed_only[0] += 1
+                    if len(accessed_files) < MAX_ACCESSED_NAMED:        # the first by path, named (round r1224)
+                        accessed_files.append({"path": after["path"], "accessed_a": cli._time_full(before["atime"]),
+                                               "accessed": cli._time_full(after["atime"])})
+                    if list_atime:
+                        what.append(f"accessed only: {cli._time(before['atime'])} -> {cli._time(after['atime'])}")
                 if what and after["kind"] == "file" and after["name"].lower().endswith(INNER_IMAGES):
                     images.append((before, after))
                     if not into_images:
@@ -611,12 +618,18 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                              ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
                     + [("noise", "noise"), ("category", "category")], rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1], "accessed_only": accessed_only[0],
+                     "accessed_only_files": accessed_files,
                      "added_then_moved": added_then_moved[0],
                      "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"],
                      "categories": dict(category_counts.most_common())})
     if accessed_only[0] and not list_atime:
+        named = "; ".join(f"{cli._printable(f['path'])} ({f['accessed_a']} -> {f['accessed']})"
+                          for f in accessed_files[:MAX_ACCESSED_SAID])
+        more = accessed_only[0] - MAX_ACCESSED_SAID
         result.notes.append(f"{accessed_only[0]} file(s) changed only their accessed time (summary accessed_only): not "
-                            f"listed, as reading a file sets it; --atime (API atime: true) lists them as modified")
+                            f"listed, as reading a file sets it; --atime (API atime: true) lists them as modified. "
+                            f"{named}" + (f"; and {more} more (the first {MAX_ACCESSED_NAMED} by path are in "
+                                          f"summary.accessed_only_files)" if more > 0 else ""))
     if category_counts:
         result.notes.append("category names what kind of file a row is, to filter by: " + ", ".join(
             f"{n} {name}" for name, n in category_counts.most_common()) + " (summary.categories). A category is not "
