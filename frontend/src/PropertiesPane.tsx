@@ -262,6 +262,10 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           warn={entry.type_mismatch ? entry.type_mismatch.charAt(0).toUpperCase() + entry.type_mismatch.slice(1) : undefined}
         />
       )}
+      {(entry.folder_classes ?? []).map((c) => (
+        <Prop key={`folder-class-${c.key}`} name="Shows its folder as"
+              value={`${c.name ?? "A CLSID cdexp has no name for"} (${c.key} {${c.clsid}})`} prose />
+      ))}
       {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
       {(entry.attribute_history ?? []).map((h, i) => (
         <Prop key={`attr-history-${i}`} name="Earlier attribute"

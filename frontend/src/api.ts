@@ -38,6 +38,9 @@ export interface Entry {
    * does not fit them; on the single-entry endpoint, and on ls/find with types=1. */
   file_type?: string | null;
   type_mismatch?: string | null;
+  /** Only from the single-entry endpoint: a desktop.ini's CLSIDs, which say what Explorer shows its folder as; `name` is
+   * null for one cdexp has no name for. */
+  folder_classes?: { key: string; clsid: string; name: string | null }[];
   /** FAT: true. Its times are the writer's local wall clock (FAT records no zone), sent as if UTC. */
   local_times?: boolean;
   /** Each time on two clocks, from the volume's zone of record: `utc` (null when unknown: a FAT time with no zone),

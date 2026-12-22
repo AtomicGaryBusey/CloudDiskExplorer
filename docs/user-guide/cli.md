@@ -2226,7 +2226,10 @@ links only), then whichever timestamps are present (`created`, `modified`, `chan
 `stream :NAME  SIZE` line per NTFS alternate data stream. For a file, `file type` says what its contents are and
 `type mismatch` whether its extension says otherwise (see [File types](#file-types)). For a photo whose EXIF has
 them, `GPS position` gives where it was taken (decimal degrees, with the map datum, altitude and GPS time) and
-`taken (EXIF DateTimeOriginal)` when (see [exif](#exif)).
+`taken (EXIF DateTimeOriginal)` when (see [exif](#exif)). For a `desktop.ini`, `shows its folder as` names each CLSID
+in its `[.ShellClassInfo]` section (`Recycle Bin (CLSID {645ff040-...})`): what the file tells Explorer to show the
+folder as. A Recycle Bin's own has that line; on any other folder it hides the folder's files from someone looking in
+Explorer. Windows uses it only when the folder has the read-only or system attribute.
 
 On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
 `i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows

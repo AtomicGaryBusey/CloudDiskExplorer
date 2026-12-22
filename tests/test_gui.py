@@ -257,6 +257,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     # engineering review's D-822
     assert detail["zone"] is None and hello["zone"] is None
     assert detail.pop("file_type") == "text" and detail.pop("type_mismatch") is None   # likewise: what it is
+    assert detail.pop("folder_classes") == []     # likewise: not a desktop.ini
     assert detail.pop("owner") is None  # likewise: an ext inode's uid, gid and mode (FAT: none)
     assert detail == hello
     server.json("GET", vol_url("t", label, "entry", path="/missing"), expect=404)

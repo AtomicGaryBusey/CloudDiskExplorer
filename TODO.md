@@ -297,7 +297,7 @@ text) had these already. Left:
   (repeat); a sent mail's attachments not stored, detached or not parsed (repeat).
 - [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; udf-history saying a
   file went with its folder (repeat); owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
-  offset when one is past the end; desktop.ini CLSIDs named (repeat); (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
+  offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail and uninstall_entry; (done 2026-12-21) mail news and mail counted
   apart in the headline; chat_identities listing nicks; browser-history account IDs from query strings.

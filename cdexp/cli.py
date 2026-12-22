@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import fatdeleted, files, private
+from . import desktopini, fatdeleted, files, private
 from .blob import RemoteError, redact, scrub
 from .disk import (UnlockError, describe_swap, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
@@ -2948,6 +2948,7 @@ def cmd_stat(args):
         fields.append(("file type", kind["file_type"] or "not recognized"))
         if kind["type_mismatch"]:
             fields.append(("type mismatch", kind["type_mismatch"]))
+        fields.extend(("shows its folder as", desktopini.said(r)) for r in desktopini.of_entry(session.volume, row))
         fields.extend(_exif_fields(session, row, kind["file_type"]))
     exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
     if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
