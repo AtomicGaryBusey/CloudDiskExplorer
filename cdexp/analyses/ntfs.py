@@ -1,0 +1,1019 @@
+"""NTFS and ReFS analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): journal, mlog, logfile, index-slack and dedup. ops re-exports their names."""
+
+from __future__ import annotations
+
+from .. import cli
+from .. import private
+from ..winpath import io_path
+from collections import Counter
+from pathlib import Path
+import dataclasses
+import io
+import json
+import re
+import struct
+from ..ops import (DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons)
+
+
+def _replacement(record, left: dict, pairs: dict, show) -> None:
+    """journal's first pass: a name given up (deleted, or renamed away) and taken by another file in the same folder
+    within REPLACE_SECONDS, kept in `pairs` by (file, folder, name, "gave" or "took") for both files' records (the
+    cdexp MCP server's round 31: outside --lifecycles too)."""
+    spot = (tuple(record.parent), (record.name or "").lower())
+    when = None if record.time is None else record.time // 1_000_000_000
+    if record.reason & (0x200 | 0x1000):            # FILE_DELETE, RENAME_OLD_NAME
+        gone = "deleted" if record.reason & 0x200 else "renamed away"
+        if len(left) < MAX_REPLACEMENTS or spot in left:
+            left[spot] = (tuple(record.ref), when, gone)
+        # the other order: the name taken before this delete's record, which Windows 10 writes when the last handle
+        # closes (the cdexp MCP server's eval round r1104)
+        after = left.get(("took", spot))
+        if after and after[0] != tuple(record.ref) and when is not None and after[1] is not None and \
+                0 <= when - after[1] <= REPLACE_SECONDS and len(pairs) < MAX_REPLACEMENTS:
+            late = when - after[1]
+            pairs.setdefault((after[0], spot, "took"),
+                             f"{show(tuple(record.ref))}: {after[2]} its name {late} s before its {gone} record "
+                             f"(written when its last handle closed: the name was already free)")
+            pairs.setdefault((tuple(record.ref), spot, "gave"),
+                             f"{show(after[0])}, {late} s before this was {gone} (the journal's order)")
+    elif record.reason & (0x100 | 0x2000):          # FILE_CREATE, RENAME_NEW_NAME
+        if len(left) < MAX_REPLACEMENTS or ("took", spot) in left:
+            left[("took", spot)] = (tuple(record.ref), when, "created with" if record.reason & 0x100 else "renamed to")
+        before = left.get(spot)
+        if before and before[0] != tuple(record.ref) and when is not None and before[1] is not None and \
+                0 <= when - before[1] <= REPLACE_SECONDS and len(pairs) < MAX_REPLACEMENTS:
+            how = "created with" if record.reason & 0x100 else "renamed to"
+            pairs.setdefault((tuple(record.ref), spot, "took"),
+                             f"{show(before[0])}: {how} its name {when - before[1]} s after it was {before[2]}")
+            pairs.setdefault((before[0], spot, "gave"),
+                             f"{show(tuple(record.ref))}, {when - before[1]} s after this was {before[2]}")
+
+
+def run_journal(session, opts, log) -> Result:
+    from .. import journal
+
+    refs = session.volume.fs_type == "refs"
+    if not refs:
+        _require_ntfs(session, "journal")
+    try:
+        rules = journal.load_rules(opts.rules) if opts.rules else []
+        segment, sequence = journal.parse_ref(opts.ref) if opts.ref not in (None, "") else (None, None)
+        if refs and sequence is not None:
+            raise ValueError("on ReFS --ref is a directory object ID, with no sequence number")
+        names = [opts.name] if isinstance(opts.name, str) else list(opts.name or [])
+        wanted = journal.Filter(journal.reason_mask(opts.reason or []), cli._when(opts.since), cli._when(opts.until),
+                                tuple(n for n in names if n) or None, segment, sequence)
+    except (ValueError, OSError) as exc:
+        raise SystemExit(str(exc))
+    try:
+        if refs:
+            if journal.refs_journal(session.volume.fs) is None:
+                raise LookupError
+        else:
+            session.volume.fs.mft.get("$Extend/$UsnJrnl")
+    except Exception:
+        raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
+                         "system volumes, not always for data volumes) or it was deleted (fsutil usn "
+                         "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
+    live = dict(session.index.db.execute(
+        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
+    paths = journal.RefsPaths(live) if refs else journal.Paths(session.volume.fs, live)
+    reader = journal.read_refs if refs else journal.read
+    show = (lambda ref: f"{ref[0]:#x}:{ref[1]:#x}") if refs else (lambda ref: f"{ref[0]}-{ref[1]}")
+    versions: Counter = Counter()
+    tally = journal.Summary()
+    result = Result("journal", [], [], {})
+    under = (getattr(opts, "under", None) or "").strip("/")
+    inside = ("/" + under + "/").casefold() if under else None   # NTFS and ReFS names ignore case
+    keep_unresolved = bool(getattr(opts, "keep_unresolved", False))
+    if inside:
+        result.notes.append(f"only records whose path is under /{cli._printable(under)}: a record whose folder the "
+                            f"journal and the volume no longer place (a path starting with {journal.UNRESOLVED}...) "
+                            + ("is kept too, as it may be there (--keep-unresolved)" if keep_unresolved else
+                               "is left out (--keep-unresolved keeps them)"))
+    excludes = [re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
+                           re.IGNORECASE | re.DOTALL) for pattern in (getattr(opts, "exclude", None) or ())]
+    if excludes:
+        result.notes.append("leaving out records whose path matches " + ", ".join(
+            cli._printable(p) for p in opts.exclude) + " (a rename's path is its new one: a file renamed or moved out "
+            "of an excluded folder is kept, its old path in renamed_from)")
+    closes_only = bool(getattr(opts, "closes_only", False))
+    if closes_only:
+        result.notes.append("only CLOSE records: one row per change, its reasons all those of the change "
+                            "(RENAME_NEW_NAME rows still name the old path in renamed_from); a change still open "
+                            "when the disk was copied has no CLOSE record and is not listed")
+    pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
+    # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
+    unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
+    if unnamed is not None:
+        result.notes.append(f"names matching {cli._printable(' or '.join(wanted.names()))}, and every record of a file that had "
+                            f"such a name at any time, under its other names too (renamed to or from one, then "
+                            f"written or deleted under the other)")
+
+    replacements: dict = {}         # see _replacement
+    # Files renamed into a Recycle Bin, seen before any filter: a lifecycle's deleted_as says "recycled" though an
+    # exclude of the bin left out the rename's record (the MCP server's round r1110, item 9)
+    recycled: dict = {}
+    named_files: set = set()        # with a name filter: every file that had a matching name, by (segment, sequence)
+
+    def rows():
+        listed = 0
+        by_ref: dict = {"own": 0, "children": 0, "folder": False, "renames": 0, "seen": 0}
+        try:
+            left: dict = {}
+            for record in reader(session.volume, session.disk, log, Counter()):
+                paths.learn_ahead(record)
+                _replacement(record, left, replacements, show)
+                # A name filter keeps a matched file's whole lifecycle: every record of a file that had a matching
+                # name at any time, under its other names too, before and after (the cdexp MCP server's round 37:
+                # a file renamed to another name and deleted under it lost its delete record)
+                if unnamed is not None and record.name and wanted.name_matches(record.name) and \
+                        len(named_files) < MAX_NAMED_FILES:
+                    named_files.add(tuple(record.ref))
+            left.clear()
+            for record in reader(session.volume, session.disk, lambda *_: None, versions):
+                paths.learn(record)
+                renamed_from = None
+                if record.reason & 0x1000:          # RENAME_OLD_NAME: remembered (filtered or not) for the new name
+                    if len(pending_renames) < MAX_PENDING_RENAMES or tuple(record.ref) in pending_renames:
+                        pending_renames[tuple(record.ref)] = paths.path(record)
+                elif record.reason & 0x2000:        # RENAME_NEW_NAME: the old name it pairs with, by file ref
+                    renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
+                        else pending_renames.get(tuple(record.ref))
+                    into = paths.path(record) or ""
+                    when = cli._time_full(record.time) if record.time is not None else "an unknown time"
+                    from_bin = bool(renamed_from and RECYCLE_BIN.match(renamed_from))
+                    if RECYCLE_BIN.match(into) and not from_bin and \
+                            (len(recycled) < MAX_LIFECYCLES or show(record.ref) in recycled):
+                        # [its path in the bin, when, when deleted from it, where it was moved out to, when]: a
+                        # file recycled again after a restore starts afresh
+                        recycled[show(record.ref)] = [into, when, None, None, None, {}]
+                    elif from_bin and not RECYCLE_BIN.match(into):
+                        # moved out of the bin (restored, or dragged out): it is not in it any more, and a delete
+                        # of it later, wherever it is, is not one from the bin (the adversarial review of
+                        # 2026-11-12: a restored file, and one deleted an hour after its restore, read "recycled")
+                        back = recycled.get(show(record.ref))
+                        if back is not None and back[2] is None:
+                            back[3], back[4] = into, when
+                # A name of a recycled file outside the bin, while it lies there (after a move out, deleted_as does not
+                # read these: the file is not "recycled" then): another name of
+                # the same file, a hard link (the MCP server's round r1203, ask 7: on the Data Leakage PC, file
+                # 74620-285's Burn/Burn name was recycled on 03-24 while its Desktop/temp name stayed, to be
+                # wiped the next day; deleted_as read "recycled" alone)
+                if recycled:
+                    held = recycled.get(show(record.ref))
+                    elsewhere = paths.path(record) if held is not None and held[2] is None else None
+                    if elsewhere and not RECYCLE_BIN.match(elsewhere) and \
+                            (elsewhere in held[5] or len(held[5]) < MAX_OTHER_NAMES):
+                        held[5][elsewhere] = cli._time_full(record.time) if record.time is not None else None
+                if record.reason & 0x200 and recycled:      # FILE_DELETE: one of those deleted from the bin after
+                    gone = recycled.get(show(record.ref))
+                    if gone is not None and gone[2] is None and gone[3] is None and \
+                            RECYCLE_BIN.match(paths.path(record) or ""):
+                        gone[2] = cli._time_full(record.time) if record.time is not None else "an unknown time"
+                if segment is not None and record.ref[0] == segment and (sequence is None or
+                                                                         record.ref[1] == sequence):
+                    # the file's own records as the journal has them, before any filter: what was listed is
+                    # compared with this, and its renames counted here, by RENAME_OLD_NAME, which (unlike
+                    # RENAME_NEW_NAME) is not carried onto the file's later records until it closes (the commit
+                    # security review)
+                    by_ref["seen"] += 1
+                    if record.reason & 0x1000:
+                        by_ref["renames"] += 1
+                if not wanted.match(record) and not (
+                        unnamed is not None and unnamed.match(record) and (
+                            tuple(record.ref) in named_files
+                            or (renamed_from and wanted.name_matches(renamed_from.rsplit("/", 1)[-1])))):
+                    continue
+                if closes_only and not record.reason & 0x80000000:
+                    continue
+                record.path = paths.path(record)
+                if inside and not (record.path or "").casefold().startswith(inside) and not (
+                        keep_unresolved and (record.path or "").startswith(journal.UNRESOLVED)):
+                    continue
+                if any(rx.fullmatch(record.path or "") for rx in excludes):
+                    continue
+                record.rules = [rule.id for rule in rules if rule.match(record)]
+                if rules and not record.rules:
+                    continue
+                tally.add(record)
+                if segment is not None:     # its own records, and its children's (records whose parent it is)
+                    own = record.ref[0] == segment and (sequence is None or record.ref[1] == sequence)
+                    by_ref["own" if own else "children"] += 1
+                    if own and record.attributes & journal.DIRECTORY:
+                        by_ref["folder"] = True
+                if opts.summary:
+                    continue
+                listed += 1
+                yield {"usn": record.usn, "time": cli._time_full(record.time),
+                       "reasons": journal.flag_names(record.reason, journal.REASONS),
+                       "file": show(record.ref), "parent": show(record.parent),
+                       "name": record.name, "path": record.path,
+                       "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
+                       "source": journal.flag_names(record.source, journal.SOURCES),
+                       "security_id": record.security_id, "version": record.version, "renamed_from": renamed_from,
+                       "file_now": paths.file_now(tuple(record.ref)),
+                       "took_name_of": replacements.get((tuple(record.ref), (tuple(record.parent), (
+                           record.name or "").lower()), "took")) if record.reason & (0x100 | 0x2000) else None,
+                       "name_taken_by": replacements.get((tuple(record.ref), (tuple(record.parent), (
+                           record.name or "").lower()), "gave")) if record.reason & (0x200 | 0x1000) else None,
+                       **({"rules": record.rules} if rules else {}),
+                       "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
+                       "_segment": (record.ref[0] << 32 | record.ref[1]) if refs else record.ref[0],
+                       "_directory": bool(record.attributes & journal.DIRECTORY)}
+        except Exception as exc:
+            if isinstance(exc, (SystemExit, KeyboardInterrupt)):
+                raise
+            raise SystemExit(f"the change journal is not readable: {type(exc).__name__}: {exc}")
+        result.summary["report"] = tally.as_dict(cli._time_full)
+        if replacements and listed:
+            result.notes.append(f"took_name_of and name_taken_by mark a name given up (deleted, or renamed away) and "
+                                f"taken by another file in the same folder within {REPLACE_SECONDS} s, on both files' "
+                                f"records: a replacement, as a browser's download placeholder and the partial file "
+                                f"renamed onto it")
+        if versions[4]:
+            result.notes.append(f"{versions[4]} range-tracking records (version 4) not listed")
+        if segment is not None and not refs:
+            # the records of the file itself and of the files in it, counted apart (the MCP server's round r1220: a
+            # folder's ref gave its own 3 records, and none of its files', with no word whether it was empty or the
+            # filter does not take children)
+            shown_ref = f"{segment}-{sequence}" if sequence is not None else str(segment)
+            result.summary["ref_records"] = {"own": by_ref["own"], "own_in_journal": by_ref["seen"],
+                                             "children": by_ref["children"], "renames": by_ref["renames"]}
+            whole = by_ref["own"] == by_ref["seen"] and not opts.summary
+            # its renames counted, and every record listed: a rename absent here is absent from the journal, not
+            # folded into another row (the MCP server's round r1220: SDelete's renames, expected and not shown, read
+            # as perhaps collapsed; on the W10 image SDelete overwrote accountNum.zip and deleted it, with none)
+            result.notes.append(
+                f"--ref {shown_ref}: {by_ref['own']} record(s) of the {'folder' if by_ref['folder'] else 'file'} "
+                f"itself, of {by_ref['seen']} the journal has; {by_ref['renames']} rename(s) in those, counted "
+                f"before any filter"
+                + ("; every one is listed, none folded into another" if whole else
+                   "; the filters leave some out")
+                + f"; {by_ref['children']} of files in it (records whose parent it is)"
+                + (": no file was made in it, renamed into or out of it, or deleted from it while the journal kept "
+                   "the records it has now, as far as these filters show" if by_ref["folder"] and not
+                   by_ref["children"] else ""))
+        # as fields, not only words (the MCP server's list of notes it matched by their words, 2026-12-19, item 5)
+        result.summary["journal_records"] = sum(versions[v] for v in (2, 3))
+        if not opts.summary:
+            result.summary["listed"] = listed
+            result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
+                                + (f" ({len(rules)} rules)" if rules else ""))
+            if listed and not refs:
+                result.notes.append("path is the one the journal's records give (the file's name under its folder "
+                                    "then), not today's; two files can have one path at once, so file_now says "
+                                    "whether the record's file (its MFT segment and sequence) is on the volume now, "
+                                    "or deleted with its MFT record free or holding another file")
+            if listed and not closes_only:
+                result.notes.append("NTFS writes a record as each change is made and one more, with CLOSE and all "
+                                    "the change's reasons, when the file is closed: a rename is two rows with different "
+                                    "USNs (--closes-only, API closes_only, keeps one row per change)")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(JOURNAL_COLUMNS + (["rules"] if rules else []))
+        for row in rows:
+            yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
+                             row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
+                             row["security_id"], row["version"], row["renamed_from"], row["file_now"],
+                             row["took_name_of"], row["name_taken_by"]]
+                            + (["|".join(row["rules"])] if rules else []))
+
+    def as_bodyfile(rows, _summary):
+        for row in rows:
+            name = f"{row['path']} ($UsnJrnl: {'|'.join(row['reasons'])})"
+            mode = "d/drwxr-xr-x" if row["_directory"] else "r/rrwxr-xr-x"
+            yield "|".join(["0", _body_name(name), str(row["_segment"]), mode, "0", "0", "0",
+                            *[str(row["_seconds"])] * 4]) + "\n"
+
+    def summary_text(rows, summary):
+        for _ in rows:
+            pass
+        for key, value in summary["report"].items():
+            if isinstance(value, dict):
+                yield f"{key}:\n"
+                for k, v in value.items():
+                    yield f"  {v:>9}  {cli._printable(k)}\n"
+            elif isinstance(value, list):
+                yield f"{key}:\n"
+                for item in value:
+                    yield f"  {item['deletions']:>9}  {item['minute']}  {cli._printable(item['directory'])}\n"
+            else:
+                yield f"{key}: {value}\n"
+
+    def summary_json(rows, summary):
+        for _ in rows:
+            pass
+        yield json.dumps(summary["report"], indent=2) + "\n"
+
+    result.rows = rows()
+    if getattr(opts, "lifecycles", False) and not opts.summary:
+        result.rows = _lifecycles(result.rows, result, recycled)
+        if getattr(opts, "lifecycle_reason", None):
+            result.rows = _lifecycles_with(result.rows, result, opts.lifecycle_reason)
+        result.columns = [(c, c.replace("_", " ")) for c in LIFECYCLE_COLUMNS]
+
+        def lifecycle_csv(rows, _summary):
+            yield _csv_line(LIFECYCLE_COLUMNS)
+            for row in rows:
+                yield _csv_line([row[c] if row[c] is not None else "" for c in LIFECYCLE_COLUMNS])
+        result.renderers = {"csv": lifecycle_csv, "json": _jsonl}
+        return result
+    if opts.summary:
+        result.renderers = {"txt": summary_text, "json": summary_json}
+    else:
+        result.columns = [(c, c.replace("_", " ")) for c in JOURNAL_COLUMNS] + ([("rules", "rules")] if rules else [])
+        result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
+def _lifecycles_with(lives, result, names):
+    """--lifecycle-reason: only the lifecycles one of whose records has one of these reasons, each whole: every record
+    of the file is gathered first (the MCP server's round r1203: --reason filters records, so a lifecycle came out with
+    only those records, created and deleted null)."""
+    wanted = lifecycle_reasons(names)
+    kept = left = 0
+    kinds: Counter = Counter()
+    for life in lives:
+        if wanted & set((life["reasons"] or "").split("|")):
+            kept += 1
+            if life["deleted_as"]:
+                kinds[life["deleted_as"].split(":", 1)[0]] += 1
+            yield life
+        else:
+            left += 1
+    result.summary["lifecycles_kept"] = kept
+    # deleted_as counted over the lifecycles kept, the rows given (the MCP server's round r1204: the counts were of
+    # every lifecycle gathered, those this filter left out included)
+    result.summary.pop("deleted_as", None)
+    if kinds:
+        result.summary["deleted_as"] = dict(kinds)
+    result.notes.append(f"--lifecycle-reason {'|'.join(sorted(wanted))}: {kept} lifecycle(s) holding one of these "
+                        f"reasons kept whole, {left} without one left out")
+
+
+def _lifecycles(records, result, recycled=None):
+    """journal --lifecycles: the journal's rows (as filtered) gathered into one row per file (MFT segment and sequence),
+    in the order each first appears: its names in order, first and last records, its creation and deletion, how many
+    records and closes, the union of its reasons; and where a file took a name another gave up (deleted, or renamed
+    away) in the same folder within REPLACE_SECONDS, both rows say so (the cdexp MCP server's round 29: a browser's
+    download placeholder deleted and the partial download renamed onto its name)."""
+    files: dict = {}
+    order: list = []
+    left: dict = {}                   # (parent, name in lower case) -> (file that gave it up, when)
+    # (parent, name in lower case) -> (file that took it, when, how): a delete whose record comes after the new file's
+    # (Windows 10's POSIX deletes free the name at once, and write FILE_DELETE when the last handle closes), at the
+    # same instant or just after (the cdexp MCP server's eval round r1104, its W10 run 3)
+    taken: dict = {}
+    over = 0
+    for row in records:
+        key, when, reasons = row["file"], row["_seconds"], set(row["reasons"])
+        life = files.get(key)
+        if life is None:
+            if len(files) >= MAX_LIFECYCLES:
+                over += 1
+                continue
+            life = files[key] = {"file": key, "path": None, "names": [], "name_times": [], "first": row["time"],
+                                 "last": row["time"],
+                                 "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
+                                 "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": []}
+            order.append(key)
+        life["records"] += 1
+        life["closes"] += "CLOSE" in reasons
+        life["last"] = row["time"]
+        life["reasons"] |= reasons
+        life["file_now"] = row.get("file_now") or life["file_now"]
+        # What the journal's first pass over every record found, before the listing's filters: a lifecycle of the
+        # records listed alone misses a replacement whose other file's records were filtered out (the MCP server's
+        # round r1110c, item 2: with only the delete records listed, Chrome's placeholders for download.jpg,
+        # QCSetup.exe and SDelete.zip read "deleted", though the downloads were renamed onto their names)
+        for which in ("took_name_of", "name_taken_by"):         # (`key` is this row's file, below)
+            if life[which] is None and row.get(which):
+                life[which] = row[which]
+        if row["path"] and (not life["names"] or life["names"][-1] != row["path"]) and len(life["names"]) < 64:
+            life["names"].append(row["path"])
+            # when each name was first seen: a rename's time is its own record's, not the file's creation (agents
+            # read the created time as the rename's: the cdexp MCP session's eval runs)
+            life["name_times"].append(row["time"])
+        life["path"] = row["path"] or life["path"]
+        if "HARD_LINK_CHANGE" in reasons and row["path"] and row["path"] not in life["hard_links"] and \
+                len(life["hard_links"]) < 64:
+            # a name added to or taken from the file as a hard link: one file, more than one name at once
+            # (the cdexp MCP server's round 37)
+            life["hard_links"].append(row["path"])
+        if "FILE_CREATE" in reasons and life["created"] is None:
+            life["created"] = row["time"]
+        if "FILE_DELETE" in reasons:
+            life["deleted"] = row["time"]
+        spot = (row["parent"], (row["name"] or "").lower())
+        if "FILE_DELETE" in reasons or "RENAME_OLD_NAME" in reasons:
+            gone = "deleted" if "FILE_DELETE" in reasons else "renamed away"
+            if life["name_taken_by"] is None:            # a name already taken is not free again
+                left[spot] = (key, when, gone)
+            after = taken.get(spot)
+            if after and after[0] != key and 0 <= when - after[1] <= REPLACE_SECONDS and after[0] in files and \
+                    files[after[0]]["took_name_of"] is None and life["name_taken_by"] is None:
+                # the other file took the name first, in the journal's order: this one's delete was written after
+                late = when - after[1]
+                files[after[0]]["took_name_of"] = (f"{key}: {after[2]} its name {late} s before its {gone} record "
+                                                   f"(written when its last handle closed: the name was already free)")
+                life["name_taken_by"] = f"{after[0]}, {late} s before this was {gone} (the journal's order)"
+                left.pop(spot, None)
+        elif "FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons:
+            how = "created with" if "FILE_CREATE" in reasons else "renamed to"
+            taken[spot] = (key, when, how)
+            if len(taken) > MAX_LIFECYCLES:
+                taken.pop(next(iter(taken)))
+            before = left.pop(spot, None)
+            if before and before[0] != key and 0 <= when - before[1] <= REPLACE_SECONDS and \
+                    life["took_name_of"] is None:
+                how = "created with" if "FILE_CREATE" in reasons else "renamed to"
+                life["took_name_of"] = (f"{before[0]}: {how} its name {when - before[1]} s after it was "
+                                        f"{before[2]}")
+                if before[0] in files and files[before[0]]["name_taken_by"] is None:
+                    files[before[0]]["name_taken_by"] = f"{key}, {when - before[1]} s after this was {before[2]}"
+    kinds: Counter = Counter()
+    recycled = recycled or {}       # filled while the records were read: complete by now
+    for key in order:
+        life = files[key]
+        life["deleted_as"] = _deleted_as(life, recycled.get(key))
+        if life["deleted_as"]:
+            kinds[life["deleted_as"].split(":", 1)[0]] += 1
+        yield dict(life, names=json.dumps(life["names"], ensure_ascii=False), name_times=json.dumps(life["name_times"]),
+                   reasons="|".join(sorted(life["reasons"])),
+                   hard_links=json.dumps(life["hard_links"], ensure_ascii=False) if life["hard_links"] else None)
+    result.summary["lifecycles"] = len(order)
+    if kinds:
+        result.summary["deleted_as"] = dict(kinds)
+    result.notes.append(f"one row per file (MFT segment and sequence) of the records listed: {len(order)} files"
+                        + (f"; {over} more files' records past the first {MAX_LIFECYCLES} not gathered" if over
+                           else "") + f". took_name_of and name_taken_by mark a name given up (deleted, or renamed "
+                        f"away) and taken by another file in the same folder within {REPLACE_SECONDS} s: a "
+                        f"replacement, as a browser's download placeholder and the partial file renamed onto it. "
+                        f"name_times gives, in the order of names, the time of the record where each name was first "
+                        f"seen: a rename's time, where the journal still holds its record. "
+                        f"hard_links lists the names its HARD_LINK_CHANGE records give: names added to or taken from "
+                        f"the file as hard links, one file under more than one name at once (Windows' component "
+                        f"store and driver store make many). deleted_as tells deletions apart: \"download "
+                        f"placeholder\" (deleted under a browser's partial-download name, .crdownload, .part, .partial "
+                        f"or .download: a download given up, failed or finished under another name, not necessarily "
+                        f"deleted by the user as a file), \"replaced\" (its name taken by another file within "
+                        f"{REPLACE_SECONDS} s: a download completing onto its placeholder, or a program saving by "
+                        f"writing a new file and swapping it in), \"recycled\" (renamed into a Recycle Bin, "
+                        f"$Recycle.Bin, RECYCLER or RECYCLED, whether or not it was deleted from it after, and though "
+                        f"an exclude of the bin left that record out; also a file deleted where it lay inside a "
+                        f"Recycle Bin with no rename of its own, as a recycled folder's files are), "
+                        f"\"no delete record\" (gone from the volume "
+                        f"by file_now, with no FILE_DELETE among the records listed: deleted stays empty), or "
+                        f"\"deleted\". The journal does not record who "
+                        f"or what deleted a file: \"deleted\" is not \"deleted by the user\", and the first three "
+                        f"rest on the file's name or folder, which any program can choose")
+
+
+def _deleted_as(life, recycled=None) -> str | None:
+    """What a deleted file's lifecycle says its deletion was (see _lifecycles' note), None when it was not deleted.
+    `recycled`: [the path in a Recycle Bin it was renamed to, when, when it was deleted from there or None, where it
+    was moved out of the bin to or None, when], when it was; seen before any filter, so an exclude of the bin does
+    not hide it."""
+    if recycled and recycled[3] is None:
+        into, when, emptied = recycled[:3]
+        others = recycled[5] if len(recycled) > 5 else {}
+        also = "" if not others else (
+            "; but one name only: the file had another, a hard link outside the bin, while it lay there ("
+            + ", ".join(f"{path}, last seen {seen}" for path, seen in others.items())
+            + "), so it was not wholly recycled, and that name's own end (renamed, removed) is in its records")
+        if emptied:
+            return (f"recycled: moved into the Recycle Bin as {into} at {when}, then deleted from it at {emptied} (the "
+                    f"bin emptied, or the item deleted there)" + also)
+        return (f"recycled: moved into the Recycle Bin as {into} at {when}, and not deleted from it in these records"
+                + also)
+    if recycled and life["deleted"]:        # moved out of the bin again, then deleted where it was
+        return (f"deleted: not from the Recycle Bin; it had been in the bin as {recycled[0]} from {recycled[1]}, and "
+                f"was moved out of it to {recycled[3]} at {recycled[4]} (restored, or moved out) before this deletion")
+    if not life["deleted"]:
+        if str(life.get("file_now") or "").startswith("deleted"):
+            # gone from the volume, with no FILE_DELETE among the records listed (the MCP server's round r1110b,
+            # item 5: a wiped file's lifecycle had deleted null and nothing said why)
+            lay = ""
+            path = life.get("path") or ""
+            if RECYCLE_BIN.match(path):
+                # its last name was in a Recycle Bin (the MCP server's round r1205, item 11: a recycled folder's
+                # files read as a plain "no delete record", as if they had gone from where the user kept them)
+                parts = [part for part in path.split("/") if part]
+                below = parts[1 if parts[0].lower() == "recycled" else 2:]
+                lay = (f"; its last name was in a Recycle Bin, at {cli._printable(path)}, "
+                       + ("inside a folder there: most likely the folder was recycled and this file with it, and "
+                          "then went with the bin's emptying or the folder's deletion there" if len(below) > 1 else
+                          "so most likely it went with the bin's emptying or its deletion there")
+                       + ". An inference from where it lay")
+            return (f"no delete record: the file is gone from the volume (file_now), but no FILE_DELETE of it is "
+                    f"among the records listed, so when it was deleted is not known from them; it was after "
+                    f"{life['last']}, its last record. The record may be left out by this listing's filters (a "
+                    f"time range, under, exclude, reasons), or was never written: the journal was off, deleted or "
+                    f"reset then, or the volume was changed outside Windows" + lay)
+        return None
+    name = (life["path"] or "").rsplit("/", 1)[-1].lower()
+    for suffix, browser in DOWNLOAD_SUFFIXES.items():
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return f"download placeholder: deleted under {browser}'s partial-download name ({suffix})"
+    if life["name_taken_by"]:
+        return f"replaced: its name was taken by {life['name_taken_by']}"
+    path = life["path"] or ""
+    if RECYCLE_BIN.match(path):
+        # Deleted where it lay in a Recycle Bin, with no rename of its own into the bin among the records: a file
+        # inside a folder that was recycled (the folder is renamed, its files are not), or an item whose move into
+        # the bin the records listed do not hold. It read as a plain "deleted", as if deleted where the user kept
+        # it (suspected by the adversarial review of 2026-11-12).
+        parts = [part for part in path.split("/") if part]
+        below = parts[1 if parts[0].lower() == "recycled" else 2:]  # under the bin (Windows 9x) or the owner's folder
+        inside = ("it lay inside a folder there, so most likely the folder was recycled and this file went with it "
+                  "(a folder's files are not renamed when the folder is)" if len(below) > 1 else
+                  "its own move into the bin is not among the records listed (before them, or left out by a filter), "
+                  "or it was made there (the bin's own $I records and desktop.ini are)")
+        return (f"recycled: deleted from inside a Recycle Bin, at {cli._printable(path)} (the bin emptied, or the "
+                f"item deleted there); {inside}. An inference from where it lay when it was deleted")
+    return "deleted"
+
+
+def run_mlog(session, opts, log) -> Result:
+    """ReFS: the metadata log (MLog) as a timeline of name operations (cdexp/refs/mlog.py)."""
+    from ..refs import RefsVolume
+    from ..refs.mlog import OPCODES, timeline
+
+    if session.volume.fs_type != "refs":
+        raise SystemExit("mlog works on ReFS volumes only")
+    if isinstance(session.volume.fs, RefsVolume):
+        raise SystemExit(f"mlog: {session.volume.fs.describe()}")
+    from ..refs import require_log
+
+    require_log(session.volume.fs)
+    paths = {0x600: ""}
+    for ref, path in session.index.db.execute(
+            "SELECT ref, path FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL"):
+        if path != "/":
+            paths[ref >> 32] = path
+    log("reading the metadata log")
+    events = timeline(session.volume.fs, paths)
+    result = Result("mlog", [(c, c.replace("_", " ")) for c in MLOG_COLUMNS], [], {})
+
+    def ns(filetime):
+        return (filetime - 116444736000000000) * 100 if filetime else None
+
+    def rows():
+        counts: dict[str, int] = {}
+        for e in events:
+            counts[e.action] = counts.get(e.action, 0) + 1
+            times = [ns(t) for t in (e.times or (None, None, None, None))]
+            yield {"lsn": f"{e.lsn:#x}", "action": e.action, "path": e.path, "old_path": e.old_path,
+                   "file": f"{e.file_id[0]:#x}:{e.file_id[1]:#x}" if e.file_id else None,
+                   "kind": "dir" if e.is_dir else "file", "size": e.size, "created": cli._time_full(times[0]),
+                   "modified": cli._time_full(times[1]), "changed": cli._time_full(times[2]),
+                   "accessed": cli._time_full(times[3]),
+                   "opcodes": "|".join(OPCODES.get(c, f"{c:#x}") for c in e.opcodes),
+                   "in_checkpoint": "yes" if e.in_checkpoint else "no",
+                   "_seconds": [(t or 0) // 1_000_000_000 for t in (times[3], times[1], times[2], times[0])],
+                   "_ref": (e.file_id[0] << 32 | e.file_id[1]) if e.file_id else 0}
+        result.summary["counts"] = counts
+        result.notes.append(f"{len(events)} name operations in the log: "
+                            + ", ".join(f"{n} {a}" for a, n in sorted(counts.items())))
+        pending = sum(1 for e in events if not e.in_checkpoint)
+        result.summary["not_in_checkpoint"] = pending
+        if pending:
+            result.notes.append(f"{pending} of them were logged after the checkpoint this volume is read from "
+                                "(in_checkpoint = no): they are in the log only, so the browsed tree does not show them "
+                                "(the index lists the names they leave under /$LogOnly); Windows would replay them "
+                                "on the next mount. The log holds their names, times and "
+                                "(ReFS 3.14) sizes, not their data: a small file's bytes are not in it")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(MLOG_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in MLOG_COLUMNS])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            mode = "d/drwxr-xr-x" if r["kind"] == "dir" else "r/rrwxr-xr-x"
+            yield "|".join(["0", _body_name(f"{r['path']} (MLog {r['action']} at LSN {r['lsn']})"),
+                            str(r["_ref"]), mode, "0", "0", "0", *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
+def run_logfile(session, opts, log) -> Result:
+    """NTFS: the $LogFile's records as operations on MFT records and indexes (cdexp/logfile.py)."""
+    from .. import journal, logfile
+
+    _require_ntfs(session, "logfile")
+    fs = session.volume.fs
+    try:
+        record = fs.mft.get("$LogFile")
+        if session.volume.is_contiguous:
+            ranges = [(session.volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
+                      for lcn, count in record.dataruns() if lcn is not None]
+            log(f"prefetching $LogFile ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
+            session.disk.prefetch_ranges(ranges)
+        lfs = logfile.read(record.open().read())
+        ops = logfile.operations(lfs, fs.cluster_size, fs._record_size)
+    except Exception as exc:
+        raise SystemExit(f"the $LogFile is not readable: {type(exc).__name__}: {exc}")
+    live = dict(session.index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND ref IS NOT NULL"))
+    live_dirs = dict(session.index.db.execute(
+        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
+    # What the log says each MFT record is called: (parent, name), learned in LSN order. A deallocated record
+    # forgets its name, so a record used again later is never shown with the earlier file's path.
+    names: dict[int, tuple[int, str]] = {}
+
+    def directory(segment: int, depth: int = 0) -> str | None:
+        if segment == 5:
+            return ""
+        if segment in names and depth < 64:
+            parent, name = names[segment]
+            above = directory(parent, depth + 1)
+            if above is not None:
+                return f"{above}/{name}"
+        path = live_dirs.get(segment)
+        return None if path is None else ("" if path == "/" else path)
+
+    result = Result("logfile", [(c, c.replace("_", " ")) for c in LOGFILE_COLUMNS], [], {})
+
+    def rows():
+        counts: Counter = Counter()
+        listed = 0
+        for op in ops:
+            counts[op.redo] += 1
+            if op.record is not None and op.name and op.parent is not None:
+                names[op.record] = (op.parent, op.name)
+            path = ""
+            if op.record is not None and op.record in names:
+                parent, name = names[op.record]
+                above = directory(parent)
+                path = f"{above}/{name}" if above is not None else f"@{parent}/{name}"
+            if op.redo == "DeallocateFileRecordSegment" and op.record is not None:
+                names.pop(op.record, None)
+            if opts.record is not None and op.record != opts.record:
+                continue
+            listed += 1
+            yield {"lsn": op.lsn, "transaction": op.transaction, "redo": op.redo, "undo": op.undo,
+                   "record": op.record, "attribute": op.attribute, "path": path,
+                   "now": live.get(op.record, "") if op.record is not None else "",
+                   **{k: cli._time_full(op.times.get(k)) if k in op.times else ""
+                      for k in ("created", "modified", "changed", "accessed")},
+                   "file_attributes": "|".join(journal.flag_names(op.file_attributes, journal.ATTRIBUTES))
+                   if op.file_attributes is not None else "",
+                   "details": "; ".join(op.details), "in_copy": "yes" if op.in_copy else "no",
+                   "_seconds": [op.times[k] // 1_000_000_000 if k in op.times else 0
+                                for k in ("accessed", "modified", "changed", "created")]}
+        result.summary["operations"] = dict(counts)
+        first, last = (lfs.records[0].lsn, lfs.records[-1].lsn) if lfs.records else (0, 0)
+        result.notes.append(f"{listed} of {len(ops)} log records listed (LFS {lfs.version[0]}.{lfs.version[1]}, "
+                            f"LSN {first} to {last}; current LSN {lfs.current_lsn})")
+        result.notes.append("the log is circular: it holds the most recent changes only; the times are the ones "
+                            "the logged bytes write, not when the records were written")
+        copied = sum(r.in_copy for r in lfs.records)
+        if copied:
+            result.notes.append(f"{copied} records are only in copies of their log pages (in_copy = yes): the "
+                                "log's tail or, in LFS 2.0, its fast pages; on a volume taken while mounted, "
+                                "these are the newest")
+        if lfs.unjoined:
+            shown = ", ".join(map(str, lfs.unjoined[:5])) + (", ..." if len(lfs.unjoined) > 5 else "")
+            result.notes.append(f"{len(lfs.unjoined)} records not listed: they run onto pages a newer record "
+                                f"continues on, or onto missing pages, so only their start is in the log (LSN {shown})")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(LOGFILE_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in LOGFILE_COLUMNS])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            if any(r["_seconds"]):
+                name = r["path"] or (f"@{r['record']}" if r["record"] is not None else "")
+                yield "|".join(["0", _body_name(f"{name} ($LogFile {r['redo']} at LSN {r['lsn']})"),
+                                str(r["record"] or 0), "r/rrwxr-xr-x", "0", "0", "0",
+                                *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
+def run_dedup(session, opts, log) -> Result:
+    """NTFS Data Deduplication: every stream map in the volume's chunk stores, with the files whose reparse points
+    name it. A stream no file names holds a deleted or rewritten file's contents, kept until garbage collection
+    runs ("deleted" when Windows' delete log lists it, "unused" otherwise): it is rebuilt from its chunks (each
+    checked against its digest), and with --extract written out."""
+    import contextlib
+    import hashlib
+    from collections import defaultdict
+
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from .. import dedup
+
+    _require_ntfs(session, "dedup")
+    fs = session.volume.fs
+    stores = dedup.chunk_stores(fs)
+    if not stores:
+        raise SystemExit("dedup: no Data Deduplication chunk store on this volume")
+    # Which files name which stream, by (store, stream ID, sequence number, digest). Deleted files too, while their
+    # MFT record is free and its reparse point still readable: a stream nothing else names can then be put to a name.
+    named = defaultdict(list)
+    candidates = session.index.db.execute(
+        "SELECT ref, path, deleted FROM entries WHERE kind = 'file' AND ref IS NOT NULL AND (reparse_tag = ? "
+        "OR deleted = 1)", (dedup.TAG,)).fetchall()
+    for ref, path, deleted in candidates:
+        try:
+            record = fs.mft.get(ref)
+            if deleted and record.header.Flags & 1:
+                continue   # the record holds another file now
+            reparse = dedup.parse_reparse(record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(dedup.REPARSE_MAX + 1))
+        except Exception:
+            continue
+        for ref_ in reparse.refs:
+            named[(reparse.store, ref_.stream_id, ref_.sequence, ref_.digest)].append((path, bool(deleted)))
+    extract = Path(opts.extract) if getattr(opts, "extract", None) else None
+    written, manifest = [], None
+    if extract is not None:
+        private.make_dirs(extract)
+        n = 1
+        while True:
+            manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
+            if not manifest.exists() and not manifest.is_symlink():
+                break
+            n += 1
+    result = Result("dedup", [(c, c) for c in DEDUP_COLUMNS], [], {})
+
+    def rebuild(store, stored, target):
+        """(sha256, None) after reading every chunk (writing to target if given), or (None, reason)."""
+        if opts.max_size and stored.size > opts.max_size:
+            # A stream map can name one chunk over and over: a few MB of evidence could describe terabytes.
+            return None, f"{stored.size} bytes, over the --max-size limit of {opts.max_size}"
+        sha = hashlib.sha256()
+        try:
+            with private.create(target) if target is not None else contextlib.nullcontext() as out:
+                fh = store.open_stream(stored)
+                while data := fh.read(4 << 20):
+                    sha.update(data)
+                    if out is not None:
+                        out.write(data)
+        except (dedup.DedupError, OSError) as exc:
+            if target is not None and not isinstance(exc, FileExistsError):
+                io_path(target).unlink(missing_ok=True)
+            return None, str(exc)
+        return sha.hexdigest(), None
+
+    def rows():
+        counts: Counter = Counter()
+        for store in stores:
+            try:
+                streams = store.stored_streams()
+            except dedup.DedupError as exc:
+                result.notes.append(f"chunk store {store.guid}: {exc}")
+                continue
+            logged = store.deleted_streams()
+            for stored in streams:
+                files = named.get((store.guid, stored.stream_id, stored.sequence, stored.digest), [])
+                live = [path for path, deleted in files if not deleted]
+                row = {"store": store.guid, "container": stored.container, "sequence": stored.sequence,
+                       "size": stored.size, "chunks": stored.chunks,
+                       # what is recorded, not what happened: Windows' delete log lists a stream whose file was
+                       # deleted, or rewritten (its new data in another stream); "deleted" until 2026-11-25
+                       "status": "in use" if live else "in delete log" if (stored.stream_id, stored.sequence,
+                                                                           stored.digest) in logged else "unused",
+                       "files": "; ".join(path + (" (deleted)" if deleted else "") for path, deleted in files),
+                       "recovered": None, "sha256": None}
+                if row["status"] != "in use":
+                    target = None
+                    if extract is not None:
+                        # Names from numbers and the store's GUID (checked when listed): the container's name is
+                        # rebuilt from its parsed ID and generation, so nothing comes from the evidence as text.
+                        target = extract / f"{store.guid}-{stored.container[:-4]}-{stored.sequence}.bin"
+                    digest, problem = rebuild(store, stored, target)
+                    row["recovered"] = "yes" if digest else f"no: {problem}"
+                    row["sha256"] = digest
+                    if digest and target is not None:
+                        written.append((row, str(target)))
+                counts[row["status"]] += 1
+                yield row
+        result.summary["counts"] = dict(counts)
+        result.notes.append(f"{counts['in use']} stream(s) in use, {counts['in delete log']} in Windows' delete log "
+                            f"(files deleted or rewritten since, kept until garbage collection runs), "
+                            f"{counts['unused']} that no file names and the log does not list")
+        if extract is not None:
+            with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
+                f.write("store,container,sequence,size,sha256,files,file\n")
+                for row, file in written:
+                    f.write(_csv_line([row["store"], row["container"], row["sequence"], row["size"], row["sha256"],
+                                       row["files"], file]).rstrip() + "\n")
+            result.notes.append(f"{len(written)} stream(s) no file names written to {extract} (manifest: {manifest})")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(DEDUP_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in DEDUP_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def _refs_index_slack(session, opts, log) -> Result:
+    """index-slack on ReFS: deleted, renamed and moved entries from node slack, and with --old-pages from old copies
+    of directory tables anywhere on the volume (cdexp/refs/history.py). --extract writes recovered deleted files."""
+    import contextlib
+    import hashlib
+    import struct
+
+    from ..refs import RefsVolume
+    from ..refs.history import chunks, scan
+    from ..refs.minstore import RefsError
+
+    if isinstance(session.volume.fs, RefsVolume):
+        raise SystemExit(f"index-slack: {session.volume.fs.describe()}")
+    fs = session.volume.fs
+    root = session.entry(opts.path)["path"]
+    history = scan(fs, old_pages=bool(getattr(opts, "old_pages", False)), log=log)
+    under = (lambda p: True) if root == "/" else (lambda p: p == root or p.startswith(root + "/"))
+    result = Result("index-slack", [(c, c.replace("_", " ")) for c in REFS_SLACK_COLUMNS], [], {})
+    extract = Path(opts.extract) if getattr(opts, "extract", None) else None
+    written, taken = [], set()
+    manifest = None
+    if extract is not None:
+        # Chosen before any recovered file is written, and reserved: a deleted file named cdexp-recovered.csv must
+        # not be overwritten by the manifest, nor an earlier run's manifest by this one.
+        n = 1
+        while True:
+            manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
+            if not manifest.exists() and not manifest.is_symlink():
+                break
+            n += 1
+        taken.add(manifest)
+
+    def recover(hit, target):
+        """Hash the recovered data in chunks, writing it to target if given ("xb": never over an existing file or
+        through a symlink). (sha256, size), or (None, None) if its clusters cannot be read."""
+        sha, size = hashlib.sha256(), 0
+        try:
+            with private.create(target) if target is not None else contextlib.nullcontext() as out:
+                for chunk in chunks(fs, hit):
+                    sha.update(chunk)
+                    size += len(chunk)
+                    if out is not None:
+                        out.write(chunk)
+        except (RefsError, struct.error, ValueError):
+            if target is not None:
+                io_path(target).unlink(missing_ok=True)
+            return None, None
+        return sha.hexdigest(), size
+
+    def rows():
+        counts: dict[str, int] = {}
+        for hit in history.hits:
+            if not under(hit.path):
+                continue
+            counts[hit.status] = counts.get(hit.status, 0) + 1
+            if hit.status == "stale copy" and not opts.all:
+                continue
+            e = hit.entry
+            digest = target = None
+            recovered = hit.stream is not None
+            if recovered and extract is not None and hit.status == "deleted":
+                # Names come from the evidence ("..", slashes, control characters): files.safe_destination
+                # sanitizes each component, never overwrites, and refuses anything outside the folder.
+                from ..files import safe_destination
+
+                target = safe_destination(extract, {"path": hit.path, "deleted": 1, "ref": fs.pack_id(e.file_id)},
+                                          taken)
+                private.make_dirs(target.parent)
+            if recovered:
+                digest, size = recover(hit, target)
+                recovered = digest is not None
+                if recovered and target is not None:
+                    written.append((hit.path, str(target), size, digest))
+            ns = [(t - 116444736000000000) * 100 if t else None for t in (e.created, e.modified, e.changed, e.accessed)]
+            b, m, c, a = (cli._time_full(t) for t in ns)
+            yield {"path": hit.path, "status": hit.status, "now": hit.now, "file": f"{e.file_id[0]:#x}:{e.file_id[1]:#x}",
+                   "created": b, "modified": m, "changed": c, "accessed": a, "size": 0 if e.is_dir else e.size,
+                   "source": hit.source, "page_cluster": hit.page_cluster, "page_clock": hit.page_clock,
+                   "copies": hit.copies, "recovered": None if e.is_dir or hit.status != "deleted" else recovered,
+                   "sha256": digest,
+                   # Where the recovered data's runs came from: the record ("record"), or, for a file truncated
+                   # before the delete, ReFS 1.x's slack of its data attribute, or 3.x's extents its record still
+                   # holds, with the size from the directory entry.
+                   "data_runs": (None if not recovered else ("rebuilt from slack" if fs.version.startswith("1.")
+                                                             else "rebuilt from the record's extents")
+                                 if hit.stream.rebuilt else "record"),
+                   "_seconds": [(t or 0) // 1_000_000_000 for t in (ns[3], ns[1], ns[2], ns[0])], "_ref": fs.pack_id(e.file_id)}
+        shown = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
+        result.summary["counts"] = counts
+        result.notes.append(f"{history.directories} directories, {history.pages_scanned} pages scanned "
+                            f"({'node slack and old copies of directory tables' if getattr(opts, 'old_pages', False) else 'node slack only; --old-pages also reads old copies of directory tables (reads the whole volume)'}): "
+                            f"{shown or 'nothing found'}" + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+        if history.inside_live_data:
+            result.notes.append(f"{history.inside_live_data} page(s) that look like directory tables were skipped: "
+                                f"they lie inside a live file's data (that file's content, not an old copy)")
+        if extract is not None:
+            private.make_dirs(manifest.parent)
+            with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
+                f.write("path,file,size,sha256\n")
+                for path, file, size, digest in written:
+                    f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")
+            result.notes.append(f"{len(written)} recovered file(s) written to {extract} (manifest: {manifest})")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(REFS_SLACK_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in REFS_SLACK_COLUMNS])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            yield "|".join(["0", _body_name(f"{r['path']} (ReFS {r['source']}: {r['status']})"),
+                            str(r["_ref"]), "r/rrwxr-xr-x", "0", "0", str(r["size"]), *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
+def run_index_slack(session, opts, log) -> Result:
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from .. import indexslack
+
+    if session.volume.fs_type == "refs":
+        return _refs_index_slack(session, opts, log)
+    _require_ntfs(session, "index-slack")
+    volume, fs, db = session.volume, session.volume.fs, session.index.db
+    root = session.entry(opts.path)["path"]
+    directories = dict(_directories_under(db, root))
+    result = Result("index-slack", [(c, c.replace("_", " ")) for c in SLACK_COLUMNS], [], {})
+
+    def rows():
+        if volume.is_contiguous:
+            ranges = []
+            for segment in directories:
+                try:
+                    runs = fs.mft.get(segment).dataruns("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ALLOCATION)
+                except Exception:
+                    continue
+                ranges += [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
+                           for lcn, count in runs if lcn is not None]
+            if ranges:
+                log(f"prefetching the $I30 indexes of {len(directories)} directories "
+                    f"({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
+                session.disk.prefetch_ranges(ranges)
+        segments = fs.mft.get(0).size() // fs._record_size
+
+        def current_path(segment):
+            row = db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 0 LIMIT 1", (segment,)).fetchone()
+            return row[0] if row else None
+
+        records: dict = {}
+        counts: dict[str, int] = {}
+        unreadable = 0
+        for number, (segment, directory) in enumerate(sorted(directories.items(), key=lambda item: item[1])):
+            if number and number % 5000 == 0:
+                log(f"{number} of {len(directories)} directories")
+            try:
+                hits = indexslack.scan_directory(fs, segment, segments)
+                live = indexslack.live_entries(fs, segment) if hits else set()
+            except Exception:
+                unreadable += 1
+                continue
+            for hit in hits:
+                indexslack.classify(fs, hit, live, current_path, records)
+                counts[hit.status] = counts.get(hit.status, 0) + 1
+                if hit.status in indexslack.HIDDEN and not opts.all:
+                    continue
+                b, m, c, a = (cli._time_full(t) for t in hit.times)
+                yield {"path": f"{'' if directory == '/' else directory}/{hit.name}", "status": hit.status,
+                       "now": hit.now or None, "file": f"{hit.ref[0]}-{hit.ref[1]}" if hit.ref else None,
+                       "created": b, "modified": m, "changed": c, "accessed": a, "size": hit.size,
+                       "allocated": hit.allocated, "namespace": NAMESPACES[hit.namespace], "directory_ref": segment,
+                       "vcn": hit.vcn, "offset": hit.offset, "free_block": hit.free_block, "copies": hit.copies,
+                       "_seconds": [t // 1_000_000_000 for t in (hit.times[3], hit.times[1], hit.times[2], hit.times[0])],
+                       "_segment": hit.ref[0] if hit.ref else 0}
+        shown = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
+        result.summary["counts"] = counts
+        result.notes.append(f"{len(directories)} directories scanned ({unreadable} unreadable): "
+                            f"{shown or 'no entries in slack'}"
+                            + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+
+    def as_csv(rows, _summary):
+        yield _csv_line(SLACK_COLUMNS)
+        for r in rows:
+            yield _csv_line([r["path"], r["status"], r["now"] or "", r["file"] or "", r["created"], r["modified"],
+                             r["changed"], r["accessed"], r["size"], r["allocated"], r["namespace"],
+                             r["directory_ref"], r["vcn"], r["offset"], int(r["free_block"]), r["copies"]])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            yield "|".join(["0", _body_name(f"{r['path']} ($I30 slack: {r['status']})"),
+                            str(r["_segment"]), "r/rrwxr-xr-x", "0", "0", str(r["size"]),
+                            *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
