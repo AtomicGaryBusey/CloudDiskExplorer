@@ -249,7 +249,9 @@ def folder_findings(cache: Path, config: Path) -> list[dict]:
     for item, folder in (("cache", cache), ("configuration", config)):
         found.append(_finding("folders", item, OK, str(folder)))
     try:
-        free = shutil.disk_usage(cache).free
+        # not made before the first index: the space where it will be
+        there = next((p for p in (cache, *cache.parents) if p.exists()), cache)
+        free = shutil.disk_usage(there).free
         found.append(_finding("folders", "free under the cache", WARNING if free < LOW_FREE else OK,
                               f"{free / (1 << 30):.1f} GiB",
                               "under 30 GiB: indexes, page caches and exports may not fit" if free < LOW_FREE else None))

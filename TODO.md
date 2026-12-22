@@ -1190,8 +1190,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Done 2026-12-21: the unsigned macOS `.pkg` (tools/package.py, arm64; Intel Macs decided against, platforms.md), the
   Linux archives (aarch64, x86_64), and GitHub attestations by rebuilding
-  (attest-release.yml; first run at 0.1.1). Next: a real install on a Mac without cdexp, and an upgrade over an older
-  package; the signing and notarization step (needs the owner's Developer ID Installer certificate; signing only while
+  (attest-release.yml; first run at 0.1.1). Installed, upgraded and removed on clean macOS 15 and 26
+  (packages.yml, 2026-12-21). Next: the signing and notarization step (needs the owner's Developer ID Installer certificate; signing only while
   the owner watches), then the Windows packages (Azure Artifact Signing, the owner's to set up), and the
   install wizard for third-party tools.
 - (Done 2026-12-11, `winpath.cli_command`: run on Windows 11 x64 with the Azure CLI 2.94.1 and the Cloud SDK 595.0.0; on ARM64 with SDK 594.0.1, which bundles no Python, at f8c1cf4b; az on ARM64 (Azure CLI 2.94.1, an x64 build under emulation) at 14dd905b. Read-only against live accounts on Windows x64 passed at d6a6b10d, 2026-12-12; preserve not run on Windows.) **Azure and Google Cloud commands on Windows (2026-12-04):** `az` and `gcloud` are batch files there (`az.cmd`,

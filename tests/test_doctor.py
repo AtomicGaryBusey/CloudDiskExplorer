@@ -73,6 +73,17 @@ def test_little_free_space_and_a_folder_without_access_lists_are_said(tmp_path, 
         "on a volume without access lists (FAT, exFAT): secrets are not saved there")
 
 
+def test_free_space_is_measured_before_the_cache_folder_is_made(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda p: asked.append(p) or type("U", (), {"free": 50 << 30})())
+    cache = tmp_path / "not" / "yet"
+    found = {f["item"]: f for f in doctor.folder_findings(cache, tmp_path / "config")}
+    assert asked == [tmp_path] and found["free under the cache"]["status"] == doctor.OK
+    cache.mkdir(parents=True)
+    doctor.folder_findings(cache, tmp_path / "config")
+    assert asked[1:] == [cache]
+
+
 def test_the_command_in_text_and_json(capsys):
     assert cli.main(["doctor", "--format", "json"]) in (0, None)
     out = json.loads(capsys.readouterr().out)

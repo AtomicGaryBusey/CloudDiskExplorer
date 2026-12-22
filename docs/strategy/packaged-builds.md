@@ -124,8 +124,12 @@ Step 1 and an unsigned `.pkg` for testing can be built before the certificate ex
   of the build machine, that no link leads out, and that running cdexp changed none of its files.
 - **The oldest macOS:** 14.0, which one library (yara-x) needs; the tool reads every program and library in the
   package and stops if one needs a later version.
-- **Not checked yet:** a real install on a Mac without cdexp, an upgrade over an older package, and the versions from
-  macOS 14 to the current one.
+- **Installed on clean Macs** (2026-12-21, commit fa16e769; GitHub's macOS 15 and 26 machines, Apple silicon;
+  `.github/workflows/packages.yml`, started by hand): over an older version, whose extra file was removed; found and run
+  by a new terminal; its files root's and closed to others; system folders' owners and modes unchanged; removed by the
+  steps below. The same run built and unpacked the Linux archives on Ubuntu, x86_64 and ARM64.
+- **Not checked yet:** macOS 14 (GitHub offers no such machine any more; the tool's check of each file is all that
+  supports it), and a download opened in Finder, which needs the signed and notarized package.
 
 To remove an installed copy: `sudo rm -r /opt/clouddiskexplorer /etc/paths.d/clouddiskexplorer` and `sudo pkgutil
 --forget com.clouddiskexplorer.cdexp`. A user's saved disks and cache stay in their own folders.
