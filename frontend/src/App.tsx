@@ -724,7 +724,8 @@ function Explorer() {
             {propsOpen && (
               <>
                 <Splitter direction="v" onDrag={(d) => setPropsWidth((w) => clamp(w - d, 220, 720))} />
-                <PropertiesPane target={target} width={propsWidth} onClose={() => setPropsOpen(false)} notify={notify} />
+                <PropertiesPane target={target} width={propsWidth} onClose={() => setPropsOpen(false)} notify={notify}
+                                onZoneChanged={() => setReloadKey((n) => n + 1)} />
               </>
             )}
           </div>

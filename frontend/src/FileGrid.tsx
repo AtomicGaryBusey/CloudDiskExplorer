@@ -13,7 +13,7 @@ import {
 } from "@fluentui/react-icons";
 import { entryKey, type Entry } from "./api";
 import { isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
-import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, printable, streamNoun } from "./format";
+import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, listedTime, printable, streamNoun } from "./format";
 
 export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
 export interface SortState {
@@ -53,9 +53,9 @@ export function sortEntries(rows: Entry[], sort: SortState): Entry[] {
       case "size":
         return e.size ?? -1;
       case "mtime":
-        return e.mtime ?? "";
+        return listedTime(e, "mtime").iso ?? "";
       case "btime":
-        return e.btime ?? "";
+        return listedTime(e, "btime").iso ?? "";
       case "kind":
         return kindLabel(e);
       case "deleted":
@@ -75,6 +75,38 @@ export function sortEntries(rows: Entry[], sort: SortState): Entry[] {
     if (c === 0) c = collator.compare(a.name, b.name);
     return c * dir;
   });
+}
+
+type Clock = "UTC" | "local" | "mixed";
+
+/** Which clock a listing's times are on: FAT's are the writer's, as are those of exFAT entries with no offset. */
+function clockOf(rows: Entry[], which: "mtime" | "btime"): Clock {
+  let utc = false;
+  let local = false;
+  for (const e of rows) {
+    if (!e[which]) continue;
+    if (listedTime(e, which).utc) utc = true;
+    else local = true;
+    if (utc && local) return "mixed";
+  }
+  return local ? "local" : "UTC";
+}
+
+function timeColumn(id: "mtime" | "btime", name: string, clock: Clock): Column {
+  return {
+    id,
+    label: clock === "mixed" ? `${name} (UTC or local)` : `${name} (${clock})`,
+    width: clock === "mixed" ? 190 : 160,
+    render: (e) => {
+      const { iso, utc } = listedTime(e, id);
+      if (!iso || utc) return formatTime(iso);
+      return (
+        <span title="The writer's local time: no zone recorded, so UTC is unknown until a zone is set">
+          {formatTime(iso)}{clock === "mixed" ? " local" : ""}
+        </span>
+      );
+    },
+  };
 }
 
 interface Props {
@@ -102,6 +134,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
   const anchor = useRef(0);
   const [widths, setWidths] = useState<Record<string, number>>({});
 
+  const clocks = useMemo(() => ({ mtime: clockOf(rows, "mtime"), btime: clockOf(rows, "btime") }), [rows]);
   const columns: Column[] = useMemo(() => {
     const cols: Column[] = [
       {
@@ -143,8 +176,8 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
         right: true,
         render: (e) => (e.stream ? formatBytes(e.streams[e.stream] ?? null) : e.kind === "dir" ? "" : formatBytes(e.size)),
       },
-      { id: "mtime", label: "Modified (UTC)", width: 160, render: (e) => formatTime(e.mtime) },
-      { id: "btime", label: "Created (UTC)", width: 160, render: (e) => formatTime(e.btime) },
+      timeColumn("mtime", "Modified", clocks.mtime),
+      timeColumn("btime", "Created", clocks.btime),
       { id: "kind", label: "Kind", width: 100, render: (e) => kindLabel(e) },
       {
         id: "deleted",
@@ -161,7 +194,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       },
     );
     return cols.map((c) => ({ ...c, width: widths[c.id] ?? c.width }));
-  }, [showPath, widths, fsType]); // fsType: the stream noun changes once an unlock shows the file system (D-821)
+  }, [showPath, widths, fsType, clocks.mtime, clocks.btime]); // fsType: the stream noun changes once an unlock shows the file system (D-821)
 
   useLayoutEffect(() => {
     const el = scroller.current;

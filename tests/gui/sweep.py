@@ -843,9 +843,18 @@ class Sweep:
     def step_zone_control(self, page):
         """Properties' Set zone…: known.txt has a time recorded with no offset, so its UTC is unknown until a zone is
         set; setting one for this session gives it, and clearing it takes it away again."""
+        self.open_volume(page, "fat-win")       # FAT: the writer's local times, never headed UTC with no zone known
+        heads = [h.inner_text().strip() for h in page.get_by_role("columnheader").all()]
+        self.record("zone-control", "a FAT listing's times are headed local while no zone is known",
+                    "Modified (local)" in heads and "Created (local)" in heads and not any("UTC" in h for h in heads))
+        self.shot(page, "zone-control-fat-list")
         self.open_volume(page, "exfat")
         page.get_by_text("known.txt", exact=True).first.click()
         page.wait_for_timeout(800)
+        head = page.get_by_role("columnheader", name=re.compile("^(Modified|Created)"))
+        mixed_before = sum("(UTC or local)" in h.inner_text() for h in head.all())
+        self.record("zone-control", "an exFAT listing with a time recorded without an offset says so in its heading",
+                    mixed_before > 0 and page.get_by_role("row", name=re.compile(r"known\.txt.* local")).count() > 0)
         unknown_before = page.get_by_text(re.compile("UTC unknown")).count()
         page.get_by_role("button", name="Set zone…").click()
         page.wait_for_timeout(300)
@@ -857,12 +866,16 @@ class Sweep:
         self.shot(page, "zone-control-set")
         self.record("zone-control", "Set zone… sets the zone of record from Properties, and the Zone line names it",
                     page.get_by_text(re.compile(r"America/New_York \(")).count() > 0)
+        self.record("zone-control", "the listing's times are all UTC once a zone is set",
+                    all("(UTC)" in h.inner_text() for h in head.all()))
         self.record("zone-control", "a time with no recorded offset gets its UTC once a zone is set",
                     unknown_before > 0 and page.get_by_text(re.compile("UTC unknown")).count() < unknown_before)
         page.get_by_role("button", name="Set zone…").click()
         page.wait_for_timeout(300)
         page.get_by_role("button", name="Clear the examiner's zone").click()
         page.wait_for_timeout(1500)
+        self.record("zone-control", "and the listing's heading back",
+                    sum("(UTC or local)" in h.inner_text() for h in head.all()) == mixed_before)
         self.record("zone-control", "clearing the examiner's zone puts the times back",
                     page.get_by_text(re.compile("UTC unknown")).count() == unknown_before
                     and page.get_by_text(re.compile(r"America/New_York \(")).count() == 0)

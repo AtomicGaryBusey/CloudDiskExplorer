@@ -35,6 +35,14 @@ export function formatTime(iso: string | null): string {
   return iso.replace("T", " ").replace(/(\.\d+)?Z$/, "");
 }
 
+/** A listed time, and whether it is UTC: FAT, and an exFAT entry with no offset, record the writer's wall clock, which
+ * is UTC only once a zone of record converts it (entry.times; the raw field holds the wall clock as if UTC). */
+export function listedTime(entry: Entry, which: "mtime" | "btime"): { iso: string | null; utc: boolean } {
+  const both = entry.times?.[which];
+  if (both) return both.utc ? { iso: both.utc, utc: true } : { iso: entry[which], utc: false };
+  return { iso: entry[which], utc: !entry.local_times };
+}
+
 /** Full precision for the Properties pane. */
 export function formatTimeFull(iso: string | null, digits = 7): string {
   if (!iso) return "—";

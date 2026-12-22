@@ -22,6 +22,8 @@ interface Props {
   width: number;
   onClose: () => void;
   notify: (message: string, intent?: "success" | "error" | "info") => void;
+  /** The volume's zone of record was set or cleared: the listing's times change with it. */
+  onZoneChanged: () => void;
 }
 
 function Prop({
@@ -133,9 +135,9 @@ function ZoneEditor({ disk, volume, shown, notify, onChanged }: {
   );
 }
 
-function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Extract<PropertiesTarget, { kind: "entry" }> & {
+function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZoneChanged }: Extract<PropertiesTarget, { kind: "entry" }> & {
   notify: Props["notify"];
-}) {
+} & { onZoneChanged: () => void }) {
   // Listings carry the indexed fields; the single-entry endpoint adds details read from the volume
   // (the NTFS valid data length). Show the listed entry at once and merge the details when they come.
   const [details, setDetails] = useState<Entry | null>(null);
@@ -424,7 +426,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           name="Zone"
           prose
           value={
-            <ZoneEditor disk={disk} volume={volume} notify={notify} onChanged={() => setReload((n) => n + 1)}
+            <ZoneEditor disk={disk} volume={volume} notify={notify} onChanged={() => { setReload((n) => n + 1); onZoneChanged(); }}
                         shown={entry.zone ? `${entry.zone.name} (${entry.zone.source})` : "None set or found"} />
           }
           warn={!entry.zone && entry.local_times ? "FAT records the writer's local time with no zone: UTC is unknown until a zone is set" : undefined}
@@ -599,7 +601,7 @@ function DiskProperties({ info }: { info: DiskInfo }) {
   );
 }
 
-export function PropertiesPane({ target, width, onClose, notify }: Props) {
+export function PropertiesPane({ target, width, onClose, notify, onZoneChanged }: Props) {
   return (
     <aside className="properties" style={{ width }} aria-label="Properties">
       <div className="pane-header">
@@ -611,7 +613,7 @@ export function PropertiesPane({ target, width, onClose, notify }: Props) {
       </div>
       <div className="content">
         {target?.kind === "entry" ? (
-          <EntryProperties {...target} notify={notify} />
+          <EntryProperties {...target} notify={notify} onZoneChanged={onZoneChanged} />
         ) : target?.kind === "disk" ? (
           <DiskProperties info={target.info} />
         ) : (

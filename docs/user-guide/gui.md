@@ -190,6 +190,11 @@ and below each disk, as before: volumes → the filesystem root → folders.
 Columns: **Name**, **Size**, **Modified (UTC)**, **Created (UTC)**, **Kind** and **Deleted**. Search
 results add a **Path** column. Click a column header to sort; drag a header edge to resize.
 
+The two time columns say which clock they show. FAT records the writer's local time with no zone, so there they are
+**Modified (local)** and **Created (local)** until a zone of record is set (**Set zone…** in the Properties pane), and
+UTC converted from it after. On exFAT, where some entries can lack an offset, a list with both is headed **(UTC or
+local)** and each local time is marked `local`.
+
 Names with a leading space, or a trailing dot or space (`'...'`, `'. .'`, `'file. .'`), are shown
 in single quotes, as `cdexp ls` prints them, here and in the tree, the breadcrumbs and the
 Properties pane. Control and other invisible characters (ESC, U+202E right-to-left override, zero-width
