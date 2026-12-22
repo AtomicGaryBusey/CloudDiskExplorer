@@ -166,6 +166,11 @@ wait (`ee6ecaef`), two sweep checks (`5a763c44`, `7c5eb939`) and an inner disk's
 build until 09:10 PST; the VM, a tier 1 Windows x64 machine since `stable-20261220`, ran it instead, and the laptop's
 run was cancelled before it started. The VM is the stricter of the two (stock Windows, no 7-Zip, non-admin).
 
+**Its pair** is the MCP server's `5c165cc`, whose tier 1 passed against this build on macOS (7,940 passed, 39
+skipped) and the Windows x64 laptop (7,892 passed, 87 skipped), 0 failed: named `mcp-stable-20261221` (tag
+object `11d8f9a0`), its record the MCP server's `docs/stable-builds.md` (`9285f61`). Its tier 2 is asked of RTX
+and the ZGX, and the pair is being deployed on the Mac by the MCP session.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261220: 1872f0db (named 2026-12-20, tag object `dfe06c61`)
