@@ -600,9 +600,12 @@ def _written_late(records: list, i: int, services: list, kernels: list) -> tuple
     own = before - SERVICE_START_RECORDS
     while before >= 0 and before > own and abs(records[before][1] - services[s][1]) <= 5 * 10**9:
         before -= 1
-    low = records[before][1] - UNLOGGED_STEP_NS if before >= 0 else float("-inf")
+    if before < 0:
+        return None         # no record of a session before for them to carry on
+    low = records[before][1] - UNLOGGED_STEP_NS
     # one boot's 12 is looked for from one step, so each record is passed once
-    for number, when in itertools.islice(records, i, None):
+    for j in range(i, len(records)):    # by index: an islice walks to i first, for every boot of the log
+        number, when = records[j]
         if number >= record:
             return record, at
         if not low <= when < at:

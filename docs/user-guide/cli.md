@@ -3304,7 +3304,8 @@ back`, `old_time` and `new_time` the two records' times, `record` empty and
 service writes its own start (6005), then the last records of the session before, which waited for it, then the boot's
 start (Kernel-General 12), stamped just before its own. Such a step has the `source` `not a clock change: records written
 late at a boot`, is counted in `summary.steps_written_late` alone, and says nothing of the session before (all 12 on the
-2012 USB scenario's virtual machine that no logged change made, and 7 of the Data Leakage PC's 8). At a boot (an `event log started` within the next few records), when a large forward
+2012 USB scenario's virtual machine that no logged change made, and 6 of the Data Leakage PC's 8). In a
+log that begins at that boot there is no session before to carry on, and the step stays one no change logged. At a boot (an `event log started` within the next few records), when a large forward
 correction logged in the same log after the boot and before that log's next boot, within a day, is at least the step and no more than a day over it, the reason says the
 session the boot starts began slow, names that correction, and gives how long the machine was off between them (the
 correction less the step): on the Windows 10 image, the 04-30 boot's step of 17,554 s is that session's slow start,

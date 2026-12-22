@@ -1084,7 +1084,7 @@ def _clock_record(n, provider, event_id, when, data=None):
 def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkeypatch, tmp_path):
     """Found 2026-12-22 on three images: the event log service writes its own start (6005, 6013), then the session
     before's last records, which waited for it, then the boot's Kernel-General 12. All 12 steps back "no change
-    logged" of the 2012 USB scenario's virtual machine that no logged change made, and 7 of the Data Leakage PC's 8,
+    logged" of the 2012 USB scenario's virtual machine that no logged change made, and 6 of the Data Leakage PC's 8,
     were this, and read as a session that ran fast."""
     def at(day, hour, minute=0, second=0):
         return datetime.datetime(2012, 7, day, hour, minute, second, tzinfo=UTC)
@@ -1121,6 +1121,16 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
     rows, result = run(at(6, 21, 2, 45), "logged", [logged])
     assert result.summary["steps_written_late"] == 0
     assert any("as a logged change set back" in r["source"] for r in rows)
+    # the commit security review of 29395c00: a log that begins at this start has no session before to compare with
+    from cdexp.analyses import winruns
+
+    class Records(list):
+        def __iter__(self):
+            raise AssertionError("walked from the start, for each boot of the log")
+    day = 86_400 * 10**9
+    records = [(1, 0), (2, day), (3, day), (4, 10**9), (5, day - 10**9)]
+    assert winruns._written_late(Records(records), 3, [(2, day)], [(5, day - 10**9)]) == (5, day - 10**9)
+    assert winruns._written_late(Records(records[1:]), 2, [(2, day)], [(5, day - 10**9)]) is None
     # a start of the next boot's is not this one's
     rows, result = run(at(6, 21, 2, 45), "next", [_clock_record(5, "EventLog", 6005, at(5, 21, 50))])
     assert result.summary["steps_written_late"] == 0
