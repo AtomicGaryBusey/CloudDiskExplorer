@@ -510,7 +510,10 @@ def run_mail(session, opts, log) -> Result:
                                 f"number), so name one message as STORE#IDENTIFIER or N#IDENTIFIER (N its store's "
                                 f"number in per_store), or give the store as PATH"
                                 + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
-        result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
+        # news counted apart from mail in the headline, as in summary.kinds (the MCP server's round r1224: an XP case's
+        # Outlook Express held mostly news headers, which the one total hid)
+        split = f" ({kinds['mail']} mail, {kinds['news']} news)" if kinds.get("news") else ""
+        result.notes.append(f"{len(found)} mail store(s), {messages} message(s){split}; times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "
                             f"else the message's own sender and recipients (sent and draft mail have no headers); "

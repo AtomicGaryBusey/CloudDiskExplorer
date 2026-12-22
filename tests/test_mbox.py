@@ -270,3 +270,26 @@ def test_the_command_line_prints_the_store_numbers_from_the_summary(monkeypatch,
     cli.cmd_mail(types.SimpleNamespace(format="csv", output=None))
     err = capsys.readouterr().err
     assert "store 1 = Inbox.dbx" in err and "store 2 = Sent.dbx" in err
+
+
+def test_the_headline_counts_news_apart_from_mail(tmp_path, monkeypatch):
+    """The MCP server's round r1224: an XP case's stores held mostly news headers, and the headline's one total hid
+    it. With news among them, the headline says how many are mail and how many news, as summary.kinds does."""
+    base = "/Users/Coral/AppData/Roaming/Thunderbird/Profiles/7rmkl1x3.default/News/news.example"
+    post = b"From - x\nNewsgroups: alt.test\nSubject: hi\n\nbody\n"
+    contents = {f"{base}/alt.test": PLAIN + post + post, f"{base}/alt.test.msf": b"// <!-- <mdb:mork"}
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for n, d in enumerate(base.strip("/").split("/")):
+        path = "/" + "/".join(base.strip("/").split("/")[:n + 1])
+        rows.append((path, path.rsplit("/", 1)[0] or "/", d, "dir", 0, 6 + n, 0))
+    for path, data in contents.items():
+        rows.append((path, base, path.rsplit("/", 1)[1], "file", len(data), 50 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, volume=None)
+    result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert len(list(result.rows)) == 3 and result.summary["kinds"] == {"mail": 1, "news": 2}
+    assert any("1 mail store(s), 3 message(s) (1 mail, 2 news);" in n for n in result.notes)
