@@ -34,6 +34,7 @@ pages below.
 
 | Page | Description |
 |---|---|
+| [detecting-cdexp.md](detecting-cdexp.md) | For defenders: the traces cdexp leaves on hosts, networks and in cloud logs, detection rules, and how to block it |
 | [forensics/evidence-handling.md](forensics/evidence-handling.md) | What touches the evidence, and how to explain and defend an acquisition made with Cloud Disk Explorer |
 | [forensics/standards-evaluation-plan.md](forensics/standards-evaluation-plan.md) | Plan (not yet carried out) to evaluate Cloud Disk Explorer against NIST CFTT, SWGDE, ASTM, ISO/IEC and US evidence law (FRE 702, 901, 902(13)/(14)), and the records a practitioner needs |
 | [forensics/azure-artifacts.md](forensics/azure-artifacts.md) | Azure guest artifacts (VM agent, Run Command, extensions, provisioning) and what they reveal |

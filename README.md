@@ -688,6 +688,12 @@ and all three clouds' Linux sets. Sources for every AWS and Google Cloud path:
 See [docs/user-guide/cli.md](docs/user-guide/cli.md) (`seal`, `crypto-inventory`) and the designs in
 [docs/design](docs/design).
 
+### Detecting or blocking cdexp in your environment
+
+For network administrators and security teams: [docs/detecting-cdexp.md](docs/detecting-cdexp.md) lists what cdexp leaves
+on Windows, macOS and Linux, on the network, and in the logs of Azure, AWS and Google Cloud, with rules to find it and
+controls to block it.
+
 ### Handling hostile evidence
 
 Treat every disk image, snapshot and archive as hostile input. cdexp parses them in its own code and in the

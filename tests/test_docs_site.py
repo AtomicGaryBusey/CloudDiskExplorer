@@ -71,7 +71,8 @@ def test_no_link_leads_into_the_repository(staged):
                 continue
             for _, target in site.LINK.findall(line):
                 assert target.startswith(("/", "#", "http://", "https://", "mailto:")), (page.name, target)
-                assert "github.com/AtomicGaryBusey/CloudDiskExplorer" not in target, (page.name, target)
+                # this repository only: CloudDiskExplorer-MCP is another one, public, and its page opens
+                assert not re.search(r"github\.com/AtomicGaryBusey/CloudDiskExplorer(?![\w-])", target), (page.name, target)
 
 
 def test_the_syntax_page_is_the_parsers_and_llms_txt_lists_every_page(staged):

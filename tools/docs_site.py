@@ -27,6 +27,7 @@ PAGES = [
     ("docs/user-guide/live-response.md", "live-response", "Using it", "Live response"),
     ("docs/azure/access-and-snapshots.md", "azure/access-and-snapshots", "Cloud sources", None),
     ("docs/azure/disk-encryption.md", "azure/disk-encryption", "Cloud sources", None),
+    ("docs/detecting-cdexp.md", "detecting-cdexp", "For defenders", "Detecting and blocking cdexp"),
     ("docs/forensics/evidence-handling.md", "forensics/evidence-handling", "Examining evidence", None),
     ("docs/forensics/azure-artifacts.md", "forensics/azure-artifacts", "Examining evidence", None),
     ("docs/forensics/aws-gcp-artifacts.md", "forensics/aws-gcp-artifacts", "Examining evidence", None),
@@ -340,7 +341,7 @@ def main() -> int:
             for a in anchors(text):
                 anchor_page.setdefault(a, page)
     groups: dict[str, list[str]] = {}
-    order = ["Using it", "Command line", "Commands", "Cloud sources", "Examining evidence", "Reference"]
+    order = ["Using it", "Command line", "Commands", "Cloud sources", "Examining evidence", "For defenders", "Reference"]
     written = []
     for n, (page, group, title, text, source) in enumerate(staged):
         target = docs / f"{page}.md"
