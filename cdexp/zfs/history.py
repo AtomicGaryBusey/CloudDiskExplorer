@@ -7,8 +7,11 @@ The MOS object directory's `history` entry names the history object (DMU_OT_SPA_
 first and last bytes (sh_bof, sh_eof), and how many records were lost to the ring (sh_records_lost). A logical offset
 past the creation records maps into the ring modulo its size. Each record is an 8-byte little-endian length, then a
 packed name-value list in the writer's native encoding (not the XDR of the labels): its pairs are `history time`,
-`history txg`, `history command` (a command as typed) or `history internal str` and `history internal name` (an event
-ZFS logged), `history hostname`, `history who` (the uid), `history zone`, `history dsname`, `history dsid`.
+`history txg`, `history command` (a command as typed) or `history internal str` (an event
+ZFS logged; its name is `internal_name`, or in old pools a number, `history internal event`), `history hostname`,
+`history who` (the uid), `history zone`, `dsname`, `dsid`. A call made
+through libzfs_core rather than typed is `ioctl` (its name), `in_nvl` and `out_nvl` (its arguments and answer, lists
+inside the list), `errno` and `elapsed_ns`.
 
 Bounded: at most MAX_RECORDS records of at most MAX_RECORD bytes, from at most dmu.MAX_DATA bytes of the object; a
 record that does not parse is said and the walk continues after it, as its length says.
@@ -24,9 +27,11 @@ from . import dmu
 
 MAX_RECORDS = 100_000
 MAX_RECORD = 1 << 20
-MAX_PAIRS = 256
+MAX_PAIRS = 1 << 14             # in one record, nested lists' included (a snapshot of many datasets names each)
+MAX_DEPTH = 8
 # nvpair data types (nvpair.h) this reads; others are kept as a note
 UINT64, STRING, INT64, UINT32, INT32, BOOLEAN = 8, 9, 7, 6, 5, 1
+NVLIST, NVLIST_ARRAY, BOOLEAN_VALUE = 19, 20, 21
 
 
 class HistoryError(ValueError):
@@ -36,17 +41,26 @@ class HistoryError(ValueError):
 def native_nvlist(buf: bytes) -> dict:
     """A packed nvlist in native encoding: a 4-byte header (encoding 0, endian 1 little / 0 big), version and flags,
     then pairs, each `size` bytes: size, name length, reserved, element count, type, the name (NUL-ended) padded to 8,
-    then the value. A size of 0 ends it."""
+    then the value. A size of 0 ends it. A pair whose value is a list (or an array of them) is followed by that list's
+    own pairs, with no header, and its own ending 0; the outer list goes on after it."""
     if len(buf) < 12 or buf[0] != 0:
         raise HistoryError("not a native name-value list")
-    e = "<" if buf[1] == 1 else ">"
-    at, out = 12, {}
-    for _ in range(MAX_PAIRS):
+    return _pairs(buf, 12, "<" if buf[1] == 1 else ">", [MAX_PAIRS], 0)[0]
+
+
+def _pairs(buf: bytes, at: int, e: str, left: list, depth: int) -> tuple[dict, int]:
+    """(the list whose pairs start at `at`, where what follows it starts). `left`: the pairs the record may still
+    have, its nested lists' included."""
+    out = {}
+    while True:
         if at + 4 > len(buf):
             raise HistoryError("a name-value list cut short")
         size, = struct.unpack_from(e + "i", buf, at)
         if size == 0:
-            return out
+            return out, at + 4
+        if not left[0]:
+            raise HistoryError(f"more than {MAX_PAIRS} pairs in one record")
+        left[0] -= 1
         if size < 16 or at + size > len(buf):
             raise HistoryError(f"a pair of {size} bytes at {at}")
         _, name_sz, _reserved, count, kind = struct.unpack_from(e + "ihhii", buf, at)
@@ -54,19 +68,27 @@ def native_nvlist(buf: bytes) -> dict:
             raise HistoryError(f"a name of {name_sz} bytes in a pair of {size}")
         name = buf[at + 16:at + 16 + name_sz].split(b"\0", 1)[0].decode("utf-8", "replace")
         value_at = at + 16 + ((name_sz + 7) & ~7)
-        end = at + size
+        at = end = at + size
         if kind in (UINT64, INT64) and value_at + 8 <= end:
             out[name] = struct.unpack_from(e + ("Q" if kind == UINT64 else "q"), buf, value_at)[0]
         elif kind in (UINT32, INT32) and value_at + 4 <= end:
             out[name] = struct.unpack_from(e + ("I" if kind == UINT32 else "i"), buf, value_at)[0]
+        elif kind == BOOLEAN_VALUE and value_at + 4 <= end:
+            out[name] = struct.unpack_from(e + "i", buf, value_at)[0] != 0
         elif kind == STRING:
             out[name] = buf[value_at:end].split(b"\0", 1)[0].decode("utf-8", "replace")
         elif kind == BOOLEAN:
             out[name] = True
+        elif kind in (NVLIST, NVLIST_ARRAY):
+            if depth >= MAX_DEPTH:
+                raise HistoryError(f"name-value lists nested more than {MAX_DEPTH} deep")
+            lists = []
+            for _ in range(1 if kind == NVLIST else count):
+                found, at = _pairs(buf, at, e, left, depth + 1)
+                lists.append(found)
+            out[name] = lists[0] if kind == NVLIST else lists
         else:
             out[name] = f"(a value of type {kind}, {count} elements: not read)"
-        at = end
-    raise HistoryError(f"more than {MAX_PAIRS} pairs in one record")
 
 
 def records(mos: dmu.ObjectSet, problems: list | None = None) -> list[dict]:

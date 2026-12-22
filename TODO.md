@@ -261,8 +261,9 @@ text) had these already. Left:
   re-exporting the names; tools/split_ops.py moves a group.
 - [x] A test that each analysis's columns stay as listed (found 2026-12-21: emptying logfile's column list
   survived its tests; the CSV header and the MCP server's field names rest on them). Done 2026-12-21: tests/test_columns.py.
-- [ ] `zfs-history` and `pageranges` have no test of their own (found 2026-12-21 moving them; only the GUI
-  parity list names them).
+- [x] `zfs-history` and `pageranges` have no test of their own (found 2026-12-21 moving them; only the GUI
+  parity list names them). Done 2026-12-22: tests/test_volume_reports.py. They
+  found `zfs-history` losing the time, uid and host of every `ioctl` record (its lists inside lists): fixed.
 - [x] An index on file names (done 2026-12-19: exact 353 ms -> under 1 ms, prefix 96 -> under 1 on W10's 268,816
   entries; suffix and middle matches still scan).
 - [x] CHANGELOG generated from commit messages, not edited by hand (done 2026-12-19: tools/changelog.py; the

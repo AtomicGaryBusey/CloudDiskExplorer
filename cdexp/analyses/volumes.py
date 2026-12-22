@@ -11,6 +11,7 @@ from ..ops import (FREE_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED,
 def run_zfs_history(session, opts, log) -> Result:
     """A ZFS pool's history (zfs/history.py), as `zpool history -il` shows it: every zpool and zfs command run on the
     pool, with its time (UTC), host and uid, and ZFS's own internal events (the dataset, txg and detail of each)."""
+    import json
     from datetime import datetime, timezone
 
     from ..zfs import history
@@ -26,13 +27,28 @@ def run_zfs_history(session, opts, log) -> Result:
         return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") \
             if isinstance(seconds, int) and 0 <= seconds < 1 << 40 else None
 
+    shown = {"history command", "history time", "history txg", "history hostname", "history who", "history zone",
+             "history internal str", "internal_name", "dsname", "ioctl"}
+
+    def event(r):
+        """(event, detail) of a record that is no command. A call a program made to ZFS (`ioctl NAME`, as `zpool
+        history -i` heads it) has its arguments as detail; so does a record of a kind not known here, whole."""
+        rest = json.dumps({k: v for k, v in r.items() if k not in shown}, ensure_ascii=False)
+        if r.get("internal_name"):
+            return r["internal_name"], r.get("history internal str")
+        if r.get("ioctl"):
+            return f"ioctl {r['ioctl']}", rest
+        if "history internal event" in r:               # pools of before 2012: a number, not a name
+            return f"event {r['history internal event']}", r.get("history internal str")
+        return "unrecognized record", rest
+
     rows = []
     for r in found:
         command = r.get("history command")
+        name, detail = event(r) if command is None else (None, None)
         rows.append({"time": when(r.get("history time")), "txg": r.get("history txg"),
                      "kind": "command" if command is not None else "internal", "command": command,
-                     "event": r.get("internal_name") or r.get("history internal name"),
-                     "detail": r.get("history internal str"), "dataset": r.get("dsname") or r.get("history dsname"),
+                     "event": name, "detail": detail, "dataset": r.get("dsname"),
                      "hostname": r.get("history hostname"), "uid": r.get("history who"), "zone": r.get("history zone")})
     result = _simple_result("zfs-history", ZFS_HISTORY_COLUMNS, lambda result: iter(rows))
     commands = sum(1 for row in rows if row["kind"] == "command")

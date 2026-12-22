@@ -3347,7 +3347,9 @@ cdexp zfs-history DISK -v PART:zfsID [--format csv|json] [-o FILE]
 A ZFS pool's history, as `zpool history -il` shows it, read from the pool itself (any dataset's volume of the pool
 names it): one row per record, `time` (UTC: the pool records seconds since 1970), `txg`, `kind` (`command`, a
 `zpool` or `zfs` command as typed, or `internal`, ZFS's own event), `command`, `event` and `detail` (an internal
-event's name and text), `dataset`, `hostname`, `uid` and `zone`. The records of the pool's creation are kept for
+event's name and text), `dataset`, `hostname`, `uid` and `zone`. A call a program made to ZFS, by the `zfs` command
+or by any other program, is an internal event named `ioctl create`, `ioctl snapshot` and so on, with the `uid`, the
+host and, as `detail`, its arguments (JSON): a dataset or snapshot made without the `zfs` command shows there. The records of the pool's creation are kept for
 good; later ones are a ring, and records the ring overwrote are counted in the notes. Checked on the fixture pools:
 the commands the script that made them ran, in order, with the VM's host name.
 

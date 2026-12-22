@@ -1235,6 +1235,28 @@ def test_history_records_are_bounded_and_a_ring_that_wraps_reads_in_order():
         with pytest.raises(history.HistoryError, match=words):
             history.native_nvlist(bad)
 
+    # lists inside the list: each one's pairs follow its own pair, with no header, and end with a 0; what comes after
+    # is the outer list's again
+    text = _nvpair("name", history.STRING, b"tank/x")
+    end = bytes(4)
+    nested = _nvlist(_nvpair("in_nvl", history.NVLIST, bytes(24)) + text + _nvpair("props", history.NVLIST, bytes(24))
+                     + end + end, _nvpair("on", history.BOOLEAN_VALUE, struct.pack("<i", 0)),
+                     _nvpair("who", history.UINT64, struct.pack("<Q", 7)))
+    assert history.native_nvlist(nested) == {"in_nvl": {"name": "tank/x", "props": {}}, "on": False, "who": 7}
+    pair = bytearray(_nvpair("lists", history.NVLIST_ARRAY, bytes(64)))
+    struct.pack_into("<i", pair, 8, 2)
+    assert history.native_nvlist(_nvlist(bytes(pair) + text + end + end, text)) == \
+        {"lists": [{"name": "tank/x"}, {}], "name": "tank/x"}
+    deep = _nvlist(*[_nvpair("n", history.NVLIST, bytes(24))] * (history.MAX_DEPTH + 1))
+    with pytest.raises(history.HistoryError, match="nested more than"):
+        history.native_nvlist(deep)
+    struct.pack_into("<i", pair, 8, 2**31 - 1)                    # a count no buffer holds
+    with pytest.raises(history.HistoryError, match="cut short"):
+        history.native_nvlist(_nvlist(bytes(pair)))
+    many = _nvpair("in_nvl", history.NVLIST, bytes(24)) + text * history.MAX_PAIRS
+    with pytest.raises(history.HistoryError, match="more than"):   # nested pairs count too
+        history.native_nvlist(_nvlist(many))
+
     def record(command: str) -> bytes:
         body = _nvlist(_nvpair("history command", history.STRING, command.encode()))
         return len(body).to_bytes(8, "little") + body
