@@ -114,7 +114,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
     assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked", "per_file")} == {
-        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "problems": 0, "dirty": 0}
+        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "linked_logons_unmatched": 0, "problems": 0, "dirty": 0}
     # each file's own count (the MCP server's round r1224): which log held how many
     assert sorted((f["file"], f["records"], f["shown"]) for f in result.summary["per_file"]) == [
         (f"{LOGS}/Sub/Other.EVTX", 5, 5), (f"{LOGS}/TestLogX.evtx", 5, 5)]
@@ -863,8 +863,8 @@ def test_the_two_records_of_one_logon_name_each_other():
     assert linked(ten[0]) == ["logon ID 0x159be1 (named by this record's TargetLinkedLogonId; this one is elevated)"]
     # the pair is strict and one to one (the commit security review): a log can be edited
     alike = [rec(n, hex(n)) for n in range(1, 5)]
-    assert [s for *_, s in evtx.with_linked_logon(iter(alike[:3]))] == [False, True, False]
-    assert [s for *_, s in evtx.with_linked_logon(iter(alike))] == [False, True, False, True]
+    assert [s for *_, s in evtx.with_linked_logon(iter(alike[:3]))] == ["first", "second", None]
+    assert [s for *_, s in evtx.with_linked_logon(iter(alike))] == ["first", "second"] * 2
     assert linked(*alike[:3])[2] is None
     for wrong in ({"TargetLinkedLogonId": "0x7"}, {"ProcessId": "0x1"}, {"TargetUserName": "x"}, {"at": when +
                   datetime.timedelta(seconds=3)}, {"TargetLogonId": "0x159bc3"}):
@@ -892,3 +892,10 @@ def test_evtx_rows_say_the_linked_logon_whatever_the_filter(tmp_path, monkeypatc
     assert [(r["record"], r["linked_logon"]) for r in rows] == [
         (473, "logon ID 0xb, record 474 (named by this record's TargetLinkedLogonId)")]
     assert result.summary["linked_logons"] == 1 and any("count such a pair as one logon" in n for n in result.notes)
+    assert result.summary["linked_logons_unmatched"] == 0 and not any("no record beside" in n for n in result.notes)
+    # one that names a session nothing beside it matches is not called one of a pair (the MCP server, 2026-12-22)
+    monkeypatch.setattr(evtx, "read", lambda data, told: iter(pair[:1]))
+    result = ops.run_evtx(session, _opts(path=["/Logs"]), lambda m: None)
+    assert [r["linked_logon"] for r in result.rows] == ["logon ID 0xb (named by this record's TargetLinkedLogonId)"]
+    assert (result.summary["linked_logons"], result.summary["linked_logons_unmatched"]) == (0, 1)
+    assert not any("count such a pair" in n for n in result.notes) and any("no record beside" in n for n in result.notes)

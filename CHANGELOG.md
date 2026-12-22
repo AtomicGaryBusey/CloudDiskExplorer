@@ -12,7 +12,8 @@
 
 ### evtx: the two records of one logon name each other (r1224, 2026-12-22)
 - **Added:** a `linked_logon` column. Windows can give one logon two sessions, as it does an administrator's, and logs a
-  4624 event for each; each row names the other, and a note says to count the pair once.
+  4624 event for each; each row names the other, and a note says to count the pair once. A row
+  that names a session no record beside it matches is counted apart (`linked_logons_unmatched`).
 
 ### ls: an empty exFAT folder is said to be empty (r1224, 2026-12-22)
 - **Added:** `ls` of a live exFAT folder that lists nothing says whether it is empty, from its own first entries, and

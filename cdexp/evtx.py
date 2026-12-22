@@ -677,14 +677,15 @@ def linked_logon(record: Record, before: Record | None, after: Record | None) ->
 
 
 def with_linked_logon(records):
-    """(record, linked_logon of it, whether it is the second record of its logon) of each record, in order, holding
+    """(record, linked_logon of it, "first" or "second" of a matched pair or None) of each record, in order, holding
     one back to see the one after it. A record is in one pair at most: three alike in a row are a pair and another."""
     before = held = None
     second = False
     for record in itertools.chain(records, [None]):
         if held is not None:
             follows = not second and record is not None and second_of_logon(record, held)
-            yield held, linked_logon(held, before if second else None, record if follows else None), second
+            yield held, linked_logon(held, before if second else None, record if follows else None), \
+                "second" if second else "first" if follows else None
             second = follows
         before, held = held, record
 

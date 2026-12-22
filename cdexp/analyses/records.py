@@ -199,7 +199,7 @@ def run_evtx(session, opts, log) -> Result:
     columns = EVTX_COLUMNS + (["time_corrected", "clock_note"] if corrected else [])
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0,
-                                              "linked_logons": 0}
+                                              "linked_logons": 0, "linked_logons_unmatched": 0}
     by_event: Counter = Counter()      # (provider, event ID) -> records read
     clearings: Counter = Counter()     # (provider, 104 or 1102) -> records, uncapped by by_event's limit
     counts_over = [0]
@@ -248,7 +248,7 @@ def run_evtx(session, opts, log) -> Result:
             adapters: list = []             # (ns, device) of this log's latest Tcpip 4201s, for Dhcp 1007's adapter
             own = {"file": path, "records": 0, "shown": 0}
             per_file.append(own)
-            for rec, linked, _ in evtx.with_linked_logon(records):
+            for rec, linked, part in evtx.with_linked_logon(records):
                 counts["records"] += 1
                 own["records"] += 1
                 counts["recovered"] += rec.recovered is not None
@@ -282,7 +282,8 @@ def run_evtx(session, opts, log) -> Result:
                     continue
                 counts["shown"] += 1
                 own["shown"] += 1
-                counts["linked_logons"] += linked is not None
+                counts["linked_logons"] += part is not None
+                counts["linked_logons_unmatched"] += linked is not None and part is None
                 decoded = evtx.decode(rec)
                 if key == ("dhcp", 1007) and decoded and ns is not None:
                     decoded += _dhcp_adapter(adapters, ns)
@@ -332,6 +333,10 @@ def run_evtx(session, opts, log) -> Result:
             result.notes.append(f"{counts['linked_logons']} of the logons (4624) shown are one of two records of the same "
                                 f"logon: Windows can give one logon two sessions, one elevated and one not (an "
                                 f"administrator's, for one), and logs each. linked_logon names the other; count such a pair as one logon")
+        if counts["linked_logons_unmatched"]:
+            result.notes.append(f"{counts['linked_logons_unmatched']} of the logons (4624) shown name another session that "
+                                f"no record beside them matches (linked_logon gives its logon ID and no record): look for "
+                                f"that logon ID before counting the two as one logon")
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
                             f"shown; times are UTC, to the microsecond (as dissect.eventlog decodes them); level 1 "
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")

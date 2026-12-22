@@ -628,11 +628,11 @@ def run_clock_changes(session, opts, log) -> Result:
             # ones that show a stretch run again, and a stretch would read as not run again (the commit security review)
             written[row["path"]] = [(rec.record, ns(rec.time_created)) for rec in records
                                     if rec.time_created is not None]
-            for rec, _, second in evtx.with_linked_logon(records):
+            for rec, _, part in evtx.with_linked_logon(records):
                 key = ((rec.provider or "").lower(), rec.event_id)
                 if key in WINDOW_EVENTS and rec.time_created is not None:
                     if len(events) < _ops.MAX_WINDOW_EVENTS:
-                        events.append((ns(rec.time_created), SECOND_RECORD if second else WINDOW_EVENTS[key],
+                        events.append((ns(rec.time_created), SECOND_RECORD if part == "second" else WINDOW_EVENTS[key],
                                        rec.event_id, row["path"], rec.record))
                     else:
                         capped = True
