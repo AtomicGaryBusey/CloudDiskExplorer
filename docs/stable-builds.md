@@ -176,6 +176,11 @@ PST): both tags verified with the release key, `server_info` at `04e5a866` not d
 the MCP server connected, an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there:
 `stable-20261220`.
 
+**Deployed** on Windows 11 ARM64 (the RTX laptop) with its pair under the standing delegation (2026-12-21), after
+both tier 2 runs passed there (the MCP server's: 7,895 passed, 84 skipped, 0 failed): `doctor` 20 ok and 2 optional
+missing (aws, OpenZFS, as before), `server_info` at `04e5a866` not dirty, an export verified. Rollback there:
+`stable-20261220`.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261220: 1872f0db (named 2026-12-20, tag object `dfe06c61`)
