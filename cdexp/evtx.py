@@ -41,6 +41,13 @@ SYSTEM_PREFIXES = ("Provider_", "TimeCreated_", "Correlation_", "Execution_", "S
 
 DIRTY_NOTE = ("the file header is marked dirty: the log was not closed cleanly, so it may not count the newest chunks "
               "and records")
+BEYOND_NOTE = "record(s) the file header does not account for"       # more was read than the header counts, not less
+
+
+def read_in_part(notes: list[str]) -> bool:
+    """Whether read()'s notes say something of the log was not read, or not soundly. A header behind its chunks (the
+    log of a machine imaged while it ran) is no such thing: the records past it were read."""
+    return any(note != DIRTY_NOTE and BEYOND_NOTE not in note for note in notes)
 
 
 @dataclass
@@ -225,7 +232,7 @@ def read(data: bytes, problems: list[str]):
             beyond_records += bool(rec.recovered)
             yield rec
     if beyond_records:
-        problems.append(f"{beyond_records} record(s) the file header does not account for (recovered from chunks "
+        problems.append(f"{beyond_records} {BEYOND_NOTE} (recovered from chunks "
                         f"written after it was last flushed); each says why in `recovered`")
 
 

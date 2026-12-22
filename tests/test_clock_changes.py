@@ -1511,3 +1511,21 @@ def test_timeline_counts_each_inferred_stretch_apart(monkeypatch):
     (note,) = [n for n in result.notes if n.startswith("--clock-corrected")]
     assert "0 corrected, 3 left as written" in note and "0 corrected, 1 left as written" in note
     assert "inferred from record order" in note and "record None" not in note
+
+
+def test_a_log_read_past_its_header_was_read_whole(monkeypatch, tmp_path):
+    """Found 2026-12-22 on the Windows 10 image, taken while it ran: 74 records more than the header counts were read,
+    and the log was called not read whole, which also refused a virtual machine's measured session."""
+    beyond = f"74 {evtx.BEYOND_NOTE} (recovered)"
+    for notes, partly in (([evtx.DIRTY_NOTE, beyond], False), ([beyond, "chunk 2: its records fail their checksum"], True)):
+        folder = tmp_path / str(partly)
+        folder.mkdir()
+        records = [_clock_record(1, "EventLog", 6005, datetime.datetime(2012, 7, 2, 19, tzinfo=UTC))]
+        session = _clock_session(monkeypatch, folder, {"System": records, "Security": records})
+        real = evtx.read
+        with monkeypatch.context() as patched:
+            patched.setattr(evtx, "read", lambda data, problems, real=real, notes=notes: (problems.extend(notes),
+                                                                                            real(data, problems))[1])
+            result = ops.run_clock_changes(session, None, lambda m: None)
+            list(result.rows)
+        assert bool(result.summary["logs_not_read_whole"]) == partly

@@ -14,6 +14,8 @@
   read as the clock set back with no change logged, and the session before as run fast. Such steps are now listed as
   records written late, counted in `summary.steps_written_late`, and no longer mark other commands' times.
 - **Fixed:** `timeline --clock-corrected`'s note gave each inferred stretch the times of all of them.
+- **Fixed:** a log whose file header is behind its records (a machine imaged while it ran) is no longer called not read
+  whole, which refused a virtual machine's measured last session.
 - `--clock-corrected` notes a step back at a log's first boot and a System or Security log that is not there or was not
   read whole: what a clock change there would say is not known.
 - **Fixed:** at a boot whose clock came up slow and was set forward, the slow stretch is flagged, as slow; the

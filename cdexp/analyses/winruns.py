@@ -691,7 +691,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 # named no log, with several logs read)
                 problems.extend(f"{cli._printable(row['path'])}: {t}" for t in told if t != evtx.DIRTY_NOTE)
                 problems.extend(t for t in told if t == evtx.DIRTY_NOTE and t not in problems)
-                if any(t != evtx.DIRTY_NOTE for t in told):
+                if evtx.read_in_part(told):
                     unread.append(row["path"])
             except Exception as exc:
                 problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
