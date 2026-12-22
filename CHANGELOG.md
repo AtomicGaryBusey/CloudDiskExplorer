@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### The GUI's Clock changes form checks given times (2026-12-22)
+
+- Analyze ▸ Windows artifacts ▸ Clock changes… has a field for `--check-time`'s times, one per line; the results say for each
+  whether it was written on a wrong clock.
+
 ### clock-changes --check-time: was this time written on a wrong clock? (2026-12-22)
 - **Added:** `--check-time TIME` (GUI API `check_times`, feature `clock-changes-check-times`) judges up to 200 times from
   any source by the rules `--clock-corrected` follows, each with a fixed verdict.

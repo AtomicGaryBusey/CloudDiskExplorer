@@ -647,7 +647,7 @@ cancelled). The volume must be indexed.
 | Any volume ▸ Photo EXIF…, ZIP records… | `exif`: paths; `zipscan`: a file, `--offset`, `--length` | CSV, JSON |
 | Windows artifacts ▸ Disc burns… | [`burns`](cli.md#burns), its options as there | CSV, JSON |
 | Windows artifacts ▸ Forté Agent news… | [`forte-agent`](cli.md#forte-agent), its options as there | CSV, JSON |
-| Windows artifacts ▸ Clock changes… | [`clock-changes`](cli.md#clock-changes), its options as there | CSV, JSON |
+| Windows artifacts ▸ Clock changes… | [`clock-changes`](cli.md#clock-changes); its form takes the times to check (`--check-time`), one per line, each answered at the top of the results | CSV, JSON |
 | Windows artifacts ▸ PowerShell history… | [`ps-history`](cli.md#ps-history), its options as there | CSV, JSON |
 | Windows artifacts ▸ Explorer history… | [`explorer`](cli.md#explorer), its options as there | CSV, JSON |
 | Windows artifacts ▸ Google Drive… | [`google-drive`](cli.md#google-drive), its options as there | CSV, JSON |

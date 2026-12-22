@@ -316,7 +316,7 @@ text) had these already. Left:
 
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
-- [ ] clock-changes: (done 2026-12-22: `--check-time`; its field in the GUI's dialog is open) which given times a wrong clock
+- [ ] clock-changes: (done 2026-12-22: `--check-time`, with a field in the GUI's form) which given times a wrong clock
   wrote; (done 2026-12-22: most were records written late) boot-time unlogged steps; a line per activity window; an
   opt-in apply of the estimated offset where no correction is logged; (done 2026-12-22: summary.guest_clock) system's guest_clock reconciled with it.
 - [ ] ext/Linux: (done 2026-12-22: held_now_by) a deleted inode's blocks now held by a live file, flagged; (done

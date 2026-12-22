@@ -350,6 +350,7 @@ export function AnalysisDialog({
   // logfile
   const [record, setRecord] = useState("");
   const [offsets, setOffsets] = useState("");
+  const [clockTimes, setClockTimes] = useState("");
   const [diskOffset, setDiskOffset] = useState(false);
   // index-slack
   const [all, setAll] = useState(false);
@@ -518,6 +519,7 @@ export function AnalysisDialog({
     setJournalVolume("");
     setMaxSizeGiB("16");
     setOffsets("");
+    setClockTimes("");
     setOldPages(false);
     setRamSlack(false);
     setSlackToo(false);
@@ -650,11 +652,12 @@ export function AnalysisDialog({
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
       case "pageranges":
         return {};
+      case "clock-changes":
+        return lines(clockTimes).length ? { check_times: lines(clockTimes) } : {};
       case "ext-journal":
         return journalVolume.trim() ? { journal_volume: journalVolume.trim() } : {};
       case "packages":
       case "webapps":
-      case "clock-changes":
       case "burns":
       case "forte-agent":
       case "launched":
@@ -1030,6 +1033,12 @@ export function AnalysisDialog({
                     label="Offsets are the disk's, not the volume's (--disk-offset)"
                   />
                 </>
+              )}
+
+              {kind === "clock-changes" && (
+                <Field label="Times to check (--check-time)" hint="One per line, at most 200: ISO 8601, UTC unless it says otherwise. Each is judged in the results: written on a wrong clock or not, or not known. Empty: only the changes.">
+                  <Textarea className="mono" value={clockTimes} onChange={(_, d) => setClockTimes(d.value)} rows={3} resize="vertical" />
+                </Field>
               )}
 
               {kind === "logfile" && (

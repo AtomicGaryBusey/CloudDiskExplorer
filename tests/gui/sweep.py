@@ -1274,6 +1274,30 @@ class Sweep:
         page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
         page.wait_for_timeout(400)
 
+    def clock_times(self, page):
+        """Clock changes checks the times typed in its dialog, one per line, and its results answer each."""
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Clock changes…").first.click()
+        page.wait_for_timeout(700)
+        field = page.get_by_role("dialog").get_by_label("Times to check (--check-time)")
+        if field.count() == 0:
+            self.record("artifact-forms", "Clock changes has a field for the times to check", False, "no field")
+            page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
+            return
+        field.fill("2012-07-02T19:30:00Z\n\n 2012-07-03 08:00 ")
+        self.shot(page, "clock-changes-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        try:
+            page.locator(".results-message", has_text="checked: ").first.wait_for(timeout=60000)
+        except Exception:
+            pass                                             # recorded as the failure below
+        self.shot(page, "clock-changes-results")
+        found = page.locator(".results-message", has_text="checked: ")      # not an earlier results tab, still there
+        text = found.first.inner_text() if found.count() else ""
+        self.record("artifact-forms", "Clock changes answers each time typed in its dialog",
+                    all(f"checked: {t}: " in text for t in ("2012-07-02T19:30:00Z", "2012-07-03 08:00")), text[:300])
+
     def step_artifact_forms(self, page):
         """The analyses added to the Analyze menu in groups (Windows artifacts, Linux, Any volume), their forms, and
         Document metadata with --recovered run on the burned-CD fixture."""
@@ -1422,6 +1446,7 @@ class Sweep:
 
         self.open_volume(page, "meta")
         self.browser_clock_box(page, "meta", True)
+        self.clock_times(page)
 
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded
