@@ -362,6 +362,7 @@ def test_a_bitmap_cut_short_is_said_and_an_empty_one_refused(opened):
     held = (volume.size - fs.heap) // fs.cluster_size
     larger, _ = freesearch.free_space(volume, notes)
     assert larger[:-1] == whole[:-1] and larger[-1][0] + larger[-1][1] <= volume.size
+    assert notes == []                                            # nor are the clusters it does not hold missed
     fs.cluster_count, fs._bitmap, notes = count, fs._bitmap[:100], []
     freesearch.free_space(volume, notes)
     assert notes == [f"the allocation bitmap ends before the volume does: its last {min(count, held) - 800} of "
