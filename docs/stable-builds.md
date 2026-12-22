@@ -164,6 +164,7 @@ Not in it, and on `main` after it: free-search and `carve --free-only` on NTFS, 
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 4,937 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 658 of 658 | 3.11 to 3.14: 191 passed each; locked and unpinned installs passed | 46 min |
 | Windows 11 x64, Azure VM (Credential Guard on; stock: no 7-Zip, a non-admin account) | 1 | `tools/ci.py run --jobs 5` | 4,927 passed, 0 failed, 0 errors, 58 skipped (the 53 of `stable-20261221`'s run and 5 of `tests/test_package.py`'s for macOS and Unix), 0 ResourceWarnings | 15 reports, all met or partly met | 658 of 658 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 78 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 5`, in a clean worktree at the tag (its signature verified) | 4,934 passed, 0 failed, 0 errors, 51 skipped (each for a platform, or for local data or a service not there), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261221`'s | 658 of 658 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 
 **The first candidate, `dda88887`, failed on Windows x64** (3 tests) after it had passed on macOS: a far-future time
 stopped zfs-history, as Windows' `fromtimestamp` refuses times past January 3001, and two packaging tests met Windows'
@@ -278,6 +279,9 @@ sync --frozen`), `server_info` at `1872f0db` with tag `mcp-stable-20261220`, nei
 both tier 2 runs passed there (the MCP server's: 7,848 passed, 84 skipped, 0 failed): `doctor` 20 ok and 2 optional
 missing (aws, OpenZFS, as before), `server_info` at `1872f0db` not dirty, an export verified. Rollback there:
 `stable-20261219b`.
+
+**Deployed** on Linux ARM64 (the ZGX) with its pair, `mcp-stable-20261220` (`e218a9e`), on 2026-12-20, as that session
+reported on 2026-12-22.
 
 Not verified: what no run covered (the cloud commands against live accounts).
 
