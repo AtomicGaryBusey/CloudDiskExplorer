@@ -91,6 +91,20 @@ def test_a_package_with_a_leak_or_an_open_file_is_refused(package, tmp_path):
     assert "fine.py" not in found and "inner" not in found
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix modes and links")
+def test_a_home_folder_in_a_library_is_its_makers_and_in_a_file_written_here_ours(package, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    user, magic = str(Path.home()).encode() + b"/x.c", b"\xcf\xfa\xed\xfe"
+    (home / "theirs.so").write_bytes(magic + user)
+    (home / "elf.so").write_bytes(b"\x7fELF" + user)
+    assert package.problems(home) == []
+    (home / "ours.pyc").write_bytes(b"\0" + user)
+    (home / "here.so").write_bytes(magic + str(package.ROOT).encode())
+    found = package.problems(home)
+    assert [line.split(":")[0] for line in found] == ["here.so", "ours.pyc"]
+
+
 def test_the_wheels_own_stamp_says_what_it_is(package, tmp_path):
     import zipfile
 
