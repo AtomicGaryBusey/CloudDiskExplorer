@@ -690,6 +690,22 @@ See [docs/user-guide/cli.md](docs/user-guide/cli.md) (`seal`, `crypto-inventory`
 
 ### Handling hostile evidence
 
+Treat every disk image, snapshot and archive as hostile input. cdexp parses them in its own code and in the
+libraries it uses, and a crafted image can target a parser.
+
+- **Run cdexp in an isolated analysis environment:** a VM or a dedicated analysis machine, with no access to your
+  production network or credentials beyond those it needs. cdexp reads evidence without changing it, but a
+  vulnerability in a parser could still be exploited by an image built for that purpose.
+- **Use least-privilege cloud credentials.** The cloud commands need to read snapshots and, for some of them, create
+  disks or VMs in your account. Use a role limited to that.
+- **Evidence given to an AI assistant can carry prompt injection.** Text in a file, a log or a file name can be
+  written to direct an assistant that reads it. The cdexp MCP server marks everything it returns as evidence, not
+  instructions. Still, review what an assistant proposes before you act on it, and don't let it act on an
+  examiner's behalf without review.
+- **Report a security problem privately,** as [SECURITY.md](SECURITY.md) describes, and not in a public issue.
+
+What cdexp itself does with hostile input:
+
 - File names from the disk are never printed raw: control characters are shown as `\xNN`, so a
   crafted name can't send escape sequences to your terminal.
 - `cp` sanitizes every path component, never writes outside the output directory, and never
