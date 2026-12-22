@@ -435,7 +435,13 @@ def _lifecycles(records, result, recycled=None):
     recycled = recycled or {}       # filled while the records were read: complete by now
     for key in order:
         life = files[key]
-        life["deleted_as"] = _deleted_as(life, recycled.get(key))
+        held = recycled.get(key)
+        life["deleted_as"] = _deleted_as(life, held)
+        # the names of a file one name of which was recycled, in a column and not in deleted_as's sentence (the MCP
+        # server's round r1224); none once it was moved out of the bin, as deleted_as says none then
+        outside = held[5] if held and held[3] is None and len(held) > 5 else {}
+        life["names_outside_bin"] = json.dumps([{"path": path, "last_seen": seen} for path, seen in outside.items()],
+                                               ensure_ascii=False) if outside else None
         if life["deleted_as"]:
             kinds[life["deleted_as"].split(":", 1)[0]] += 1
         yield dict(life, names=json.dumps(life["names"], ensure_ascii=False), name_times=json.dumps(life["name_times"]),
@@ -453,7 +459,9 @@ def _lifecycles(records, result, recycled=None):
                         f"seen: a rename's time, where the journal still holds its record. "
                         f"hard_links lists the names its HARD_LINK_CHANGE records give: names added to or taken from "
                         f"the file as hard links, one file under more than one name at once (Windows' component "
-                        f"store and driver store make many). deleted_as tells deletions apart: \"download "
+                        f"store and driver store make many). names_outside_bin lists, for a file one name of which was recycled, "
+                        f"the names it kept outside the bin meanwhile, each with when it was last seen (a JSON list, "
+                        f"at most {MAX_OTHER_NAMES}). deleted_as tells deletions apart: \"download "
                         f"placeholder\" (deleted under a browser's partial-download name, .crdownload, .part, .partial "
                         f"or .download: a download given up, failed or finished under another name, not necessarily "
                         f"deleted by the user as a file), \"replaced\" (its name taken by another file within "
@@ -478,9 +486,9 @@ def _deleted_as(life, recycled=None) -> str | None:
         into, when, emptied = recycled[:3]
         others = recycled[5] if len(recycled) > 5 else {}
         also = "" if not others else (
-            "; but one name only: the file had another, a hard link outside the bin, while it lay there ("
-            + ", ".join(f"{path}, last seen {seen}" for path, seen in others.items())
-            + "), so it was not wholly recycled, and that name's own end (renamed, removed) is in its records")
+            f"; but one name only: the file had another, a hard link outside the bin, while it lay there "
+            f"(names_outside_bin: {len(others)} path(s){', the most kept' if len(others) >= MAX_OTHER_NAMES else ''}), "
+            f"so it was not wholly recycled, and that name's own end (renamed, removed) is in its records")
         if emptied:
             return (f"recycled: moved into the Recycle Bin as {into} at {when}, then deleted from it at {emptied} (the "
                     f"bin emptied, or the item deleted there)" + also)

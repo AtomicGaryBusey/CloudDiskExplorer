@@ -423,7 +423,12 @@ def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_exclu
         assert linked.startswith("recycled: moved into the Recycle Bin as /$Recycle.Bin/S-1-5-21-1-2-3-1001/"
                                  "$RKXD1U3.jpg at ") and "then deleted from it at " in linked
         assert "one name only: the file had another, a hard link outside the bin" in linked
-        assert "/Users/alice/Documents/pic.jpg, last seen " in linked and "/Users/alice/Documents/S9wQm9ff" in linked
+        # its names there in a column, not in the sentence (the MCP server's round r1224)
+        assert "(names_outside_bin: 2 path(s)), so it was not wholly recycled" in linked and "S9wQm9ff" not in linked
+        assert json.loads(lives["43-1"]["names_outside_bin"]) == [
+            {"path": f"/Users/alice/Documents/{name}", "last_seen": cli._time_full(records[14].time)}
+            for name in ("pic.jpg", "S9wQm9ff")]
+        assert all(lives[k]["names_outside_bin"] is None for k in ("40-1", "41-1", "42-1"))
         assert result.summary["deleted_as"] == {"recycled": 3, "deleted": 1}
 
 
@@ -650,6 +655,7 @@ def test_a_file_restored_from_the_bin_is_not_recycled(monkeypatch):
     said = lives["40-1"]["deleted_as"]
     assert said.startswith("deleted: not from the Recycle Bin; it had been in the bin as /$Recycle.Bin/")
     assert "moved out of it to /Users/alice/Documents/secret.docx" in said
+    assert {life["names_outside_bin"] for life in lives.values()} == {None}      # back out of the bin: not such names
     assert lives["50-1"]["deleted_as"] is None and result.summary["deleted_as"] == {"deleted": 1}
 
 

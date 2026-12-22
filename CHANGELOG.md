@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### journal --lifecycles: a recycled file's other names have a column (r1224, 2026-12-22)
+- **Changed:** a file one hard link of which was recycled listed its other names inside `deleted_as`'s sentence. They
+  are in `names_outside_bin` now, a JSON list with when each was last seen; `deleted_as` gives their count.
+
 ### diff: files whose accessed time alone changed are named (r1224, 2026-12-22)
 - **Added:** the note names the first 5, and `summary.accessed_only_files` the first 20 by path, with both times.
 - **Fixed:** with `--hash`, a file with the same size and modified time but other contents was also counted in

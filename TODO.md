@@ -304,8 +304,8 @@ text) had these already. Left:
   2026-12-22: data_runs of inline data) an inode with sha256 and no data_runs; (answered 2026-12-22: a symlink's target, both
   readings right; shown better on the MCP side) inline data against read_file's overlay whiteout; a per-name generations summary; text-logs
   per address across access.log, auth.log, btmp and wtmp; (done 2026-12-21: --no-kernel) kernel boot lines left out by an option.
-- [ ] Windows: SDelete renames in lifecycles (repeat); programs that ran with no Uninstall key; a hard_links column
-  for deleted_as's long text; lifecycles under `under` following a parent folder's delete; duplicate 4624 rows said;
+- [ ] Windows: SDelete renames in lifecycles (repeat); programs that ran with no Uninstall key; (done 2026-12-22:
+  names_outside_bin) a hard_links column for deleted_as's long text; lifecycles under `under` following a parent folder's delete; duplicate 4624 rows said;
   RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures (repeat); Tor profile unused,
   FileZilla queue empty, MP4 location atoms, exif's MTP copies; an ad and tracker host filter for browser-history.
 - [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; a writer_zone field beside utc_offsets; ls of an empty $R folder
