@@ -401,3 +401,20 @@ def test_a_holder_of_the_same_name_and_size_is_said_to_be_this_file_moved(monkey
     assert "moved to the Recycle Bin, which renames it $R" in held("/$RECYCLE.BIN/$R8FAFWF.doc")
     assert held("/other.doc") == "/other.doc"
     assert held("/NGDC things/NGDC_blank.doc.bak") == "/NGDC things/NGDC_blank.doc.bak"
+
+
+def test_one_bad_offset_of_several_gets_its_own_row(env, fat_image, capsys):
+    """The MCP server's round r1224: one offset past the end of the volume, among good ones, ended the whole run.
+    Each offset is looked up on its own: the bad one's row says why, the rest are answered; only when none can be
+    looked up does the run end (as before, test_disk_offsets_and_the_table_is_kept)."""
+    session = _session(fat_image)
+    size, start = session.volume.size, session.volume.offset
+    session.close()
+    at = fat_image.read_bytes().index(b"hello from fat\n") - start
+    rows = _rows(capsys, fat_image, at, size, "12x")
+    assert rows[0]["path"] == "/Windows/System32/hello.txt"              # the good one answered
+    bad = [r for r in rows if (r["note"] or "").startswith("not looked up")]
+    assert len(bad) == 2 and bad[0]["offset"] == size and "past the end" in bad[0]["note"]
+    assert "must be a number" in bad[1]["note"] and bad[1]["offset"] is None
+    disk = _rows(capsys, fat_image, "--disk-offset", start + at, 0)
+    assert disk[-1]["disk_offset"] == 0 and "outside volume" in disk[-1]["note"]    # in its own column

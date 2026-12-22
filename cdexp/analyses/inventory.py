@@ -129,28 +129,37 @@ def run_owner(session, opts, log) -> Result:
     if by_cluster and volume.fs_type not in ("fat", "exfat"):
         raise SystemExit(f"cluster numbers are for FAT and exFAT volumes; volume {volume.label} is "
                          f"{volume.fs_type or 'not a recognized file system'}: give byte offsets")
-    wanted, clusters = [], {}
+    # Each offset is looked up on its own: one past the end, outside the volume or not a number gets a row saying so,
+    # and the rest are answered (the MCP server's round r1224: one bad offset of several failed them all). Only when
+    # none can be looked up does the run end with the reasons.
+    wanted, clusters, refused = [], {}, {}
     for text in offsets:
+        value = None
         try:
             value = rawread.parse_number(text, "a cluster number" if by_cluster else "an offset")
+            if by_cluster:
+                start = owner.cluster_start(volume, value)
+                if start is None:
+                    raise ValueError(f"cluster {value} is outside the data area of volume {volume.label}")
+                clusters[start] = value
+                value = start
+            elif getattr(opts, "disk_offset", False):
+                if not volume.is_contiguous:
+                    raise SystemExit("this volume is not one range of the disk (LVM, Storage Spaces): give volume "
+                                     "offsets")
+                if not volume.offset <= value < volume.offset + volume.size:
+                    raise ValueError(f"disk offset {value} is outside volume {volume.label} "
+                                     f"(bytes {volume.offset} to {volume.offset + volume.size - 1} of the disk)")
+                value -= volume.offset
+            elif value >= volume.size:
+                raise ValueError(f"offset {value} is past the end of volume {volume.label} ({volume.size} bytes)")
         except ValueError as exc:
-            raise SystemExit(str(exc))
-        if by_cluster:
-            start = owner.cluster_start(volume, value)
-            if start is None:
-                raise SystemExit(f"cluster {value} is outside the data area of volume {volume.label}")
-            clusters[start] = value
-            value = start
-        elif getattr(opts, "disk_offset", False):
-            if not volume.is_contiguous:
-                raise SystemExit("this volume is not one range of the disk (LVM, Storage Spaces): give volume offsets")
-            if not volume.offset <= value < volume.offset + volume.size:
-                raise SystemExit(f"disk offset {value} is outside volume {volume.label} "
-                                 f"(bytes {volume.offset} to {volume.offset + volume.size - 1} of the disk)")
-            value -= volume.offset
-        elif value >= volume.size:
-            raise SystemExit(f"offset {value} is past the end of volume {volume.label} ({volume.size} bytes)")
+            refused[len(wanted)] = (text, value, str(exc))
+            wanted.append(None)
+            continue
         wanted.append(value)
+    if all(v is None for v in wanted):
+        raise SystemExit("; ".join(reason for _, _, reason in refused.values()))
     log("reading where each file's data is (once per index)")
     table = owner.build(volume, session.index, log)
     result = Result("owner", [(c, c.replace("_", " ")) for c in OWNER_COLUMNS], [], {})
@@ -172,7 +181,13 @@ def run_owner(session, opts, log) -> Result:
                 f"bytes here are not the disk's")
 
     def looked_up():
-        for value in wanted:
+        for number, value in enumerate(wanted):
+            if number in refused:
+                text, given, reason = refused[number]
+                as_disk = getattr(opts, "disk_offset", False)
+                yield {**{c: None for c in OWNER_COLUMNS}, "note": f"not looked up: {reason}",
+                       "cluster" if by_cluster else "disk_offset" if as_disk else "offset": given}
+                continue
             found = owner.lookup(volume, session.index, table, value)
             base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None,
                     "cluster": clusters.get(value)}

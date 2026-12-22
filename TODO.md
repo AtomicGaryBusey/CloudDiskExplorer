@@ -296,8 +296,8 @@ text) had these already. Left:
 - [ ] exFAT/USB: diff's accessed_only files named; a writer_zone field beside utc_offsets; ls of an empty $R folder
   (repeat); a sent mail's attachments not stored, detached or not parsed (repeat).
 - [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; udf-history saying a
-  file went with its folder (repeat); owner's shared-clause references readable, and an error per offset when one is
-  past the end; desktop.ini CLSIDs named (repeat); label_written_local's meaning. Media type 0x11 (repeat): left
+  file went with its folder (repeat); owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
+  offset when one is past the end; desktop.ini CLSIDs named (repeat); label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: evtx per-file record counts; launched per-folder detail and uninstall_entry; mail news and mail counted
   apart in the headline; chat_identities listing nicks; browser-history account IDs from query strings.
