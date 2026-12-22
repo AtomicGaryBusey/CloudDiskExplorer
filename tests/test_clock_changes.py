@@ -1101,6 +1101,17 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
     for n, kernel_at in enumerate((at(5, 21, 47), at(6, 20, 50), at(6, 21, 4))):
         rows, result = run(kernel_at, f"moved{n}")
         assert result.summary["unlogged_steps"] == 1 and result.summary["steps_written_late"] == 0, kernel_at
+    # the commit security review of 88f2d4a5: the records between must carry on the session before. A clock set back a
+    # day, with a 12 put after it, is no such order; nor are records past the boot's start
+    for n, when in enumerate((at(4, 21), at(6, 21, 2, 50))):
+        rows, result = run(at(6, 21, 2, 45), f"other{n}", [_clock_record(5, "Service Control Manager", 7036, when)])
+        assert result.summary["steps_written_late"] == 0 and result.summary["unlogged_steps"] >= 1, when
+    # a logged change that fits the step explains it first
+    logged = _clock_record(5, "Microsoft-Windows-Kernel-General", 1, at(5, 21, 46, 1),
+                           {"OldTime": at(6, 21, 2, 59), "NewTime": at(5, 21, 46, 1)})
+    rows, result = run(at(6, 21, 2, 45), "logged", [logged])
+    assert result.summary["steps_written_late"] == 0
+    assert any("as a logged change set back" in r["source"] for r in rows)
     # a start of the next boot's is not this one's
     rows, result = run(at(6, 21, 2, 45), "next", [_clock_record(5, "EventLog", 6005, at(5, 21, 50))])
     assert result.summary["steps_written_late"] == 0

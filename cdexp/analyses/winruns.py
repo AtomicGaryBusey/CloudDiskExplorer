@@ -577,20 +577,37 @@ def _clock_sessions(boots: list, bigs: list) -> list:
     return out
 
 
-def _written_late(r1: int, t1: int, r2: int, t2: int, services: list, kernels: list) -> tuple | None:
-    """The boot's own start record, where a step back is only the order the event log service wrote in: it writes its
-    own start (6005, 6013), then the records of the session before that waited for it, then the boot's, Kernel-General
-    12 first, stamped before its own start. So: the earlier record is the service's start or just after it, and that
-    boot's 12 comes later in the log, before the service's next start, stamped after the step's low end and within
-    BOOT_EVENTS_NS before its high one: the clock had not moved. `services`, `kernels`: [(record, UTC ns)] sorted."""
-    i = bisect.bisect_right(services, (r1, float("inf"))) - 1
-    if i < 0 or r1 - services[i][0] > SERVICE_START_RECORDS:
+def _written_late(records: list, i: int, services: list, kernels: list) -> tuple | None:
+    """The boot's own start record, where the step back to records[i] reads as only the order the event log service
+    wrote in: it writes its own start (6005, 6013), then the records of the session before that waited for it, then
+    the boot's, Kernel-General 12 first, stamped before its own start. So: the earlier record is the service's start
+    or just after it; that boot's 12 comes later in the log, before the service's next start, stamped within
+    BOOT_EVENTS_NS before the step's high end; and every record between carries on the session before: stamped before
+    that 12, and no more than UNLOGGED_STEP_NS before the last record the log had before the service started (the
+    commit security review of 88f2d4a5). `records`, `services`, `kernels`: [(record, UTC ns)] sorted."""
+    (r1, t1), (r2, _) = records[i - 1], records[i]
+    s = bisect.bisect_right(services, (r1, float("inf"))) - 1
+    if s < 0 or r1 - services[s][0] > SERVICE_START_RECORDS:
         return None
     k = bisect.bisect_right(kernels, (r2, float("inf")))
-    if k == len(kernels) or (i + 1 < len(services) and kernels[k][0] > services[i + 1][0]):
+    if k == len(kernels) or (s + 1 < len(services) and kernels[k][0] > services[s + 1][0]):
         return None
     record, at = kernels[k]
-    return (record, at) if t2 < at <= t1 and t1 - at <= BOOT_EVENTS_NS else None
+    if not (at <= t1 and t1 - at <= BOOT_EVENTS_NS):
+        return None
+    # the last record of the session before: past the service's own beside its 6005 (6009, the version)
+    before = bisect.bisect_left(records, services[s]) - 1
+    own = before - SERVICE_START_RECORDS
+    while before >= 0 and before > own and abs(records[before][1] - services[s][1]) <= 5 * 10**9:
+        before -= 1
+    low = records[before][1] - UNLOGGED_STEP_NS if before >= 0 else float("-inf")
+    # one boot's 12 is looked for from one step, so each record is passed once
+    for number, when in itertools.islice(records, i, None):
+        if number >= record:
+            return record, at
+        if not low <= when < at:
+            return None
+    return None
 
 
 def _last_session(starts: dict, stops: dict, resets: dict, unplaced: list) -> dict | None:
@@ -818,23 +835,8 @@ def run_clock_changes(session, opts, log) -> Result:
                 if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
                     reserved[r2] = (set_backs[mine][1], set_backs[mine][2], set_backs[mine][0])
                     use(mine, path)
-            for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
+            for i, ((r1, t1), (r2, t2)) in enumerate(zip(ordered_rt, ordered_rt[1:]), 1):
                 if t1 - t2 <= UNLOGGED_STEP_NS:
-                    continue
-                late = _written_late(r1, t1, r2, t2, service_starts, kernel_starts)
-                if late:
-                    written_late += 1
-                    if listed[None] >= _ops.MAX_UNLOGGED_STEPS:
-                        unlisted[None] += 1
-                        continue
-                    listed[None] += 1
-                    steps.append(({**dict.fromkeys(CLOCK_COLUMNS), "old_time": _ns_text(t1), "new_time": _ns_text(t2),
-                                   "jump_seconds": round((t2 - t1) / 1e9, 3), "large": False, "source": WRITTEN_LATE,
-                                   "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
-                                              f"{_ns_text(t2)}: records from before the boot, written once the event "
-                                              f"log service had started, then the boot's own start (record {late[0]}, "
-                                              f"{_ns_text(late[1])}), stamped just before the service's: the clock "
-                                              f"did not move here"), "log": path}, t1, t2))
                     continue
                 # a logged set-back explains a step only when it fits both ends: its new time within two minutes of
                 # the later record's, and the clock it set back from no earlier than the earlier record (the commit
@@ -858,6 +860,22 @@ def run_clock_changes(session, opts, log) -> Result:
                         explained = (change, old, new_at)
                         break
                     at = unused(at + 1, path)
+                late = _written_late(ordered_rt, i, service_starts, kernel_starts) if explained is None else None
+                if late:
+                    written_late += 1
+                    if listed[None] >= _ops.MAX_UNLOGGED_STEPS:
+                        unlisted[None] += 1
+                        continue
+                    listed[None] += 1
+                    steps.append(({**dict.fromkeys(CLOCK_COLUMNS), "old_time": _ns_text(t1), "new_time": _ns_text(t2),
+                                   "jump_seconds": round((t2 - t1) / 1e9, 3), "large": False, "source": WRITTEN_LATE,
+                                   "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
+                                              f"{_ns_text(t2)}: records from before the boot, written once the event "
+                                              f"log service had started, then the boot's own start (record {late[0]}, "
+                                              f"{_ns_text(late[1])}), stamped just before the service's: the order "
+                                              f"every start writes in, and no sign the clock moved (an inference "
+                                              f"from records that can be altered, as any can)"), "log": path}, t1, t2))
+                    continue
                 unlogged += explained is None      # every unexplained step counted, listed or not
                 resets.setdefault(path, []).append((r2, t2))        # whichever log explains it
                 if explained is None:
@@ -908,7 +926,7 @@ def run_clock_changes(session, opts, log) -> Result:
         if written_late:
             result.notes.append(f"{written_late} step(s) back at a boot are the event log service writing the session "
                                 f"before's last records after its own start (source \"{WRITTEN_LATE}\"): no clock "
-                                f"change, and no sign the session before ran fast")
+                                f"change read from them, and no sign the session before ran fast")
         if capped_candidates:
             problems.append(f"{capped_candidates} step(s) back had more than {_ops.MAX_STEP_CANDIDATES} logged set-backs to "
                             f"about their time: the rest were not looked at, and such a step is counted unexplained")
