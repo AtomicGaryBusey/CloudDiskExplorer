@@ -45,7 +45,9 @@ def test_zfs_history_gives_each_command_and_zfss_own_events(pool, tmp_path, caps
     assert all(r["uid"] == 0 and r["zone"] == "linux" for r in calls)
     asked = json.loads(calls[-1]["detail"])
     assert asked["in_nvl"] == {"snaps": {"tank1/lz4@snap1": True}, "props": {}} and asked["elapsed_ns"] == 1871250
+    assert all(r["detail"] is None for r in commands)
     snapshot = next(r for r in internal if r["event"] == "snapshot")
+    assert snapshot["dataset_id"] and not snapshot["detail"].endswith("}")
     assert snapshot["dataset"] == "tank1/lz4@snap1"
     assert [r["time"] for r in rows] == sorted(r["time"] for r in rows)
     assert "65 record(s) of pool 'tank1': 7 command(s) as typed" in capsys.readouterr().err
@@ -67,15 +69,41 @@ def test_zfs_history_counts_by_kind_and_host_and_refuses_another_file_system(poo
         {"records": 65, "commands": 7, "internal": 58, "hosts": ["cdexp-zfs"]}
 
 
-def test_an_old_pools_numbered_event_and_an_unknown_record_are_said(monkeypatch):
+def _report(monkeypatch, records):
     from cdexp.zfs import history
 
-    records = [{"history time": 1, "history internal event": 14, "history internal str": "pool create"},
-               {"history time": 2, "something new": 5}]
     monkeypatch.setattr(history, "records", lambda mos, problems: records)
     pool = SimpleNamespace(mos=None, name="p", describe=lambda: "p")
     session = SimpleNamespace(volume=SimpleNamespace(fs_type="zfs", fs=SimpleNamespace(pool=pool)))
-    rows = list(ops.run_zfs_history(session, argparse.Namespace(), lambda message: None).rows)
+    result = ops.run_zfs_history(session, argparse.Namespace(), lambda message: None)
+    return list(result.rows), result
+
+
+def test_a_crafted_record_hides_nothing_and_stops_nothing(monkeypatch):
+    """Values of another kind than their name says, a time past the year 9999, and pairs a record of its kind does
+    not have: each row is still given, with them in its detail, and the notes count them."""
+    rows, result = _report(monkeypatch, [
+        {"history command": "zfs destroy p/x", "history hostname": ["a"], "history time": 1 << 39, "history who": True},
+        {"internal_name": "destroy", "history internal str": "gone", "ioctl": "create", "dsname": {"a": 1}},
+        {"ioctl": "create", "history internal str": "said too", "history command": 5},
+        {"internal_name": 7, "history time": -1}])
+    assert [(r["kind"], r["event"], r["time"], r["hostname"], r["uid"]) for r in rows] == [
+        ("command", None, None, None, None), ("internal", "destroy", None, None, None),
+        ("internal", "ioctl create", None, None, None), ("internal", "unrecognized record", None, None, None)]
+    assert rows[0]["command"] == "zfs destroy p/x"
+    assert json.loads(rows[0]["detail"]) == {"history hostname": ["a"], "history time": 1 << 39, "history who": True}
+    assert rows[1]["detail"] == 'gone {"ioctl": "create", "dsname": {"a": 1}}'
+    assert json.loads(rows[2]["detail"]) == {"history internal str": "said too", "history command": 5}
+    assert json.loads(rows[3]["detail"]) == {"internal_name": 7, "history time": -1}
+    assert result.summary["hosts"] == [] and any(n.startswith("7 value(s) are not of the kind") for n in result.notes)
+    last, _ = _report(monkeypatch, [{"history time": 253402300799}])
+    assert last[0]["time"] == "9999-12-31T23:59:59Z"
+
+
+def test_an_old_pools_numbered_event_and_an_unknown_record_are_said(monkeypatch):
+    records = [{"history time": 1, "history internal event": 14, "history internal str": "pool create"},
+               {"history time": 2, "something new": 5}]
+    rows, _ = _report(monkeypatch, records)
     assert [(r["event"], r["detail"]) for r in rows] == [("event 14", "pool create"),
                                                         ("unrecognized record", '{"something new": 5}')]
 

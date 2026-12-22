@@ -8,6 +8,9 @@ import datetime
 from ..ops import (FREE_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED, NONZERO_COLUMNS, Result, ZFS_HISTORY_COLUMNS, _ext_layout, _simple_result)
 
 
+YEAR_10000 = 253402300800          # the first second Python's dates do not reach
+
+
 def run_zfs_history(session, opts, log) -> Result:
     """A ZFS pool's history (zfs/history.py), as `zpool history -il` shows it: every zpool and zfs command run on the
     pool, with its time (UTC), host and uid, and ZFS's own internal events (the dataset, txg and detail of each)."""
@@ -23,33 +26,44 @@ def run_zfs_history(session, opts, log) -> Result:
     problems: list[str] = []
     found = history.records(fs.pool.mos, problems)
 
-    def when(seconds):
-        return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") \
-            if isinstance(seconds, int) and 0 <= seconds < 1 << 40 else None
-
-    shown = {"history command", "history time", "history txg", "history hostname", "history who", "history zone",
-             "history internal str", "internal_name", "dsname", "ioctl"}
-
-    def event(r):
-        """(event, detail) of a record that is no command. A call a program made to ZFS (`ioctl NAME`, as `zpool
-        history -i` heads it) has its arguments as detail; so does a record of a kind not known here, whole."""
-        rest = json.dumps({k: v for k, v in r.items() if k not in shown}, ensure_ascii=False)
-        if r.get("internal_name"):
-            return r["internal_name"], r.get("history internal str")
-        if r.get("ioctl"):
-            return f"ioctl {r['ioctl']}", rest
-        if "history internal event" in r:               # pools of before 2012: a number, not a name
-            return f"event {r['history internal event']}", r.get("history internal str")
-        return "unrecognized record", rest
-
+    odd = 0
     rows = []
     for r in found:
-        command = r.get("history command")
-        name, detail = event(r) if command is None else (None, None)
-        rows.append({"time": when(r.get("history time")), "txg": r.get("history txg"),
-                     "kind": "command" if command is not None else "internal", "command": command,
-                     "event": name, "detail": detail, "dataset": r.get("dsname"),
-                     "hostname": r.get("history hostname"), "uid": r.get("history who"), "zone": r.get("history zone")})
+        rest = dict(r)              # what no column shows stays here, and is shown in the detail
+
+        def take(name, kind, limit=None):
+            """The record's value of that name if it is what the name says it is; if not, it stays in the detail."""
+            nonlocal odd
+            value = rest.get(name)
+            if type(value) is kind and (limit is None or 0 <= value < limit):
+                return rest.pop(name)
+            odd += name in rest
+            return None
+
+        seconds = take("history time", int, YEAR_10000)
+        row = {"time": None if seconds is None else
+               datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "txg": take("history txg", int), "kind": "internal", "command": take("history command", str),
+               "event": None, "detail": None, "dataset": take("dsname", str), "dataset_id": take("dsid", int),
+               "hostname": take("history hostname", str), "uid": take("history who", int),
+               "zone": take("history zone", str)}
+        said = None
+        if row["command"] is not None:
+            row["kind"] = "command"
+        elif "internal_name" in rest and (name := take("internal_name", str)) is not None:
+            row["event"], said = name, take("history internal str", str)
+        elif "ioctl" in rest and (name := take("ioctl", str)) is not None:
+            row["event"] = f"ioctl {name}"          # a call a program made, as `zpool history -i` heads it
+        elif "history internal event" in rest and (name := take("history internal event", int)) is not None:
+            row["event"], said = f"event {name}", take("history internal str", str)     # before 2012: a number
+        else:
+            row["event"] = "unrecognized record"
+        more = json.dumps(rest, ensure_ascii=False) if rest else None
+        row["detail"] = " ".join(part for part in (said, more) if part) or said
+        rows.append(row)
+    if odd:
+        problems.append(f"{odd} value(s) are not of the kind their name says (a time that is no date, a host that is "
+                        f"no text): shown in the detail as they are")
     result = _simple_result("zfs-history", ZFS_HISTORY_COLUMNS, lambda result: iter(rows))
     commands = sum(1 for row in rows if row["kind"] == "command")
     result.summary.update(records=len(rows), commands=commands, internal=len(rows) - commands,

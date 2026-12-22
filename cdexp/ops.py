@@ -776,7 +776,8 @@ SLOW_START_OFF_NS = 24 * 3600 * 10**9      # and the machine off at most a day b
 SET_AT_BOOT_NS = 120 * 1_000_000_000      # a first correction this soon after boot: the clock set at boot
 
 
-ZFS_HISTORY_COLUMNS = ["time", "txg", "kind", "command", "event", "detail", "dataset", "hostname", "uid", "zone"]
+ZFS_HISTORY_COLUMNS = ["time", "txg", "kind", "command", "event", "detail", "dataset", "dataset_id",
+                       "hostname", "uid", "zone"]
 
 
 SQLITE_COLUMNS = ["file", "table", "rowid", "state", "where", "values", "note"]

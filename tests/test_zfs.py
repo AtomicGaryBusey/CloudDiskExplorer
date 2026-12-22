@@ -1251,8 +1251,12 @@ def test_history_records_are_bounded_and_a_ring_that_wraps_reads_in_order():
     with pytest.raises(history.HistoryError, match="nested more than"):
         history.native_nvlist(deep)
     struct.pack_into("<i", pair, 8, 2**31 - 1)                    # a count no buffer holds
-    with pytest.raises(history.HistoryError, match="cut short"):
+    with pytest.raises(history.HistoryError, match="an array of 2147483647 lists"):
         history.native_nvlist(_nvlist(bytes(pair)))
+    half = history.MAX_PAIRS // 2 + 1                             # empty lists count: two arrays of half the limit
+    struct.pack_into("<i", pair, 8, half)
+    with pytest.raises(history.HistoryError, match=f"an array of {half} lists"):
+        history.native_nvlist(_nvlist(*[bytes(pair) + end * half] * 2))
     many = _nvpair("in_nvl", history.NVLIST, bytes(24)) + text * history.MAX_PAIRS
     with pytest.raises(history.HistoryError, match="more than"):   # nested pairs count too
         history.native_nvlist(_nvlist(many))

@@ -83,7 +83,11 @@ def _pairs(buf: bytes, at: int, e: str, left: list, depth: int) -> tuple[dict, i
             if depth >= MAX_DEPTH:
                 raise HistoryError(f"name-value lists nested more than {MAX_DEPTH} deep")
             lists = []
-            for _ in range(1 if kind == NVLIST else count):
+            many = 1 if kind == NVLIST else count
+            if not 0 <= many <= left[0] + (kind == NVLIST):
+                raise HistoryError(f"an array of {many} lists, more than the {MAX_PAIRS} pairs a record may have")
+            left[0] -= many if kind == NVLIST_ARRAY else 0          # an empty list has no pair to count it by
+            for _ in range(many):
                 found, at = _pairs(buf, at, e, left, depth + 1)
                 lists.append(found)
             out[name] = lists[0] if kind == NVLIST else lists
