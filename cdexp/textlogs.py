@@ -45,6 +45,9 @@ PROGRAM = re.compile(r"^(?P<prog>[^\s:\[]{1,64})(?:\[(?P<pid>\d{1,10})\])?: ?(?P
 ACCESS = re.compile(r'^(?P<addr>\S+) (?P<ident>\S+) (?P<user>\S+) \[(?P<when>\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d '
                     r'[+-]\d{4})\] "(?P<request>[^"]*)" (?P<status>\d{3}|-) (?P<size>\d+|-)'
                     r'(?: "(?P<referrer>[^"]*)" "(?P<agent>[^"]*)")?')
+# the client Apache answered, in the brackets it writes before an error's own text (which a request can shape). IPv4
+# only: Apache puts the port after a colon, which an IPv6 address does not end at
+ERROR_CLIENT = re.compile(r"^(?:\[(?!client )[^\[\]]*\] )*\[client (?P<addr>\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?\]")
 ERROR = re.compile(r"^\[(?:[A-Z][a-z]{2}) (?P<mon>[A-Z][a-z]{2}) (?P<day>\d\d) (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)"
                    r"(?:\.(?P<frac>\d{1,6}))? (?P<year>\d{4})\] (?P<rest>.*)$")
 # mIRC's logs (Windows): "Session Start: Fri Aug 20 10:45:34 2004" gives the date, in the writer's local clock; each
@@ -129,6 +132,35 @@ def _local_ns(year, month, day, h, m, s, us, zone, notes) -> tuple[int | None, s
         return int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1000, text
     except (OverflowError, ValueError, OSError):
         return None, text
+
+
+def address_matcher(value: str):
+    """For text-logs --address: the address in its usual form, and a function of a line's remote host and its text that
+    says how the line names it: "host" (as its remote host), "text" (only in its text) or None (it does not). An IP
+    address is compared as a number where it is the remote host (::ffff:10.0.0.5 is 10.0.0.5), a host name in any
+    case. In the text only the usual form is found, whole: 10.0.0.5 is not in 10.0.0.50 or 110.0.0.5."""
+    import ipaddress
+
+    def usual(text):
+        text = text.strip().strip("[]").lower()
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            return text
+        return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+    if not isinstance(value, str) or not value.strip() or len(value) > 255 or re.search(r"\s", value.strip()):
+        raise ValueError("one IP address or host name")
+    wanted = usual(value)
+    after = r"(?:(?![\w:])|(?=:\d{1,5}\]))" if ":" in wanted else r"(?![\w-]|\.\w)"
+    before = r"(?<![\w:.-])" if ":" in wanted else r"(?<![\w.-])"
+    named = re.compile(before + re.escape(wanted) + after, re.IGNORECASE)
+
+    def how(host, text):
+        if host and usual(host) == wanted:
+            return "host"
+        return "text" if named.search(text) else None
+    return wanted, how
 
 
 def parse(text: str) -> list[Line]:
@@ -225,6 +257,9 @@ def parse(text: str) -> list[Line]:
                           int(frac.ljust(6, "0")) if frac else 0)
             line.year, line.year_from = int(found["year"]), "the line"
             line.fields = {"message": found["rest"]}
+            client = ERROR_CLIENT.match(found["rest"])
+            if client:
+                line.fields["address"] = client["addr"]
         out.append(line)
     return out
 

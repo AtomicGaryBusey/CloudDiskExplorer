@@ -351,6 +351,7 @@ export function AnalysisDialog({
   const [record, setRecord] = useState("");
   const [offsets, setOffsets] = useState("");
   const [clockTimes, setClockTimes] = useState("");
+  const [address, setAddress] = useState("");
   const [diskOffset, setDiskOffset] = useState(false);
   // index-slack
   const [all, setAll] = useState(false);
@@ -520,6 +521,7 @@ export function AnalysisDialog({
     setMaxSizeGiB("16");
     setOffsets("");
     setClockTimes("");
+    setAddress("");
     setOldPages(false);
     setRamSlack(false);
     setSlackToo(false);
@@ -772,7 +774,8 @@ export function AnalysisDialog({
       case "pcap":
         return withPaths();
       case "text-logs":
-        return { ...withPaths(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+        return { ...withPaths(), ...(address.trim() ? { address: address.trim() } : {}),
+                 ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
       case "unified-log":
         return { ...times(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { fast: true } : {}),
                  ...(ulProcess.trim() ? { process: ulProcess.trim() } : {}),
@@ -1291,9 +1294,14 @@ export function AnalysisDialog({
                 </>
               )}
               {kind === "text-logs" && (
-                <Field label="Lines matching (--grep)" hint="A regular expression">
-                  <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
-                </Field>
+                <>
+                  <Field label="Address (--address)" hint="One IP address or host: every line and login record naming it, from all the logs, in time order. Empty: every line.">
+                    <Input className="mono" value={address} onChange={(_, d) => setAddress(d.value)} />
+                  </Field>
+                  <Field label="Lines matching (--grep)" hint="A regular expression">
+                    <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                </>
               )}
               {(kind === "ext-deleted" || kind === "xfs-deleted" || kind === "xfs-log") && (
                 <Checkbox checked={hashing} onChange={(_, d) => setHashing(!!d.checked)}

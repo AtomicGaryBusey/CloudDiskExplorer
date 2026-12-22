@@ -67,7 +67,7 @@ KINDS = {
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "preview": None, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "collapse": False, "group": False,
-                         "no_kernel": False,
+                         "no_kernel": False, "address": None,
                          "format": "csv",
                          "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
@@ -531,7 +531,18 @@ class Analyses:
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
             if body.get("collapse") is True and body.get("group") is True:
                 raise ApiError(400, "give collapse or group, not both", "bad_request")
-            opts.update(path=strings("path"), grep=grep, after=text("after"), before=text("before"),
+            address = text("address")
+            if address is not None:
+                from .. import textlogs
+
+                try:
+                    textlogs.address_matcher(address)
+                except ValueError as exc:
+                    raise ApiError(400, f"address: {exc}", "bad_request")
+                if body.get("collapse") is True or body.get("group") is True:
+                    raise ApiError(400, "address gives every line in time order: not with collapse or group",
+                                   "bad_request")
+            opts.update(path=strings("path"), address=address, grep=grep, after=text("after"), before=text("before"),
                         collapse=body.get("collapse") is True, group=body.get("group") is True,
                         no_kernel=body.get("no_kernel") is True)
         elif kind == "evtx":

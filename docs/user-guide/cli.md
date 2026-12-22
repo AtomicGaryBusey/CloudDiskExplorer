@@ -3713,7 +3713,8 @@ the file system's.
 List the lines of a Linux system's text logs, and of mIRC's chat logs on Windows, each with its time in UTC.
 
 ```
-cdexp text-logs [-v LABEL] [--grep REGEX] [--after TIME] [--before TIME] [--collapse] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp text-logs [-v LABEL] [--address ADDRESS] [--grep REGEX] [--after TIME] [--before TIME] [--collapse | --group] [--no-kernel]
+                [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH: `auth.log`, `syslog`, `messages`, `secure`, `kern.log`, `mail.log`, `daemon.log`, `cron`, `user.log` in
@@ -3741,6 +3742,19 @@ its 210 "maximum authentication attempts" lines one row. Access-log requests and
 their own. Each file is grouped on its own and given out at its end; past 100,000 rows held back in one file, the rest
 of it is given as it comes (`summary.grouped_past_cap`, and said). Ports are listed up to 50 distinct, the rest
 counted (`and N more`). `--collapse` and `--group` together are refused.
+
+`--address` (API `address`, feature `text-logs-address`) gives one address's events from every log as one list in time order:
+the lines of the text logs above, and the login records of wtmp, btmp, utmp, lastlog and lastlog2 (`kind`
+`login-record`, `line` the record's number, `message` such as `failed login: user root on ssh:notty`). An IP address is
+compared as a number (`::ffff:10.0.0.5` is `10.0.0.5`), a host name in any case. A line that only names the address in
+its text (a firewall's ban, a referrer) is kept, and its `note` says so: it does not show that the address connected. In
+text, an IPv6 address is found in its usual short form only. `summary.address` holds `first`, `last`, `rows`,
+`text_only`, `by_file` (each file's `rows`, `events`, `first`, `last`; a "message repeated N times" line counts N) and
+`users` (the names it tried or used). The files overlap: sshd's failed login is a line of auth.log and a record of btmp,
+so never add their counts together. A logout record names no address and is not here ([`logins`](#logins) lists it).
+`--grep`, `--after` and `--before` narrow the list; `--collapse` and `--group` are refused with it. With a PATH, only
+that is read, not the login records. Past 200,000 rows the rest come in file order, and that is said. On the OSDFCon
+2019 webserver, 192.168.210.131 has 2,501 rows in six files, from 09:48:56 to 11:24:11 UTC on 5 October 2019.
 
 `--no-kernel` (API `no_kernel: true`, feature `text-logs-no-kernel`) leaves out the kernel's own lines (a boot writes hundreds of them, about
 hardware and drivers), and counts them in `summary.kernel_left_out`, so none is dropped unsaid. A line goes only
@@ -3783,6 +3797,8 @@ sessions). On the Hacking Case: 12 sessions, `#CyberCafe` the longest (201 lines
 as the one in every channel it logged (an inference: two people can share channels). `mirc.ini`'s nick is the one
 set, not necessarily the one used: on the Hacking Case it is `Mr`, while `mrevilrulez` speaks in 3 logs and `mrevil`
 in the EFnet one.
+
+For an Apache error line, `address` is the client in the brackets Apache writes before the message (IPv4 only).
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by

@@ -264,6 +264,7 @@ ZIPSCAN_OVERLAP = 136 << 10      # a record's most: a 46-byte header, a name and
 
 # -- logins ----------------------------------------------------------------------------------------------
 
+MAX_ADDRESS_ROWS = 200_000      # rows text-logs --address holds back to give in time order
 MAX_FAILED_PAIRS = 100_000      # (user, host) pairs `logins` counts btmp's failed logins for
 LOGIN_COLUMNS = ["file", "record", "type", "event", "time", "user", "uid", "line", "host", "address", "id", "pid",
                  "session", "exit", "service", "note"]

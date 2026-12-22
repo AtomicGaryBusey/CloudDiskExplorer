@@ -8321,6 +8321,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--group", action="store_true",
                    help="one row for the lines of a file alike in host, program and message (a port aside) wherever "
                         "they are, in order of first appearance; the note counts the processes that wrote them")
+    p.add_argument("--address", metavar="ADDRESS",
+                   help="every line and login record (wtmp, btmp, lastlog) naming this IP address or host, from all the "
+                        "logs, in time order, with a count for each file")
     p.add_argument("--no-kernel", action="store_true",
                    help="leave out the kernel's own lines (syslog's \"kernel:\"), counted in the summary as "
                         "kernel_left_out")

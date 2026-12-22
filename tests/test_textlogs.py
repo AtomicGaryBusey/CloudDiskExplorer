@@ -8,7 +8,7 @@ import zoneinfo
 
 import pytest
 
-from cdexp import files, ops, textlogs
+from cdexp import files, linuxlogs, ops, textlogs
 from cdexp.index import Index
 
 BRUSSELS = zoneinfo.ZoneInfo("Europe/Brussels")
@@ -709,3 +709,94 @@ def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch
     # declared, so a client can tell this cdexp honours no_kernel (an older one ignores the key and leaves out none)
     from cdexp.gui import server as gui_server
     assert "text-logs-no-kernel" in gui_server.FEATURES
+
+
+@pytest.mark.parametrize("value, host, text, how", [
+    ("10.0.0.5", "10.0.0.5", "", "host"), ("10.0.0.5", "::ffff:10.0.0.5", "", "host"),
+    ("10.0.0.5", None, "client 10.0.0.5:4711] denied", "text"), ("2001:db8::1", None, "[client 2001:db8::1:4711]", "text"), ("10.0.0.5", None, "from 10.0.0.5.", "text"),
+    ("10.0.0.5", "10.0.0.50", "from 10.0.0.50 port 1", None), ("10.0.0.5", None, "110.0.0.5 and 10.0.0.5.7", None),
+    ("2001:DB8:0::1", "2001:db8::1", "", "host"), ("2001:db8::1", None, "2001:db8::1:5 and 2001:db8::12", None),
+    ("Mail.Example", "mail.example", "", "host"), ("mail.example", None, "webmail.example mail.example.org", None)])
+def test_an_address_is_found_whole_as_the_remote_host_or_in_the_text(value, host, text, how):
+    assert textlogs.address_matcher(value)[1](host, text) == how
+
+
+def test_an_apache_error_lines_client_is_its_remote_host():
+    """Only in the brackets Apache itself writes first: a request can put "[client ...]" in the text after them."""
+    head = "[Sat Oct 05 13:17:48.000000 2019] "
+    lines = textlogs.parse(head + "[:error] [pid 1789] [client 10.0.0.5:41888] PHP Notice:  x\n"
+                           + head + "[error] [client 10.0.0.6] File does not exist: /x\n"
+                           + head + "[core:error] [pid 5] AH1: refused [client 10.0.0.7:1] y\n"
+                           + head + "[core:error] [pid 5] [client 2001:db8::1:4711] z\n")
+    assert [ln.kind for ln in lines] == ["apache-error"] * 4
+    assert [ln.fields.get("address") for ln in lines] == ["10.0.0.5", "10.0.0.6", None, None]
+
+
+def test_one_address_across_the_logs_in_time_order(tmp_path, monkeypatch):
+    """--address (the MCP server's round r1224): one attacker's events took three jobs and a merge by hand. Lines of
+    auth.log and Apache's access log and wtmp's and btmp's records, in time order; a line that only names the address
+    in its text is kept, and says so; another address is not taken for it; a logout, which names none, is not here."""
+    at = 1570273200                                                     # 2019-10-05 11:00:00 UTC
+
+    def login(kind, user, host, sec):
+        return linuxlogs.UTMP.pack(kind, 77, b"ssh:notty", b"", user, host, 0, 0, 0, sec, 0, b"")
+
+    contents = {
+        "/var/log/auth.log":
+            b"Oct  5 11:00:10 web sshd[1]: Failed password for root from 10.0.0.5 port 4000 ssh2\n"
+            b"Oct  5 11:00:12 web sshd[1]: message repeated 2 times: [ Failed password for root from 10.0.0.5 port 4000 ssh2]\n"
+            b"Oct  5 11:00:20 web sshd[2]: Failed password for bob from 10.0.0.50 port 4001 ssh2\n"
+            b"Oct  5 11:00:40 web fail2ban[3]: Ban 10.0.0.5\n",
+        "/var/log/apache2/access.log":
+            b'10.0.0.5 - - [05/Oct/2019:11:00:05 +0000] "GET /a HTTP/1.1" 200 5 "-" "x"\n',
+        "/var/log/btmp": login(6, b"root", b"10.0.0.5", at + 11) + login(6, b"bob", b"10.0.0.50", at + 20),
+        "/var/log/wtmp": login(7, b"root", b"10.0.0.5", at + 30) + login(8, b"", b"", at + 35)}
+    folders = ["/", "/var", "/var/log", "/var/log/apache2"]
+    rows = [(f, f.rpartition("/")[0] or ("/" if f != "/" else None), f.rpartition("/")[2], "dir", 0, i, 0)
+            for i, f in enumerate(folders, 1)]
+    rows += [(p, p.rpartition("/")[0], p.rpartition("/")[2], "file", len(c), 10 + i, 0)
+             for i, (p, c) in enumerate(contents.items())]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix.db.execute("UPDATE entries SET mtime = ?", ((at + 60) * 1_000_000_000,))
+    ix._finish({})
+    from cdexp import linuxusers, timezone
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    monkeypatch.setattr(linuxusers, "names", lambda *a: ({0: "root"}, None))
+    monkeypatch.setattr(timezone, "unix", lambda *a: {"name": "UTC"})
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+
+    def run(**opts):
+        result = ops.run_text_logs(session, types.SimpleNamespace(path=None, **opts), lambda m: None)
+        return list(result.rows), result
+
+    out, result = run(address="::ffff:10.0.0.5")
+    assert [(r["file"].rpartition("/")[2], r["line"], r["time"][11:19]) for r in out] == [
+        ("access.log", 1, "11:00:05"), ("auth.log", 1, "11:00:10"), ("btmp", 0, "11:00:11"), ("auth.log", 2, "11:00:12"),
+        ("wtmp", 0, "11:00:30"), ("auth.log", 4, "11:00:40")]
+    assert out[2]["kind"] == "login-record" and out[2]["message"] == "failed login: user root on ssh:notty"
+    assert out[5]["note"] == "names 10.0.0.5 in its text, not as its remote host" and out[0]["note"] is None
+    got = result.summary["address"]
+    assert (got["address"], got["rows"], got["text_only"]) == ("10.0.0.5", 6, 1)
+    assert [(f["file"].rpartition("/")[2], f["rows"], f["events"]) for f in got["by_file"]] == [
+        ("access.log", 1, 1), ("auth.log", 3, 4), ("btmp", 1, 1), ("wtmp", 1, 1)]
+    assert got["users"] == [{"user": "root", "events": 5}] and got["first"][11:19] == "11:00:05"
+    assert "never add their counts together" in result.notes[0]
+    # the time window and --grep hold for the login records too, and nothing found is said
+    assert [r["line"] for r in run(address="10.0.0.5", after="2019-10-05T11:00:11Z", before="2019-10-05T11:00:31Z",
+                                   grep="login|password")[0]] == [0, 2, 0]
+    out, result = run(address="10.9.9.9")
+    assert out == [] and "in none of the logs read" in result.notes[0]
+    # past the cap the rest come as they are read, none lost
+    monkeypatch.setattr(ops, "MAX_ADDRESS_ROWS", 2)
+    out, result = run(address="10.0.0.5")
+    assert len(out) == 6 and result.summary["address"]["past_cap"] == 4
+    for bad in ({"address": "10.0.0.5", "group": True}, {"address": "10.0.0.5", "collapse": True}, {"address": "a b"},
+                {"address": ""}):
+        with pytest.raises(SystemExit, match="--address"):
+            run(**bad)
+    from cdexp.gui import server as gui_server
+
+    assert "text-logs-address" in gui_server.FEATURES

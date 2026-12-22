@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### text-logs --address: one address across every Linux log (2026-12-22)
+
+- **Added:** `text-logs --address ADDRESS` (GUI API `address`, feature `text-logs-address`, and a field in the GUI's form) lists
+  every text log line and login record (wtmp, btmp, lastlog) naming one address, in time order, with counts for each file.
+- An Apache error line's `address` is the client Apache names in it (it was empty).
+
 ### The GUI's Clock changes form checks given times (2026-12-22)
 
 - Analyze ▸ Windows artifacts ▸ Clock changes… has a field for `--check-time`'s times, one per line; the results say for each

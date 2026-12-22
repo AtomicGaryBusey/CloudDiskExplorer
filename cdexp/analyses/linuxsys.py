@@ -16,6 +16,7 @@ import collections
 import datetime
 import fnmatch
 import io
+import types
 import uuid
 from ..ops import (COLLAPSE_NUMBER, INSTALLS_COLUMNS, INSTALL_FILES_COLUMNS, LOGIN_COLUMNS, LOGIN_DEFAULT, LOGIN_EVENTS, LOGIN_FOLDERS, MAX_FAILED_PAIRS, MAX_GREP, MAX_MIRC_SESSIONS, MIRC_TOP_SPEAKERS, PERSISTENCE_COLUMNS, Result, TEXT_LOG_COLUMNS, TEXT_LOG_FOLDERS, TEXT_LOG_NAMES, _csv_line, _jsonl, _ns_text, _simple_result)
 
@@ -515,6 +516,11 @@ def run_text_logs(session, opts, log) -> Result:
     after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
     pattern = getattr(opts, "grep", None)
     no_kernel = bool(getattr(opts, "no_kernel", False))
+    wanted = getattr(opts, "address", None)
+    try:
+        wanted, names_it = textlogs.address_matcher(wanted) if wanted is not None else (None, None)
+    except ValueError as exc:
+        raise SystemExit(f"--address: {exc}")
     if pattern and len(pattern) > MAX_GREP:
         raise SystemExit(f"--grep: at most {MAX_GREP} characters")
     try:
@@ -724,6 +730,9 @@ def run_text_logs(session, opts, log) -> Result:
                         counts["continued"] = counts.get("continued", 0) + 1
                 else:
                     last = ln
+                how = names_it((ln.fields or {}).get("address"), ln.text) if names_it else None
+                if names_it and how is None:
+                    continue
                 if grep is not None and not grep.search(ln.text):
                     continue
                 if (after is not None or before is not None) and ln.time_ns is None:
@@ -771,8 +780,8 @@ def run_text_logs(session, opts, log) -> Result:
                        "repeated": f.get("repeated"), "collapsed": None, "last_time": None,
                        # said in words too, where a reader of the row looks (the cdexp MCP server's round 37)
                        "note": "; ".join(filter(None, [
-                           _continuation_note(ln) if ln.kind == "continuation" else None, ln.note,
-                           kernel_note])) or None}
+                           _continuation_note(ln) if ln.kind == "continuation" else None, ln.note, kernel_note,
+                           f"names {wanted} in its text, not as its remote host" if how == "text" else None])) or None}
         result.summary.update(counts, problems=len(problems))
         if counts.get("kernel_left_out") or counts.get("kernel_tagged_kept"):
             result.notes.append(
@@ -856,12 +865,110 @@ def run_text_logs(session, opts, log) -> Result:
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
+    if wanted is not None and (getattr(opts, "collapse", False) or getattr(opts, "group", False)):
+        raise SystemExit("--address gives every line in time order: not with --collapse or --group")
     if getattr(opts, "collapse", False) and getattr(opts, "group", False):
         raise SystemExit("give --collapse (runs of lines one after another) or --group (alike lines anywhere in a "
                          "file), not both")
+    if wanted is not None:
+        rows = _one_address(rows, session, wanted, names_it, (after, before, grep), bool(getattr(opts, "path", None)), log)
     return _simple_result("text-logs", TEXT_LOG_COLUMNS,
                           _collapsed(rows) if getattr(opts, "collapse", False) else
                           _grouped(rows) if getattr(opts, "group", False) else rows)
+
+
+def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_given: bool, log):
+    """text-logs --address: the text logs' lines naming one address and the login records (wtmp, btmp, utmp, lastlog,
+    lastlog2) from it, as one list in time order, and summary.address (the MCP server's round r1224: one attacker's
+    events took three jobs and a merge by hand)."""
+    after, before, grep = kept_by
+
+    def logins(result):
+        told = _ops.run_logins(session, types.SimpleNamespace(path=None, remote=False), log)
+        for r in told.rows:
+            if names_it(r["host"], "") is None and names_it(r["address"], "") is None:
+                continue
+            message = f"{r['event'] or r['type']}: user {r['user'] or '?'} on {r['line'] or '?'}"
+            if grep is not None and not grep.search(message):
+                continue
+            ns = cli._when(r["time"]) if r["time"] else None
+            if (after is not None or before is not None) and ns is None or after is not None and ns < after or \
+                    before is not None and ns >= before:
+                continue
+            row = dict.fromkeys(TEXT_LOG_COLUMNS)
+            row.update(file=r["file"], line=r["record"], time=r["time"], time_from="this line" if r["time"] else None,
+                       year_from="the record's own time" if r["time"] else None, kind="login-record", pid=r["pid"],
+                       address=r["address"] or r["host"], user=r["user"], message=message, note=r["note"])
+            yield row
+        failed = told.summary.get("problems") or 0
+        result.notes.extend(told.notes[-failed:] if failed else [])
+
+    def wrapped(result):
+        files_seen: dict = {}           # file -> [rows, events, first, last]
+        users: collections.Counter = collections.Counter()
+        text_only = [0]
+
+        def counted():
+            for row in rows(result):
+                yield row
+            if not paths_given:
+                yield from logins(result)
+
+        def tallied():
+            for row in counted():
+                n = row["repeated"] or 1
+                got = files_seen.setdefault(row["file"], [0, 0, None, None])
+                got[0] += 1
+                got[1] += n
+                if row["time"]:
+                    got[2] = min(filter(None, (got[2], row["time"])))
+                    got[3] = max(filter(None, (got[3], row["time"])))
+                if "in its text, not as its remote host" in (row["note"] or ""):
+                    text_only[0] += 1           # its user is not known to have come from the address
+                elif row["user"] and (len(users) < MAX_FAILED_PAIRS or row["user"] in users):
+                    users[row["user"]] += n
+                yield row
+
+        def in_order(held):
+            return sorted(held, key=lambda r: (r["time"] or r["time_after"] or "~", r["file"], r["line"]))
+
+        held, past = [], 0
+        for row in tallied():
+            if held is None:
+                past += 1
+                yield row
+                continue
+            held.append(row)
+            if len(held) >= _ops.MAX_ADDRESS_ROWS:
+                yield from in_order(held)
+                held = None
+        yield from in_order(held or [])
+        times = [t for got in files_seen.values() for t in got[2:] if t]
+        result.summary["address"] = {
+            "address": wanted, "rows": sum(g[0] for g in files_seen.values()),
+            "first": min(times, default=None), "last": max(times, default=None),
+            "text_only": text_only[0],
+            "by_file": [{"file": path, "rows": g[0], "events": g[1], "first": g[2], "last": g[3]}
+                        for path, g in sorted(files_seen.items())],
+            "users": [{"user": u, "events": n} for u, n in users.most_common(50)]}
+        said = [f"--address {cli._printable(wanted)}: " + ("; ".join(
+            f"{cli._printable(path)} {g[1]} event(s) in {g[0]} row(s), {g[2] or 'no time'} to {g[3] or 'no time'}"
+            for path, g in sorted(files_seen.items())) or "in none of the logs read")
+            + ", in time order (summary.address). Files overlap: sshd's failed login is a line of auth.log and a record "
+              "of btmp, so never add their counts together. A logout record names no address, so none is here (logins "
+              "lists them)"]
+        if paths_given:
+            said.append("--address: only the PATHs given were read, not the login records (wtmp, btmp): give no PATH "
+                        "for both")
+        if text_only[0]:
+            said.append(f"--address: {text_only[0]} row(s) only name it in their text (each one's note says so): what "
+                        f"they say of it is to be read, not that it connected")
+        if past:
+            result.summary["address"]["past_cap"] = past
+            said.append(f"--address: past the first {_ops.MAX_ADDRESS_ROWS} rows, {past} more are given as they come, "
+                        f"not in time order")
+        result.notes[:0] = said
+    return wrapped
 
 
 def _grouped(rows):

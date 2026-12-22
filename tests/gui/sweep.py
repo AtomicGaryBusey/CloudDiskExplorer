@@ -1274,6 +1274,29 @@ class Sweep:
         page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
         page.wait_for_timeout(400)
 
+    def log_address(self, page):
+        """Text logs' form sends the address typed in it: the results' first message is about that address."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Text logs (mIRC)…").first.click()
+        page.wait_for_timeout(700)
+        field = page.get_by_role("dialog").get_by_label("Address (--address)")
+        if field.count() == 0:
+            self.record("artifact-forms", "Text logs has a field for one address", False, "no field")
+            page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
+            return
+        field.fill(" 192.0.2.7 ")
+        self.shot(page, "text-logs-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        found = page.locator(".results-message", has_text="--address 192.0.2.7: ")
+        try:
+            found.first.wait_for(timeout=60000)
+        except Exception:
+            pass                                             # recorded as the failure below
+        self.shot(page, "text-logs-results")
+        self.record("artifact-forms", "Text logs reads the logs for the address typed in its form", found.count() > 0)
+
     def clock_times(self, page):
         """Clock changes checks the times typed in its dialog, one per line, and its results answer each."""
         self.open_analyze(page)
@@ -1447,6 +1470,7 @@ class Sweep:
         self.open_volume(page, "meta")
         self.browser_clock_box(page, "meta", True)
         self.clock_times(page)
+        self.log_address(page)
 
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded

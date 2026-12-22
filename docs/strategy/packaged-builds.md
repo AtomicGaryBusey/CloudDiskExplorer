@@ -98,7 +98,7 @@ Python 3.13). The workflow itself has not run yet: it needs a release tag that h
 |---|---|
 | A paid Apple Developer account | The owner has one |
 | A Developer ID Application identity, which signs the programs inside the package | In the login keychain (`security find-identity -v` lists it) |
-| A Developer ID Installer identity, which signs the `.pkg` itself | **Not there yet:** the owner creates it (Xcode > Settings > Accounts > Manage Certificates, or the developer site) |
+| A Developer ID Installer identity, which signs the `.pkg` itself | **There since 2026-12-22**, in the owner's login keychain (expires 2028-01-21). Made on the developer site: Xcode refused it to the Account Holder of an individual membership, whom it showed as Admin |
 | A stored notarization credential | A `notarytool` keychain profile exists from the owner's other project. Its name is not written here; the release step takes it as an option |
 | The hardened runtime and a secure timestamp on every Mach-O file | In `tools/package.py`, not run yet: `codesign --options runtime --timestamp`, with no exceptions to the runtime (cdexp loads only the package's libraries and the system's) |
 
@@ -176,8 +176,8 @@ unpacked.
   SSH and GPG keys > New SSH key > Key type "Signing Key"; fingerprint
   `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU`), as docs/releasing.md describes.
 - **macOS:** a `.pkg` installer, signed and notarized with the owner's Developer ID.
-  - **The Installer certificate:** the owner creates a Developer ID Installer certificate (the answer of
-    2026-12-04). A `.pkg` is signed with that kind, and this Mac has none yet.
+  - **The Installer certificate:** a Developer ID Installer certificate (the answer of 2026-12-04), which a
+    `.pkg` is signed with. It is in the owner's login keychain since 2026-12-22.
   - **Who runs the signing:** the owner, with the agent watching. An agent runs `codesign`, `productsign` or
     `notarytool` only while the owner is present and has said so for that run: never on its own, and never from a
     scheduled check-in.
