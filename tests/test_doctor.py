@@ -214,3 +214,21 @@ def test_doctor_exits_1_when_a_required_library_is_missing(monkeypatch, capsys):
     monkeypatch.setattr(doctor, "failed", lambda findings: False)
     assert cli.main(["doctor"]) is None                      # all there: no exit, as before
     capsys.readouterr()
+
+
+def test_a_required_library_that_does_not_load_is_missing(monkeypatch):
+    """Found with the Linux package (2026-12-21): on Ubuntu 20.04 cryptography's compiled part asked for a newer libc,
+    so no command ran, and doctor, which only looked whether it was installed, said it was fine."""
+    from cdexp import doctor
+
+    monkeypatch.setattr(doctor, "_core_requirements", lambda: ["cryptography", "requests"])
+
+    def importer(name):
+        if name == "cryptography.hazmat.bindings._rust":
+            raise ImportError("version `GLIBC_2.33' not found")
+        return __import__(name)
+    by_name = {f["item"]: f for f in doctor.library_findings(importer=importer)}
+    broken = by_name["cryptography"]
+    assert broken["status"] == doctor.MISSING and "does not load" in str(broken) and "GLIBC_2.33" in str(broken)
+    assert by_name["requests"]["status"] == doctor.OK
+    assert {f["item"]: f for f in doctor.library_findings()}["cryptography"]["status"] == doctor.OK

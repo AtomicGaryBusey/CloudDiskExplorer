@@ -100,6 +100,10 @@ def python_findings(speed: float | None = None) -> list[dict]:
     return found
 
 
+# The required libraries with compiled code, and the module that loads it
+NATIVE = {"cryptography": "cryptography.hazmat.bindings._rust"}
+
+
 def _core_requirements() -> list[str]:
     """The distributions cdexp needs, from its installed metadata (requirements with no extra)."""
     try:
@@ -127,9 +131,16 @@ def library_findings(importer=importlib.import_module, arm64: bool | None = None
                               "cannot be listed"))
     for name in core:
         try:
-            found.append(_finding("libraries", name, OK, importlib.metadata.version(name)))
+            version = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             found.append(_finding("libraries", name, MISSING, None, "required: reinstall cdexp (pip install -e .)"))
+            continue
+        try:                                    # installed is not enough: on a system too old for its build it is there
+            if name in NATIVE:                  # and does not load, and no command that needs it runs
+                importer(NATIVE[name])
+            found.append(_finding("libraries", name, OK, version))
+        except Exception as exc:
+            found.append(_finding("libraries", name, MISSING, version, f"required: it is installed and does not load: {exc}"))
     arm64 = _windows_arm64() if arm64 is None else arm64
     stdlib_zstd = sys.version_info >= (3, 14) if stdlib_zstd is None else stdlib_zstd
     for extra, (modules, loses) in EXTRAS.items():
