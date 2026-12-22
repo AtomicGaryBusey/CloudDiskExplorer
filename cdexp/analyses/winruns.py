@@ -604,7 +604,7 @@ def run_clock_changes(session, opts, log) -> Result:
     def rows(result):
         import bisect
 
-        found = large = 0
+        found = large = seconds = 0
         capped = False
         changes: list = []
         events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
@@ -625,9 +625,13 @@ def run_clock_changes(session, opts, log) -> Result:
             # ones that show a stretch run again, and a stretch would read as not run again (the commit security review)
             written[row["path"]] = [(rec.record, ns(rec.time_created)) for rec in records
                                     if rec.time_created is not None]
+            before = None
             for rec in records:
                 key = ((rec.provider or "").lower(), rec.event_id)
-                if key in WINDOW_EVENTS and rec.time_created is not None:
+                second, before = evtx.second_of_logon(rec, before), rec     # one logon's second record: not a logon more
+                if second:
+                    seconds += rec.time_created is not None
+                elif key in WINDOW_EVENTS and rec.time_created is not None:
                     if len(events) < _ops.MAX_WINDOW_EVENTS:
                         events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id, row["path"],
                                        rec.record))
@@ -1126,7 +1130,9 @@ def run_clock_changes(session, opts, log) -> Result:
                                 f"large jump's window (events_in_window): set back, the clock ran those times twice, so "
                                 f"such an event may come from before or after the change; set forward, it never "
                                 f"showed them, so the event was logged on the clock before the change, or, where "
-                                f"already_past_old counts records, in an earlier session on the right clock")
+                                f"already_past_old counts records, in an earlier session on the right clock"
+                                + (f". A logon Windows logged twice, for its two sessions, counts once ({seconds} second "
+                                   f"record(s) in these logs; evtx's linked_logon)" if seconds else ""))
         if large:
             result.notes.append("wrong_since, for a clock set back: when it had gone fast, if the change set it right: "
                                 "the last boot logged before it, or the last large change before it (an inference). "

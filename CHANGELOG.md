@@ -5,6 +5,9 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### clock-changes: a logon with two records is one event (2026-12-22)
+- **Fixed:** `events_in_window` and `summary.events_in_windows` counted both 4624 records of a logon with two sessions.
+
 ### evtx: the two records of one logon name each other (r1224, 2026-12-22)
 - **Added:** a `linked_logon` column. Windows can give one logon two sessions, as it does an administrator's, and logs a
   4624 event for each; each row names the other, and a note says to count the pair once.

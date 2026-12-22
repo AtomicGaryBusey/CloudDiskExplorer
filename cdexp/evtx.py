@@ -665,6 +665,15 @@ def linked_logon(record: Record, before: Record | None, after: Record | None) ->
     return None
 
 
+def second_of_logon(record: Record, before: Record | None) -> bool:
+    """Whether `record` is a 4624 for the same logon as the record read just before it (linked_logon)."""
+    fields, first = _logon_session(record), _logon_session(before)
+    if fields is None or first is None:
+        return False
+    named = _given(fields.get("TargetLinkedLogonId"))
+    return named == _given(first.get("TargetLogonId")) if named is not None else _same_logon(record, fields, before)
+
+
 def with_linked_logon(records):
     """(record, linked_logon of it) of each record, in order, holding one record back to see the one after it."""
     before = held = None

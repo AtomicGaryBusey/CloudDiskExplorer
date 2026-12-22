@@ -71,6 +71,34 @@ def test_logons_and_shutdowns_inside_a_jumps_window_are_flagged(monkeypatch):
     assert result.summary["events_in_windows"] == 2                            # each event once
 
 
+def test_a_logon_with_two_records_is_one_event_in_a_jumps_window(monkeypatch):
+    """Windows logs a 4624 for each of the two sessions of one logon: events_in_window listed and counted both."""
+    def at(hour, second=0):
+        return datetime.datetime(2015, 3, 23, hour, 0, second, tzinfo=UTC)
+
+    def logon(n, own, when, **more):
+        return evtx.Record(record=n, time_created=when, event_id=4624, level=0, channel=None, computer=None,
+                           provider="Microsoft-Windows-Security-Auditing", user_sid=None, chunk=0, data={
+                               "TargetUserName": "informant", "TargetDomainName": "PC", "LogonType": 2,
+                               "ProcessId": "0x194", "TargetLogonId": own, **more})
+    security = [logon(5, "0xa", at(10)), logon(6, "0xb", at(10)),               # one logon, before Windows 10
+                logon(7, "0xc", at(11), TargetLinkedLogonId="0xd"),             # one logon, Windows 10
+                logon(8, "0xd", at(11, 1), TargetLinkedLogonId="0xc"),
+                logon(9, "0xe", at(11, 2), TargetLinkedLogonId="0x0")]          # a logon of its own
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": [
+                _rec(1, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(12), "NewTime": at(9)})],
+            "/Windows/System32/winevt/Logs/Security.evtx": security}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    row = next(r for r in result.rows if r["events_in_window"])
+    assert row["events_in_window"].startswith("3: ") and row["events_in_window"].count("logon (4624)") == 3
+    list(result.rows)
+    assert result.summary["events_in_windows"] == 3
+    assert any("counts once (2 second record(s)" in n for n in result.notes)
+
+
 def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
     """The commit security review: each jump scanned every event (changes x events), and events past the cap were
     dropped silently. 3,000 jumps over 50,000 events finish at once now, and a cap reached is a note."""
