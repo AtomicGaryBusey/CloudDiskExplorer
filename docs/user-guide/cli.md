@@ -3224,8 +3224,25 @@ disc itself.
 ### clock-changes
 
 ```
-cdexp clock-changes [-v VOLUME] [--format csv|json] [-o FILE] DISK
+cdexp clock-changes [-v VOLUME] [--check-time TIME]... [--format csv|json] [-o FILE] DISK
 ```
+
+`--check-time` (repeatable, at most 200) says of a time from anywhere (a registry key's, a file's, a mail's) whether this
+Windows wrote it on a wrong clock, by the rules `--clock-corrected` follows. The time is ISO 8601, read as UTC unless it
+gives an offset. The answers are the first messages, and `summary.checked_times` (each `time` as given, `utc`, `verdict`,
+`corrected`, `note`). The verdicts:
+
+| Verdict | Meaning |
+|---|---|
+| `corrected` | on a clock a logged change set right; `corrected` is the time without that error |
+| `ambiguous` | the clock ran that stretch twice, so the time may be right or wrong; not corrected |
+| `inferred` | in a stretch only the logs' record order shows, with no change logged; not corrected |
+| `measured` | in an inner image's last session: the offset at its shutdown, offered in `note` |
+| `estimated` | in a session with no correction logged: the other sessions' offset, offered in `note` |
+| `not_known` | nothing covers the time, and this volume's clock was off elsewhere |
+| `no_wrong_clock_shown` | the logs show no wrong clock at all, which does not prove it was right |
+
+Only a time this Windows wrote can be judged so: not one from another machine, such as a mail server's.
 
 Each change of the system clock Windows logged: the System log's Kernel-General event 1 (old time, new time, reason)
 and the Security log's event 4616 (also the process and account that changed it). `jump_seconds` is new minus old;

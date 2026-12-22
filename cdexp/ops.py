@@ -1285,12 +1285,13 @@ def diff_order(a, b) -> dict:
 TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}
 
 
-def measured_session(session, log=lambda message: None) -> dict | None:
+def measured_session(session, log=lambda message: None, changes=None) -> dict | None:
     """For an inner image (a virtual disk inside another source) whose guest logged a boot and recorded a shutdown:
     the last session, from that boot (or from the last time the clock was set in it: before that it ran on another
     clock) to the shutdown, and guest_clock's offset for it (the guest's ShutdownTime less
     the host file's last write). An anchor for that one session, offered beside its times, never applied (the
-    owner's choice of 2026-12-17, on the MCP server's round r1217). None otherwise."""
+    owner's choice of 2026-12-17, on the MCP server's round r1217). None otherwise. `changes`: a clock-changes
+    Result whose rows were read, to read none again."""
     from . import winsys
 
     source = getattr(session, "source", None)
@@ -1300,7 +1301,7 @@ def measured_session(session, log=lambda message: None) -> dict | None:
     try:
         found = winsys.find_system(session.volume, session.disk, session.index)
         shutdown = next((f.get("shutdown_time") for f in found if f.get("shutdown_time") is not None), None)
-        changes = run_clock_changes(session, None, log)
+        changes = changes or run_clock_changes(session, None, log)
         collections.deque(changes.rows, maxlen=0)       # the summary is filled as the rows are read
         last = changes.summary.get("last_session") or {}
     except Exception:
@@ -1338,14 +1339,14 @@ def measured_note(measured: dict | None, ns) -> str | None:
             f"{_ns_text(ns - measured['offset_ns'])} if that offset held the whole session")
 
 
-def clock_windows(session, log=lambda message: None, sessions_out: list | None = None) -> list[dict]:
+def clock_windows(session, log=lambda message: None, sessions_out: list | None = None, changes=None) -> list[dict]:
     """The stretches of time this volume's Windows wrote on a clock a large change later set back (clock-changes'
     wrong_since to old_time), each with its error and its part the clock ran twice. A clock e seconds fast wrote
     W = real + e from `since` to `old`; after the change it ran from old - e again, and where the log shows it reached
     that stretch again (logged_again), a time there may be either: it is not corrected. One change both logs record
     is one stretch."""
     windows: dict = {}
-    changes = run_clock_changes(session, None, log)
+    changes = changes or run_clock_changes(session, None, log)
     for change in changes.rows:
         if change.get("logged") is None and str(change.get("source") or "").startswith("no change logged") \
                 and change.get("old_time") and change.get("new_time"):
@@ -1417,6 +1418,50 @@ def clock_fix(windows: list, ns):
                 return None, f"may be on a clock {w['error'] / 1e9:+.0f} s off, then {_ns_text(ns - w['error'])}"
             return ns - w["error"], f"{-w['error'] / 1e9:+.0f} s (clock change, record {w['record']})"
     return ns, None
+
+
+MAX_CHECK_TIMES = 200
+
+
+def check_times(session, times: list, result, log=lambda message: None) -> list[dict]:
+    """Each of `times` (as given, with its UTC ns) against the clock changes in `result` (a clock-changes Result
+    whose rows were read), by the rules --clock-corrected follows: {time, utc, verdict, corrected, note}. For a time
+    no command corrects: a registry key's, a file's, a mail's (the MCP server's round r1224). `corrected` only for the
+    verdict `corrected`: what is measured or estimated is offered in the note, never applied."""
+    estimates: list = []
+    windows = clock_windows(session, log, estimates, changes=result)
+    unknown = clock_unknown(windows)
+    measured = measured_session(session, log, changes=result)
+    out = []
+    for given, ns in times:
+        fixed, said = clock_fix(windows, ns)
+        corrected = None
+        if said and fixed is not None:
+            verdict, note, corrected = "corrected", said, _ns_text(fixed)
+        elif said:
+            # the window clock_fix answered by: the first that holds the time
+            first = next(w for w in windows if w["since"] <= ns <= w["old"])
+            verdict, note = "inferred" if first.get("inferred") else "ambiguous", said
+        elif note := measured_note(measured, ns):
+            verdict = "measured"
+        elif note := estimated_note(estimates, ns):
+            verdict = "estimated"
+        elif unknown:
+            verdict, note = "not_known", unknown
+        else:
+            verdict = "no_wrong_clock_shown"
+            note = ("no change logged or inferred shows this volume's clock off by more than "
+                    f"{CLOCK_JUMP} s: not proof that it was right")
+        out.append({"time": given, "utc": _ns_text(ns), "verdict": verdict, "corrected": corrected, "note": note})
+    return out
+
+
+def times_to_check(values) -> list[tuple[str, int]]:
+    """clock-changes' check_times as given and as UTC ns, refused before anything is read."""
+    values = list(values or [])
+    if len(values) > MAX_CHECK_TIMES:
+        raise SystemExit(f"at most {MAX_CHECK_TIMES} times to check at once ({len(values)} given)")
+    return [(value, cli._when(value)) for value in values]
 
 
 def clock_unknown(windows: list) -> str | None:

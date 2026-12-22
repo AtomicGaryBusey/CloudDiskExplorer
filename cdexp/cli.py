@@ -7912,6 +7912,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("clock-changes", cmd_clock_changes, "each change of the system clock Windows logged (System's "
                                                          "Kernel-General 1, Security's 4616): old and new time, the "
                                                          "jump, the reason or process; large jumps flagged")
+    p.add_argument("--check-time", dest="check_times", action="append", metavar="TIME",
+                   help="say whether this time (ISO 8601, UTC unless it says otherwise) was written on a wrong clock, by "
+                        "the rules --clock-corrected follows (repeatable, at most 200)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

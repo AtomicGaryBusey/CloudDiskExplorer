@@ -648,6 +648,7 @@ def run_clock_changes(session, opts, log) -> Result:
 
     from .. import evtx
 
+    asked = _ops.times_to_check(getattr(opts, "check_times", None))
     index = session.index
     wanted = {("microsoft-windows-kernel-general", 1): "System log, Kernel-General 1",
               ("microsoft-windows-security-auditing", 4616): "Security log, 4616"}
@@ -1333,4 +1334,18 @@ def run_clock_changes(session, opts, log) -> Result:
                             f"hours; Windows Time's corrections are seconds")
         result.notes.extend(problems)
 
-    return _simple_result("clock-changes", CLOCK_COLUMNS, rows)
+    result = _simple_result("clock-changes", CLOCK_COLUMNS, rows)
+    if asked:
+        read = result.rows
+
+        def then_checked():
+            kept = list(read)
+            # before the last row is given, so that a reader of the rows alone has them too
+            done = Result("clock-changes", [], kept, {}, result.summary)
+            checked = result.summary["checked_times"] = _ops.check_times(session, asked, done, log)
+            result.notes[:0] = [f"checked: {cli._printable(c['time'])}: {c['verdict']}"
+                                + (f", {c['corrected']}" if c["corrected"] else "") + f" ({c['note']})"
+                                for c in checked]
+            yield from kept
+        result.rows = then_checked()
+    return result

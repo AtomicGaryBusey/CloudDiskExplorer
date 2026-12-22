@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### clock-changes --check-time: was this time written on a wrong clock? (2026-12-22)
+- **Added:** `--check-time TIME` (GUI API `check_times`, feature `clock-changes-check-times`) judges up to 200 times from
+  any source by the rules `--clock-corrected` follows, each with a fixed verdict.
+
 ### clock-changes: steps back that are no clock change (2026-12-22)
 - **Fixed:** at a boot, the event log service writes the session before's last records after its own start. That order was
   read as the clock set back with no change logged, and the session before as run fast. Such steps are now listed as

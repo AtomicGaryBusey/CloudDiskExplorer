@@ -161,6 +161,19 @@ def test_bad_options_and_errors_use_the_cli_messages(gui):
     assert response.status == 401
 
 
+def test_clock_changes_checks_the_times_asked_for(gui):
+    """check_times (the MCP server's round r1224): refused before a job starts, and answered in the summary."""
+    label = quote(_label(gui, "ntfs-slack"), safe="")
+    for bad in ("2012-07-02T19:30:00Z", ["yesterday"], [1], ["2012-07-02T19:30:00Z"] * 201):
+        response, raw = gui.request("POST", f"/api/disks/ntfs-slack/volumes/{label}/analysis/clock-changes",
+                                    {"check_times": bad})
+        assert response.status == 400 and b"check_times" in raw, bad
+    job = _run(gui, "ntfs-slack", "clock-changes", {"check_times": ["2012-07-02T19:30:00Z"]})
+    assert job["status"] == "done", job
+    (checked,) = job["summary"]["checked_times"]
+    assert checked["verdict"] == "no_wrong_clock_shown" and checked["corrected"] is None
+
+
 def test_diff_and_pageranges(gui, images):
     job = _run(gui, "ntfs-slack", "diff", {"other_disk": "history", "other_volume": _label(gui, "history"),
                                            "only": ["added"]})

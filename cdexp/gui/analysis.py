@@ -88,7 +88,7 @@ KINDS = {
     "webapps": (None, {"format": "csv", "output": None}),
     "crypto-inventory": (None, {"format": "csv", "output": None}),
     "zfs-history": (("zfs",), {"format": "csv", "output": None}),
-    "clock-changes": (None, {"format": "csv", "output": None}),
+    "clock-changes": (None, {"check_times": None, "format": "csv", "output": None}),
     "burns": (("ntfs",), {"format": "csv", "output": None}),
     "launched": (None, {"format": "csv", "output": None}),
     "forte-agent": (None, {"format": "csv", "output": None}),
@@ -379,6 +379,12 @@ class Analyses:
             if not isinstance(body.get("free_only", False), bool):
                 raise ApiError(400, "free_only must be true or false", "bad_request")
             opts.update(out=out, types=types, free_only=body.get("free_only") is True, photorec=None)
+        elif kind == "clock-changes":
+            opts["check_times"] = strings("check_times")
+            try:
+                ops.times_to_check(opts["check_times"])
+            except SystemExit as exc:
+                raise ApiError(400, f"check_times: {exc}", "bad_request")
         elif kind == "check-archive":
             opts.update(path=text("path"), all=bool(body.get("all", True)))   # path: an archive file in the volume
         elif kind == "check-times":

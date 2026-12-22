@@ -6,6 +6,8 @@ import datetime
 import time
 import types
 
+import pytest
+
 from cdexp import cli, evtx, ops
 
 UTC = datetime.timezone.utc
@@ -1255,3 +1257,61 @@ def test_a_change_logged_before_a_step_does_not_explain_it(monkeypatch, tmp_path
         result = ops.run_clock_changes(_clock_session(monkeypatch, tmp_path / str(n), logs), None, lambda m: None)
         assert [r["source"][:16] for r in result.rows if r["logged"] is None] == ["no change logged"], n
         assert result.summary["unlogged_steps"] == 1
+
+
+def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
+    """The MCP server's round r1224 (section 4a, item 6): which of the times a report is about to state were written
+    on a wrong clock, for times no clock_corrected covers (the registry's, a file's, mail's): a fixed verdict each."""
+    def at(day, hour, minute=0):
+        return datetime.datetime(2012, 7, day, hour, minute, tzinfo=UTC)
+
+    def boot(n, when):
+        return _clock_record(n, "EventLog", 6005, when)
+
+    def change(n, old, new):
+        return _clock_record(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
+
+    def plain(n, when):
+        return _clock_record(n, "Service Control Manager", 7036, when)
+    # two sessions 3 h fast and set right, the second's clock running its stretch again; one with no correction;
+    # one set back with no change logged
+    records = [boot(1, at(2, 19)), change(2, at(2, 20), at(2, 17)),
+               boot(3, at(4, 19)), change(4, at(4, 20), at(4, 17)), plain(5, at(4, 19, 30)),
+               boot(6, at(6, 12)), plain(7, at(6, 13)),
+               boot(8, at(8, 12)), plain(9, at(8, 14)), plain(10, at(8, 13))]
+
+    def run(records, times, folder):
+        (tmp_path / folder).mkdir()
+        session = _clock_session(monkeypatch, tmp_path / folder, {"System": records})
+        result = ops.run_clock_changes(session, types.SimpleNamespace(check_times=times), lambda m: None)
+        rows = list(result.rows)
+        assert len(rows) == len(list(ops.run_clock_changes(session, None, lambda m: None).rows))
+        return result, result.summary["checked_times"]
+    asked = ["2012-07-02T19:30:00Z", "2012-07-02T21:30:00+02:00", "2012-07-04T19:45:00Z", "2012-07-08T13:30:00Z",
+             "2012-07-06T12:30:00Z", "2012-06-01T00:00:00Z"]
+    result, checked = run(records, asked, "a")
+    assert [c["verdict"] for c in checked] == ["corrected", "corrected", "ambiguous", "inferred", "estimated", "not_known"]
+    assert [c["time"] for c in checked] == asked and checked[1]["utc"] == checked[0]["utc"]
+    assert checked[0]["corrected"].startswith("2012-07-02T16:30:00") and "record 2" in checked[0]["note"]
+    assert all(c["corrected"] is None and c["note"] for c in checked[2:])
+    assert result.notes[0].startswith("checked: 2012-07-02T19:30:00Z: corrected, 2012-07-02T16:30:00")
+    # the same answers clock_corrected gives a row
+    rows = [{"time": t} for t in asked]
+    session = _clock_session(monkeypatch, tmp_path, {"System": records})
+    session.source = "/plain.E01"
+    done = types.SimpleNamespace(summary={}, notes=[])
+    corrected = list(ops.clock_corrected(session, rows, ("time",), done, lambda m: None, "x"))
+    assert [bool(r["time_corrected"]) for r in corrected] == [c["verdict"] == "corrected" for c in checked]
+    assert all(c["note"] in r["clock_note"] for c, r in zip(checked, corrected))
+    # an inner image's last session is measured; a volume whose logs show no wrong clock says only that
+    monkeypatch.setattr(ops, "measured_session", lambda session, log=None, changes=None: {
+        "from": 0, "until": 2 * 10**18, "offset_ns": 3 * 10**9, "said": "guest_clock"})
+    assert [c["verdict"] for c in run(records, asked[-1:], "b")[1]] == ["measured"]
+    monkeypatch.setattr(ops, "measured_session", lambda session, log=None, changes=None: None)
+    (none,) = run([boot(1, at(2, 19)), plain(2, at(2, 20))], asked[:1], "c")[1]
+    assert none["verdict"] == "no_wrong_clock_shown" and "not proof" in none["note"]
+    # refused before a log is read
+    for bad in (["yesterday"], asked[:1] * 201):
+        with pytest.raises(SystemExit):
+            ops.run_clock_changes(None, types.SimpleNamespace(check_times=bad), None)
+    assert "checked_times" not in ops.run_clock_changes(session, None, lambda m: None).summary
