@@ -47,8 +47,6 @@ In the GUI, the main window works with the keyboard, but for the limitations bel
 ## Known limitations
 
 - **Screen readers:** not tested, as said above. Expect rough edges, and please report them.
-- **Tabs:** each open tab's Close button sits inside the list of tabs, so a screen reader may count or announce the tabs
-  oddly. Both can be reached with Tab.
 - **Zoom:** at 200% the whole window scrolls in both directions, and only a few rows of the file list show at a time.
   Moving the pane dividers, or closing Properties and Activities, gives the list more room. At 400% it is hard to use.
 - **Wider text spacing** cuts the end off some dates in the file list. Widen the column (Shift+Right on its heading), or

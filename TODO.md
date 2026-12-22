@@ -13,7 +13,8 @@ and an order.
 - [x] Select several separate files with the keyboard (Ctrl or Cmd with the arrows to move, Space to add or remove).
   Done 2026-12-22.
 - [x] The current row follows the selected file when the list is sorted: Enter opened another file. Done 2026-12-22.
-- [ ] The Close buttons out of the tab list's ARIA role, or Delete on a tab to close it.
+- [x] The Close buttons out of the tab list's ARIA role, the arrow keys between tabs, and Delete to close one.
+  Done 2026-12-22.
 - [ ] Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
 - [ ] Date columns wide enough for wider text spacing.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site

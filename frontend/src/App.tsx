@@ -64,6 +64,9 @@ function useDarkMode() {
   return dark;
 }
 
+// An id may hold no space where aria-owns and the like name it, and a disk's name may
+const tabDomId = (id: string) => `tab-${encodeURIComponent(id)}`;
+
 function Splitter({ direction, onDrag, label, value, min, max }: {
   direction: "v" | "h";
   onDrag: (delta: number) => void;
@@ -340,6 +343,29 @@ function Explorer() {
       if (id === activeId) setActiveId(rest[Math.min(index, rest.length - 1)]?.id ?? null);
       return rest;
     });
+  };
+
+  // The tab strip by keyboard, as the ARIA tabs pattern has it: one Tab stop, the arrows, Home and End move between
+  // the tabs, and Delete closes one. The focus then goes to the tab shown, not back to the top of the page.
+  const focusTab = useRef(false);
+  useEffect(() => {
+    if (!focusTab.current) return;
+    focusTab.current = false;
+    if (activeId) document.getElementById(tabDomId(activeId))?.focus();
+  }, [activeId, tabs]);
+  const onTabKey = (e: React.KeyboardEvent, index: number) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;      // Alt+Left is Back
+    const n = tabs.length;
+    const to = ({ ArrowLeft: (index + n - 1) % n, ArrowRight: (index + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key];
+    if (to === undefined && e.key !== "Delete") return;
+    e.preventDefault();
+    if (e.key === "Delete") {
+      focusTab.current = true;
+      closeTab(tabs[index].id);
+    } else if (to !== index) {
+      focusTab.current = true;
+      setActiveId(tabs[to].id);
+    }
   };
 
   // Alt+Left / Alt+Right navigate the active tab.
@@ -645,13 +671,20 @@ function Explorer() {
           <div className="workspace">
             <main className="editor">
               {tabs.length > 0 && (
-                <div className="tabstrip" role="tablist" aria-label="Open folders">
-                  {tabs.map((t) => (
+                <div className="tabstrip">
+                  {/* The list owns the tabs alone: a tab list may not hold the Close buttons drawn between them */}
+                  <div role="tablist" aria-label="Open folders" aria-owns={tabs.map((t) => tabDomId(t.id)).join(" ")} />
+                  {tabs.map((t, index) => (
                     <div key={t.id} className={`tab${t.id === activeId ? " active" : ""}`}>
                       <button
                         className="tab-button"
                         role="tab"
+                        id={tabDomId(t.id)}
                         aria-selected={t.id === activeId}
+                        aria-controls={`${tabDomId(t.id)}-panel`}
+                        aria-keyshortcuts="Delete"
+                        tabIndex={t.id === activeId ? 0 : -1}
+                        onKeyDown={(e) => onTabKey(e, index)}
                         title={printable(t.kind === "folder" ? `${shown(t.disk)} / ${t.volume}: ${t.path}` : t.kind === "results" ? t.title : shown(t.disk))}
                         onClick={() => setActiveId(t.id)}
                         onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
@@ -665,7 +698,11 @@ function Explorer() {
                         appearance="subtle"
                         icon={<Dismiss16Regular />}
                         aria-label={`Close ${tabTitle(t)}`}
-                        onClick={() => closeTab(t.id)}
+                        tabIndex={t.id === activeId ? 0 : -1}
+                        onClick={() => {
+                          focusTab.current = true;
+                          closeTab(t.id);
+                        }}
                       />
                     </div>
                   ))}
@@ -675,6 +712,8 @@ function Explorer() {
                 <div
                   key={t.id}
                   role="tabpanel"
+                  id={`${tabDomId(t.id)}-panel`}
+                  aria-labelledby={tabDomId(t.id)}
                   hidden={t.id !== activeId}
                   style={{ display: t.id === activeId ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0 }}
                 >

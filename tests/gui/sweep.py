@@ -945,6 +945,30 @@ class Sweep:
         self.record("accessibility", "a contrast theme shows the selected and the current row", marked)
         self.shot(page, "accessibility-contrast-theme")
         page.emulate_media(forced_colors="none")
+        shown = """() => { const e = document.activeElement, l = document.querySelector("[role=tablist]");
+            const owned = l.getAttribute("aria-owns").split(" "), all = [...document.querySelectorAll("[role=tab]")];
+            const panels = [...document.querySelectorAll("[role=tabpanel]:not([hidden])")];
+            return {tab: e.getAttribute("role") === "tab" && e.getAttribute("aria-selected") === "true" ? e.id : null,
+                    listed: owned.join() === all.map(t => t.id).join() && !l.children.length,
+                    stops: all.filter(t => t.tabIndex === 0).length, count: all.length,
+                    panel: panels.length === 1 && panels[0].getAttribute("aria-labelledby") === e.id}; }"""
+        page.locator("[role=tab][aria-selected=true]").focus()
+        first = page.evaluate(shown)
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(200)
+        left = page.evaluate(shown)
+        self.record("accessibility", "the tab list holds the tabs alone, and one is a Tab stop",
+                    first["listed"] and first["stops"] == 1 and first["count"] > 1 and first["panel"], str(first))
+        self.record("accessibility", "the arrow keys switch tabs", left["tab"] not in (None, first["tab"]) and left["panel"], str(left))
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(200)
+        page.keyboard.press("Delete")
+        page.wait_for_timeout(200)
+        closed = page.evaluate(shown)
+        self.record("accessibility", "Delete closes a tab, and the focus goes to the one shown",
+                    closed["count"] == first["count"] - 1 and closed["tab"] not in (None, first["tab"]), str(closed))
+        self.open_volume(page, "meta")
+        grid = page.locator("[role=tabpanel]:not([hidden]) [role=grid]")
         page.set_viewport_size({"width": self.width // 2, "height": self.height // 2})      # as a page zoomed to 200%
         page.wait_for_timeout(400)
         grid.scroll_into_view_if_needed()

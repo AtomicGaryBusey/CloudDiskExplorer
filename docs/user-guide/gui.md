@@ -227,6 +227,8 @@ name among the rest.
 | Sort by a column | Click its heading | Tab to its heading, then Enter |
 | Widen or narrow a column | Drag its edge | Shift+Right, Shift+Left on its heading |
 | Resize a pane | Drag its edge | Tab to the divider, then the arrow keys |
+| Switch between tabs | Click | Tab to the tab strip, then Left, Right, Home, End |
+| Close a tab | Middle-click, or its Close button | Delete on the tab |
 
 **Right-click menus.** A right-click on an item opens its menu at the pointer; Shift+F10 or the Menu key opens it
 under the focused item, and Escape closes it and returns the focus where it was. A right-click on an item that is not
