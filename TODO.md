@@ -282,7 +282,27 @@ text) had these already. Left:
   9. exFAT's macOS-wrote basis words: low, writers covers most.
   10. mail's "PATH: None": a guard only, no field needed.
 
-## Asked by the MCP server, queued (after r1221's groups; not before its round r1222 is scored)
+## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
+
+- [ ] clock-changes: a line per activity window (right, or off by N s); boot-time unlogged steps placed in time; an
+  opt-in apply of the estimated offset where no correction is logged; system's guest_clock reconciled with it.
+- [ ] ext/Linux: a deleted inode's blocks now held by a live file, flagged; an inode with sha256 and no data_runs
+  (where its bytes are); inline data against read_file's overlay whiteout; a per-name generations summary; text-logs
+  per address across access.log, auth.log, btmp and wtmp; kernel boot lines left out by an option.
+- [ ] Windows: SDelete renames in lifecycles (repeat); programs that ran with no Uninstall key; a hard_links column
+  for deleted_as's long text; lifecycles under `under` following a parent folder's delete; duplicate 4624 rows said;
+  RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures (repeat); Tor profile unused,
+  FileZilla queue empty, MP4 location atoms, exif's MTP copies; an ad and tracker host filter for browser-history.
+- [ ] exFAT/USB: diff's accessed_only files named; a writer_zone field beside utc_offsets; ls of an empty $R folder
+  (repeat); a sent mail's attachments not stored, detached or not parsed (repeat).
+- [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; udf-history saying a
+  file went with its folder (repeat); owner's shared-clause references readable, and an error per offset when one is
+  past the end; desktop.ini CLSIDs named (repeat); label_written_local's meaning. Media type 0x11 (repeat): left
+  unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
+- [ ] XP: evtx per-file record counts; launched per-folder detail and uninstall_entry; mail news and mail counted
+  apart in the headline; chat_identities listing nicks; browser-history account IDs from query strings.
+
+## Asked by the MCP server, queued (r1222 scored: open now)
 
 - [ ] A volume's free-cluster ranges as runs (FAT, exFAT, NTFS; ext and others where a bitmap is read), as a route or a
   `nonzero-map` option, for its search_bytes to walk the way it walks recovered runs: search over free space only
