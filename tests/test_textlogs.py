@@ -708,3 +708,6 @@ def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch
     # the commit security review: by shape, never by the tag alone; the tagged lines without it kept and flagged
     assert quiet.summary["kernel_tagged_kept"] == 2 and all("tagged kernel but not shaped" in r["note"] for r in kept[1:])
     assert any("forged in the kernel's exact shape" in n for n in quiet.notes)
+    # declared, so a client can tell this cdexp honours no_kernel (an older one ignores the key and leaves out none)
+    from cdexp.gui import server as gui_server
+    assert "text-logs-no-kernel" in gui_server.FEATURES
