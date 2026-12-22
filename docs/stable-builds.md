@@ -169,6 +169,13 @@ Not in it, and on `main` after it: free-search and `carve --free-only` on NTFS, 
 stopped zfs-history, as Windows' `fromtimestamp` refuses times past January 3001, and two packaging tests met Windows'
 path order and separators. Fixed in `86b4cdc6`.
 
+**Its pair** is the MCP server's `a77e768`, whose tier 1 passed against this build on macOS (8,016 passed, 39
+skipped) and the Windows x64 laptop (7,968 passed, 87 skipped), 0 failed: named `mcp-stable-20261222b` (tag object
+`530d7241`). `mcp-stable-20261222`, without the b, goes with `stable-20261221`.
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): `doctor` exit 0,
+`server_info` at both commits, clean, as that session reported.
+
 Not verified: what no run covered (the cloud commands against live accounts); the GUI with a screen reader; the signed
 macOS package.
 
