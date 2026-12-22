@@ -167,7 +167,7 @@ code's layout; no result was wrong) and was dropped. Commit `07931d30e651e2f58b8
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 4,989 passed, 0 failed, 0 errors, 48 skipped (the same as `stable-20261222b`'s run, by test and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222b`'s | 662 of 662 | 3.11.16, 3.12.9, 3.13.9, 3.14.9: 191 passed each; locked and unpinned installs passed | 47 min |
 | Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 4,979 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261222b`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met | 662 of 662 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed, with cstruct 4.7 in both | 76 min |
-| Linux ARM64 (the ZGX) | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 5` | 4,986 passed, 0 failed, 0 errors, 51 skipped (the same as its `stable-20261222b` run, by reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222b`'s | 662 of 662 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
 
 **Its pair** is the MCP server's `cf67206`, whose tier 1 passed against this build on macOS (8,128 passed, 39 skipped, 0
@@ -181,6 +181,10 @@ clean, and `server_info` at both commits, not dirty, as that session reported.
 verified with the release key, `server_info` at both commits, not dirty, `doctor` 23 ok and 2 missing (aws, OpenZFS,
 as before), an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261222b`
 with `mcp-stable-20261222c`.
+
+**Deployed** on Linux ARM64 (the ZGX) with its pair under the standing delegation (2026-12-22), after the pair's tier 2
+there (8,121 passed, 46 skipped, 0 failed): `server_info` at both commits, not dirty, `doctor` 25 ok and none missing, 2
+of 2 exports verified. Rollback there: `stable-20261222b` with `mcp-stable-20261222c`.
 
 Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
 
