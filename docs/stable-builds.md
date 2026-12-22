@@ -182,6 +182,10 @@ verified with the release key, `server_info` at both commits, not dirty, `doctor
 as before), an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261221`
 with `mcp-stable-20261222`.
 
+**Deployed** on Linux ARM64 (the ZGX) with its pair under the standing delegation (2026-12-22), after the pair's tier 2
+passed there (8,009 passed, 46 skipped, 0 failed): `doctor` 25 ok, `server_info` at both commits, not dirty, an export
+verified (2 of 2 files).
+
 Not verified: what no run covered (the cloud commands against live accounts); the GUI with a screen reader; the signed
 macOS package.
 
