@@ -822,10 +822,13 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     def change(n, old, new):
         return event(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
 
+    def started(n, when):
+        return event(n, "Microsoft-Windows-Security-Auditing", 4608, when)
+
     def measured(records, shutdown, stopped=True, other=None):
         if stopped:
             records = records + [event(len(records) + 1, "EventLog", 6006, shutdown - datetime.timedelta(seconds=2))]
-        logs = {system: records, **({security: other} if other else {})}
+        logs = {system: records, security: other or [started(1, at(0))]}
         ix.lookup = lambda p: {"path": p, "kind": "file"} if p in logs else real_lookup(p)
         monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
         ns = cli._when(shutdown.strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -867,8 +870,14 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     def audited(n, old, new):
         return event(n, "Microsoft-Windows-Security-Auditing", 4616, new, {"PreviousTime": old, "NewTime": new})
 
-    def started(n, when):
-        return event(n, "Microsoft-Windows-Security-Auditing", 4608, when)
+    # a change whose old time is not read: from its new one, however far it moved the clock
+    unread = event(2, "Microsoft-Windows-Kernel-General", 1, at(13), {"NewTime": at(13)})
+    assert measured([boot(1, at(12)), unread], at(15)) == ("13:00", -3)
+    # a step back in the Security log's last session that an earlier session's change in the System log would explain
+    earlier = [boot(1, at(8)), change(2, at(14), at(12)), boot(3, at(12, 1))]
+    assert measured(earlier, at(15), other=[started(1, at(12, 1)), event(2, "x", 1, at(14)), event(3, "x", 1, at(12))]) is None
+    assert measured(earlier, at(15), other=[event(1, "x", 1, at(14)), event(2, "x", 1, at(12)), started(3, at(12, 1))]) == \
+        ("12:01", -3)
     ran = [boot(1, at(12)), event(2, "Service Control Manager", 7036, at(14))]
     changes = [started(1, at(12)), audited(2, at(14), at(13))]
     assert measured(ran + [event(3, "Service Control Manager", 7036, at(13))], at(13, 40), other=changes) is None
@@ -1203,3 +1212,8 @@ def test_a_log_not_read_whole_refuses_the_measured_session(monkeypatch, tmp_path
         monkeypatch.setattr(evtx, "read", read)
         assert (ops.measured_session(session, said.append) is not None) is offered, read.__name__
     assert sum("Security.evtx" in m and "not read whole" in m for m in said) == 2
+    (tmp_path / "gone").mkdir()         # and one that is not there at all
+    del logs["Security"]
+    gone = _clock_session(monkeypatch, tmp_path / "gone", logs)
+    gone.source, gone.disk = session.source, None
+    assert ops.measured_session(gone, said.append) is None and "Security.evtx" in said.pop()

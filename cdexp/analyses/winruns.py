@@ -673,7 +673,8 @@ def run_clock_changes(session, opts, log) -> Result:
         changes: list = []
         events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
         written: dict = {}              # log path: [(record number, UTC ns)] of every record, for logged_again
-        unread: list = []               # the logs not read, or read in part
+        unread: list = [f"{EVTX_DEFAULT}/{name}" for name in ("System.evtx", "Security.evtx")     # not there, not
+                        if f"{EVTX_DEFAULT}/{name}".lower() not in {r["path"].lower() for r in logs}]  # read, or in part
         starts_seen: dict = {}          # log path: [(record number, UTC ns)] of every start, and of every shutdown:
         stops_seen: dict = {}           # uncapped, as `events` drops the later ones, the last session's
         services: dict = {}             # log path: [(record number, UTC ns)] of the event log service's starts, and
@@ -878,8 +879,12 @@ def run_clock_changes(session, opts, log) -> Result:
                     continue
                 unlogged += explained is None      # every unexplained step counted, listed or not
                 resets.setdefault(path, []).append((r2, t2))        # whichever log explains it
-                if explained is None:
-                    unplaced.append((path, r2, "a step back in its records no change explains", None))
+                # one the other log's change explains is that change's place, which can be in an earlier session
+                if explained is None or explained[0]["log"] != path:
+                    unplaced.append((path, r2, "a step back in its records " + (
+                        "no change explains" if explained is None else
+                        f"as {explained[0]['source']} (record {explained[0]['record']}) set it"),
+                        (explained[0]["log"], explained[0]["record"]) if explained else None))
                 kind = explained is not None
                 if listed[kind] >= _ops.MAX_UNLOGGED_STEPS:
                     unlisted[kind] += 1
@@ -1105,9 +1110,10 @@ def run_clock_changes(session, opts, log) -> Result:
         result.summary["changes_distinct"] = len(changes) - len(merged)
         for i, (change, _, new) in enumerate(changes):
             placed = change["record"] is not None and new is not None
-            if change["large"] and placed:
+            unknown = change["jump_seconds"] is None         # by how much not read: it can be a large one
+            if (change["large"] or unknown) and placed:
                 resets.setdefault(change["log"], []).append((change["record"], new))
-            if change["large"] or change["jump_seconds"] is None:       # by how much not read: it can be a large one
+            if change["large"] or unknown:
                 twin = changes[twin_of[i]][0] if i in twin_of else None
                 unplaced.append((change["log"], change["record"] if placed else None,
                                  f"{change['source']} (record {change['record']})",

@@ -3283,11 +3283,11 @@ corrected`, `estimated about N s fast|slow (no correction logged)`, or `unknown:
 `summary.last_session` is the last boot by the log's own record order (`boot`), not by its time, which a clock running
 fast puts too late, with the last time the clock was set in that session (`clock_set`: a large change, or a step back no
 change logged; empty when none), the shutdown logged after both (`shutdown_logged`), a clock change only another log has
-that may fall in it (`clock_set_elsewhere`), the logs not read, or read in part (`logs_not_read_whole`), and the `log`. For a virtual disk inside another image, the offset `system`'s
+that may fall in it (`clock_set_elsewhere`), the logs not there, not read, or read in part (`logs_not_read_whole`), and the `log`. For a virtual disk inside another image, the offset `system`'s
 guest clock measures at the shutdown holds from there on, and `--clock-corrected` offers it beside times from there to the
 shutdown. It is not offered, and the messages say why, where that log has no shutdown at the SYSTEM hive's `ShutdownTime`
-(the machine crashed later, or was imaged running), where `clock_set_elsewhere` names a change, or where a log was not
-read whole.
+(the machine crashed later, or was imaged running), where `clock_set_elsewhere` names a change, or where a log is not
+there or was not read whole.
 
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
 time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a

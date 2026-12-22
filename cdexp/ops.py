@@ -1316,7 +1316,7 @@ def measured_session(session, log=lambda message: None) -> dict | None:
     logged = cli._when(last["shutdown_logged"]) if last.get("shutdown_logged") else None
     why = (f"the clock was set in it by a change only another log has: {last['clock_set_elsewhere']}"
            if last.get("clock_set_elsewhere") else
-           f"a log was not read whole, so a clock change in it can be missing: {', '.join(last['logs_not_read_whole'])}"
+           f"a log is not there or was not read whole, so a clock change in it can be missing: {', '.join(last['logs_not_read_whole'])}"
            if last.get("logs_not_read_whole") else
            "the log has no shutdown at the SYSTEM hive's ShutdownTime after its last start and clock change (a crash, "
            "or a machine imaged running)" if logged is None or abs(logged - int(shutdown)) > SHUTDOWN_AGREE_NS else
