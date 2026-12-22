@@ -174,3 +174,20 @@ def test_the_baseline_reaches_the_installer(package, tmp_path, monkeypatch):
     assert "--offline" in wheel and "--no-deps" in wheel
     left = {p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()}
     assert left == {"LICENSE", "bin/cdexp", "bin/CloudDiskExplorer", "python/bin/python3", "python/lib/python3.13/os.py"}
+
+
+def test_the_install_check_uses_the_packages_own_names_and_the_documented_removal(package):
+    script = (ROOT / "tools" / "package_install_check.sh").read_text(encoding="utf-8")
+    assert f"id={package.IDENTIFIER}\n" in script and f"home={package.INSTALL.as_posix()}\n" in script
+    plan = " ".join((ROOT / "docs" / "strategy" / "packaged-builds.md").read_text(encoding="utf-8").split())
+    assert f"sudo rm -r {package.INSTALL.as_posix()} /etc/paths.d/{package.FOLDER}" in plan
+    assert f"sudo pkgutil --forget {package.IDENTIFIER}" in plan
+    assert f'sudo rm -r "$home" /etc/paths.d/{package.FOLDER}\n' in script and 'sudo pkgutil --forget "$id"\n' in script
+
+
+def test_the_packages_workflow_signs_and_uploads_nothing():
+    text = (ROOT / ".github" / "workflows" / "packages.yml").read_text(encoding="utf-8")
+    assert "permissions:\n  contents: read\n" in text and "write" not in text and "secrets." not in text
+    assert "upload" not in text.split("jobs:", 1)[1] and "gh release" not in text
+    used = re.findall(r"uses: (\S+)", text)
+    assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) for u in used), used

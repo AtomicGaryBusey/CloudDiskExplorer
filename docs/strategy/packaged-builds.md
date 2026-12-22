@@ -141,7 +141,7 @@ unpacked.
   that baseline (`manylinux_2_28`): left to itself, the installer took the builds for the machine that made the
   archive (Debian 12), and that archive failed on Ubuntu 20.04, Debian 11 and AlmaLinux 8. The one built with the
   baseline ran on all three and on Fedora 45 (2026-12-21, containers on aarch64: `--version`, `doctor`, listing a zip);
-  the x86_64 one, 89 MB, built and run under emulation, ran on Ubuntu 20.04.
+  the x86_64 one, 89 MB, built and run under emulation, ran on Ubuntu 20.04 and AlmaLinux 8.
 - **Not for musl** (Alpine): the interpreter is built for glibc.
 - **Its signature** is the release's: `SHA256SUMS` lists it, and the release key signs that list.
 

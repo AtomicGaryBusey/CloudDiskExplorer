@@ -1,0 +1,57 @@
+name: packages
+
+# Builds the packaged builds (docs/strategy/packaged-builds.md) on clean machines and uses them as a user does: installs
+# the macOS package, upgrades over an older one, runs it, and removes it by the documented steps; unpacks the Linux
+# archive. Run by hand: gh workflow run packages.yml. It signs, uploads and publishes nothing. Actions are pinned to
+# commits, not tags.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Build it (the tool runs the black-box tests on the packaged cdexp)
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" --only-binary :all: --require-hashes -r requirements-test.lock
+          "$RUNNER_TEMP/venv/bin/python" tools/package.py macos --out "$RUNNER_TEMP/out"
+      - name: Install it over an older version
+        run: tools/package_install_check.sh "$RUNNER_TEMP"/out/*.pkg
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Build it (the tool runs the black-box tests on the packaged cdexp)
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" --only-binary :all: --require-hashes -r requirements-test.lock
+          "$RUNNER_TEMP/venv/bin/python" tools/package.py linux --out "$RUNNER_TEMP/out"
+      - name: Unpack and run it elsewhere
+        run: |
+          mkdir "$RUNNER_TEMP/a folder" && cd "$RUNNER_TEMP/a folder"
+          tar xzf "$RUNNER_TEMP"/out/*.tar.gz
+          cd clouddiskexplorer-*/bin
+          ./cdexp --version | grep -F "+g$(echo "$GITHUB_SHA" | cut -c1-8)"
+          ./cdexp doctor
