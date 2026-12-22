@@ -321,7 +321,7 @@ text) had these already. Left:
   rows said;
   RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures (repeat); Tor profile unused,
   FileZilla queue empty, MP4 location atoms, exif's MTP copies; an ad and tracker host filter for browser-history.
-- [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
+- [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; (answered 2026-12-22: `writer_offsets` and `writers` are it) a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
   $R folder; (done 2026-12-22) a sent mail's attachments not stored,
   detached or not parsed.
 - [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a

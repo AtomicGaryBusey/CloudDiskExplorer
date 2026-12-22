@@ -143,6 +143,38 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261222c: 07931d30 (named 2026-12-22)
+
+The twenty-second named build, the third of its day, named on my own judgment under the owner's standing word of
+2026-12-19: `stable-20261222b` says a Windows clock was set back, and the session before ran fast, at boots where the
+clock never moved. 35 commits after it:
+
+- **Fixed:** `clock-changes` and `--clock-corrected` no longer read a clock change from records the event log service
+  writes late at a boot, from the installed image's records before a log's first boot, or from a boot that began slow (12
+  of 14 such steps on the 2012 USB scenario's virtual machine were the first kind, and the other 2 have a logged change);
+  a log read past its file header no longer counts as read in part; the measured last session of a virtual machine is
+  offered, as documented; `timeline --clock-corrected` counts each inferred stretch apart.
+- **Added:** `clock-changes --check-time` (was a given time written on a wrong clock?); `clock-changes` gives the guest
+  clock's offset with the times it stands for; `--clock-corrected` notes what the logs cannot show; `mail` says whether a
+  message ever had its attachment.
+- **Inside:** `dissect.cstruct` is held below version 5, which cdexp does not work with yet (`requirements.lock` is
+  unchanged).
+
+`639b9bde`, the first candidate, failed one test on macOS and Windows x64 (`tests/test_split_ops.py`, a rule of the
+code's layout; no result was wrong) and was dropped. Commit `07931d30e651e2f58b8e93fe5676d8669631e59d`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 4,989 passed, 0 failed, 0 errors, 48 skipped (the same as `stable-20261222b`'s run, by test and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222b`'s | 662 of 662 | 3.11.16, 3.12.9, 3.13.9, 3.14.9: 191 passed each; locked and unpinned installs passed | 47 min |
+| Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 4,979 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261222b`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met | 662 of 662 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed, with cstruct 4.7 in both | 76 min |
+| Linux ARM64 (the ZGX) | 2 | (pending) | | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+
+**Its pair** is the MCP server's `cf67206`, whose tier 1 passed against this build on macOS (8,128 passed, 39 skipped, 0
+failed) and the Azure VM's Windows x64 (8,080 passed, 87 skipped, 0 failed).
+
+Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
+
 ### stable-20261222b: 22463b8b (named 2026-12-22, tag object `6144b772`)
 
 The twenty-first named build, the second of its day, named on my own judgment under the owner's standing word of
