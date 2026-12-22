@@ -300,8 +300,8 @@ text) had these already. Left:
 
 - [ ] clock-changes: a line per activity window (right, or off by N s); boot-time unlogged steps placed in time; an
   opt-in apply of the estimated offset where no correction is logged; system's guest_clock reconciled with it.
-- [ ] ext/Linux: a deleted inode's blocks now held by a live file, flagged; an inode with sha256 and no data_runs
-  (where its bytes are); inline data against read_file's overlay whiteout; a per-name generations summary; text-logs
+- [ ] ext/Linux: (done 2026-12-22: held_now_by) a deleted inode's blocks now held by a live file, flagged; (done
+  2026-12-22: data_runs of inline data) an inode with sha256 and no data_runs; inline data against read_file's overlay whiteout; a per-name generations summary; text-logs
   per address across access.log, auth.log, btmp and wtmp; (done 2026-12-21: --no-kernel) kernel boot lines left out by an option.
 - [ ] Windows: SDelete renames in lifecycles (repeat); programs that ran with no Uninstall key; a hard_links column
   for deleted_as's long text; lifecycles under `under` following a parent folder's delete; duplicate 4624 rows said;

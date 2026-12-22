@@ -1101,6 +1101,25 @@ def _ext_journal(fs, notes, log, external=None):
     return journal, txs
 
 
+def _journal_places(fs, journal):
+    """A function giving a journal block's byte offset on the volume; None for a journal on another device, or a block
+    its inode maps nowhere."""
+    if not fs.sb.s_journal_inum:
+        return lambda block: None
+    try:
+        runs = fs.get_inode(fs.sb.s_journal_inum).dataruns()
+    except Exception:       # noqa: BLE001 - where a copy is, is an aside: its data stands without it
+        return lambda block: None
+
+    def place(block):
+        for start, count in runs:
+            if block < count:
+                return None if start is None else (start + block) * journal.block_size
+            block -= count
+        return None
+    return place
+
+
 def _tx_text(tx) -> str:
     return f"sequence {tx.sequence}, committed {_ext_time(tx.commit_ns) or '(no commit block)'}"
 
@@ -1161,9 +1180,13 @@ def run_ext_deleted(session, opts, log) -> Result:
     if found:
         journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
         if journal is not None:
+            in_journal = _journal_places(fs, journal)
             for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
                 if kind == "inode table":
+                    place = in_journal(tag.journal_block)
                     for number, inode in decoded:
+                        if number in found and inode and place is not None:     # where this copy is, on the volume
+                            inode["at"] = place + layout.inode_offset(number) % layout.block_size
                         if number in found and inode and len(copies[number]) < _ops.MAX_COPIES_PER_INODE:
                             copies[number].append((tx, inode))
                         elif number in found and inode:
@@ -1324,11 +1347,12 @@ def run_ext_deleted(session, opts, log) -> Result:
                     and (until is None or t.commit_ns < until)]
             name, name_block = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
             inline = extdeleted.inline_data(inode)
-            runs, recovery = None, None
+            runs, recovery, holder = None, None, None
             if inline:
                 recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
+                runs = inline_runs(inode, inode.get("at"), inline)
             elif inode["size"] and extdeleted.extents(inode):
-                recovery, runs, _ = recover(inode, [])
+                recovery, runs, _, holder = recover(inode, [])
             size = inode["size"]
             if size == 0 and not inline and statmod.S_ISREG(inode["mode"]) and not extdeleted.extents(inode):
                 # the journal's copy is of the inode after it was cleared: 0 is not "an empty file" here either
@@ -1353,39 +1377,52 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "inline_data": (extdeleted.name_text(inline) if inline.isascii() else "hex:" + inline.hex())
                    if inline else None,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
-                   "unread_bytes": unread_in_runs(session, runs) if runs else None,
+                   "unread_bytes": unread_in_runs(session, runs) if runs else None, "held_now_by": holder,
                    "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
                                     f"journal's copy of its inode; the row before is the inode's last file")}
 
+    def inline_runs(inode, at, data):
+        """Volume ranges of data held in an inode at volume byte `at`, checked to be those bytes; None where they are
+        not on this volume (a journal on another) (the MCP server's round r1224: a sha256 and no data_runs)."""
+        if at is None:
+            return None
+        runs = [(at + o, n) for o, n in extdeleted.inline_runs(inode, layout.inode_size)]
+        held = b""
+        for offset, length in runs:
+            layout.fh.seek(offset)
+            held += layout.fh.read(length)
+        return runs if runs and held == data else None
+
     holders = {"table": None, "looked": 0}
 
-    def holder_text(block):
-        """Which live file holds `block` now, by owner's extent table (built once, when first needed; the MCP
+    def holder_of(block):
+        """(words, path or None): which live file holds `block` now, by owner's extent table (built once, when first needed; the MCP
         server's round r1219: a data run's block in use now, with no word whose), at most MAX_HOLDER_LOOKUPS."""
         from .. import owner
 
         index = getattr(session, "index", None)
         if index is None:               # no index to name a holder by
-            return ""
+            return "", None
         if holders["looked"] >= MAX_HOLDER_LOOKUPS:
             holders["cut"] = holders.get("cut", 0) + 1
-            return ""
+            return "", None
         holders["looked"] += 1
         try:
             if holders["table"] is None:
                 holders["table"] = owner.build(session.volume, index, lambda m: None)
             found = owner.lookup(session.volume, index, holders["table"], block * bs)
         except Exception:      # noqa: BLE001 - a name is an aside: the counts stand without it
-            return ""
+            return "", None
         live = [o for o in found["owners"] if not o["deleted"]]
         if live:
             what = "a live folder" if live[0]["kind"] == "dir" else "a live file"
-            return f"; block {block}, its first in use, is {cli._printable(live[0]['path'])}'s now ({what})"
+            return f"; block {block}, its first in use, is {cli._printable(live[0]['path'])}'s now ({what})", live[0]["path"]
         return (f"; block {block}, its first in use, is no live file's the index has (the file system's own "
-                f"structures, a directory, or an unindexed file)")
+                f"structures, a directory, or an unindexed file)"), None
 
     def recover(inode, tree_notes):
-        """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous)."""
+        """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous, the
+        extents, the live file holding the first of its blocks in use now, or None)."""
         extents = extdeleted.extents(inode, layout.read_block, tree_notes)
         size = inode["size"]
         runs, position, whole = [], 0, True
@@ -1422,13 +1459,15 @@ def run_ext_deleted(session, opts, log) -> Result:
             text = f"partly reallocated: {in_use} of {total} blocks are in use now"
         else:
             text = f"reallocated: all {total} blocks are in use now"
+        holder = None
         if first_used is not None:
-            text += holder_text(first_used)
+            words, holder = holder_of(first_used)
+            text += words
         if not whole:
             text += "; sparse, uninitialized or cut short, so data_runs do not give the file byte for byte"
         if tree_notes:
             text += "; " + "; ".join(dict.fromkeys(tree_notes))
-        return text, runs if whole else None, extents
+        return text, runs if whole else None, extents, holder
 
     def rows():
         for number, now in found.items():
@@ -1583,7 +1622,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                      f"(dir block {block}, {how}, {seen_in(txs)})"
                      for (name, block, how), txs in heard.items()]
             tx, then = earlier(number, now)
-            recovery, runs, digest, earlier_extents = None, None, None, None
+            recovery, runs, digest, earlier_extents, holder = None, None, None, None, None
             kind = {"file_type": None, "type_mismatch": None}
             # the name a file type is judged against: the likely one, where there is one (not the first heard)
             name = (likely if likely is not None else names[number][0][2]["name"] if names.get(number) else b""
@@ -1592,13 +1631,15 @@ def run_ext_deleted(session, opts, log) -> Result:
             if data:
                 recovery = "inline data: held in the inode" if inline else \
                     f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
+                runs = inline_runs(now, layout.inode_offset(number), data) if inline else \
+                    inline_runs(then, then.get("at"), data)
                 kind = filetype.describe(name, lambda o, n: data[o:o + n], len(data))
                 digest = hashlib.sha256(data).hexdigest() if hashing else None
             elif current:
-                recovery, runs, _ = recover(now, [])
+                recovery, runs, _, holder = recover(now, [])
                 recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks")
             elif then is not None:
-                recovery, runs, found_extents = recover(then, [])
+                recovery, runs, found_extents, holder = recover(then, [])
                 earlier_extents = extdeleted.extents_text(found_extents)
             elif now["kind"] == "symlink":
                 recovery = ("no target left: the inode holds none (zeroed) and the journal holds no copy of it"
@@ -1668,7 +1709,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "unread_bytes": unread_in_runs(session, runs) if runs else None, **kind, "sha256": digest,
                    "earlier_file": None,
                    "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
-                   if now_names.get(number) else None, "earlier_files_count": len(others)}
+                   if now_names.get(number) else None, "earlier_files_count": len(others), "held_now_by": holder}
             if others:      # the inodes with most earlier files, named in a note, so a churning path can be left out
                 churn.append((len(others), number, main.get("likely_name") or main.get("folder")))
             yield main

@@ -105,10 +105,28 @@ def inline_data(inode: dict) -> bytes | None:
     return data
 
 
+def inline_runs(inode: dict, inode_size: int) -> list[tuple[int, int]]:
+    """Where inline_data's bytes are, as (offset in the inode, length): i_block, then the system.data value."""
+    data = inline_data(inode)
+    if not data:
+        return []
+    runs = [(0x28, min(len(data), 60))]
+    if len(data) > 60:
+        at, _ = _inode_xattr_at(inode["extra"], 7, b"data")
+        runs.append((inode_size - len(inode["extra"]) + at, len(data) - 60))
+    return runs
+
+
 def _inode_xattr(extra: bytes, index: int, name: bytes) -> bytes:
     """An extended attribute's value from the inode's extra space (after i_extra_isize), or b""."""
+    at, size = _inode_xattr_at(extra, index, name)
+    return extra[at:at + size]
+
+
+def _inode_xattr_at(extra: bytes, index: int, name: bytes) -> tuple[int, int]:
+    """(offset in the extra space, length) of an extended attribute's value; (0, 0) where there is none."""
     if len(extra) < 4 or struct.unpack_from("<I", extra, 0)[0] != XATTR_MAGIC:
-        return b""
+        return 0, 0
     base = at = 4
     for _ in range(64):
         if at + 16 > len(extra):
@@ -117,9 +135,9 @@ def _inode_xattr(extra: bytes, index: int, name: bytes) -> bytes:
         if (name_len, name_index, value_offs) == (0, 0, 0):
             break
         if name_index == index and extra[at + 16:at + 16 + name_len] == name and not value_inum:
-            return extra[base + value_offs:base + value_offs + min(value_size, MAX_INLINE)]
+            return base + value_offs, min(value_size, MAX_INLINE)
         at += (16 + name_len + 3) & ~3
-    return b""
+    return 0, 0
 
 
 # -- where the data is: extents and block maps -----------------------------------------------------------------------

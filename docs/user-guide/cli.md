@@ -5907,7 +5907,11 @@ extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for 
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
 in use now, `partly reallocated` or `reallocated` otherwise. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
-`sha256` (`--no-hash` skips reading the data). Nothing is extracted. An inode whose extents were not zeroed (debugfs
+`sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
+(or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are
+in use now, `held_now_by` names the live file or folder that holds the first of them: what is read there is that
+file's data. It is empty when the volume is not indexed, or no indexed file holds the block (feature
+`ext-deleted-holder`). Nothing is extracted. An inode whose extents were not zeroed (debugfs
 `rm` leaves them) is checked the same way from the inode itself.
 
 The limits are real ones. The journal is a ring of a few thousand blocks (128 MiB on most volumes), and holds only

@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### ext-deleted: whose the blocks are now, and where inline data is (r1224, 2026-12-22)
+- **Added:** `held_now_by`, the live file holding the first of a deleted file's blocks in use now, until now only in
+  `recovery`'s words; and `data_runs` for data held in an inode or the journal's copy of one, which had a `sha256` only.
+
 ### free-search and carve --free-only on NTFS, FAT and exFAT (2026-12-22)
 - **Added:** both read ext alone, and ext and NTFS. An exFAT volume whose allocation bitmap cannot be read is refused,
   and a FAT cluster whose table entry was overwritten is searched, with a note.

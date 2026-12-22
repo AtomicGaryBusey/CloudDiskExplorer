@@ -211,10 +211,11 @@ def test_reallocated_blocks_are_said_to_be_in_use(monkeypatch):
     row = run()
     first = facts["runs"][0][0]
     assert row["recovery"].endswith(f"; block {first}, its first in use, is /var/log/boot.log's now (a live file)")
-    assert asked == [first * facts["bs"]]
+    assert asked == [first * facts["bs"]] and row["held_now_by"] == "/var/log/boot.log"
     holders[:] = [{"path": "/var/log/old.log", "deleted": True, "kind": "file"}]
     row = run()
     assert f"block {first}, its first in use, is no live file's the index has" in row["recovery"]
+    assert row["held_now_by"] is None
     request_close()
 
 
@@ -240,6 +241,38 @@ def test_inline_data_survives_in_the_inode():
     assert row["inline_data"] == "hello world" and row["recovery"].startswith("inline data")
     assert row["link_target"] is None                                      # a file, not a symlink
     assert row["sha256"] == hashlib.sha256(b"hello world").hexdigest() and row["file_type"] == "text"
+    # where those bytes are (the MCP server's round r1224: a sha256 and no data_runs)
+    assert row["data_runs"] == f"{slot + 0x28}+11" and row["held_now_by"] is None
+
+
+@pytest.mark.parametrize("on_volume", [True, False])
+def test_inline_data_in_the_journals_copy_says_where_it_is(monkeypatch, on_volume):
+    """The copy's bytes are in the journal's blocks: their place on the volume, or none for a journal elsewhere."""
+    text = b"in the journal's copy of the inode, which the deletion cleared: " + b"0123456789"
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    isz, bs = fs.sb.s_inode_size, facts["bs"]
+    at = _jmap(fs)[2] * bs + (fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * isz) % bs
+    flags, = struct.unpack_from("<I", data, at + 0x20)
+    struct.pack_into("<I", data, at + 0x20, (flags & ~extdeleted.EXTENTS_FL) | extdeleted.INLINE_DATA_FL)
+    struct.pack_into("<I", data, at + 0x04, len(text))
+    data[at + 0x28:at + 0x64] = text[:60]
+    extra = at + 128 + struct.unpack_from("<H", data, at + 0x80)[0]
+    struct.pack_into("<IBBHII", data, extra, extdeleted.XATTR_MAGIC, 4, 7, 40, 0, len(text) - 60)
+    data[extra + 20:extra + 28] = b"data" + bytes(4)
+    data[extra + 44:extra + 44 + len(text) - 60] = text[60:]
+    if not on_volume:
+        from cdexp.analyses import linuxfs
+        monkeypatch.setattr(linuxfs, "_journal_places", lambda fs, journal: lambda block: None)
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["recovery"].startswith("inline data: held in the journal's copy")
+    assert row["sha256"] == hashlib.sha256(text).hexdigest()
+    if not on_volume:
+        assert row["data_runs"] is None
+        return
+    runs = [tuple(int(n) for n in r.split("+")) for r in row["data_runs"].split(";")]
+    assert runs == [(at + 0x28, 60), (extra + 44, len(text) - 60)]
+    assert b"".join(bytes(data[o:o + n]) for o, n in runs) == text
 
 
 def test_a_deleted_fast_symlink_names_its_target():
