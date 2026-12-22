@@ -3458,12 +3458,14 @@ Text is read in the encoding the database's header names: UTF-8, UTF-16LE or UTF
 is UTF-16LE), and a note says which when it is not UTF-8. A `-wal` with no database file left is read as UTF-8, and
 said to be.
 
-When SQLite deletes a row other than the last one written into its page, it writes a freeblock header over the
-first 4 bytes of the row's cell. With small numbers, those are the payload length, the rowid, the record header's
+When SQLite deletes a row, it usually writes a freeblock header over the first 4 bytes of the row's cell (a row beside
+the page's unallocated space, such as the last one written, keeps them in SQLite 3.51.0 and loses them in 3.40.1). With small numbers, those are the payload length, the rowid, the record header's
 length and its first type. Such a row is read from the types that follow when what was lost is known: the header's
 length alone, or that and the first column's type when the first column is the rowid alias (`INTEGER PRIMARY
-KEY`, always stored as NULL). Its `rowid` is empty, and its note says that the rowid is lost. This is done only
-inside a freeblock on the page's own chain, and only for tables with a text column, whose values confirm the row. A database whose file was written over is
+KEY`, always stored as NULL). Its `rowid` is empty, and its note says that the rowid is lost. This is done
+inside a freeblock on the page's own chain, and in unallocated space where the size in that header fits the row; and
+only for tables with a text column, whose values confirm the row. Where a later row was written over part of it, the
+note says so, and the value's last bytes can be the later row's. A database whose file was written over is
 read from its `-wal` alone. The reader (`sqlitecarve.py`) is the one `google-drive` uses; its limits are described
 there.
 

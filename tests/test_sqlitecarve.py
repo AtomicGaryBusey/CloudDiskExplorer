@@ -445,7 +445,7 @@ def test_a_utf16_database_is_read_in_its_own_encoding(tmp_path):
     assert sqlitecarve.TEXT_ENCODING.get() == "utf-8"          # set for that read only
 
 
-def _deleted_beside_free_space(tmp_path, rows: int, sizes_changed_by: int = 0) -> tuple[bytes, list]:
+def _deleted_beside_free_space(tmp_path, rows: int, last_size_off_by: int = 0) -> tuple[bytes, list]:
     """A database whose last `rows` rows were deleted, last first, as SQLite 3.40.1 leaves it: each cell, joined to the
     page's unallocated space, has a freeblock header (0, its size) over its first four bytes. SQLite 3.51.0 writes no
     header there, so the bytes are put in here: the two versions' pages differ in nothing else (compared 2026-12-21)."""
@@ -463,7 +463,7 @@ def _deleted_beside_free_space(tmp_path, rows: int, sizes_changed_by: int = 0) -
     db.close()
     data = bytearray((tmp_path / "last.db").read_bytes())
     for k in range(4, 4 - rows, -1):
-        length = cells[k - 1] - cells[k] + sizes_changed_by
+        length = cells[k - 1] - cells[k] + (last_size_off_by if k == 4 else 0)
         data[size + cells[k]:size + cells[k] + 4] = b"\0\0" + length.to_bytes(2, "big")
     return bytes(data), [f"person-{i}" for i in range(5, 5 - rows, -1)]
 
@@ -483,14 +483,14 @@ def test_rows_deleted_beside_the_pages_free_space_are_recovered(tmp_path, rows):
     assert any("its rowid is lost" in n for n in last.notes)
 
 
-@pytest.mark.parametrize("off", [-3, 5, 20])
+@pytest.mark.parametrize("off", [5, 20])
 def test_a_size_that_does_not_fit_the_record_is_no_freeblock_header(tmp_path, off):
-    """In unallocated space no chain names the freeblock, so the size in its header has to be the record's: four bytes
-    that only look like a header make no row."""
-    data, _ = _deleted_beside_free_space(tmp_path, 1, sizes_changed_by=off)
+    """In unallocated space no chain names the freeblock, so the size in its header has to be the record's, or be made
+    up by the next freed cell's own header: four bytes that only look like a header make no row. The row after it,
+    whose size does fit, is read."""
+    data, _ = _deleted_beside_free_space(tmp_path, 2, last_size_off_by=off)
     _, records = sqlitecarve.read(data, None, "last.db", [])
-    assert not [r for r in records if r.table == "people" and r.state == "deleted" and not
-                any("cut" in n for n in r.notes)]
+    assert [r.values["name"] for r in records if r.table == "people" and r.state == "deleted"] == ["person-4"]
 
 
 def test_a_file_made_of_freeblock_headers_is_bounded_and_says_so(tmp_path, monkeypatch):
@@ -507,8 +507,27 @@ def test_a_file_made_of_freeblock_headers_is_bounded_and_says_so(tmp_path, monke
     notes = []
     _, records = sqlitecarve.read(bytes(hostile), None, "last.db", notes)
     assert any("after 3000 tries" in n for n in notes)
-    assert len(decoded) < 3000
+    assert len(decoded) < 3000 // sqlitecarve.DECODE_COST + 30         # each full decode is charged (30: the file's own rows)
     assert deleted[0] in {r.values.get("name") for r in records if r.state == "deleted"}       # found before the limit
     notes = []
     sqlitecarve.read(data, None, "last.db", notes)
     assert not any("tries" in n for n in notes)                                                # not said of a plain file
+
+
+def test_a_freed_row_partly_written_over_is_not_said_to_go_on_elsewhere(tmp_path):
+    """Its note said "cut at the page's end" and "on overflow pages, which are not followed": the rest is on no page.
+    A later row was written over it, and an examiner should not go looking."""
+    db = sqlite3.connect(tmp_path / "s.db", isolation_level=None)
+    db.execute("PRAGMA secure_delete = OFF")
+    db.execute("CREATE TABLE people (id INTEGER PRIMARY KEY, note TEXT, name TEXT)")
+    for i in (1, 2, 3):
+        db.execute("INSERT INTO people VALUES (?, ?, ?)", (i, f"the long note of person {i} " + "x" * 60, f"person-{i}"))
+    db.execute("DELETE FROM people WHERE id = 2")
+    db.execute("INSERT INTO people VALUES (9, 'short', 'later')")       # taken from the end of the freed cell
+    db.close()
+    _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
+    row = next(r for r in records if r.table == "people" and r.state == "deleted")
+    said = "; ".join(row.notes)
+    assert row.values["note"].startswith("the long note of person 2") and row.values["name"] is None
+    assert "note cut where its freed space ends" in said and "name not read: written over since" in said
+    assert "overflow" not in said and "page's end" not in said

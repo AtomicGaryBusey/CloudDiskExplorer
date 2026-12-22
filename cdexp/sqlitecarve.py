@@ -290,11 +290,12 @@ def _local_size(payload: int, usable: int) -> int:
 
 
 def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
-                 overflow: bool = False) -> tuple[dict, int, list] | None:
+                 overflow: bool = False, freed: bool = False) -> tuple[dict, int, list] | None:
     """The values a record's serial types give, read from `body` on: (values, the offset after them, notes), or None
     when they are not a row of `table`. A value that runs past `end` (onto an overflow page, not followed) is cut
     there and said to be; the columns after it are not on the page: None, and said to be, the row kept (the
-    engineering review's D-401: the whole row was dropped)."""
+    engineering review's D-401: the whole row was dropped). `freed`: `end` is a freed cell's, and a value that runs
+    past it was written over by a later row, which is what is said."""
     values, notes, unread = {}, [], []
     cut = False
     for name, kind, serial, index in zip(table.columns, table.kinds, serials, range(len(serials))):
@@ -313,7 +314,9 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
         raw = page[body:min(body + size, end)]
         if len(raw) < size:
             if serial >= 12 and raw:            # running onto an overflow page (not followed), or past the space
-                notes.append(f"{name} cut at the page's end ({len(raw)} of {size} bytes)")
+                notes.append(f"{name} cut where its freed space ends ({len(raw)} of {size} bytes): the rest was written over "
+                             f"since, and the last bytes shown may be a later row's" if freed else
+                             f"{name} cut at the page's end ({len(raw)} of {size} bytes)")
                 values[name] = raw.decode(TEXT_ENCODING.get(), "replace") if serial % 2 else bytes(raw)
                 body, cut = end, True
                 continue
@@ -337,7 +340,8 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
         values[name] = value
         body += size
     if unread:
-        notes.append(f"{', '.join(unread)} not read: on overflow pages, which are not followed")
+        notes.append(f"{', '.join(unread)} not read: " + ("written over since the row was deleted" if freed else
+                                                          "on overflow pages, which are not followed"))
     return values, body, notes
 
 
@@ -407,7 +411,7 @@ def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries
             if not all(map(_allowed, table.kinds, serials)):
                 continue
             tries[0] -= DECODE_COST
-            decoded = _decode_body(page, serials, after[count - 1][1], table, end)
+            decoded = _decode_body(page, serials, after[count - 1][1], table, end, freed=True)
             if decoded is None or not _plausible(decoded[0], table):
                 continue
             values, stop, notes = decoded
