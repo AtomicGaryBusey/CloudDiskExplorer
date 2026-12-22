@@ -741,6 +741,7 @@ def run_clock_changes(session, opts, log) -> Result:
         # log of many set-backs to one time is not looked through again for every step (the commit security review
         # of ace078ff: the used ones were rescanned, quadratic)
         following = list(range(len(set_backs) + 1))
+        own_change = {(c["log"], c["record"]): i for i, (_, c, _) in enumerate(set_backs) if c["record"] is not None}
 
         def unused(i):
             while following[i] != i:
@@ -773,8 +774,15 @@ def run_clock_changes(session, opts, log) -> Result:
                 # later record's and its old one, so, near the earlier's (the review of ace078ff: an old time merely
                 # no earlier than the first record's let a jump of any size explain the step)
                 explained = None
+                # The step's later record is itself a set-back in this log, to about its time and from no earlier
+                # than the record before: the change, whatever its size, as the log was quiet up to it (2026-12-22:
+                # on the 2012 USB scenario's virtual machine 4616s after quiet minutes read as steps no change logged)
+                mine = own_change.get((path, r2))
+                if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
+                    following[mine] = mine + 1
+                    explained = (set_backs[mine][1], set_backs[mine][2], set_backs[mine][0])
                 at, looked = unused(bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS)), 0
-                while at < len(logged_new) and logged_new[at] <= t2 + UNLOGGED_STEP_NS:
+                while explained is None and at < len(logged_new) and logged_new[at] <= t2 + UNLOGGED_STEP_NS:
                     if looked >= _ops.MAX_STEP_CANDIDATES:
                         capped_candidates += 1
                         break
