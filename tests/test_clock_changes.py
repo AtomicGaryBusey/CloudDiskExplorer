@@ -1424,3 +1424,29 @@ def test_a_slow_start_flags_its_own_stretch_not_the_session_before(monkeypatch, 
     # a start too many records on, or too long after, is not this step's
     for n, records in enumerate((security(40), security(20, late=301))):
         assert [w["error"] > 0 for w in windows(f"far{n}", records)] == [True]
+
+
+def test_clock_corrected_says_what_the_logs_cannot_show(monkeypatch, tmp_path):
+    """The commit security review of 3b549474: a step back at a log's first boot flags no time, and a log not there was
+    said nowhere, so --clock-corrected read as if the clock were known to have been right."""
+    def at(day, hour, minute=0):
+        return datetime.datetime(2012, 7, day, hour, minute, tzinfo=UTC)
+    kernel = "Microsoft-Windows-Kernel-General"
+    audit = [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4608, at(2, 19))]
+    first = [_clock_record(2, "EventLog", 6005, at(2, 19)), _clock_record(3, kernel, 13, at(1, 1)),
+             _clock_record(4, kernel, 12, at(2, 18, 59))]
+
+    def notes(folder, **logs):
+        (tmp_path / folder).mkdir()
+        session = _clock_session(monkeypatch, tmp_path / folder, logs)
+        session.volume = types.SimpleNamespace(fs_type="ntfs")
+        result = ops.Result("x", [], [], {})
+        rows = list(ops.clock_corrected(session, iter([{"t": "2012-07-03T00:00:00Z"}]), ("t",), result,
+                                        lambda m: None, "it"))
+        assert rows[0]["time_corrected"] is None
+        return [n for n in result.notes if n.startswith("clock: ")]
+    (one,) = notes("first", System=first, Security=audit)
+    assert "1 step(s) back at a log's first boot" in one
+    (one,) = notes("gone", System=first[:1])
+    assert "not there, or not read whole" in one and "Security.evtx" in one
+    assert notes("right", System=first[:1], Security=audit) == []

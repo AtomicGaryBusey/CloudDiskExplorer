@@ -1342,15 +1342,18 @@ def measured_note(measured: dict | None, ns) -> str | None:
             f"{_ns_text(ns - measured['offset_ns'])} if that offset held the whole session")
 
 
-def clock_windows(session, log=lambda message: None, sessions_out: list | None = None, changes=None) -> list[dict]:
+def clock_windows(session, log=lambda message: None, sessions_out: list | None = None, changes=None,
+                  notes: list | None = None) -> list[dict]:
     """The stretches of time this volume's Windows wrote on a clock a large change later set back (clock-changes'
     wrong_since to old_time), each with its error and its part the clock ran twice. A clock e seconds fast wrote
     W = real + e from `since` to `old`; after the change it ran from old - e again, and where the log shows it reached
     that stretch again (logged_again), a time there may be either: it is not corrected. One change both logs record
-    is one stretch."""
+    is one stretch. `notes` gets what these stretches cannot show, for the caller's own result."""
     windows: dict = {}
+    first_boots = 0
     changes = changes or run_clock_changes(session, None, log)
     for change in changes.rows:
+        first_boots += change.get("source") == BEFORE_FIRST_BOOT
         if change.get("logged") is None and str(change.get("source") or "").startswith("no change logged") \
                 and change.get("old_time") and change.get("new_time"):
             # A step back no change explains, inferred from a log's record order: the clock read old_time and was
@@ -1394,6 +1397,16 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
         # the clock ran the stretch again only if a record says so; else nothing in it was written after the change
         # (an unknown count is taken as run again: nothing is corrected on a count that was not made)
         w["both"] = (1, 0) if w["again"] == 0 else (max(w["since"], w["old"] - w["error"]), w["old"])
+    if notes is not None:
+        # else a volume whose only sign is one of these read as one whose clock was right (the commit security review
+        # of 3b549474)
+        if first_boots:
+            notes.append(f"clock: {first_boots} step(s) back at a log's first boot, by records written late or a clock "
+                         f"set back, which is not known: no time is flagged for them (see clock-changes)")
+        unread = (getattr(changes, "summary", None) or {}).get("logs_not_read_whole") or []
+        if unread:
+            notes.append("clock: not there, or not read whole, so a clock change there is not known: "
+                         + ", ".join(cli._printable(path) for path in unread))
     # the logged windows first: a time is checked against them before any inferred one, so a step back from record
     # order (one crafted record can make one) never keeps a logged change's correction from a time (our commit
     # security review of 495e3a57)
@@ -1545,7 +1558,7 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     if session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     estimates: list = []
-    windows = clock_windows(session, log, estimates)
+    windows = clock_windows(session, log, estimates, notes=result.notes)
     unknown = clock_unknown(windows)
     measured = measured_session(session, log)
     tally = collections.Counter()

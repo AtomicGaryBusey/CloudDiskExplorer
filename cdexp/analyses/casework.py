@@ -783,9 +783,10 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
     wall_seen = [0]
     fractions = bool(getattr(opts, "fractions", False))
     windows = None
+    clock_notes: list = []
     corrected, ambiguous = collections.Counter(), collections.Counter()
     if getattr(opts, "clock_corrected", False):
-        windows = clock_windows(session, log)
+        windows = clock_windows(session, log, notes=clock_notes)
 
     def correct(ns, said: list, key: str):
         """The time, less its clock's error where it falls in a wrong clock's stretch (noted in `said`)."""
@@ -857,6 +858,7 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                                          f"the boot or change before it (clock-changes' wrong_since); a corrected "
                                          f"entry's name says which times and by how much: {shown}"
                                          if windows else "no large clock change with a known start: nothing corrected"))
+            result.notes.extend(clock_notes)
         if wall_seen[0]:
             result.notes.append(
                 f"{wall_seen[0]} times are the writer's wall clock: put on UTC with {zone.label} ({zone.source})"

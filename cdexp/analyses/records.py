@@ -1122,7 +1122,8 @@ def run_browser_history(session, opts, log) -> Result:
         if session.volume.fs_type != "ntfs":
             raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
         estimates: list = []
-        windows = clock_windows(session, log, estimates)
+        clock_notes: list = []
+        windows = clock_windows(session, log, estimates, notes=clock_notes)
         unknown = clock_unknown(windows)
         measured = measured_session(session, log)
         columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
@@ -1155,6 +1156,7 @@ def run_browser_history(session, opts, log) -> Result:
                 r["clock_note"] = "; ".join(notes) or None
                 yield r
             result.summary["clock_corrected"] = dict(tally)
+            result.notes.extend(clock_notes)
             result.notes.append(
                 f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
                 f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran "
