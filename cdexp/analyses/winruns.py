@@ -804,14 +804,26 @@ def run_clock_changes(session, opts, log) -> Result:
             """This set-back explains a step of this log: no other step there, nor does the other log's record of the
             same change (else a change both logs have explained two steps of one)."""
             following[path][i] = i + 1
+            other = copy_of(i, path)
+            if other is not None:
+                following[path][other] = other + 1
+
+        def copy_of(i, path):
+            """The other log's record of the same change, not used for a step of `path` yet: its index, or None."""
             new, change, old = set_backs[i]
             at, looked = unused(bisect.bisect_left(logged_new, new - CLOCK_SAME_NS), path), 0
             while at < len(logged_new) and logged_new[at] <= new + CLOCK_SAME_NS and looked < _ops.MAX_STEP_CANDIDATES:
                 looked += 1
                 if set_backs[at][1]["log"] != change["log"] and abs(set_backs[at][2] - old) <= CLOCK_SAME_NS:
-                    following[path][at] = at + 1
-                    return
+                    return at
                 at = unused(at + 1, path)
+            return None
+
+        def logged_before(i, path, r1):
+            """This log has the change before the step's earlier record, so it did not make the step: another did
+            (the commit security review of 64f43afb)."""
+            own = i if set_backs[i][1]["log"] == path else copy_of(i, path)
+            return own is not None and set_backs[own][1]["log"] == path and (set_backs[own][1]["record"] or 0) < r1
         capped_candidates = 0
         starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
         starts_by_log: dict = {}
@@ -834,7 +846,6 @@ def run_clock_changes(session, opts, log) -> Result:
             # The steps onto a set-back's own record first, each its own change's: another step before it, to about the
             # same time, took the change and was explained by it (the commit security review of 2026-12-22)
             reserved = {}
-            last_start = max((r for r, _ in starts_seen.get(path, [])), default=-1)
             for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
                 mine = own_change.get((path, r2)) if t1 - t2 > UNLOGGED_STEP_NS else None
                 if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
@@ -860,7 +871,7 @@ def run_clock_changes(session, opts, log) -> Result:
                         break
                     looked += 1
                     change, old, new_at = set_backs[at][1], set_backs[at][2], set_backs[at][0]
-                    if abs((old - new_at) - (t1 - t2)) <= UNLOGGED_STEP_NS:
+                    if abs((old - new_at) - (t1 - t2)) <= UNLOGGED_STEP_NS and not logged_before(at, path, r1):
                         use(at, path)
                         explained = (change, old, new_at)
                         break
@@ -883,10 +894,8 @@ def run_clock_changes(session, opts, log) -> Result:
                     continue
                 unlogged += explained is None      # every unexplained step counted, listed or not
                 resets.setdefault(path, []).append((r2, t2))        # whichever log explains it
-                # one the other log's change explains has that change's place, which can be in an earlier session, and
-                # so can a change of this log (the commit security review of f9df2095)
-                if explained is None or explained[0]["log"] != path or \
-                        (explained[0]["record"] or 0) <= last_start < r2:
+                # one the other log's change explains has that change's place, which can be in an earlier session
+                if explained is None or explained[0]["log"] != path:
                     unplaced.append((path, r2, "a step back in its records " + (
                         "no change explains" if explained is None else
                         f"as {explained[0]['source']} (record {explained[0]['record']}) set it"),

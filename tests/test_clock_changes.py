@@ -1234,3 +1234,24 @@ def test_a_log_not_read_whole_refuses_the_measured_session(monkeypatch, tmp_path
     gone = _clock_session(monkeypatch, tmp_path / "gone", logs)
     gone.source, gone.disk = session.source, None
     assert ops.measured_session(gone, said.append) is None and "Security.evtx" in said.pop()
+
+
+def test_a_change_logged_before_a_step_does_not_explain_it(monkeypatch, tmp_path):
+    """The commit security review of 64f43afb: a set-back the log has at record 2 explained a like step at record 4,
+    and so did the Security log's record of the same change: the second set-back is one no change logged."""
+    def at(hour, minute=0):
+        return datetime.datetime(2012, 7, 5, hour, minute, tzinfo=UTC)
+
+    def plain(n, when):
+        return _clock_record(n, "Service Control Manager", 7036, when)
+    data = {"OldTime": at(16), "NewTime": at(13)}
+    # the change came as the log was at 12:59, so its own record is no step
+    system = [plain(1, at(12, 59)), _clock_record(2, "Microsoft-Windows-Kernel-General", 1, at(13), data),
+              plain(3, at(16)), plain(4, at(13)), plain(5, at(13, 1))]
+    security = [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4616, at(13),
+                              {"PreviousTime": at(16), "NewTime": at(13)})]
+    for n, logs in enumerate(({"System": system}, {"System": system, "Security": security})):
+        (tmp_path / str(n)).mkdir()
+        result = ops.run_clock_changes(_clock_session(monkeypatch, tmp_path / str(n), logs), None, lambda m: None)
+        assert [r["source"][:16] for r in result.rows if r["logged"] is None] == ["no change logged"], n
+        assert result.summary["unlogged_steps"] == 1
