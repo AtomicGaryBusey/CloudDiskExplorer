@@ -92,17 +92,16 @@ def test_a_package_with_a_leak_or_an_open_file_is_refused(package, tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix modes and links")
-def test_a_home_folder_in_a_library_is_its_makers_and_in_a_file_written_here_ours(package, tmp_path):
+def test_a_persons_home_folder_is_refused_and_a_build_machines_is_not(package, tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
-    user, magic = str(Path.home()).encode() + b"/x.c", b"\xcf\xfa\xed\xfe"
-    (home / "theirs.so").write_bytes(magic + user)
-    (home / "elf.so").write_bytes(b"\x7fELF" + user)
-    assert package.problems(home) == []
-    (home / "ours.pyc").write_bytes(b"\0" + user)
-    (home / "here.so").write_bytes(magic + str(package.ROOT).encode())
-    found = package.problems(home)
-    assert [line.split(":")[0] for line in found] == ["here.so", "ours.pyc"]
+    (home / "list.json").write_bytes(b"/Users/runner/x /home/runner/x /root/x /Users/someone/x")
+    for user, found in (("/Users/someone", ["list.json"]), ("/Users/runner", []), ("/home/runner", []), ("/root", []),
+                        ("/Users/some", [])):
+        monkeypatch.setattr(package.Path, "home", classmethod(lambda cls, user=user: cls(user)))
+        assert [line.split(":")[0] for line in package.problems(home)] == found, user
+    (home / "here.so").write_bytes(str(package.ROOT).encode())      # the repository's folder is, on any machine
+    assert [line.split(":")[0] for line in package.problems(home)] == ["here.so"]
 
 
 def test_the_wheels_own_stamp_says_what_it_is(package, tmp_path):

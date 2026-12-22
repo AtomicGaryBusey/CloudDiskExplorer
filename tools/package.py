@@ -169,13 +169,16 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
         python / "lib", "-x", r"/(test|tests|lib2to3)/")
 
 
-NATIVE_CODE = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")      # ELF, Mach-O, universal Mach-O
+# Homes that name no one: a container's, and GitHub's machines', where many wheels are built, so their libraries and
+# parts lists hold these paths wherever the package is made
+NO_ONES_HOMES = ("/root", "/Users/runner", "/home/runner")
 
 
 def problems(home: Path) -> list[str]:
     """What a package must not hold: a link out of it, a file others can write, this Mac's own paths."""
     out, own = [], [str(ROOT).encode(), str(home).encode()]
-    user = str(Path.home()).encode() + b"/"
+    if Path.home().as_posix() not in NO_ONES_HOMES:
+        own.append(str(Path.home()).encode() + b"/")
     for path in sorted(home.rglob("*")):
         rel, st = path.relative_to(home), path.lstat()
         if path.is_symlink():
@@ -185,9 +188,7 @@ def problems(home: Path) -> list[str]:
             out.append(f"{rel}: mode {st.st_mode & 0o7777:o}")
         elif path.is_file():
             data = path.read_bytes()
-            # Nothing is compiled to machine code here, so a home folder in such a file is where its maker built it:
-            # /root in a container, /Users/runner on GitHub, which can be this computer's too
-            for text in own if data[:4] in NATIVE_CODE else [*own, user]:
+            for text in own:
                 if text in data:
                     out.append(f"{rel}: holds this computer's path {text.decode()}")
                     break
