@@ -296,6 +296,16 @@ text) had these already. Left:
   9. exFAT's macOS-wrote basis words: low, writers covers most.
   10. mail's "PATH: None": a guard only, no field needed.
 
+## Port to dissect.cstruct 5 (found 2026-12-22)
+
+- [ ] Every dissect library is moving to cstruct 5 (pre-releases only so far; dissect.apfs #16, dissect.xfs #63 and
+  dissect.evidence #68 on their main branches). `pyproject.toml` holds cstruct below 5 until this is done. Tried on the
+  pre-releases, about half of the reader tests: `dissect.fat.exceptions` is `dissect.fat.exception` now (`fatfix.py`,
+  `index.py`); `dissect.eventlog.bxml` is a package, so `TYPE_READERS` moved (`evtx.py`); cstruct's `Wchar` readers take
+  `endian` and already decode with surrogatepass, so `names.patch_wchar` can go; and, with no error given, a browser's
+  write-ahead log is not applied and shell items give short names for long ones. More fail behind these: 41 of 259 in
+  the FAT, APFS, XFS, EWF, AD1 and DMG tests after the first three.
+
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
 - [ ] clock-changes: (done 2026-12-22: `--check-time`; its field in the GUI's dialog is open) which given times a wrong clock
