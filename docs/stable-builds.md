@@ -182,6 +182,10 @@ with `mcp-stable-20261222b`.
 there (8,065 passed, 46 skipped, 0 failed): `server_info` at both commits, not dirty, `doctor` 25 ok and none missing, 2
 of 2 exports verified. Rollback there: `stable-20261222` with `mcp-stable-20261222b`.
 
+**Tier 2, Windows 11 ARM64** (the RTX laptop, 2026-12-22, 92 minutes, run `20261222-092816-22463b8b`): passed. Suite 4,967
+passed, 47 skipped, 0 failed; 15 validation reports; GUI sweep 662 of 662; Python 3.11 to 3.14, 190 passed each; both
+installs. Not deployed there yet: its pair's tier 2 comes first.
+
 Known in it, fixed on `main` after it (`51938fdf`): `--clock-corrected` never offers the offset measured at a virtual
 machine's last shutdown, as documented; no time is wrong for it. `clock-changes` lists
 steps back "no change logged" at boots that are only the order the event log service writes in, and says the session
