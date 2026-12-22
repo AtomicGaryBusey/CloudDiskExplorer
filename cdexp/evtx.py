@@ -615,6 +615,67 @@ def logon_fields(record: Record) -> dict:
     return {"account": _account(fields, "Target"), "logon_type": kind, "logon_address": _given(fields.get("IpAddress"))}
 
 
+def _logon_session(record: Record | None) -> dict | None:
+    """A Security 4624's fields, or None for any other record."""
+    if record is None or record.event_id != 4624 or (record.provider or "").lower() != SECURITY:
+        return None
+    return {k: v for k, v in record.data.items() if isinstance(k, str)} if isinstance(record.data, dict) else None
+
+
+def _same_logon(record: Record, fields: dict, other: Record | None) -> bool:
+    """Whether the record next to a 4624 that has no TargetLinkedLogonId field is the other session of its logon:
+    the next record number and the same time, account, logon type and process, with a logon ID of its own. Seen so
+    for all 12 pairs of a real Windows 7 log, and for no other two logons in it."""
+    beside = _logon_session(other)
+    if beside is None or beside.get("TargetLinkedLogonId") is not None or record.time_created is None \
+            or record.time_created != other.time_created or None in (record.record, other.record) \
+            or abs(record.record - other.record) != 1:
+        return False
+    ours, theirs = _given(fields.get("TargetLogonId")), _given(beside.get("TargetLogonId"))
+    return ours is not None and theirs is not None and ours != theirs and all(
+        _given(fields.get(name)) is not None and fields.get(name) == beside.get(name)
+        for name in ("TargetUserName", "TargetDomainName", "LogonType", "ProcessId"))
+
+
+def linked_logon(record: Record, before: Record | None, after: Record | None) -> str | None:
+    """For a 4624 that is one of the two records of one logon, the other one: Windows can give one logon two
+    sessions, one elevated and one not (an administrator's, for one), and logs each (the MCP server's round r1224: every logon was there twice, and
+    nothing said why). Windows 10 and later name the other session (TargetLinkedLogonId, "0x0" for none); before
+    that it is told from the records beside it, and said to be. `before` and `after`: the records read next to it."""
+    fields = _logon_session(record)
+    if fields is None:
+        return None
+    named = _given(fields.get("TargetLinkedLogonId"))
+    if named is not None:
+        try:
+            if int(named, 0) == 0:
+                return None
+        except ValueError:
+            return None
+        beside = next((r.record for r in (before, after) if (f := _logon_session(r)) is not None
+                       and _given(f.get("TargetLogonId")) == named and r.record is not None), None)
+        kind = {"%%1842": "; this one is elevated", "%%1843": "; this one is not elevated"}.get(
+            _given(fields.get("ElevatedToken")), "")
+        return f"logon ID {named}" + (f", record {beside}" if beside is not None else "") + \
+            f" (named by this record's TargetLinkedLogonId{kind})"
+    for other in (before, after):
+        if _same_logon(record, fields, other):
+            return (f"logon ID {_given(other.data.get('TargetLogonId'))}, record {other.record} (likely: the next "
+                    f"record, with the same time, account, type and process)")
+    return None
+
+
+def with_linked_logon(records):
+    """(record, linked_logon of it) of each record, in order, holding one record back to see the one after it."""
+    before = held = None
+    for record in records:
+        if held is not None:
+            yield held, linked_logon(held, before, record)
+        before, held = held, record
+    if held is not None:
+        yield held, linked_logon(held, before, None)
+
+
 def _security_4624(fields: dict) -> str | None:
     """4624: an account was successfully logged on."""
     who = _account(fields, "Target")

@@ -198,7 +198,8 @@ def run_evtx(session, opts, log) -> Result:
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     columns = EVTX_COLUMNS + (["time_corrected", "clock_note"] if corrected else [])
     log(f"reading {len(found)} event log file(s)")
-    problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
+    problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0,
+                                              "linked_logons": 0}
     by_event: Counter = Counter()      # (provider, event ID) -> records read
     clearings: Counter = Counter()     # (provider, 104 or 1102) -> records, uncapped by by_event's limit
     counts_over = [0]
@@ -247,7 +248,7 @@ def run_evtx(session, opts, log) -> Result:
             adapters: list = []             # (ns, device) of this log's latest Tcpip 4201s, for Dhcp 1007's adapter
             own = {"file": path, "records": 0, "shown": 0}
             per_file.append(own)
-            for rec in records:
+            for rec, linked in evtx.with_linked_logon(records):
                 counts["records"] += 1
                 own["records"] += 1
                 counts["recovered"] += rec.recovered is not None
@@ -281,6 +282,7 @@ def run_evtx(session, opts, log) -> Result:
                     continue
                 counts["shown"] += 1
                 own["shown"] += 1
+                counts["linked_logons"] += linked is not None
                 decoded = evtx.decode(rec)
                 if key == ("dhcp", 1007) and decoded and ns is not None:
                     decoded += _dhcp_adapter(adapters, ns)
@@ -289,7 +291,8 @@ def run_evtx(session, opts, log) -> Result:
                            "event_id": rec.event_id, "level": rec.level, "provider": rec.provider,
                            "channel": rec.channel, "computer": rec.computer, "user_sid": rec.user_sid,
                            "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False),
-                           "decoded": decoded, **evtx.logon_fields(rec), "chunk": rec.chunk,
+                           "decoded": decoded, **evtx.logon_fields(rec), "linked_logon": linked,
+                           "chunk": rec.chunk,
                            "recovered": rec.recovered}
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
@@ -325,6 +328,10 @@ def run_evtx(session, opts, log) -> Result:
             result.notes.append(f"{len(dirty)} file header(s) marked dirty: the logs were not closed cleanly (as a "
                                 f"running system's are), so they may not count their newest chunks and records: "
                                 f"{shown}" + (f" and {len(dirty) - 5} more" if len(dirty) > 5 else ""))
+        if counts["linked_logons"]:
+            result.notes.append(f"{counts['linked_logons']} of the logons (4624) shown are one of two records of the same "
+                                f"logon: Windows can give one logon two sessions, one elevated and one not (an "
+                                f"administrator's, for one), and logs each. linked_logon names the other; count such a pair as one logon")
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
                             f"shown; times are UTC, to the microsecond (as dissect.eventlog decodes them); level 1 "
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")

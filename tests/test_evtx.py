@@ -6,6 +6,7 @@ tests/fixtures/evtx-windows.evtx, when present, is the log make-evtx-windows.ps1
 events in a log of their own, exported with wevtutil; evtx-windows.json is the script's own account of when it wrote
 each. The VM was renamed CDEXP-TEST for it, so the computer each event names is a neutral one."""
 
+import datetime
 import json
 import struct
 import types
@@ -113,7 +114,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
     assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked", "per_file")} == {
-        "files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0, "dirty": 0}
+        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "problems": 0, "dirty": 0}
     # each file's own count (the MCP server's round r1224): which log held how many
     assert sorted((f["file"], f["records"], f["shown"]) for f in result.summary["per_file"]) == [
         (f"{LOGS}/Sub/Other.EVTX", 5, 5), (f"{LOGS}/TestLogX.evtx", 5, 5)]
@@ -824,3 +825,60 @@ def test_a_dhcp_1007_is_offered_the_adapter_that_connected_just_before():
     assert evtx.tcpip_device(rec) == one
     assert evtx.tcpip_device(evtx.Record(**{**rec.__dict__, "data": {"Data": ["", "\\DEVICE\\OTHER"]}})) is None
     assert evtx.tcpip_device(evtx.Record(**{**rec.__dict__, "data": {"Data": [one]}})) is None
+
+
+def test_the_two_records_of_one_logon_name_each_other():
+    """The MCP server's round r1224: an administrator's every logon was there twice, and nothing said why. The Windows 7
+    fields are the Data Leakage PC's records 123 and 124, the Windows 10 ones the Africa DFIR CTF 2021 PC's 473 and 474."""
+    import dataclasses
+    from cdexp import evtx
+
+    when = datetime.datetime(2015, 3, 22, 14, 34, 28, tzinfo=datetime.timezone.utc)
+
+    def rec(number, logon_id, at=when, event_id=4624, **more):
+        data = {"TargetUserName": "informant", "TargetDomainName": "PC", "LogonType": 2, "ProcessId": "0x194",
+                "TargetLogonId": logon_id, **more}
+        return dataclasses.replace(_rec("Microsoft-Windows-Security-Auditing", event_id, data), record=number,
+                                   time_created=at)
+
+    def linked(*records):
+        return [text for _, text in evtx.with_linked_logon(iter(records))]
+
+    seven = linked(rec(122, "0x3e7", event_id=4648), rec(123, "0x3be29"), rec(124, "0x3db0a"), rec(125, "0x3be29",
+                                                                                                event_id=4672))
+    why = "(likely: the next record, with the same time, account, type and process)"
+    assert seven == [None, f"logon ID 0x3db0a, record 124 {why}", f"logon ID 0x3be29, record 123 {why}", None]
+    first = rec(123, "0x3be29")
+    for other in (rec(125, "0x3db0a"), rec(124, "0x3be29"), rec(124, "0x3db0a", ProcessId="0x200"),
+                  rec(124, "0x3db0a", TargetUserName="temporary"), rec(124, "0x3db0a", LogonType=7),
+                  rec(124, "0x3db0a", at=when + datetime.timedelta(microseconds=1)),
+                  rec(124, "0x3db0a", TargetLinkedLogonId="0x0")):
+        assert linked(first, other) == [None, None], other                          # two logons, not one
+    later = when + datetime.timedelta(microseconds=20)
+    ten = (rec(473, "0x159bc3", TargetLinkedLogonId="0x159be1", ElevatedToken="%%1842"),
+           rec(474, "0x159be1", at=later, TargetLinkedLogonId="0x159bc3", ElevatedToken="%%1843"))
+    assert linked(*ten) == [
+        "logon ID 0x159be1, record 474 (named by this record's TargetLinkedLogonId; this one is elevated)",
+        "logon ID 0x159bc3, record 473 (named by this record's TargetLinkedLogonId; this one is not elevated)"]
+    assert linked(ten[0]) == ["logon ID 0x159be1 (named by this record's TargetLinkedLogonId; this one is elevated)"]
+    # Windows 10's own word that a logon has no other session stands, whatever is beside it
+    assert linked(rec(1, "0x1", TargetLinkedLogonId="0x0"), rec(2, "0x2", TargetLinkedLogonId="0x0")) == [None, None]
+    assert linked(rec(1, "0x1", TargetLinkedLogonId="x")) == [None] and linked() == []
+
+
+def test_evtx_rows_say_the_linked_logon_whatever_the_filter(tmp_path, monkeypatch):
+    """The other record is seen though --before leaves it out, and the note counts the rows shown."""
+    import dataclasses
+    from cdexp import evtx, ops
+
+    base = datetime.datetime(2021, 4, 25, 17, 57, 17, tzinfo=datetime.timezone.utc)
+    pair = [dataclasses.replace(_rec("Microsoft-Windows-Security-Auditing", 4624, {
+        "TargetUserName": "John", "TargetLogonId": own, "TargetLinkedLogonId": other}), record=n, time_created=at)
+        for n, own, other, at in ((473, "0xa", "0xb", base), (474, "0xb", "0xa", base + datetime.timedelta(seconds=2)))]
+    monkeypatch.setattr(evtx, "read", lambda data, told: iter(pair))
+    session = _session(tmp_path, monkeypatch, {"/Logs/Security.evtx": b"x"})
+    result = ops.run_evtx(session, _opts(path=["/Logs"], before="2021-04-25T17:57:18Z"), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["record"], r["linked_logon"]) for r in rows] == [
+        (473, "logon ID 0xb, record 474 (named by this record's TargetLinkedLogonId)")]
+    assert result.summary["linked_logons"] == 1 and any("count such a pair as one logon" in n for n in result.notes)

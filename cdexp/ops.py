@@ -182,7 +182,8 @@ OTHER_NAMES_SAID = 3     # a recycled file's other names said in its note (all i
 # -- evtx ------------------------------------------------------------------------------------------------
 
 EVTX_COLUMNS = ["file", "record", "time_created", "event_id", "level", "provider", "channel", "computer", "user_sid",
-                "data", "decoded", "account", "logon_type", "logon_address", "chunk", "recovered"]
+                "data", "decoded", "account", "logon_type", "logon_address", "linked_logon", "chunk",
+                "recovered"]
 EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
 DHCP_ADAPTER_WINDOW_NS = 300 * 1_000_000_000   # a Tcpip 4201 this long before a Dhcp 1007 is offered as its adapter
 MAX_ADAPTERS_KEPT = 16

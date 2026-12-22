@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### evtx: the two records of one logon name each other (r1224, 2026-12-22)
+- **Added:** a `linked_logon` column. Windows can give one logon two sessions, as it does an administrator's, and logs a
+  4624 event for each; each row names the other, and a note says to count the pair once.
+
 ### ls: an empty exFAT folder is said to be empty (r1224, 2026-12-22)
 - **Added:** `ls` of a live exFAT folder that lists nothing says whether it is empty, from its own first entries, and
   whether anything is left after the end marker. It said only which clusters were read.
