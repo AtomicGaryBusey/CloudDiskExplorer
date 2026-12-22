@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re as _re
+
+PRINTK_STAMP = _re.compile(r"^\[\s*\d{1,10}\.\d{1,9}\]")     # the kernel's own time since boot, as printk writes it
+
 from .. import ops as _ops
 
 from .. import cli
@@ -726,10 +730,18 @@ def run_text_logs(session, opts, log) -> Result:
                 if after is not None and ln.time_ns < after or before is not None and ln.time_ns >= before:
                     continue
                 # the kernel's own lines (a boot's hundreds of hardware lines) left out when asked, and counted, never
-                # dropped unsaid (the MCP server's round r1224)
+                # dropped unsaid (the MCP server's round r1224). Only by their shape: any program can write a line
+                # tagged "kernel" (logger -t kernel), so the tag alone never hides one (the commit security review of
+                # 94516e98). A line the kernel writes has no pid and starts with its printk stamp ("[    0.120000]");
+                # one tagged "kernel" without that shape is kept, and flagged
+                kernel_note = None
                 if no_kernel and (ln.fields or {}).get("program") == "kernel":
-                    counts["kernel_left_out"] = counts.get("kernel_left_out", 0) + 1
-                    continue
+                    if not (ln.fields or {}).get("pid") and PRINTK_STAMP.match((ln.fields or {}).get("message") or ""):
+                        counts["kernel_left_out"] = counts.get("kernel_left_out", 0) + 1
+                        continue
+                    counts["kernel_tagged_kept"] = counts.get("kernel_tagged_kept", 0) + 1
+                    kernel_note = ("tagged kernel but not shaped as the kernel's own line (a pid, or no printk "
+                                   "stamp): kept, as any program can write that tag")
                 counts["shown"] += 1
                 f = ln.fields
                 if f.get("repeated"):
@@ -758,8 +770,15 @@ def run_text_logs(session, opts, log) -> Result:
                        "repeated": f.get("repeated"), "collapsed": None, "last_time": None,
                        # said in words too, where a reader of the row looks (the cdexp MCP server's round 37)
                        "note": "; ".join(filter(None, [
-                           _continuation_note(ln) if ln.kind == "continuation" else None, ln.note])) or None}
+                           _continuation_note(ln) if ln.kind == "continuation" else None, ln.note,
+                           kernel_note])) or None}
         result.summary.update(counts, problems=len(problems))
+        if counts.get("kernel_left_out") or counts.get("kernel_tagged_kept"):
+            result.notes.append(
+                f"--no-kernel: {counts.get('kernel_left_out', 0)} line(s) left out as the kernel's own (tagged kernel, "
+                f"no pid, a printk stamp); {counts.get('kernel_tagged_kept', 0)} tagged kernel without that shape kept "
+                f"and flagged. The tag and the stamp are text any program can write: a line forged in the kernel's "
+                f"exact shape is left out too, so run without --no-kernel for the whole log")
         if sessions:
             by_log: dict = {}           # file -> every nick seen speaking in it, with its lines
             for s in sessions:

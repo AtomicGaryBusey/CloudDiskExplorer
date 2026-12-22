@@ -3695,9 +3695,12 @@ their own. Each file is grouped on its own and given out at its end; past 100,00
 of it is given as it comes (`summary.grouped_past_cap`, and said). Ports are listed up to 50 distinct, the rest
 counted (`and N more`). `--collapse` and `--group` together are refused.
 
-`--no-kernel` (API `no_kernel: true`) leaves out the kernel's own lines (a syslog line whose program is `kernel`:
-a boot writes hundreds of them, about hardware and drivers), and counts them in `summary.kernel_left_out`, so none
-is dropped unsaid.
+`--no-kernel` (API `no_kernel: true`) leaves out the kernel's own lines (a boot writes hundreds of them, about
+hardware and drivers), and counts them in `summary.kernel_left_out`, so none is dropped unsaid. A line goes only
+when it has the kernel's shape: tagged `kernel`, no pid, and starting with the kernel's printk stamp (`[    0.120000]`).
+Any program can write the `kernel` tag (`logger -t kernel`), so a tagged line without that shape is kept and
+flagged (`summary.kernel_tagged_kept`). A line forged in the exact shape is left out too: for the whole log, run
+without `--no-kernel`.
 
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
 out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which

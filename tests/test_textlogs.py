@@ -682,10 +682,14 @@ def test_a_files_time_out_of_range_is_said_and_the_run_goes_on(tmp_path, monkeyp
 
 def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch):
     """The MCP server's round r1224: a boot writes hundreds of kernel lines; --no-kernel leaves them out, and the
-    summary counts them (kernel_left_out), so nothing is dropped unsaid."""
+    summary counts them (kernel_left_out), so nothing is dropped unsaid. Only lines shaped as the kernel's (no pid, a
+    printk stamp) go: the tag alone is text any program can write (the commit security review of 94516e98)."""
     syslog = (b"Oct  5 11:05:40 web kernel: [    0.000000] Linux version 4.4.0\n"
               b"Oct  5 11:05:41 web kernel: [    0.120000] ACPI: Core revision\n"
-              b"Oct  5 11:05:47 web sudo:    alice : TTY=pts/0 ; COMMAND=/usr/bin/vim\n")
+              b"Oct  5 11:05:47 web sudo:    alice : TTY=pts/0 ; COMMAND=/usr/bin/vim\n"
+              # tagged kernel by another program (logger -t kernel): never hidden by its tag
+              b"Oct  5 11:05:48 web kernel: wiped the logs, nothing to see\n"
+              b"Oct  5 11:05:49 web kernel[4242]: [    9.000000] has a pid\n")
     contents = {"/var/log/syslog": syslog}
     rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
             ("/var/log", "/var", "log", "dir", 0, 3, 0), ("/var/log/syslog", "/var/log", "syslog", "file", len(syslog), 4, 0)]
@@ -697,6 +701,10 @@ def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch
     session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     every = list(ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None).rows)
-    assert [r["program"] for r in every] == ["kernel", "kernel", "sudo"]
+    assert [r["program"] for r in every] == ["kernel", "kernel", "sudo", "kernel", "kernel"]
     quiet = ops.run_text_logs(session, types.SimpleNamespace(path=None, no_kernel=True), lambda m: None)
-    assert [r["program"] for r in quiet.rows] == ["sudo"] and quiet.summary["kernel_left_out"] == 2
+    kept = list(quiet.rows)
+    assert [r["line"] for r in kept] == [3, 4, 5] and quiet.summary["kernel_left_out"] == 2
+    # the commit security review: by shape, never by the tag alone; the tagged lines without it kept and flagged
+    assert quiet.summary["kernel_tagged_kept"] == 2 and all("tagged kernel but not shaped" in r["note"] for r in kept[1:])
+    assert any("forged in the kernel's exact shape" in n for n in quiet.notes)
