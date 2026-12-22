@@ -41,7 +41,11 @@ def _carved_evtx(session, told: list, log):
 
     volume = session.volume
     if volume.fs_type == "ntfs":
-        runs, unit = freesearch.ntfs_free_runs(volume, told)
+        try:
+            runs, unit = freesearch.ntfs_free_runs(volume, told)
+        except ValueError as exc:
+            told.append(f"--free: {exc}: its free space was not searched")
+            return
         fh = volume.fh
     elif volume.fs_type == "ext":
         fs, layout, notes = _ext_layout(session, "evtx --free")

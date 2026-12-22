@@ -1357,9 +1357,9 @@ class Sweep:
         self.open_analyze(page)
         self.submenu(page, "Linux")
         self.shot(page, "linux-submenu")
-        self.record("artifact-forms", "the Linux submenu has Search free space (enabled on ext volumes only) and "
-                    "Packages", page.get_by_role("menuitem", name="Search free space…").count() > 0
-                    and page.get_by_role("menuitem", name="Packages…").count() > 0)
+        self.record("artifact-forms", "the Linux submenu has Packages, and Search free space no longer (any volume's)",
+                    page.get_by_role("menuitem", name="Packages…").count() > 0
+                    and page.get_by_role("menuitem", name="Search free space…").count() == 0)
         self.record("artifact-forms", "the Linux submenu has Web applications",
                     page.get_by_role("menuitem", name="Web applications…").count() > 0)
         self.record("artifact-forms", "the Linux submenu has Deleted F2FS files and Deleted ReiserFS files (each "
@@ -1371,6 +1371,9 @@ class Sweep:
         page.wait_for_timeout(400)
         self.open_analyze(page)
         self.submenu(page, "Any volume")
+        free = page.get_by_role("menuitem", name="Search free space…")
+        self.record("artifact-forms", "the Any volume submenu has Search free space, enabled on this NTFS volume",
+                    free.count() > 0 and free.first.get_attribute("aria-disabled") != "true")
         page.get_by_role("menuitem", name="SQLite records…").first.click()
         page.wait_for_timeout(700)
         dialog = page.get_by_role("dialog")

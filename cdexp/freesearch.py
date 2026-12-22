@@ -8,7 +8,8 @@ whose bitmap was never written (BLOCK_UNINIT) holds no data: its blocks are free
 the layout places (bitmaps, inode table) and which is left out; its backup superblock and descriptors, if any, are
 searched like free blocks.
 
-NTFS: $Bitmap. exFAT: the allocation bitmap; a volume whose bitmap cannot be read is refused, never "no hits". FAT:
+NTFS: $Bitmap. exFAT: the allocation bitmap; a volume whose bitmap cannot be read is refused, never "no hits",
+and a bitmap that ends too soon says how many clusters are not searched. FAT:
 the file allocation table kept current; a cluster whose entry was overwritten with a value no FAT holds is searched
 too, as nothing says it is in use, and a note counts them.
 
@@ -40,7 +41,7 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
         else:
             runs.append([start, count])
 
-    uninit = 0
+    uninit = unknown = 0
     for group in range(len(layout.groups)):
         base = layout.first_data_block + group * layout.blocks_per_group
         size = min(layout.blocks_per_group, layout.block_count - base)
@@ -61,6 +62,7 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
             if start is not None:
                 add(start, base + size - start)
             continue
+        unknown += max(0, size - len(bitmap) * 8)          # a bitmap cut short: taken as in use, and said
         bit = 0
         while bit < size:
             byte = bitmap[bit >> 3] if bit >> 3 < len(bitmap) else 0xFF
@@ -72,6 +74,8 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
             if not byte >> (bit & 7) & 1:
                 add(base + bit, 1)
             bit += 1
+    if unknown:
+        notes.append(f"block bitmaps cut short: {unknown} blocks are not searched, as whether they are free is not known")
     if uninit:
         notes.append(f"{uninit} block groups were never written (BLOCK_UNINIT): free but for their own bitmaps and "
                      f"inode tables, which are not searched")
@@ -81,38 +85,53 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
 MAX_BITMAP = 1 << 30            # bytes of $Bitmap read when the volume's size is not known (8 Gi clusters)
 
 
+def _bit_runs(bitmap: bytes, count: int) -> list[tuple[int, int]]:
+    """(first, count) of each run of clear bits among the first `count`, lowest bit first, whole bytes at a time."""
+    runs: list[list[int]] = []
+
+    def add(first: int, n: int):
+        if runs and runs[-1][0] + runs[-1][1] == first:
+            runs[-1][1] += n
+        else:
+            runs.append([first, n])
+
+    count = min(count, len(bitmap) * 8)
+    for at in range(-(-count // 8)):
+        byte, base = bitmap[at], at * 8
+        if byte == 0xFF:
+            continue
+        if byte == 0 and base + 8 <= count:
+            add(base, 8)
+            continue
+        for bit in range(min(8, count - base)):
+            if not byte >> bit & 1:
+                add(base + bit, 1)
+    return [(first, n) for first, n in runs]
+
+
+def _short(notes: list, name: str, clusters: int, known: int) -> None:
+    """What a bitmap that ends too soon leaves unknown: said with its size, and refused when that is everything."""
+    if known <= 0 < clusters:
+        raise ValueError(f"{name} cannot be read: what is free is not known")
+    if known < clusters:
+        notes.append(f"{name} ends before the volume does: its last {clusters - known} of {clusters} clusters are not "
+                     f"searched, as whether they are free is not known")
+
+
 def ntfs_free_runs(volume, notes: list) -> tuple[list[tuple[int, int]], int]:
-    """(first cluster, count) of each run of free clusters in NTFS's $Bitmap, and the cluster size."""
+    """(first cluster, count) of each run of free clusters in NTFS's $Bitmap, and the cluster size. ValueError when
+    there is nothing in $Bitmap."""
     fs = volume.fs
     cluster = fs.cluster_size
     total = getattr(volume, "size", None)
     # Only the bytes the volume's clusters need: $Bitmap's own size comes from the image and may be anything.
     want = -(-(total // cluster) // 8) if total else MAX_BITMAP
     bitmap = fs.mft.get("$Bitmap").open().read(min(want, MAX_BITMAP))
-    clusters = min(len(bitmap) * 8, total // cluster) if total else len(bitmap) * 8
+    clusters = total // cluster if total else len(bitmap) * 8
     if not total:
         notes.append(f"the volume's size is not known: $Bitmap read to {MAX_BITMAP} bytes at most")
-    runs: list[list[int]] = []
-    bit = 0
-    while bit < clusters:
-        byte = bitmap[bit >> 3]
-        if bit & 7 == 0 and bit + 8 <= clusters and byte in (0x00, 0xFF):
-            if byte == 0:
-                if runs and runs[-1][0] + runs[-1][1] == bit:
-                    runs[-1][1] += 8
-                else:
-                    runs.append([bit, 8])
-            bit += 8
-            continue
-        if not byte >> (bit & 7) & 1:
-            if runs and runs[-1][0] + runs[-1][1] == bit:
-                runs[-1][1] += 1
-            else:
-                runs.append([bit, 1])
-        bit += 1
-    if len(bitmap) * 8 < clusters:
-        notes.append("$Bitmap is shorter than the volume: the clusters past it are not searched")
-    return [(start, count) for start, count in runs], cluster
+    _short(notes, "$Bitmap", max(clusters, 1), len(bitmap) * 8)
+    return _bit_runs(bitmap, clusters), cluster
 
 
 FILE_SYSTEMS = ("ext", "ntfs", "fat", "exfat")
@@ -143,8 +162,11 @@ def free_space(volume, notes: list) -> tuple[list[tuple[int, int]], object]:
     elif kind == "exfat":
         if not fs.has_bitmap():
             raise ValueError("this exFAT volume's allocation bitmap cannot be read: what is free is not known")
-        runs = _merged(c for c in range(2, fs.cluster_count + 2) if fs.is_free(c))
         unit, base, first = fs.cluster_size, fs.heap, 2
+        # the boot sector's cluster count may be anything: no more than the volume holds
+        clusters = min(fs.cluster_count, max(0, volume.size - base) // unit)
+        _short(notes, "the allocation bitmap", clusters, len(fs._bitmap) * 8)
+        runs = [(start + 2, count) for start, count in _bit_runs(fs._bitmap, clusters)]
     elif kind == "fat":
         from . import fatdeleted
 
@@ -164,11 +186,18 @@ def free_space(volume, notes: list) -> tuple[list[tuple[int, int]], object]:
         if overwritten:
             notes.append(f"{overwritten} clusters whose FAT entry was overwritten (a value no FAT holds) are taken as free: "
                          f"nothing says they are in use")
+        if not seen:
+            raise ValueError("this volume's FAT cannot be read: what is free is not known")
         if (missing := fatdeleted.data_clusters(fs) - 2 - seen) > 0:
             notes.append(f"the FAT is shorter than the data area: its last {missing} clusters are not taken as free")
     else:
         raise ValueError(f"free space is read on ext, NTFS, FAT and exFAT volumes; this volume is {kind}")
-    return ([(base + (start - first) * unit, count * unit) for start, count in runs],
+    size = getattr(volume, "size", None)
+    ranges = [(base + (start - first) * unit, count * unit) for start, count in runs]
+    if size is not None and ranges and ranges[-1][0] + ranges[-1][1] > size:       # numbers the image gives, not its size
+        ranges = [(at, min(length, size - at)) for at, length in ranges if at < size]
+        notes.append(f"the file system says it is larger than its volume ({size} bytes): nothing past that is searched")
+    return (ranges,
             lambda offset: first + (offset - base) // unit)
 
 

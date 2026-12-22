@@ -332,3 +332,55 @@ def test_a_fat_entry_overwritten_is_searched_and_an_exfat_bitmap_not_read_is_ref
     session.volume.fs._bitmap_at = None
     with pytest.raises(SystemExit, match="allocation bitmap cannot be read: what is free is not known"):
         _hits(session, SECRET)
+
+
+def test_a_bitmap_cut_short_is_said_and_an_empty_one_refused(opened):
+    """The commit security review of the four file systems' free space: a $Bitmap or exFAT bitmap that ends too soon
+    left the rest of the volume out with no word, and exFAT's cluster count was believed whatever it said."""
+    volume = opened("ntfs-meta.img.gz").volume
+    notes: list = []
+    whole, _ = freesearch.free_space(volume, notes)
+    assert notes == []
+    clusters, bitmap = volume.size // volume.fs.cluster_size, volume.fs.mft.get("$Bitmap").open().read()
+
+    def with_bitmap(raw):
+        entry = types.SimpleNamespace(open=lambda: io.BytesIO(raw))
+        fs = types.SimpleNamespace(cluster_size=volume.fs.cluster_size, mft=types.SimpleNamespace(get=lambda name: entry))
+        return types.SimpleNamespace(fs=fs, fs_type="ntfs", size=volume.size)
+    short, _ = freesearch.free_space(with_bitmap(bitmap[:300]), notes)
+    assert sum(n for _, n in short) < sum(n for _, n in whole)
+    assert notes == [f"$Bitmap ends before the volume does: its last {clusters - 2400} of {clusters} clusters are not "
+                     f"searched, as whether they are free is not known"]
+    with pytest.raises(ValueError, match="Bitmap cannot be read: what is free is not known"):
+        freesearch.free_space(with_bitmap(b""), [])
+
+    volume, notes = opened("exfat.img.gz").volume, []
+    fs = volume.fs
+    whole, _ = freesearch.free_space(volume, notes)
+    assert notes == [] and fs.has_bitmap()
+    count, fs.cluster_count = fs.cluster_count, 0xFFFFFFF0        # no such volume: only what it can hold is looked at
+    held = (volume.size - fs.heap) // fs.cluster_size
+    larger, _ = freesearch.free_space(volume, notes)
+    assert larger[:-1] == whole[:-1] and larger[-1][0] + larger[-1][1] <= volume.size
+    fs.cluster_count, fs._bitmap, notes = count, fs._bitmap[:100], []
+    freesearch.free_space(volume, notes)
+    assert notes == [f"the allocation bitmap ends before the volume does: its last {min(count, held) - 800} of "
+                     f"{min(count, held)} clusters are not searched, as whether they are free is not known"]
+
+
+def test_an_ext_block_bitmap_cut_short_is_said(planted, monkeypatch):
+    real = extdeleted.Layout._bitmap
+    monkeypatch.setattr(extdeleted.Layout, "_bitmap", lambda self, kind, group: (real(self, kind, group) or b"")[:8] or None)
+    notes: list = []
+    freesearch.ext_free_runs(extdeleted.Layout(_fs(planted[0]), []), notes)
+    assert any(n.startswith("block bitmaps cut short: ") for n in notes)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_bit_runs_are_the_clear_bits(seed):
+    import random
+    rng = random.Random(seed)
+    bitmap = bytes(rng.choice((0, 0, 0xFF, 0xFF, rng.randrange(256))) for _ in range(40))
+    count = rng.randrange(330)
+    free = [n for first, k in freesearch._bit_runs(bitmap, count) for n in range(first, first + k)]
+    assert free == [b for b in range(min(count, 320)) if not bitmap[b // 8] >> b % 8 & 1]
