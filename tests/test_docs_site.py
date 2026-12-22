@@ -1,10 +1,11 @@
 """The documentation site's staging (tools/docs_site.py; docs/design/docs-site-plan.md): every command has its page,
-only the listed user-facing pages are on the site, and no link points into the private repository."""
+only the listed user-facing pages are on the site, and links to the repository's other files open on GitHub."""
 
 import argparse
 import importlib.util
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -57,10 +58,12 @@ def test_only_the_listed_pages_are_on_the_site(staged):
         assert f"]({internal}" not in text and f"/{internal}" not in re.findall(r"\]\(([^)]+)\)", text)
 
 
-def test_no_link_leads_into_the_repository(staged):
-    """The repository is private: a link to one of its files, from the site, would not open for a reader; nor from
-    llms-full.txt, which is the pages' text again (the commit review of 8d4f7c02)."""
+def test_links_into_the_repository_open_a_file_of_its_main_branch(staged):
+    """The repository is public (2026-12-21): a link to a file that is not on the site opens it on GitHub, as
+    blob/main/PATH (tree/main/PATH for a folder) of a file that is there. No link is left relative to a file of the
+    repository, nor in llms-full.txt, which is the pages' text again (the commit review of 8d4f7c02)."""
     site, docs = staged
+    into = 0
     for page in [*docs.rglob("*.md"), site.OUT / "static" / "llms-full.txt"]:
         fenced = False
         for line in page.read_text(encoding="utf-8").splitlines():
@@ -71,8 +74,12 @@ def test_no_link_leads_into_the_repository(staged):
                 continue
             for _, target in site.LINK.findall(line):
                 assert target.startswith(("/", "#", "http://", "https://", "mailto:")), (page.name, target)
-                # this repository only: CloudDiskExplorer-MCP is another one, public, and its page opens
-                assert not re.search(r"github\.com/AtomicGaryBusey/CloudDiskExplorer(?![\w-])", target), (page.name, target)
+                found = re.match(re.escape(site.REPOSITORY) + r"/(blob|tree)/main/([^#]+)", target)
+                if found:
+                    into += 1
+                    file = ROOT / unquote(found[2])
+                    assert file.is_dir() if found[1] == "tree" else file.is_file(), (page.name, target)
+    assert into > 20             # README alone links dozens of files that are not on the site
 
 
 def test_the_syntax_page_is_the_parsers_and_llms_txt_lists_every_page(staged):

@@ -15,7 +15,8 @@ the smallest build that meets the objectives. It changes as the work does.
 
 ## What the repository has
 
-- The repository is private on GitHub (and mirrored to the owner's Forgejo). Work goes straight to `main`; there
+- The repository is on GitHub, private when this was planned and public since 2026-12-21 (and mirrored to the
+  owner's Forgejo). Work goes straight to `main`; there
   are no pull requests. GitHub Actions has one workflow, `ci.yml`, started by hand.
 - About 30,000 lines of Markdown in `docs/`, `README.md` and `CHANGELOG.md`. The user-facing part:
   - the README (what cdexp is, installing, credits);
@@ -36,7 +37,7 @@ the smallest build that meets the objectives. It changes as the work does.
 
 | Specification | Here | Resolution |
 |---|---|---|
-| Edit-this-page and GitHub links | the repository is private: they would not open for a reader without access | left off until the hosting decision |
+| Edit-this-page and GitHub links | the repository was private; public since 2026-12-21 | links to files not on the site open on GitHub; edit links left off until the hosting decision |
 | Pull-request validation, preview environments | no pull requests; CI by hand | the docs build joins `tools/ci.py` and the lanes; a hand-started `docs.yml` workflow |
 | Python API reference (Sphinx, Griffe, pdoc) | no supported library interface | none (the owner's decision); documenting internal modules would read as a promise |
 | REST reference (Scalar, OpenAPI) | the GUI's API is local, token-bound, and described by hand | the hand-written reference stays; no OpenAPI is made up |

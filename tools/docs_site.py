@@ -4,8 +4,7 @@
 
 The pages stay where they are and are the one copy: this script reads the files listed in PAGES, cuts the long
 command-line guide into one page per section and per command, rewrites the links between them to the site's own
-paths, turns links to files that are not on the site into plain text (the repository is private: a reader of the
-site could not open them), and writes the sidebar. Nothing here is edited by hand; a build starts from it again.
+paths, sends links to files that are not on the site to the public repository on GitHub, and writes the sidebar. Nothing here is edited by hand; a build starts from it again.
 Only files listed in PAGES are read: the site shows user-facing pages and nothing else (the owner's decision,
 2026-12-05)."""
 
@@ -16,9 +15,11 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "website" / "build-input"
+REPOSITORY = "https://github.com/AtomicGaryBusey/CloudDiskExplorer"      # public since 2026-12-21
 
 # (source, site path without .md, sidebar group, title in the sidebar or None for the page's own heading)
 PAGES = [
@@ -130,7 +131,7 @@ def anchors(text: str) -> set[str]:
 def rewrite(text: str, source: str, page: str, where: dict[str, str], anchor_page: dict[str, str],
             page_top: dict[str, str]) -> str:
     """Links to pages on the site become site paths; to an anchor of the CLI guide, the page that holds it; to a
-    file not on the site, plain text (the repository is private)."""
+    file not on the site, that file in the public repository (its main branch); to no file there, plain text."""
     here = Path(page).parent
 
     def site_link(target_page: str, anchor: str) -> str:
@@ -163,7 +164,10 @@ def rewrite(text: str, source: str, page: str, where: dict[str, str], anchor_pag
             return f"[{label}]({site_link('cli/index', '')})"
         if key in where:
             return f"[{label}]({site_link(where[key], anchor)})"
-        return f"{label} (`{key}` in the repository)" if label.strip("`") != key else f"`{key}` (in the repository)"
+        if not resolved.exists():
+            return label
+        kind = "tree" if resolved.is_dir() else "blob"
+        return f"[{label}]({REPOSITORY}/{kind}/main/{quote(key)}{'#' + anchor if anchor else ''})"
 
     def picture(m: re.Match) -> str:
         """An image from the repository is copied beside the pages (img/NAME) and linked from there."""
@@ -293,8 +297,8 @@ def optional_page() -> str:
 
 
 def llms(staged) -> tuple[str, str]:
-    """`staged`: (page, group, title, text as written to the site, source): the rewritten text, so nothing the
-    staging takes out (links into the repository) comes back here (the commit review of 8d4f7c02)."""
+    """`staged`: (page, group, title, text as written to the site, source): the rewritten text, so its links are
+    the site's own, never a path relative to a file of the repository (the commit review of 8d4f7c02)."""
     """llms.txt (llmstxt.org): the site's pages by section, each with its path; and llms-full.txt, every page's text,
     from the same stage (no corpus kept apart for agents)."""
     index = ["# Cloud Disk Explorer", "",

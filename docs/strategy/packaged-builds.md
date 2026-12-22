@@ -60,7 +60,7 @@ The owner asked for GitHub releases to carry an attestation or validation there.
 - **GitHub artifact attestations** are made by a GitHub Actions workflow: the workflow's OIDC identity gets a
   short-lived Sigstore certificate. The docs describe no other way to make one.
 - They are free on public repositories. **On a private repository they need GitHub Enterprise Cloud.** This
-  repository is private (checked 2026-12-04).
+  repository was private when this was written (2026-12-04) and is public since 2026-12-21, so they are free here.
 - A workflow can attest a file by its digest alone, but such an attestation shows only that the workflow vouched for
   that digest, not that it built the file.
 - Users verify with `gh attestation verify FILE -R AtomicGaryBusey/CloudDiskExplorer`, offline too, from a downloaded
@@ -83,7 +83,7 @@ So there are three routes, from cheapest:
    while the repository is private.
 
 **Recommendation:** route 1 now, at no cost. Route 2 when the repository becomes public, or if Enterprise Cloud is
-wanted anyway.
+wanted anyway. **It became public on 2026-12-21, so route 2 is open now** (not built yet).
 
 ## macOS signing: what exists on the Mac (looked at 2026-12-04)
 

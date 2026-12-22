@@ -37,7 +37,7 @@ const config = {
           path: "build-input/docs",
           routeBasePath: "/",
           sidebarPath: require.resolve("./sidebars.js"),
-          // no edit links and no source links: the repository is private (docs-site-plan.md)
+          // no edit links until the hosting decision (docs-site-plan.md)
         },
         blog: false,
         theme: { customCss: require.resolve("./src/css/custom.css") },
