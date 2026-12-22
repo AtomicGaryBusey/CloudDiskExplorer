@@ -217,7 +217,7 @@ name among the rest.
 |---|---|---|
 | Select | Click | Up, Down, Page Up, Page Down, Home, End |
 | Extend the selection | Shift+click | Shift with the keys above |
-| Add or remove one item | Ctrl+click or Cmd+click | |
+| Add or remove one item | Ctrl+click or Cmd+click | Ctrl or Cmd with the arrow keys to reach it, then Space |
 | Select all | | Ctrl+A or Cmd+A |
 | Clear the selection | | Escape |
 | Open a folder, or download a file | Double-click | Enter |

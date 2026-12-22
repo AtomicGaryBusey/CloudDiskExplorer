@@ -915,6 +915,20 @@ class Sweep:
         self.record("accessibility", "Enter on a column's heading sorts, and opens nothing",
                     head.get_attribute("aria-sort") != before and page.get_by_role("tab").count() == tabs
                     and not page.get_by_role("dialog").count(), str(head.get_attribute("aria-sort")))
+        both = """g => { const f = g.querySelector(".focused"), s = [...g.querySelectorAll(".selected")];
+            return [f ? f.querySelector(".name-text").textContent : null, s.map(e => e.querySelector(".name-text").textContent)]; }"""
+        now, chosen = grid.evaluate(both)
+        self.record("accessibility", "after sorting, the current row is still the selected file", [now] == chosen, f"{now} {chosen}")
+        grid.focus()
+        away = "ArrowUp" if int(grid.evaluate(spoken)) > 5 else "ArrowDown"
+        for key in (f"Control+{away}", f"Control+{away}", "Space"):
+            page.keyboard.press(key)
+        now, two = grid.evaluate(both)
+        self.record("accessibility", "Ctrl with the arrows, then Space, adds a separate file to the selection",
+                    len(two) == 2 and now in two and chosen[0] in two and now != chosen[0], f"{now} {two}")
+        page.keyboard.press("Space")
+        self.record("accessibility", "Space again takes it out", grid.evaluate(both)[1] == chosen)
+        head.get_by_role("button").focus()
         width = head.bounding_box()["width"]
         page.keyboard.press("Shift+ArrowRight")
         self.record("accessibility", "Shift+Right widens a column", head.bounding_box()["width"] > width)

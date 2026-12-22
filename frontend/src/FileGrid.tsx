@@ -126,12 +126,16 @@ interface Props {
   fsType?: string | null;
 }
 
+const clampIndex = (index: number, length: number) => Math.max(0, Math.min(length - 1, index));
+
 export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp, showPath, emptyText, label, onContextMenu, fsType }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
   const [focus, setFocus] = useState(0);
   const anchor = useRef(0);
+  const current = useRef<string | null>(null);   // the focused row's key: it stays the current one when rows move
+  const sorted = useRef(sort);
   const [widths, setWidths] = useState<Record<string, number>>({});
 
   const clocks = useMemo(() => ({ mtime: clockOf(rows, "mtime"), btime: clockOf(rows, "btime") }), [rows]);
@@ -208,6 +212,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
   // New listing: back to the top.
   useEffect(() => {
     setFocus(0);
+    current.current = null;
     anchor.current = 0;
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [rows.length === 0 ? "" : rows[0]?.parent_path, showPath]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -227,10 +232,32 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
     [],
   );
 
+  // Sorted, filtered or loaded further, the rows move: the current row follows its entry. Left at its place in the list
+  // it named another file than the selected one, and Enter opened that.
+  useLayoutEffect(() => {
+    const resorted = sorted.current !== sort;
+    sorted.current = sort;
+    if (current.current === null) return;
+    const index = rows.findIndex((r) => entryKey(r) === current.current);
+    if (index < 0) current.current = null;
+    setFocus(Math.max(0, index));
+    anchor.current = Math.max(0, index);
+    if (resorted && index >= 0) scrollIntoView(index);
+  }, [rows, sort, scrollIntoView]);
+
+  const moveTo = useCallback(
+    (index: number) => {
+      setFocus(index);
+      current.current = entryKey(rows[index]);
+      scrollIntoView(index);
+    },
+    [rows, scrollIntoView],
+  );
+
   const selectIndex = useCallback(
     (index: number, mode: "single" | "toggle" | "range") => {
       if (!rows.length) return;
-      index = Math.max(0, Math.min(rows.length - 1, index));
+      index = clampIndex(index, rows.length);
       let keys: Set<string>;
       if (mode === "range") {
         const [a, b] = [Math.min(anchor.current, index), Math.max(anchor.current, index)];
@@ -245,11 +272,10 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
         keys = new Set([entryKey(rows[index])]);
         anchor.current = index;
       }
-      setFocus(index);
+      moveTo(index);
       onSelect(keys, rows[index]);
-      scrollIntoView(index);
     },
-    [rows, selected, onSelect, scrollIntoView],
+    [rows, selected, onSelect, moveTo],
   );
 
   // The menu acts on the selection when the row is part of it, else on that row alone (selected first, as file
@@ -286,7 +312,12 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
     };
     if (ev.key in moves) {
       ev.preventDefault();
-      selectIndex(moves[ev.key], mode);
+      // with Ctrl or Cmd only the current row moves, and Space adds or removes it: separate files without a mouse
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && rows.length) moveTo(clampIndex(moves[ev.key], rows.length));
+      else selectIndex(moves[ev.key], mode);
+    } else if (ev.key === " " && rows[focus]) {
+      ev.preventDefault();
+      selectIndex(focus, "toggle");
     } else if (ev.key === "Enter" && rows[focus]) {
       ev.preventDefault();
       onOpen(rows[focus]);
