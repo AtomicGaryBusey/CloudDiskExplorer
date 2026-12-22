@@ -525,7 +525,7 @@ def test_gui_requests_and_jobs_write_a_start_line_and_an_end_that_names_it(gui, 
         assert job["status"] == "done"
     finally:
         case.close_case(cli.CONFIG)
-    found = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    found = _record_with_job_end(folder, job["id"])
     starts = {e["seq"]: e for e in found if e["event"] == "gui started"}
     download = next(e for e in found if e["event"] == "gui" and e["action"] == "GET download")
     assert starts[download["start_seq"]]["action"] == "GET download"
@@ -692,6 +692,20 @@ def test_check_times_opens_the_also_pairs_it_checked():
     assert opts.also_pairs == [("case", "1@vss2")]
 
 
+def _record_with_job_end(folder, job_id, seconds=20):
+    """The case record's lines once the job's "gui job ended" is there: a job's status is seen before its end is
+    recorded, so a test that read the record at once failed on a busy machine (2026-12-22)."""
+    from cdexp import case
+
+    until = time.monotonic() + seconds
+    while True:
+        lines = [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines(True)
+                 if line.endswith("\n")]
+        if any(e["event"] == "gui job ended" and e["job"] == job_id for e in lines) or time.monotonic() > until:
+            return lines
+        time.sleep(0.05)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in PhotoRec is a shell script")
 def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, monkeypatch):
     """Codex's third-candidate review (2026-12-17): a carve that failed and also left part of its staging folder (a
@@ -719,9 +733,7 @@ def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, mo
     assert "exited with status 3" in job["message"] and "not wholly removed" in job["message"], job["message"]
     assert "input.raw: in use" in job["message"]
     # and the case record's line for the job keeps the warning within its 500 characters
-    from cdexp import case
-
-    record = [json.loads(line) for line in (tmp_path / "case" / case.RECORD).read_text(encoding="utf-8").splitlines()]
+    record = _record_with_job_end(tmp_path / "case", job["id"])
     ended = [e for e in record if e["event"] == "gui job ended" and e["kind"] == "analysis"]
     # the fixed alert within the record's 500 characters, whatever the path's length; the path is in the job's message
     assert ended and "a copy of the input may be left" in ended[-1]["message"] \
