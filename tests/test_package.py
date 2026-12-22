@@ -238,6 +238,7 @@ def test_signing_takes_a_developer_id_of_each_kind_from_one_team(package, comman
 def test_nothing_is_signed_without_the_owners_typed_word(package, commands, monkeypatch):
     ran, _ = commands
     signing = package.Signing(APP, INSTALLER, "p")
+    signing.source = "commit c"
     ran.clear()
     monkeypatch.setattr("builtins.input", lambda *a: "1.2.3")
     with pytest.raises(SystemExit, match="there is none here"):        # as a test has none, nor an agent's shell
@@ -285,3 +286,43 @@ def test_a_package_apple_refuses_stops_with_its_reason(package, commands, tmp_pa
     answers["submit"] = "no answer"
     with pytest.raises(SystemExit, match="gave no answer"):
         signing.notarize(tmp_path / "x.pkg")
+
+
+def test_only_a_verified_releases_wheel_in_its_own_checkout_is_signed(package, commands, monkeypatch, tmp_path):
+    import zipfile
+
+    from cdexp import release
+
+    ran, answers = commands
+    commit, state = "c" * 40, {"problems": []}
+    monkeypatch.setattr(release, "verify_folder", lambda *a: release.Checked(state["problems"], version="1", commit=commit))
+    (tmp_path / "dist").mkdir()
+
+    def wheel(name="clouddiskexplorer-1-py3-none-any.whl", **stamp):
+        with zipfile.ZipFile(tmp_path / "dist" / name, "w") as z:
+            z.writestr("clouddiskexplorer-1.dist-info/METADATA", "Version: 1\n")
+            z.writestr("cdexp/_build.json", json.dumps({"commit": commit, "dirty": False, **stamp}))
+
+    head = {"rev-parse": commit + "\n", "status": ""}
+    apple = package.run
+    monkeypatch.setattr(package, "run", lambda *a, **k: head[a[3]] if a[0] == "git" else apple(*a, **k))
+    signing = package.Signing(APP, INSTALLER, "p")
+    wheel()
+    good = signing.release_wheel(tmp_path)
+    assert good.parent == tmp_path / "dist" and commit in signing.source and package.sha256(good) in signing.source
+    for change, why in ((lambda: state.update(problems=["SHA256SUMS.sig: bad"]), "does not verify(.|\n)*sig: bad"),
+                        (lambda: head.update({"rev-parse": "d" * 40}), "check out the release's commit"),
+                        (lambda: head.update({"status": " M requirements.lock"}), "with nothing changed"),
+                        (lambda: wheel(dirty=True), "clean build"), (lambda: wheel(dirty=None), "clean build"),
+                        (lambda: wheel(commit="d" * 40), "clean build"), (lambda: wheel("other.whl"), "clean build")):
+        change()
+        with pytest.raises(SystemExit, match=why):
+            signing.release_wheel(tmp_path)
+        state["problems"] = []
+        head.update({"rev-parse": commit, "status": ""})
+        wheel()
+    if sys.platform == "darwin":
+        for wrong in ({"wheel": good, "allow_dirty": False, "released": tmp_path}, {"wheel": None, "allow_dirty": True, "released": tmp_path},
+                      {"wheel": None, "allow_dirty": False}):
+            with pytest.raises(SystemExit, match="only a signed release"):
+                package.macos(tmp_path, signing=signing, **wrong)

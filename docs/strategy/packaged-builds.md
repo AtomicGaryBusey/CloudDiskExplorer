@@ -105,10 +105,12 @@ Python 3.13). The workflow itself has not run yet: it needs a release tag that h
 The owner runs a signed build in a terminal, with the two certificates' hashes from `security find-identity -v`:
 
 ```sh
-python tools/package.py macos --out DIR --wheel RELEASE_WHEEL --sign HASH --sign-installer HASH --notary-profile NAME
+python tools/package.py macos --out DIR --release FOLDER --sign HASH --sign-installer HASH --notary-profile NAME
 ```
 
-It shows the certificates' names and asks for the version to be typed before it signs anything; with no terminal to ask
+The folder is a signed release's: it is verified in full (as `tools/release.py verify` does), the checkout must be its
+commit with nothing changed, and its wheel is the one packaged, so nothing built on the spot gets the owner's name. The
+command shows that commit, the wheel's SHA-256 and the certificates' names, and asks for the version to be typed before it signs anything; with no terminal to ask
 on (a script, an agent's shell, a scheduled job) it stops. Then, stopping at the first failure:
 
 1. Build the app folder from the pinned Python and the locked wheels, and check it, as for an unsigned package.

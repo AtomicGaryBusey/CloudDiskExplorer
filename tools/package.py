@@ -2,13 +2,13 @@
 no Python, venv or pip (docs/strategy/packaged-builds.md).
 
     python tools/package.py macos --out DIR [--wheel FILE] [--allow-dirty]
-    python tools/package.py macos --out DIR [--wheel FILE] --sign HASH --sign-installer HASH --notary-profile NAME
+    python tools/package.py macos --out DIR --release FOLDER --sign HASH --sign-installer HASH --notary-profile NAME
     python tools/package.py linux --out DIR [--wheel FILE] [--allow-dirty]
 
 each on its own system and for its own processor, make DIR/CloudDiskExplorer-VERSION-macos-ARCH-unsigned.pkg or
 DIR/clouddiskexplorer-VERSION-linux-ARCH.tar.gz, and check the copy inside with `cdexp doctor` and the black-box tests
-before it is wrapped. They install nothing, and sign nothing without the second line's three options. That line signs
-the programs and the package with the owner's Developer ID certificates (HASH: as `security find-identity -v` lists
+before it is wrapped. They install nothing, and sign nothing without the second line's options. That line takes the
+wheel of a signed release that verifies, in a checkout of its commit, signs the programs and the package with the owner's Developer ID certificates (HASH: as `security find-identity -v` lists
 them) and sends the package to Apple's notary service. Only the owner runs it: it asks for a typed answer on a terminal,
 and stops where there is none.
 
@@ -260,12 +260,33 @@ class Signing:
         if len(teams) != 1:
             raise SystemExit(f"the two certificates are of different teams: {' and '.join(self.names)}")
 
+    def release_wheel(self, folder: Path) -> Path:
+        """The wheel of a signed release: what gets the owner's name is what the release key signed, and nothing a
+        build here made. The checkout must be the release's commit, so the libraries' lock, the Python's pin and this
+        file are the release's too."""
+        sys.path.insert(0, str(ROOT))
+        from cdexp import release
+
+        checked = release.verify_folder(folder.resolve(), ROOT, ROOT / "release" / "allowed_signers",
+                                        ROOT / "release" / "pq-signers.json")
+        if checked.problems or not checked.commit:
+            raise SystemExit(f"{folder} does not verify, so nothing is signed:\n  " + "\n  ".join(checked.problems))
+        head = run("git", "-C", ROOT, "rev-parse", "HEAD").strip()
+        if head != checked.commit or run("git", "-C", ROOT, "status", "--porcelain").strip():
+            raise SystemExit(f"check out the release's commit, {checked.commit}, with nothing changed: this is {head}")
+        wheels = list((folder / "dist").glob("*.whl"))
+        stamp = wheel_commit(wheels[0])[1] if len(wheels) == 1 else {}
+        if stamp.get("commit") != checked.commit or stamp.get("dirty") is not False:
+            raise SystemExit(f"the release's wheel does not say it is a clean build of {checked.commit}")
+        self.source = f"commit {checked.commit}\n  wheel SHA-256 {sha256(wheels[0])}"
+        return wheels[0]
+
     def confirm(self, version: str) -> None:
         """The owner's word for this run, typed on a terminal: a script or a scheduled job has none to type on."""
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise SystemExit("signing asks its owner first, on a terminal: there is none here")
         print(f"This signs Cloud Disk Explorer {version} as\n  {self.names[0]}\n  {self.names[1]}\n"
-              f"and sends the package to Apple's notary service, which keeps a record of it.")
+              f"from the signed release's\n  {self.source}\nand sends the package to Apple's notary service, which keeps a record of it.")
         if input(f"Type {version} to go on: ").strip() != version:
             raise SystemExit("not signed")
         run("xcrun", "notarytool", "history", "--keychain-profile", self.profile)      # the credential works, or stop now
@@ -295,11 +316,14 @@ class Signing:
         run("spctl", "--assess", "--type", "install", package)
 
 
-def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | None = None) -> Path:
+def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | None = None,
+          released: Path | None = None) -> Path:
     if sys.platform != "darwin":
         raise SystemExit("the macOS package is built on a Mac")
-    if signing and allow_dirty:
-        raise SystemExit("uncommitted changes are not signed: commit them first")
+    if signing:
+        if allow_dirty or wheel or not released:
+            raise SystemExit("only a signed release is signed: --release FOLDER, with no --wheel or --allow-dirty")
+        wheel = signing.release_wheel(released)
     arch = platform.machine()
     with tempfile.TemporaryDirectory(prefix="cdexp-package-") as folder:
         work = Path(folder).resolve()
@@ -414,15 +438,16 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True, help="the folder the package goes in")
     ap.add_argument("--wheel", type=Path, help="a cdexp wheel, as from a release (default: built from this commit)")
     ap.add_argument("--allow-dirty", action="store_true", help="package uncommitted changes, for a test")
+    ap.add_argument("--release", type=Path, metavar="FOLDER", help="macOS: the signed release whose wheel is signed")
     ap.add_argument("--sign", metavar="HASH", help="macOS: the Developer ID Application identity (the owner only)")
     ap.add_argument("--sign-installer", metavar="HASH", help="macOS: the Developer ID Installer identity")
     ap.add_argument("--notary-profile", metavar="NAME", help="macOS: notarytool's keychain profile")
     args = ap.parse_args()
     asked = (args.sign, args.sign_installer, args.notary_profile)
-    if any(asked) and not (all(asked) and args.platform == "macos"):
-        ap.error("--sign, --sign-installer and --notary-profile go together, for macos")
+    if any((*asked, args.release)) and not (all((*asked, args.release)) and args.platform == "macos"):
+        ap.error("--release, --sign, --sign-installer and --notary-profile go together, for macos")
     if args.platform == "macos":
-        macos(args.out, args.wheel, args.allow_dirty, Signing(*asked) if all(asked) else None)
+        macos(args.out, args.wheel, args.allow_dirty, Signing(*asked) if all(asked) else None, args.release)
     else:
         linux(args.out, args.wheel, args.allow_dirty)
     return 0
