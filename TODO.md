@@ -318,10 +318,9 @@ text) had these already. Left:
 
 ## Asked by the MCP server, queued (r1222 scored: open now)
 
-- [ ] (2026-12-22: free-search and `carve --free-only` read NTFS, FAT and exFAT too; the ranges themselves, for the
-  server's own search, if free-search does not do) A volume's free-cluster ranges as runs (FAT, exFAT, NTFS; ext and others where a bitmap is read), as a route or a
-  `nonzero-map` option, for its search_bytes to walk the way it walks recovered runs: search over free space only
-  (r1220 DL r3 item 10). Asked 2026-12-19.
+- [x] Search over a volume's free space only (r1220 DL r3 item 10; asked 2026-12-19). Done 2026-12-22: free-search and
+  `carve --free-only` read NTFS, FAT and exFAT too. The free ranges as a route are not needed (the MCP server's answer
+  that day); a regular expression over free space is not covered, and nobody has needed it.
 
 ## The MCP server's round r1221 (scored 2026-12-19, on the deployed 20261219 pair; after r1220's rest)
 
