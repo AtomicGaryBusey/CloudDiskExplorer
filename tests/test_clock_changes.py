@@ -3,6 +3,7 @@
 
 import dataclasses
 import datetime
+import time
 import types
 
 from cdexp import cli, evtx, ops
@@ -1113,3 +1114,81 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
                                    lambda m: None)
     list(result.rows)
     assert result.summary["unlogged_steps"] == 1 and result.summary["steps_written_late"] == 0
+
+
+def test_one_logged_set_back_explains_one_step_of_a_log(monkeypatch, tmp_path):
+    """The commit security review of 2026-12-22: a step onto a set-back's own record is that change's, so the same
+    change must not explain a step before it too, nor must the other log's record of it."""
+    def at(hour, minute=0, second=0):
+        return datetime.datetime(2012, 7, 5, hour, minute, second, tzinfo=UTC)
+
+    def other(n, when):
+        return _clock_record(n, "Service Control Manager", 7036, when)
+    data = {"OldTime": at(16), "NewTime": at(13)}
+    system = [other(1, at(16)), other(2, at(13)), other(3, at(15, 59)),        # an unlogged step of 3 h ...
+              _clock_record(4, "Microsoft-Windows-Kernel-General", 1, at(13), data), other(5, at(13, 1))]
+    security = [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4624, at(15, 50)),   # quiet for 10 minutes
+                _clock_record(2, "Microsoft-Windows-Security-Auditing", 4616, at(13), {"PreviousTime": at(16),
+                                                                                     "NewTime": at(13)})]
+    for n, logs in enumerate(({"System": system}, {"System": system, "Security": security})):
+        (tmp_path / str(n)).mkdir()
+        result = ops.run_clock_changes(_clock_session(monkeypatch, tmp_path / str(n), logs), None, lambda m: None)
+        steps = [r for r in result.rows if r["logged"] is None]
+        assert result.summary["unlogged_steps"] == 1, n
+        assert ["record 1 is" in r["reason"] for r in steps if r["source"].startswith("no change logged")] == [True]
+        assert len([r for r in steps if "as a logged change set back" in r["source"]]) == n + 1
+
+
+def test_a_clock_change_with_no_place_in_the_last_session_refuses_it(monkeypatch):
+    """The commit security review of 2026-12-22: a change with no record number, and one whose other record is of an
+    earlier session, were passed over; and the last start was looked for again for each change (quadratic)."""
+    from cdexp.analyses import winruns
+
+    system, security = "/x/System.evtx", "/x/Security.evtx"
+    starts, stops = {system: [(10, 10**12)], security: [(5, 10**12)]}, {system: [(20, 2 * 10**12)]}
+
+    def elsewhere(*unplaced):
+        return winruns._last_session(starts, stops, {}, list(unplaced))["clock_set_elsewhere"]
+    assert elsewhere((system, 15, "own", None)) is None                         # placed by its record
+    assert elsewhere((system, None, "no number", None)) == "no number"
+    assert elsewhere((security, 7, "alone", None)) == "alone" and elsewhere((security, 4, "before", None)) is None
+    assert elsewhere((security, 7, "both", (system, 15))) is None
+    assert elsewhere((security, 7, "earlier twin", (system, 3))) == "earlier twin"
+    many = [(n, n) for n in range(20_000)]
+    began = time.process_time()
+    winruns._last_session({system: [(1, 1)], security: many}, {}, {}, [(security, 5, "x", None)] * 20_000)
+    assert time.process_time() - began < 2
+
+
+def test_a_log_not_read_whole_refuses_the_measured_session(monkeypatch, tmp_path):
+    """The commit security review of 2026-12-22: a damaged Security log can have held a change of the clock."""
+    from cdexp import cli, winsys
+
+    boot, stop = (datetime.datetime(2012, 7, 5, hour, tzinfo=UTC) for hour in (12, 15))
+    logs = {"System": [_clock_record(1, "EventLog", 6005, boot), _clock_record(2, "EventLog", 6006, stop)],
+            "Security": [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4608, boot)]}
+    session = _clock_session(monkeypatch, tmp_path, logs)
+    session.source, session.disk = "inner:usb:/VM.vmdk", None
+    ns = cli._when("2012-07-05T15:00:01Z")
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": ns}])
+    monkeypatch.setattr(cli, "outer_modified", lambda source: {"modified": ns, "volume": "0", "path": "/VM.vmdk",
+                                                               "fs_type": "ntfs"})
+    whole, said = evtx.read, []
+
+    def damaged(path, problems):
+        if "Security" in path:
+            problems.append("chunk 2: not read")
+        return whole(path, problems)
+
+    def failing(path, problems):
+        if "Security" in path:
+            raise ValueError("no header")
+        return whole(path, problems)
+
+    def dirty(path, problems):
+        problems.append(evtx.DIRTY_NOTE)
+        return whole(path, problems)
+    for read, offered in ((whole, True), (damaged, False), (failing, False), (dirty, True)):
+        monkeypatch.setattr(evtx, "read", read)
+        assert (ops.measured_session(session, said.append) is not None) is offered, read.__name__
+    assert sum("Security.evtx" in m and "not read whole" in m for m in said) == 2

@@ -593,14 +593,15 @@ def _written_late(r1: int, t1: int, r2: int, t2: int, services: list, kernels: l
     return (record, at) if t2 < at <= t1 and t1 - at <= BOOT_EVENTS_NS else None
 
 
-def _last_session(starts: dict, stops: dict, resets: dict, unplaced: dict) -> dict | None:
+def _last_session(starts: dict, stops: dict, resets: dict, unplaced: list) -> dict | None:
     """The last session as the log's own record order gives it (a clock set back makes the latest boot by time an
     earlier one, or puts it after the shutdown): its boot, the last time in it the clock was set (a large change, or
     the log's records stepping back, explained or not), from which one clock ran to the end, and the shutdown logged
-    after both, with no start after it. Each argument: log path to its [(record, UTC ns)], uncapped. The System log's
-    where it has any. `unplaced`: what set the clock in another log alone ([(record, what)]), which has no place in
-    this log's order: named where it is in that log's own last session, or that log has no start to tell by (the
-    commit security review of 51938fdf)."""
+    after both, with no start after it. The first three: log path to its [(record, UTC ns)], uncapped. The System log's
+    where it has any. `unplaced`: (log path, record, what, the other log's (path, record) of it) of what set the clock:
+    named where it has no place in this log's order and may be of its last session: in another log's own last session,
+    or that log has no start to tell by, with no record of it in this session here; or with no record number or time
+    in any log (the commit security reviews of 51938fdf and the commit after)."""
     path = next((p for p in starts if p.lower().endswith("/system.evtx")), None) or next(iter(starts), None)
     if path is None:
         return None
@@ -612,8 +613,10 @@ def _last_session(starts: dict, stops: dict, resets: dict, unplaced: dict) -> di
     after = max((r for r in resets.get(path, []) if r[0] > record), default=None)
     past = max(mine[-1][0], after[0] if after else 0)
     stop = max((r for r in stops.get(path, []) if r[0] > past), default=None)
-    elsewhere = next((what for other, found in unplaced.items() if other != path for number, what in found
-                      if number > max((r for r, _ in starts.get(other, [])), default=-1)), None)
+    last_start = {other: max(r for r, _ in found) for other, found in starts.items()}
+    elsewhere = next((what for other, number, what, twin in unplaced
+                      if number is None or (other != path and number > last_start.get(other, -1)
+                                            and not (twin and twin[0] == path and (twin[1] or 0) > record))), None)
     return {"boot": _ns_text(boot), "clock_set": _ns_text(after[1]) if after else None,
             "shutdown_logged": _ns_text(stop[1]) if stop else None, "clock_set_elsewhere": elsewhere, "log": path}
 
@@ -653,6 +656,7 @@ def run_clock_changes(session, opts, log) -> Result:
         changes: list = []
         events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
         written: dict = {}              # log path: [(record number, UTC ns)] of every record, for logged_again
+        unread: list = []               # the logs not read, or read in part
         starts_seen: dict = {}          # log path: [(record number, UTC ns)] of every start, and of every shutdown:
         stops_seen: dict = {}           # uncapped, as `events` drops the later ones, the last session's
         services: dict = {}             # log path: [(record number, UTC ns)] of the event log service's starts, and
@@ -666,8 +670,11 @@ def run_clock_changes(session, opts, log) -> Result:
                 # named no log, with several logs read)
                 problems.extend(f"{cli._printable(row['path'])}: {t}" for t in told if t != evtx.DIRTY_NOTE)
                 problems.extend(t for t in told if t == evtx.DIRTY_NOTE and t not in problems)
+                if any(t != evtx.DIRTY_NOTE for t in told):
+                    unread.append(row["path"])
             except Exception as exc:
                 problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(row["path"])
                 continue
             # every record, uncapped (they are all in memory already): a cap would drop the later ones, which are the
             # ones that show a stretch run again, and a stretch would read as not run again (the commit security review)
@@ -761,14 +768,29 @@ def run_clock_changes(session, opts, log) -> Result:
         # each logged set-back explains one step at most: following[i] leads past the used ones (path-halved), so a
         # log of many set-backs to one time is not looked through again for every step (the commit security review
         # of ace078ff: the used ones were rescanned, quadratic)
-        following = list(range(len(set_backs) + 1))
+        # For each log apart: one physical change is a step in each log it touches, and at most one in each
+        following = {path: list(range(len(set_backs) + 1)) for path in written}
         own_change = {(c["log"], c["record"]): i for i, (_, c, _) in enumerate(set_backs) if c["record"] is not None}
 
-        def unused(i):
-            while following[i] != i:
-                following[i] = following[following[i]]
-                i = following[i]
+        def unused(i, path):
+            after = following[path]
+            while after[i] != i:
+                after[i] = after[after[i]]
+                i = after[i]
             return i
+
+        def use(i, path):
+            """This set-back explains a step of this log: no other step there, nor does the other log's record of the
+            same change (else a change both logs have explained two steps of one)."""
+            following[path][i] = i + 1
+            new, change, old = set_backs[i]
+            at, looked = unused(bisect.bisect_left(logged_new, new - CLOCK_SAME_NS), path), 0
+            while at < len(logged_new) and logged_new[at] <= new + CLOCK_SAME_NS and looked < _ops.MAX_STEP_CANDIDATES:
+                looked += 1
+                if set_backs[at][1]["log"] != change["log"] and abs(set_backs[at][2] - old) <= CLOCK_SAME_NS:
+                    following[path][at] = at + 1
+                    return
+                at = unused(at + 1, path)
         capped_candidates = 0
         starts_at = {(e[3], e[4]) for e in events if e[1] in STARTS}
         starts_by_log: dict = {}
@@ -780,7 +802,7 @@ def run_clock_changes(session, opts, log) -> Result:
         unlogged = 0
         resets: dict = {}               # log path: [(record, UTC ns the clock was set to)]: see _last_session
         written_late = 0
-        unplaced: dict = {}             # log path: [(record, what)] of those no other log has
+        unplaced: list = []             # (log path, record, what, the other log's record of it): see _last_session
         steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
         for path, records_times in written.items():
             ordered_rt = sorted((rn, t) for rn, t in records_times if rn is not None and t is not None)
@@ -788,6 +810,14 @@ def run_clock_changes(session, opts, log) -> Result:
             listed = {True: 0, False: 0, None: 0}
             unlisted = {True: 0, False: 0, None: 0}
             service_starts, kernel_starts = sorted(services.get(path, [])), sorted(kernels.get(path, []))
+            # The steps onto a set-back's own record first, each its own change's: another step before it, to about the
+            # same time, took the change and was explained by it (the commit security review of 2026-12-22)
+            reserved = {}
+            for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
+                mine = own_change.get((path, r2)) if t1 - t2 > UNLOGGED_STEP_NS else None
+                if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
+                    reserved[r2] = (set_backs[mine][1], set_backs[mine][2], set_backs[mine][0])
+                    use(mine, path)
             for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
                 if t1 - t2 <= UNLOGGED_STEP_NS:
                     continue
@@ -812,15 +842,11 @@ def run_clock_changes(session, opts, log) -> Result:
                 # ... and the change's jump matches the records' step (within two minutes): its new time near the
                 # later record's and its old one, so, near the earlier's (the review of ace078ff: an old time merely
                 # no earlier than the first record's let a jump of any size explain the step)
-                explained = None
                 # The step's later record is itself a set-back in this log, to about its time and from no earlier
                 # than the record before: the change, whatever its size, as the log was quiet up to it (2026-12-22:
                 # on the 2012 USB scenario's virtual machine 4616s after quiet minutes read as steps no change logged)
-                mine = own_change.get((path, r2))
-                if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
-                    following[mine] = mine + 1
-                    explained = (set_backs[mine][1], set_backs[mine][2], set_backs[mine][0])
-                at, looked = unused(bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS)), 0
+                explained = reserved.get(r2)
+                at, looked = unused(bisect.bisect_left(logged_new, t2 - UNLOGGED_STEP_NS), path), 0
                 while explained is None and at < len(logged_new) and logged_new[at] <= t2 + UNLOGGED_STEP_NS:
                     if looked >= _ops.MAX_STEP_CANDIDATES:
                         capped_candidates += 1
@@ -828,14 +854,14 @@ def run_clock_changes(session, opts, log) -> Result:
                     looked += 1
                     change, old, new_at = set_backs[at][1], set_backs[at][2], set_backs[at][0]
                     if abs((old - new_at) - (t1 - t2)) <= UNLOGGED_STEP_NS:
-                        following[at] = at + 1
+                        use(at, path)
                         explained = (change, old, new_at)
                         break
-                    at = unused(at + 1)
+                    at = unused(at + 1, path)
                 unlogged += explained is None      # every unexplained step counted, listed or not
                 resets.setdefault(path, []).append((r2, t2))        # whichever log explains it
                 if explained is None:
-                    unplaced.setdefault(path, []).append((r2, "a step back in its records no change explains"))
+                    unplaced.append((path, r2, "a step back in its records no change explains", None))
                 kind = explained is not None
                 if listed[kind] >= _ops.MAX_UNLOGGED_STEPS:
                     unlisted[kind] += 1
@@ -1060,14 +1086,17 @@ def run_clock_changes(session, opts, log) -> Result:
                 other["also_in"] = f"{change['source']} (record {change['record']})"
         result.summary["changes_distinct"] = len(changes) - len(merged)
         for i, (change, _, new) in enumerate(changes):
-            if change["large"] and change["record"] is not None and new is not None:
+            placed = change["record"] is not None and new is not None
+            if change["large"] and placed:
                 resets.setdefault(change["log"], []).append((change["record"], new))
-                if i not in twin_of:
-                    unplaced.setdefault(change["log"], []).append((change["record"], f"{change['source']} (record "
-                                                                                     f"{change['record']})"))
+            if change["large"] or change["jump_seconds"] is None:       # by how much not read: it can be a large one
+                twin = changes[twin_of[i]][0] if i in twin_of else None
+                unplaced.append((change["log"], change["record"] if placed else None,
+                                 f"{change['source']} (record {change['record']})",
+                                 (twin["log"], twin["record"]) if twin is not None and twin["large"] else None))
         last = _last_session(starts_seen, stops_seen, resets, unplaced)
         if last:
-            result.summary["last_session"] = last
+            result.summary["last_session"] = {**last, "logs_not_read_whole": unread}
         # Each large change's window: from it to the next large change, the times written on the clock it set,
         # moved by jump_seconds from the clock before it: which times a change touched, in wall-clock terms (the MCP
         # server's round r1212: which of my times are shifted, and by how much)
