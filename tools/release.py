@@ -10,6 +10,8 @@
     python tools/release.py verify DIR [--signers FILE]
                                                      check a release folder: signature, files, tag, wheel, locks,
                                                      validation
+    python tools/release.py rebuild DIR --out OUT    build its wheel and sdist again from its commit; keep them only if
+                                                     they are the release's byte for byte
     python tools/release.py next VERSION             open the next development version after VERSION
 
 The signing key's private half never touches disk: `build` loads it from 1Password (op-agents) into an ssh-agent of
@@ -434,6 +436,43 @@ def verify(folder: Path, signers: Path, pq_signers: Path | None = None) -> int:
     return 1 if checked.problems else 0
 
 
+def rebuild(folder: Path, out: Path, signers: Path) -> int:
+    """Build a signed release's wheel and sdist again from its commit, with its locked backend, and put them in `out`
+    only if both are the release's byte for byte. The release is checked in full first (verify), so what is compared
+    with is what the release key signed. .github/workflows/attest-release.yml runs this on GitHub's machine: a second
+    build, made elsewhere, that GitHub then attests."""
+    folder = folder.resolve()
+    if verify(folder, signers) != 0:
+        raise SystemExit(f"{folder} does not verify: not rebuilt")
+    if not (folder / "release.json").is_file():
+        raise SystemExit("this release names no build lock (0.1.0): it cannot be rebuilt as it was")
+    commit = R.load_json(folder / "release.json")["commit"]
+    released = {p.name: p for p in sorted((folder / "dist").iterdir())}
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} is not empty")
+    with tempfile.TemporaryDirectory(prefix="cdexp-rebuild-") as work:
+        tree, dist = Path(work) / "tree", Path(work) / "dist"
+        run("git", "worktree", "add", "--quiet", "--detach", tree, commit)
+        try:
+            for kind in ("--sdist", "--wheel"):
+                run("uv", "build", "--quiet", kind, "--out-dir", dist, "--build-constraints", tree / BUILD_LOCK,
+                    "--require-hashes", cwd=tree)
+        finally:
+            run("git", "worktree", "remove", "--force", tree)
+        (dist / ".gitignore").unlink(missing_ok=True)
+        built = {p.name: p for p in sorted(dist.iterdir())}
+        if set(built) != set(released):
+            raise SystemExit(f"the rebuild made {', '.join(built)}; the release has {', '.join(released)}")
+        different = [name for name in built if R.sha256(built[name]) != R.sha256(released[name])]
+        if different:
+            raise SystemExit(f"rebuilt from {commit}, not the same bytes as the release's: {', '.join(different)}")
+        out.mkdir(parents=True, exist_ok=True)
+        for name in built:
+            shutil.copyfile(built[name], out / name)
+            print(f"{name}: rebuilt from {commit[:12]}, the same bytes (SHA-256 {R.sha256(out / name)})")
+    return 0
+
+
 def page_body(folder: Path, version: str, archive: Path) -> str:
     """A release page's text: the notes up to their Changes section (the release line and the validated functions),
     then where the rest is. The whole notes run past a GitHub release body's 125,000 characters."""
@@ -558,6 +597,11 @@ def main() -> int:
                    help="an allowed_signers file you trust (default: this checkout's release/allowed_signers)")
     v.add_argument("--pq-signers", type=Path,
                    help="a pq-signers.json you trust (default: the one beside --signers)")
+    rb = sub.add_parser("rebuild", help="build a release's wheel and sdist again from its commit, and keep them only "
+                                        "if they are the release's byte for byte")
+    rb.add_argument("folder", type=Path)
+    rb.add_argument("--out", type=Path, required=True)
+    rb.add_argument("--signers", type=Path, default=SIGNERS)
     sub.add_parser("next").add_argument("version")
     pub = sub.add_parser("publish", help="the release page of a built, verified and pushed tag, on GitHub and Forgejo")
     pub.add_argument("version")
@@ -580,6 +624,8 @@ def main() -> int:
         build(args.version, args.out, args.key, args.previous, args.without_previous, args.pq_key)
     elif args.command == "verify":
         return verify(args.folder, args.signers.resolve(), args.pq_signers.resolve() if args.pq_signers else None)
+    elif args.command == "rebuild":
+        return rebuild(args.folder, args.out, args.signers.resolve())
     elif args.command == "publish":
         return publish(args.version, args.dir, args.signers.resolve(), args.forgejo_token)
     else:

@@ -86,7 +86,10 @@ So there are three routes, from cheapest:
    while the repository is private.
 
 **Recommendation:** route 1 now, at no cost. Route 2 when the repository becomes public, or if Enterprise Cloud is
-wanted anyway. **It became public on 2026-12-21, so route 2 is open now** (not built yet).
+wanted anyway. **It became public on 2026-12-21, so route 2 is open now**, and built the same
+day: `.github/workflows/attest-release.yml`, to be run on each release's tag from 0.1.1. A rehearsal gave the same wheel
+and sdist, byte for byte, on macOS (arm64, uv 0.13.5) and on Linux in containers (arm64 and x86_64,
+Python 3.13). The workflow itself has not run yet: it needs a release tag that holds it.
 
 ## macOS signing: what exists on the Mac (looked at 2026-12-04)
 

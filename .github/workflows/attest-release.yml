@@ -1,0 +1,66 @@
+name: attest release
+
+# GitHub's build attestation for a published release (docs/releasing.md, "Making a release"). Run by hand on the
+# release's tag: gh workflow run attest-release.yml --ref v0.1.1
+#
+# `rebuild` checks the signed release, builds its wheel and sdist again from the tag, and passes them on only if they are
+# the release's byte for byte. It runs the project's own code, so it gets no right to sign anything. `attest` runs no
+# project code: it attests the files it is handed. Actions are pinned to commits, not tags.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rebuild:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # checkout leaves a tag it was started on pointing at the commit; the signature is in the tag object
+      - name: Fetch the signed tag itself
+        run: git fetch --force --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: The locked environment the release tool runs in
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" --only-binary :all: --require-hashes -r requirements-test.lock
+      - name: Download the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "clouddiskexplorer-${TAG#v}-release.tar.gz" --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/clouddiskexplorer-${TAG#v}-release.tar.gz" -C "$RUNNER_TEMP/release" --strip-components=1 --no-same-owner --no-same-permissions
+      - name: Check it, rebuild it, compare every byte
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" tools/release.py rebuild "$RUNNER_TEMP/release" --out "$RUNNER_TEMP/rebuilt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rebuilt
+          path: ${{ runner.temp }}/rebuilt/
+          if-no-files-found: error
+          retention-days: 1
+
+  attest:
+    needs: rebuild
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # the certificate for this run, from GitHub's identity service
+      attestations: write   # to keep the attestation with the repository
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rebuilt
+          path: rebuilt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: rebuilt/*

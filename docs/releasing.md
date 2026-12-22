@@ -171,7 +171,11 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
    never printed). A page's text is the notes up to their Changes section (the whole notes run past GitHub's
    125,000 characters); its files are the wheel, the sdist, `SHA256SUMS`, `SHA256SUMS.sig`, the whole notes, and
    the release folder as a `.tar.gz`, whose SHA-256 the text gives. A page that exists is left as it is.
-9. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
+9. Attest it on GitHub: `gh workflow run attest-release.yml --ref v0.1.1`. GitHub's machine downloads the published
+   release, checks it as `verify` does, builds the wheel and the sdist again from the tag, and attests them only if
+   they are the release's byte for byte (`tools/release.py rebuild`). It runs from the tag, so the attestation names the
+   release's commit. The first release it can attest is 0.1.1, whose tag holds the workflow.
+10. Open the next version: `python tools/release.py next 0.1.1`. This sets the version to `0.1.2.dev0` and adds a new
    `## Unreleased` section. Commit and push it.
 
 The release folders are kept outside git, in `~/.local/share/cdexp-releases`. Release pages since 2026-11-25 (the
@@ -204,6 +208,14 @@ the signature over `SHA256SUMS` checks, and it runs nothing from the folder. It 
 7. the validation reports, as `build` requires them.
 
 Check the folder from a copy you hold: a folder someone else can write to while it is checked can change after.
+
+**GitHub's attestation** (from 0.1.1) says the same files came out of a second build, made on GitHub's machine from the
+signed tag. It rests on GitHub and Sigstore, not on the release key:
+
+```sh
+gh attestation verify clouddiskexplorer-0.1.1-py3-none-any.whl --repo AtomicGaryBusey/CloudDiskExplorer \
+    --source-ref refs/tags/v0.1.1
+```
 
 With stock `git`, OpenSSH (8.2 or later) and `shasum` alone, and no cdexp:
 
