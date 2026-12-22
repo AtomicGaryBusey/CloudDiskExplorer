@@ -1,0 +1,209 @@
+"""Inventory analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): crypto-inventory, sqlite, explorer and owner. ops re-exports their names."""
+
+from __future__ import annotations
+
+from .. import ops as _ops
+
+from .. import cli
+from .. import rawread
+from .. import registry
+from collections import Counter
+import json
+from ..ops import (EXPLORER_COLUMNS, MAX_OWNER_OFFSETS, MAX_SQLITE_FILE, OWNER_COLUMNS, Result, SQLITE_COLUMNS, _csv_line, _jsonl, _ns_text, _simple_result, shared_clauses)
+
+
+def run_crypto_inventory(session, opts, log) -> Result:
+    """The cryptography the volume holds or uses (cryptoinv.py; docs/design/pqc-audit.md): certificates, private keys
+    (their type only), SSH keys and algorithm settings, each classified by what breaks it."""
+    from collections import Counter
+
+    from .. import cryptoinv
+
+    log("reading certificates, keys and SSH settings")
+    rows, notes = cryptoinv.find(session.volume, session.disk, session.index)
+    result = _simple_result("crypto-inventory", cryptoinv.COLUMNS, lambda result: iter(rows))
+    counts = Counter(r["class"] for r in rows)
+    result.summary.update(rows=len(rows), **{c.replace(" ", "_").replace("-", "_"): n for c, n in counts.items()})
+    result.notes.extend(notes)
+    result.notes.append(f"{len(rows)} item(s): " + (", ".join(f"{n} {c}" for c, n in sorted(counts.items())) or "none")
+                        + f". The classes are a fixed table of {cryptoinv.TABLE_DATE} (cdexp/cryptoinv.py): what "
+                          f"breaks each item, not a judgement of the system. Private keys give their type only")
+    return result
+
+
+def run_sqlite(session, opts, log) -> Result:
+    """Any SQLite database's records (sqlitecarve.py), without SQLite: live, older copies in its -wal, and deleted ones
+    carved from free space; the file and its -wal read live or deleted."""
+    from .. import sqlitecarve
+
+    index = session.index
+    wanted_tables = set(getattr(opts, "table", None) or [])
+    states = set(getattr(opts, "state", None) or [])
+    files_found = []
+    for path in opts.path:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        entry = next((e for e in entries if e["kind"] == "file"), None)
+        if entry is None:
+            raise SystemExit(f"sqlite: not found: {cli._printable(path)}")
+        wal = next((e for e in index.lookup_all(entry["path"] + "-wal", case_insensitive=session.case_insensitive)
+                    if e["kind"] == "file"), None)
+        files_found.append((entry, wal))
+
+    def rows(result):
+        listed = 0
+        for entry, wal in files_found:
+            notes: list = []
+            data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
+            wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
+            tables, records = sqlitecarve.read(data, wal_data, entry["name"], notes)
+            for r in records:
+                if (wanted_tables and r.table not in wanted_tables) or (states and r.state not in states):
+                    continue
+                listed += 1
+                yield {"file": entry["path"], "table": r.table, "rowid": r.rowid, "state": r.state, "where": r.where,
+                       "values": json.dumps({k: (v.hex() if isinstance(v, bytes) else v) for k, v in r.values.items()},
+                                            ensure_ascii=False, default=str),
+                       "note": "; ".join(r.notes) or None}
+            result.notes.append(f"{cli._printable(entry['path'])}{' (deleted)' if entry['deleted'] else ''}: tables "
+                                + (", ".join(t.name for t in tables) or "none found")
+                                + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}read" if wal is not None else
+                                   "; no -wal"))
+            result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
+        result.summary.update(records=listed)
+        result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
+                            f"copy (an earlier version of its page, in the -wal), deleted (not necessarily by a "
+                            f"DELETE: an update leaves old cells too; carved from free space, "
+                            f"or in a page no table reaches); values as JSON, blobs in hex; read without SQLite, "
+                            f"so a database deleted or written over is read from what is left")
+
+    return _simple_result("sqlite", SQLITE_COLUMNS, rows)
+
+
+def run_explorer(session, opts, log) -> Result:
+    """Explorer's most-recently-used lists and disc burning setting (explorermru.py) in each NTUSER.DAT named (or
+    under each folder named), or with none in every user's, with their transaction logs replayed."""
+    from .. import explorermru, shortcuts, timezone, winsys
+
+    found, missing = _ops._artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: name.lower() == "ntuser.dat")
+    found = {k: v for k, v in found.items() if not v["deleted"] and k[0].lower().endswith("/ntuser.dat")}
+    log(f"reading {len(found)} NTUSER.DAT hive(s)")
+    problems = []
+
+    def rows(result):
+        listed = 0
+        for (path, _deleted), row in sorted(found.items()):
+            try:
+                hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, row)
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
+                continue
+            for entry in explorermru.entries(hive):
+                listed += 1
+                yield {"hive": path, "user": shortcuts.user_of(path), **entry,
+                       "key_written": _ns_text(entry["key_written"]), "opened": _ns_text(entry["opened"])}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
+        result.summary.update(hives=len(found), entries=listed, problems=len(problems))
+        result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
+                            f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "
+                            f"when it was added or moved to the front; target is the shell items' path where a value holds them; opened (UTC) is when Office "
+                            f"last opened the item, as its File MRU or Place MRU value records it")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("explorer", EXPLORER_COLUMNS, rows)
+
+
+def run_owner(session, opts, log) -> Result:
+    """Which file's data is at each byte offset (owner.py): one row per file whose extent covers it, or one row
+    saying what the space is when none does. Offsets are the volume's, or the disk's with disk_offset; with cluster,
+    FAT and exFAT cluster numbers (the start of each cluster)."""
+    from .. import owner, rawread
+
+    volume = session.volume
+    offsets = list(opts.offsets or [])
+    by_cluster = bool(getattr(opts, "cluster", False))
+    if not offsets or len(offsets) > MAX_OWNER_OFFSETS:
+        raise SystemExit(f"give from 1 to {MAX_OWNER_OFFSETS} offsets")
+    if by_cluster and getattr(opts, "disk_offset", False):
+        raise SystemExit("give cluster numbers or disk offsets, not both")
+    if by_cluster and volume.fs_type not in ("fat", "exfat"):
+        raise SystemExit(f"cluster numbers are for FAT and exFAT volumes; volume {volume.label} is "
+                         f"{volume.fs_type or 'not a recognized file system'}: give byte offsets")
+    wanted, clusters = [], {}
+    for text in offsets:
+        try:
+            value = rawread.parse_number(text, "a cluster number" if by_cluster else "an offset")
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        if by_cluster:
+            start = owner.cluster_start(volume, value)
+            if start is None:
+                raise SystemExit(f"cluster {value} is outside the data area of volume {volume.label}")
+            clusters[start] = value
+            value = start
+        elif getattr(opts, "disk_offset", False):
+            if not volume.is_contiguous:
+                raise SystemExit("this volume is not one range of the disk (LVM, Storage Spaces): give volume offsets")
+            if not volume.offset <= value < volume.offset + volume.size:
+                raise SystemExit(f"disk offset {value} is outside volume {volume.label} "
+                                 f"(bytes {volume.offset} to {volume.offset + volume.size - 1} of the disk)")
+            value -= volume.offset
+        elif value >= volume.size:
+            raise SystemExit(f"offset {value} is past the end of volume {volume.label} ({volume.size} bytes)")
+        wanted.append(value)
+    log("reading where each file's data is (once per index)")
+    table = owner.build(volume, session.index, log)
+    result = Result("owner", [(c, c.replace("_", " ")) for c in OWNER_COLUMNS], [], {})
+
+    unread = getattr(session.disk, "unread_sectors", None) if volume.is_contiguous else None
+
+    def unread_note(value: int) -> str | None:
+        """When the disk image says its acquisition could not read the bytes at this offset (EWF's error2, AFF's
+        missing pages, AFF4's aff4:UnreadableData; the cdexp MCP server's round 33)."""
+        try:
+            ranges = unread(volume.offset + value, 1) if unread else []
+        except Exception:
+            return None
+        if not ranges:
+            return None
+        first, count = ranges[0]
+        where = f"sector {first}" if count == 1 else f"sectors {first} to {first + count - 1}"
+        return (f"in a range not read (read error): the acquisition could not read disk {where}, so the image's "
+                f"bytes here are not the disk's")
+
+    def looked_up():
+        for value in wanted:
+            found = owner.lookup(volume, session.index, table, value)
+            base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None,
+                    "cluster": clusters.get(value)}
+            extra = unread_note(value)
+            if extra:
+                found = {**found, "note": "; ".join(filter(None, [extra, found["note"]]))}
+            if not found["owners"]:
+                yield {**{c: None for c in OWNER_COLUMNS[3:-1]}, **base, "note": found["note"]}
+            for item in found["owners"]:
+                yield {**base, "path": item["path"], "stream": item["stream"], "deleted": item["deleted"],
+                       "claimed": item["claimed"],
+                       "offset_in_file": item["offset_in_file"], "extent": item["extent"],
+                       "mft_record": item.get("mft_record"), "mft_record_is": item.get("mft_record_is"),
+                       "note": found["note"]}
+
+    def rows():
+        # The same long explanation in many rows' notes is said once (the MCP server's round r1218: rm#3's 16 offsets
+        # gave 16 near-identical notes): each row keeps what is its own and a [N] for the rest, said in the notes
+        listed = list(looked_up())
+        notes, legend = shared_clauses([r["note"] for r in listed])
+        for row, note in zip(listed, notes):
+            row["note"] = note
+        for n, (text, count) in enumerate(legend, 1):
+            result.notes.append(f"[{n}] in {count} rows' notes: {text}")
+        yield from listed
+
+    def as_csv(rows, _summary):
+        yield _csv_line(OWNER_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in OWNER_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
