@@ -15,8 +15,8 @@
   records written late, counted in `summary.steps_written_late`, and no longer mark other commands' times.
 - `--clock-corrected` notes a step back at a log's first boot and a System or Security log that is not there or was not
   read whole: what a clock change there would say is not known.
-- **Fixed:** at a boot whose clock came up slow and was set forward, the session before is no longer flagged as fast;
-  the slow stretch is, as slow.
+- **Fixed:** at a boot whose clock came up slow and was set forward, the slow stretch is flagged, as slow; the
+  session before is said to be not known, most likely right, rather than fast.
 - **Fixed:** the records of the image Windows was installed from, before a log's first boot, no longer make every later
   time read as one on a clock years fast.
 - **Fixed:** a set-back logged after quiet minutes was not matched to its own step, which read as one no change logged.

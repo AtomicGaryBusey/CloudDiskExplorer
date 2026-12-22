@@ -1416,11 +1416,25 @@ def test_a_slow_start_flags_its_own_stretch_not_the_session_before(monkeypatch, 
     def windows(folder, records):
         (tmp_path / folder).mkdir()
         return ops.clock_windows(_clock_session(monkeypatch, tmp_path / folder, {"System": system, "Security": records}))
-    (slow,) = windows("near", security(20))
+    slow, doubt = windows("near", security(20))
     assert (ops._ns_text(slow["since"])[11:19], ops._ns_text(slow["old"])[11:19]) == ("15:05:00", "15:07:00")
     fixed, said = ops.clock_fix([slow], cli._when("2012-07-05T15:06:00Z"))
     assert fixed is None and "18180 s slow, then 2012-07-05T20:09:00" in said
-    assert ops.clock_fix([slow], cli._when("2012-07-05T18:00:00Z"))[1] is None       # the session before: not flagged
+    assert ops.clock_fix([slow], cli._when("2012-07-05T18:00:00Z"))[1] is None
+    # the session before: most likely right, the other reading said and never applied (the commit security review of
+    # ec8ac10a: one later record of a change forward took it away)
+    fixed, said = ops.clock_fix([slow, doubt], cli._when("2012-07-05T18:00:00Z"))
+    assert fixed is None and "not known: most likely right" in said and "+17700 s fast, then 2012-07-05T13:05:00" in said
+    (tmp_path / "check").mkdir()
+    session = _clock_session(monkeypatch, tmp_path / "check", {"System": system, "Security": security(20)})
+    result = ops.run_clock_changes(session, types.SimpleNamespace(check_times=["2012-07-05T18:00:00Z"]), lambda m: None)
+    list(result.rows)
+    assert [c["verdict"] for c in result.summary["checked_times"]] == ["not_known"]
+    # a slow stretch that cannot be placed leaves the inferred one
+    step = {"logged": None, "source": "no change logged: x", "old_time": "2012-07-05T20:00:00Z", "log": "s",
+            "new_time": "2012-07-05T15:05:00Z", "_slow_until": "2012-07-05T15:00:00Z", "_slow_by": 60}
+    (only,) = ops.clock_windows(session, changes=types.SimpleNamespace(rows=[step]))
+    assert only["error"] > 0 and not only["doubt"]
     # a start too many records on, or too long after, is not this step's
     for n, records in enumerate((security(40), security(20, late=301))):
         assert [w["error"] > 0 for w in windows(f"far{n}", records)] == [True]

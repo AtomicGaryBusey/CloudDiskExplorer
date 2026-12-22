@@ -1360,20 +1360,22 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
             # set back to new_time, so it ran that stretch twice. When the wrong clock began is not known, so its
             # times are flagged, never corrected (the MCP server's round r1216: such sessions' rows had no flag)
             high, low = _ns_or_none(change["old_time"]), _ns_or_none(change["new_time"])
+            doubt = False
             if change.get("_slow_until"):
-                # the step read as the session it starts beginning slow, until a logged change set it forward: the
-                # session before ran right, so what is flagged is that slow clock's stretch, not its own (2026-12-22:
-                # the Windows 10 image's evening of 04-29 was flagged as 17554 s fast against the step's own reason)
+                # the step read as the session it starts beginning slow, until a logged change set it forward, so that
+                # slow clock's stretch is flagged (2026-12-22: the Windows 10 image's evening of 04-29 was flagged as
+                # 17554 s fast against the step's own reason). One later record can be made, so the other reading, a
+                # fast session before, stays: said as not known (the commit security review of ec8ac10a)
                 until = _ns_or_none(change["_slow_until"])
                 if low is not None and until is not None and until >= low:
                     windows[("slow", until, low)] = {
                         "since": low, "old": until, "error": -change["_slow_by"] * 10**9, "record": None,
                         "again": None, "log": change["log"], "inferred": True, "both": (low, until)}
-                continue
+                    doubt = True
             if high is not None and low is not None and high > low:
                 windows[("inferred", high, low)] = {
                     "since": low, "old": high, "error": high - low, "record": None, "again": None,
-                    "log": change["log"], "inferred": True, "both": (low, high)}
+                    "log": change["log"], "inferred": True, "both": (low, high), "doubt": doubt}
             continue
         if not change.get("large") or not change.get("wrong_since") or not change.get("old_time"):
             continue
@@ -1412,7 +1414,7 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
     # security review of 495e3a57)
     if sessions_out is not None:    # the sessions the same run summed up, for an estimate (no second reading)
         sessions_out.extend((getattr(changes, "summary", None) or {}).get("sessions") or [])
-    return sorted(windows.values(), key=lambda w: (bool(w.get("inferred")), w["since"]))
+    return sorted(windows.values(), key=lambda w: (bool(w.get("inferred")), bool(w.get("doubt")), w["since"]))
 
 
 def estimated_note(sessions: list, ns) -> str | None:
@@ -1444,6 +1446,11 @@ def clock_fix(windows: list, ns):
                 return None, (f"may be on a clock {-w['error'] / 1e9:.0f} s slow, then {_ns_text(ns - w['error'])}: a "
                               f"boot whose clock a logged change set forward soon after, inferred from {w['log']}'s "
                               f"record order; the session before, on the right clock, can have written the same time")
+            if w.get("doubt"):
+                return None, (f"the clock here is not known: most likely right, as the boot after it reads as a slow "
+                              f"start a logged change then set forward; if the clock was set back there instead "
+                              f"({w['log']}'s record order), {w['error'] / 1e9:+.0f} s fast, then "
+                              f"{_ns_text(ns - w['error'])}")
             if w.get("inferred"):
                 return None, (f"may be on a clock {w['error'] / 1e9:+.0f} s fast, then {_ns_text(ns - w['error'])}: "
                               f"a set-back with no change logged, inferred from {w['log']}'s record order (the session "
@@ -1494,7 +1501,7 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
         elif said:
             # the window clock_fix answered by: the first that holds the time
             first = next(w for w in windows if w["since"] <= ns <= w["old"])
-            verdict = "ambiguous" if not first.get("inferred") else "slow" if first["error"] < 0 else "inferred"
+            verdict = "ambiguous" if not first.get("inferred") else "not_known" if first.get("doubt") else "slow" if first["error"] < 0 else "inferred"
             note = said
         elif late:
             verdict = "slow"
@@ -1544,7 +1551,7 @@ def clock_unknown(windows: list) -> str | None:
     hours fast). None where the volume shows no wrong clock at all."""
     if not windows:
         return None
-    largest = max(windows, key=lambda w: abs(w["error"]))
+    largest = max([w for w in windows if not w.get("doubt")] or windows, key=lambda w: abs(w["error"]))
     return (f"the clock here is not known: no change logged or inferred covers this time, and the volume shows the "
             f"clock off elsewhere (up to {largest['error'] / 1e9:+.0f} s, {'inferred from' if largest.get('inferred') else 'logged in'} "
             f"{largest['log']}); not corrected")
