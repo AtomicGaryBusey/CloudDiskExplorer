@@ -143,7 +143,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261222c: 07931d30 (named 2026-12-22)
+### stable-20261222c: 07931d30 (named 2026-12-22, tag object `13c97ab9`)
 
 The twenty-second named build, the third of its day, named on my own judgment under the owner's standing word of
 2026-12-19: `stable-20261222b` says a Windows clock was set back, and the session before ran fast, at boots where the
