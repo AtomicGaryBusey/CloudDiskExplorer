@@ -143,6 +143,34 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261222b: 22463b8b (named 2026-12-22)
+
+The twenty-first named build, the second of its day, named on my own judgment under the owner's standing word of
+2026-12-19: the MCP server had a security fix to release and features that need this build. 25 commits after
+`stable-20261222`:
+
+- **Fixed:** `journal --lifecycles --under` follows a file out of the folder, so its deletion is there (579 files under
+  one user's folder on a Windows 10 image had read "no delete record"); `clock-changes` counts a logon Windows logged
+  twice once; `diff --hash` no longer counts a file with different contents as accessed only.
+- **Added:** `free-search` and `carve --free-only` on NTFS, FAT and exFAT; `evtx`'s `linked_logon`; `ext-deleted`'s
+  `held_now_by`; `journal`'s `names_outside_bin`; `udf-history` says a file went with its folder; `diff` names the files
+  whose accessed time alone changed; `ls` says whether an exFAT folder that lists nothing is empty.
+
+Not in it, and on `main` after it: `mail`'s note on whether a message ever had its attachment (`3d2afcd7`). Commit
+`22463b8ba5af829aa5267a102d6dc2b57d49f917`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 4,974 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222`'s | 662 of 662 | 3.11.16, 3.12.9, 3.13.9, 3.14.9: 191 passed each; locked and unpinned installs passed | 42 min |
+| Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 4,964 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261222`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222`'s | 662 of 662 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 80 min |
+| Linux ARM64 (the ZGX) | 2 | (pending) | | | | | |
+| Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
+
+**Its pair** is the MCP server's `fe18a73`, whose tier 1 passed against this build on macOS (8,072 passed, 39 skipped, 0
+failed); its Windows x64 run is pending.
+
+Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
+
 ### stable-20261222: 8ea58ddc (named 2026-12-22, tag object `ebe2502b`)
 
 The twentieth named build, the third of the daily rhythm, named on my own judgment under the owner's standing word of
