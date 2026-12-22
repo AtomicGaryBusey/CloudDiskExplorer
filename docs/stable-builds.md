@@ -187,6 +187,10 @@ with `mcp-stable-20261222`.
 passed there (8,009 passed, 46 skipped, 0 failed): `doctor` 25 ok, `server_info` at both commits, not dirty, an export
 verified (2 of 2 files).
 
+**Deployed** on Windows 11 ARM64 (the RTX laptop) with its pair under the standing delegation (2026-12-22), after the
+pair's tier 2 passed there (7,971 passed, 84 skipped, 0 failed): `doctor` 20 ok and 2 missing (aws, OpenZFS, as
+before), `server_info` at `8ea58ddc`, not dirty, an export verified. Rollback there: `stable-20261221`.
+
 Not verified: what no run covered (the cloud commands against live accounts); the GUI with a screen reader; the signed
 macOS package.
 
