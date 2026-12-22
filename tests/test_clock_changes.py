@@ -877,9 +877,10 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     earlier = [boot(1, at(8)), change(2, at(14), at(12)), boot(3, at(12, 1))]
     assert measured(earlier, at(15), other=[started(1, at(12, 1)), event(2, "x", 1, at(14)), event(3, "x", 1, at(12))]) is None
     # ... or an earlier session's own change (the commit security review of f9df2095)
+    alone = [boot(1, at(8)), boot(2, at(12, 1))]
     audit = [event(1, "x", 1, at(11, 59)), audited(2, at(14), at(12)), started(3, at(12, 1))]
-    assert measured(earlier, at(15), other=audit) == ("12:01", -3)
-    assert measured(earlier, at(15), other=audit + [event(4, "x", 1, at(14)), event(5, "x", 1, at(12))]) is None
+    assert measured(alone, at(15), other=audit) == ("12:01", -3)
+    assert measured(alone, at(15), other=audit + [event(4, "x", 1, at(14)), event(5, "x", 1, at(12))]) is None
     assert measured(earlier, at(15), other=[event(1, "x", 1, at(14)), event(2, "x", 1, at(12)), started(3, at(12, 1))]) == \
         ("12:01", -3)
     ran = [boot(1, at(12)), event(2, "Service Control Manager", 7036, at(14))]
