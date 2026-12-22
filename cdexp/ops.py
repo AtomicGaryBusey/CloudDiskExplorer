@@ -745,6 +745,8 @@ MAX_STEP_CANDIDATES = 64             # logged set-backs looked at for one step, 
 MAX_UNLOGGED_STEPS = 200             # such steps listed per log
 CLOCK_SAME_NS = 2_000_000_000   # a change's old and new times from both logs within this of each other: one change
 STARTS = {"system start", "event log started", "startup"}      # WINDOW_EVENTS that mark a boot
+STOPS = {"event log stopped", "system shutdown", "shutdown"}    # and those that mark a clean shutdown
+SHUTDOWN_AGREE_NS = 300 * 1_000_000_000         # a logged shutdown this close to ShutdownTime is that shutdown
 
 
 STEP_BESIDE_NS = 120 * 10**9      # a step's end this close before a logged change: said beside the step's verdict
@@ -1304,7 +1306,19 @@ def measured_session(session, log=lambda message: None) -> dict | None:
     anchor = cli.guest_clock(shutdown, outer)
     start = last.get("clock_set") or last.get("boot")
     start = cli._when(start) if start else None
-    if anchor is None or start is None or not start < int(shutdown):
+    if anchor is None or start is None:
+        return None
+    # ShutdownTime is the last clean shutdown's: the last session's only where the log has that shutdown in it (not
+    # after a crash, or in an image of a running machine), and one clock's only where every setting of the clock has
+    # its place (the commit security review of 51938fdf)
+    logged = cli._when(last["shutdown_logged"]) if last.get("shutdown_logged") else None
+    why = (f"the clock was set in it by a change only another log has: {last['clock_set_elsewhere']}"
+           if last.get("clock_set_elsewhere") else
+           "the log has no shutdown at the SYSTEM hive's ShutdownTime after its last start and clock change (a crash, "
+           "or a machine imaged running)" if logged is None or abs(logged - int(shutdown)) > SHUTDOWN_AGREE_NS else
+           "it starts after its own shutdown" if not start < int(shutdown) else None)
+    if why:
+        log(f"the guest clock's offset at its last shutdown is not offered for the last session: {why}")
         return None
     return {"from": start, "until": int(shutdown), "offset_ns": anchor["offset_seconds"] * 10**9,
             "said": f"guest_clock: {anchor['offset_seconds']:+d} s at the shutdown, against {anchor['host_file']}"}

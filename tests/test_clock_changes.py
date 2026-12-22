@@ -787,7 +787,8 @@ def test_the_measured_last_session_is_offered_never_applied(monkeypatch):
                         if source.startswith("inner:") else real(source))
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": shutdown}])
     monkeypatch.setattr(ops, "run_clock_changes",
-                        lambda s, o, l: types.SimpleNamespace(summary={"last_session": {"boot": boot}}, rows=iter(())))
+                        lambda s, o, l: types.SimpleNamespace(summary={"last_session": {
+                            "boot": boot, "shutdown_logged": "2012-07-03T20:59:58Z"}}, rows=iter(())))
     measured = ops.measured_session(session)
     assert measured["offset_ns"] == 10_794 * 10**9 and measured["from"] == cli._when(boot)
     inside = ops.measured_note(measured, cli._when("2012-07-03T20:00:00Z"))
@@ -805,7 +806,7 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     from cdexp import cli, winsys
     from cdexp.index import Index
 
-    system = "/Windows/System32/winevt/Logs/System.evtx"
+    system, security = (f"/Windows/System32/winevt/Logs/{name}.evtx" for name in ("System", "Security"))
 
     def at(hour, minute=0):
         return datetime.datetime(2012, 7, 12, hour, minute, tzinfo=UTC)
@@ -820,9 +821,12 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     def change(n, old, new):
         return event(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
 
-    def measured(records, shutdown):
-        records = records + [event(len(records) + 1, "Service Control Manager", 7036, shutdown)]
-        monkeypatch.setattr(evtx, "read", lambda path, problems: iter(records))
+    def measured(records, shutdown, stopped=True, other=None):
+        if stopped:
+            records = records + [event(len(records) + 1, "EventLog", 6006, shutdown - datetime.timedelta(seconds=2))]
+        logs = {system: records, **({security: other} if other else {})}
+        ix.lookup = lambda p: {"path": p, "kind": "file"} if p in logs else real_lookup(p)
+        monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
         ns = cli._when(shutdown.strftime("%Y-%m-%dT%H:%M:%SZ"))
         monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": ns}])
         monkeypatch.setattr(cli, "outer_modified", lambda source: {"modified": ns + 3 * 10**9, "volume": "0",
@@ -835,7 +839,6 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     ix._insert([("/", None, "", "dir", 0, 1, 0)])
     ix._finish({})
     real_lookup = ix.lookup
-    ix.lookup = lambda p: {"path": p, "kind": "file"} if p == system else real_lookup(p)
     session = types.SimpleNamespace(source="inner:usb:/VM.vmdk", index=ix, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
     # booted 3 h fast, set back, shut down: "before" its own boot
@@ -850,6 +853,33 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     # one boot's several start events: from the first of them
     assert measured([boot(1, at(12)), event(2, "Microsoft-Windows-Kernel-General", 12, at(14)), boot(3, at(14, 1))],
                     at(15)) == ("14:00", -3)
+
+    # the commit security review of 51938fdf. ShutdownTime is an earlier session's, after a crash or in an image of a
+    # running machine: no shutdown in the last session, one at another time, or one with a start after it
+    assert measured([boot(1, at(12))], at(15), stopped=False) is None
+    assert measured([boot(1, at(12)), event(2, "EventLog", 6006, at(14))], at(15), stopped=False) is None
+    late = event(3, "Microsoft-Windows-Kernel-General", 13, at(14, 59))         # the session before's, logged late
+    assert measured([boot(1, at(8)), boot(2, at(12)), late, event(4, "Microsoft-Windows-Kernel-General", 12, at(12, 1))],
+                    at(15), stopped=False) is None
+
+    # a change only the Security log has: even with the step back it left in the System log ...
+    def audited(n, old, new):
+        return event(n, "Microsoft-Windows-Security-Auditing", 4616, new, {"PreviousTime": old, "NewTime": new})
+
+    def started(n, when):
+        return event(n, "Microsoft-Windows-Security-Auditing", 4608, when)
+    ran = [boot(1, at(12)), event(2, "Service Control Manager", 7036, at(14))]
+    changes = [started(1, at(12)), audited(2, at(14), at(13))]
+    assert measured(ran + [event(3, "Service Control Manager", 7036, at(13))], at(13, 40), other=changes) is None
+    # ... and set forward it leaves no step: not offered, unless it is before that log's last start
+    assert measured(ran, at(18), other=[started(1, at(12)), audited(2, at(14), at(17))]) is None
+    assert measured(ran, at(18), other=[audited(1, at(8), at(11)), started(2, at(12))]) == ("12:00", -3)
+    # one both logs have is placed by the System log's record of it
+    assert measured([boot(1, at(12)), change(2, at(14), at(17))], at(18),
+                    other=[started(1, at(12)), audited(2, at(14), at(17))]) == ("17:00", -3)
+    # the last session's events past the cap on events kept are still read
+    monkeypatch.setattr(ops, "MAX_WINDOW_EVENTS", 1)
+    assert measured([boot(1, at(8)), change(2, at(9), at(12)), boot(3, at(13))], at(15)) == ("13:00", -3)
 
 
 def test_one_row_per_session_with_its_offset_or_the_others_as_an_estimate(monkeypatch, tmp_path):
