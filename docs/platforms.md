@@ -11,8 +11,16 @@ layer cannot spread. A new difference goes in one of those files, or adds its fi
 
 **Where cdexp is tested:** macOS 27 on Apple silicon (ARM64), Windows 11 on x64 and ARM64, and Ubuntu 24.04 on
 ARM64: the fleet's machines, which run the whole suite for every stable build (docs/stable-builds.md). **Untested:**
-Intel (x86-64) Macs, Linux on x86-64, other Linux distributions, and Windows 10. Nothing known stops them, but no run
-shows they work (the owner's choice, 2026-12-14, after the claims audit).
+Linux on x86-64, other Linux distributions, and Windows 10. Nothing known stops them, but no run of the whole suite
+shows they work (the owner's choice, 2026-12-14, after the claims audit). The Linux archives
+(docs/strategy/packaged-builds.md) passed the black-box tests in Debian 12 containers on ARM64 and, emulated, on x86-64
+(161 each, 2026-12-21).
+
+**Intel (x86-64) Macs: partly, and not from the lock file.** `cryptography`, which cdexp needs, has published no build
+for them since 48.0.1 (June 2026), and `requirements.lock` pins a later one, so the README's locked install fails there.
+An install without the lock file takes 48.0.1, which gets no more fixes. Installed so, the black-box tests passed (161,
+2026-12-21, Intel code under Rosetta on an Apple silicon Mac; not on an Intel Mac, and not the whole suite). There will
+be no packaged build for Intel Macs while that is so.
 
 Status words: **handled** (in the code, with a test that runs on that platform), **handled, untested on
 Windows** (written for Windows, checked on the Mac by imitating Windows; waiting for a run on Windows), **open**

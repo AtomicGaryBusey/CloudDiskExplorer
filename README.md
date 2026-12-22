@@ -428,8 +428,10 @@ uv pip install -e .                       # or: .venv/bin/pip install -e .   (Wi
 uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, mail, zstd, gzip, postgres
 ```
 
-cdexp is tested on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). Intel Macs, Linux on
-x86-64, other distributions and Windows 10 are untested ([docs/platforms.md](docs/platforms.md)).
+cdexp is tested on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). Linux on
+x86-64, other distributions and Windows 10 are untested. On an Intel Mac the locked install fails, as a library it pins
+has no build for one; the install without the locks works, with an older version of that library that gets no more
+fixes ([docs/platforms.md](docs/platforms.md)).
 
 ### Windows
 
