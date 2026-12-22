@@ -1342,10 +1342,10 @@ def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
     assert gone["verdict"] == "not_known" and "Security.evtx" in gone["note"]
     # a crafted time no date can hold, and a check that fails: the rows are given all the same
     with monkeypatch.context() as patched:
-        real = ops._ns_or_none
-        patched.setattr(ops, "_ns_or_none", lambda text: None if str(text).startswith("2012-07-02T20") else real(text))
+        real = ops._printed_ns
+        patched.setattr(ops, "_printed_ns", lambda text: None if str(text).startswith("2012-07-02T20") else real(text))
         assert run(records, asked[:1], "f")[1][0]["verdict"] == "not_known"
-    assert ops._ns_or_none("30828-09-14T02:48:05Z") is None and ops._ns_or_none(None) is None
+    assert ops._printed_ns("30828-09-14T02:48:05Z") is None and ops._printed_ns(None) is None
     for error in (ValueError("bad"), SystemExit("bad")):
         with monkeypatch.context() as patched:
             def failing(*args, error=error, **more):

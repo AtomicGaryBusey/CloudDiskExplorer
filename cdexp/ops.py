@@ -1387,14 +1387,14 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
             # A step back no change explains, inferred from a log's record order: the clock read old_time and was
             # set back to new_time, so it ran that stretch twice. When the wrong clock began is not known, so its
             # times are flagged, never corrected (the MCP server's round r1216: such sessions' rows had no flag)
-            high, low = _ns_or_none(change["old_time"]), _ns_or_none(change["new_time"])
+            high, low = _printed_ns(change["old_time"]), _printed_ns(change["new_time"])
             doubt = False
             if change.get("_slow_until"):
                 # the step read as the session it starts beginning slow, until a logged change set it forward, so that
                 # slow clock's stretch is flagged (2026-12-22: the Windows 10 image's evening of 04-29 was flagged as
                 # 17554 s fast against the step's own reason). One later record can be made, so the other reading, a
                 # fast session before, stays: said as not known (the commit security review of ec8ac10a)
-                until = _ns_or_none(change["_slow_until"])
+                until = _printed_ns(change["_slow_until"])
                 if low is not None and until is not None and until >= low:
                     windows[("slow", until, low)] = {
                         "since": low, "old": until, "error": -change["_slow_by"] * 10**9, "record": None,
@@ -1409,7 +1409,7 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
             if _logged_unsized(change):
                 unplaced.append(change)
             continue
-        since, old = _ns_or_none(change["wrong_since"]), _ns_or_none(change["old_time"])
+        since, old = _printed_ns(change["wrong_since"]), _printed_ns(change["old_time"])
         if since is None or old is None:
             log(f"{cli._printable(str(change.get('log')))}: record {change.get('record')}: a clock change's time is "
                 f"outside what can be read: not used to correct any time")
@@ -1502,7 +1502,7 @@ def clock_fix(windows: list, ns):
     return ns, None
 
 
-def _ns_or_none(text) -> int | None:
+def _printed_ns(text) -> int | None:
     """A time an analysis printed, back as UTC ns; None for one outside the years Python reads (a crafted record's:
     it ended the whole analysis, the commit security review of bc64b126)."""
     try:
@@ -1527,7 +1527,7 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
     # large change, whose times before it can be wrong (the commit security review of bc64b126)
     changes = [c for c in result.rows if _logged_unsized(c)]
     slow = [(low, high, c) for c in changes if c.get("slow_since")
-            and (low := _ns_or_none(c["slow_since"])) is not None and (high := _ns_or_none(c["old_time"])) is not None]
+            and (low := _printed_ns(c["slow_since"])) is not None and (high := _printed_ns(c["old_time"])) is not None]
     unread = result.summary.get("logs_not_read_whole") or []
     unlogged = result.summary.get("unlogged_steps") or 0
     out = []
