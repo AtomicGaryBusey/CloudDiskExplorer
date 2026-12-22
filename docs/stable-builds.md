@@ -163,7 +163,7 @@ Not in it, and on `main` after it: `mail`'s note on whether a message ever had i
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 4,974 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222`'s | 662 of 662 | 3.11.16, 3.12.9, 3.13.9, 3.14.9: 191 passed each; locked and unpinned installs passed | 42 min |
 | Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 4,964 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261222`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222`'s | 662 of 662 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 80 min |
-| Linux ARM64 (the ZGX) | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 5` | 4,971 passed, 0 failed, 0 errors, 51 skipped (the same as its `stable-20261222` run, by reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222`'s | 662 of 662 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 32 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
 
 **Its pair** is the MCP server's `fe18a73`, whose tier 1 passed against this build on macOS (8,072 passed, 39 skipped, 0
