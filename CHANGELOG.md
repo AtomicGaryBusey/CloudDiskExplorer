@@ -13,6 +13,7 @@
 - **Fixed:** at a boot, the event log service writes the session before's last records after its own start. That order was
   read as the clock set back with no change logged, and the session before as run fast. Such steps are now listed as
   records written late, counted in `summary.steps_written_late`, and no longer mark other commands' times.
+- **Fixed:** `timeline --clock-corrected`'s note gave each inferred stretch the times of all of them.
 - `--clock-corrected` notes a step back at a log's first boot and a System or Security log that is not there or was not
   read whole: what a clock change there would say is not known.
 - **Fixed:** at a boot whose clock came up slow and was set forward, the slow stretch is flagged, as slow; the

@@ -795,11 +795,13 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
         for w in windows:
             if w["since"] <= ns <= w["old"]:
                 if w["both"][0] <= ns <= w["both"][1]:
-                    ambiguous[w["record"]] += 1
-                    said.append(f"{key} may be on a clock {w['error'] / 1e9:+.0f} s off, then "
+                    ambiguous[w["since"], w["old"], w["error"]] += 1
+                    said.append(f"{key} clock not known, most likely right; if set back, then "
+                                f"{_ns_text(ns - w['error'])}" if w.get("doubt") else
+                                f"{key} may be on a clock {w['error'] / 1e9:+.0f} s off, then "
                                 f"{_ns_text(ns - w['error'])}")
                     return ns
-                corrected[w["record"]] += 1
+                corrected[w["since"], w["old"], w["error"]] += 1
                 said.append(f"{key} {-w['error'] / 1e9:+.0f} s")
                 return ns - w["error"]
         return ns
@@ -849,8 +851,9 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
         yield from rows()
         if windows is not None:
             shown = "; ".join(f"{_ns_text(w['since'])} to {_ns_text(w['old'])}, {w['error'] / 1e9:+.0f} s "
-                              f"(record {w['record']}): {corrected[w['record']]} corrected, "
-                              f"{ambiguous[w['record']]} left as written, their names giving the corrected time (the clock ran "
+                              f"({'inferred from record order' if w.get('inferred') else 'record %s' % w['record']}): "
+                              f"{corrected[w['since'], w['old'], w['error']]} corrected, "
+                              f"{ambiguous[w['since'], w['old'], w['error']]} left as written, their names giving the corrected time (the clock ran "
                               f"those times twice: written before the change or after it)" for w in windows)
             result.notes.append(
                 "--clock-corrected: " + (f"times written on a wrong clock corrected, on the inference that each "

@@ -1464,3 +1464,26 @@ def test_clock_corrected_says_what_the_logs_cannot_show(monkeypatch, tmp_path):
     (one,) = notes("gone", System=first[:1])
     assert "not there, or not read whole" in one and "Security.evtx" in one
     assert notes("right", System=first[:1], Security=audit) == []
+
+
+def test_timeline_counts_each_inferred_stretch_apart(monkeypatch):
+    """Found 2026-12-22: inferred stretches have no record number, and the timeline counted by it, so each was said to
+    have the times of all of them."""
+    second = 10**9
+    start = cli._when("2012-07-05T10:00:00Z")
+    windows = [{"since": start + k * 86400 * second, "old": start + (k * 86400 + 3600) * second, "error": 3600 * second,
+                "record": None, "again": None, "log": "System.evtx", "inferred": True, "doubt": k == 1,
+                "both": (start + k * 86400 * second, start + (k * 86400 + 3600) * second)} for k in (0, 1)]
+    monkeypatch.setattr("cdexp.analyses.casework.clock_windows", lambda session, log, notes=None: windows)
+    inside = start + 60 * second
+    row = {"path": "/a", "deleted": 0, "kind": "file", "ref": 5, "size": 1, "atime": inside, "mtime": inside,
+           "ctime": inside, "btime": inside + 86400 * second, "fn_atime": None, "fn_mtime": None, "fn_ctime": None,
+           "fn_btime": None}
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"),
+                                    index=types.SimpleNamespace(timeline=lambda include_deleted: iter([row])))
+    result = ops.run_timeline(session, types.SimpleNamespace(clock_corrected=True, no_deleted=False))
+    (named,) = list(result.rows)
+    assert "crtime clock not known, most likely right" in named["name"] and "atime may be on a clock" in named["name"]
+    (note,) = [n for n in result.notes if n.startswith("--clock-corrected")]
+    assert "0 corrected, 3 left as written" in note and "0 corrected, 1 left as written" in note
+    assert "inferred from record order" in note and "record None" not in note
