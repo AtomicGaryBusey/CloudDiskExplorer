@@ -198,6 +198,9 @@ def run_evtx(session, opts, log) -> Result:
     by_event: Counter = Counter()      # (provider, event ID) -> records read
     clearings: Counter = Counter()     # (provider, 104 or 1102) -> records, uncapped by by_event's limit
     counts_over = [0]
+    # each log file's own records, read and shown (the MCP server's round r1224: an XP case's three .evt files were
+    # one total; which log held how many was asked); the files are those found, so as many as `files`
+    per_file: list = []
 
     def rows():
         records = in_record_order()
@@ -238,8 +241,11 @@ def run_evtx(session, opts, log) -> Result:
         """(time in ns, row) of each record shown, file by file in record order; the notes at the end."""
         for path, records, told in sources():
             adapters: list = []             # (ns, device) of this log's latest Tcpip 4201s, for Dhcp 1007's adapter
+            own = {"file": path, "records": 0, "shown": 0}
+            per_file.append(own)
             for rec in records:
                 counts["records"] += 1
+                own["records"] += 1
                 counts["recovered"] += rec.recovered is not None
                 pair = ((rec.provider or "")[:256], rec.event_id)
                 if pair in by_event or len(by_event) < _ops.MAX_EVENT_PAIRS:
@@ -270,6 +276,7 @@ def run_evtx(session, opts, log) -> Result:
                 if after is not None and (ns is None or ns < after) or before is not None and (ns is None or ns >= before):
                     continue
                 counts["shown"] += 1
+                own["shown"] += 1
                 decoded = evtx.decode(rec)
                 if key == ("dhcp", 1007) and decoded and ns is not None:
                     decoded += _dhcp_adapter(adapters, ns)
@@ -282,7 +289,7 @@ def run_evtx(session, opts, log) -> Result:
                            "recovered": rec.recovered}
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
-        result.summary.update(counts, problems=len(problems), dirty=len(dirty))
+        result.summary.update(counts, problems=len(problems), dirty=len(dirty), per_file=per_file)
         # Event IDs mean something only with their provider (the cdexp MCP server's round 30: a Diagnosis-Scripted 104
         # was read as a log cleared, which 104 is only from the Eventlog provider)
         result.summary["events"] = [{"provider": p, "event_id": i, "records": n}

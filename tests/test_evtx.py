@@ -112,8 +112,11 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
 
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
-    assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked")} == {
+    assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked", "per_file")} == {
         "files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0, "dirty": 0}
+    # each file's own count (the MCP server's round r1224): which log held how many
+    assert sorted((f["file"], f["records"], f["shown"]) for f in result.summary["per_file"]) == [
+        (f"{LOGS}/Sub/Other.EVTX", 5, 5), (f"{LOGS}/TestLogX.evtx", 5, 5)]
     assert result.summary["events"][0]["provider"] == "TestAppX" and sum(
         e["records"] for e in result.summary["events"]) == 10
     first = rows[0]
@@ -123,6 +126,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
 
     rows, result = run(path=[f"{LOGS}/testlogx.evtx"], ids=[2, 65534])
     assert [r["event_id"] for r in rows] == [2, 65534] and result.summary["records"] == 5
+    assert result.summary["per_file"] == [{"file": f"{LOGS}/TestLogX.evtx", "records": 5, "shown": 2}]   # filtered
     assert run(path=[f"{LOGS}/TestLogX.evtx"], providers=["testappx"])[1].summary["shown"] == 5
     assert run(path=[f"{LOGS}/TestLogX.evtx"], providers=["Other"])[0] == []
     # The MCP server's round r1203: a provider and an ID matched as a pair, any case; a pair of another provider's

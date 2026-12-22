@@ -299,7 +299,7 @@ text) had these already. Left:
   file went with its folder (repeat); owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; desktop.ini CLSIDs named (repeat); label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
-- [ ] XP: evtx per-file record counts; launched per-folder detail and uninstall_entry; mail news and mail counted
+- [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail and uninstall_entry; mail news and mail counted
   apart in the headline; chat_identities listing nicks; browser-history account IDs from query strings.
 
 ## Asked by the MCP server, queued (r1222 scored: open now)
