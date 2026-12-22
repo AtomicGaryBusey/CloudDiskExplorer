@@ -75,6 +75,8 @@ class Found:
     # the first that does not. A rename keeps it named; a folder deleted with its parent has no removal of its own.
     last_named: Version | None = None
     removed_by: Version | None = None
+    # Without a removal of its own: the nearest folder above it that has one, (path, the version that removed it)
+    gone_with: tuple[str, Version] | None = None
 
 
 def _fids(data: bytes):
@@ -223,6 +225,24 @@ def removal(uid: int, named: dict, by_id: dict) -> tuple[Version | None, Version
     return mine[last], (mine[last + 1] if last + 1 < len(mine) else None)
 
 
+def folder_removal(uid: int, named: dict, by_id: dict, live: set) -> tuple[int, Version] | None:
+    """(unique ID, the version that removed it) of the nearest folder above `uid` with a removal found, for an entry
+    its folder's last version still names. None where a folder above is in the current tree (it did not go), names lead
+    nowhere, or the removal's time is before the entry was last named."""
+    last, _ = removal(uid, named, by_id)
+    at, seen = uid, {uid}
+    while at in named:
+        at = named[at][-1][0]
+        if at == 0 or at in live or at in seen:
+            return None
+        seen.add(at)
+        _, removed_by = removal(at, named, by_id)
+        if removed_by is not None:
+            before, after = last.times.get("mtime") if last else None, removed_by.times.get("mtime")
+            return None if before is not None and after is not None and after < before else (at, removed_by)
+    return None
+
+
 def history(fs, log=lambda message: None) -> list[Found]:
     """Entries earlier directory versions name that the current tree does not reach, with paths and contents."""
     versions = scan(fs, log)
@@ -267,8 +287,12 @@ def history(fs, log=lambda message: None) -> list[Found]:
         if overlap:
             contents += "; a live file's data is in the same place: it may have been overwritten"
         last_named, removed_by = removal(uid, named, by_id)
+        gone_with = None
+        if last_named is not None and removed_by is None and \
+                (above := folder_removal(uid, named, by_id, live)) is not None:
+            gone_with = path_of(above[0]), above[1]
         out.append(Found(uid, path_of(uid) or f"/(unknown {uid})", [n for _, n in named.get(uid, [])], version,
-                         len(mine), contents, overlap, list(mine), last_named, removed_by))
+                         len(mine), contents, overlap, list(mine), last_named, removed_by, gone_with))
     return out
 
 

@@ -995,7 +995,8 @@ def _udf_removal(item) -> dict:
     """When an entry left the tree: `last_named` is the modified time of its parent's latest version that still named
     it, `removed` that of the next version, the first that does not (both with the version's offset). Writing that
     version is the removal, so `removed` is when it was recorded; `last_named` is the bound before it. Both null when
-    the parent's versions do not show it (a folder deleted with its parent has no removal of its own)."""
+    the parent's versions do not show it. An entry its folder's last version still names went with the folder where that
+    one's own removal is found (gone_with): said so, as the inference it is (the MCP server's round r1224)."""
     def when(version, missing):
         mtime = version.times.get("mtime")      # _time_full gives "-" for none: said in words instead
         return missing if mtime is None else cli._time_full(mtime)
@@ -1005,7 +1006,10 @@ def _udf_removal(item) -> dict:
             return None
         return f"{when(version, 'not recorded')} (@{version.offset})"
     removed = said(item.removed_by)
-    if item.last_named is not None and item.removed_by is None:
+    gone_with = getattr(item, "gone_with", None)
+    if gone_with is not None:
+        removed = f"with its folder {cli._printable(gone_with[0])}: {said(gone_with[1])}"
+    elif item.last_named is not None and item.removed_by is None:
         removed = "not in a later version of its folder found: with its folder, or the scan found no later one"
     # the same in plain words, with the name the folder last gave it (the MCP server's round r1220: two timestamps and
     # offsets, read only with the column notes)
@@ -1019,6 +1023,10 @@ def _udf_removal(item) -> dict:
             after = when(item.removed_by, "a time not recorded")
             removal = (f"removed from its folder when the folder was written at {after}; the version before, "
                        f"written at {before}, still listed it {shown}")
+        elif gone_with is not None:
+            removal = (f"went with its folder {cli._printable(gone_with[0])}, removed when the folder above that was "
+                       f"written at {when(gone_with[1], 'a time not recorded')} (inferred: the last version found of "
+                       f"the entry's own folder, written at {before}, still listed it {shown})")
         else:
             removal = (f"last listed {shown} by its folder's version written at {before}; no later version of the "
                        f"folder was found")

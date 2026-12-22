@@ -435,3 +435,36 @@ def test_the_removal_is_said_in_plain_words_with_its_last_name():
     assert said["last_named"] == "not recorded (@200)"           # not "- (@200)": _time_full's dash, said in words
     said = ops._udf_removal(types.SimpleNamespace(unique_id=7, last_named=None, removed_by=None))
     assert said["removal"] is None and said["last_named"] is None
+
+
+def test_a_file_that_went_with_its_folder_says_so(env, disc, capsys):
+    """The MCP server's round r1224 (a repeat): a deleted folder's files said only that no later version of their
+    folder was found, though the folder's own removal is on the disc."""
+    rows = _rows(capsys, str(disc), "--no-hash")
+    files = [r for r in rows if r["kind"] == "file"]
+    assert len(files) == 17
+    for r in files:
+        folder = "/" + r["path"].split("/")[1]
+        assert r["removed"] == f"with its folder {folder}: 2015-03-24T20:58:06.162908928Z (@107495424)"
+        assert r["removal"].startswith(f"went with its folder {folder}, removed when the folder above that was written "
+                                       f"at 2015-03-24T20:58:06.162908928Z (inferred: ")
+        assert r["last_named"].split()[0] <= "2015-03-24T20:58:06.162908928Z"     # /tr's: the same moment
+
+
+def test_only_a_removed_folder_takes_its_files_with_it():
+    from cdexp.udfhistory import Version, folder_removal
+
+    def folder(uid, offset, names, mtime=None):
+        return Version(offset, uid, True, 0, {"mtime": mtime}, [], None, [(n, c, False, c < 9) for n, c in names])
+
+    # the root (0) named folder 5, which named folder 6, which named file 9; the root's next version drops 5
+    named = {5: [(0, "a")], 6: [(5, "b")], 9: [(6, "f")]}
+    gone = folder(0, 400, [], 40)
+    by_id = {0: [folder(0, 100, [("a", 5)], 10), gone], 5: [folder(5, 200, [("b", 6)], 20)],
+             6: [folder(6, 300, [("f", 9)], 30)]}
+    assert folder_removal(9, named, by_id, {0}) == (5, gone)              # the nearest above with a removal found
+    assert folder_removal(9, named, by_id, {0, 6}) is None                # its folder is in the tree: it did not go
+    assert folder_removal(9, named, {**by_id, 0: by_id[0][:1]}, {0}) is None                    # no removal found
+    gone.times["mtime"] = 25                                              # before the file was last named, at 30
+    assert folder_removal(9, named, by_id, {0}) is None
+    assert folder_removal(9, {9: [(6, "f")], 6: [(9, "loop")]}, by_id, {0}) is None             # names in a ring

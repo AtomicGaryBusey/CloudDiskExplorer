@@ -310,8 +310,8 @@ text) had these already. Left:
   FileZilla queue empty, MP4 location atoms, exif's MTP copies; an ad and tracker host filter for browser-history.
 - [ ] exFAT/USB: diff's accessed_only files named; a writer_zone field beside utc_offsets; ls of an empty $R folder
   (repeat); a sent mail's attachments not stored, detached or not parsed (repeat).
-- [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; udf-history saying a
-  file went with its folder (repeat); owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
+- [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
+  file went with its folder; owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail and uninstall_entry; (done 2026-12-21) mail news and mail counted
