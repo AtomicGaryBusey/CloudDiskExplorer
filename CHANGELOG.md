@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Wildcard patterns with many stars no longer hang (2026-12-22)
+- **Fixed:** find's and journal's `--exclude`, and find's search of NTFS stream names, took about ten times longer for
+  each further `*` on a path that did not match: `*?*?*?*?*?*?*q` took 5 s for one path. The patterns match what they did.
+
 ### index: file names looked up through an index of their own (2026-12-19)
 - **Changed:** the index database has an index on `name` (case-insensitive, as find's LIKE is), made once when an
   older index is opened (0.2 s on the Windows 10 image). An exact name took 353 ms there, a prefix 96 ms; both are

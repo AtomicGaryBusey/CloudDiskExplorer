@@ -48,3 +48,30 @@ def test_the_raw_forms_do_not_grow():
     stamps = _count(re.compile(r"\bfromtimestamp\("))
     assert caps <= RAW_CAPS_AT_MOST, f"{caps} raw `len(x) < MAX_` caps: use bounded.Capped or bounded.Distinct"
     assert stamps <= RAW_FROMTIMESTAMP_AT_MOST, f"{stamps} bare fromtimestamp calls: use bounded.local_time"
+
+
+def test_wildcard_matches_what_one_dot_star_per_star_did():
+    import random
+    rng = random.Random(1222)
+    for _ in range(20_000):
+        pattern = "".join(rng.choice("aB.*?[\n") for _ in range(rng.randrange(7)))
+        text = "".join(rng.choice("abB.[\n") for _ in range(rng.randrange(9)))
+        plain = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
+        assert (bounded.wildcard(pattern).fullmatch(text) is None) == (
+            re.fullmatch(plain, text, re.IGNORECASE | re.DOTALL) is None), (pattern, text)
+
+
+def test_a_pattern_of_many_stars_does_not_hang():
+    """In a process of its own, killed after 30 s: a regex that backtracks cannot be stopped from inside."""
+    import subprocess
+    import sys
+    code = ("from cdexp import cli\n"
+            "row = {'path': '/' + 'a' * 2000}\n"
+            "assert cli.find_filter(exclude=['*?' * 40 + '*q'])(row)\n"
+            "assert not cli.find_filter(exclude=['*?' * 40 + '*A'])(row)\n")
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT.parent, check=True, timeout=30)
+
+
+def test_no_other_code_builds_a_wildcard_regex_by_hand():
+    by_hand = re.compile(r"""["']\.\*["'] if \w+ == ["']\*["']""")
+    assert _count(by_hand) == 0, "use bounded.wildcard"

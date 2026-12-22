@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import bounded
 from . import desktopini, fatdeleted, files, private
 from .blob import RemoteError, redact, scrub
 from .disk import (UnlockError, describe_swap, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
@@ -3254,8 +3255,7 @@ def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensiti
         wanted = set(kinds)
         tests.append(lambda row: row["kind"] in wanted)
     for pattern in exclude or ():
-        regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
-                           re.IGNORECASE | re.DOTALL)
+        regex = bounded.wildcard(pattern)
         tests.append(lambda row, regex=regex: not regex.fullmatch(row["path"]))
     return lambda row: all(test(row) for test in tests)
 

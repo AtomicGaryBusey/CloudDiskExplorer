@@ -9,7 +9,6 @@ the network.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import stat
 import struct
@@ -18,6 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import bounded
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
@@ -343,8 +343,7 @@ class Index:
 
     def find_streams(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""
-        regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
-                           re.IGNORECASE | re.DOTALL)
+        regex = bounded.wildcard(pattern)
         query = "SELECT * FROM entries WHERE streams IS NOT NULL AND streams != '{}'"
         if only_deleted:
             query += " AND deleted = 1"

@@ -9,6 +9,7 @@ guard, so one forged value ends the whole run. These helpers make the bounded fo
 - `Distinct`: keeps the first `limit` distinct values in order, counts the distinct ones past it.
 - `local_time`: a nanosecond time from the evidence as a datetime, or None (with the reason) where the clock cannot
   hold it; Windows' Python refuses any time before 1970 with OSError.
+- `wildcard`: a * and ? pattern as a compiled regex whose work grows with the text, not with a power of its stars.
 
 tests/test_bounded.py holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their count of
 2026-12-19: new code uses these helpers, and the count only goes down as old code moves over.
@@ -16,6 +17,7 @@ tests/test_bounded.py holds the raw forms (`len(x) < MAX_...` caps, bare `fromti
 from __future__ import annotations
 
 import datetime
+import re
 
 
 class Capped:
@@ -83,6 +85,16 @@ class Distinct:
 
     def said(self, sep: str = ", ", show=str) -> str:
         return sep.join(show(value) for value in self.values) + self.more()
+
+
+def wildcard(pattern: str) -> re.Pattern:
+    """`pattern` (* any text, ? one character, all else itself, ignoring case) for fullmatch. Each piece between two
+    stars is taken at its first place and never tried again ((?>...)): a later place can match nothing the first
+    cannot. With a plain ".*" per star every further star made a path that does not match some ten times slower."""
+    first, *rest = ("".join("." if c == "?" else re.escape(c) for c in piece) for piece in pattern.split("*"))
+    if rest:
+        first += "".join(f"(?>.*?{piece})" for piece in rest[:-1] if piece) + ".*" + rest[-1]
+    return re.compile(first, re.IGNORECASE | re.DOTALL)
 
 
 def local_time(ns, zone=None) -> tuple[datetime.datetime | None, str | None]:

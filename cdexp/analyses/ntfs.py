@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bounded
 from .. import cli
 from .. import private
 from ..winpath import io_path
@@ -10,7 +11,6 @@ from pathlib import Path
 import dataclasses
 import io
 import json
-import re
 import struct
 from ..ops import (DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons)
 
@@ -91,8 +91,7 @@ def run_journal(session, opts, log) -> Result:
                             f"journal and the volume no longer place (a path starting with {journal.UNRESOLVED}...) "
                             + ("is kept too, as it may be there (--keep-unresolved)" if keep_unresolved else
                                "is left out (--keep-unresolved keeps them)"))
-    excludes = [re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
-                           re.IGNORECASE | re.DOTALL) for pattern in (getattr(opts, "exclude", None) or ())]
+    excludes = [bounded.wildcard(pattern) for pattern in (getattr(opts, "exclude", None) or ())]
     if excludes:
         result.notes.append("leaving out records whose path matches " + ", ".join(
             cli._printable(p) for p in opts.exclude) + " (a rename's path is its new one: a file renamed or moved out "
