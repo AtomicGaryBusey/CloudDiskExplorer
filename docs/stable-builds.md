@@ -210,6 +210,10 @@ both tier 2 runs passed there (the MCP server's: 7,895 passed, 84 skipped, 0 fai
 missing (aws, OpenZFS, as before), `server_info` at `04e5a866` not dirty, an export verified. Rollback there:
 `stable-20261220`.
 
+**Deployed** on Linux ARM64 (the ZGX) with its pair under the standing delegation (2026-12-21): `doctor` 25 ok,
+`server_info` at both commits, not dirty, an export verified (2 of 2 files). It runs with `mcp-stable-20261222`
+(`ae5ab41`) there since 2026-12-22.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261220: 1872f0db (named 2026-12-20, tag object `dfe06c61`)
