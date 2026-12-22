@@ -171,3 +171,11 @@ def test_a_device_information_section_cut_short_is_refused():
         else:
             with pytest.raises(ewf.EwfError, match="device information is cut short"):
                 ewf2._object(io.BytesIO(stream), section, 1)
+
+
+def test_a_forged_acquisition_time_does_not_keep_the_image_from_opening(env, made, monkeypatch, capsys):  # noqa: F811
+    """A number no clock holds (the time was made a date with no guard, and the whole image was refused)."""
+    real = ewf2._object
+    monkeypatch.setattr(ewf2, "_object", lambda *a: {**real(*a), "tt": "9" * 20, "at": "\u00b2"})
+    cli.main(["info", str(made / "deflate.Ex01")])
+    assert "9" * 20 + " s since 1970 (out of range)" in capsys.readouterr().out

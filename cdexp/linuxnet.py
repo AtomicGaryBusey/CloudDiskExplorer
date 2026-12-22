@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 import re
 
+from . import bounded
 from . import files
 
 MAX_FILE = 1 << 20              # a configuration file, or the part of a lease file read (its end: the newest leases)
@@ -383,7 +384,7 @@ def _lease_time(value: str) -> str | None:
     value = value.strip()
     try:
         if value.startswith("epoch "):
-            when = datetime.datetime.fromtimestamp(int(value[6:]), datetime.timezone.utc)
+            when = bounded.utc(int(value[6:]))
         elif LEASE_TIME.match(value):
             when = datetime.datetime.strptime(value[2:], "%Y/%m/%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc)
         else:

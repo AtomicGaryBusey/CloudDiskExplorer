@@ -12,12 +12,12 @@ Local times are converted with the volume's zone (timezone.unix), as text-logs d
 
 from __future__ import annotations
 
-import datetime
 import gzip
 import io
 import re
 import struct
 
+from . import bounded
 from . import seeking
 
 MAX_LOG = 256 << 20
@@ -172,4 +172,4 @@ def rpm_sqlite(data: bytes, notes: list):
 def utc_text(ns: int | None) -> str | None:
     if ns is None:
         return None
-    return datetime.datetime.fromtimestamp(ns / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return bounded.utc_text(ns / 1e9)

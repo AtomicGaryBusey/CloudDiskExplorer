@@ -28,9 +28,9 @@ FILE-FORMAT notes in its package, which were not read for this. Every field abov
 
 from __future__ import annotations
 
-import datetime
 import struct
 
+from . import bounded
 from . import mailstore, mbox
 
 MAGIC = bytes.fromhex("cfad12fe")
@@ -240,7 +240,7 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
             # were posted days before they were read (the MCP server's round r1205, item 9: these rows' date was null)
             seconds = times["created"] // 1_000_000_000
             try:        # a crafted time past year 9999 does not stop the row (the commit review of c6cf1b19)
-                row["header_date_utc"] = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
+                row["header_date_utc"] = bounded.utc(seconds).strftime(
                     "%Y-%m-%dT%H:%M:%SZ")
                 notes.append("date: the article's Date as Outlook Express's index keeps it (its text, and so its "
                              "own Date header, is not in the file)")

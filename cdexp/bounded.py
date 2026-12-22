@@ -7,8 +7,9 @@ guard, so one forged value ends the whole run. These helpers make the bounded fo
 
 - `Capped`: keeps the first `limit` items, counts the rest, and says so (`more()`, `said()`).
 - `Distinct`: keeps the first `limit` distinct values in order, counts the distinct ones past it.
-- `local_time`: a nanosecond time from the evidence as a datetime, or None (with the reason) where the clock cannot
-  hold it; Windows' Python refuses any time before 1970 with OSError.
+- `local_time`: a nanosecond time from the evidence as a datetime, or None (with the reason) where no clock
+  holds it; `utc` and `utc_text` take seconds. All count from the epoch, as Windows' fromtimestamp refuses any time
+  before 1970 or past January 3001 with OSError.
 - `wildcard`: a * and ? pattern as a compiled regex whose work grows with the text, not with a power of its stars.
 
 tests/test_bounded.py holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their count of
@@ -97,14 +98,31 @@ def wildcard(pattern: str) -> re.Pattern:
     return re.compile(first, re.IGNORECASE | re.DOTALL)
 
 
+EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+def utc(seconds) -> datetime.datetime:
+    """`seconds` since 1970 UTC as a datetime, the same on every platform: by arithmetic, as Windows' fromtimestamp
+    refuses any time before 1970 or past January 3001 with OSError. Raises OverflowError outside years 1 to 9999."""
+    return EPOCH + datetime.timedelta(seconds=seconds)
+
+
+def utc_text(seconds, form: str = "%Y-%m-%dT%H:%M:%SZ") -> str:
+    """The same as text; a value no clock holds is given as it is, so a forged one is seen and stops nothing."""
+    try:
+        return utc(seconds).strftime(form)
+    except (OverflowError, ValueError):
+        return f"{seconds} s since 1970 (out of range)"
+
+
 def local_time(ns, zone=None) -> tuple[datetime.datetime | None, str | None]:
     """A time from the evidence, nanoseconds since 1970 UTC, as a datetime on `zone`'s clock (UTC where None):
-    (the datetime, None), or (None, why) where it cannot be held: out of the clock's range, not a number, or before
-    1970 on Windows. Never raises for the evidence's value."""
+    (the datetime, None), or (None, why) where it cannot be held: outside years 1 to 9999, or not a
+    number. Never raises for the evidence's value."""
     if ns is None:
         return None, "no time recorded"
     try:
-        at = datetime.datetime.fromtimestamp(int(ns) / 1e9, datetime.timezone.utc)
+        at = utc(int(ns) / 1e9)
         return (at.astimezone(zone) if zone is not None else at), None
     except (OverflowError, ValueError, OSError, TypeError) as exc:
         return None, f"out of range ({ns}): {type(exc).__name__}"

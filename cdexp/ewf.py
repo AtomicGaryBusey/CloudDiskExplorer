@@ -36,8 +36,9 @@ import zlib
 from bisect import bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 
+from . import bounded
 from .blob import RemoteError
 from . import seeking
 
@@ -312,7 +313,7 @@ def _header_time(value: str, writer: str = "") -> str | None:
     checked."""
     try:
         if value.isdigit():
-            return datetime.fromtimestamp(int(value), timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            return bounded.utc(int(value)).strftime("%Y-%m-%d %H:%M:%S UTC")
         parts = [int(p) for p in value.split()]
         if len(parts) == 6:
             when = datetime(*parts).strftime("%Y-%m-%d %H:%M:%S")

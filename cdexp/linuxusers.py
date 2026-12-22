@@ -18,6 +18,7 @@ import re
 import stat as statmod
 from datetime import date, timedelta
 
+from . import bounded
 from . import files
 
 MAX_ETC_FILE = 4 << 20       # /etc/passwd, shadow, group, a sudoers file: larger is not read
@@ -372,13 +373,12 @@ def read_sudoers(volume, disk, index, notes: list[str]) -> tuple[list[dict], dic
 
 
 def _when(row, field: str = "mtime") -> str | None:
-    import datetime as _dt
 
     ns = row[field] if row is not None else None
     if ns is None:
         return None
     try:
-        return _dt.datetime.fromtimestamp(int(ns) / 1e9, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return bounded.utc(int(ns) / 1e9).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OverflowError, OSError, ValueError):
         return None
 

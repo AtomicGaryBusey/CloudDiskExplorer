@@ -38,6 +38,7 @@ import itertools
 import re
 from datetime import datetime, timezone
 
+from . import bounded
 from . import files, plists
 
 SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist"
@@ -650,10 +651,9 @@ def _wifi_network(key: str, net: dict, source: str, budget: list) -> dict:
 
 
 def _utc_text(ns: int) -> str:
-    import datetime
 
     try:
-        return datetime.datetime.fromtimestamp(ns // 10**9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return bounded.utc(ns // 10**9).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (ValueError, OverflowError, OSError):
         return f"{ns} ns since 1970"
 

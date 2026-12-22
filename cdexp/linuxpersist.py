@@ -38,6 +38,7 @@ import posixpath
 import re
 import stat
 
+from . import bounded
 from . import files
 
 MAX_FILE = 1 << 20
@@ -255,12 +256,11 @@ PAM_SYSTEM_FOLDERS = ("/lib/security/", "/lib64/security/", "/usr/lib/security/"
 
 
 def _iso(ns) -> str | None:
-    import datetime
 
     if ns is None:
         return None
     try:
-        when = datetime.datetime.fromtimestamp(int(ns) // 1_000_000_000, datetime.timezone.utc)
+        when = bounded.utc(int(ns) // 1_000_000_000)
     except (ValueError, OverflowError, OSError):
         return None
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")

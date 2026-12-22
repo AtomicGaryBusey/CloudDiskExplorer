@@ -33,9 +33,9 @@ Legacy Background Tasks on, false with it off: both seen on that Mac).
 
 from __future__ import annotations
 
-import datetime
 import re
 
+from . import bounded
 from . import files, linuxpersist as L, persistence as P
 
 CRONTAB = "/private/etc/crontab"
@@ -104,7 +104,7 @@ def _at_job(reader: _MacReader, row, users: dict, atrun: str) -> None:
         return
     queue, number, minutes = found[1], int(found[2], 16), int(found[3], 16)
     try:
-        when = datetime.datetime.fromtimestamp(minutes * 60, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        when = bounded.utc(minutes * 60).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (ValueError, OverflowError, OSError):     # 8 hex digits of minutes reach past 9999 (security review)
         when = f"minute {minutes} since 1970 (past what a date can show)"
     head = (reader.text(row) or "")[:4096]

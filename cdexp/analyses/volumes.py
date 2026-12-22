@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from .. import bounded
 from .. import rawread
 from ..winpath import sqlite_path
-import datetime
 from ..ops import (FREE_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED, NONZERO_COLUMNS, Result, ZFS_HISTORY_COLUMNS, _ext_layout, _simple_result)
 
 
@@ -15,7 +15,6 @@ def run_zfs_history(session, opts, log) -> Result:
     """A ZFS pool's history (zfs/history.py), as `zpool history -il` shows it: every zpool and zfs command run on the
     pool, with its time (UTC), host and uid, and ZFS's own internal events (the dataset, txg and detail of each)."""
     import json
-    from datetime import datetime, timezone
 
     from ..zfs import history
 
@@ -42,7 +41,7 @@ def run_zfs_history(session, opts, log) -> Result:
 
         seconds = take("history time", int, YEAR_10000)
         row = {"time": None if seconds is None else
-               datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               bounded.utc(seconds).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "txg": take("history txg", int), "kind": "internal", "command": take("history command", str),
                "event": None, "detail": None, "dataset": take("dsname", str), "dataset_id": take("dsid", int),
                "hostname": take("history hostname", str), "uid": take("history who", int),

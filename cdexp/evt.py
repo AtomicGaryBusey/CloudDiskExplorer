@@ -13,9 +13,9 @@ updated) stay in the file until they are written over; whole ones are recovered,
 
 from __future__ import annotations
 
-import datetime
 import struct
 
+from . import bounded
 from .evtx import Record
 
 HEADER = 0x30
@@ -77,12 +77,12 @@ def decode(raw: bytes, channel: str, offset: int, recovered: str | None = None) 
         data["Binary"] = raw[data_at:data_at + data_length].hex()
     data["EventType"] = TYPES.get(kind, f"type {kind}")
     data["Category"] = category
-    data["TimeWritten"] = datetime.datetime.fromtimestamp(written, datetime.timezone.utc).isoformat()
+    data["TimeWritten"] = bounded.utc(written).isoformat()
     if event_id >> 16:      # Event Viewer shows the low word; the rest is the severity, customer and facility bits
         data["EventIdentifier"] = f"{event_id:#010x}"
     sid = _sid(raw[sid_at:sid_at + sid_length]) if sid_length and RECORD.size <= sid_at \
         and sid_at + sid_length <= body else None
-    return Record(record=number, time_created=datetime.datetime.fromtimestamp(generated, datetime.timezone.utc),
+    return Record(record=number, time_created=bounded.utc(generated),
                   event_id=event_id & 0xFFFF, level=LEVELS.get(kind), provider=source or None, channel=channel,
                   computer=computer or None, user_sid=sid, data=data, chunk=offset, recovered=recovered)
 

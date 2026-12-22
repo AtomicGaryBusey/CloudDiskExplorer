@@ -30,6 +30,7 @@ import codecs
 import struct
 import zlib
 
+from . import bounded
 from . import registry, timezone
 
 FILETIME_EPOCH = 116_444_736_000_000_000
@@ -352,10 +353,9 @@ def amcache(hive) -> tuple[list[dict], list[str]]:
 
 def _link_date(seconds: int) -> str:
     """A PE link date (seconds since 1970, UTC) as ISO 8601."""
-    import datetime
 
     try:
-        return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return bounded.utc(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OverflowError, OSError, ValueError):
         return str(seconds)
 

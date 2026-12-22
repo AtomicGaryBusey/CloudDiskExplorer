@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent / "cdexp"
 # The raw forms' counts on 2026-12-19, outside bounded.py. Lower them when code moves to the helpers; never raise them:
 # new code uses Capped, Distinct and local_time
 RAW_CAPS_AT_MOST = 177                    # `len(x) < MAX_...` / `len(x) >= MAX_...`
-RAW_FROMTIMESTAMP_AT_MOST = 26            # a bare datetime.fromtimestamp of a value from the evidence
+RAW_FROMTIMESTAMP_AT_MOST = 2             # case.py and gui/analysis.py, of this computer's own clock
 CAP = re.compile(r"len\([^)]*\) *(?:<|>=) *MAX_")
 
 
@@ -47,7 +47,7 @@ def test_the_raw_forms_do_not_grow():
     caps = _count(CAP)
     stamps = _count(re.compile(r"\bfromtimestamp\("))
     assert caps <= RAW_CAPS_AT_MOST, f"{caps} raw `len(x) < MAX_` caps: use bounded.Capped or bounded.Distinct"
-    assert stamps <= RAW_FROMTIMESTAMP_AT_MOST, f"{stamps} bare fromtimestamp calls: use bounded.local_time"
+    assert stamps <= RAW_FROMTIMESTAMP_AT_MOST, f"{stamps} bare fromtimestamp calls: use bounded.utc, utc_text or local_time"
 
 
 def test_wildcard_matches_what_one_dot_star_per_star_did():
@@ -75,3 +75,25 @@ def test_a_pattern_of_many_stars_does_not_hang():
 def test_no_other_code_builds_a_wildcard_regex_by_hand():
     by_hand = re.compile(r"""["']\.\*["'] if \w+ == ["']\*["']""")
     assert _count(by_hand) == 0, "use bounded.wildcard"
+
+
+def test_utc_is_fromtimestamp_on_every_platform_and_past_what_windows_takes():
+    import random
+    rng = random.Random(3001)
+    for _ in range(20_000):                       # 1970 to 2100: every platform's fromtimestamp takes these
+        seconds = rng.choice([rng.randrange(1 << 32), rng.randrange(1 << 32) + rng.random()])
+        assert bounded.utc(seconds) == datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
+    assert bounded.utc_text(253_402_300_799) == "9999-12-31T23:59:59Z"
+    assert bounded.utc_text(-1) == "1969-12-31T23:59:59Z"
+    assert bounded.local_time(-1_000_000_000)[0].year == 1969
+    for forged in (253_402_300_800, 1 << 63, 1 << 80):
+        assert bounded.utc_text(forged) == f"{forged} s since 1970 (out of range)"
+
+
+def test_a_forged_time_in_a_zfs_label_does_not_keep_the_pool_from_opening():
+    from types import SimpleNamespace
+
+    from cdexp.zfs import volume
+    kind = next(c for c in vars(volume).values() if isinstance(c, type) and c.__module__ == volume.__name__ and "describe" in vars(c))
+    pool = SimpleNamespace(ub=SimpleNamespace(timestamp=1 << 63, txg=7), host=None, side=None, name="tank")
+    assert f"last written {1 << 63} s since 1970 (out of range)" in kind.describe(pool)

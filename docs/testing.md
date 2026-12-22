@@ -835,7 +835,7 @@ Record results, timings and any differences in the [research log](research-log.m
 
 - **Bound work over evidence with `cdexp/bounded.py`.** Evidence is the attacker's input: a list kept from it is a
   `Capped` (the first N, the rest counted and said), a set of its values a `Distinct` (capped by distinct values),
-  and a time from it goes through `local_time` (never raises: Windows refuses any time before 1970).
+  and a time from it goes through `local_time` or `utc_text` (they never raise; Windows' `fromtimestamp` refuses any time before 1970 or past 3001).
   `tests/test_bounded.py` holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their counts of
   2026-12-19, so a new one fails there; lower the counts as old code moves over. These patterns were 15 of 78
   commits on 2026-12-19, each a commit security review's follow-up.

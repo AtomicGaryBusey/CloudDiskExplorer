@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Times past the year 3000, and forged ones, on every platform (2026-12-22)
+- **Fixed:** a forged time in a ZFS label or an EnCase Ex01 header stopped the whole image from opening; the number is
+  shown as it is now. On Windows, zfs-history, optical burns and PDF dates stopped on a time past January 3001, and
+  other readers left out times before 1970 or past 3001: all count from the epoch now, as on macOS and Linux.
+- **Fixed (packaging):** an archive's members are in one order, and paths in it have forward slashes, wherever it is made.
+
 ### Wildcard patterns with many stars no longer hang (2026-12-22)
 - **Fixed:** find's and journal's `--exclude`, and find's search of NTFS stream names, took about ten times longer for
   each further `*` on a path that did not match: `*?*?*?*?*?*?*q` took 5 s for one path. The patterns match what they did.

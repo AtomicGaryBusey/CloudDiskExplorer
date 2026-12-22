@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bounded
 from .. import ops as _ops
 
 from .. import cli
@@ -908,7 +909,7 @@ def run_burns(session, opts, log) -> Result:
         (home["events"] if home else loose).append(event)
 
     def stamp(value):
-        return _dt.datetime.fromtimestamp(value, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+        return bounded.utc_text(value) if value else None
 
     def at_start(b) -> str | None:
         """What the Burn folder held as the burn began (at its top: a folder counts once), each with when and how it

@@ -10,8 +10,8 @@ ltree records.
 from __future__ import annotations
 
 import io
-from datetime import datetime, timezone
 
+from .. import bounded
 from . import ArchiveError, ArchiveFS, Member
 from .. import l01
 
@@ -141,6 +141,6 @@ def _info(entry: l01.Entry) -> dict:
 
 def _when(seconds: int) -> str:
     try:
-        return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        return bounded.utc(seconds).strftime("%Y-%m-%d %H:%M:%S UTC")
     except (OverflowError, OSError, ValueError):
         return str(seconds)

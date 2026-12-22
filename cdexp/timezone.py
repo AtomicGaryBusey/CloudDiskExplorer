@@ -27,6 +27,7 @@ import re
 import struct
 from datetime import datetime, timezone as _utc_tz
 
+from . import bounded
 from . import abx, files, registry
 
 MAX_HIVE_READ = 512 << 20          # a SYSTEM hive is tens of MB; never read more than this into memory
@@ -536,7 +537,7 @@ def zone_offsets(name, written_ns: int | None = None) -> dict | None:
     when = None
     if written_ns is not None:
         try:
-            when = datetime.fromtimestamp(written_ns / 1e9, _utc_tz.utc)
+            when = bounded.utc(written_ns / 1e9)
         except (OverflowError, OSError, ValueError):
             when = None
     real = when is not None and when.year >= CLOCK_NOT_SET_BEFORE
@@ -564,7 +565,7 @@ def _named(finding: dict, written_ns: int | None) -> dict:
 def _time_note(finding: dict, written_ns: int | None, what: str) -> None:
     if written_ns is None:
         return
-    year = datetime.fromtimestamp(max(written_ns, 0) / 1e9, _utc_tz.utc).year if written_ns < 1 << 62 else 9999
+    year = bounded.utc(max(written_ns, 0) / 1e9).year if written_ns < 1 << 62 else 9999
     if year < CLOCK_NOT_SET_BEFORE:
         finding["notes"].append(f"{what} was written at a {year} date: the device's clock was not set yet (it counts "
                                 f"from 1970 or 2000 until it gets the time), so that write time is not real time")

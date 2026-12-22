@@ -21,8 +21,8 @@ from __future__ import annotations
 import io
 import struct
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
+from .. import bounded
 from . import blkptr, dmu, dsl, label, nvlist, zpl
 from ..names import escape_component
 
@@ -306,7 +306,7 @@ class Pool:
         return reader, f"{what}, its permutation map from {source}{rebuilt}", None
 
     def describe(self) -> str:
-        when = datetime.fromtimestamp(self.ub.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        when = bounded.utc_text(self.ub.timestamp, "%Y-%m-%d %H:%M:%S UTC")
         host = f", last imported by host {self.host!r}" if self.host else ""
         side = f", {self.side}" if self.side else ""
         return f"ZFS pool {self.name!r}{side}, txg {self.ub.txg}, last written {when}{host}"

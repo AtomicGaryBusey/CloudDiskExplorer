@@ -37,14 +37,14 @@ import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 PINS = ROOT / "release" / "interpreters.json"
 DOWNLOADS = Path.home() / ".local" / "share" / "cdexp-packaging" / "downloads"
 IDENTIFIER = "com.clouddiskexplorer.cdexp"          # the package's receipt: an upgrade replaces the files it lists
 FOLDER = "clouddiskexplorer"
-INSTALL = Path("/opt") / FOLDER
+INSTALL = PurePosixPath("/opt") / FOLDER     # on a Mac or Linux, whatever this runs on
 MINIMUM_MACOS = "14.0"          # the oldest every library in it supports (yara-x's arm64 build): needs_newer checks it
 # The oldest C library the Linux libraries may need (glibc 2.28: RHEL and AlmaLinux 8, Debian 10, Ubuntu 18.10), asked
 # for by name: left to itself, uv takes the builds for the machine it runs on, and an archive made on Debian 12 failed
@@ -73,6 +73,11 @@ home=$(cd "$(dirname "$self")/.." && pwd -P) || exit 1
 exec "$home/python/bin/python3" -I {run} "$@"
 """
 LAUNCHERS = {"cdexp": "-m cdexp", "CloudDiskExplorer": "-c 'from cdexp.cli import launcher; launcher()'"}
+
+
+def in_order(folder: Path) -> list[Path]:
+    """Everything under `folder`, in one order on every platform: Windows' own path order ignores case."""
+    return sorted(folder.rglob("*"), key=lambda p: p.relative_to(folder).parts)
 
 
 def run(*args, **kwargs) -> str:
@@ -182,7 +187,7 @@ def problems(home: Path) -> list[str]:
     out, own = [], [str(ROOT).encode(), str(home).encode()]
     if Path.home().as_posix() not in NO_ONES_HOMES:
         own.append(str(Path.home()).encode() + b"/")
-    for path in sorted(home.rglob("*")):
+    for path in in_order(home):
         rel, st = path.relative_to(home), path.lstat()
         if path.is_symlink():
             if not path.resolve().is_relative_to(home.resolve()) or not path.exists():
@@ -393,7 +398,7 @@ def archive(home: Path, name: str, package: Path) -> None:
 
     with open(package, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as packed, \
             tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        for path in [home, *sorted(home.rglob("*"))]:
+        for path in [home, *in_order(home)]:
             rel = path.relative_to(home)
             tar.add(path, arcname=name if path == home else f"{name}/{rel}", recursive=False, filter=plain)
 
@@ -401,7 +406,7 @@ def archive(home: Path, name: str, package: Path) -> None:
 def mach_o(home: Path) -> list[Path]:
     """The programs and libraries: Mach-O files, or several in one."""
     out = []
-    for path in sorted(home.rglob("*")):
+    for path in in_order(home):
         if path.is_symlink() or not path.is_file():
             continue
         with open(path, "rb") as fh:
@@ -425,7 +430,7 @@ def needs_newer(home: Path, arch: str, oldest: str) -> list[str]:
 
 def tree_digest(root: Path) -> str:
     h = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
+    for path in in_order(root):
         st = path.lstat()
         what = os.readlink(path) if path.is_symlink() else sha256(path) if path.is_file() else "folder"
         h.update(f"{path.relative_to(root)}\0{st.st_mode:o}\0{what}\n".encode())

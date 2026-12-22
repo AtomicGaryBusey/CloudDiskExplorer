@@ -37,8 +37,8 @@ import uuid
 import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
+from . import bounded
 from .ewf import (CACHE_BYTES, MAX_CHUNK, MAX_HEADER, MAX_SECTIONS, MAX_SEGMENTS, Chunk, EwfDisk, EwfError,
                   EwfReadError, Evidence, Media, _adler, _read, _short)
 
@@ -319,8 +319,8 @@ class Ewf2Disk(EwfDisk):
             value = case.get(key, "")
             if not value:
                 continue
-            if key in ("tt", "at") and value.isdigit():
-                value = datetime.fromtimestamp(int(value), timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if key in ("tt", "at") and re.fullmatch("[0-9]{1,20}", value):     # else shown as it is written
+                value = bounded.utc_text(int(value), "%Y-%m-%d %H:%M:%S UTC")
             details[label] = value
         if drive in DRIVE_NAMES:
             details["drive type"] = DRIVE_NAMES[drive]

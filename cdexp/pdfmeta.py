@@ -21,6 +21,8 @@ import datetime
 import re
 import zlib
 
+from . import bounded
+
 MAX_FILE = 64 << 20
 MAX_OBJECTS = 200_000           # object headers looked at
 MAX_OBJECT_STREAMS = 2_000
@@ -230,7 +232,7 @@ def _xmp(packet: bytes) -> dict:
 
 def _when(value) -> str:
     if isinstance(value, int):
-        return datetime.datetime.fromtimestamp(value / 1e9, datetime.timezone.utc).isoformat()
+        return bounded.utc(value / 1e9).isoformat()
     return repr(value)
 
 

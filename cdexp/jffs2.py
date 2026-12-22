@@ -57,6 +57,7 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
+from . import bounded
 from .names import escape_component
 
 MAGIC, MAGIC_OLD = 0x1985, 0x1984
@@ -801,9 +802,8 @@ class JFFS2:
 
 
 def _utc(seconds: int) -> str:
-    import datetime
 
-    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return bounded.utc_text(seconds)
 
 
 def _rtime(raw: bytes, size: int) -> bytes:

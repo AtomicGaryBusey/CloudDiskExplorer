@@ -54,6 +54,7 @@ from dissect.qnxfs.qnx4 import QNX4, INode4, _is_qnx4
 from dissect.qnxfs.qnx6 import QNX6, INode6, _find_sb
 from dissect.util.stream import RunlistStream
 
+from . import bounded
 from .names import escape_component
 
 if TYPE_CHECKING:
@@ -237,8 +238,8 @@ def _open_qnx6(fh) -> QNX6:
 def _qnx6_view(fs: QNX6, sb) -> QNX6:
     """Set `fs` to read the tree superblock `sb` names: its inode table, long-name file and root."""
     fs.sb = sb
-    fs.ctime = datetime.datetime.fromtimestamp(sb.sb_ctime, datetime.timezone.utc)
-    fs.atime = datetime.datetime.fromtimestamp(sb.sb_atime, datetime.timezone.utc)
+    fs.ctime = bounded.utc(sb.sb_ctime)
+    fs.atime = bounded.utc(sb.sb_atime)
     fs.volume_id = UUID(bytes_le=sb.sb_volumeid)
     fs.num_inodes = sb.sb_num_inodes
     fs.num_blocks = sb.sb_num_blocks

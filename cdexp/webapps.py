@@ -26,6 +26,7 @@ from __future__ import annotations
 import posixpath
 import re
 
+from . import bounded
 from . import files
 
 MAX_FILE = 1 << 20            # bytes of a configuration or marker file read
@@ -433,11 +434,10 @@ def _dpkg(reader: Reader) -> dict:
 
 
 def files_time(ns) -> str | None:
-    import datetime
 
     if ns is None:
         return None
     try:
-        return datetime.datetime.fromtimestamp(int(ns) / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return bounded.utc(int(ns) / 1e9).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (ValueError, OverflowError, OSError, TypeError):
         return None
