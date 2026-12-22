@@ -167,7 +167,14 @@ Not in it, and on `main` after it: `mail`'s note on whether a message ever had i
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
 
 **Its pair** is the MCP server's `fe18a73`, whose tier 1 passed against this build on macOS (8,072 passed, 39 skipped, 0
-failed); its Windows x64 run is pending.
+failed) and the Azure VM's Windows x64 (8,024 passed, 87 skipped, 0 failed): named `mcp-stable-20261222c` (tag object
+`5aab380c`). Mind the letters: the MCP server's c goes with this b.
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): both checkouts at their tags,
+clean; `doctor` exit 0 and `server_info` at both commits, as that session reported.
+
+Known in it, fixed on `main` after it (`51938fdf`): `--clock-corrected` never offers the offset measured at a virtual
+machine's last shutdown, as documented; no time is wrong for it.
 
 Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
 
