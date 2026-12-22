@@ -1350,10 +1350,12 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
     that stretch again (logged_again), a time there may be either: it is not corrected. One change both logs record
     is one stretch. `notes` gets what these stretches cannot show, for the caller's own result."""
     windows: dict = {}
-    first_boots = 0
+    first_boots = steps_seen = 0
+    unplaced: list = []             # large logged changes that give no stretch
     changes = changes or run_clock_changes(session, None, log)
     for change in changes.rows:
         first_boots += change.get("source") == BEFORE_FIRST_BOOT
+        steps_seen += change.get("logged") is None and change.get("source") != WRITTEN_LATE
         if change.get("logged") is None and str(change.get("source") or "").startswith("no change logged") \
                 and change.get("old_time") and change.get("new_time"):
             # A step back no change explains, inferred from a log's record order: the clock read old_time and was
@@ -1378,11 +1380,14 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
                     "log": change["log"], "inferred": True, "both": (low, high), "doubt": doubt}
             continue
         if not change.get("large") or not change.get("wrong_since") or not change.get("old_time"):
+            if change.get("large") and change.get("logged") is not None:
+                unplaced.append(change)
             continue
         since, old = _ns_or_none(change["wrong_since"]), _ns_or_none(change["old_time"])
         if since is None or old is None:
             log(f"{cli._printable(str(change.get('log')))}: record {change.get('record')}: a clock change's time is "
                 f"outside what can be read: not used to correct any time")
+            unplaced.append(change)
             continue
         error = -int(round(change["jump_seconds"] * 1e9))       # what the old clock was ahead by (> 0: set back)
         key = (old, error)                                       # the System and Security logs' record of one change
@@ -1405,7 +1410,16 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
         if first_boots:
             notes.append(f"clock: {first_boots} step(s) back at a log's first boot, by records written late or a clock "
                          f"set back, which is not known: no time is flagged for them (see clock-changes)")
-        unread = (getattr(changes, "summary", None) or {}).get("logs_not_read_whole") or []
+        summary = getattr(changes, "summary", None) or {}
+        # the two below: the commit security review of ad259652
+        if unplaced:
+            notes.append(f"clock: {len(unplaced)} large clock change record(s) with no known start of the wrong clock "
+                         f"(the first: {unplaced[0].get('source')}, record {unplaced[0].get('record')}): times before "
+                         f"them can be wrong, and are not flagged (see clock-changes)")
+        if (unlisted := (summary.get("unlogged_steps") or 0) - steps_seen) > 0:
+            notes.append(f"clock: {unlisted} more step(s) back in a log's record order past those listed: no time is "
+                         f"flagged for them")
+        unread = summary.get("logs_not_read_whole") or []
         if unread:
             notes.append("clock: not there, or not read whole, so a clock change there is not known: "
                          + ", ".join(cli._printable(path) for path in unread))

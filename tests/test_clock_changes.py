@@ -1464,6 +1464,18 @@ def test_clock_corrected_says_what_the_logs_cannot_show(monkeypatch, tmp_path):
     (one,) = notes("gone", System=first[:1])
     assert "not there, or not read whole" in one and "Security.evtx" in one
     assert notes("right", System=first[:1], Security=audit) == []
+    # the commit security review of ad259652: a logged change that gives no stretch, and steps past those listed
+    forward = _clock_record(3, kernel, 1, at(3, 1), {"OldTime": at(2, 20), "NewTime": at(3, 1)})
+    (one,) = notes("forward", System=[first[0], forward], Security=audit)
+    assert "1 large clock change record(s)" in one and "record 3" in one
+    step = {"logged": None, "source": "no change logged: x", "old_time": "2012-07-05T20:00:00Z", "log": "s",
+            "new_time": "2012-07-05T15:05:00Z"}
+    late = {**step, "source": ops.WRITTEN_LATE}
+    for unlogged, said in ((3, ["clock: 2 more step(s) back"]), (1, [])):
+        found: list = []
+        ops.clock_windows(None, changes=types.SimpleNamespace(rows=[step, late], summary={"unlogged_steps": unlogged}),
+                          notes=found)
+        assert [n[:26] for n in found] == said
 
 
 def test_timeline_counts_each_inferred_stretch_apart(monkeypatch):
