@@ -1342,6 +1342,20 @@ def measured_note(measured: dict | None, ns) -> str | None:
             f"{_ns_text(ns - measured['offset_ns'])} if that offset held the whole session")
 
 
+def _unexplained_step(change: dict) -> bool:
+    """A clock-changes row that `unlogged_steps` counts: a step back no logged change explains."""
+    source = str(change.get("source") or "")
+    return source == BEFORE_FIRST_BOOT or source.startswith("no change logged")
+
+
+def _logged_unsized(change: dict) -> bool:
+    """A clock-changes row for a change a log recorded, large or of a size that could not be read. Told from the steps
+    by its source, which cdexp writes: `logged` is the record's own time, which a crafted record can lack."""
+    source = str(change.get("source") or "")
+    step = _unexplained_step(change) or source == WRITTEN_LATE or source.startswith("the log's own records step back")
+    return not step and bool(change.get("large") or change.get("jump_seconds") is None)
+
+
 def clock_windows(session, log=lambda message: None, sessions_out: list | None = None, changes=None,
                   notes: list | None = None) -> list[dict]:
     """The stretches of time this volume's Windows wrote on a clock a large change later set back (clock-changes'
@@ -1355,7 +1369,7 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
     changes = changes or run_clock_changes(session, None, log)
     for change in changes.rows:
         first_boots += change.get("source") == BEFORE_FIRST_BOOT
-        steps_seen += change.get("logged") is None and change.get("source") != WRITTEN_LATE
+        steps_seen += _unexplained_step(change)
         if change.get("logged") is None and str(change.get("source") or "").startswith("no change logged") \
                 and change.get("old_time") and change.get("new_time"):
             # A step back no change explains, inferred from a log's record order: the clock read old_time and was
@@ -1380,7 +1394,7 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
                     "log": change["log"], "inferred": True, "both": (low, high), "doubt": doubt}
             continue
         if not change.get("large") or not change.get("wrong_since") or not change.get("old_time"):
-            if change.get("large") and change.get("logged") is not None:
+            if _logged_unsized(change):
                 unplaced.append(change)
             continue
         since, old = _ns_or_none(change["wrong_since"]), _ns_or_none(change["old_time"])
@@ -1413,7 +1427,8 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
         summary = getattr(changes, "summary", None) or {}
         # the two below: the commit security review of ad259652
         if unplaced:
-            notes.append(f"clock: {len(unplaced)} large clock change record(s) with no known start of the wrong clock "
+            notes.append(f"clock: {len(unplaced)} clock change record(s), large or of a size not read, with no known start of "
+                         f"the wrong clock "
                          f"(the first: {unplaced[0].get('source')}, record {unplaced[0].get('record')}): times before "
                          f"them can be wrong, and are not flagged (see clock-changes)")
         if (unlisted := (summary.get("unlogged_steps") or 0) - steps_seen) > 0:
@@ -1498,7 +1513,7 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
     measured = measured_session(session, log, changes=result)
     # what clock_windows leaves out, as it corrects nothing: clocks that ran slow until set forward, and every other
     # large change, whose times before it can be wrong (the commit security review of bc64b126)
-    changes = [c for c in result.rows if c.get("large") and c.get("logged") is not None]
+    changes = [c for c in result.rows if _logged_unsized(c)]
     slow = [(low, high, c) for c in changes if c.get("slow_since")
             and (low := _ns_or_none(c["slow_since"])) is not None and (high := _ns_or_none(c["old_time"])) is not None]
     unread = result.summary.get("logs_not_read_whole") or []
@@ -1531,7 +1546,8 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
             verdict, note = "not_known", unknown
         elif changes:
             verdict = "not_known"
-            note = (f"the clock here is not known: the logs have {len(changes)} large clock change record(s) (the first: "
+            note = (f"the clock here is not known: the logs have {len(changes)} clock change record(s), large or of a size not "
+                    f"read (the first: "
                     f"{changes[0]['source']}, record {changes[0]['record']}), and when the clock before went wrong is "
                     f"not known; not corrected")
         elif unlogged:          # a log's first boot, or one past those listed (the commit security review of 3b549474)

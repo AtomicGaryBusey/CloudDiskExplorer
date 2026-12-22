@@ -1331,7 +1331,7 @@ def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
     assert "18000 s slow, then 2012-07-03T00:30:00" in judged[0]["note"]
     forward = [boot(1, at(2, 19)), change(2, at(2, 20), at(3, 1))]
     (undated,) = run(forward, asked[-1:], "forward")[1]
-    assert undated["verdict"] == "not_known" and "1 large clock change record(s)" in undated["note"]
+    assert undated["verdict"] == "not_known" and "1 clock change record(s), large" in undated["note"]
     # a log whose only step is at its first boot (the commit security review of 3b549474)
     first = [boot(2, at(2, 19)), _clock_record(3, "Microsoft-Windows-Kernel-General", 13, at(1, 1)),
              _clock_record(4, "Microsoft-Windows-Kernel-General", 12, at(2, 18, 59))]
@@ -1473,13 +1473,19 @@ def test_clock_corrected_says_what_the_logs_cannot_show(monkeypatch, tmp_path):
     # the commit security review of ad259652: a logged change that gives no stretch, and steps past those listed
     forward = _clock_record(3, kernel, 1, at(3, 1), {"OldTime": at(2, 20), "NewTime": at(3, 1)})
     (one,) = notes("forward", System=[first[0], forward], Security=audit)
-    assert "1 large clock change record(s)" in one and "record 3" in one
+    assert "1 clock change record(s), large" in one and "record 3" in one
+    # the commit security review of e21146d0: one with no time of its own, or an old time not read
+    for n, record in enumerate((_clock_record(3, kernel, 1, None, {"OldTime": at(2, 20), "NewTime": at(3, 1)}),
+                                _clock_record(3, kernel, 1, at(3, 1), {"OldTime": "x", "NewTime": at(3, 1)}))):
+        (one,) = notes(f"unread{n}", System=[first[0], record], Security=audit)
+        assert "1 clock change record(s), large or of a size not read" in one
     step = {"logged": None, "source": "no change logged: x", "old_time": "2012-07-05T20:00:00Z", "log": "s",
             "new_time": "2012-07-05T15:05:00Z"}
     late = {**step, "source": ops.WRITTEN_LATE}
+    explained = {**step, "source": "the log's own records step back, as a logged change set back: x (record 1)"}
     for unlogged, said in ((3, ["clock: 2 more step(s) back"]), (1, [])):
         found: list = []
-        ops.clock_windows(None, changes=types.SimpleNamespace(rows=[step, late], summary={"unlogged_steps": unlogged}),
+        ops.clock_windows(None, changes=types.SimpleNamespace(rows=[step, late, explained], summary={"unlogged_steps": unlogged}),
                           notes=found)
         assert [n[:26] for n in found] == said
 
