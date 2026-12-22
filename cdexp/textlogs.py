@@ -48,6 +48,7 @@ ACCESS = re.compile(r'^(?P<addr>\S+) (?P<ident>\S+) (?P<user>\S+) \[(?P<when>\d\
 # the client Apache answered, in the brackets it writes before an error's own text (which a request can shape). IPv4
 # only: Apache puts the port after a colon, which an IPv6 address does not end at
 ERROR_CLIENT = re.compile(r"^(?:\[(?!client )[^\[\]]*\] )*\[client (?P<addr>\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?\]")
+IPV6_RUN = re.compile(r"[0-9A-Fa-f:.]+")
 ERROR = re.compile(r"^\[(?:[A-Z][a-z]{2}) (?P<mon>[A-Z][a-z]{2}) (?P<day>\d\d) (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)"
                    r"(?:\.(?P<frac>\d{1,6}))? (?P<year>\d{4})\] (?P<rest>.*)$")
 # mIRC's logs (Windows): "Session Start: Fri Aug 20 10:45:34 2004" gives the date, in the writer's local clock; each
@@ -137,8 +138,8 @@ def _local_ns(year, month, day, h, m, s, us, zone, notes) -> tuple[int | None, s
 def address_matcher(value: str):
     """For text-logs --address: the address in its usual form, and a function of a line's remote host and its text that
     says how the line names it: "host" (as its remote host), "text" (only in its text) or None (it does not). An IP
-    address is compared as a number where it is the remote host (::ffff:10.0.0.5 is 10.0.0.5), a host name in any
-    case. In the text only the usual form is found, whole: 10.0.0.5 is not in 10.0.0.50 or 110.0.0.5."""
+    address is compared as a number, however either is written (::ffff:10.0.0.5 is 10.0.0.5, 2001:DB8:0::1 is
+    2001:db8::1), a host name in any case; each whole: 10.0.0.5 is not in 10.0.0.50 or 110.0.0.5."""
     import ipaddress
 
     def usual(text):
@@ -152,14 +153,39 @@ def address_matcher(value: str):
     if not isinstance(value, str) or not value.strip() or len(value) > 255 or re.search(r"\s", value.strip()):
         raise ValueError("one IP address or host name")
     wanted = usual(value)
-    after = r"(?:(?![\w:])|(?=:\d{1,5}\]))" if ":" in wanted else r"(?![\w-]|\.\w)"
-    before = r"(?<![\w:.-])" if ":" in wanted else r"(?<![\w.-])"
-    named = re.compile(before + re.escape(wanted) + after, re.IGNORECASE)
+    named = re.compile(r"(?<![\w.-])" + re.escape(wanted) + r"(?![\w-]|\.\w)", re.IGNORECASE)
+    try:
+        is_ip = bool(ipaddress.ip_address(wanted.partition("%")[0]))
+    except ValueError:
+        is_ip = False
+    bare = wanted.partition("%")[0]                 # an interface (fe80::1%eth0) is not part of the token below
+
+    def spelled(text):
+        """Whether an IPv6 form anywhere in the text is the address: each run of hex digits, colons and dots, as it
+        is, without a word before it (src:2001:db8::1) and without a port after it ([client 2001:db8::1:4711])."""
+        for run in IPV6_RUN.finditer(text):
+            token = run.group().rstrip(".")
+            if not 2 <= len(token) <= 80 or token.count(":") < 2:
+                continue
+            forms = [token.rstrip(":") if not token.endswith("::") else token]
+            if run.start() and (text[run.start() - 1].isalnum() or text[run.start() - 1] == "_"):
+                forms = [forms[0].partition(":")[2]]        # its first group is the end of a word
+            elif not forms[0].startswith("::"):
+                forms.append(forms[0].partition(":")[2])    # or a whole word of hex letters (face:2001:db8::1)
+            for form in list(forms):
+                head, _, port = form.rpartition(":")
+                if port.isdecimal() and len(port) <= 5 and text[run.end():run.end() + 1] == "]":
+                    forms.append(head)
+            if any(usual(form) == bare for form in forms):
+                return True
+        return False
 
     def how(host, text):
         if host and usual(host) == wanted:
             return "host"
-        return "text" if named.search(text) else None
+        if ":" not in wanted and named.search(text) or is_ip and spelled(text):
+            return "text"
+        return None
     return wanted, how
 
 

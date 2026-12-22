@@ -3747,13 +3747,14 @@ counted (`and N more`). `--collapse` and `--group` together are refused.
 the lines of the text logs above, and the login records of wtmp, btmp, utmp, lastlog and lastlog2 (`kind`
 `login-record`, `line` the record's number, `message` such as `failed login: user root on ssh:notty`). An IP address is
 compared as a number (`::ffff:10.0.0.5` is `10.0.0.5`), a host name in any case. A line that only names the address in
-its text (a firewall's ban, a referrer) is kept, and its `note` says so: it does not show that the address connected. In
-text, an IPv6 address is found in its usual short form only. `summary.address` holds `first`, `last`, `rows`,
+its text (a firewall's ban, a referrer) is kept, and its `note` says so: it does not show that the address connected. An
+IPv6 address is found however it is written, in the text too. `summary.address` holds `first`, `last`, `rows`,
 `text_only`, `by_file` (each file's `rows`, `events`, `first`, `last`; a "message repeated N times" line counts N) and
 `users` (the names it tried or used). The files overlap: sshd's failed login is a line of auth.log and a record of btmp,
 so never add their counts together. A logout record names no address and is not here ([`logins`](#logins) lists it).
 `--grep`, `--after` and `--before` narrow the list; `--collapse` and `--group` are refused with it. With a PATH, only
-that is read, not the login records. Past 200,000 rows the rest come in file order, and that is said. On the OSDFCon
+that is read, not the login records. Past 200,000 rows, or 128 MiB
+of text, the rest come in file order, and that is said. A login record whose time no clock can show is listed last. On the OSDFCon
 2019 webserver, 192.168.210.131 has 2,501 rows in six files, from 09:48:56 to 11:24:11 UTC on 5 October 2019.
 
 `--no-kernel` (API `no_kernel: true`, feature `text-logs-no-kernel`) leaves out the kernel's own lines (a boot writes hundreds of them, about

@@ -882,6 +882,12 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
     lastlog2) from it, as one list in time order, and summary.address (the MCP server's round r1224: one attacker's
     events took three jobs and a merge by hand)."""
     after, before, grep = kept_by
+    untimed = [0]
+
+    def real(when):
+        """A time as printed, or None where the evidence's value is past what a clock can show: a crafted login record
+        is still a row, and never ends the run (the commit security review of 587a3326)."""
+        return when if when and when[0].isdigit() else None
 
     def logins(result):
         told = _ops.run_logins(session, types.SimpleNamespace(path=None, remote=False), log)
@@ -891,10 +897,16 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
             message = f"{r['event'] or r['type']}: user {r['user'] or '?'} on {r['line'] or '?'}"
             if grep is not None and not grep.search(message):
                 continue
-            ns = cli._when(r["time"]) if r["time"] else None
-            if (after is not None or before is not None) and ns is None or after is not None and ns < after or \
-                    before is not None and ns >= before:
-                continue
+            if after is not None or before is not None:
+                try:
+                    ns = cli._when(real(r["time"]))
+                except SystemExit:
+                    ns = None
+                if ns is None:
+                    untimed[0] += 1
+                    continue
+                if after is not None and ns < after or before is not None and ns >= before:
+                    continue
             row = dict.fromkeys(TEXT_LOG_COLUMNS)
             row.update(file=r["file"], line=r["record"], time=r["time"], time_from="this line" if r["time"] else None,
                        year_from="the record's own time" if r["time"] else None, kind="login-record", pid=r["pid"],
@@ -920,7 +932,7 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
                 got = files_seen.setdefault(row["file"], [0, 0, None, None])
                 got[0] += 1
                 got[1] += n
-                if row["time"]:
+                if real(row["time"]):
                     got[2] = min(filter(None, (got[2], row["time"])))
                     got[3] = max(filter(None, (got[3], row["time"])))
                 if "in its text, not as its remote host" in (row["note"] or ""):
@@ -930,16 +942,17 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
                 yield row
 
         def in_order(held):
-            return sorted(held, key=lambda r: (r["time"] or r["time_after"] or "~", r["file"], r["line"]))
+            return sorted(held, key=lambda r: (real(r["time"]) or r["time_after"] or "~", r["file"], r["line"]))
 
-        held, past = [], 0
+        held, past, size = [], 0, 0
         for row in tallied():
             if held is None:
                 past += 1
                 yield row
                 continue
             held.append(row)
-            if len(held) >= _ops.MAX_ADDRESS_ROWS:
+            size += sum(len(v) for v in row.values() if isinstance(v, str))
+            if len(held) >= _ops.MAX_ADDRESS_ROWS or size >= _ops.MAX_ADDRESS_CHARS:
                 yield from in_order(held)
                 held = None
         yield from in_order(held or [])
@@ -965,8 +978,11 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
                         f"they say of it is to be read, not that it connected")
         if past:
             result.summary["address"]["past_cap"] = past
-            said.append(f"--address: past the first {_ops.MAX_ADDRESS_ROWS} rows, {past} more are given as they come, "
-                        f"not in time order")
+            said.append(f"--address: past the first {sum(g[0] for g in files_seen.values()) - past} rows (as many as are "
+                        f"held back to sort), {past} more are given as they come, not in time order")
+        if untimed[0]:
+            said.append(f"--address: {untimed[0]} login record(s) from it with no time, or one no clock can show, are "
+                        f"left out by --after or --before: run without them to see those")
         result.notes[:0] = said
     return wrapped
 

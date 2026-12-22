@@ -716,6 +716,10 @@ def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch
     ("10.0.0.5", None, "client 10.0.0.5:4711] denied", "text"), ("2001:db8::1", None, "[client 2001:db8::1:4711]", "text"), ("10.0.0.5", None, "from 10.0.0.5.", "text"),
     ("10.0.0.5", "10.0.0.50", "from 10.0.0.50 port 1", None), ("10.0.0.5", None, "110.0.0.5 and 10.0.0.5.7", None),
     ("2001:DB8:0::1", "2001:db8::1", "", "host"), ("2001:db8::1", None, "2001:db8::1:5 and 2001:db8::12", None),
+    ("2001:db8::1", None, "Ban 2001:DB8:0:0:0:0:0:1.", "text"), ("2001:db8::1", None, "SRC=2001:0db8::0001 DST=::1", "text"),
+    ("2001:db8::1", None, "src:2001:db8::1 dead:2001:db8::2", "text"), ("2001:db8::1", None, "to [2001:db8::1]:443", "text"),
+    ("10.0.0.5", None, "from ::ffff:a00:5 port 1", "text"), ("::1", None, "at 11:00:10 on ::1", "text"),
+    ("2001:db8::1", None, "11:00:10 a::b 2001:db8:1::1 " + "a:" * 50_000, None),
     ("Mail.Example", "mail.example", "", "host"), ("mail.example", None, "webmail.example mail.example.org", None)])
 def test_an_address_is_found_whole_as_the_remote_host_or_in_the_text(value, host, text, how):
     assert textlogs.address_matcher(value)[1](host, text) == how
@@ -793,6 +797,22 @@ def test_one_address_across_the_logs_in_time_order(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "MAX_ADDRESS_ROWS", 2)
     out, result = run(address="10.0.0.5")
     assert len(out) == 6 and result.summary["address"]["past_cap"] == 4
+    monkeypatch.setattr(ops, "MAX_ADDRESS_ROWS", 1000)
+    monkeypatch.setattr(ops, "MAX_ADDRESS_CHARS", 300)                      # or past so many characters
+    out, result = run(address="10.0.0.5")
+    assert len(out) == 6 and result.summary["address"]["past_cap"] > 0
+    monkeypatch.undo()
+    # a crafted time is a row still, last, and never ends the run; a window leaves it out and says so
+    for opts, count in (({}, 5), ({"after": "2019-10-05T11:00:00Z"}, 4)):
+        monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+        monkeypatch.setattr(timezone, "unix", lambda *a: {"name": "UTC"})
+        monkeypatch.setattr(ops, "run_logins", lambda *a: types.SimpleNamespace(rows=iter(list(kept)), summary={}, notes=[]))
+        kept = [{**dict.fromkeys(ops.LOGIN_COLUMNS), "file": "/var/lib/lastlog2.db", "record": 0, "host": "10.0.0.5",
+                 "type": "LASTLOG2", "user": "eve", "time": "(out of range: 1 ns since 1970)"}]
+        out, result = run(address="10.0.0.5", **opts)
+        assert len(out) == count
+        assert (out[-1]["user"] == "eve") == (not opts) and result.summary["address"]["last"][11:19] == "11:00:40"
+        assert any("no clock can show" in n for n in result.notes) == bool(opts)
     for bad in ({"address": "10.0.0.5", "group": True}, {"address": "10.0.0.5", "collapse": True}, {"address": "a b"},
                 {"address": ""}):
         with pytest.raises(SystemExit, match="--address"):
