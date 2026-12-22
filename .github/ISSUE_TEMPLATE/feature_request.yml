@@ -1,0 +1,58 @@
+name: Feature or format request
+description: A new analysis, file system, image format, artifact or change to how something works.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove case names, evidence file names, user names, SAS URLs, tokens, keys and
+        cloud resource names before you paste anything. Never attach evidence, disk images, indexes, cache folders
+        or keys. If the problem shows only with your evidence, say so: do not send it.
+
+        A security vulnerability does not belong here:
+        [report it privately](https://github.com/AtomicGaryBusey/CloudDiskExplorer/security/advisories/new).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it about?
+      options:
+        - An artifact or analysis
+        - A file system, volume or encryption format
+        - A disk image or archive format
+        - A cloud provider
+        - The command line
+        - The GUI
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to find out or do?
+      description: The question an examiner has to answer helps more than a design.
+    validations:
+      required: true
+  - type: textarea
+    id: wanted
+    attributes:
+      label: What should Cloud Disk Explorer do?
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References and test data
+      description: A specification, an article, another tool that does it, or a PUBLIC image that has it. Links only; never evidence.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed evidence, secrets and names that identify a case or a person.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I searched the existing issues.
+          required: true

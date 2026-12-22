@@ -1,0 +1,99 @@
+name: Bug report
+description: Something crashed, or gave a wrong, missing or misleading result.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove case names, evidence file names, user names, SAS URLs, tokens, keys and
+        cloud resource names before you paste anything. Never attach evidence, disk images, indexes, cache folders
+        or keys. If the problem shows only with your evidence, say so: do not send it.
+
+        A security vulnerability does not belong here:
+        [report it privately](https://github.com/AtomicGaryBusey/CloudDiskExplorer/security/advisories/new).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - A wrong or misleading result
+        - Evidence missing from the output, with nothing said about it
+        - A crash or an error message
+        - It hangs, or uses too much time, memory or disk
+        - It does not install or start
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong result, say how you know the right one (another tool and its version, or how the data was made).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: The command, or the steps in the GUI
+      description: The full command, with names and URLs replaced.
+      placeholder: |
+        cdexp ls -v 1 DISK /Users
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The full output
+      description: Errors and notes too. For a crash, run it again with CDEXP_DEBUG=1 set to get the traceback.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: source
+    attributes:
+      label: The disk
+      description: Where it is (a local image and its format, Azure, AWS, Google Cloud), and the partition and file system lines of `cdexp info`, names removed.
+      placeholder: |
+        Local E01; volume 1 is NTFS with BitLocker
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: The version
+      description: What `cdexp --version` prints.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Your operating system
+      options:
+        - Windows 11 (x64)
+        - Windows 11 (ARM64)
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Linux (x86-64)
+        - Linux (ARM64)
+        - Another (say which below)
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: The output of `cdexp doctor`
+      description: It lists the Python, libraries and programs found. Its paths can hold your user name; remove it.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed evidence, secrets and names that identify a case or a person.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I searched the existing issues.
+          required: true

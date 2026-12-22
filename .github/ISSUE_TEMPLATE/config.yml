@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/AtomicGaryBusey/CloudDiskExplorer/security/advisories/new
+    about: Privately, never in a public issue. Only the maintainers see the report.
+  - name: A problem with the MCP server
+    url: https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/issues/new/choose
+    about: The server that lets AI agents use Cloud Disk Explorer has its own repository.
+  - name: Read the documentation
+    url: https://github.com/AtomicGaryBusey/CloudDiskExplorer/blob/main/docs/README.md
+    about: How to install and use it.

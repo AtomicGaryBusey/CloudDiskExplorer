@@ -1,0 +1,36 @@
+name: Question or documentation problem
+description: Something is unclear, wrong or missing in the documentation, or you need help.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove case names, evidence file names, user names, SAS URLs, tokens, keys and
+        cloud resource names before you paste anything. Never attach evidence, disk images, indexes, cache folders
+        or keys. If the problem shows only with your evidence, say so: do not send it.
+
+        A security vulnerability does not belong here:
+        [report it privately](https://github.com/AtomicGaryBusey/CloudDiskExplorer/security/advisories/new).
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question, or what is wrong
+    validations:
+      required: true
+  - type: textarea
+    id: read
+    attributes:
+      label: The page you read, or what you tried
+    validations:
+      required: false
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed evidence, secrets and names that identify a case or a person.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I searched the existing issues.
+          required: true

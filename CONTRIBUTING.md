@@ -19,8 +19,8 @@ safe when the evidence is hostile.
 You need Python 3.11 to 3.14 (as `requires-python` in pyproject.toml says) and [uv](https://docs.astral.sh/uv/) (or `pip` and `venv`).
 
 ```sh
-git clone <repository URL>
-cd cdexp
+git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
+cd CloudDiskExplorer
 uv venv .venv
 uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/cdexp --help
@@ -204,7 +204,8 @@ attempts.
 User-facing changes need documentation updates in the same change: the
 [CLI reference](docs/user-guide/cli.md), the [GUI guide](docs/user-guide/gui.md), the
 [API reference](docs/reference/gui-api.md) and the [architecture](docs/architecture.md) as
-relevant. Add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased" for user-visible changes.
+relevant. The [CHANGELOG](CHANGELOG.md) is written from the commit messages by `tools/changelog.py`, so don't edit it:
+say what users will notice in the commit message.
 Don't quote performance figures in the docs without a measurement in the
 [research log](docs/research-log.md).
 
@@ -212,10 +213,11 @@ Don't quote performance figures in the docs without a measurement in the
 
 For security vulnerabilities, **don't open a public issue**. Follow [SECURITY.md](SECURITY.md).
 
-For other bugs, open an issue with:
+For other bugs, [open an issue](https://github.com/AtomicGaryBusey/CloudDiskExplorer/issues/new/choose) and choose a
+form. It asks for:
 
-- the Cloud Disk Explorer version (`python -c 'import cdexp; print(cdexp.__version__)'`), Python version and
-  operating system,
+- the Cloud Disk Explorer version (`cdexp --version`), your operating system and, if you can, the output of
+  `cdexp doctor` (its paths can hold your user name),
 - the command you ran and its full output, **with SAS tokens, subscription IDs, resource names and
   evidence file names removed or replaced**,
 - the filesystem and volume layout from `cdexp info` (redacted as above),
