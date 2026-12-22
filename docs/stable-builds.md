@@ -176,6 +176,11 @@ skipped) and the Windows x64 laptop (7,968 passed, 87 skipped), 0 failed: named 
 **Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): `doctor` exit 0,
 `server_info` at both commits, clean, as that session reported.
 
+**Deployed** on Windows 11 x64 (the laptop) with its pair under the standing delegation (2026-12-22): both tags
+verified with the release key, `server_info` at both commits, not dirty, `doctor` 23 ok and 2 missing (aws, OpenZFS,
+as before), an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261221`
+with `mcp-stable-20261222`.
+
 Not verified: what no run covered (the cloud commands against live accounts); the GUI with a screen reader; the signed
 macOS package.
 
