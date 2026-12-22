@@ -648,9 +648,9 @@ def test_a_file_made_in_an_earlier_year_marks_its_counted_back_years_low_confide
 
 def test_a_files_time_out_of_range_is_said_and_the_run_goes_on(tmp_path, monkeypatch):
     """The commit security review of 5dfae38a: a creation (or last-write) time the clock cannot hold raised out of the
-    whole run; Windows does for any time before 1970. Such a time is said, not used for the lines' years, and every
-    file is still read."""
-    import datetime as real
+    whole run. Such a time is said, not used for the lines' years, and every file is still read. (Windows' own clock
+    refused any time before 1970 until bounded.utc: that is a time like any other now.)"""
+    from cdexp import bounded
 
     log = "Apr 16 16:00:01 web postfix/master[1]: fatal: one\n"
     contents = {"/var/log/mail.err": log.encode()}
@@ -663,15 +663,13 @@ def test_a_files_time_out_of_range_is_said_and_the_run_goes_on(tmp_path, monkeyp
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
 
-    original = real.datetime
+    whole = bounded.utc
 
-    class Clock(original):                           # as Windows: before 1970 raises OSError
-        @classmethod
-        def fromtimestamp(cls, t, tz=None):
-            if t < 0:
-                raise OSError(22, "Invalid argument")
-            return original.fromtimestamp(t, tz)
-    monkeypatch.setattr(ops.datetime, "datetime", Clock)
+    def out_of_range(seconds):
+        if seconds < 0:
+            raise OverflowError("date value out of range")
+        return whole(seconds)
+    monkeypatch.setattr(bounded, "utc", out_of_range)
     session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
