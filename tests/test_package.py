@@ -99,11 +99,78 @@ def test_the_wheels_own_stamp_says_what_it_is(package, tmp_path):
         z.writestr("clouddiskexplorer-9.8.7.dist-info/METADATA", "Name: CloudDiskExplorer\nVersion: 9.8.7\n")
         z.writestr("cdexp/_build.json", '{"commit": "abc", "dirty": true}')
     assert package.wheel_commit(wheel) == ("9.8.7", {"commit": "abc", "dirty": True})
-    if sys.platform == "darwin":           # changes not committed are not packaged unless asked
-        with pytest.raises(SystemExit, match="not from a clean commit"):
-            package.macos(tmp_path / "out", wheel, False)
+    with pytest.raises(SystemExit, match="not from a clean commit"):       # not packaged unless asked
+        package.prepared(tmp_path / "work", tmp_path / "home", "t", wheel, False)
+
+
+def test_an_archive_names_no_one_and_is_the_same_each_time(package, tmp_path):
+    import tarfile
+
+    home = tmp_path / "home"
+    (home / "bin").mkdir(parents=True)
+    (home / "bin" / "cdexp").write_text("#!/bin/sh\n", encoding="utf-8")
+    (home / "bin" / "cdexp").chmod(0o700)
+    (home / "LICENSE").write_text("AGPL", encoding="utf-8")
+    package.archive(home, "cdexp-1", tmp_path / "a.tar.gz")
+    os.utime(home / "LICENSE", (1, 1))
+    package.archive(home, "cdexp-1", tmp_path / "b.tar.gz")
+    assert (tmp_path / "a.tar.gz").read_bytes() == (tmp_path / "b.tar.gz").read_bytes()
+    with tarfile.open(tmp_path / "a.tar.gz") as tar:
+        members = {m.name: m for m in tar}
+    assert list(members) == ["cdexp-1", "cdexp-1/LICENSE", "cdexp-1/bin", "cdexp-1/bin/cdexp"]
+    assert {(m.uid, m.gid, m.uname, m.mtime) for m in members.values()} == {(0, 0, "root", 0)}
+    if sys.platform != "win32":
+        assert members["cdexp-1/bin/cdexp"].mode == 0o755 and members["cdexp-1/LICENSE"].mode == 0o644
 
 
 def test_the_guide_for_defenders_names_what_the_package_installs(package):
     guide = (ROOT / "docs" / "detecting-cdexp.md").read_text(encoding="utf-8")
     assert f"`{package.INSTALL}`" in guide and f"`/etc/paths.d/{package.FOLDER}`" in guide and package.IDENTIFIER in guide
+
+
+def test_the_libraries_are_the_builds_for_the_oldest_system_named(package):
+    """Left to itself uv takes the builds for the machine it runs on: an archive made on Debian 12 failed on Ubuntu
+    20.04 (2026-12-21)."""
+    assert package.built_for("linux-aarch64") == ["--python-platform", "aarch64-manylinux_2_28"]
+    assert package.built_for("linux-x86_64") == ["--python-platform", "x86_64-manylinux_2_28"]
+    assert package.built_for("macos-arm64") == ["--python-platform", "aarch64-apple-darwin"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="reads Mach-O files with macOS's otool")
+def test_a_library_that_needs_a_later_macos_is_named(package, tmp_path):
+    import platform
+    import shutil
+
+    shutil.copyfile("/bin/ls", tmp_path / "tool")
+    (tmp_path / "text").write_text("minos 99.0\n", encoding="utf-8")
+    arch = "arm64e" if platform.machine() == "arm64" else "x86_64"
+    assert [line.split(":")[0] for line in package.needs_newer(tmp_path, arch, "10.0")] == ["tool"]
+    assert package.needs_newer(tmp_path, arch, "99.0") == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix modes and links")
+def test_the_baseline_reaches_the_installer(package, tmp_path, monkeypatch):
+    """The whole assembly, its interpreter a stand-in and the programs it runs recorded: the locked libraries are
+    installed by hash, as wheels only, for the target's oldest system, and what cdexp never uses is taken out."""
+    import io
+    import tarfile
+
+    made = tmp_path / "python.tar.gz"
+    with tarfile.open(made, "w:gz") as tar:
+        for name in ("python/bin/python3", "python/bin/pip3", "python/lib/python3.13/os.py",
+                     "python/lib/python3.13/tkinter/__init__.py", "python/lib/python3.13/EXTERNALLY-MANAGED"):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = 1, 0o755
+            tar.addfile(info, io.BytesIO(b"\n"))
+    monkeypatch.setattr(package, "interpreter", lambda target: made)
+    calls = []
+    monkeypatch.setattr(package, "run", lambda *a, **k: calls.append(([str(x) for x in a], k)) or "")
+    home = tmp_path / "home"
+    package.assemble(home, "linux-aarch64", tmp_path / "cdexp.whl")
+    locked = next(a for a, _ in calls if "-r" in a)
+    assert locked[locked.index("--python-platform") + 1] == "aarch64-manylinux_2_28"
+    assert "--require-hashes" in locked and locked[locked.index("--only-binary") + 1] == ":all:"
+    wheel = next(a for a, _ in calls if a[-1].endswith("cdexp.whl"))
+    assert "--offline" in wheel and "--no-deps" in wheel
+    left = {p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()}
+    assert left == {"LICENSE", "bin/cdexp", "bin/CloudDiskExplorer", "python/bin/python3", "python/lib/python3.13/os.py"}

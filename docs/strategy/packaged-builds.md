@@ -3,7 +3,8 @@
 A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are listed at the end.
 
 **Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
-arm64). Not built yet: its signing and notarization, the Windows and Linux packages. No package is published.
+arm64), and the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64). Not
+built yet: the macOS signing and notarization, the Windows packages. No package is published.
  It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
 from the sources listed; check them again before buying.
 
@@ -121,11 +122,27 @@ Step 1 and an unsigned `.pkg` for testing can be built before the certificate ex
 - **What the tool checks before it wraps the folder:** cdexp's version and commit, that cdexp loads from the package
   even beside another copy, `cdexp doctor`, the black-box tests against the packaged program, that no file holds a path
   of the build machine, that no link leads out, and that running cdexp changed none of its files.
-- **Not checked yet:** a real install on a Mac without cdexp, an upgrade over an older package, and macOS 13 to 26
-  (13.0 is the oldest version the package accepts).
+- **The oldest macOS:** 14.0, which one library (yara-x) needs; the tool reads every program and library in the
+  package and stops if one needs a later version.
+- **Not checked yet:** a real install on a Mac without cdexp, an upgrade over an older package, and the versions from
+  macOS 14 to the current one.
 
 To remove an installed copy: `sudo rm -r /opt/clouddiskexplorer /etc/paths.d/clouddiskexplorer` and `sudo pkgutil
 --forget com.clouddiskexplorer.cdexp`. A user's saved disks and cache stay in their own folders.
+
+## The Linux archive
+
+`tools/package.py linux --out DIR`, on Linux, makes `clouddiskexplorer-VERSION-linux-ARCH.tar.gz`: one folder that
+runs from wherever it is unpacked (`tar xzf FILE`, then `FOLDER/bin/cdexp`). It holds the same things as the macOS
+package, checked in the same ways, and the same folder always makes the same bytes. On aarch64 it is 84 MB, 242 MB
+unpacked.
+
+- **The oldest system:** glibc 2.28 (Ubuntu 18.10, Debian 10, RHEL and AlmaLinux 8). The libraries are asked for by
+  that baseline (`manylinux_2_28`): left to itself, the installer took the builds for the machine that made the
+  archive (Debian 12), and that archive failed on Ubuntu 20.04, Debian 11 and AlmaLinux 8. The one built with the
+  baseline ran on all three and on Fedora 45 (2026-12-21, containers on aarch64: `--version`, `doctor`, listing a zip).
+- **Not for musl** (Alpine): the interpreter is built for glibc.
+- **Its signature** is the release's: `SHA256SUMS` lists it, and the release key signs that list.
 
 ## Order and effort
 

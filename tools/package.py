@@ -1,17 +1,20 @@
 """Build cdexp's packaged builds: one download that holds its own Python and its own locked libraries, so a user needs
-no Python, venv or pip (docs/strategy/packaged-builds.md). macOS first.
+no Python, venv or pip (docs/strategy/packaged-builds.md).
 
     python tools/package.py macos --out DIR [--wheel FILE] [--allow-dirty]
+    python tools/package.py linux --out DIR [--wheel FILE] [--allow-dirty]
 
-makes, for this Mac's processor, DIR/CloudDiskExplorer-VERSION-macos-ARCH-unsigned.pkg, and checks the copy inside it
-with `cdexp doctor` and the black-box tests before it is wrapped. It signs nothing and installs nothing: signing and
-notarization are separate steps that only the owner starts.
+each on its own system and for its own processor, make DIR/CloudDiskExplorer-VERSION-macos-ARCH-unsigned.pkg or
+DIR/clouddiskexplorer-VERSION-linux-ARCH.tar.gz, and check the copy inside with `cdexp doctor` and the black-box tests
+before it is wrapped. They sign nothing and install nothing: signing and notarization are separate steps that only the
+owner starts.
 
 What goes in is pinned: the interpreter by its SHA-256 (release/interpreters.json), every library by requirements.lock's
 hashes, as wheels only. The cdexp wheel is --wheel's, a release's, or else built here from the commit checked out.
 
-The package installs /opt/clouddiskexplorer, and one line in /etc/paths.d, which puts its bin folder on the PATH of new
+The macOS package installs /opt/clouddiskexplorer, and one line in /etc/paths.d, which puts its bin folder on the PATH of new
 terminal windows. Nothing goes in /usr/local, whose folders Homebrew owns on Intel Macs. It runs no install script.
+The Linux archive is one folder that runs from wherever it is unpacked.
 """
 
 from __future__ import annotations
@@ -39,7 +42,11 @@ DOWNLOADS = Path.home() / ".local" / "share" / "cdexp-packaging" / "downloads"
 IDENTIFIER = "com.clouddiskexplorer.cdexp"          # the package's receipt: an upgrade replaces the files it lists
 FOLDER = "clouddiskexplorer"
 INSTALL = Path("/opt") / FOLDER
-MINIMUM_MACOS = "13.0"
+MINIMUM_MACOS = "14.0"          # the oldest every library in it supports (yara-x's arm64 build): needs_newer checks it
+# The oldest C library the Linux libraries may need (glibc 2.28: RHEL and AlmaLinux 8, Debian 10, Ubuntu 18.10), asked
+# for by name: left to itself, uv takes the builds for the machine it runs on, and an archive made on Debian 12 failed
+# on Ubuntu 20.04, Debian 11 and AlmaLinux 8
+LINUX_BASELINE = "manylinux_2_28"
 # What the interpreter brings and cdexp never uses: installers (a package's libraries are the locked ones and nothing
 # adds to them), the Tk window toolkit, the editor, C headers and manual pages
 UNUSED = ("include", "share", "lib/pkgconfig", "lib/tcl9", "lib/tcl9.0", "lib/tk9.0", "lib/itcl*", "lib/thread*",
@@ -116,6 +123,14 @@ def build_wheel(into: Path) -> Path:
     return next(into.glob("*.whl"))
 
 
+def built_for(target: str) -> list[str]:
+    """uv's option for the oldest system of a target the libraries must run on, whatever machine builds the package."""
+    system, _, arch = target.partition("-")
+    if system == "linux":
+        return ["--python-platform", f"{arch}-{LINUX_BASELINE}"]
+    return ["--python-platform", {"arm64": "aarch64", "x86_64": "x86_64"}[arch] + "-apple-darwin"]
+
+
 def prune(python: Path) -> None:
     for pattern in UNUSED:
         for path in python.glob(pattern):
@@ -137,7 +152,8 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
         marker.unlink()
     lock = ROOT / "requirements.lock"
     run("uv", "pip", "install", "--quiet", "--python", exe, "--no-deps", "--only-binary", ":all:", "--require-hashes",
-        "--link-mode", "copy", "-r", lock)
+        "--link-mode", "copy", *built_for(target), "-r", lock,
+        env={**os.environ, "MACOSX_DEPLOYMENT_TARGET": MINIMUM_MACOS})      # uv's name for the macOS to pick builds for
     run("uv", "pip", "install", "--quiet", "--python", exe, "--no-deps", "--offline", "--link-mode", "copy", wheel)
     prune(python)
     (home / "bin").mkdir()
@@ -155,7 +171,9 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
 
 def problems(home: Path) -> list[str]:
     """What a package must not hold: a link out of it, a file others can write, this Mac's own paths."""
-    out, here = [], str(ROOT).encode()
+    out, own = [], [str(ROOT).encode(), str(home).encode()]
+    if Path.home() != Path("/root"):        # that one names no one, and wheels built as root in a container hold it
+        own.append(str(Path.home()).encode() + b"/")
     for path in sorted(home.rglob("*")):
         rel, st = path.relative_to(home), path.lstat()
         if path.is_symlink():
@@ -165,7 +183,7 @@ def problems(home: Path) -> list[str]:
             out.append(f"{rel}: mode {st.st_mode & 0o7777:o}")
         elif path.is_file():
             data = path.read_bytes()
-            for text in (here, str(home).encode(), str(Path.home()).encode() + b"/"):
+            for text in own:
                 if text in data:
                     out.append(f"{rel}: holds this computer's path {text.decode()}")
                     break
@@ -192,30 +210,45 @@ def check(home: Path, version: str, stamp: dict, work: Path) -> None:
               env={**env, "CDEXP_TEST_COMMAND": str(link)}).strip().splitlines()[-1])
 
 
+def prepared(work: Path, home: Path, target: str, wheel: Path | None, allow_dirty: bool) -> str:
+    """The checked folder of a package at `home`; returns cdexp's version. Every platform's package starts here."""
+    wheel = wheel or build_wheel(work / "wheel")
+    version, stamp = wheel_commit(wheel)
+    if not allow_dirty and (not stamp or stamp.get("dirty")):
+        raise SystemExit("the wheel is not from a clean commit: commit first, or --allow-dirty for a test")
+    print(f"assembling {version} ({stamp.get('commit', 'no commit')[:8]}) for {target}")
+    assemble(home, target, wheel)
+    found = problems(home)
+    if found:
+        raise SystemExit("the package holds what it must not:\n  " + "\n  ".join(found[:20]))
+    before = tree_digest(home)
+    check(home, version, stamp, work)
+    if tree_digest(home) != before:
+        raise SystemExit("running the packaged cdexp changed its own files")
+    return version
+
+
+def said(package: Path, home: Path, signed: str) -> Path:
+    size = sum(p.lstat().st_size for p in home.rglob("*") if not p.is_dir())
+    print(f"{package}: {package.stat().st_size >> 20} MB, {size >> 20} MB installed\nSHA-256 {sha256(package)}\n{signed}")
+    return package
+
+
 def macos(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
     if sys.platform != "darwin":
         raise SystemExit("the macOS package is built on a Mac")
     arch = platform.machine()
     with tempfile.TemporaryDirectory(prefix="cdexp-package-") as folder:
         work = Path(folder).resolve()
-        wheel = wheel or build_wheel(work / "wheel")
-        version, stamp = wheel_commit(wheel)
-        if not allow_dirty and (not stamp or stamp.get("dirty")):
-            raise SystemExit("the wheel is not from a clean commit: commit first, or --allow-dirty for a test")
         root = work / "root"
         home = root / INSTALL.relative_to("/")
-        print(f"assembling {version} ({stamp.get('commit', 'no commit')[:8]}) for {arch}")
-        assemble(home, f"macos-{arch}", wheel)
+        version = prepared(work, home, f"macos-{arch}", wheel, allow_dirty)
+        newer = needs_newer(home, arch, MINIMUM_MACOS)
+        if newer:
+            raise SystemExit(f"the package says macOS {MINIMUM_MACOS}, and holds:\n  " + "\n  ".join(newer))
         paths = root / "private/etc/paths.d" / FOLDER           # /etc is a link to /private/etc
         paths.parent.mkdir(parents=True)
         paths.write_text(f"{INSTALL}/bin\n", encoding="utf-8")
-        found = problems(home)
-        if found:
-            raise SystemExit("the package holds what it must not:\n  " + "\n  ".join(found[:20]))
-        before = tree_digest(root)
-        check(home, version, stamp, work)
-        if tree_digest(root) != before:
-            raise SystemExit("running the packaged cdexp changed its own files")
         component = work / "component.pkg"
         run("pkgbuild", "--root", root, "--identifier", IDENTIFIER, "--version", re.split(r"[^0-9.]", version)[0].strip("."),
             "--install-location", "/", "--ownership", "recommended", "--min-os-version", MINIMUM_MACOS, component)
@@ -232,10 +265,59 @@ def macos(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
         out.mkdir(parents=True, exist_ok=True)
         package = out / f"CloudDiskExplorer-{version}-macos-{arch}-unsigned.pkg"
         run("productbuild", "--distribution", distribution, "--package-path", work, "--resources", resources, package)
-        size = sum(p.lstat().st_size for p in home.rglob("*") if not p.is_dir())
-    print(f"{package}: {package.stat().st_size >> 20} MB, {size >> 20} MB installed\nSHA-256 {sha256(package)}\n"
-          "unsigned: for testing, not for publishing")
-    return package
+        return said(package, home, "unsigned: for testing, not for publishing")
+
+
+def linux(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
+    if sys.platform != "linux":
+        raise SystemExit("the Linux archive is built on Linux")
+    arch = platform.machine()
+    with tempfile.TemporaryDirectory(prefix="cdexp-package-") as folder:
+        work = Path(folder).resolve()
+        home = work / FOLDER
+        version = prepared(work, home, f"linux-{arch}", wheel, allow_dirty)
+        out.mkdir(parents=True, exist_ok=True)
+        name = f"{FOLDER}-{version}-linux-{arch}"
+        package = out / f"{name}.tar.gz"
+        archive(home, name, package)
+        return said(package, home, "not signed on its own: a release's SHA256SUMS and its signature cover it")
+
+
+def archive(home: Path, name: str, package: Path) -> None:
+    """home as one folder `name` in a .tar.gz: owned by root, in one order and with one date, so the same folder
+    always makes the same bytes, and nothing says who built it or when."""
+    import gzip
+
+    def plain(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        info.uid = info.gid = 0
+        info.uname = info.gname = "root"
+        info.mtime = 0
+        info.mode = 0o755 if info.isdir() or info.mode & 0o100 else 0o644
+        return info
+
+    with open(package, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as packed, \
+            tarfile.open(fileobj=packed, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for path in [home, *sorted(home.rglob("*"))]:
+            rel = path.relative_to(home)
+            tar.add(path, arcname=name if path == home else f"{name}/{rel}", recursive=False, filter=plain)
+
+
+def needs_newer(home: Path, arch: str, oldest: str) -> list[str]:
+    """The programs and libraries whose own load commands ask for a later macOS than the package says it runs on."""
+    def number(text: str) -> tuple:
+        return tuple(int(n) for n in (text + ".0").split(".")[:2])
+
+    out = []
+    for path in sorted(home.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with open(path, "rb") as fh:
+            if fh.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):      # Mach-O, or several in one
+                continue
+        said = re.search(r"^ *(?:minos|version) (\d+(?:\.\d+)*)$", run("otool", "-arch", arch, "-l", path), re.M)
+        if said and number(said[1]) > number(oldest):
+            out.append(f"{path.relative_to(home)}: needs macOS {said[1]}")
+    return out
 
 
 def tree_digest(root: Path) -> str:
@@ -249,12 +331,12 @@ def tree_digest(root: Path) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("platform", choices=["macos"])
+    ap.add_argument("platform", choices=["macos", "linux"])
     ap.add_argument("--out", type=Path, required=True, help="the folder the package goes in")
     ap.add_argument("--wheel", type=Path, help="a cdexp wheel, as from a release (default: built from this commit)")
     ap.add_argument("--allow-dirty", action="store_true", help="package uncommitted changes, for a test")
     args = ap.parse_args()
-    macos(args.out, args.wheel, args.allow_dirty)
+    {"macos": macos, "linux": linux}[args.platform](args.out, args.wheel, args.allow_dirty)
     return 0
 
 
