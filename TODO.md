@@ -257,12 +257,12 @@ text) had these already. Left:
 - [ ] Split cdexp/ops.py (15,004 lines) and cli.py (8,921) into a module per analysis, a group at a time, no
   behaviour change.
   Started 2026-12-21: cdexp/analyses/ (linuxsoftware: webapps, packages; macos: seven; winexec: prefetch, execution; winshell: lnk, jumplists, shellbags, recent; linuxfs: six; mail: mail, mail-diff; winapps: six; linuxsys: text-logs, logins, installs, persistence; records: evtx, pcap, browser-history; recovery: recycle-bin, fat-orphans, udf-history, burns; content: exif, zipscan, doc-meta, yara, grep; checks: the five check-* analyses; ntfs: journal, mlog, logfile, index-slack, dedup; volumes: zfs-history, nonzero-map, free-search, pageranges; casework: diff, timeline, collect-dry, hashset; winruns: launched, ps-history, clock-changes; inventory: crypto-inventory, sqlite, explorer, owner). ops.py's
-  analyses all moved the same day (15,259 lines to about 1,600: its shared helpers and column lists stay); cli.py next
-- [ ] A test that each analysis's columns stay as listed (found 2026-12-21: emptying logfile's column list
-  survived its tests; the CSV header and the MCP server's field names rest on them).
+  analyses all moved the same day (15,259 lines to about 1,600: its shared helpers and column lists stay); cli.py next, ops
+  re-exporting the names; tools/split_ops.py moves a group.
+- [x] A test that each analysis's columns stay as listed (found 2026-12-21: emptying logfile's column list
+  survived its tests; the CSV header and the MCP server's field names rest on them). Done 2026-12-21: tests/test_columns.py.
 - [ ] `zfs-history` and `pageranges` have no test of their own (found 2026-12-21 moving them; only the GUI
-  parity list names them)., ops re-exporting the
-  names; tools/split_ops.py moves a group.
+  parity list names them).
 - [x] An index on file names (done 2026-12-19: exact 353 ms -> under 1 ms, prefix 96 -> under 1 on W10's 268,816
   entries; suffix and middle matches still scan).
 - [x] CHANGELOG generated from commit messages, not edited by hand (done 2026-12-19: tools/changelog.py; the
