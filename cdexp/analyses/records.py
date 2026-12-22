@@ -13,7 +13,7 @@ import json
 import re
 import struct
 import time
-from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, clock_fix, clock_unknown, clock_windows, estimated_note, evtx_pairs, measured_note, measured_session)
+from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, clock_fix, clock_unknown, clock_windows, estimated_note, evtx_pairs, measured_note)
 
 
 def _dhcp_adapter(adapters: list, ns: int) -> str:
@@ -1125,7 +1125,7 @@ def run_browser_history(session, opts, log) -> Result:
         clock_notes: list = []
         windows = clock_windows(session, log, estimates, notes=clock_notes)
         unknown = clock_unknown(windows)
-        measured = measured_session(session, log)
+        measured = _ops.measured_session(session, log)
         columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
         tally = collections.Counter()
 
