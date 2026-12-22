@@ -9,7 +9,7 @@ from collections import Counter
 import itertools
 import bisect
 import re
-from ..ops import (BOOT_EVENTS_NS, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, _csv_line, _jsonl, _ns_text, _simple_result)
+from ..ops import (BOOT_EVENTS_NS, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
 
 SECOND_RECORD = "logon, second record"     # of a logon with two sessions (evtx.second_of_logon)
 
@@ -577,6 +577,22 @@ def _clock_sessions(boots: list, bigs: list) -> list:
     return out
 
 
+def _written_late(r1: int, t1: int, r2: int, t2: int, services: list, kernels: list) -> tuple | None:
+    """The boot's own start record, where a step back is only the order the event log service wrote in: it writes its
+    own start (6005, 6013), then the records of the session before that waited for it, then the boot's, Kernel-General
+    12 first, stamped before its own start. So: the earlier record is the service's start or just after it, and that
+    boot's 12 comes later in the log, before the service's next start, stamped after the step's low end and within
+    BOOT_EVENTS_NS before its high one: the clock had not moved. `services`, `kernels`: [(record, UTC ns)] sorted."""
+    i = bisect.bisect_right(services, (r1, float("inf"))) - 1
+    if i < 0 or r1 - services[i][0] > SERVICE_START_RECORDS:
+        return None
+    k = bisect.bisect_right(kernels, (r2, float("inf")))
+    if k == len(kernels) or (i + 1 < len(services) and kernels[k][0] > services[i + 1][0]):
+        return None
+    record, at = kernels[k]
+    return (record, at) if t2 < at <= t1 and t1 - at <= BOOT_EVENTS_NS else None
+
+
 def _last_session(starts: dict, stops: dict, resets: dict, unplaced: dict) -> dict | None:
     """The last session as the log's own record order gives it (a clock set back makes the latest boot by time an
     earlier one, or puts it after the shutdown): its boot, the last time in it the clock was set (a large change, or
@@ -639,6 +655,8 @@ def run_clock_changes(session, opts, log) -> Result:
         written: dict = {}              # log path: [(record number, UTC ns)] of every record, for logged_again
         starts_seen: dict = {}          # log path: [(record number, UTC ns)] of every start, and of every shutdown:
         stops_seen: dict = {}           # uncapped, as `events` drops the later ones, the last session's
+        services: dict = {}             # log path: [(record number, UTC ns)] of the event log service's starts, and
+        kernels: dict = {}              # of Kernel-General 12, the boot's: see _written_late
         for row in logs:
             try:
                 data = _ops._read_capped(session, row, evtx.MAX_EVTX)
@@ -660,6 +678,9 @@ def run_clock_changes(session, opts, log) -> Result:
                 if WINDOW_EVENTS.get(key) in STARTS | STOPS and rec.time_created is not None and rec.record is not None:
                     seen = starts_seen if WINDOW_EVENTS[key] in STARTS else stops_seen
                     seen.setdefault(row["path"], []).append((rec.record, ns(rec.time_created)))
+                    own = {"event log started": services, "system start": kernels}.get(WINDOW_EVENTS[key])
+                    if own is not None:
+                        own.setdefault(row["path"], []).append((rec.record, ns(rec.time_created)))
                 if key in WINDOW_EVENTS and rec.time_created is not None:
                     if len(events) < _ops.MAX_WINDOW_EVENTS:
                         events.append((ns(rec.time_created), SECOND_RECORD if part == "second" else WINDOW_EVENTS[key],
@@ -758,14 +779,32 @@ def run_clock_changes(session, opts, log) -> Result:
             listed_starts.sort()
         unlogged = 0
         resets: dict = {}               # log path: [(record, UTC ns the clock was set to)]: see _last_session
+        written_late = 0
         unplaced: dict = {}             # log path: [(record, what)] of those no other log has
         steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
         for path, records_times in written.items():
             ordered_rt = sorted((rn, t) for rn, t in records_times if rn is not None and t is not None)
-            listed = {True: 0, False: 0}        # steps listed, explained and not: each kind its own cap
-            unlisted = {True: 0, False: 0}
+            # steps listed, explained, not, and written late (None): each kind its own cap
+            listed = {True: 0, False: 0, None: 0}
+            unlisted = {True: 0, False: 0, None: 0}
+            service_starts, kernel_starts = sorted(services.get(path, [])), sorted(kernels.get(path, []))
             for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
                 if t1 - t2 <= UNLOGGED_STEP_NS:
+                    continue
+                late = _written_late(r1, t1, r2, t2, service_starts, kernel_starts)
+                if late:
+                    written_late += 1
+                    if listed[None] >= _ops.MAX_UNLOGGED_STEPS:
+                        unlisted[None] += 1
+                        continue
+                    listed[None] += 1
+                    steps.append(({**dict.fromkeys(CLOCK_COLUMNS), "old_time": _ns_text(t1), "new_time": _ns_text(t2),
+                                   "jump_seconds": round((t2 - t1) / 1e9, 3), "large": False, "source": WRITTEN_LATE,
+                                   "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
+                                              f"{_ns_text(t2)}: records from before the boot, written once the event "
+                                              f"log service had started, then the boot's own start (record {late[0]}, "
+                                              f"{_ns_text(late[1])}), stamped just before the service's: the clock "
+                                              f"did not move here"), "log": path}, t1, t2))
                     continue
                 # a logged set-back explains a step only when it fits both ends: its new time within two minutes of
                 # the later record's, and the clock it set back from no earlier than the earlier record (the commit
@@ -834,10 +873,16 @@ def run_clock_changes(session, opts, log) -> Result:
             for kind, n in unlisted.items():
                 if n:
                     problems.append(f"{cli._printable(path)}: {n} more step(s) back "
-                                    + ("that a logged set-back explains" if kind else "with no change logged")
+                                    + ("that are records written late at a boot" if kind is None else
+                                       "that a logged set-back explains" if kind else "with no change logged")
                                     + f" not listed (at most {_ops.MAX_UNLOGGED_STEPS} of each kind a log; "
                                       f"summary.unlogged_steps counts every one unexplained)")
         result.summary["unlogged_steps"] = unlogged
+        result.summary["steps_written_late"] = written_late
+        if written_late:
+            result.notes.append(f"{written_late} step(s) back at a boot are the event log service writing the session "
+                                f"before's last records after its own start (source \"{WRITTEN_LATE}\"): no clock "
+                                f"change, and no sign the session before ran fast")
         if capped_candidates:
             problems.append(f"{capped_candidates} step(s) back had more than {_ops.MAX_STEP_CANDIDATES} logged set-backs to "
                             f"about their time: the rest were not looked at, and such a step is counted unexplained")
@@ -1057,7 +1102,7 @@ def run_clock_changes(session, opts, log) -> Result:
             {"from": c["new_time"], "clock_moved_seconds": round((new - old) / 1e9), "log": c["log"],
              "change": c["source"],
              "explained_by": None if c["source"].startswith("no change logged") else c["source"]}
-            for c, old, new in sorted(steps, key=lambda t: t[2])]
+            for c, old, new in sorted(steps, key=lambda t: t[2]) if c["source"] != WRITTEN_LATE]
         # A short verdict per stretch, in the words a report needs (the MCP server's rounds r1215 and r1216: still
         # asked, after both rounds turned wrong_since, slow_since and already_past_old into it by hand)
         verdicts = []

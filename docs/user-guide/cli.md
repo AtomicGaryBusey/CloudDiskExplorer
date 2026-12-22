@@ -3299,7 +3299,11 @@ logged set-back (a large change to an earlier time) fits it, setting the clock t
 record's time by a jump within two minutes of the step's (each change fitting one step at most, and at most 64 looked
 at for one step, said when that is reached), each such step is a row of its own, after the logged ones: `source` `no change logged: the log's own records step
 back`, `old_time` and `new_time` the two records' times, `record` empty and
-`reason` naming both records. At a boot (an `event log started` within the next few records), when a large forward
+`reason` naming both records. **Records written late at a boot** also step back, and are no clock change: the event log
+service writes its own start (6005), then the last records of the session before, which waited for it, then the boot's
+start (Kernel-General 12), stamped just before its own. Such a step has the `source` `not a clock change: records written
+late at a boot`, is counted in `summary.steps_written_late` alone, and says nothing of the session before (all 12 on the
+2012 USB scenario's virtual machine that no logged change made, and 7 of the Data Leakage PC's 8). At a boot (an `event log started` within the next few records), when a large forward
 correction logged in the same log after the boot and before that log's next boot, within a day, is at least the step and no more than a day over it, the reason says the
 session the boot starts began slow, names that correction, and gives how long the machine was off between them (the
 correction less the step): on the Windows 10 image, the 04-30 boot's step of 17,554 s is that session's slow start,

@@ -1048,3 +1048,68 @@ def test_each_session_has_one_verdict_and_a_set_at_boot_is_said_as_one():
                                       f"the corrected clock")
     assert sessions[1]["verdict"] == f"7198 s fast from boot until {ops._ns_text(4600 * s)}, then corrected"
     assert sessions[2]["verdict"] == "unknown: no correction logged"
+
+
+def _clock_session(monkeypatch, tmp_path, logs):
+    """A session whose System and Security logs are `logs`: name to its records."""
+    from cdexp.index import Index
+
+    paths = {f"/Windows/System32/winevt/Logs/{name}.evtx": records for name, records in logs.items()}
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(paths[path]))
+    ix = Index(tmp_path / "ix")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0)])
+    ix._finish({})
+    real = ix.lookup
+    ix.lookup = lambda p: {"path": p, "kind": "file"} if p in paths else real(p)
+    return types.SimpleNamespace(index=ix, volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def _clock_record(n, provider, event_id, when, data=None):
+    return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                       computer=None, user_sid=None, data=data or {}, chunk=0)
+
+
+def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkeypatch, tmp_path):
+    """Found 2026-12-22 on three images: the event log service writes its own start (6005, 6013), then the session
+    before's last records, which waited for it, then the boot's Kernel-General 12. All 12 steps back "no change
+    logged" of the 2012 USB scenario's virtual machine that no logged change made, and 7 of the Data Leakage PC's 8,
+    were this, and read as a session that ran fast."""
+    def at(day, hour, minute=0, second=0):
+        return datetime.datetime(2012, 7, day, hour, minute, second, tzinfo=UTC)
+
+    def run(kernel_at, folder, more=()):
+        (tmp_path / folder).mkdir()
+        records = [_clock_record(1, "Service Control Manager", 7036, at(5, 21, 40)),
+                   _clock_record(2, "EventLog", 6005, at(6, 21, 2, 58)), _clock_record(3, "EventLog", 6013, at(6, 21, 2, 58)),
+                   _clock_record(4, "Microsoft-Windows-Kernel-General", 13, at(5, 21, 46)), *more,
+                   _clock_record(6, "Microsoft-Windows-Kernel-General", 12, kernel_at),
+                   _clock_record(7, "Service Control Manager", 7036, kernel_at + datetime.timedelta(seconds=13))]
+        result = ops.run_clock_changes(_clock_session(monkeypatch, tmp_path / folder, {"System": records}), None,
+                                       lambda m: None)
+        return list(result.rows), result
+
+    (row,), result = run(at(6, 21, 2, 45), "late")
+    assert row["source"] == ops.WRITTEN_LATE and row["large"] is False and "record 6" in row["reason"]
+    assert result.summary["unlogged_steps"] == 0 and result.summary["steps_written_late"] == 1
+    assert result.summary["inferred_windows"] == [] and "verdicts" not in result.summary
+    assert result.summary["last_session"]["clock_set"] is None
+    assert any("no sign the session before ran fast" in n for n in result.notes)
+    # the boot's start on another clock than the service's: the clock did move
+    for n, kernel_at in enumerate((at(5, 21, 47), at(6, 20, 50), at(6, 21, 4))):
+        rows, result = run(kernel_at, f"moved{n}")
+        assert result.summary["unlogged_steps"] == 1 and result.summary["steps_written_late"] == 0, kernel_at
+    # a start of the next boot's is not this one's
+    rows, result = run(at(6, 21, 2, 45), "next", [_clock_record(5, "EventLog", 6005, at(5, 21, 50))])
+    assert result.summary["steps_written_late"] == 0
+    # nor is a step far after the service's start one at it
+    rows = [_clock_record(n, "Service Control Manager", 7036, at(6, 21, 3)) for n in range(3, 9)]
+    records = [_clock_record(2, "EventLog", 6005, at(6, 21, 2, 58)), *rows,
+               _clock_record(9, "Service Control Manager", 7036, at(6, 20)),
+               _clock_record(10, "Microsoft-Windows-Kernel-General", 12, at(6, 21, 2, 45))]
+    (tmp_path / "far").mkdir()
+    result = ops.run_clock_changes(_clock_session(monkeypatch, tmp_path / "far", {"System": records}), None,
+                                   lambda m: None)
+    list(result.rows)
+    assert result.summary["unlogged_steps"] == 1 and result.summary["steps_written_late"] == 0

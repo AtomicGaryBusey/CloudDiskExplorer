@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### clock-changes: steps back that are no clock change (2026-12-22)
+- **Fixed:** at a boot, the event log service writes the session before's last records after its own start. That order was
+  read as the clock set back with no change logged, and the session before as run fast. Such steps are now listed as
+  records written late, counted in `summary.steps_written_late`, and no longer mark other commands' times.
+- **Fixed:** a set-back logged after quiet minutes was not matched to its own step, which read as one no change logged.
+
 ### --clock-corrected: a virtual machine's measured last session is offered (2026-12-22)
 - **Fixed:** for a virtual disk inside another image, the offset measured at the guest's last shutdown was never offered
   beside the last session's times, though documented: it was looked for before it was worked out. It is offered now, and

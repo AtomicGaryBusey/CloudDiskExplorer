@@ -769,6 +769,8 @@ MAX_EVENTS_SHOWN = 8
 
 MAX_CLOCK_SESSIONS = 2000
 SESSION_OFFSET_AGREE_NS = 60 * 1_000_000_000    # corrections this close are one offset, for an estimate
+SERVICE_START_RECORDS = 3        # records the event log service writes at its start after 6005 (6013, the uptime)
+WRITTEN_LATE = "not a clock change: records written late at a boot"         # a step back that is only write order
 BOOT_EVENTS_NS = 300 * 1_000_000_000            # start events this close after a boot's first are that boot
 
 
