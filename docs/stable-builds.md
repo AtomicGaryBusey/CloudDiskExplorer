@@ -173,8 +173,15 @@ failed) and the Azure VM's Windows x64 (8,024 passed, 87 skipped, 0 failed): nam
 **Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): both checkouts at their tags,
 clean; `doctor` exit 0 and `server_info` at both commits, as that session reported.
 
+**Deployed** on Windows 11 x64 (the laptop) with its pair under the standing delegation (2026-12-22): both tags
+verified with the release key, `server_info` at both commits, not dirty, `doctor` 23 ok and 2 missing (aws, OpenZFS,
+as before), an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261222`
+with `mcp-stable-20261222b`.
+
 Known in it, fixed on `main` after it (`51938fdf`): `--clock-corrected` never offers the offset measured at a virtual
-machine's last shutdown, as documented; no time is wrong for it.
+machine's last shutdown, as documented; no time is wrong for it. `clock-changes` lists
+steps back "no change logged" at boots that are only the order the event log service writes in, and says the session
+before most likely ran fast (fixed after it, `88f2d4a5`).
 
 Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
 
