@@ -143,6 +143,35 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261222: 8ea58ddc (named 2026-12-22)
+
+The twentieth named build, the third of the daily rhythm, named on my own judgment under the owner's standing word of
+2026-12-19. 79 commits after `stable-20261221`:
+
+- **Fixed:** wildcard patterns with many stars no longer hang; a forged time in a ZFS label or an Ex01 header no
+  longer keeps the image from opening; times before 1970 and past 3001 are read on Windows as elsewhere.
+- **GUI:** the first accessibility audit's fixes (keyboard, 200% zoom, contrast themes, what a screen reader is told),
+  with `ACCESSIBILITY.md`.
+- **Analyses:** ZFS history's time, user and host; more deleted SQLite rows; desktop.ini's folder classes; the first of
+  the round r1224 asks.
+- **Inside:** `ops.py` split into a module per group of analyses, with no change of behaviour.
+- **Development:** the public release's documents, and `tools/package.py` (no package is published).
+
+Not in it, and on `main` after it: free-search and `carve --free-only` on NTFS, FAT and exFAT (`a9928b42`, `f353a9c7`,
+`182809bc`). Commit `8ea58ddc97406ce23079206113b04cb7fd472f8a`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 4,937 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 658 of 658 | 3.11 to 3.14: 191 passed each; locked and unpinned installs passed | 46 min |
+| Windows 11 x64, Azure VM (Credential Guard on; stock: no 7-Zip, a non-admin account) | 1 | `tools/ci.py run --jobs 5` | 4,927 passed, 0 failed, 0 errors, 58 skipped (the 53 of `stable-20261221`'s run and 5 of `tests/test_package.py`'s for macOS and Unix), 0 ResourceWarnings | 15 reports, all met or partly met | 658 of 658 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 78 min |
+
+**The first candidate, `dda88887`, failed on Windows x64** (3 tests) after it had passed on macOS: a far-future time
+stopped zfs-history, as Windows' `fromtimestamp` refuses times past January 3001, and two packaging tests met Windows'
+path order and separators. Fixed in `86b4cdc6`.
+
+Not verified: what no run covered (the cloud commands against live accounts); the GUI with a screen reader; the signed
+macOS package.
+
 ### stable-20261221: 04e5a866 (named 2026-12-21, tag object `7c28367e`)
 
 The nineteenth named build, the second of the daily rhythm, named on my own judgment under the owner's standing word
