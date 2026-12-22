@@ -171,6 +171,11 @@ skipped) and the Windows x64 laptop (7,892 passed, 87 skipped), 0 failed: named 
 object `11d8f9a0`), its record the MCP server's `docs/stable-builds.md` (`9285f61`). Its tier 2 is asked of RTX
 and the ZGX, and the pair is being deployed on the Mac by the MCP session.
 
+**Deployed** on Windows 11 x64 (the laptop) with its pair under the standing delegation (2026-12-21, about 17:35
+PST): both tags verified with the release key, `server_info` at `04e5a866` not dirty, `doctor` 23 ok and 2 missing,
+the MCP server connected, an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there:
+`stable-20261220`.
+
 Not verified: what no run covered (the cloud commands against live accounts).
 
 ### stable-20261220: 1872f0db (named 2026-12-20, tag object `dfe06c61`)
