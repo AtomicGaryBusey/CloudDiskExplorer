@@ -678,3 +678,25 @@ def test_a_files_time_out_of_range_is_said_and_the_run_goes_on(tmp_path, monkeyp
     out = list(result.rows)
     assert len(out) == 1 and out[0]["year_from"].startswith("the file's last-write time") and "low" not in out[0]["year_from"]
     assert any(n.startswith("/var/log/mail.err: its creation time is out of range (") for n in result.notes)
+
+
+def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch):
+    """The MCP server's round r1224: a boot writes hundreds of kernel lines; --no-kernel leaves them out, and the
+    summary counts them (kernel_left_out), so nothing is dropped unsaid."""
+    syslog = (b"Oct  5 11:05:40 web kernel: [    0.000000] Linux version 4.4.0\n"
+              b"Oct  5 11:05:41 web kernel: [    0.120000] ACPI: Core revision\n"
+              b"Oct  5 11:05:47 web sudo:    alice : TTY=pts/0 ; COMMAND=/usr/bin/vim\n")
+    contents = {"/var/log/syslog": syslog}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
+            ("/var/log", "/var", "log", "dir", 0, 3, 0), ("/var/log/syslog", "/var/log", "syslog", "file", len(syslog), 4, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    every = list(ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert [r["program"] for r in every] == ["kernel", "kernel", "sudo"]
+    quiet = ops.run_text_logs(session, types.SimpleNamespace(path=None, no_kernel=True), lambda m: None)
+    assert [r["program"] for r in quiet.rows] == ["sudo"] and quiet.summary["kernel_left_out"] == 2

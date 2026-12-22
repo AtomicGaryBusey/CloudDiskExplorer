@@ -509,6 +509,7 @@ def run_text_logs(session, opts, log) -> Result:
     index = session.index
     after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
     pattern = getattr(opts, "grep", None)
+    no_kernel = bool(getattr(opts, "no_kernel", False))
     if pattern and len(pattern) > MAX_GREP:
         raise SystemExit(f"--grep: at most {MAX_GREP} characters")
     try:
@@ -723,6 +724,11 @@ def run_text_logs(session, opts, log) -> Result:
                 if (after is not None or before is not None) and ln.time_ns is None:
                     continue
                 if after is not None and ln.time_ns < after or before is not None and ln.time_ns >= before:
+                    continue
+                # the kernel's own lines (a boot's hundreds of hardware lines) left out when asked, and counted, never
+                # dropped unsaid (the MCP server's round r1224)
+                if no_kernel and (ln.fields or {}).get("program") == "kernel":
+                    counts["kernel_left_out"] = counts.get("kernel_left_out", 0) + 1
                     continue
                 counts["shown"] += 1
                 f = ln.fields

@@ -288,7 +288,7 @@ text) had these already. Left:
   opt-in apply of the estimated offset where no correction is logged; system's guest_clock reconciled with it.
 - [ ] ext/Linux: a deleted inode's blocks now held by a live file, flagged; an inode with sha256 and no data_runs
   (where its bytes are); inline data against read_file's overlay whiteout; a per-name generations summary; text-logs
-  per address across access.log, auth.log, btmp and wtmp; kernel boot lines left out by an option.
+  per address across access.log, auth.log, btmp and wtmp; (done 2026-12-21: --no-kernel) kernel boot lines left out by an option.
 - [ ] Windows: SDelete renames in lifecycles (repeat); programs that ran with no Uninstall key; a hard_links column
   for deleted_as's long text; lifecycles under `under` following a parent folder's delete; duplicate 4624 rows said;
   RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures (repeat); Tor profile unused,

@@ -67,6 +67,7 @@ KINDS = {
     "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "preview": None, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "collapse": False, "group": False,
+                         "no_kernel": False,
                          "format": "csv",
                          "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
@@ -519,13 +520,14 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("collapse", "group"):
+            for key in ("collapse", "group", "no_kernel"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
             if body.get("collapse") is True and body.get("group") is True:
                 raise ApiError(400, "give collapse or group, not both", "bad_request")
             opts.update(path=strings("path"), grep=grep, after=text("after"), before=text("before"),
-                        collapse=body.get("collapse") is True, group=body.get("group") is True)
+                        collapse=body.get("collapse") is True, group=body.get("group") is True,
+                        no_kernel=body.get("no_kernel") is True)
         elif kind == "evtx":
             path = body.get("path")
             if isinstance(path, str):
