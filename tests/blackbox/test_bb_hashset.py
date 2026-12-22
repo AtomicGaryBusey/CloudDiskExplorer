@@ -13,7 +13,7 @@ import sqlite3
 
 import pytest
 
-from conftest import FIXTURES
+from conftest import COMMAND, FIXTURES
 
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
 VOL = "2"
@@ -26,11 +26,10 @@ def hashes(tmp_path_factory, multi_fs):
     against manifest.json's SHA-256."""
     import os
     import subprocess
-    import sys
     home = tmp_path_factory.mktemp("hash-src")
     env = dict(os.environ, CDEXP_CONFIG=str(home / "c"), CDEXP_CACHE=str(home / "k"))
     out = home / "out"
-    subprocess.run([sys.executable, "-m", "cdexp", "cp", "-v", VOL, "-o", str(out), "-r", "--no-streams",
+    subprocess.run([*COMMAND, "cp", "-v", VOL, "-o", str(out), "-r", "--no-streams",
                     str(multi_fs), "/"], env=env, check=True, capture_output=True)
     res = {}
     for path, sha in MANIFEST["files"].items():

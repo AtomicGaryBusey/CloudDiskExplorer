@@ -1,6 +1,7 @@
 """Fixtures of the black-box test set.
 
-cdexp is driven only as a program: `python -m cdexp ...` in a subprocess, with its own configuration
+cdexp is driven only as a program: `python -m cdexp ...` in a subprocess (or the program CDEXP_TEST_COMMAND names, as
+tools/package.py does with a packaged build), with its own configuration
 and cache folders (CDEXP_CONFIG, CDEXP_CACHE) in the test's tmp_path. Nothing here imports cdexp.
 Test inputs are unpacked from tests/fixtures/ into temporary folders, never changed in place.
 """
@@ -22,6 +23,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
+COMMAND = [os.environ["CDEXP_TEST_COMMAND"]] if os.environ.get("CDEXP_TEST_COMMAND") else [sys.executable, "-m", "cdexp"]
 
 
 @dataclass
@@ -58,14 +60,14 @@ class Cdexp:
         self.env["PYTHONIOENCODING"] = "utf-8"
 
     def __call__(self, *args, timeout: float = 120, input: bytes | None = None, cwd=None) -> Result:
-        argv = [sys.executable, "-m", "cdexp", *[str(a) for a in args]]
+        argv = [*COMMAND, *[str(a) for a in args]]
         p = subprocess.run(argv, env=self.env, capture_output=True, timeout=timeout, input=input,
                            cwd=cwd or self.home)
-        return Result(argv[3:], p.returncode, p.stdout, p.stderr)
+        return Result(argv[len(COMMAND):], p.returncode, p.stdout, p.stderr)
 
     def stream_sha256(self, *args, timeout: float = 180) -> tuple[str, int, int]:
         """Run cdexp and hash its stdout as it arrives (for multi-GiB reads): (sha256, bytes, rc)."""
-        argv = [sys.executable, "-m", "cdexp", *[str(a) for a in args]]
+        argv = [*COMMAND, *[str(a) for a in args]]
         h = hashlib.sha256()
         n = 0
         with subprocess.Popen(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

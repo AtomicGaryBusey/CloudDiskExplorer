@@ -84,9 +84,12 @@ An installed copy also leaves the Python package folder `cdexp` and a folder who
 `clouddiskexplorer-` and ends with `.dist-info` in `site-packages`. A source checkout has a `cdexp` folder and a
 `pyproject.toml` that names `CloudDiskExplorer`.
 
+A macOS installer package is planned and not published yet. It will install `/opt/clouddiskexplorer` and
+`/etc/paths.d/clouddiskexplorer`, with the package receipt `com.clouddiskexplorer.cdexp` (`pkgutil --pkgs` lists it).
+
 ### Processes
 
-cdexp is a Python program. There is no signed installer or packaged program yet, so the process is usually Python:
+cdexp is a Python program, so the process is usually Python:
 
 | System | What to look for |
 |---|---|

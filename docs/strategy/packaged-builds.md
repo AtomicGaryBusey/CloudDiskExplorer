@@ -1,7 +1,10 @@
 # Packaged builds: a plan
 
-A plan only (the owner's choice of 2026-12-04): nothing here is built yet, and the decisions it needs are listed at
-the end. It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
+A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are listed at the end.
+
+**Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
+arm64). Not built yet: its signing and notarization, the Windows and Linux packages. No package is published.
+ It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
 from the sources listed; check them again before buying.
 
 ## What a packaged build is
@@ -27,7 +30,7 @@ archives.
 ## How it is built
 
 1. A named stable build exists (tier 1 passed).
-2. `tools/release.py` gains a `package PLATFORM` step. It:
+2. `tools/package.py PLATFORM` (a tool of its own, not a step of `tools/release.py` as first planned):
    - unpacks the pinned interpreter, whose SHA-256 is pinned in the repository like a lock file;
    - installs the locked wheels into it, then the release's cdexp wheel;
    - runs `cdexp doctor` and the black-box tests against the installed copy;
@@ -103,7 +106,23 @@ The steps of a signed build, each one a command the owner starts:
 4. Submit it to Apple's notary service, wait for the answer, and staple the ticket.
 5. Check it as a user's Mac will: `spctl --assess --type install` and `pkgutil --check-signature`.
 
-Step 1 and an unsigned `.pkg` for testing can be built before the certificate exists.
+Step 1 and an unsigned `.pkg` for testing can be built before the certificate exists, and `tools/package.py` does it:
+
+- **What it installs:** `/opt/clouddiskexplorer` (the Python, the libraries, cdexp, two launchers) and one line in
+  `/etc/paths.d/clouddiskexplorer`, which puts the launchers on the PATH of new terminal windows. Not `/usr/local`,
+  whose folders Homebrew owns on Intel Macs. The package runs no script. On arm64 it is 75 MB, 193 MB installed.
+- **What is pinned:** the Python by SHA-256 (`release/interpreters.json`; its build is attested by its publisher), the
+  libraries by `requirements.lock`'s hashes, wheels only. pip and Tk are taken out.
+- **What it runs with:** Python's isolated mode (`-I`), so a user's own Python settings and packages don't load into
+  it.
+- **What the tool checks before it wraps the folder:** cdexp's version and commit, that cdexp loads from the package
+  even beside another copy, `cdexp doctor`, the black-box tests against the packaged program, that no file holds a path
+  of the build machine, that no link leads out, and that running cdexp changed none of its files.
+- **Not checked yet:** a real install on a Mac without cdexp, an upgrade over an older package, and macOS 13 to 26
+  (13.0 is the oldest version the package accepts).
+
+To remove an installed copy: `sudo rm -r /opt/clouddiskexplorer /etc/paths.d/clouddiskexplorer` and `sudo pkgutil
+--forget com.clouddiskexplorer.cdexp`. A user's saved disks and cache stay in their own folders.
 
 ## Order and effort
 
