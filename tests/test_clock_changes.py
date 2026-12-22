@@ -822,6 +822,9 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
     def change(n, old, new):
         return event(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
 
+    def audited(n, old, new):
+        return event(n, "Microsoft-Windows-Security-Auditing", 4616, new, {"PreviousTime": old, "NewTime": new})
+
     def started(n, when):
         return event(n, "Microsoft-Windows-Security-Auditing", 4608, when)
 
@@ -867,15 +870,16 @@ def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_p
                     at(15), stopped=False) is None
 
     # a change only the Security log has: even with the step back it left in the System log ...
-    def audited(n, old, new):
-        return event(n, "Microsoft-Windows-Security-Auditing", 4616, new, {"PreviousTime": old, "NewTime": new})
-
     # a change whose old time is not read: from its new one, however far it moved the clock
     unread = event(2, "Microsoft-Windows-Kernel-General", 1, at(13), {"NewTime": at(13)})
     assert measured([boot(1, at(12)), unread], at(15)) == ("13:00", -3)
     # a step back in the Security log's last session that an earlier session's change in the System log would explain
     earlier = [boot(1, at(8)), change(2, at(14), at(12)), boot(3, at(12, 1))]
     assert measured(earlier, at(15), other=[started(1, at(12, 1)), event(2, "x", 1, at(14)), event(3, "x", 1, at(12))]) is None
+    # ... or an earlier session's own change (the commit security review of f9df2095)
+    audit = [event(1, "x", 1, at(11, 59)), audited(2, at(14), at(12)), started(3, at(12, 1))]
+    assert measured(earlier, at(15), other=audit) == ("12:01", -3)
+    assert measured(earlier, at(15), other=audit + [event(4, "x", 1, at(14)), event(5, "x", 1, at(12))]) is None
     assert measured(earlier, at(15), other=[event(1, "x", 1, at(14)), event(2, "x", 1, at(12)), started(3, at(12, 1))]) == \
         ("12:01", -3)
     ran = [boot(1, at(12)), event(2, "Service Control Manager", 7036, at(14))]
@@ -1130,7 +1134,9 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
     day = 86_400 * 10**9
     records = [(1, 0), (2, day), (3, day), (4, 10**9), (5, day - 10**9)]
     assert winruns._written_late(Records(records), 3, [(2, day)], [(5, day - 10**9)]) == (5, day - 10**9)
-    assert winruns._written_late(Records(records[1:]), 2, [(2, day)], [(5, day - 10**9)]) is None
+    near = [(1, 0), (2, day), (3, day), (4, day - 150 * 10**9), (5, day - 100 * 10**9)]
+    assert winruns._written_late(Records(near), 3, [(2, day)], [near[4]]) == near[4]
+    assert winruns._written_late(Records(near[1:]), 2, [(2, day)], [near[4]]) is None
     # a start of the next boot's is not this one's
     rows, result = run(at(6, 21, 2, 45), "next", [_clock_record(5, "EventLog", 6005, at(5, 21, 50))])
     assert result.summary["steps_written_late"] == 0

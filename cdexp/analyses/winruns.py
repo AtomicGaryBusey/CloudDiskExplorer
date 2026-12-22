@@ -834,6 +834,7 @@ def run_clock_changes(session, opts, log) -> Result:
             # The steps onto a set-back's own record first, each its own change's: another step before it, to about the
             # same time, took the change and was explained by it (the commit security review of 2026-12-22)
             reserved = {}
+            last_start = max((r for r, _ in starts_seen.get(path, [])), default=-1)
             for (r1, t1), (r2, t2) in zip(ordered_rt, ordered_rt[1:]):
                 mine = own_change.get((path, r2)) if t1 - t2 > UNLOGGED_STEP_NS else None
                 if mine is not None and set_backs[mine][2] >= t1 and abs(set_backs[mine][0] - t2) <= UNLOGGED_STEP_NS:
@@ -882,8 +883,10 @@ def run_clock_changes(session, opts, log) -> Result:
                     continue
                 unlogged += explained is None      # every unexplained step counted, listed or not
                 resets.setdefault(path, []).append((r2, t2))        # whichever log explains it
-                # one the other log's change explains is that change's place, which can be in an earlier session
-                if explained is None or explained[0]["log"] != path:
+                # one the other log's change explains has that change's place, which can be in an earlier session, and
+                # so can a change of this log (the commit security review of f9df2095)
+                if explained is None or explained[0]["log"] != path or \
+                        (explained[0]["record"] or 0) <= last_start < r2:
                     unplaced.append((path, r2, "a step back in its records " + (
                         "no change explains" if explained is None else
                         f"as {explained[0]['source']} (record {explained[0]['record']}) set it"),
