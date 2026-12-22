@@ -171,7 +171,11 @@ code's layout; no result was wrong) and was dropped. Commit `07931d30e651e2f58b8
 | Windows 11 ARM64 (the RTX laptop) | 2 | (pending) | | | | | |
 
 **Its pair** is the MCP server's `cf67206`, whose tier 1 passed against this build on macOS (8,128 passed, 39 skipped, 0
-failed) and the Azure VM's Windows x64 (8,080 passed, 87 skipped, 0 failed).
+failed) and the Azure VM's Windows x64 (8,080 passed, 87 skipped, 0 failed): named `mcp-stable-20261222d` (tag object
+`5f546142`). Mind the letters: the MCP server's d goes with this c.
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): both checkouts at their tags,
+clean, and `server_info` at both commits, not dirty, as that session reported.
 
 Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
 

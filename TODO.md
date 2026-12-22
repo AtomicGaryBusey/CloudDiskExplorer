@@ -296,6 +296,14 @@ text) had these already. Left:
   9. exFAT's macOS-wrote basis words: low, writers covers most.
   10. mail's "PATH: None": a guard only, no field needed.
 
+## The documentation site's domutils advisories (found 2026-12-22)
+
+- [ ] Dependabot alerts 65 to 69 (one high, four medium): `domutils` up to 4.0.2 is slow, or runs out of stack, on deeply
+  nested pages. Only the documentation site's build uses it, on this project's own pages; cdexp and its GUI do not. There
+  is no fixed 3.x. An override to 4.1.2 was tried: the build fails (`adapter.isTag is not a function`, from css-select
+  5.2.2 under the search plugin's cheerio). Look again when cheerio, or `@easyops-cn/docusaurus-search-local`, takes
+  domutils 4.1; then compare the built site file by file, as for parse5.
+
 ## Port to dissect.cstruct 5 (found 2026-12-22)
 
 - [ ] Every dissect library is moving to cstruct 5 (pre-releases only so far; dissect.apfs #16, dissect.xfs #63 and
