@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### free-search and carve --free-only on NTFS, FAT and exFAT (2026-12-22)
+- **Added:** both read ext alone, and ext and NTFS. An exFAT volume whose allocation bitmap cannot be read is refused,
+  and a FAT cluster whose table entry was overwritten is searched, with a note.
+
 ### Times past the year 3000, and forged ones, on every platform (2026-12-22)
 - **Fixed:** a forged time in a ZFS label or an EnCase Ex01 header stopped the whole image from opening; the number is
   shown as it is now. On Windows, zfs-history, optical burns and PDF dates stopped on a time past January 3001, and

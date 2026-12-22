@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import bounded
 from .. import rawread
 from ..winpath import sqlite_path
-from ..ops import (FREE_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED, NONZERO_COLUMNS, Result, ZFS_HISTORY_COLUMNS, _ext_layout, _simple_result)
+from ..ops import (FREE_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED, NONZERO_COLUMNS, Result, ZFS_HISTORY_COLUMNS, _simple_result)
 
 
 YEAR_10000 = 253402300800          # the first second Python's dates do not reach
@@ -242,23 +242,26 @@ def run_nonzero_map(session, opts, log) -> Result:
 
 
 def run_free_search(session, opts, log) -> Result:
-    """A keyword search of an ext volume's free blocks only (freesearch.py)."""
+    """A keyword search of a volume's free blocks or clusters only (freesearch.py)."""
     from .. import freesearch
 
-    fs, layout, notes = _ext_layout(session, "free-search")
+    volume, disk, notes = session.volume, session.disk, []
     try:
         regex, names, longest = freesearch.compile_patterns(list(getattr(opts, "text", None) or []),
                                                             list(getattr(opts, "hex", None) or []),
                                                             bool(getattr(opts, "ignore_case", False)))
     except ValueError as exc:
         raise SystemExit(f"free-search: {exc}")
-    log("reading the block bitmaps")
-    runs = freesearch.ext_free_runs(layout, notes)
-    free = sum(count for _, count in runs) * layout.block_size
+    log("reading what the file system marks free")
+    try:
+        runs, block_of = freesearch.free_space(volume, notes)
+    except ValueError as exc:
+        raise SystemExit(f"free-search: {exc}")
+    fh = volume.fs.fh if volume.fs_type == "ext" else volume.fh
+    free = sum(length for _, length in runs)
     limit = getattr(opts, "max_bytes", None)
-    log(f"{free >> 20} MiB of free space in {len(runs)} runs (of {layout.block_count * layout.block_size >> 20} MiB); "
+    log(f"{free >> 20} MiB of free space in {len(runs)} runs; "
         f"reading {min(free, limit) >> 20 if limit else free >> 20} MiB")
-    volume, disk = session.volume, session.disk
     place = getattr(volume, "offset", None) if getattr(volume, "is_contiguous", False) else None
 
     def prefetch(pieces):
@@ -267,15 +270,16 @@ def run_free_search(session, opts, log) -> Result:
 
     def rows(result):
         count = 0
-        for hit in freesearch.search(fs.fh, runs, layout.block_size, regex, names, longest, prefetch, log,
+        for hit in freesearch.search(fh, runs, 1, regex, names, longest, prefetch, log,
                                      max_bytes=limit, notes=notes):
             count += 1
-            yield {**hit, "disk_offset": place + hit["offset"] if place is not None else None}
+            yield {**hit, "block": block_of(hit["offset"]), "disk_offset": place + hit["offset"] if place is not None else None}
         result.summary.update(hits=count, free_bytes=free, runs=len(runs))
-        result.notes.append(f"{count} hit(s) in the free blocks the block bitmaps give; offset is the volume's, "
+        result.notes.append(f"{count} hit(s) in the space the file system marks free; offset is the volume's, "
                             f"disk_offset the disk's; context shows the bytes around each hit as text, the hit in "
-                            f"brackets. What the free space held is not always a deleted file's: ext-deleted names "
-                            f"deleted files and their blocks, and owner says what holds an offset now")
+                            f"brackets. What the free space held is not always a deleted file's: "
+                            + ("ext-deleted names deleted files and their blocks, and " if volume.fs_type == "ext" else "")
+                            + "owner says what holds an offset now")
         result.notes.extend(notes)
 
     return _simple_result("free-search", FREE_SEARCH_COLUMNS, rows)

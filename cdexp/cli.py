@@ -4766,7 +4766,7 @@ def cmd_nonzero_map(args):
 
 
 def cmd_free_search(args):
-    """A keyword search of an ext volume's free blocks (see ops.run_free_search)."""
+    """A keyword search of a volume's free space (see ops.run_free_search)."""
     from . import ops
 
     session = Session(args)
@@ -8116,9 +8116,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
-    p = disk_command("free-search", cmd_free_search, "search an ext volume's free blocks only (what its block bitmaps "
-                                                     "mark unallocated, where deleted files' data stays) for text "
-                                                     "(UTF-8 and UTF-16LE) or bytes")
+    p = disk_command("free-search", cmd_free_search, "search a volume's free space only (ext, NTFS, FAT, exFAT: what "
+                                                     "the file system marks unallocated, where deleted files' data "
+                                                     "stays) for text (UTF-8 and UTF-16LE) or bytes")
     p.add_argument("--text", action="append", metavar="TEXT", help="text to find, as UTF-8 and UTF-16LE (repeatable)")
     p.add_argument("--hex", action="append", metavar="HEX", help="bytes to find, in hex (repeatable)")
     p.add_argument("-i", "--ignore-case", action="store_true", help="ASCII letters in any case")
@@ -8400,7 +8400,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--photorec", metavar="PATH", help="the photorec program (default: $CDEXP_PHOTOREC, or photorec "
                                                       "on the PATH)")
     p.add_argument("--free-only", action="store_true",
-                   help="with -v, carve only the volume's free space (ext's block bitmaps, NTFS's $Bitmap): the "
+                   help="with -v, carve only the volume's free space (ext, NTFS, FAT, exFAT): the "
                         "allocated space is given to PhotoRec as zeros, at the same offsets")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write the rows here instead of stdout")

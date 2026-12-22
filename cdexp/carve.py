@@ -254,20 +254,14 @@ def _kept(keep, size):
 
 
 def free_ranges(session, notes: list) -> list[tuple[int, int]]:
-    """The volume's free space as sorted (byte offset, length) ranges: ext's block bitmaps, NTFS's $Bitmap (the
-    readers free-search uses). Another file system: CarveError."""
+    """The volume's free space as sorted (byte offset, length) ranges (freesearch.free_space, which free-search uses).
+    A file system it does not read: CarveError."""
     from . import freesearch
 
-    volume = session.volume
-    if volume.fs_type == "ext":
-        from . import extdeleted
-        layout = extdeleted.Layout(volume.fs, notes)
-        unit, runs = layout.block_size, freesearch.ext_free_runs(layout, notes)
-    elif volume.fs_type == "ntfs":
-        runs, unit = freesearch.ntfs_free_runs(volume, notes)
-    else:
-        raise CarveError(f"--free-only reads free space on ext and NTFS volumes; this volume is {volume.fs_type}")
-    return [(start * unit, count * unit) for start, count in runs]
+    try:
+        return freesearch.free_space(session.volume, notes)[0]
+    except ValueError as exc:
+        raise CarveError(f"--free-only: {exc}") from None
 
 
 def run(session, opts, log, out_dir: Path):

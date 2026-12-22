@@ -320,15 +320,15 @@ def test_free_only_carves_the_free_space_and_maps_back_as_it_is(env, capsys, mon
     assert not (env / "out" / ".cdexp-carve-input.raw").exists()
 
 
-def test_free_only_needs_a_volume_of_ext_or_ntfs_and_gives_bytes(tmp_path, monkeypatch):
+def test_free_only_needs_a_file_system_whose_free_space_is_read_and_gives_bytes(tmp_path, monkeypatch):
     import types
 
     from cdexp import freesearch
 
-    with pytest.raises(carve.CarveError, match="ext and NTFS"):
-        carve.free_ranges(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="fat")), [])
+    with pytest.raises(carve.CarveError, match="ext, NTFS, FAT and exFAT volumes; this volume is refs"):
+        carve.free_ranges(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="refs", fs=None)), [])
     monkeypatch.setattr(freesearch, "ntfs_free_runs", lambda volume, notes: ([(2, 3), (10, 1)], 4096))
-    ntfs = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    ntfs = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=None))
     assert carve.free_ranges(ntfs, []) == [(8192, 12288), (40960, 4096)]
     # only the kept bytes are written; the rest is a hole that reads as zeros, at the same offsets
     data = bytes(range(256)) * 64                     # 16 KiB, no zeros run

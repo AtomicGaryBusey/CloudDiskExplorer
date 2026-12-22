@@ -98,7 +98,7 @@ KINDS = {
     "nonzero-map": (None, {"start": None, "min_run": None, "granularity": None, "max_runs": None, "live": False,
                            "format": "csv",
                            "output": None}),
-    "free-search": (None, {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
+    "free-search": (("ext", "ntfs", "fat", "exfat"), {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
     "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
                             "output": None}),

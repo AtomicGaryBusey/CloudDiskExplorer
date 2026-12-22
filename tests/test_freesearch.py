@@ -95,8 +95,8 @@ def test_windows_split_a_long_run_and_still_find_a_match_across(planted, monkeyp
 
 
 def test_other_file_systems_are_refused():
-    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
-    with pytest.raises(SystemExit, match="ext2, ext3 and ext4"):
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="refs", fs=None), disk=None)
+    with pytest.raises(SystemExit, match="ext, NTFS, FAT and exFAT volumes; this volume is refs"):
         ops.run_free_search(session, types.SimpleNamespace(text=["x"], hex=[], ignore_case=False, max_bytes=None),
                             lambda m: None)
 
@@ -239,3 +239,96 @@ def test_a_pattern_that_matches_zeros_reads_everything():
     want = list(freesearch.search(io.BytesIO(data), [(0, 6)], 4096, regex, names, longest))
     assert got == want and len(got) == 2048 and fh.bytes_read >= len(data)
     assert not any("not read" in n for n in notes)
+
+
+@pytest.fixture
+def opened(tmp_path, monkeypatch):
+    """Opens a fixture image, changed first by `change(bytearray)` if given: a cli.Session on its first volume."""
+    import argparse
+
+    import fixturecopy
+
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+
+    def make(name, change=None):
+        image = tmp_path / f"{len(list(tmp_path.iterdir()))}-{name.removesuffix('.gz')}"
+        fixturecopy.gunzip(name, image)
+        if change:
+            with open(image, "r+b") as fh:
+                change(fh)
+        return cli.Session(argparse.Namespace(disk=str(image), volume="auto", rebuild=False))
+    return make
+
+
+def _hits(session, text):
+    opts = types.SimpleNamespace(text=[text], hex=[], ignore_case=False, max_bytes=None)
+    result = ops.run_free_search(session, opts, lambda m: None)
+    return list(result.rows), result
+
+
+@pytest.mark.parametrize("name, kind", [("ntfs-meta.img.gz", "ntfs"), ("fat32-test.img.gz", "fat"), ("exfat.img.gz", "exfat")])
+def test_ntfs_fat_and_exfat_free_space(opened, name, kind):
+    """The free ranges hold none of the live files' data (found in the image by its bytes, not by cdexp's extents),
+    and a phrase is found in free clusters, over a cluster's edge too, and never in a live file's."""
+    from cdexp import files
+
+    session = opened(name)
+    volume = session.volume
+    assert volume.fs_type == kind
+    ranges, block_of = freesearch.free_space(volume, [])
+    assert ranges == sorted(ranges) and all(a + n < b for (a, n), (b, _) in zip(ranges, ranges[1:]))
+    volume.fh.seek(0)
+    raw = volume.fh.read(volume.size)
+    free = [(a, a + n) for a, n in ranges]
+    assert 0 < sum(b - a for a, b in free) < volume.size and free[-1][1] <= volume.size
+    placed = []
+    for row in session.index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND size >= 20"):
+        piece = b"".join(files.stream(volume, session.disk, row))[:4096]
+        if len(set(piece)) > 5 and raw.count(piece) == 1:
+            placed.append(raw.index(piece))
+    assert placed and not any(a <= at < b for at in placed for a, b in free), placed
+
+    unit = volume.fs.cluster_size
+    start, end = next((a, b) for a, b in free if b - a >= 4 * unit)
+    inside, across, live = start + 10, start + 2 * unit - 5, placed[0]
+
+    def plant(fh):
+        for at in (inside, across, live):
+            fh.seek(volume.offset + at)
+            fh.write(SECRET.encode())
+    hits, result = _hits(opened(name, plant), SECRET)
+    assert [h["offset"] for h in hits] == [inside, across]
+    assert [h["block"] for h in hits] == [block_of(start), block_of(start) + 1]
+    assert [h["disk_offset"] for h in hits] == [volume.offset + inside, volume.offset + across]
+    assert not any("ext-deleted" in n for n in result.notes)
+
+
+def test_a_fat_entry_overwritten_is_searched_and_an_exfat_bitmap_not_read_is_refused(opened):
+    import struct
+
+    from cdexp import fatdeleted
+
+    session = opened("fat32-test.img.gz")
+    volume, fs = session.volume, session.volume.fs
+    cluster = next(c for c in fatdeleted.free_clusters(fs) if c > 100)
+    fat = volume.offset + fs.bpb.BPB_RsvdSecCnt * fs.sector_size
+    copies, size = fs.bpb.BPB_NumFATs, (fs.bpb.BPB_FATSz16 or fs.bpb_ext.BPB_FATSz32) * fs.sector_size
+    at = fatdeleted.cluster_offset(fs, cluster)
+
+    def overwrite(fh):
+        for copy in range(copies):
+            fh.seek(fat + copy * size + 4 * cluster)
+            fh.write(struct.pack("<I", 0x0ABCDEF0))
+        fh.seek(volume.offset + at)
+        fh.write(SECRET.encode())
+    hits, result = _hits(opened("fat32-test.img.gz", overwrite), SECRET)
+    assert [h["offset"] for h in hits] == [at] and hits[0]["block"] == cluster
+    assert any(n.startswith("1 clusters whose FAT entry was overwritten") for n in result.notes)
+
+    session = opened("exfat.img.gz")
+    session.volume.fs._bitmap_at = None
+    with pytest.raises(SystemExit, match="allocation bitmap cannot be read: what is free is not known"):
+        _hits(session, SECRET)

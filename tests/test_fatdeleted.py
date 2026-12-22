@@ -640,9 +640,9 @@ def test_a_wiped_root_with_no_orphans_says_recovery_is_unlikely(env, windows, tm
     err = _err(capsysbinary)
     assert "recovery by directory is unlikely here: the root names nothing" in err
     assert "3 FAT entries are overwritten" in err and "`cdexp carve` (PhotoRec) carves them on the command line" in err
-    # the MCP server's round r1212: through the API there is no carver; the note says what to do there, and no longer
-    # points at free-search, which reads ext alone
-    assert "through the GUI's API, which has no carver" in err and "free-search" not in err
+    # the MCP server's round r1212: through the API there is no carver; the note says what to do there:
+    # free-search, which reads FAT since 2026-12-22
+    assert "through the GUI's API, which has no carver" in err and "free-search looks in it" in err
 
 
 def test_a_name_starting_with_0xe5_is_checked_as_stored():

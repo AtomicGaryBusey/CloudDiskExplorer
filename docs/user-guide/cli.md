@@ -4548,8 +4548,8 @@ file carving images. PhotoRec is installed apart (it comes with TestDisk: `brew 
 cdexp carve DISK [-v LABEL] --out DIR [--types jpg,png,gif,bmp,tif] [--photorec PATH] [--free-only] [--format csv|json] [-o FILE]
 ```
 
-`--free-only` (with `-v`) carves only the volume's free space, as its file system says: ext's block bitmaps and
-NTFS's `$Bitmap`, as `free-search` reads them (another file system is refused). PhotoRec is given the volume with only
+`--free-only` (with `-v`) carves only the volume's free space, as its file system says, on ext,
+NTFS, FAT and exFAT, as [`free-search`](#free-search) reads it (another file system is refused). PhotoRec is given the volume with only
 the free runs copied and the allocated space as zeros, at the same offsets, so a carved file's runs are the volume's
 as they are; one that ran on into allocated space has zeros there, not the allocated file's bytes (a note says so;
 `summary.free_bytes` and `free_runs`).
@@ -5702,16 +5702,16 @@ unwritten block, a wiped one and a file's own zeros read alike.
 
 ### free-search
 
-Search an ext volume's free space only: the blocks its block bitmaps mark unallocated, where a deleted file's data
-stays until it is written over.
+Search a volume's free space only, where a deleted file's data stays until it is written over: on ext what the block
+bitmaps mark free, on NTFS `$Bitmap`, on exFAT the allocation bitmap, on FAT the file allocation table.
 
 ```
 cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--max-bytes N] [--format csv|json] [-o FILE] DISK
 ```
 
 `--text` is searched as UTF-8 and as UTF-16LE (repeatable); `-i` matches ASCII letters in any case; `--hex` gives
-bytes. One row per hit: `offset` (the volume's), `disk_offset` (where the volume lies in one piece), `block`,
-`pattern`, `encoding`, and `context`, the bytes around it as text with the hit in brackets. A string that runs from one
+bytes. One row per hit: `offset` (the volume's), `disk_offset` (where the volume lies in one piece), `block` (the
+block's or cluster's number), `pattern`, `encoding`, and `context`, the bytes around it as text with the hit in brackets. A string that runs from one
 free block into the next is found; one that continues into a block in use is found where it starts. At most 10,000
 hits; `--max-bytes` searches only the first N bytes of free space. Free space is read 64 MiB at a time, and after
 each the progress line says how much of it is read, at what speed, and about how long the rest will take at that
@@ -5719,6 +5719,8 @@ speed (`read 128 of 2048 MiB of free space (35.2 MiB/s, about 55 s left)`): a fi
 64 MiB. In the GUI and its API a cancelled search keeps the hits found before the cancel, said to be partial.
 ext2, ext3 and ext4: a block group whose bitmap
 was never written (BLOCK_UNINIT) is free but for its own bitmaps and inode table.
+FAT: a cluster whose table entry was overwritten with a value no FAT holds is searched too, and a note counts them.
+exFAT: a volume whose bitmap cannot be read is refused, as what is free is not known. Another file system is refused.
 
 The free space is read in 64 MiB windows, each fetched in parallel, and its size is logged before the search
 starts. Blocks the image never stored (a VHD, VHDX, qcow2 or VMDK block never written, a hole of a sparse local file where the

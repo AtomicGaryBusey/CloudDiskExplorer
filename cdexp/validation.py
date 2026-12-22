@@ -404,9 +404,9 @@ FUNCTIONS: list[Function] = [
     ),
     Function(
         "search", "Content search: YARA rules and free-space search", "yara, free-search",
-        "YARA rules over the volume's files (yara-x), with each match's offsets; a text or byte search of an ext "
-        "volume's free blocks only, in UTF-8 and UTF-16LE",
-        "YARA's own rule engine (yara-x's); free-search on file systems other than ext; volumes larger than the "
+        "YARA rules over the volume's files (yara-x), with each match's offsets; a text or byte search of a "
+        "volume's free space only (ext, NTFS, FAT, exFAT), in UTF-8 and UTF-16LE",
+        "YARA's own rule engine (yara-x's); free-search's hits on NTFS, FAT and exFAT (its own tests cover them); volumes larger than the "
         "fixtures",
         "files written with known contents and rules matching some of them; an ext volume with a phrase planted in "
         "free blocks (one across a block edge, one in UTF-16LE) and in a live file's block",

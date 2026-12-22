@@ -318,7 +318,8 @@ text) had these already. Left:
 
 ## Asked by the MCP server, queued (r1222 scored: open now)
 
-- [ ] A volume's free-cluster ranges as runs (FAT, exFAT, NTFS; ext and others where a bitmap is read), as a route or a
+- [ ] (2026-12-22: free-search and `carve --free-only` read NTFS, FAT and exFAT too; the ranges themselves, for the
+  server's own search, if free-search does not do) A volume's free-cluster ranges as runs (FAT, exFAT, NTFS; ext and others where a bitmap is read), as a route or a
   `nonzero-map` option, for its search_bytes to walk the way it walks recovered runs: search over free space only
   (r1220 DL r3 item 10). Asked 2026-12-19.
 

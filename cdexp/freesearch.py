@@ -8,6 +8,10 @@ whose bitmap was never written (BLOCK_UNINIT) holds no data: its blocks are free
 the layout places (bitmaps, inode table) and which is left out; its backup superblock and descriptors, if any, are
 searched like free blocks.
 
+NTFS: $Bitmap. exFAT: the allocation bitmap; a volume whose bitmap cannot be read is refused, never "no hits". FAT:
+the file allocation table kept current; a cluster whose entry was overwritten with a value no FAT holds is searched
+too, as nothing says it is in use, and a note counts them.
+
 Patterns: text, as UTF-8 and as UTF-16LE (Windows' own), with --ignore-case for ASCII letters; or bytes in hex.
 Each hit is its volume offset, block, disk offset (where the volume lies in one piece), the pattern and encoding,
 and the bytes around it as text.
@@ -109,6 +113,63 @@ def ntfs_free_runs(volume, notes: list) -> tuple[list[tuple[int, int]], int]:
     if len(bitmap) * 8 < clusters:
         notes.append("$Bitmap is shorter than the volume: the clusters past it are not searched")
     return [(start, count) for start, count in runs], cluster
+
+
+FILE_SYSTEMS = ("ext", "ntfs", "fat", "exfat")
+
+
+def _merged(units) -> list[tuple[int, int]]:
+    """(first, count) of each run in `units`, numbers in ascending order."""
+    runs: list[list[int]] = []
+    for unit in units:
+        if runs and runs[-1][0] + runs[-1][1] == unit:
+            runs[-1][1] += 1
+        else:
+            runs.append([unit, 1])
+    return [(first, count) for first, count in runs]
+
+
+def free_space(volume, notes: list) -> tuple[list[tuple[int, int]], object]:
+    """The volume's free space as sorted (byte offset, length) ranges, and a function giving the number of the block or
+    cluster at an offset. ValueError for a file system whose free space is not read here, or one that cannot be."""
+    fs, kind = volume.fs, volume.fs_type
+    if kind == "ext":
+        from . import extdeleted
+
+        layout = extdeleted.Layout(fs, notes)
+        runs, unit, base, first = ext_free_runs(layout, notes), layout.block_size, 0, 0
+    elif kind == "ntfs":
+        (runs, unit), base, first = ntfs_free_runs(volume, notes), 0, 0
+    elif kind == "exfat":
+        if not fs.has_bitmap():
+            raise ValueError("this exFAT volume's allocation bitmap cannot be read: what is free is not known")
+        runs = _merged(c for c in range(2, fs.cluster_count + 2) if fs.is_free(c))
+        unit, base, first = fs.cluster_size, fs.heap, 2
+    elif kind == "fat":
+        from . import fatdeleted
+
+        seen = overwritten = 0
+
+        def free():
+            nonlocal seen, overwritten
+            for cluster, value in fatdeleted._entries(fs):
+                seen += 1
+                if value == 0:
+                    yield cluster
+                elif fatdeleted._impossible(fs, value):
+                    overwritten += 1
+                    yield cluster
+        runs = _merged(free())
+        unit, base, first = fs.cluster_size, fatdeleted.cluster_offset(fs, 2), 2
+        if overwritten:
+            notes.append(f"{overwritten} clusters whose FAT entry was overwritten (a value no FAT holds) are taken as free: "
+                         f"nothing says they are in use")
+        if (missing := fatdeleted.data_clusters(fs) - 2 - seen) > 0:
+            notes.append(f"the FAT is shorter than the data area: its last {missing} clusters are not taken as free")
+    else:
+        raise ValueError(f"free space is read on ext, NTFS, FAT and exFAT volumes; this volume is {kind}")
+    return ([(base + (start - first) * unit, count * unit) for start, count in runs],
+            lambda offset: first + (offset - base) // unit)
 
 
 def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> tuple[re.Pattern, dict, int]:

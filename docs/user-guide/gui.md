@@ -656,7 +656,7 @@ cancelled). The volume must be indexed.
 | Linux ▸ Packages… | [`packages`](cli.md#packages), its options as there | CSV, JSON |
 | Linux ▸ Web applications… | [`webapps`](cli.md#webapps), its options as there | CSV, JSON |
 | Linux ▸ XFS log… (XFS) | [`xfs-log`](cli.md#xfs-log), its options as there | CSV, JSON |
-| Linux ▸ Search free space… | [`free-search`](cli.md#free-search), its options as there | CSV, JSON |
+| Any volume ▸ Search free space… (ext, NTFS, FAT, exFAT) | [`free-search`](cli.md#free-search), its options as there | CSV, JSON |
 | Linux ▸ Deleted ReiserFS files… (ReiserFS) | [`reiserfs-deleted`](cli.md#reiserfs-deleted), its options as there | CSV, JSON |
 | Linux ▸ Deleted F2FS files… (F2FS) | [`f2fs-deleted`](cli.md#f2fs-deleted), its options as there | CSV, JSON |
 | Any volume ▸ Hash sets… | [`hashset`](cli.md#hashset), its options as there | CSV, JSON |

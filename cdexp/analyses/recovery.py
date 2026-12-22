@@ -216,13 +216,13 @@ def run_fat_orphans(session, opts, log) -> Result:
             if stats.get("impossible"):
                 why.append(f"{stats['impossible']} FAT entries are overwritten, so even where clusters were chained "
                            f"the chain is gone")
-            # Not a bare "`carve`": it is a command of the CLI only, no analysis of the GUI or its API, and
-            # free-search reads ext alone (the MCP server's round r1212: the hint led its agents nowhere on FAT)
+            # Not a bare "`carve`": it is a command of the CLI only, no analysis of the GUI or its API (the MCP
+            # server's round r1212); free-search reads FAT since 2026-12-22
             result.notes.append("recovery by directory is unlikely here: " + "; ".join(why) + ". Files may still be "
                                 "in the free space with no name or folder, found only by their contents: `cdexp carve` "
                                 "(PhotoRec) carves them on the command line; through the GUI's API, which has no "
-                                "carver, search the volume's bytes for a file type's signature and export the range "
-                                "found")
+                                "carver, free-search looks in it for text or a file type's signature (hex): export the "
+                                "range found")
             result.summary["recovery_unlikely"] = True
         if stats.get("continued"):
             result.notes.append(f"{stats['continued']} orphaned directories fill their first cluster: the free clusters "
