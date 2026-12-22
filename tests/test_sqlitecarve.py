@@ -443,3 +443,72 @@ def test_a_utf16_database_is_read_in_its_own_encoding(tmp_path):
         assert [(r.values["host"], r.values["user"]) for r in records if r.state == "live"] == [("ftp.example.com", "jdoe")]
         assert f"queue.sqlite3: its text is {said}, as its header says" in notes
     assert sqlitecarve.TEXT_ENCODING.get() == "utf-8"          # set for that read only
+
+
+def _deleted_beside_free_space(tmp_path, rows: int, sizes_changed_by: int = 0) -> tuple[bytes, list]:
+    """A database whose last `rows` rows were deleted, last first, as SQLite 3.40.1 leaves it: each cell, joined to the
+    page's unallocated space, has a freeblock header (0, its size) over its first four bytes. SQLite 3.51.0 writes no
+    header there, so the bytes are put in here: the two versions' pages differ in nothing else (compared 2026-12-21)."""
+    db = sqlite3.connect(tmp_path / "last.db", isolation_level=None)
+    db.execute("PRAGMA secure_delete = OFF")
+    db.execute("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT)")
+    for i in range(1, 6):
+        db.execute("INSERT INTO people VALUES (?, ?, ?)", (i, f"person-{i}", f"the note of person {i} " + "x" * i))
+    data = (tmp_path / "last.db").read_bytes()
+    size = int.from_bytes(data[16:18], "big")
+    page = data[size:2 * size]
+    cells = [int.from_bytes(page[8 + 2 * k:10 + 2 * k], "big") for k in range(5)]      # each row's cell, the last lowest
+    for i in range(5, 5 - rows, -1):
+        db.execute("DELETE FROM people WHERE id = ?", (i,))
+    db.close()
+    data = bytearray((tmp_path / "last.db").read_bytes())
+    for k in range(4, 4 - rows, -1):
+        length = cells[k - 1] - cells[k] + sizes_changed_by
+        data[size + cells[k]:size + cells[k] + 4] = b"\0\0" + length.to_bytes(2, "big")
+    return bytes(data), [f"person-{i}" for i in range(5, 5 - rows, -1)]
+
+
+@pytest.mark.parametrize("rows", [1, 2, 4])
+def test_rows_deleted_beside_the_pages_free_space_are_recovered(tmp_path, rows):
+    """Found building the Linux package (2026-12-21): a row deleted beside a page's unallocated space joins it, and
+    SQLite 3.40.1 first writes a freeblock header over its first four bytes. On no freeblock chain, and with its own
+    header broken, it was lost: the last row written, the likeliest to matter."""
+    data, deleted = _deleted_beside_free_space(tmp_path, rows)
+    _, records = sqlitecarve.read(data, None, "last.db", [])
+    found = [r for r in records if r.table == "people"]
+    assert [r.values["name"] for r in found if r.state == "deleted"] == deleted
+    assert [r.values["name"] for r in found if r.state == "live"] == [f"person-{i}" for i in range(1, 6 - rows)]
+    last = next(r for r in found if r.state == "deleted")
+    assert last.values["note"].startswith("the note of person 5 ") and last.values["id"] is None and last.rowid is None
+    assert any("its rowid is lost" in n for n in last.notes)
+
+
+@pytest.mark.parametrize("off", [-3, 5, 20])
+def test_a_size_that_does_not_fit_the_record_is_no_freeblock_header(tmp_path, off):
+    """In unallocated space no chain names the freeblock, so the size in its header has to be the record's: four bytes
+    that only look like a header make no row."""
+    data, _ = _deleted_beside_free_space(tmp_path, 1, sizes_changed_by=off)
+    _, records = sqlitecarve.read(data, None, "last.db", [])
+    assert not [r for r in records if r.table == "people" and r.state == "deleted" and not
+                any("cut" in n for n in r.notes)]
+
+
+def test_a_file_made_of_freeblock_headers_is_bounded_and_says_so(tmp_path, monkeypatch):
+    """Found with the rows above: each table was tried in full at each byte that could be a freeblock header, so a
+    64 KiB page of them took 22 s, and 32 MiB of free space are carved. The tries are counted for the whole file."""
+    data, deleted = _deleted_beside_free_space(tmp_path, 1)
+    size = int.from_bytes(data[16:18], "big")
+    page = b"\x0d" + bytes(7) + (b"\0\0\0\x40" + b"\x01\x1d\x1d\x1d" * 2) * (size // 12)      # typed as a row, and none
+    hostile = bytearray(data[:2 * size] + page[:size] * 30)
+    hostile[28:32] = (32).to_bytes(4, "big")                                                   # the header's page count
+    monkeypatch.setattr(sqlitecarve, "MAX_HEADER_TRIES", 3000)
+    decoded, real = [], sqlitecarve._decode_body
+    monkeypatch.setattr(sqlitecarve, "_decode_body", lambda *a, **k: decoded.append(1) or real(*a, **k))
+    notes = []
+    _, records = sqlitecarve.read(bytes(hostile), None, "last.db", notes)
+    assert any("after 3000 tries" in n for n in notes)
+    assert len(decoded) < 3000
+    assert deleted[0] in {r.values.get("name") for r in records if r.state == "deleted"}       # found before the limit
+    notes = []
+    sqlitecarve.read(data, None, "last.db", notes)
+    assert not any("tries" in n for n in notes)                                                # not said of a plain file

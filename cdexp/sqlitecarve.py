@@ -36,6 +36,8 @@ MAX_RECORDS = 1_000_000
 MAX_COLUMNS = 128
 MAX_TABLES = 64                 # tables a schema gives that are carved for (the most columns first)
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
+MAX_HEADER_TRIES = 4_000_000    # tables tried on freeblock headers, per database (DECODE_COST for a full decode)
+DECODE_COST = 16
 MAX_SCHEMA_BYTES = 32 << 20     # bytes searched for the schema (sqlite_master records, CREATE TABLE text)
 MAX_SQL = 8192                  # characters of a CREATE TABLE statement parsed
 MAX_TREE_STEPS = 1_000_000      # child pointers followed walking the b-trees
@@ -354,44 +356,80 @@ def _freeblocks(page: bytes, header_offset: int) -> list[tuple[int, int]]:
     return spans
 
 
-def _freeblock_record(page: bytes, at: int, table: Table, limit: int) -> tuple[dict, int, list] | None:
+def _freeblock_header(page: bytes, at: int, limit: int) -> int:
+    """The end of the freeblock whose header is at `at`, or 0 when those four bytes are none: the next freeblock's
+    offset, 0 or past this one, and a size that holds a record and stays before `limit`."""
+    if at + 6 > limit:
+        return 0
+    following, end = page[at] << 8 | page[at + 1], at + (page[at + 2] << 8 | page[at + 3])
+    return end if at + 6 <= end <= limit and (not following or end <= following < len(page)) else 0
+
+
+def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries: list,
+                      exact: bool) -> tuple[Table, dict, int, list] | None:
     """A deleted cell at `at` whose first four bytes SQLite wrote over with a freeblock header (the next freeblock's
     offset, this one's size: [the SQLite file format] 1.6), read from the serial types that follow. Those four bytes
     held the payload length, the rowid and the header's first bytes; with one-byte varints, the header length and
     the first serial type. The record is read where what was lost is known: the header length alone (a rowid of two
     bytes or more), or that and the first column's type when the first column is the rowid alias (always NULL in the
-    record). Only inside a freeblock on the page's chain (`limit` is its end), and only for a table with a text
-    column, whose values confirm the record (numbers alone match anywhere). Found by the black-box tests
-    (tests/blackbox, finding 3): every deleted row but the last one written was lost."""
-    if at + 6 > limit or "text" not in table.kinds:
-        return None
-    following, size = struct.unpack_from(">HH", page, at)
-    if size < 6 or at + size > limit or (following and not at + size <= following < len(page)):
-        return None
-    end = at + size
-    attempts = []
-    if table.alias == 0:
-        attempts.append((len(table.columns) - 1, [0], "the first column (the rowid alias) taken as NULL, as SQLite "
-                                                       "stores it"))
-    attempts.append((len(table.columns), [], None))
-    for count, lost, why in attempts:
-        serials, cursor = list(lost), at + 4
+    record). `end` is the freeblock's (_freeblock_header). Only for a table with a text column, whose values confirm
+    the record (numbers alone match anywhere), and with `exact` (in unallocated space, where no chain names the
+    freeblock) only when _fits_its_freeblock confirms it too. Found by the black-box tests (tests/blackbox, finding
+    3): every deleted row but the last one written was lost.
+
+    The serial types are read once, not per table, and values only for a table they fit; `tries` ([tables left to
+    try]) bounds the rest: a page made of freeblock headers took 22 s, and 32 MiB of them are carved."""
+    widest = max((len(t.columns) for t in tables), default=0)
+    after, cursor = [], at + 4                  # (serial type, the offset after it), as many as the widest table has
+    while len(after) < widest and cursor < end:
         try:
-            for _ in range(count):
-                serial, cursor = varint(page, cursor)
-                serials.append(serial)
+            serial, cursor = varint(page, cursor)
         except IndexError:
+            break
+        after.append((serial, cursor))
+    tries[0] -= 8
+    if not any(serial >= 15 and serial % 2 for serial, _ in after):
+        return None                             # no text of any length: no table's record (_plausible)
+    for table in tables:
+        if "text" not in table.kinds:
             continue
-        if cursor >= end:
-            continue
-        decoded = _decode_body(page, serials, cursor, table, end)
-        if decoded is None or not _plausible(decoded[0], table):
-            continue
-        values, after, notes = decoded
-        notes = [f"its first 4 bytes are a freeblock header SQLite wrote when it was deleted: its rowid is lost"
-                 + (f"; {why}" if why else "")] + notes
-        return values, after, notes
+        attempts = [([], None)]
+        if table.alias == 0:
+            attempts.insert(0, ([0], "the first column (the rowid alias) taken as NULL, as SQLite stores it"))
+        for lost, why in attempts:
+            count = len(table.columns) - len(lost)
+            tries[0] -= 1
+            if tries[0] <= 0:
+                return None
+            if not 0 < count <= len(after) or after[count - 1][1] >= end:
+                continue
+            serials = lost + [serial for serial, _ in after[:count]]
+            if not all(map(_allowed, table.kinds, serials)):
+                continue
+            tries[0] -= DECODE_COST
+            decoded = _decode_body(page, serials, after[count - 1][1], table, end)
+            if decoded is None or not _plausible(decoded[0], table):
+                continue
+            values, stop, notes = decoded
+            if exact and not _fits_its_freeblock(page, at, stop):
+                continue
+            notes = [f"its first 4 bytes are a freeblock header SQLite wrote when it was deleted: its rowid is lost"
+                     + (f"; {why}" if why else "")] + notes
+            return table, values, stop, notes
     return None
+
+
+def _fits_its_freeblock(page: bytes, at: int, after: int) -> bool:
+    """Whether the freeblock header at `at` gives the size of the record that ends at `after`: exactly, or with what
+    is left made of further freed cells SQLite joined to it, each with its own header, and up to 3 bytes of
+    fragments. In unallocated space no chain vouches for a freeblock, so its size must."""
+    end = at + struct.unpack_from(">H", page, at + 2)[0]
+    while end - after > 3:
+        size = struct.unpack_from(">H", page, after + 2)[0]
+        if size < 4:
+            return False
+        after += size
+    return 0 <= end - after
 
 
 def _rowid_before(page: bytes, at: int, record_end: int) -> int | None:
@@ -444,7 +482,8 @@ def _plausible(values: dict, table: Table) -> bool:
     return not texts or any(isinstance(v, str) and v.strip() for v in texts)
 
 
-def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None):
+def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
+                 tries: list | None = None):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
     cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
     other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
@@ -485,25 +524,31 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     for table in tables:
         by_count.setdefault(len(table.columns), []).append(table)
     widest = max(by_count, default=0)
-    freed = _freeblocks(page, header_offset) if page[header_offset] == 0x0D else []
+    if tries is None:
+        tries = [MAX_HEADER_TRIES]
+    freed, content = [], 0
+    if page[header_offset] == 0x0D:
+        freed = _freeblocks(page, header_offset)
+        # where the cells begin; from the pointer array to there is unallocated. A cell deleted beside it joins it,
+        # and SQLite (3.40.1 does, 3.51.0 does not) first writes a freeblock header over its first four bytes
+        content = min(struct.unpack_from(">H", page, header_offset + 5)[0] or 65536, len(page))
     while at < len(page) - 2:
         if any(start <= at < end for start, end in live_spans):
             at = next(end for start, end in live_spans if start <= at < end)
             continue
         inside = next((end for start, end in freed if start <= at < end), None) if freed else None
-        if inside is not None:
-            hit = None
-            for table in tables:
-                hit = _freeblock_record(page, at, table, inside)
-                if hit is not None:
-                    values, end, notes = hit
-                    if table.alias is not None:
-                        values[table.columns[table.alias]] = None
-                    yield values, table, None, False, at, notes
-                    found += 1
-                    at = end
-                    break
+        # a freeblock header by its own four bytes, on the page's chain or left in unallocated space: looked at once
+        # per offset, before any table is tried (pages of zeros, and of anything, are carved byte by byte)
+        freeblock_end = _freeblock_header(page, at, content if inside is None else inside) if tries[0] > 0 else 0
+        if freeblock_end:
+            hit = _freeblock_record(page, at, freeblock_end, tables, tries, exact=inside is None)
             if hit is not None:
+                table, values, stop, notes = hit
+                if table.alias is not None:
+                    values[table.columns[table.alias]] = None
+                yield values, table, None, False, at, notes
+                found += 1
+                at = stop
                 continue
         count = _serial_count(page, at, widest)
         for table in by_count.get(count, ()):      # only tables with as many columns as the header has types
@@ -737,13 +782,13 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if len(ordered) > MAX_TABLES:
         notes.append(f"{len(ordered)} tables: the {MAX_TABLES} with the most columns are read")
         ordered = ordered[:MAX_TABLES]
-    budget = [MAX_CARVED]
+    budget, tries = [MAX_CARVED], [MAX_HEADER_TRIES]
     records: list[Record] = []
     seen = {}
     for i, (where, number, page) in enumerate(versions):
         for values, table, rowid, live, offset, cut in page_records(page, number, ordered,
                                                                     header_offset=100 if number == 1 else 0,
-                                                                    budget=budget):
+                                                                    budget=budget, tries=tries):
             if not live or (newest[number] == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
@@ -760,6 +805,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 return list(tables.values()), records
             seen[key] = (rank, len(records))
             records.append(Record(table.name, values, rowid, state, where, offset, cut))
+    if tries[0] <= 0:
+        notes.append(f"{name}: free space that looks like freed cells over and over: after {MAX_HEADER_TRIES} tries, deleted "
+                     f"records whose own header SQLite wrote over were no longer looked for")
     if budget[0] <= 0:
         notes.append(f"{name}: more than {MAX_CARVED >> 20} MiB of free space; the rest was not searched for deleted "
                      f"records")
