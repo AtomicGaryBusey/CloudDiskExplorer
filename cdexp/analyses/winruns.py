@@ -6,9 +6,12 @@ from .. import ops as _ops
 
 from .. import cli
 from collections import Counter
+import itertools
 import bisect
 import re
 from ..ops import (BOOT_EVENTS_NS, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, _csv_line, _jsonl, _ns_text, _simple_result)
+
+SECOND_RECORD = "logon, second record"     # of a logon with two sessions (evtx.second_of_logon)
 
 
 def _windows_path(path: str | None) -> tuple[str | None, str] | None:
@@ -604,7 +607,7 @@ def run_clock_changes(session, opts, log) -> Result:
     def rows(result):
         import bisect
 
-        found = large = seconds = 0
+        found = large = 0
         capped = False
         changes: list = []
         events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
@@ -625,16 +628,12 @@ def run_clock_changes(session, opts, log) -> Result:
             # ones that show a stretch run again, and a stretch would read as not run again (the commit security review)
             written[row["path"]] = [(rec.record, ns(rec.time_created)) for rec in records
                                     if rec.time_created is not None]
-            before = None
-            for rec in records:
+            for rec, _, second in evtx.with_linked_logon(records):
                 key = ((rec.provider or "").lower(), rec.event_id)
-                second, before = evtx.second_of_logon(rec, before), rec     # one logon's second record: not a logon more
-                if second:
-                    seconds += rec.time_created is not None
-                elif key in WINDOW_EVENTS and rec.time_created is not None:
+                if key in WINDOW_EVENTS and rec.time_created is not None:
                     if len(events) < _ops.MAX_WINDOW_EVENTS:
-                        events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id, row["path"],
-                                       rec.record))
+                        events.append((ns(rec.time_created), SECOND_RECORD if second else WINDOW_EVENTS[key],
+                                       rec.event_id, row["path"], rec.record))
                     else:
                         capped = True
                 source = wanted.get(key)
@@ -1102,6 +1101,8 @@ def run_clock_changes(session, opts, log) -> Result:
             result.notes.append(f"{len(merged)} change(s) logged by both logs (old and new times within "
                                 f"{CLOCK_SAME_NS // 1_000_000_000} s): both rows kept, each naming the other in also_in "
                                 f"(summary.changes_distinct counts them once); compare their process and account")
+        # a logon's second record is listed as one, and not counted as a logon more: how many are among the first N
+        seconds = [0, *itertools.accumulate(e[1] == SECOND_RECORD for e in events)]
         spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:
@@ -1111,15 +1112,19 @@ def run_clock_changes(session, opts, log) -> Result:
                     spans.append((start, end))
                     shown = "; ".join(f"{what} ({event_id}) at {_ns_text(at)}" for at, what, event_id, *_ in
                                       events[start:min(end, start + MAX_EVENTS_SHOWN)])
-                    change["events_in_window"] = f"{end - start}: {shown}" + (
+                    again_in = seconds[end] - seconds[start]
+                    change["events_in_window"] = f"{end - start - again_in}" + (
+                        f" (and {again_in} second record(s) of a logon)" if again_in else "") + f": {shown}" + (
                         "; ..." if end - start > MAX_EVENTS_SHOWN else "")
             yield change
         for step_row, _, _ in steps:       # after the logged changes: inferred from record order, said as such
             yield step_row
-        flagged, reach = 0, 0
+        flagged = second_records = reach = 0
         for start, end in sorted(spans):  # the union of the windows' index ranges
             if end > reach:
-                flagged += end - max(start, reach)
+                twice = seconds[end] - seconds[max(start, reach)]
+                second_records += twice
+                flagged += end - max(start, reach) - twice
                 reach = end
         result.summary.update(changes=found, large=large, logs=len(logs), events_in_windows=flagged)
         if capped:
@@ -1131,8 +1136,9 @@ def run_clock_changes(session, opts, log) -> Result:
                                 f"such an event may come from before or after the change; set forward, it never "
                                 f"showed them, so the event was logged on the clock before the change, or, where "
                                 f"already_past_old counts records, in an earlier session on the right clock"
-                                + (f". A logon Windows logged twice, for its two sessions, counts once ({seconds} second "
-                                   f"record(s) in these logs; evtx's linked_logon)" if seconds else ""))
+                                + (f". A logon Windows logged twice, for its two sessions, counts once ({second_records} "
+                                   f"second record(s) in these windows, listed as such; evtx's linked_logon)"
+                                   if second_records else ""))
         if large:
             result.notes.append("wrong_since, for a clock set back: when it had gone fast, if the change set it right: "
                                 "the last boot logged before it, or the last large change before it (an inference). "

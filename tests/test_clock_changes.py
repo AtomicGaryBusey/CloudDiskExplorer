@@ -93,10 +93,12 @@ def test_a_logon_with_two_records_is_one_event_in_a_jumps_window(monkeypatch):
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
     row = next(r for r in result.rows if r["events_in_window"])
-    assert row["events_in_window"].startswith("3: ") and row["events_in_window"].count("logon (4624)") == 3
+    assert row["events_in_window"].startswith("3 (and 2 second record(s) of a logon): ")
+    assert row["events_in_window"].count("logon (4624)") == 3
+    assert row["events_in_window"].count("logon, second record (4624)") == 2           # listed, never left out
     list(result.rows)
     assert result.summary["events_in_windows"] == 3
-    assert any("counts once (2 second record(s)" in n for n in result.notes)
+    assert any("counts once (2 second record(s) in these windows" in n for n in result.notes)
 
 
 def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):

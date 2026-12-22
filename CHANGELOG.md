@@ -7,6 +7,8 @@
 
 ### clock-changes: a logon with two records is one event (2026-12-22)
 - **Fixed:** `events_in_window` and `summary.events_in_windows` counted both 4624 records of a logon with two sessions.
+  The second is listed as `logon, second record` and counted apart. Two records are one logon only where their numbers
+  follow, their account, type and process agree, and each names the other (or, before Windows 10, the times are equal).
 
 ### evtx: the two records of one logon name each other (r1224, 2026-12-22)
 - **Added:** a `linked_logon` column. Windows can give one logon two sessions, as it does an administrator's, and logs a

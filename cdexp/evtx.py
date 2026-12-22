@@ -19,6 +19,7 @@ Read from the evidence as bytes; nothing here writes.
 from __future__ import annotations
 
 import datetime
+import itertools
 import re
 import struct
 import zlib
@@ -622,26 +623,36 @@ def _logon_session(record: Record | None) -> dict | None:
     return {k: v for k, v in record.data.items() if isinstance(k, str)} if isinstance(record.data, dict) else None
 
 
-def _same_logon(record: Record, fields: dict, other: Record | None) -> bool:
-    """Whether the record next to a 4624 that has no TargetLinkedLogonId field is the other session of its logon:
-    the next record number and the same time, account, logon type and process, with a logon ID of its own. Seen so
-    for all 12 pairs of a real Windows 7 log, and for no other two logons in it."""
-    beside = _logon_session(other)
-    if beside is None or beside.get("TargetLinkedLogonId") is not None or record.time_created is None \
-            or record.time_created != other.time_created or None in (record.record, other.record) \
-            or abs(record.record - other.record) != 1:
+LINKED_WITHIN = datetime.timedelta(seconds=2)       # two sessions of one logon: 12 to 38 microseconds apart where seen
+
+
+def second_of_logon(record: Record, before: Record | None) -> bool:
+    """Whether `record` is the second 4624 of the logon whose first is `before`, the record read just before it. The
+    next record number and the same account, logon type and process, with a logon ID of its own; then each naming the
+    other (TargetLinkedLogonId, Windows 10 and later), or, where neither has that field, the very same time. Strict,
+    as the fields are the log's and a log can be edited: one record naming another is not a pair (the commit security
+    review). Seen so for all 12 pairs of a real Windows 7 log, and for no other two logons in it."""
+    fields, first = _logon_session(record), _logon_session(before)
+    if fields is None or first is None or None in (record.record, before.record, record.time_created,
+                                                   before.time_created) or record.record != before.record + 1:
         return False
-    ours, theirs = _given(fields.get("TargetLogonId")), _given(beside.get("TargetLogonId"))
-    return ours is not None and theirs is not None and ours != theirs and all(
-        _given(fields.get(name)) is not None and fields.get(name) == beside.get(name)
-        for name in ("TargetUserName", "TargetDomainName", "LogonType", "ProcessId"))
+    own, other = _given(fields.get("TargetLogonId")), _given(first.get("TargetLogonId"))
+    if own is None or other is None or own == other or not all(
+            _given(fields.get(name)) is not None and fields.get(name) == first.get(name)
+            for name in ("TargetUserName", "TargetDomainName", "LogonType", "ProcessId")):
+        return False
+    names, named = _given(fields.get("TargetLinkedLogonId")), _given(first.get("TargetLinkedLogonId"))
+    if names is None and named is None:
+        return record.time_created == before.time_created
+    return names == other and named == own and abs(record.time_created - before.time_created) <= LINKED_WITHIN
 
 
 def linked_logon(record: Record, before: Record | None, after: Record | None) -> str | None:
     """For a 4624 that is one of the two records of one logon, the other one: Windows can give one logon two
     sessions, one elevated and one not (an administrator's, for one), and logs each (the MCP server's round r1224: every logon was there twice, and
     nothing said why). Windows 10 and later name the other session (TargetLinkedLogonId, "0x0" for none); before
-    that it is told from the records beside it, and said to be. `before` and `after`: the records read next to it."""
+    that it is told from the records beside it, and said to be. `before` or `after`: the record that
+    makes the pair with it, as with_linked_logon found (second_of_logon)."""
     fields = _logon_session(record)
     if fields is None:
         return None
@@ -659,30 +670,23 @@ def linked_logon(record: Record, before: Record | None, after: Record | None) ->
         return f"logon ID {named}" + (f", record {beside}" if beside is not None else "") + \
             f" (named by this record's TargetLinkedLogonId{kind})"
     for other in (before, after):
-        if _same_logon(record, fields, other):
+        if other is not None:
             return (f"logon ID {_given(other.data.get('TargetLogonId'))}, record {other.record} (likely: the next "
                     f"record, with the same time, account, type and process)")
     return None
 
 
-def second_of_logon(record: Record, before: Record | None) -> bool:
-    """Whether `record` is a 4624 for the same logon as the record read just before it (linked_logon)."""
-    fields, first = _logon_session(record), _logon_session(before)
-    if fields is None or first is None:
-        return False
-    named = _given(fields.get("TargetLinkedLogonId"))
-    return named == _given(first.get("TargetLogonId")) if named is not None else _same_logon(record, fields, before)
-
-
 def with_linked_logon(records):
-    """(record, linked_logon of it) of each record, in order, holding one record back to see the one after it."""
+    """(record, linked_logon of it, whether it is the second record of its logon) of each record, in order, holding
+    one back to see the one after it. A record is in one pair at most: three alike in a row are a pair and another."""
     before = held = None
-    for record in records:
+    second = False
+    for record in itertools.chain(records, [None]):
         if held is not None:
-            yield held, linked_logon(held, before, record)
+            follows = not second and record is not None and second_of_logon(record, held)
+            yield held, linked_logon(held, before if second else None, record if follows else None), second
+            second = follows
         before, held = held, record
-    if held is not None:
-        yield held, linked_logon(held, before, None)
 
 
 def _security_4624(fields: dict) -> str | None:

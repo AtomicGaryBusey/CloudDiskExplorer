@@ -3237,7 +3237,8 @@ jumped forward 674 s on 2015-03-23 and 2,640 s on 2015-03-25: a guest resumed wi
 6005, 6006, 6008, 1074, Kernel-General 12 and 13, Kernel-Power 41) logged with times between a large jump's old and
 new time: set back, the clock ran those times twice, so such an event may come from before or after the change; set
 forward, it never showed them. On the Data Leakage PC, the 2.8 days setup set back hold 172 of them. A logon
-Windows logged twice, for its two sessions (`evtx`'s `linked_logon`), is one event here.
+Windows logged twice, for its two sessions (`evtx`'s `linked_logon`), counts as one event; its
+second record is still listed, as `logon, second record`.
 
 `wrong_since`, for a clock set back, is when it had gone fast if the change set it right: the last boot logged before
 the change (a clock set wrong at boot from the hardware clock), or the last large change before it. This is an

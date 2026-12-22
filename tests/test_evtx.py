@@ -842,7 +842,7 @@ def test_the_two_records_of_one_logon_name_each_other():
                                    time_created=at)
 
     def linked(*records):
-        return [text for _, text in evtx.with_linked_logon(iter(records))]
+        return [text for _, text, _ in evtx.with_linked_logon(iter(records))]
 
     seven = linked(rec(122, "0x3e7", event_id=4648), rec(123, "0x3be29"), rec(124, "0x3db0a"), rec(125, "0x3be29",
                                                                                                 event_id=4672))
@@ -861,6 +861,16 @@ def test_the_two_records_of_one_logon_name_each_other():
         "logon ID 0x159be1, record 474 (named by this record's TargetLinkedLogonId; this one is elevated)",
         "logon ID 0x159bc3, record 473 (named by this record's TargetLinkedLogonId; this one is not elevated)"]
     assert linked(ten[0]) == ["logon ID 0x159be1 (named by this record's TargetLinkedLogonId; this one is elevated)"]
+    # the pair is strict and one to one (the commit security review): a log can be edited
+    alike = [rec(n, hex(n)) for n in range(1, 5)]
+    assert [s for *_, s in evtx.with_linked_logon(iter(alike[:3]))] == [False, True, False]
+    assert [s for *_, s in evtx.with_linked_logon(iter(alike))] == [False, True, False, True]
+    assert linked(*alike[:3])[2] is None
+    for wrong in ({"TargetLinkedLogonId": "0x7"}, {"ProcessId": "0x1"}, {"TargetUserName": "x"}, {"at": when +
+                  datetime.timedelta(seconds=3)}, {"TargetLogonId": "0x159bc3"}):
+        other = rec(474, "0x159be1", **{"TargetLinkedLogonId": "0x159bc3", **wrong})
+        assert not any(s for *_, s in evtx.with_linked_logon(iter((ten[0], other)))), wrong
+    assert not evtx.second_of_logon(rec(3, "0xb", TargetLinkedLogonId="0xa"), rec(2, "0xa"))      # named one way only
     # Windows 10's own word that a logon has no other session stands, whatever is beside it
     assert linked(rec(1, "0x1", TargetLinkedLogonId="0x0"), rec(2, "0x2", TargetLinkedLogonId="0x0")) == [None, None]
     assert linked(rec(1, "0x1", TargetLinkedLogonId="x")) == [None] and linked() == []
@@ -873,7 +883,7 @@ def test_evtx_rows_say_the_linked_logon_whatever_the_filter(tmp_path, monkeypatc
 
     base = datetime.datetime(2021, 4, 25, 17, 57, 17, tzinfo=datetime.timezone.utc)
     pair = [dataclasses.replace(_rec("Microsoft-Windows-Security-Auditing", 4624, {
-        "TargetUserName": "John", "TargetLogonId": own, "TargetLinkedLogonId": other}), record=n, time_created=at)
+        "TargetUserName": "John", "TargetDomainName": "PC", "LogonType": 2, "ProcessId": "0x15f0", "TargetLogonId": own, "TargetLinkedLogonId": other}), record=n, time_created=at)
         for n, own, other, at in ((473, "0xa", "0xb", base), (474, "0xb", "0xa", base + datetime.timedelta(seconds=2)))]
     monkeypatch.setattr(evtx, "read", lambda data, told: iter(pair))
     session = _session(tmp_path, monkeypatch, {"/Logs/Security.evtx": b"x"})

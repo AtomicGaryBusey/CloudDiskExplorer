@@ -248,7 +248,7 @@ def run_evtx(session, opts, log) -> Result:
             adapters: list = []             # (ns, device) of this log's latest Tcpip 4201s, for Dhcp 1007's adapter
             own = {"file": path, "records": 0, "shown": 0}
             per_file.append(own)
-            for rec, linked in evtx.with_linked_logon(records):
+            for rec, linked, _ in evtx.with_linked_logon(records):
                 counts["records"] += 1
                 own["records"] += 1
                 counts["recovered"] += rec.recovered is not None
