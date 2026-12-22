@@ -1288,13 +1288,12 @@ def diff_order(a, b) -> dict:
 TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}
 
 
-def measured_session(session, log=lambda message: None, changes=None) -> dict | None:
-    """For an inner image (a virtual disk inside another source) whose guest logged a boot and recorded a shutdown:
-    the last session, from that boot (or from the last time the clock was set in it: before that it ran on another
-    clock) to the shutdown, and guest_clock's offset for it (the guest's ShutdownTime less
-    the host file's last write). An anchor for that one session, offered beside its times, never applied (the
-    owner's choice of 2026-12-17, on the MCP server's round r1217). None otherwise. `changes`: a clock-changes
-    Result whose rows were read, to read none again."""
+def guest_clock_session(session, log=lambda message: None, changes=None) -> dict | None:
+    """For an inner image (a virtual disk inside another source) whose guest recorded a shutdown: guest_clock's offset
+    for it (the guest's ShutdownTime less the host file's last write), and the times it stands for: the last session,
+    from its boot (or from the last time the clock was set in it: before that it ran on another clock) to the
+    shutdown. `not_offered` says why where it stands for none. None where there is no such offset. `changes`: a
+    clock-changes Result whose rows were read, to read none again."""
     from . import winsys
 
     source = getattr(session, "source", None)
@@ -1310,26 +1309,39 @@ def measured_session(session, log=lambda message: None, changes=None) -> dict | 
     except Exception:
         return None
     anchor = cli.guest_clock(shutdown, outer)
+    if anchor is None:
+        return None
     start = last.get("clock_set") or last.get("boot")
     start = cli._when(start) if start else None
-    if anchor is None or start is None:
-        return None
     # ShutdownTime is the last clean shutdown's: the last session's only where the log has that shutdown in it (not
     # after a crash, or in an image of a running machine), and one clock's only where every setting of the clock has
     # its place (the commit security review of 51938fdf)
     logged = cli._when(last["shutdown_logged"]) if last.get("shutdown_logged") else None
-    why = (f"the clock was set in it by a change only another log has: {last['clock_set_elsewhere']}"
+    why = ("the logs have no boot to start it from" if start is None else
+           f"the clock was set in it by a change only another log has: {last['clock_set_elsewhere']}"
            if last.get("clock_set_elsewhere") else
            f"a log is not there or was not read whole, so a clock change in it can be missing: {', '.join(last['logs_not_read_whole'])}"
            if last.get("logs_not_read_whole") else
            "the log has no shutdown at the SYSTEM hive's ShutdownTime after its last start and clock change (a crash, "
            "or a machine imaged running)" if logged is None or abs(logged - int(shutdown)) > SHUTDOWN_AGREE_NS else
            "it starts after its own shutdown" if not start < int(shutdown) else None)
-    if why:
-        log(f"the guest clock's offset at its last shutdown is not offered for the last session: {why}")
+    return {"offset_seconds": anchor["offset_seconds"], "guest_shutdown": _ns_text(int(shutdown)),
+            "host_modified": _ns_text(int(anchor["host_modified"])), "host_file": anchor["host_file"],
+            "from": None if why else _ns_text(start), "until": None if why else _ns_text(int(shutdown)),
+            "not_offered": why, "_from": start, "_until": int(shutdown)}
+
+
+def measured_session(session, log=lambda message: None, changes=None) -> dict | None:
+    """guest_clock_session's offset and the times it stands for: an anchor for that one session, offered beside its
+    times, never applied (the owner's choice of 2026-12-17, on the MCP server's round r1217). None otherwise."""
+    clock = guest_clock_session(session, log, changes)
+    if clock is None:
         return None
-    return {"from": start, "until": int(shutdown), "offset_ns": anchor["offset_seconds"] * 10**9,
-            "said": f"guest_clock: {anchor['offset_seconds']:+d} s at the shutdown, against {anchor['host_file']}"}
+    if clock["not_offered"]:
+        log(f"the guest clock's offset at its last shutdown is not offered for the last session: {clock['not_offered']}")
+        return None
+    return {"from": clock["_from"], "until": clock["_until"], "offset_ns": clock["offset_seconds"] * 10**9,
+            "said": f"guest_clock: {clock['offset_seconds']:+d} s at the shutdown, against {clock['host_file']}"}
 
 
 def measured_note(measured: dict | None, ns) -> str | None:

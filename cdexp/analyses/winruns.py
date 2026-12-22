@@ -1366,13 +1366,33 @@ def run_clock_changes(session, opts, log) -> Result:
         result.notes.extend(problems)
 
     result = _simple_result("clock-changes", CLOCK_COLUMNS, rows)
-    if asked:
+    # an analysis asked for (the internal readers pass no options), of a virtual disk inside another image
+    guest = opts is not None and str(getattr(session, "source", None) or "").startswith("inner:")
+    if asked or guest:
         read = result.rows
 
         def then_checked():
             kept = list(read)
             # before the last row is given, so that a reader of the rows alone has them too
             done = Result("clock-changes", [], kept, {}, result.summary)
+            try:
+                clock = _ops.guest_clock_session(session, log, done) if guest else None
+            except (Exception, SystemExit) as exc:      # the rows are read: kept, whatever this meets
+                clock = None
+                result.notes.append(f"guest clock: not read: {cli._printable(str(exc))[:200] or type(exc).__name__}")
+            if clock:
+                # what `system` gives as guest_clock, beside the session it stands for (the MCP server's round r1224:
+                # the two were given apart, and read as contradicting each other)
+                result.summary["guest_clock"] = {k: v for k, v in clock.items() if not k.startswith("_")}
+                result.notes.insert(0, f"guest clock: {clock['offset_seconds']:+d} s against the host at the last "
+                                       f"shutdown, {clock['guest_shutdown']} (system's guest_clock): " + (
+                                           f"it stands for no session's times: {clock['not_offered']}"
+                                           if clock["not_offered"] else
+                                           f"for times from {clock['from']} to then only; a session before can have "
+                                           f"another offset: see summary.sessions"))
+            if not asked:
+                yield from kept
+                return
             try:
                 checked = _ops.check_times(session, asked, done, log)
             except (Exception, SystemExit) as exc:      # the rows are read: kept, whatever the check meets

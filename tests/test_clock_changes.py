@@ -1529,3 +1529,41 @@ def test_a_log_read_past_its_header_was_read_whole(monkeypatch, tmp_path):
             result = ops.run_clock_changes(session, None, lambda m: None)
             list(result.rows)
         assert bool(result.summary["logs_not_read_whole"]) == partly
+
+
+def test_clock_changes_gives_the_guest_clock_with_the_times_it_stands_for(monkeypatch, tmp_path):
+    """The MCP server's round r1224: `system` gave guest_clock and clock-changes gave the sessions, apart, and the two
+    were read as contradicting each other. The one's offset is in the other now, with its session, or why it has none."""
+    from cdexp import winsys
+
+    def at(hour, minute=0):
+        return datetime.datetime(2012, 7, 12, hour, minute, tzinfo=UTC)
+    audit = [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4608, at(16))]
+    records = [_clock_record(1, "EventLog", 6005, at(16)), _clock_record(2, "EventLog", 6006, at(17))]
+    down = cli._when("2012-07-12T17:00:00Z")
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": down}])
+    monkeypatch.setattr(cli, "outer_modified", lambda source: {"modified": down + 3 * 10**9, "volume": "0",
+                                                                "path": "/VM.vmdk", "fs_type": "ntfs"})
+
+    def run(folder, records, source="inner:usb:/VM.vmdk", opts=types.SimpleNamespace()):
+        (tmp_path / folder).mkdir()
+        session = _clock_session(monkeypatch, tmp_path / folder, {"System": records, "Security": audit})
+        session.source, session.disk = source, None
+        result = ops.run_clock_changes(session, opts, lambda m: None)
+        list(result.rows)
+        return result.summary.get("guest_clock"), [n for n in result.notes if n.startswith("guest clock:")]
+    clock, (note,) = run("a", records)
+    assert (clock["offset_seconds"], clock["from"][11:19], clock["until"][11:19]) == (-3, "16:00:00", "17:00:00")
+    assert clock["not_offered"] is None and not any(k.startswith("_") for k in clock)
+    assert "-3 s against the host" in note and "for times from 2012-07-12T16:00:00" in note
+    # a crash, or a machine imaged running: the offset is given, and stands for nothing
+    clock, (note,) = run("b", records[:1])
+    assert clock["offset_seconds"] == -3 and clock["from"] is None and clock["until"] is None
+    assert "no shutdown" in clock["not_offered"] and "stands for no session's times" in note
+    # a disk that is not inside another, and the internal readers, which ask for nothing
+    assert run("c", records, source="/images/a.E01") == (None, []) and run("d", records, opts=None) == (None, [])
+
+    def failing(source):
+        raise SystemExit("gone")
+    monkeypatch.setattr(cli, "outer_modified", failing)
+    assert run("e", records) == (None, ["guest clock: not read: gone"])

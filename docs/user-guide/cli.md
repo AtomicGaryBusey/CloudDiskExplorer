@@ -3306,7 +3306,9 @@ that may fall in it (`clock_set_elsewhere`), the logs not there, not read, or re
 guest clock measures at the shutdown holds from there on, and `--clock-corrected` offers it beside times from there to the
 shutdown. It is not offered, and the messages say why, where that log has no shutdown at the SYSTEM hive's `ShutdownTime`
 (the machine crashed later, or was imaged running), where `clock_set_elsewhere` names a change, or where a log is not
-there or was not read whole.
+there or was not read whole. `summary.guest_clock`, and one of the first messages, give that offset with the times it stands
+for: `offset_seconds` (the guest's clock less the host's), `guest_shutdown`, `host_modified`, `host_file`, `from` and
+`until`, or, where it stands for no session's times, the reason in `not_offered`.
 
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
 time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a

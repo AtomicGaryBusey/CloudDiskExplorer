@@ -300,7 +300,7 @@ text) had these already. Left:
 
 - [ ] clock-changes: (done 2026-12-22: `--check-time`; its field in the GUI's dialog is open) which given times a wrong clock
   wrote; (done 2026-12-22: most were records written late) boot-time unlogged steps; a line per activity window; an
-  opt-in apply of the estimated offset where no correction is logged; system's guest_clock reconciled with it.
+  opt-in apply of the estimated offset where no correction is logged; (done 2026-12-22: summary.guest_clock) system's guest_clock reconciled with it.
 - [ ] ext/Linux: (done 2026-12-22: held_now_by) a deleted inode's blocks now held by a live file, flagged; (done
   2026-12-22: data_runs of inline data) an inode with sha256 and no data_runs; (answered 2026-12-22: a symlink's target, both
   readings right; shown better on the MCP side) inline data against read_file's overlay whiteout; a per-name generations summary; text-logs

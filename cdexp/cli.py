@@ -4313,7 +4313,8 @@ def guest_clock(shutdown_ns, outer: dict | None) -> dict | None:
                      " by that much, if the file was last written at that shutdown (a later write by the host makes "
                      "the guest look behind; check clock-changes for corrections it logged). It measures the last "
                      "session only: an earlier one can have run off and been set right at its next boot, and a small "
-                     "offset here says nothing of it (clock-changes' verdicts and steps back no change logged)"
+                     "offset here says nothing of it (clock-changes' summary.guest_clock says which times it stands for, and "
+                     "summary.sessions the other sessions)"
                      + ("; the host's time is a FAT or exFAT volume's or an archive member's (a ZIP's), which can be "
                         "its writer's local clock with no zone: the offset may include that zone" if local else ""))}
 
