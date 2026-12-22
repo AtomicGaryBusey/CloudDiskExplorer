@@ -1137,10 +1137,21 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
             raise AssertionError("walked from the start, for each boot of the log")
     day = 86_400 * 10**9
     records = [(1, 0), (2, day), (3, day), (4, 10**9), (5, day - 10**9)]
-    assert winruns._written_late(Records(records), 3, [(2, day)], [(5, day - 10**9)]) == (5, day - 10**9)
+    assert winruns._written_late(Records(records), 3, [(2, day)], [(5, day - 10**9)]) == (5, day - 10**9, True)
     near = [(1, 0), (2, day), (3, day), (4, day - 150 * 10**9), (5, day - 100 * 10**9)]
-    assert winruns._written_late(Records(near), 3, [(2, day)], [near[4]]) == near[4]
-    assert winruns._written_late(Records(near[1:]), 2, [(2, day)], [near[4]]) is None
+    assert winruns._written_late(Records(near), 3, [(2, day)], [near[4]]) == (*near[4], True)
+    assert winruns._written_late(Records(near[1:]), 2, [(2, day)], [near[4]]) == (*near[4], False)
+    # such a step is counted, but says nothing of any other time (the Data Leakage PC's records of 2010, from the
+    # installed image, made every time read as one on a clock four years fast)
+    (tmp_path / "first").mkdir()
+    records = [_clock_record(2, "EventLog", 6005, at(6, 21, 2, 58)),
+               _clock_record(3, "Microsoft-Windows-Kernel-General", 13, datetime.datetime(2010, 11, 21, tzinfo=UTC)),
+               _clock_record(4, "Microsoft-Windows-Kernel-General", 12, at(6, 21, 2, 45))]
+    session = _clock_session(monkeypatch, tmp_path / "first", {"System": records})
+    result = ops.run_clock_changes(session, None, lambda m: None)
+    assert [r["source"] for r in result.rows] == [ops.BEFORE_FIRST_BOOT]
+    assert result.summary["unlogged_steps"] == 1 and result.summary["steps_written_late"] == 0
+    assert result.summary["inferred_windows"] == [] and ops.clock_windows(session) == []
     # a start of the next boot's is not this one's
     rows, result = run(at(6, 21, 2, 45), "next", [_clock_record(5, "EventLog", 6005, at(5, 21, 50))])
     assert result.summary["steps_written_late"] == 0
@@ -1281,9 +1292,11 @@ def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
                boot(6, at(6, 12)), plain(7, at(6, 13)),
                boot(8, at(8, 12)), plain(9, at(8, 14)), plain(10, at(8, 13))]
 
-    def run(records, times, folder):
+    audit = {"Security": [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4608, at(2, 19))]}
+
+    def run(records, times, folder, other=audit):
         (tmp_path / folder).mkdir()
-        session = _clock_session(monkeypatch, tmp_path / folder, {"System": records})
+        session = _clock_session(monkeypatch, tmp_path / folder, {"System": records, **other})
         result = ops.run_clock_changes(session, types.SimpleNamespace(check_times=times), lambda m: None)
         rows = list(result.rows)
         assert len(rows) == len(list(ops.run_clock_changes(session, None, lambda m: None).rows))
@@ -1311,6 +1324,30 @@ def test_given_times_are_judged_by_the_same_rules(monkeypatch, tmp_path):
     monkeypatch.setattr(ops, "measured_session", lambda session, log=None, changes=None: None)
     (none,) = run([boot(1, at(2, 19)), plain(2, at(2, 20))], asked[:1], "c")[1]
     assert none["verdict"] == "no_wrong_clock_shown" and "not proof" in none["note"]
+    # the commit security review of bc64b126: a clock set forward, by a change that dates the slow clock or not
+    right = [boot(1, at(2, 19)), plain(2, at(2, 23)), boot(3, at(2, 18)), change(4, at(2, 20), at(3, 1))]
+    judged = run(right, ["2012-07-02T19:30:00Z", "2012-07-01T00:00:00Z"], "d")[1]
+    assert [c["verdict"] for c in judged] == ["slow", "not_known"] and all(c["corrected"] is None for c in judged)
+    assert "18000 s slow, then 2012-07-03T00:30:00" in judged[0]["note"]
+    forward = [boot(1, at(2, 19)), change(2, at(2, 20), at(3, 1))]
+    (undated,) = run(forward, asked[-1:], "forward")[1]
+    assert undated["verdict"] == "not_known" and "1 large clock change record(s)" in undated["note"]
+    # a log that is not there
+    (gone,) = run([boot(1, at(2, 19))], asked[:1], "e", {})[1]
+    assert gone["verdict"] == "not_known" and "Security.evtx" in gone["note"]
+    # a crafted time no date can hold, and a check that fails: the rows are given all the same
+    with monkeypatch.context() as patched:
+        real = ops._ns_or_none
+        patched.setattr(ops, "_ns_or_none", lambda text: None if str(text).startswith("2012-07-02T20") else real(text))
+        assert run(records, asked[:1], "f")[1][0]["verdict"] == "not_known"
+    assert ops._ns_or_none("30828-09-14T02:48:05Z") is None and ops._ns_or_none(None) is None
+    for error in (ValueError("bad"), SystemExit("bad")):
+        with monkeypatch.context() as patched:
+            def failing(*args, error=error, **more):
+                raise error
+            patched.setattr(ops, "check_times", failing)
+            result, (one,) = run(records, asked[:1], f"g{type(error).__name__}")
+            assert one["verdict"] == "not_checked" and "bad" in one["note"] and one["corrected"] is None
     # refused before a log is read
     for bad in (["yesterday"], asked[:1] * 201):
         with pytest.raises(SystemExit):
@@ -1344,6 +1381,8 @@ def test_every_record_of_one_change_goes_to_the_step_it_is_at(monkeypatch, tmp_p
     late = [*twice[:2], *(plain(n, at(13, n)) for n in range(3, 9)), set_back(9)]
     late[-1] = set_back(9)
     assert steps("late", System=[*late[:2], *[plain(n, at(12, 59)) for n in range(3, 9)], late[-1]]) == [True]
+    # one with no record number has no place, so it explains no step (the commit security review of bc64b126)
+    assert steps("unnumbered", System=[*twice[:2], set_back(None)]) == [True]
     # a few records after it, as Windows writes it
     assert steps("few", System=[*twice[:2], set_back(3)]) == [False]
     # many candidates, none at any step: looked through once a step, up to the cap

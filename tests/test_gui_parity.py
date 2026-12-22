@@ -171,7 +171,7 @@ def test_clock_changes_checks_the_times_asked_for(gui):
     job = _run(gui, "ntfs-slack", "clock-changes", {"check_times": ["2012-07-02T19:30:00Z"]})
     assert job["status"] == "done", job
     (checked,) = gui.json("GET", f"/api/jobs/{job['id']}/result")["summary"]["checked_times"]
-    assert checked["verdict"] == "no_wrong_clock_shown" and checked["corrected"] is None
+    assert checked["verdict"] == "not_known" and "System.evtx" in checked["note"]     # this volume has no logs
 
 
 def test_diff_and_pageranges(gui, images):

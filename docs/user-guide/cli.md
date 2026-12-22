@@ -3237,9 +3237,11 @@ gives an offset. The answers are the first messages, and `summary.checked_times`
 | `corrected` | on a clock a logged change set right; `corrected` is the time without that error |
 | `ambiguous` | the clock ran that stretch twice, so the time may be right or wrong; not corrected |
 | `inferred` | in a stretch only the logs' record order shows, with no change logged; not corrected |
+| `slow` | on a clock a logged change set forward; not corrected, as an earlier session can have written the same time |
 | `measured` | in an inner image's last session: the offset at its shutdown, offered in `note` |
 | `estimated` | in a session with no correction logged: the other sessions' offset, offered in `note` |
-| `not_known` | nothing covers the time, and this volume's clock was off elsewhere |
+| `not_known` | nothing covers the time, and the clock was off elsewhere, or a log is not there or was not read whole |
+| `not_checked` | the check itself failed, for the reason in `note`; the rows are given all the same |
 | `no_wrong_clock_shown` | the logs show no wrong clock at all, which does not prove it was right |
 
 Only a time this Windows wrote can be judged so: not one from another machine, such as a mail server's.
@@ -3322,7 +3324,9 @@ service writes its own start (6005), then the last records of the session before
 start (Kernel-General 12), stamped just before its own. Such a step has the `source` `not a clock change: records written
 late at a boot`, is counted in `summary.steps_written_late` alone, and says nothing of the session before (all 12 on the
 2012 USB scenario's virtual machine that no logged change made, and 6 of the Data Leakage PC's 8). In a
-log that begins at that boot there is no session before to carry on, and the step stays one no change logged. At a boot (an `event log started` within the next few records), when a large forward
+log that begins at that boot there is no session before to compare with: the `source` is then `not known: records stamped
+before the log's first boot`, counted in `summary.unlogged_steps`, and no other time is flagged for it (on the Data
+Leakage PC, the installed image's records of 2010). At a boot (an `event log started` within the next few records), when a large forward
 correction logged in the same log after the boot and before that log's next boot, within a day, is at least the step and no more than a day over it, the reason says the
 session the boot starts began slow, names that correction, and gives how long the machine was off between them (the
 correction less the step): on the Windows 10 image, the 04-30 boot's step of 17,554 s is that session's slow start,

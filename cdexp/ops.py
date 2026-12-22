@@ -772,6 +772,7 @@ SESSION_OFFSET_AGREE_NS = 60 * 1_000_000_000    # corrections this close are one
 CHANGE_RECORD_WITHIN = 4         # a change's own record is this few after the log's first at the new time, at most
 SERVICE_START_RECORDS = 3        # records the event log service writes at its start after 6005 (6013, the uptime)
 WRITTEN_LATE = "not a clock change: records written late at a boot"         # a step back that is only write order
+BEFORE_FIRST_BOOT = "not known: records stamped before the log's first boot"      # counted unexplained, no window
 BOOT_EVENTS_NS = 300 * 1_000_000_000            # start events this close after a boot's first are that boot
 
 
@@ -1354,7 +1355,7 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
             # A step back no change explains, inferred from a log's record order: the clock read old_time and was
             # set back to new_time, so it ran that stretch twice. When the wrong clock began is not known, so its
             # times are flagged, never corrected (the MCP server's round r1216: such sessions' rows had no flag)
-            high, low = cli._when(change["old_time"]), cli._when(change["new_time"])
+            high, low = _ns_or_none(change["old_time"]), _ns_or_none(change["new_time"])
             if high is not None and low is not None and high > low:
                 windows[("inferred", high, low)] = {
                     "since": low, "old": high, "error": high - low, "record": None, "again": None,
@@ -1362,7 +1363,11 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
             continue
         if not change.get("large") or not change.get("wrong_since") or not change.get("old_time"):
             continue
-        since, old = cli._when(change["wrong_since"]), cli._when(change["old_time"])
+        since, old = _ns_or_none(change["wrong_since"]), _ns_or_none(change["old_time"])
+        if since is None or old is None:
+            log(f"{cli._printable(str(change.get('log')))}: record {change.get('record')}: a clock change's time is "
+                f"outside what can be read: not used to correct any time")
+            continue
         error = -int(round(change["jump_seconds"] * 1e9))       # what the old clock was ahead by (> 0: set back)
         key = (old, error)                                       # the System and Security logs' record of one change
         again = change.get("logged_again")
@@ -1421,6 +1426,15 @@ def clock_fix(windows: list, ns):
     return ns, None
 
 
+def _ns_or_none(text) -> int | None:
+    """A time an analysis printed, back as UTC ns; None for one outside the years Python reads (a crafted record's:
+    it ended the whole analysis, the commit security review of bc64b126)."""
+    try:
+        return cli._when(text)
+    except (SystemExit, ValueError, OverflowError):
+        return None
+
+
 MAX_CHECK_TIMES = 200
 
 
@@ -1433,22 +1447,46 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
     windows = clock_windows(session, log, estimates, changes=result)
     unknown = clock_unknown(windows)
     measured = measured_session(session, log, changes=result)
+    # what clock_windows leaves out, as it corrects nothing: clocks that ran slow until set forward, and every other
+    # large change, whose times before it can be wrong (the commit security review of bc64b126)
+    changes = [c for c in result.rows if c.get("large") and c.get("logged") is not None]
+    slow = [(low, high, c) for c in changes if c.get("slow_since")
+            and (low := _ns_or_none(c["slow_since"])) is not None and (high := _ns_or_none(c["old_time"])) is not None]
+    unread = result.summary.get("logs_not_read_whole") or []
     out = []
     for given, ns in times:
         fixed, said = clock_fix(windows, ns)
         corrected = None
+        late = next((c for low, high, c in slow if low <= ns <= high), None)
+        if late and said and fixed is None and next(w for w in windows if w["since"] <= ns <= w["old"]).get("inferred"):
+            said = None             # a logged change before what a log's record order only suggests
         if said and fixed is not None:
             verdict, note, corrected = "corrected", said, _ns_text(fixed)
         elif said:
             # the window clock_fix answered by: the first that holds the time
             first = next(w for w in windows if w["since"] <= ns <= w["old"])
             verdict, note = "inferred" if first.get("inferred") else "ambiguous", said
+        elif late:
+            verdict = "slow"
+            note = (f"may be on a clock {late['jump_seconds']:.0f} s slow, then "
+                    f"{_ns_text(ns + round(late['jump_seconds'] * 1e9))}: from the boot at {late['slow_since']} until "
+                    f"{late['source']} (record {late['record']}) set it forward; an earlier session on the right clock "
+                    f"can have written the same time, so not corrected")
         elif note := measured_note(measured, ns):
             verdict = "measured"
         elif note := estimated_note(estimates, ns):
             verdict = "estimated"
         elif unknown:
             verdict, note = "not_known", unknown
+        elif changes:
+            verdict = "not_known"
+            note = (f"the clock here is not known: the logs have {len(changes)} large clock change record(s) (the first: "
+                    f"{changes[0]['source']}, record {changes[0]['record']}), and when the clock before went wrong is "
+                    f"not known; not corrected")
+        elif unread:
+            verdict = "not_known"
+            note = ("the clock here is not known: not there, or not read whole: "
+                    + ", ".join(cli._printable(path) for path in unread))
         else:
             verdict = "no_wrong_clock_shown"
             note = ("no change logged or inferred shows this volume's clock off by more than "
