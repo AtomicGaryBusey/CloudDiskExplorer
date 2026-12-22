@@ -177,6 +177,11 @@ failed) and the Azure VM's Windows x64 (8,080 passed, 87 skipped, 0 failed): nam
 **Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): both checkouts at their tags,
 clean, and `server_info` at both commits, not dirty, as that session reported.
 
+**Deployed** on Windows 11 x64 (the laptop) with its pair under the standing delegation (2026-12-22): both tags
+verified with the release key, `server_info` at both commits, not dirty, `doctor` 23 ok and 2 missing (aws, OpenZFS,
+as before), an export verified (the same `/etc/passwd` hash as earlier deploys). Rollback there: `stable-20261222b`
+with `mcp-stable-20261222c`.
+
 Not verified: a screen reader, the cloud commands on live accounts, a signed Mac package.
 
 ### stable-20261222b: 22463b8b (named 2026-12-22, tag object `6144b772`)
