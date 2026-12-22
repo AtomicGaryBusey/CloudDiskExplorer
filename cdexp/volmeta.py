@@ -24,7 +24,10 @@ from __future__ import annotations
 import struct
 from datetime import datetime, timedelta, timezone
 
-MAX_CHAIN = 256          # clusters of a FAT32 root directory read for its label
+MAX_CHAIN = 256
+LABEL_WRITTEN_BASIS = ("when the root directory's label entry was last written, by the writer's own clock with no "
+                       "zone (not UTC); formatting writes it, so it is often the format's time, but relabelling the "
+                       "volume writes it again")          # clusters of a FAT32 root directory read for its label
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 HFS_EPOCH = datetime(1904, 1, 1, tzinfo=timezone.utc)
 
@@ -249,6 +252,9 @@ def _fat(volume, fields: dict, notes: list) -> None:
     # When the label entry was written (formatting writes it): the writer's wall clock, no zone (FAT)
     fields["label_written_local"] = _dos_time(*struct.unpack_from("<HH", root, label_at + 22)) \
         if label is not None else None
+    # what the time is, as a field beside it, not a note (notes are findings): the MCP server's round r1224 asked
+    # its meaning, the value alone having been read as the volume's creation in UTC
+    fields["label_written_basis"] = (LABEL_WRITTEN_BASIS if fields["label_written_local"] else None)
     if label is not None and signature == 0x29 and fields["boot_sector_label"] not in (label, "NO NAME"):
         notes.append(f"the root directory's label {label!r} (the one Windows shows) is not the boot sector's "
                      f"{fields['boot_sector_label']!r}")

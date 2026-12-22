@@ -322,7 +322,11 @@ def test_fat_label_entry_time(images, tmp_path):
     struct.pack_into("<HH", data, at + 22, 0x8852, 0x4678)      # rm#2's DOS time and date
     edited = tmp_path / "fat32.img"
     edited.write_bytes(bytes(data))
-    assert _meta(edited)["fields"]["label_written_local"] == "2015-03-24 17:02:36"
+    read = _meta(edited)
+    assert read["fields"]["label_written_local"] == "2015-03-24 17:02:36"
+    # its meaning beside it (the MCP server's round r1224): the writer's clock, no zone, and not only the format's
+    basis = read["fields"]["label_written_basis"]
+    assert "no zone (not UTC)" in basis and "relabelling" in basis
 
 
 def test_a_udf_time_is_given_on_both_clocks_and_says_which():
