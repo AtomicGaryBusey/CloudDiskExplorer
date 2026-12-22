@@ -787,7 +787,7 @@ def test_the_measured_last_session_is_offered_never_applied(monkeypatch):
                         if source.startswith("inner:") else real(source))
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": shutdown}])
     monkeypatch.setattr(ops, "run_clock_changes",
-                        lambda s, o, l: types.SimpleNamespace(summary={"last_boot": boot}, rows=[]))
+                        lambda s, o, l: types.SimpleNamespace(summary={"last_session": {"boot": boot}}, rows=iter(())))
     measured = ops.measured_session(session)
     assert measured["offset_ns"] == 10_794 * 10**9 and measured["from"] == cli._when(boot)
     inside = ops.measured_note(measured, cli._when("2012-07-03T20:00:00Z"))
@@ -795,6 +795,61 @@ def test_the_measured_last_session_is_offered_never_applied(monkeypatch):
     assert ops.measured_note(measured, cli._when("2012-07-05T21:10:00Z")) is None
     session.source = "/images/plain.E01"
     assert ops.measured_session(session) is None
+
+
+def test_the_measured_session_is_read_from_the_logs_own_order(monkeypatch, tmp_path):
+    """Found 2026-12-22 on the virtual machine of the 2012 USB scenario: the offer of 2026-12-17 was never made on
+    evidence, as the summary it read is filled only as the rows are read (its test gave a ready one); and with that,
+    the latest boot by time was one on a clock 3 h fast, "after" the shutdown. The last session is the last boot by
+    record number, and the offset holds only from the last time the clock was set in it."""
+    from cdexp import cli, winsys
+    from cdexp.index import Index
+
+    system = "/Windows/System32/winevt/Logs/System.evtx"
+
+    def at(hour, minute=0):
+        return datetime.datetime(2012, 7, 12, hour, minute, tzinfo=UTC)
+
+    def event(n, provider, event_id, when, data=None):
+        return evtx.Record(record=n, time_created=when, event_id=event_id, level=4, provider=provider, channel=None,
+                           computer=None, user_sid=None, data=data or {}, chunk=0)
+
+    def boot(n, when):
+        return event(n, "EventLog", 6005, when)
+
+    def change(n, old, new):
+        return event(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
+
+    def measured(records, shutdown):
+        records = records + [event(len(records) + 1, "Service Control Manager", 7036, shutdown)]
+        monkeypatch.setattr(evtx, "read", lambda path, problems: iter(records))
+        ns = cli._when(shutdown.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"shutdown_time": ns}])
+        monkeypatch.setattr(cli, "outer_modified", lambda source: {"modified": ns + 3 * 10**9, "volume": "0",
+                                                                    "path": "/VM.vmdk", "fs_type": "ntfs"})
+        found = ops.measured_session(session)
+        return found and (ops._ns_text(found["from"])[11:16], found["offset_ns"] // 10**9)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0)])
+    ix._finish({})
+    real_lookup = ix.lookup
+    ix.lookup = lambda p: {"path": p, "kind": "file"} if p == system else real_lookup(p)
+    session = types.SimpleNamespace(source="inner:usb:/VM.vmdk", index=ix, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    # booted 3 h fast, set back, shut down: "before" its own boot
+    assert measured([boot(1, at(18, 57)), change(2, at(19, 3), at(16, 3))], at(16, 11)) == ("16:03", -3)
+    # booted 5 h slow, set forward: nothing before the change is offered the offset at the shutdown
+    assert measured([boot(1, at(8)), change(2, at(8, 5), at(13, 5))], at(15)) == ("13:05", -3)
+    # a later boot on the right clock is the last session, though the fast one's boot has the later time
+    assert measured([boot(1, at(18, 57)), change(2, at(19, 3), at(16, 3)), boot(3, at(17))], at(17, 30)) == ("17:00", -3)
+    # set back with no change logged: from the step
+    assert measured([boot(1, at(12)), event(2, "Service Control Manager", 7036, at(14)),
+                     event(3, "Service Control Manager", 7036, at(13))], at(13, 40)) == ("13:00", -3)
+    # one boot's several start events: from the first of them
+    assert measured([boot(1, at(12)), event(2, "Microsoft-Windows-Kernel-General", 12, at(14)), boot(3, at(14, 1))],
+                    at(15)) == ("14:00", -3)
 
 
 def test_one_row_per_session_with_its_offset_or_the_others_as_an_estimate(monkeypatch, tmp_path):

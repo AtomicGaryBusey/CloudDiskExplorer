@@ -3280,6 +3280,11 @@ within two minutes of the boot (its times after that on the corrected clock), `N
 corrected`, `estimated about N s fast|slow (no correction logged)`, or `unknown: no correction logged`. On the Windows
 10 image the 04-29 19:58 session reads `set forward 18002 s at boot`.
 
+`summary.last_session` is the last boot by the log's own record order (`boot`), not by its time, which a clock running
+fast puts too late, with the last time the clock was set in that session (`clock_set`: a large change, or a step back no
+change logged; empty when none) and the `log`. For a virtual disk inside another image, the offset `system`'s guest clock
+measures at the shutdown holds from there on, and `--clock-corrected` offers it beside times from there to the shutdown.
+
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
 time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a
 time recorded inside a window was written on the clock that change set. Which clock was right is what

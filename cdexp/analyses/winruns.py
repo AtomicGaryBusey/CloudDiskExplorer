@@ -577,6 +577,24 @@ def _clock_sessions(boots: list, bigs: list) -> list:
     return out
 
 
+def _last_session(boots: dict, resets: dict) -> dict | None:
+    """The last session as the log's own record order gives it (a clock set back makes the latest boot by time an
+    earlier one, or puts it after the shutdown): its boot, and the last time in it the clock was set (a large change,
+    or a step back no change logged), from which one clock ran to the end. `boots` and `resets`: log path to
+    [(record, UTC ns)], the boots in record order. The System log's where it has any, as it logs both."""
+    path = next((p for p in boots if p.lower().endswith("/system.evtx") and boots[p]), None) or \
+        next((p for p in boots if boots[p]), None)
+    if path is None:
+        return None
+    starts = boots[path]
+    first = len(starts) - 1             # one boot's several start events, seconds apart: from the first of them
+    while first and abs(starts[-1][1] - starts[first - 1][1]) <= BOOT_EVENTS_NS:
+        first -= 1
+    record, boot = starts[first]
+    after = max((r for r in resets.get(path, []) if r[0] > record), default=None)
+    return {"boot": _ns_text(boot), "clock_set": _ns_text(after[1]) if after else None, "log": path}
+
+
 def run_clock_changes(session, opts, log) -> Result:
     """Each change of the system clock Windows logged: the System log's Kernel-General event 1 (the old and new time,
     the reason) and the Security log's event 4616 (the process and account that changed it)."""
@@ -726,6 +744,7 @@ def run_clock_changes(session, opts, log) -> Result:
         for listed_starts in starts_by_log.values():
             listed_starts.sort()
         unlogged = 0
+        resets: dict = {}               # log path: [(record, UTC ns the clock was set to)]: see _last_session
         steps: list = []                # rows of their own, after the logged changes, kept out of their reckoning
         for path, records_times in written.items():
             ordered_rt = sorted((rn, t) for rn, t in records_times if rn is not None and t is not None)
@@ -754,6 +773,8 @@ def run_clock_changes(session, opts, log) -> Result:
                         break
                     at = unused(at + 1)
                 unlogged += explained is None      # every unexplained step counted, listed or not
+                if explained is None:
+                    resets.setdefault(path, []).append((r2, t2))
                 kind = explained is not None
                 if listed[kind] >= _ops.MAX_UNLOGGED_STEPS:
                     unlisted[kind] += 1
@@ -810,13 +831,19 @@ def run_clock_changes(session, opts, log) -> Result:
         times = [e[0] for e in events]
         boots = [at for at, what, *_ in events if what in STARTS]
         if boots:
-            result.summary["last_boot"] = _ns_text(max(boots))     # the session guest_clock measures, from here
+            result.summary["last_boot"] = _ns_text(max(boots))     # the latest by its clock, which a fast one can skew
         boot_records: dict = {}          # log path: [(record number, UTC ns)] of its boots, in record order
         for at, what, _, path, record in events:
             if what in STARTS and record is not None:
                 boot_records.setdefault(path, []).append((record, at))
         for found_boots in boot_records.values():
             found_boots.sort()
+        for change, _, new in changes:
+            if change["large"] and change["record"] is not None and new is not None:
+                resets.setdefault(change["log"], []).append((change["record"], new))
+        last = _last_session(boot_records, resets)
+        if last:
+            result.summary["last_session"] = last
         ordered = {path: sorted((record, at) for record, at in found if record is not None and at is not None)
                    for path, found in written.items()}             # each log's records, in record order
         numbers = {path: [record for record, _ in found] for path, found in ordered.items()}

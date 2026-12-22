@@ -1283,7 +1283,8 @@ TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/l
 
 def measured_session(session, log=lambda message: None) -> dict | None:
     """For an inner image (a virtual disk inside another source) whose guest logged a boot and recorded a shutdown:
-    the last session, from that boot to the shutdown, and guest_clock's offset for it (the guest's ShutdownTime less
+    the last session, from that boot (or from the last time the clock was set in it: before that it ran on another
+    clock) to the shutdown, and guest_clock's offset for it (the guest's ShutdownTime less
     the host file's last write). An anchor for that one session, offered beside its times, never applied (the
     owner's choice of 2026-12-17, on the MCP server's round r1217). None otherwise."""
     from . import winsys
@@ -1295,11 +1296,14 @@ def measured_session(session, log=lambda message: None) -> dict | None:
     try:
         found = winsys.find_system(session.volume, session.disk, session.index)
         shutdown = next((f.get("shutdown_time") for f in found if f.get("shutdown_time") is not None), None)
-        boot = run_clock_changes(session, None, log).summary.get("last_boot")
+        changes = run_clock_changes(session, None, log)
+        collections.deque(changes.rows, maxlen=0)       # the summary is filled as the rows are read
+        last = changes.summary.get("last_session") or {}
     except Exception:
         return None
     anchor = cli.guest_clock(shutdown, outer)
-    start = cli._when(boot) if boot else None
+    start = last.get("clock_set") or last.get("boot")
+    start = cli._when(start) if start else None
     if anchor is None or start is None or not start < int(shutdown):
         return None
     return {"from": start, "until": int(shutdown), "offset_ns": anchor["offset_seconds"] * 10**9,
@@ -1310,7 +1314,8 @@ def measured_note(measured: dict | None, ns) -> str | None:
     """For a time inside the measured last session: the offset offered, and the time it would give. None outside."""
     if not measured or ns is None or not measured["from"] <= ns <= measured["until"]:
         return None
-    return (f"in the last session ({_ns_text(measured['from'])} to its shutdown, {_ns_text(measured['until'])}), "
+    return (f"in the last session ({_ns_text(measured['from'])}, its boot or the last time its clock was set, to its "
+            f"shutdown, {_ns_text(measured['until'])}), "
             f"whose clock was measured ({measured['said']}): offered, not applied: "
             f"{_ns_text(ns - measured['offset_ns'])} if that offset held the whole session")
 

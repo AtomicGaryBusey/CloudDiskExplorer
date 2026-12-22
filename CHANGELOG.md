@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### --clock-corrected: a virtual machine's measured last session is offered (2026-12-22)
+- **Fixed:** for a virtual disk inside another image, the offset measured at the guest's last shutdown was never offered
+  beside the last session's times, though documented: it was looked for before it was worked out. It is offered now, and
+  only from the last time the clock was set in that session, as before that it ran on another clock.
+- **Added:** `clock-changes`' `summary.last_session`: the last boot by the log's own order, and that last setting.
+
 ### mail: whether a message without its attachment ever had one (r1224, 2026-12-22)
 - **Changed:** a message in an mbox (Thunderbird) whose text speaks of an attachment and that has none says, from its
   own MIME structure, when most likely none was attached, and where Thunderbird's index lists attachment names.
