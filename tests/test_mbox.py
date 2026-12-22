@@ -293,3 +293,29 @@ def test_the_headline_counts_news_apart_from_mail(tmp_path, monkeypatch):
     result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
     assert len(list(result.rows)) == 3 and result.summary["kinds"] == {"mail": 1, "news": 2}
     assert any("1 mail store(s), 3 message(s) (1 mail, 2 news);" in n for n in result.notes)
+
+
+def test_a_message_with_no_room_for_an_attachment_says_none_was_likely_attached():
+    """The MCP server's round r1224, a repeat: a Sent copy whose text says "Here are those documents", with none. On
+    the 2012 NGDC scenario's virtual machine that message is text/plain, and Thunderbird's own index names none."""
+    from cdexp import mbox
+
+    def note(kind, body="Here are those documents I talked to you about.", mozilla=True, **more):
+        head = b"From - Mon Jul 09 10:34:04 2012\n" + (b"X-Mozilla-Status: 0001\n" if mozilla else b"")
+        raw = head + b"Subject: x\nMIME-Version: 1.0\nContent-Type: " + kind + b"\n\n" + body.encode()
+        return mbox.message(raw, "Sent", 1, 0, **more)["note"] or ""
+
+    plain = note(b"text/plain; charset=ISO-8859-1")
+    assert "most likely none was attached when it was written, as the message is text/plain" in plain
+    assert "Not certain" in plain and "global-messages-db.sqlite" in plain
+    assert "global-messages-db" not in note(b"text/plain", mozilla=False)               # not Thunderbird's
+    said = "Here are those documents"
+    alternative = note(b"multipart/alternative; boundary=b", f"--b\nContent-Type: text/plain\n\n{said}\n--b--\n")
+    assert "the message is multipart/alternative" in alternative
+    # room for one, or not known: neither is called likelier
+    mixed = note(b"multipart/mixed; boundary=b", f"--b\nContent-Type: text/plain\n\n{said}\n--b--\n")
+    old = note(b"text/plain", f"{said}\n\nbegin 644 plan.doc\nM\n`\nend\n")
+    cut = note(b"text/plain", size=mbox.MAX_MESSAGE * 2)
+    for text in (mixed, old, cut):
+        assert "none was attached when it was written, or its parts were taken out" in text and "most likely" not in text
+    assert "no attachment in this copy" not in note(b"text/plain", "See you on Monday.")

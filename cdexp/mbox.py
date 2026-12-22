@@ -10,6 +10,7 @@ HTML turned into text), with its whole text only when asked for.
 
 from __future__ import annotations
 
+import itertools
 import email
 import email.policy
 import email.utils
@@ -88,6 +89,9 @@ def _parts(msg):
     for sub in msg.get_payload():
         if hasattr(sub, "get_content_type"):
             yield from _parts(sub)
+
+
+UUENCODED = re.compile(r"^begin [0-7]{3} \S", re.MULTILINE)
 
 
 def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None) -> dict:
@@ -178,9 +182,15 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     if msg.get("X-Mozilla-Altered") and not altered:
         notes.append(f"X-Mozilla-Altered: {str(msg.get('X-Mozilla-Altered'))[:200]} (Thunderbird changed this copy)")
     if not altered:
-        said = mailstore.attachment_note(body, len(attachments))
+        # the message's type says whether it ever had room for an attachment: not of a message cut short, nor of one
+        # whose text holds a uuencoded file, the way before MIME
+        kinds = {part.get_content_type() for part in itertools.islice(_parts(msg), MAX_PARTS)}
+        structure = None if cut_short or UUENCODED.search(plain or "") else \
+            "multipart/mixed" if "multipart/mixed" in kinds else msg.get_content_type()
+        said = mailstore.attachment_note(body, len(attachments), structure)
         if said:
-            notes.append(said)
+            notes.append(said + ("; the profile's global-messages-db.sqlite (messagesText_content, attachmentNames) "
+                                 "lists the attachment names Thunderbird indexed for a message" if status else ""))
     whole = size if size is not None else len(raw)
     if whole > len(head) + 1 + MAX_MESSAGE:
         notes.append(f"{whole} bytes: only the first {MAX_MESSAGE} after its From line parsed")

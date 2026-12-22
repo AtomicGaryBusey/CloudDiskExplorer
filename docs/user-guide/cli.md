@@ -4180,7 +4180,10 @@ its recipients from the recipient table, the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
 `attachments`, `-` for one not hashed: larger than 256 MiB, or deleted or detached from the copy), and the body. A
 message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
-or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. The same finding is the column
+or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In an mbox the message's
+own MIME structure narrows it: one that is not `multipart/mixed` has no part an attachment could have been in, so the note
+says that most likely none was attached (not for a message read in part, nor one with a uuencoded file in its text), and
+for Thunderbird names `global-messages-db.sqlite`, whose index lists attachment names. The same finding is the column
 `attachment_mentioned` (true; false for a message with no attachment whose text does not; empty when it has some),
 so such messages can be filtered. In Thunderbird's mbox
 folders an attachment deleted from the copy (`text/x-moz-deleted`) or detached to a file

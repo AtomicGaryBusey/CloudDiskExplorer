@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### mail: whether a message without its attachment ever had one (r1224, 2026-12-22)
+- **Changed:** a message in an mbox (Thunderbird) whose text speaks of an attachment and that has none says, from its
+  own MIME structure, when most likely none was attached, and where Thunderbird's index lists attachment names.
+
 ### journal --lifecycles --under: files are followed out of the folder (r1224, 2026-12-22)
 - **Fixed:** a file moved out of the folder and then deleted, or deleted by Windows through `/$Extend/$Deleted`, had a
   lifecycle that stopped at the folder's edge, with its deletion missing. It is followed from the folder on, and the

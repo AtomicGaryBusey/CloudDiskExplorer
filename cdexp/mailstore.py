@@ -55,14 +55,22 @@ def attachment_mentioned(note: str | None, count: int | None) -> bool | None:
     return bool(note) and NO_ATTACHMENT_SAID in note
 
 
-def attachment_note(body: str | None, count: int) -> str | None:
+def attachment_note(body: str | None, count: int, structure: str | None = None) -> str | None:
     """A note when a message has no attachment and its text speaks of one: none was attached, or the parts were taken
-    out of this copy; nothing in a message says which."""
+    out of this copy. `structure`: the message's own MIME type where it is kept as sent (mbox) and was read whole; it
+    says which is likelier, as a mail program that attaches a file makes the message multipart/mixed (the MCP server's
+    round r1224, a repeat). None where the store keeps no such structure."""
     if count or not body:
         return None
     found = ATTACH_WORDS.search(body)
     if not found:
         return None
+    if structure is not None and structure != "multipart/mixed":
+        return (f"{NO_ATTACHMENT_SAID} {found.group(0)!r}: most likely none was attached when it was written, as the "
+                f"message is {structure[:80]}, with no part an attachment could have been in (a mail program that "
+                f"attaches a file makes it multipart/mixed, and Thunderbird leaves a marked part where it deletes or "
+                f"detaches one). Not certain: another program could have rewritten this copy; a received or sent copy "
+                f"elsewhere may show it")
     return (f"{NO_ATTACHMENT_SAID} {found.group(0)!r}: none was attached when it was "
             f"written, or its parts were taken out of this copy (nothing here marks an attachment deleted or "
             f"detached); a received or sent copy elsewhere may have them")

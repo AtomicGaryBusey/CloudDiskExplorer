@@ -311,7 +311,8 @@ text) had these already. Left:
   RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures (repeat); Tor profile unused,
   FileZilla queue empty, MP4 location atoms, exif's MTP copies; an ad and tracker host filter for browser-history.
 - [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
-  $R folder; a sent mail's attachments not stored, detached or not parsed (repeat).
+  $R folder; (done 2026-12-22) a sent mail's attachments not stored,
+  detached or not parsed.
 - [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
   file went with its folder; owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
