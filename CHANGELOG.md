@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### ls: an empty exFAT folder is said to be empty (r1224, 2026-12-22)
+- **Added:** `ls` of a live exFAT folder that lists nothing says whether it is empty, from its own first entries, and
+  whether anything is left after the end marker. It said only which clusters were read.
+- **Fixed (API):** a page past the end of a folder's entries had the note of a folder that lists nothing.
+
 ### journal --lifecycles: a recycled file's other names have a column (r1224, 2026-12-22)
 - **Changed:** a file one hard link of which was recycled listed its other names inside `deleted_as`'s sentence. They
   are in `names_outside_bin` now, a JSON list with when each was last seen; `deleted_as` gives their count.

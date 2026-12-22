@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import struct
+import types
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from cdexp import exfat, files
 from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume
 from cdexp.index import build_index
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
@@ -300,6 +302,8 @@ def test_a_live_directory_that_lists_nothing_or_whose_clusters_are_free(tmp_path
     out, err = capsys.readouterr()
     assert out == "" and f"nothing listed from its 1 cluster (from cluster {state['/a/b/c']['cluster']}, at volume " \
         f"offset {state['/a/b/c']['offset']}): they were read" in err
+    assert f"/a/b/c: it is empty: its first entry is the end marker, and the next {fs.cluster_size - 32} bytes are " \
+        "zeros; nothing listed" in err                                      # (the MCP server's round r1224)
     cli.main(["ls", str(image), "/many"])
     out, err = capsys.readouterr()
     assert len(out.splitlines()) == 300                                    # still listed: the note does not hide it
@@ -307,3 +311,57 @@ def test_a_live_directory_that_lists_nothing_or_whose_clusters_are_free(tmp_path
         "free in the allocation bitmap, though the directory is live" in err
     cli.main(["ls", str(image), "/a"])
     assert "note:" not in capsys.readouterr().err                          # nothing to say of a sound directory
+
+
+def test_whether_a_folder_that_lists_nothing_is_empty_is_read_from_its_entries(tmp_path):
+    """The MCP server's round r1224: from the folder's own bytes, and never "empty" where they are not known."""
+    from cdexp import cli
+
+    size, at = 4096, 8192
+    entry = {"kind": "dir", "deleted": 0, "ntfs": json.dumps({"exfat_dir": {"cluster": 9, "clusters": 1, "free": 0,
+                                                                            "offset": at}})}
+
+    def said(cluster, unread=None, **more):
+        fs = types.SimpleNamespace(cluster_size=size, fh=io.BytesIO(bytes(at) + cluster))
+        disk = types.SimpleNamespace(sector_size=512, **({"unread_sectors": unread} if unread else {}))
+        volume = types.SimpleNamespace(fs=fs, fs_type="exfat", offset=0, is_contiguous=True)
+        return cli.exfat_empty_note(types.SimpleNamespace(volume=volume, disk=disk), {**entry, **more})
+
+    assert said(bytes(size)) == "it is empty: its first entry is the end marker, and the next 4064 bytes are zeros"
+    assert "though 3 of the next 4064 bytes are not zero" in said(bytes(32) + b"abc" + bytes(size - 35))
+    gone = (b"\x05" + bytes(31)) * 3
+    assert said(gone + bytes(size - 96)).startswith("it is not empty: its first 4096 bytes hold 3 entries before the end")
+    assert said((b"\x05" + bytes(31)) * 128).startswith("it is not empty: its first 4096 bytes hold 128 entries, none")
+    assert "past the end of the image" in said(bytes(100))
+    unread = said(bytes(size), unread=lambda offset, length: [(offset // 512 + 1, 1)])
+    assert unread.startswith("whether it is empty is not known") and "acquisition could not read" in unread
+    assert said(bytes(size), unread=lambda offset, length: []).startswith("it is empty")
+    assert said(bytes(size), deleted=1) is None
+
+
+def test_the_api_says_an_exfat_folder_is_empty_on_its_first_page_only(tmp_path, server):
+    from urllib.parse import unquote
+
+    image = tmp_path / "exfat.img"
+    image.write_bytes(gzip.decompress((FIX / "exfat.img.gz").read_bytes()))
+    disk = LocalDisk(str(image))
+    vol = get_volume(disk, "0")
+    index = build_index(vol, disk, tmp_path / "first.sqlite", log=lambda *_: None)
+    where = (getattr(vol, "offset", 0) or 0) + json.loads(index.lookup("/a/b/c")["ntfs"])["exfat_dir"]["offset"]
+    size = vol.fs.cluster_size
+    index.db.close()
+    disk.close()
+    with open(image, "r+b") as fh:
+        fh.seek(where)
+        fh.write(bytes(size))
+    server.json("POST", "/api/disks", {"name": "stick", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("stick", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+
+    def note(path, offset):
+        response, _ = server.request("GET", vol_url("stick", "0", f"ls?path={path}&offset={offset}"))
+        assert response.status == 200
+        return unquote(response.getheader("X-Cdexp-Note") or "")
+    assert note("/a/b/c", 0).startswith("it is empty: its first entry is the end marker")
+    assert note("/a/b/c", 5) == "" and note("/a", 0) == ""
+    assert note("/a", 50) == ""                                            # past its end: not a folder that lists nothing

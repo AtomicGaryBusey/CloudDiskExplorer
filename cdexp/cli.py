@@ -2659,6 +2659,8 @@ def cmd_ls(args):
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     why = empty_listing_note(entry, rows, fs_type) or (unread_note(session.index, entry["path"], unnamed=not rows)
                                                         if entry["kind"] == "dir" else None)
+    if fs_type == "exfat" and not rows and (empty := exfat_empty_note(session, entry)):
+        why = f"{empty}; {why}" if why else empty
     if slack_note:          # said beside any other note, never in place of it
         log(f"note: {_shown(entry['path'], path=True)}: {_printable(slack_note)}")
     label_note = fat_label_note(session.volume, entry)
@@ -2757,6 +2759,41 @@ def _exfat_dir_note(state, rows) -> str | None:
                          f"{state['cluster']}, at volume offset {state.get('offset')}): they were read, and the "
                          f"directory is not missing from the index (its raw bytes: read -v VOLUME DISK OFFSET)")
     return "; ".join(said) or None
+
+
+MAX_EMPTY_PEEK = 64 << 10        # bytes of a folder that lists nothing read to say whether it is empty
+
+
+def exfat_empty_note(session, entry) -> str | None:
+    """Whether a live exFAT folder that lists nothing is empty, by its own first entries, read now (the MCP server's
+    round r1224, a repeat: ls of an empty $R folder said what was read, and not that it is empty). An entry of type 0
+    ends a folder. Never "empty" of sectors the image's acquisition could not read, which are zeros too."""
+    from .ops import unread_in_runs
+
+    state = _ntfs_extra(entry).get("exfat_dir") if entry["kind"] == "dir" and not entry["deleted"] else None
+    if not state or state.get("error") or state.get("offset") is None:
+        return None
+    volume, at = session.volume, state["offset"]
+    size = min(volume.fs.cluster_size, MAX_EMPTY_PEEK)
+    try:
+        volume.fs.fh.seek(at)
+        data = volume.fs.fh.read(size)
+    except Exception as exc:        # noqa: BLE001 - said, and the listing stands
+        return f"whether it is empty is not known: its first cluster could not be read ({_printable(str(exc))[:200]})"
+    if len(data) < size:
+        return "whether it is empty is not known: its first cluster lies past the end of the image"
+    if unread_in_runs(session, [(at, size)]):
+        return ("whether it is empty is not known: its first cluster has sectors the image says its acquisition could "
+                "not read, which are zeros in the image")
+    end = next((i for i in range(0, size, 32) if data[i] == 0), size)
+    if end:
+        return (f"it is not empty: its first {size} bytes hold {end // 32} entries"
+                + (" before the end marker" if end < size else "") + ", none of them listed (deleted ones left out, or "
+                "entries that do not decode)")
+    left = size - data[32:].count(0) - 32
+    return ("it is empty: its first entry is the end marker" + (
+        f", though {left} of the next {size - 32} bytes are not zero (entries may have been there before: read them)" if left
+        else f", and the next {size - 32} bytes are zeros"))
 
 
 def _held_now(session, row, cluster, table=None) -> str | None:

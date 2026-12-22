@@ -39,6 +39,7 @@ import contextlib
 import io
 import sys
 import threading
+import types
 import weakref
 import time
 from http import HTTPStatus
@@ -1010,7 +1011,8 @@ class App:
                     indexed = offset + len(rows) if rows or not offset else index.child_count(entry["path"])
                 # why a deleted directory lists nothing, or that the index could not read this one
                 # both, when both hold: the unread note had lost its place to the other (the MCP server)
-                note = "; ".join(filter(None, [cli.empty_listing_note(entry, rows, fs_type), unread])) or None
+                note = "; ".join(filter(None, [cli.empty_listing_note(entry, rows or offset, fs_type),
+                                                unread])) or None     # (a page past the end is not an empty folder)
             told["X-Cdexp-Unread"] = "1" if unread else "0"
         if entry["kind"] == "dir" and include_deleted and fs_type in cli.SLACK_FS and not more:
             # after the indexed entries: the deleted names the folder's own blocks still hold, which the index has
@@ -1035,6 +1037,11 @@ class App:
                                           + ("(@N reads it)" if fs_type == "ext" else
                                              "(xfs-deleted reads its old blocks)")
                                           if total else None)
+        if fs_type == "exfat" and entry["kind"] == "dir" and not rows and not offset:
+            with fs_locked(state):
+                empty = cli.exfat_empty_note(types.SimpleNamespace(volume=state.open_volume(),
+                                                                   disk=state.disk_state.disk), entry)
+            note = "; ".join(filter(None, [empty, note])) or None
         if entry["kind"] == "dir" and fs_type == "fat" and entry["path"] == "/" and not note and not offset:
             with fs_locked(state):         # the root's label entries, which are not files and are not listed
                 note = cli.fat_label_note(state.open_volume(), entry)
