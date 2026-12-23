@@ -2,6 +2,9 @@
 (tests/linuxvm/volcases.py, luks2-small): aes-cbc-plain64be with a 192-bit key, its key slots under 512-bit AES-XTS, and
 an unbound key with the same passphrase in the first slot."""
 
+import hashlib
+import struct
+
 import pytest
 from test_volume_layers import digest, linux, members
 
@@ -17,6 +20,12 @@ def opened(path: str, key: str = PASS):
     volume.encryption = detect_encryption(volume.fh)
     unlock(volume, {"passphrase": key})
     return volume.fh
+
+
+def change(path: str, at: int, data: bytes) -> None:
+    with open(path, "r+b") as f:
+        f.seek(at)
+        f.write(data)
 
 
 def test_a_volume_whose_key_slots_have_a_cipher_of_their_own_opens(tmp_path):
@@ -48,6 +57,42 @@ def test_a_rest_after_the_last_sector_is_no_part_of_the_volume(tmp_path):
     with open(path, "ab") as f:
         f.write(b"x" * 100)
     assert digest(opened(path)) == linux("luks2-small")
+
+
+def test_the_header_copy_cryptsetup_would_use_is_used(tmp_path):
+    """The second copy damaged, then only older than the first, which has another place for the data: the second was
+    used without a look at its checksum or its number."""
+    path, = members(tmp_path, "luks2-small")
+    change(path, 0x4000 + 4096 + 30, b"#" * 8)
+    assert digest(opened(path)) == linux("luks2-small")
+
+    for at in (0, 0x4000):
+        path, = members(tmp_path, "luks2-small")
+        with open(path, "rb") as f:
+            f.seek(at)
+            head = bytearray(f.read(0x4000))
+            assert luksfix.good_header(f)[4096:] == head[4096:]
+        sequence, = struct.unpack_from(">Q", head, 16)
+        struct.pack_into(">Q", head, 16, sequence + 1)
+        text = bytes(head[4096:]).rstrip(b"\0").replace(b'"offset":"917504"', b'"offset":"917505"')
+        assert b"917505" in text
+        head[4096:] = text.ljust(0x4000 - 4096, b"\0")
+        head[448:512] = bytes(64)
+        head[448:480] = hashlib.sha256(head).digest()
+        change(path, at, bytes(head))
+        assert opened(path).offset == 917505
+
+
+def test_neither_header_copy_whole_is_no_header(tmp_path):
+    path, = members(tmp_path, "luks2-small")
+    for at in (0, 0x4000):
+        change(path, at + 4096 + 30, b"#")
+    with open(path, "rb") as f:
+        assert luksfix.good_header(f) is None
+    for size in (0, 7, 5000, 0x4000 + 100):
+        with open(path, "r+b") as f:
+            f.truncate(size) if size < 0x4000 + 100 else None
+            assert luksfix.good_header(f) is None
 
 
 def test_every_hash_cryptsetup_offers_and_python_has():

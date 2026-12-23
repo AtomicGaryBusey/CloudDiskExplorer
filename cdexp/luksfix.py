@@ -8,6 +8,9 @@ tests/linuxvm/volumes.py). `patch()` is called by fastcrypto.patch(), as unlocki
   slot opened; and CBC refused 192-bit keys.
 - plain64be keeps the sector number in the last 8 bytes of the IV (dm-crypt.c, crypt_iv_plain64be_gen), not the first.
 - A key slot can hold a key bound to no segment (cryptsetup luksAddKey --unbound). Trying it first ended the search.
+- LUKS2 keeps its header twice. Linux uses the one with a right checksum and, of two, the later one; dissect.fve took
+  the second whatever its checksum said. cryptsetup writes the first one first, so after a pulled plug the second is
+  the old one: a changed passphrase was refused and the one before it asked for.
 - The digest sizes of three hashes were known; cryptsetup --hash offers more (sha384, sha3-256, ripemd160, ...).
 - An image with a rest after its last whole sector could not be read at its end; Linux's device has no such rest.
 """
@@ -16,8 +19,56 @@ from __future__ import annotations
 
 import hashlib
 import io
+import struct
 
 _patched = False
+
+LUKS2_MAGIC = (b"LUKS\xba\xbe", b"SKUL\xba\xbe")
+SECONDARY = [0x4000 << n for n in range(9)]     # 16 KiB to 4 MiB, a header's possible sizes
+
+
+def good_header(fh) -> bytes | None:
+    """The LUKS2 header (4 KiB and its JSON area) cryptsetup would use (hdr_read_disk): the valid copy, the later of
+    two valid ones. None when neither is valid."""
+    best = None
+    for at in [0, *SECONDARY]:
+        fh.seek(at)
+        head = fh.read(4096)
+        if len(head) < 4096 or head[:6] != LUKS2_MAGIC[at > 0] or head[6:8] != b"\0\2":
+            continue
+        size, sequence = struct.unpack_from(">QQ", head, 8)
+        algorithm = head[72:104].rstrip(b"\0").decode("ascii", "replace")
+        if size not in SECONDARY or at not in (0, size) or struct.unpack_from(">Q", head, 256)[0] != at \
+                or algorithm not in ("sha256", "sha512"):
+            continue
+        body = fh.read(size - 4096)
+        digest = hashlib.new(algorithm, head[:448] + bytes(64) + head[512:] + body).digest()
+        if len(body) == size - 4096 and head[448:448 + len(digest)] == digest and (best is None or sequence > best[0]):
+            best = sequence, head + body
+    return None if best is None else best[1]
+
+
+class _WithHeader:
+    """The volume with one header in both places, for dissect.fve to parse."""
+
+    def __init__(self, fh, header: bytes):
+        self.fh, self.at = fh, 0
+        self.head = LUKS2_MAGIC[0] + header[6:] + LUKS2_MAGIC[1] + header[6:]
+
+    def seek(self, at: int, whence: int = 0) -> int:
+        self.at = at if whence == 0 else self.at + at if whence == 1 else self.fh.seek(at, whence)
+        return self.at
+
+    def tell(self) -> int:
+        return self.at
+
+    def read(self, size: int = -1) -> bytes:
+        data = self.head[self.at:] if size < 0 else self.head[self.at:self.at + size]
+        if size < 0 or len(data) < size:
+            self.fh.seek(self.at + len(data))
+            data += self.fh.read(-1 if size < 0 else size - len(data))
+        self.at += len(data)
+        return data
 
 
 class _DigestSizes(dict):
@@ -37,9 +88,19 @@ def patch() -> None:
     from dissect.fve.luks import af
     from dissect.fve.luks import luks as module
 
+    original_init = module.LUKS.__init__
     original_unlock = module.LUKS.unlock
     original_stream = module.CryptStream.__init__
     original_cbc = _pycryptodome.CbcMode.__init__
+
+    def __init__(self, fh) -> None:
+        header = good_header(fh)
+        fh.seek(0)
+        if header is None:                      # LUKS1, or neither copy is whole: as dissect.fve reads it
+            original_init(self, fh)
+        else:
+            original_init(self, _WithHeader(fh, header))
+            self.fh = fh
 
     def unlock(self, key: bytes, keyslot: int) -> None:
         original_unlock(self, key, keyslot)
@@ -83,6 +144,7 @@ def patch() -> None:
     def plain64be(self, mode: int, iv: bytearray, data: bytearray, sector: int = 0) -> None:
         iv[:] = bytes(self.iv_size - 8) + sector.to_bytes(8, "big")
 
+    module.LUKS.__init__ = __init__
     module.LUKS.unlock = unlock
     af.DIGEST_SIZE = _DigestSizes(af.DIGEST_SIZE)
     module.LUKS._unlock_volume_key = _unlock_volume_key
