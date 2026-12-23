@@ -1408,6 +1408,26 @@ def run_ext_deleted(session, opts, log) -> Result:
             owners.sort()
             owner_starts = [start for start, _, _ in owners]
 
+    def held_by(number, tx, generation) -> bool | None:
+        """Whether the file of this generation held inode `number` at transaction `tx`, by the last copy of the inode
+        logged up to then (a new file's inode is logged with its name); None where the journal has none."""
+        last = None
+        for at, inode in copies.get(number, ()):
+            if at.order <= tx.order and at.intact:
+                last = inode
+        return None if last is None else last["generation"] == generation
+
+    def names_of(number, generation):
+        """(the names heard that this generation of the inode could have had, whether any was left out): one heard
+        live only while another generation held the number is an earlier or later file's."""
+        own, others = set(), set()
+        for tx, _, entry in names.get(number, ()):
+            if entry["state"] == "live":
+                (others if held_by(number, tx, generation) is False else own).add(entry["name"])
+        others -= own
+        return ([n for n in names.get(number, ()) if n[2]["name"] not in others and not (
+            n[2]["state"] == "live" and held_by(number, n[0], generation) is False)], bool(others))
+
     def earlier(number, now):
         """The latest intact journal copy of the same file (same generation and type) that still gives its data."""
         for tx, inode in reversed(copies.get(number, [])):
@@ -1465,7 +1485,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 dtime * 1_000_000_000 + 1_000_000_000 if dtime else None)
                     if t is not None]
             until = min(ends) if ends else None
-            live = [(t.commit_ns, entry["name"], block) for t, block, entry in names.get(number, [])
+            live = [(t.commit_ns, entry["name"], block) for t, block, entry in names_of(number, generation)[0]
                     if entry["state"] == "live" and t.commit_ns is not None and (made is None or t.commit_ns >= made)
                     and (until is None or t.commit_ns < until)]
             name, name_block = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
@@ -1618,6 +1638,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             created = now.get("crtime")
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
                 heard.setdefault((entry["name"], block, entry["state"]), []).append(tx)
+            mine, another = names_of(number, now["generation"])
+            for tx, block, entry in sorted(mine, key=lambda n: n[0].order):
                 before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
                 # and not before this inode's last file was made, where the inode records when (a name live in a copy
                 # committed before it is an earlier file's of the same inode number: the OSDFCon webserver's 1177364,
@@ -1627,17 +1649,17 @@ def run_ext_deleted(session, opts, log) -> Result:
                     likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
             likely_from = "live in the last directory copy before its deletion" if likely is not None else None
             likely_basis = "live-before-deletion" if likely is not None else None
-            if likely is None and deleted_ns is not None and names.get(number):
+            if likely is None and deleted_ns is not None and mine:
                 # Made and removed between two commits (dpkg's .dpkg-tmp files, session files), a file is never live
                 # in a copy: its name, when it is the only one ever heard for the inode and every copy holding it was
                 # committed after the deletion (a deleted entry appears once the file is unlinked; one already
                 # deleted before was an earlier file's). An inode reused by files of other names, as gcc's
                 # temporaries are, keeps none: they disagree. The journal is a ring: "after" can be years after.
-                only = {entry["name"] for _, _, entry in names[number]}
-                seen = [tx.commit_ns for tx, _, _ in names[number]]
+                only = {entry["name"] for _, _, entry in mine}
+                seen = [tx.commit_ns for tx, _, _ in mine]
                 if len(only) == 1 and seen and None not in seen and min(seen) >= deleted_ns:
                     likely = next(iter(only))
-                    likely_block = next(block for _, block, _ in names[number])
+                    likely_block = next(block for _, block, _ in mine)
                     likely_from = ("the only name heard for this inode, in deleted directory entries, all in copies "
                                    "committed after its deletion (an earlier file of the same inode could have had it)")
                     likely_basis = "only-name-after-deletion"
@@ -1649,10 +1671,10 @@ def run_ext_deleted(session, opts, log) -> Result:
                 for tx, block, entry in names[number]:
                     if tx.commit_ns is not None:
                         first[entry["name"]] = min(tx.commit_ns, first.get(entry["name"], tx.commit_ns))
-                own = [n for n, seen in first.items() if seen >= created]
+                own = [n for n, seen in first.items() if seen >= created and n in {e["name"] for _, _, e in mine}]
                 if len(own) == 1:
                     likely = own[0]
-                    likely_block = next(block for _, block, entry in names[number] if entry["name"] == likely)
+                    likely_block = next(block for _, block, entry in mine if entry["name"] == likely)
                     likely_from = (f"the only name first seen after this inode's file was made ({_ext_time(created)});"
                                    f" the others were in copies committed before: earlier files of the same inode")
                     likely_basis = "only-name-after-creation"
@@ -1665,6 +1687,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                     # webserver, inodes 1177372 and 1177379 held gcc's temporaries, made a second after the
                     # exploit's ofs-lib.so, whose name the agents dug out of names by hand)
                     earlier_name, earlier_ns, earlier_basis = _earlier_name(names[number], created)
+            if likely is None and likely_from is None and another and not mine:
+                likely_from = ("none: every name heard was live while another file (another generation) held this "
+                               "inode number (see names); this file's own name is not in the journal")
             if likely is None and likely_from is None and names.get(number):
                 # names heard, none chosen: say why, so an empty likely_name beside a list of names is not read as an
                 # oversight (the cdexp MCP server's eval runs of 2026-11-04)

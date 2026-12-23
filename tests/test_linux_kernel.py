@@ -249,3 +249,16 @@ def test_ext_deleted_links_target_with_a_zero_byte():
 
     inode = {"mode": 0o120777, "size": 9, "flags": 0, "i_block": b"half\0\0\0\0\0" + bytes(51), "extra": b""}
     assert extdeleted.inline_data(inode) is None and extdeleted.extents(inode) == []
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_does_not_name_a_file_after_an_earlier_one(analysis, volume):
+    """/kept/never-logged.txt took the inode of /kept/old-name.txt and was made and deleted in one commit: without a
+    creation time (128-byte inodes) the row said it was old-name.txt. The inode's generation tells them apart."""
+    rows, _ = analysis(volume, "ext-deleted")
+    last, earlier = [r for r in rows if r.get("inode") == 17]
+    assert last["likely_name"] is None and last["likely_from"].startswith("none: ")
+    assert earlier["likely_name"] == "old-name.txt" and earlier["earlier_file"]
+    names = {(r["inode"], r["likely_name"]) for r in rows if r.get("inode") in (13, 14, 16)}
+    assert names == {(13, "one"), (13, "two"), (14, "in-one.txt"), (14, "in-two.txt"), (16, "lost.bin"),
+                     (16, "taker.bin")}
