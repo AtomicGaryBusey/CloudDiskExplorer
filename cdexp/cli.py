@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import errno
 import hashlib
 import json
 import logging
@@ -9017,6 +9018,37 @@ def _utf8_redirected_output():
             pass   # not a TextIOWrapper (a test's capture, an embedding host's stream): leave it
 
 
+def _reader_gone(exc: OSError) -> bool:
+    """On Windows a write to a pipe whose reader has quit (`| more`, `| Select-Object -First 3`, `| head`) is not a
+    BrokenPipeError: the C runtime gives EINVAL, which other faults give too. Only when stdout is a pipe that refuses
+    even an empty write (ERROR_BROKEN_PIPE, ERROR_NO_DATA) is it that; stdout is then pointed at NUL, so what is
+    still buffered does not fail again as Python exits."""
+    if sys.platform != "win32" or exc.errno != errno.EINVAL:
+        return False
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel32.WriteFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p]
+    try:
+        fd = sys.stdout.fileno()
+        handle = msvcrt.get_osfhandle(fd)
+    except (AttributeError, OSError, ValueError):
+        return False
+    written = wintypes.DWORD()
+    if (kernel32.GetFileType(handle) != 3           # FILE_TYPE_PIPE
+            or kernel32.WriteFile(handle, b"", 0, ctypes.byref(written), None)
+            or ctypes.get_last_error() not in (109, 232)):
+        return False
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, fd)
+    os.close(null)
+    return True
+
+
 def _warn_not_pinned(prog: str) -> None:
     """A source with no strong version marker: said last, where it is seen, whatever the command printed."""
     from .blob import not_pinned_lines
@@ -9126,6 +9158,9 @@ def main(argv=None, prog: str = "cdexp"):
             raise SystemExit(_printable(scrub(exc.code))) from None
         raise
     except Exception as exc:
+        if isinstance(exc, OSError) and _reader_gone(exc):
+            status = 0
+            sys.exit(0)
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
         if os.environ.get("CDEXP_DEBUG"):
             import traceback

@@ -3,12 +3,14 @@ a SQLite handle left open before a delete, and os.kill(pid, 0) as a liveness pro
 tests fail on the old code on any platform; the last two tests run only on Windows, against the real thing."""
 
 import collections
+import errno
 import io
 import os
 import sqlite3
 import subprocess
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -127,6 +129,34 @@ def test_ls_piped_on_windows_writes_utf8(tmp_path):
     assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
     assert b"\r\n" not in result.stdout
     result.stdout.decode("utf-8")
+
+
+def test_a_reader_that_quits_early_is_no_error(tmp_path):
+    # `cdexp ls ... | head`, `| more`, `| Select-Object -First 3`: on Windows the write after the reader has gone
+    # is OSError EINVAL, not BrokenPipeError, and cdexp said "error: OSError: [Errno 22] Invalid argument" and
+    # exited with 2
+    archive = tmp_path / "many.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for n in range(3000):                                    # far more than a pipe holds
+            z.writestr(f"a-long-enough-name-to-fill-the-pipe-{n:05}.txt", b"")
+    child = subprocess.Popen([sys.executable, "-m", "cdexp.cli", "ls", str(archive), "/"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child.stdout.readline()
+    child.stdout.close()
+    said = child.stderr.read().decode("utf-8", "replace")
+    child.stderr.close()
+    assert child.wait() == 0, said
+    assert "error" not in said and "Exception ignored" not in said, said
+
+
+def test_another_invalid_argument_is_still_an_error(monkeypatch, capsys):
+    def fails(args):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+    monkeypatch.setattr(cli, "cmd_sources", fails)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["sources"])
+    assert stopped.value.code == 2 and "Invalid argument" in capsys.readouterr().err
 
 
 def _export_sparse_img(tmp_path):
