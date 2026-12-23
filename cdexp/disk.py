@@ -642,6 +642,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         # says which bytes are which file (archive/l01fs.py). Nothing in it is a partition table.
         vol = Volume("0", 0, disk.size, "files of an EnCase logical evidence file (L01)", SubFile(disk, 0, disk.size))
         vol.tree = "archive:l01"
+        if detect:
+            vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
         return [vol]
     footer = read_footer(disk)
     usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
