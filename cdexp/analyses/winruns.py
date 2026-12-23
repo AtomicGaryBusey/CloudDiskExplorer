@@ -143,6 +143,50 @@ def _per_path_text(per_path: dict) -> str | None:
 PREFETCH_WRITTEN_WITHIN = 60       # seconds after a run its prefetch file can be new without a word
 
 
+def _seconds_after(later: str, earlier: str) -> float | None:
+    """How many seconds `later` is after `earlier`, two times as the rows write them; None where one is no date (the
+    evidence's "(out of range: ...)")."""
+    import datetime as _dt
+
+    try:
+        a, b = (_dt.datetime.fromisoformat(t[:26].rstrip("Z")) for t in (later, earlier))
+        return (a - b).total_seconds()
+    except (ValueError, TypeError):
+        return None
+
+
+def _prefetch_made_after(last: str, first: str, modified: str | None, changes) -> str:
+    """Why a program's first prefetch file was created (`first`) after its last recorded run: what is known of it, for
+    its row's note. On four images (Windows XP, two of 7, and 10) 204 prefetch files were created after the last run
+    they hold: 202 of them by at most 28 s, one by 2,650.6 s with the clock set 2,640.4 s forward in between, and one
+    whose contents were last written before it was created. `changes`: called only for a gap the delay does not
+    explain, it gives (the clock changes logged, as clock-changes' rows; why they were not read, or None)."""
+    gap = _seconds_after(first, last)
+    if gap <= PREFETCH_WRITTEN_WITHIN:
+        return (f"prefetch_first is {gap:.1f} s after last_run: Windows writes a program's prefetch file up to some "
+                f"seconds after it starts (about 10 s, as a rule), so the file's creation follows the run it records")
+    said = f"prefetch_first is {gap:.1f} s after last_run, more than Windows takes to write the file"
+    if (written := _seconds_after(first, modified)) is not None and written > 0:
+        return said + (f": the file was last modified at {modified}, before it was created, so it was not first written "
+                       f"where it is now and its creation is no time of a run")
+    logged, unread = changes()
+    between = {}                    # the System and the Security log can each have one change: once by its times
+    for row in logged:
+        old, new, jump = row.get("old_time"), row.get("new_time"), row.get("jump_seconds")
+        inside = [_seconds_after(old, last), _seconds_after(first, new)] if row.get("logged") and jump else [None]
+        if all(x is not None and x >= 0 for x in inside):
+            between.setdefault((old, new), row)
+    set_by = sum(row["jump_seconds"] for row in between.values())
+    if between and 0 <= gap - set_by <= PREFETCH_WRITTEN_WITHIN:
+        named = "; ".join(f"{row['source']}, record {row['record']}" for row in list(between.values())[:3])
+        return said + (f": the clock was set {set_by:+.1f} s between the two ({named}), which leaves {gap - set_by:.1f} s, "
+                       f"the time Windows takes to write it")
+    return said + (f"; whether the clock was set in between could not be told ({unread}), so why is not known" if unread else
+                   f"; the {len(between)} clock change(s) logged between them, {set_by:+.1f} s in all, do not account for "
+                   f"it: why is not known" if between else
+                   "; no clock change is logged between them: why is not known")
+
+
 def run_launched(session, opts, log) -> Result:
     """Every program Windows recorded as run, one row each, across Prefetch (run counts and last run), UserAssist (a
     user's launches from Explorer), BAM (last run, per user), the Shimcache and Amcache (files Windows saw, which is
@@ -150,7 +194,6 @@ def run_launched(session, opts, log) -> Result:
     summary, put together by hand from five analyses before. Executables are joined by file name, cut at 29
     characters as Prefetch cuts them, so two programs of one name in different folders are one row (paths lists
     them); jump lists name a program by its AppID, not its file, and are rows of their own."""
-    import datetime as _dt
     import types as _types
 
     from ..gui.analysis import KINDS
@@ -163,7 +206,7 @@ def run_launched(session, opts, log) -> Result:
         got = programs.get(key)
         if got is None:
             got = programs[key] = {"program": name, "sources": set(), "paths": [], "prefetch_runs": None,
-                                   "prefetch_files": 0, "prefetch_first": None, "prefetch_last": None,
+                                   "prefetch_files": 0, "prefetch_first": None, "first_modified": None, "prefetch_last": None,
                                    "userassist_runs": None, "userassist_last": None, "bam_last": None,
                                    "users": set(), "shimcache": 0, "amcache": 0, "jumplist": False,
                                    "per_path": {}}
@@ -240,7 +283,7 @@ def run_launched(session, opts, log) -> Result:
                 got["prefetch_runs"] = (got["prefetch_runs"] or 0) + row["run_count"]
             got["prefetch_last"] = later(got["prefetch_last"], row["last_run"])
             if row["file_created"] and (got["prefetch_first"] is None or row["file_created"] < got["prefetch_first"]):
-                got["prefetch_first"] = row["file_created"]
+                got["prefetch_first"], got["first_modified"] = row["file_created"], row.get("file_modified")
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
@@ -266,6 +309,21 @@ def run_launched(session, opts, log) -> Result:
                 got["users"].add(row["user"])
     except SystemExit as exc:
         notes.append(f"jump lists not read: {exc}")
+    clock: list = []
+
+    def clock_changes() -> tuple[list, str | None]:
+        """run_clock_changes' rows, read once and only when a row needs them (it reads whole event logs)."""
+        if not clock:
+            log("reading the clock changes logged, for a prefetch file made long after the run it records")
+            try:
+                read = _ops.run_clock_changes(session, _types.SimpleNamespace(**KINDS["clock-changes"][1]),
+                                              lambda m: None)
+                rows, partly = list(read.rows), read.summary.get("logs_not_read_whole")
+                clock.append((rows, "no System or Security event log was found" if not read.summary.get("logs") else
+                              "an event log was not read whole" if partly else None))
+            except (SystemExit, Exception) as exc:      # noqa: BLE001 - said in the row; the programs are still listed
+                clock.append(([], cli._printable(str(exc))[:200]))
+        return clock[0]
 
     def rows():
         made, after = [], []
@@ -276,12 +334,12 @@ def run_launched(session, opts, log) -> Result:
                                  (got["bam_last"], "bam")):
                 if value is not None and (last is None or value > last):
                     last, came = value, where
-            if last is not None and got["prefetch_first"] is not None and got["prefetch_first"] > last:
-                try:
-                    after.append((_dt.datetime.fromisoformat(got["prefetch_first"][:19])
-                                  - _dt.datetime.fromisoformat(last[:19])).total_seconds())
-                except ValueError:
-                    pass        # the evidence's time is no date ("(out of range: ...)"): its row says so, uncounted
+            why = None
+            if last is not None and got["prefetch_first"] is not None:
+                gap = _seconds_after(got["prefetch_first"], last)      # None: a time that is no date, uncounted
+                if gap is not None and gap > 0:
+                    after.append(gap)
+                    why = _prefetch_made_after(last, got["prefetch_first"], got["first_modified"], clock_changes)
             entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
@@ -298,7 +356,7 @@ def run_launched(session, opts, log) -> Result:
                                          for p in got["paths"]}) or None,
                          "per_path": _per_path_text(got["per_path"]),
                          "jump_list": None,
-                         "note": None if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
+                         "note": why if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
                                                   "a run"})
         for app, got in apps.items():
             # an AppID cdexp computed from an executable's path names that executable: joined to its row (the
@@ -346,8 +404,8 @@ def run_launched(session, opts, log) -> Result:
                 f"writes a program's prefetch file some seconds after the program starts (about 10 s, sooner if it "
                 f"ends first), so for a program run once the file's creation comes after the run it records; "
                 f"last_run is the time of the run"
-                + (f". {long} of them by more than {PREFETCH_WRITTEN_WITHIN} s, which that delay does not explain: a "
-                   f"clock set in between, or a prefetch file copied there, are possible" if long else ""))
+                + (f". {long} of them by more than {PREFETCH_WRITTEN_WITHIN} s, which that delay does not explain"
+                   if long else "") + ". Each such row's note says what is known of it")
         joined = sorted(r["program"] for r in made if (r.get("folders") or 0) > 1)
         result.summary["joined_folders"] = joined[:MAX_RAN_NOT_INSTALLED]
         if joined:
