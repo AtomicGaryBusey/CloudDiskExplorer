@@ -212,6 +212,15 @@ def test_tar_archives_joined_together_are_all_listed():
     assert _open(first).members() and not _open(first).problems     # an archive's own padding is no news
 
 
+def test_tar_directories_marked_by_their_names_slash_alone():
+    """An empty file whose name ends in "/" is a directory to tar and bsdtar, whatever says the name: cdexp saw that
+    only for the oldest type (NUL) and a name in the header."""
+    fs = _open(_tar(b"a/") + _tar(b"b/", kind=b"\0", magic=V7) + _pax((b"path", b"c/")) + _tar(b"c", magic=USTAR)
+               + _tar(b"././@LongLink", b"d" * 120 + b"/\0", b"L") + _tar(b"d" * 99) + _tar(b"e/", b"data") + END)
+    assert {m.name[:1]: (m.kind, m.mode >> 12) for m in fs.entries()} == {
+        "a": ("dir", 4), "b": ("dir", 4), "c": ("dir", 4), "d": ("dir", 4), "e": ("file", 8)}
+
+
 def test_tar_header_field_that_holds_no_number():
     """A time, owner or device field with something else than a number made the member one that is not listed."""
     fs = _open(_tar(b"a", b"kept", at_136=b"last tuesday") + _tar(b"b", b"too", at_108=b"root\0\0\0\0", at_329=b"junk")
