@@ -80,6 +80,29 @@ def test_a_multi_string_in_any_script():
     assert value_of(REG_MULTI_SZ, wide("\0".join(texts))) == texts              # no end marks
 
 
+@pytest.mark.parametrize("text", ["नमसतेनमसते", "മലയാളമലയാള", "ਪੰਬਾਬੀਪੰਬਾਬੀ"],
+                         ids=["devanagari", "malayalam", "gurmukhi"])
+def test_a_tab_or_line_end_byte_is_no_sign_of_8_bit_text(text):
+    """The high bytes of these scripts are 09, 0D and 0A, their low bytes printable ASCII: a test for 8-bit text that
+    let tabs and line ends through took long words of them for it (keyboard labels in every Windows 10's SOFTWARE hive
+    have the shape)."""
+    raw = wide(text)
+    assert len(raw) >= 16 and all(0x20 <= c < 0x7F or c in (9, 10, 13) for c in raw)
+    assert value_of(hw.REG_SZ, raw + b"\0\0") == text and value_of(hw.REG_SZ, raw) == text
+
+
+@pytest.mark.parametrize("data, later", [
+    ("\\??\\C:\\a.exe\0\0\\??\\C:\\b.exe\0\0\0", "b.exe"), ("\0%windir%\\system32\\wbem\\later.mof\0\0", "later.mof")],
+    ids=["PendingFileRenameOperations", "Autorecover MOFs"])
+def test_strings_after_an_empty_one_are_shown_or_said(data, later):
+    """Windows keeps empty strings inside a REG_MULTI_SZ: in PendingFileRenameOperations one means "delete", and a real
+    Windows 10's WMI list of Autorecover MOFs starts with one, so 26,672 bytes of names were shown as an empty list."""
+    root = hw.Key("ROOT")
+    root.key("K").value("V", REG_MULTI_SZ, wide(data))
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert later in json.dumps(registry.key_json(hive, "K"))
+
+
 def test_an_odd_byte_after_the_text_does_not_change_it():
     """Winlogon's ParseAutoexec on a real Windows XP hive is 31 00 00 00 d8: "1", then a byte that is not text."""
     assert value_of(hw.REG_SZ, bytes.fromhex("31000000d8")) == "1"
