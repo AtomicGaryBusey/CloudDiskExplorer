@@ -372,13 +372,31 @@ def _info(flags=1, volume_at=0x1C, base_at=0x35, network_at=0, suffix_at=0x3E, t
     (_info(), []), (_info(volume_at=0x3B), ["VolumeID is outside it"]), (_info(volume_at=0), ["VolumeID is outside it"]),
     (_info(base_at=0x400), ["local path is outside it (offset 1024 of 63)"]),
     (_info(tail=b"no end", suffix_at=0x3F), ["path suffix runs past its end"]),
+    (_info(suffix_at=0), ["path suffix is given inside a header"]),
+    (_info(base_at=4), ["local path is given inside a header"]),
     (_info(flags=2, network_at=0x3A), ["network share is outside it"]),
     (_info(flags=0), ["names neither a volume nor a network share"])],
-    ids=["whole", "volume", "volume in the header", "path", "suffix", "share", "neither"])
+    ids=["whole", "volume", "volume in the header", "path", "suffix", "suffix in the header", "path in the header",
+         "share", "neither"])
 def test_what_linkinfo_points_outside_itself_is_said(info, said):
     """Each was left empty with no note: a shortcut with no volume serial looks the same as one that has none."""
     problems = shortcuts.parse_lnk(_lnk_with(info, 0x2 | 0x80)).problems
     assert len(problems) == len(said) and all(s in p for s, p in zip(said, problems)), problems
+
+
+def test_linkinfos_sizes_and_offsets_are_not_read_as_text():
+    """A path suffix at offset 0 put LinkInfo's own size on the end of target_path, as a character, with no note."""
+    link = shortcuts.parse_lnk(_lnk_with(_info(suffix_at=0), 0x2 | 0x80))
+    assert (link.target_path, link.volume_label) == ("C:\\a.txt", "EVIDENCE")
+    label = bytearray(_info())
+    struct.pack_into("<I", label, 0x1C + 12, 4)                   # the label's offset: the drive type's
+    link = shortcuts.parse_lnk(_lnk_with(bytes(label), 0x2 | 0x80))
+    assert link.volume_label == "" and "volume label is given inside a header" in link.problems[0]
+    share = struct.pack("<5I", 32, 3, 4, 8, 0x20000) + b"\\\\S\\x\0Z:\0\0\0"
+    info = struct.pack("<7I", 0x1C + len(share), 0x1C, 2, 0, 0, 0x1C, 0x1C + len(share) - 1) + share
+    link = shortcuts.parse_lnk(_lnk_with(info, 0x2 | 0x80))
+    assert (link.network_share, link.device, link.target_path) == (None, None, None)
+    assert ["network share" in p or "device name" in p for p in link.problems] == [True, True]
 
 
 def test_a_shell_item_list_not_read_to_its_end_is_said():

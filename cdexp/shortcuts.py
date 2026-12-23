@@ -220,12 +220,15 @@ class Shortcut:
     problems: list[str] = field(default_factory=list)
 
 
-def _info_text(info: bytes, at: int, wide: int | None, what: str, problems: list[str], end: int | None = None) -> str:
+def _info_text(info: bytes, at: int, wide: int | None, what: str, problems: list[str], first: int = 28,
+               end: int | None = None) -> str:
     """A string of LinkInfo's: the UTF-16 one at `wide` where there is one, else the ANSI one at `at`. One that lies
-    outside, or has no NUL before the end, is said."""
+    outside, or before `first` (in the sizes and offsets, whose bytes are no text), or has no NUL before the end, is
+    said."""
     start, end = wide or at, len(info) if end is None else min(end, len(info))
-    if not 0 <= start < end:
-        problems.append(f"LinkInfo's {what} is outside it (offset {start} of {end})")
+    if not first <= start < end:
+        problems.append(f"LinkInfo's {what} is outside it (offset {start} of {end})" if start >= end else
+                        f"LinkInfo's {what} is given inside a header (offset {start}, before {first})")
         return ""
     raw = bytes(info[start:end])
     if b"\0" not in raw if not wide else all(raw[i:i + 2] != b"\0\0" for i in range(0, len(raw) - 1, 2)):
@@ -256,7 +259,8 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
             label_w = None
             if label_at == 0x14 and volume_at + 20 <= len(info):
                 label_w = volume_at + struct.unpack_from("<I", info, volume_at + 16)[0]
-            link.volume_label = _info_text(info, volume_at + label_at, label_w, "volume label", said, v_end)
+            link.volume_label = _info_text(info, volume_at + label_at, label_w, "volume label", said,
+                                           volume_at + 16, v_end)
         else:
             said.append("LinkInfo's VolumeID is outside it: no drive type, volume serial or label")
         link.local_path = _info_text(info, base_at, base_w, "local path", said) or None
@@ -267,9 +271,11 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
         name_w = device_w = None
         if name_at > 0x14 and network_at + 28 <= len(info):
             name_w, device_w = (network_at + v if v else None for v in struct.unpack_from("<II", info, network_at + 20))
-        link.network_share = _info_text(info, network_at + name_at, name_w, "network share", said) or None
+        link.network_share = _info_text(info, network_at + name_at, name_w, "network share", said,
+                                        network_at + 20) or None
         if n_flags & 1:
-            link.device = _info_text(info, network_at + device_at, device_w, "device name", said) or None
+            link.device = _info_text(info, network_at + device_at, device_w, "device name", said,
+                                     network_at + 20) or None
     if not flags & 3:
         said.append("LinkInfo names neither a volume nor a network share")
     suffix = _info_text(info, suffix_at, suffix_w, "path suffix", said) if flags & 3 else ""
