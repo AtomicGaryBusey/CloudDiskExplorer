@@ -104,8 +104,6 @@ def test_a_damaged_ext_folder_entry_costs_its_block_and_is_said():
                 struct.pack("<IHBB", 5, 400, 1, 1) + b"x\0\0\0", struct.pack("<IHBB", 5, 12, 200, 1) + b"x\0\0\0", b"\0" * 5):
         found, damage = ext_folder(good + bad)
         assert len(found) == 2 and len(damage) == 1, bad
-    # no filetype feature: the byte after the name's length is its high byte
-    assert ext_folder(struct.pack("<IHH", 12, 268, 256) + b"n" * 260, named=False)[0] == [(12, b"n" * 256, 0)]
     assert ext_folder(entry(0, 1024, b"")) == ([], [])
 
 
@@ -211,3 +209,18 @@ def test_ext_deleted_modification_time_not_known_without_the_journal(analysis, m
     files = [r for r in rows if r.get("kind") == "file"]
     assert len(files) == 4 and all(r["modified"] is None and r["modified_from"].startswith("not known")
                                    for r in files)
+
+
+def test_ext_names_without_the_filetype_feature():
+    """The byte after a name's length is its file type, or without that feature whatever the block held before (Linux
+    writes and reads no more than the length's low byte). It was read as the length's high byte: names came out with
+    what follows them, or the folder was not listed."""
+    from cdexp.extdeleted import dir_entries
+
+    block = entry(12, 12, b"a", kind=0x6E) + entry(13, 1012, b"bcd", kind=0x78)
+    assert ext_folder(block, named=False) == ([(12, b"a", 0), (13, b"bcd", 0)], [])
+    found = dir_entries(block, 100, False)
+    assert [(e["inode"], e["name"], e["state"], e["type"]) for e in found] == [
+        (12, b"a", "live", None), (13, b"bcd", "live", None)]
+    gone = entry(12, 1024, b"a", kind=0x6E)[:12] + entry(13, 1012, b"bcd", kind=0x78)      # one in the slack
+    assert [(e["name"], e["state"]) for e in dir_entries(gone, 100, False)] == [(b"a", "live"), (b"bcd", "slack")]

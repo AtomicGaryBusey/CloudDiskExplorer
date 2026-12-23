@@ -86,8 +86,8 @@ def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: in
             damage.append(f"block {number}: {end - at} bytes left over at {at}")
             return
         inum, length, name_len, kind = struct.unpack_from("<IHBB", block, at)
-        if not named:                       # no filetype feature: two bytes of name length
-            name_len, kind = name_len | kind << 8, 0
+        if not named:                       # no filetype feature: Linux leaves in this byte what the block held
+            kind = 0
         if end >= 65536 and length in (0, 65535):
             length = 65536
         if length < 12 or length % 4 or at + length > end or 8 + name_len > length or inum > inodes:

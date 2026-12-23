@@ -280,7 +280,7 @@ def dir_entries(block: bytes, inodes_count: int, filetype: bool = True, max_entr
             return None
         inode, rec_len, name_len, kind = struct.unpack_from("<IHBB", block, at)
         if not filetype:
-            name_len, kind = name_len | kind << 8, 0
+            kind = 0            # not a high byte of the name's length: Linux leaves in it what the block held
         if rec_len < 8 or rec_len % 4 or at + rec_len > size or 8 + name_len > rec_len or inode > inodes_count:
             return None
         if kind == 0xDE and inode == 0 and rec_len == 12 and name_len == 0:   # metadata_csum tail
@@ -303,7 +303,7 @@ def _slack(block, start, end, inodes_count, filetype, out):
     while at + 12 <= end and len(out) < 1 << 16:
         inode, rec_len, name_len, kind = struct.unpack_from("<IHBB", block, at)
         if not filetype:
-            name_len, kind = name_len | kind << 8, 0
+            kind = 0            # not a high byte of the name's length: Linux leaves in it what the block held
         name = bytes(block[at + 8:at + 8 + name_len])
         if (0 < inode <= inodes_count and rec_len >= 12 and rec_len % 4 == 0 and 0 < name_len
                 and at + 8 + name_len <= end and (not filetype or 1 <= kind <= 7)
