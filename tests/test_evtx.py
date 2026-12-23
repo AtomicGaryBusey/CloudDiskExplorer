@@ -77,6 +77,25 @@ def test_every_record_of_a_windows_log():
     assert bytes.fromhex(records[3].data["Binary"]).decode("utf-16-le") == "Test Binary Data"
 
 
+@pytest.mark.parametrize("raw, shown", [(b"Spooler", "Spooler"), (b"Dienst l\xe4uft", "Dienst l\u00e4uft"), (b"cafe", "cafe")])
+def test_an_ansi_string_in_a_record_is_shown_as_text(raw, shown):
+    """An event's AnsiString value was shown as hex (53706f6f6c6572), unless its letters were all hex digits. The log is
+    Windows' own, its first message made one."""
+    data = bytearray(DISSECT_LOG.read_bytes())
+    message = "Test log message, information\0".encode("utf-16-le")
+    at = data.index(message)
+    descriptor = data.rindex(struct.pack("<HB", len(message), 0x81), 0, at)        # an array of strings
+    data[descriptor + 2] = 0x02                                                    # AnsiString
+    data[at:at + len(message)] = raw.ljust(len(message), b"\0")
+    chunk = data[4096:4096 + 65536]                                                # its two checksums, made again
+    struct.pack_into("<I", chunk, 52, zlib.crc32(chunk[512:struct.unpack_from("<I", chunk, 48)[0]]))
+    struct.pack_into("<I", chunk, 124, zlib.crc32(chunk[:120] + chunk[128:512]))
+    data[4096:4096 + 65536] = chunk
+    records, problems = _read(bytes(data))
+    assert problems == [] and records[0].data == {"Data": shown}
+    assert bytes.fromhex(records[3].data["Binary"]).decode("utf-16-le") == "Test Binary Data"      # still hex
+
+
 def _session(tmp_path, monkeypatch, contents):
     rows = [("/", None, "", "dir", 0, 5, 0)]
     dirs = set()

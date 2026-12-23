@@ -83,10 +83,12 @@ def _value(value):
     """A decoded value as plain JSON: sub-values resolved, bytes as hex, times as ISO text."""
     if hasattr(value, "sub_id") and hasattr(value, "get"):    # dissect.eventlog's BxmlSub: a template's value
         value = value.get()
-    if isinstance(value, (bytes, bytearray)):   # dissect.eventlog gives binary data (BinHex) as hex text already
-        text = bytes(value)
-        return text.decode() if text and len(text) % 2 == 0 and all(c in b"0123456789abcdefABCDEF" for c in text) \
-            else text.hex()
+    if isinstance(value, (bytes, bytearray)):
+        # dissect.eventlog gives binary data (BinHex) as its hex digits; any other bytes are an AnsiString's, in a code
+        # page the record does not name. They were shown as hex, so "Spooler" read 53706f6f6c6572.
+        from .shellitems import ansi
+
+        return ansi(bytes(value))
     if isinstance(value, FileTime):           # every 100 ns of a FILETIME, as Windows shows it
         return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.ns // 100 % 10_000_000:07d}Z"
     if isinstance(value, datetime.datetime):
