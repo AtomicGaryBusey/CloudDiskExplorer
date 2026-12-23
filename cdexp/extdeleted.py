@@ -96,7 +96,8 @@ def inline_data(inode: dict) -> bytes | None:
     attribute in the inode's extra space), or a fast symlink's target. None when it has none."""
     mode, size = inode["mode"], inode["size"]
     if statmod.S_ISLNK(mode) and not inode["flags"] & (EXTENTS_FL | INLINE_DATA_FL) and 0 < size < 60:
-        return inode["i_block"][:size]
+        target = inode["i_block"][:size]
+        return target if b"\0" not in target else None       # Linux clears a deleted link's inode, and not its size
     if not inode["flags"] & INLINE_DATA_FL:
         return None
     data = inode["i_block"][:min(size, 60)]
@@ -148,6 +149,8 @@ def extents(inode: dict, read_block=None, notes: list | None = None) -> list[tup
     likewise). [] when the inode holds none (zeroed, inline, or a fast symlink)."""
     notes = notes if notes is not None else []
     mode = inode["mode"]
+    if statmod.S_ISLNK(mode) and not inode["flags"] & EXTENTS_FL and inode["size"] < 60:
+        return []                   # a fast symlink's: its target is no block map
     if inline_data(inode) is not None or not (statmod.S_ISREG(mode) or statmod.S_ISDIR(mode)
                                               or statmod.S_ISLNK(mode)):
         return []

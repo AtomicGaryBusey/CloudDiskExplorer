@@ -233,3 +233,19 @@ def test_ext_deleted_folder_is_not_named_dot(analysis, volume):
     assert {(r["parent_dir"], r["likely_name"]) for r in rows if r.get("kind") == "directory"} == {
         ("/", "one"), ("/", "two"), ("/kept", "folder")}
     assert not any('"name":".' in (r.get("names_json") or "") for r in rows)
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_links_target_is_not_the_cleared_inode(analysis, volume):
+    """Linux clears a deleted link's target in its inode and leaves the size: it was given as ten zero bytes, with
+    their SHA-256, though the journal still has the target."""
+    rows, _ = analysis(volume, "ext-deleted")
+    link = next(r for r in rows if r.get("likely_name") == "link")
+    assert link["link_target"] == "the/target" and "the journal's copy" in link["recovery"]
+
+
+def test_ext_deleted_links_target_with_a_zero_byte():
+    from cdexp import extdeleted
+
+    inode = {"mode": 0o120777, "size": 9, "flags": 0, "i_block": b"half\0\0\0\0\0" + bytes(51), "extra": b""}
+    assert extdeleted.inline_data(inode) is None and extdeleted.extents(inode) == []

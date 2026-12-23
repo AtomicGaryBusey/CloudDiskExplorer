@@ -1793,7 +1793,11 @@ def run_ext_deleted(session, opts, log) -> Result:
                 kind = filetype.describe(name, read, size)
                 if now["kind"] == "symlink" and 0 < size <= 4096 and recovery.startswith("recoverable"):
                     # a slow symlink: its target is its one block's bytes, where no block is in use again
-                    target = extdeleted.name_text(read(0, size))
+                    held = read(0, size)
+                    if b"\0" in held:
+                        recovery += "; no target left: its block does not hold a path"
+                    else:
+                        target = extdeleted.name_text(held)
                 if hashing:
                     sha = hashlib.sha256()
                     for chunk in pieces():
