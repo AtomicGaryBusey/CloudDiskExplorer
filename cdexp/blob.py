@@ -25,6 +25,7 @@ import hashlib
 import io
 import re
 import json
+import mmap
 import os
 import threading
 import time
@@ -37,7 +38,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import seeking, sparse
+from . import proclock, seeking, sparse
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -45,6 +46,7 @@ READAHEAD = 1 << 20
 MAX_REQUEST = 4 << 20
 DEFAULT_WORKERS = 16
 RETRIES = 5
+STORE_WAIT = 10.0       # seconds a page store waits for another process's write to the same cache
 # Answers worth another try, as Azure's own SDKs retry them: a timeout, throttling, and a server or gateway that failed
 # for now. A Retry-After in seconds is waited for (up to MAX_RETRY_AFTER) instead of the usual back-off.
 RETRY_STATUS = (408, 429, 500, 502, 503, 504)
@@ -556,30 +558,58 @@ def strict_source() -> bool:
 
 
 class PageStore:
-    """Persistent page cache: a sparse data file (laid out like the disk) plus a presence bitmap."""
+    """Persistent page cache: a sparse data file (laid out like the disk) plus a map of the pages it holds.
+
+    Any number of cdexp processes, and disks of one process, may share one folder (2026-12-22: each kept a map of its
+    own, so on macOS one gave back, as a gap behind its write, pages another had just stored; they then read as zeros
+    and still counted as held, in later runs too). The map is one file they all have in memory, every write is made
+    under a lock on it, and a page of zeros is believed only where it was stored as one."""
 
     def __init__(self, directory: Path, size: int, page: int):
         directory.mkdir(parents=True, exist_ok=True)
         self.page = page
         self.zero = bytes(page)
         self.count = (size + page - 1) // page
+        self.half = max(1, (self.count + 7) // 8)       # the map: a bit per page held, then a bit per page of zeros
         self.data_path = directory / "chunks.bin"
-        self.bitmap_path = directory / f"pages-{page}.bitmap"
+        self.map_path = directory / f"pages-{page}.map"
         self.lock = threading.Lock()
         fd = os.open(self.data_path, os.O_RDWR | os.O_CREAT, 0o600)
         self.data = os.fdopen(fd, "r+b", buffering=0)
         # pages are written at their disk offsets: without this, NTFS allocates the whole remote disk (a 1 TiB disk's
         # backup GPT, read by `info`, would allocate 1 TiB)
         sparse.mark_sparse(self.data)
-        if self.bitmap_path.exists():
-            self.bitmap = bytearray(self.bitmap_path.read_bytes())
-        else:
-            self.bitmap = bytearray((self.count + 7) // 8)
-            self._import_legacy(directory)
-        self.dirty = 0
+        try:
+            fd = os.open(self.map_path, os.O_RDWR | os.O_CREAT, 0o600)
+            self.guard = os.fdopen(fd, "r+b", buffering=0)      # the lock is held on this file, past its content
+        except BaseException:
+            self.data.close()
+            raise
+        try:
+            if not proclock.hold(self.guard, STORE_WAIT):
+                raise OSError(f"the page cache {directory.name} is held by another cdexp process that does not let it go")
+            try:
+                have = self.guard.seek(0, 2)
+                if have < 2 * self.half:
+                    self.guard.truncate(2 * self.half)
+                self.map = mmap.mmap(self.guard.fileno(), 2 * self.half)
+                if not have:
+                    self._import_older(directory)
+            finally:
+                proclock.release(self.guard)
+        except BaseException:
+            self.guard.close()
+            self.data.close()
+            raise
 
-    def _import_legacy(self, directory: Path) -> None:
-        """Adopt a v0.1 cache (1 MiB chunk bitmap over the same data file)."""
+    def _import_older(self, directory: Path) -> None:
+        """Adopt the pages of an older cache: a bitmap each process rewrote whole (to 0.1.1), or v0.1's of 1 MiB
+        chunks over the same data file. Which of its pages are zeros was not kept, so those are read again (get)."""
+        older = directory / f"pages-{self.page}.bitmap"
+        if older.exists():
+            held = older.read_bytes()[:self.half]
+            self.map[:len(held)] = held
+            return
         legacy = directory / "chunks.bitmap"
         meta = directory / "source.json"
         if not legacy.exists() or not meta.exists():
@@ -592,53 +622,81 @@ class PageStore:
         for idx in range(len(old) * 8):
             if old[idx >> 3] & (1 << (idx & 7)):
                 for page in range(idx * ratio, min((idx + 1) * ratio, self.count)):
-                    self.bitmap[page >> 3] |= 1 << (page & 7)
-        self._flush()
+                    self.map[page >> 3] |= 1 << (page & 7)
 
     def has(self, page: int) -> bool:
-        return bool(self.bitmap[page >> 3] & (1 << (page & 7)))
+        return bool(self.map[page >> 3] & (1 << (page & 7)))
 
-    def get(self, page: int, length: int) -> bytes:
+    def _mark(self, page: int, half: int, on: bool) -> None:
+        at, bit = half + (page >> 3), 1 << (page & 7)
+        self.map[at] = self.map[at] | bit if on else self.map[at] & ~bit
+
+    def get(self, page: int, length: int) -> bytes | None:
+        """The page, or None where what is held cannot be believed: cut short, or zeros and not stored as zeros (given
+        back by an older build that shares the folder, or never written out when the machine stopped)."""
         with self.lock:
             self.data.seek(page * self.page)
-            return self.data.read(length)
+            data = self.data.read(length)
+        if len(data) < length:
+            return None
+        if data == self.zero[:length] and not self.map[self.half + (page >> 3)] & (1 << (page & 7)):
+            return None
+        return data
+
+    def forget(self, page: int) -> None:
+        """Drop a page get() would not give, so that it is read from the source again."""
+        with self.lock:
+            if proclock.hold(self.guard, STORE_WAIT):
+                try:
+                    self._mark(page, 0, False)
+                finally:
+                    proclock.release(self.guard)
 
     def put_run(self, first: int, data: bytes) -> None:
         """Store pages `first`... Pages of zeros are not written, but left as holes (a mostly empty remote disk would
         otherwise be cached as gigabytes of zeros); the file's size still covers them."""
         with self.lock:
-            at = first * self.page
-            view = memoryview(data)
-            zero = []           # (offset, length) in `data` of the runs of zero pages
-            for off in range(0, len(data), self.page):
-                piece = view[off:off + self.page]
-                if piece == self.zero[:len(piece)]:
-                    if zero and sum(zero[-1]) == off:
-                        zero[-1] = (zero[-1][0], zero[-1][1] + len(piece))
-                    else:
-                        zero.append((off, len(piece)))
-            written = 0
-            for off, length in zero + [(len(data), 0)]:
-                if off > written:
-                    self.data.seek(at + written)
-                    self.data.write(view[written:off])
-                written = off + length
-            if self.data.seek(0, 2) < at + len(data):
-                self.data.truncate(at + len(data))      # a run that ends in zeros: its size, so get reads it whole
-            if sparse.PUNCHES:
-                for off, length in zero:                # APFS filled them behind the writes after them
-                    sparse.punch_hole(self.data, at + off, length)
-                self._punch_behind(first)
-            # Mark present only after the data is written.
-            for page in range(first, first + (len(data) + self.page - 1) // self.page):
-                self.bitmap[page >> 3] |= 1 << (page & 7)
-            self.dirty += 1
-            if self.dirty >= 64:
-                self._flush()
+            if not proclock.hold(self.guard, STORE_WAIT):
+                return              # another process stopped while it wrote: the pages are read, only not kept
+            try:
+                self._put(first, data)
+            finally:
+                proclock.release(self.guard)
+
+    def _put(self, first: int, data: bytes) -> None:
+        at = first * self.page
+        view = memoryview(data)
+        zero = []           # (offset, length) in `data` of the runs of zero pages
+        zeros = []          # whether each page is zeros
+        for off in range(0, len(data), self.page):
+            piece = view[off:off + self.page]
+            zeros.append(piece == self.zero[:len(piece)])
+            if zeros[-1]:
+                if zero and sum(zero[-1]) == off:
+                    zero[-1] = (zero[-1][0], zero[-1][1] + len(piece))
+                else:
+                    zero.append((off, len(piece)))
+        written = 0
+        for off, length in zero + [(len(data), 0)]:
+            if off > written:
+                self.data.seek(at + written)
+                self.data.write(view[written:off])
+            written = off + length
+        if self.data.seek(0, 2) < at + len(data):
+            self.data.truncate(at + len(data))      # a run that ends in zeros: its size, so get reads it whole
+        if sparse.PUNCHES:
+            for off, length in zero:                # APFS filled them behind the writes after them
+                sparse.punch_hole(self.data, at + off, length)
+            self._punch_behind(first)
+        # Mark present only after the data is written.
+        for n, is_zero in enumerate(zeros):
+            self._mark(first + n, self.half, is_zero)
+            self._mark(first + n, 0, True)
 
     def _punch_behind(self, first: int) -> None:
         """Give back the absent pages before `first`, back to the last present one: APFS fills the bytes behind a
-        write with allocated zeros when the data before them is up to about 16 MiB back (and never ahead of it)."""
+        write with allocated zeros when the data before them is up to about 16 MiB back (and never ahead of it).
+        Absent for every process: the map is theirs too, and the lock is held."""
         page = first - 1
         low = max(0, first - (PUNCH_BACK // self.page))
         while page >= low and not self.has(page):
@@ -646,21 +704,12 @@ class PageStore:
         if page + 1 < first:
             sparse.punch_hole(self.data, (page + 1) * self.page, (first - page - 1) * self.page)
 
-    def _flush(self) -> None:
-        tmp = self.bitmap_path.with_suffix(".tmp")
-        try:
-            tmp.write_bytes(self.bitmap)
-            os.replace(tmp, self.bitmap_path)
-        except FileNotFoundError:
-            # the cache folder was removed while the disk was open (a cache cleared, a test's folder): there is
-            # nothing left to record which pages are held for, and a disk being closed must not fail on it
-            if self.bitmap_path.parent.exists():
-                raise
-        self.dirty = 0
-
     def close(self) -> None:
         with self.lock:
-            self._flush()
+            if isinstance(self.map, mmap.mmap):
+                held, self.map = self.map, bytes(self.map)      # has() may still be asked
+                held.close()
+            self.guard.close()
             self.data.close()
 
 
@@ -1211,10 +1260,12 @@ class RemoteDisk(io.RawIOBase):
             length = self._page_length(page)
             if self.store is not None and self.store.has(page):
                 data = self.store.get(page, length)
-                self._remember(page, data)
-                with self.stats.lock:
-                    self.stats.cache_hits += 1
-                return data
+                if data is not None:
+                    self._remember(page, data)
+                    with self.stats.lock:
+                        self.stats.cache_hits += 1
+                    return data
+                self.store.forget(page)         # not to be believed: read again below
             if self._is_unwritten(page):
                 with self.stats.lock:
                     self.stats.zero_pages += 1

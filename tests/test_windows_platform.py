@@ -236,7 +236,7 @@ def test_the_remote_disk_page_cache_is_marked_sparse(tmp_path, monkeypatch):
     marked = []
     monkeypatch.setattr(blob.sparse, "mark_sparse", lambda f: marked.append(f) or True)
     store = blob.PageStore(tmp_path / "cache", 1 << 40, 1 << 20)       # a 1 TiB disk
-    store.data.close()
+    store.close()
     assert marked == [store.data]
 
 
@@ -255,7 +255,7 @@ def test_the_page_cache_leaves_gaps_between_pages_unallocated(tmp_path):
     try:
         for first, data in runs.items():
             assert store.get(first, len(data)) == data
-        assert store.get(1, page) == bytes(page) and store.get(403, page) == bytes(page)
+        assert store.get(1, page) is None and store.get(403, page) == bytes(page)     # never stored; stored as zeros
         assert all(store.has(p) for p in range(400, 404))
     finally:
         store.close()

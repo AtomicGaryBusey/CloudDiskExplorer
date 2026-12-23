@@ -48,8 +48,9 @@ use large parallel requests.
 - `requests.Session` is not thread-safe, so each thread has its own session.
 - A page that is being fetched has an `Event` in `_inflight`. Other readers of that page wait for it
   instead of fetching it again.
-- `PageStore` writes the data first and only then sets the page's bit in the bitmap, so a crash
-  can't mark garbage as present.
+- `PageStore` writes the data first and only then sets the page's bit in the map, so a crash
+  can't mark garbage as present. Processes that share a cache share the map, and write under a lock. A held page
+  that reads as zeros without having been stored as zeros is fetched again.
 
 ### Persistent cache
 
@@ -60,7 +61,7 @@ Last-Modified. It contains:
 | File | Contents |
 |---|---|
 | `chunks.bin` | Sparse file laid out like the disk |
-| `pages-65536.bitmap` | One bit per page that is present |
+| `pages-65536.map` | One bit per page that is present, then one per page stored as zeros |
 | `pageranges-v2.json` | The page map (every `NextMarker` continuation followed; the older `pageranges.json` is not reused) |
 | `audit.jsonl` | Every HTTP request |
 | `source.json` | Redacted URL, size, ETag |

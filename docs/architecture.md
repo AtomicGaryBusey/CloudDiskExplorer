@@ -669,7 +669,7 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 ├── <24 hex>/                    one per remote disk (identity: redacted URL, size, ETag, Last-Modified)
 │   ├── source.json
 │   ├── chunks.bin
-│   ├── pages-65536.bitmap
+│   ├── pages-65536.map
 │   ├── pageranges-v2.json       page blobs only
 │   ├── volumes.json             after the first volume selection
 │   ├── audit.jsonl
@@ -696,8 +696,9 @@ request these modes explicitly.)
 |---|---|
 | `source.json` | `{"url": URL without query, "size": int, "etag": str, "last_modified": str, "blob_type": str}`. Written once. |
 | `chunks.bin` | A sparse file the size of the disk. Page `n` is stored at offset `n × 65536`. Only downloaded pages are written. |
-| `pages-65536.bitmap` | One bit per page, least significant bit first within each byte: page `n` is bit `n & 7` of byte `n >> 3`. A bit is set only after the page's data is written. Flushed (through a temporary file and rename) every 64 runs and on close. |
-| `chunks.bitmap` | Legacy v0.1 bitmap (1 MiB chunks). Converted to `pages-65536.bitmap` when found together with a `chunk` size in `source.json`. |
+| `pages-65536.map` | Two bitmaps, one after the other: the pages held, then those of them stored as zeros. One bit per page, least significant bit first within each byte: page `n` is bit `n & 7` of byte `n >> 3`. A bit is set only after the page's data is written. Every process that has the disk open maps this one file into memory, and writes pages under a lock on it. A page held that reads as zeros, or short, and is not marked as zeros is read from the source again. |
+| `pages-65536.bitmap` | The map to 2026-12-22, rewritten whole by each process: adopted once, its pages of zeros read again. |
+| `chunks.bitmap` | Legacy v0.1 bitmap (1 MiB chunks). Converted to `pages-65536.map` when found together with a `chunk` size in `source.json`. |
 | `pageranges-v2.json` | `[[start, end], ...]`: written byte ranges, `end` exclusive, sorted. |
 | `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. Written by `get_volume`, `cdexp unlock` and the GUI. `<fs>` is `None` when no filesystem was recognized inside an unlocked volume. |
 | `unopened-requests.jsonl` (cache root) | Audit lines (as in `audit.jsonl`, plus `url` without query string) for disks whose first `HEAD` failed, so no cache directory exists. |
@@ -764,7 +765,8 @@ parallel fetches (`prefetch_ranges`, Get Page Ranges).
 **`RemoteDisk`.** Safe for concurrent `get_page` and `prefetch_ranges` calls:
 
 - `requests.Session` objects are per thread (`threading.local`).
-- The memory LRU has its own lock; the `PageStore` has a lock around file I/O and the bitmap; the
+- The memory LRU has its own lock; the `PageStore` has a lock around file I/O and the map, and
+  one between processes (`proclock`) around each write; the
   statistics have a lock.
 - `_inflight` maps a page to an `Event`. A thread that needs a page another thread is fetching waits
   for it rather than issuing a duplicate request.

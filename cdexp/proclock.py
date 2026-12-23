@@ -9,6 +9,7 @@ safe way to be wrong: nothing removed). cdexp has no fork-based workers today; s
 from __future__ import annotations
 
 import sys
+import time
 
 LOCK_AT = (1 << 31) - 1     # Windows: a byte no reader reads (a byte-range lock there stops reads of the bytes it covers)
 
@@ -34,6 +35,16 @@ def try_hold(fh) -> bool:
         if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
             return False
         raise
+    return True
+
+
+def hold(fh, wait: float) -> bool:
+    """try_hold, tried again for up to `wait` seconds: False when another holder kept it all that time."""
+    deadline = time.monotonic() + wait
+    while not try_hold(fh):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.001)
     return True
 
 

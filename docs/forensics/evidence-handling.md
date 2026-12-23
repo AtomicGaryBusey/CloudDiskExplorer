@@ -249,5 +249,5 @@ and `evidence-seal-statement.md`.
 
 - The index (`index-*.sqlite`) can be rebuilt from the cache at any time with `cdexp index`.
 - The page cache holds the exact bytes that were read, laid out at their disk offsets
-  (`chunks.bin` with a presence bitmap). Hashes of extracted files can be recomputed from it
+  (`chunks.bin` with a map of the pages held). Hashes of extracted files can be recomputed from it
   without contacting Azure.

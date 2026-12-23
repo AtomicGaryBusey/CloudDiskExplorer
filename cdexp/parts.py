@@ -81,7 +81,13 @@ def _exists(source: str, cache_dir: Path | None = None) -> bool:
             with probing():
                 RemoteDisk(source, cache_dir=cache_dir).close()
             return True
-        except (RemoteError, OSError) as exc:
+        except OSError as exc:
+            if not isinstance(exc, RemoteError):
+                # the server answered or was not asked: something here failed (the page cache could not be written: a
+                # full disk). It read as "not there", and the set as cut short ("segment 9 is missing", 2026-12-22)
+                raise ProbeFailed(f"whether {_short_name(source)} exists could not be checked, as this computer's "
+                                  f"cache could not be used ({type(exc).__name__}: {exc.strerror or exc}): the "
+                                  "image is not at fault") from None
             if getattr(exc, "retry", False):
                 # no answer (a timeout, the connection lost) or a server error says nothing of whether the file is
                 # there: ending the set here called it broken ("segment 2 is missing", the cdexp MCP server's round

@@ -5,6 +5,20 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### The page cache of a remote disk, shared by cdexp processes (2026-12-22)
+
+- **Fixed, macOS, can affect results:** two cdexp processes (or two opens in one, such as the GUI's) reading one remote
+  disk through one cache at the same time could blank each other's cached pages: a page then read as zeros, still
+  counted as held, in later runs too. Since 2026-10-30. Local images were not affected, nor was a disk only one
+  process read at a time.
+  Pages are now written under a lock and one map is shared, and a cached page of zeros is believed only if it was
+  stored as zeros: older caches are adopted, and theirs are read again, which repairs a blanked page.
+  **What to do:** restart every running cdexp (GUI, MCP server) after updating. An index or a result made while two
+  processes read the disk may rest on blanked pages: index the volume again and repeat the analysis.
+- **Fixed, all platforms:** two processes that opened a disk at the same instant could fail on one temporary file's
+  name. While looking for an E01's next segment, that read as "segment 9 is missing"; a failure of this computer's
+  cache (a full disk, too) is now said to be one.
+
 ### ext-deleted: the paths deleted more than once (2026-12-22)
 
 - **Added:** `summary.deleted_again` and a note (feature `ext-deleted-again`): each path that had more than one deleted file,

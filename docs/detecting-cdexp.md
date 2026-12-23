@@ -73,7 +73,7 @@ Early versions used the name `azvhd` in place of `clouddiskexplorer`.
 | `.config/clouddiskexplorer/custody/` | records of `preserve` copies |
 | `.cache/clouddiskexplorer/ID/audit.jsonl` | one line per request: time, byte range, version. The best record of what was read |
 | `.cache/clouddiskexplorer/ID/source.json`, `volumes.json` | which disk it was, and its volumes |
-| `.cache/clouddiskexplorer/ID/chunks.bin`, `pages-65536.bitmap` | the parts of the disk that were read. **Holds evidence data** |
+| `.cache/clouddiskexplorer/ID/chunks.bin`, `pages-65536.map` (`.bitmap` before 2026-12-22) | the parts of the disk that were read. **Holds evidence data** |
 | `.cache/clouddiskexplorer/ID/index-VOLUME.sqlite` | the file list of a volume |
 | `cdexp-manifest.csv` (in an export folder) | every file copied out, with hashes |
 | `examination-record.jsonl` (in a case folder) | the commands run in a case |
