@@ -675,6 +675,24 @@ def _from_gpt(disk, table) -> list:
     return out if placed else listed
 
 
+def _earlier_gpt(listed: list, use: str, read: str) -> str:
+    """What volume 0's description says of a whole GPT whose partitions are not listed."""
+    return f" (a GPT lists {len(listed)} partitions, and this is {use}: most likely an earlier partitioning; {read}; " \
+           f"at:OFFSET opens one, the first starts at byte {listed[0].offset})"
+
+
+def _leads_to_its_backup(disk, table) -> bool:
+    """Whether the other copy a GPT names is there, so that it is this disk's: a tar of a saved GPT (the file
+    `sgdisk --backup` writes) has a whole one at its second sector, where a disk's own is."""
+    try:
+        disk.seek(table.alternate * table.sector)
+        head = disk.read(40)
+    except (OSError, OverflowError, ValueError):
+        return False
+    return len(head) == 40 and head[:8] == b"EFI PART" and \
+        struct.unpack_from("<Q", head, 24)[0] == table.alternate != 1
+
+
 def _whole_disk_use(found: list) -> str | None:
     """What a disk with no table in sector 0 is as one volume (`found`: that volume, and those inside it), or None
     when nothing is recognized: a GPT copy left from before must not take the place of what is there now."""
@@ -921,12 +939,15 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                     partitions = listed
                     gpt_note = f"sector 0 holds no partition table: {read}"
                 elif listed:
-                    result[0].description += (f" (a GPT lists {len(listed)} partitions, and this is {use}: most likely "
-                                              f"an earlier partitioning; {read}; at:OFFSET opens one, the first starts "
-                                              f"at byte {listed[0].offset})")
+                    result[0].description += _earlier_gpt(listed, use, read)
             elif copies and copies.sector0 is None and copies.primary is not None:
                 result[0].description += (f" (a GPT header at byte {copies.primary.offset} fails its checks: "
                                           f"{copies.reason}; no backup GPT passes them either, so neither is used)")
+    if table and (archive or found_trees) and (copies.backup or _leads_to_its_backup(disk, table)):
+        listed = _from_gpt(disk, table)     # an archive or a disc's image written over the start of a partitioned disk
+        if listed:
+            read = gptcheck.said(copies) if copies.backup else f"read from a GPT at byte {table.offset}"
+            result[0].description += _earlier_gpt(listed, "what the disk starts with", read)
     if said_beside:
         result[0].description += said_beside
         result[0].fh.cdexp_no_udf = bare        # the UDF found on it is the one listed beside it

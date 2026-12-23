@@ -383,6 +383,66 @@ def test_an_archive_at_the_start_of_a_disc(env):
     assert row[:2] == ("0", "archive") and "its trees cannot be read" in row[-1]
 
 
+# -- a GPT whose disk's start was written over -----------------------------------------------------------------------------
+
+def _gpt_disk(size: int = 4 << 20) -> bytes:
+    """A disk with one partition and both copies of its GPT (UEFI 2.10, 5.3)."""
+    import uuid
+    import zlib
+
+    last = size // 512 - 1
+    entries = bytearray(128 * 128)
+    entries[:16] = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
+    entries[16:32] = bytes(range(16))
+    struct.pack_into("<QQ", entries, 32, 2048, last - 34)
+
+    def header(here: int, other: int, table: int) -> bytes:
+        raw = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, here, other, 34, last - 33,
+                                    bytes(16), table, 128, 128, zlib.crc32(entries)))
+        struct.pack_into("<I", raw, 16, zlib.crc32(raw))
+        return bytes(raw).ljust(512, b"\0")
+
+    disk = bytearray(size)
+    disk[450] = 0xEE
+    struct.pack_into("<II", disk, 454, 1, last)
+    disk[510:512] = b"\x55\xaa"
+    disk[512:1024] = header(1, last, 2)
+    disk[1024:1024 + len(entries)] = entries
+    disk[(last - 32) * 512:last * 512] = entries
+    disk[last * 512:] = header(last, 1, last - 32)
+    return bytes(disk)
+
+
+@pytest.mark.parametrize("kind", list(STARTS))
+def test_a_gpt_behind_an_archive_is_said(env, kind):
+    (env / "raw.img").write_bytes(_gpt_disk())
+    assert _rows(env / "raw.img")[0][2] == 1 << 20
+    data = STARTS[kind]()
+    rows = _rows(_over(env / "raw.img", data.ljust(20 * K, b"\0")))
+    assert rows[0][0] == "0" and rows[0][4] == f"archive:{kind}"
+    assert "a GPT lists 1 partitions" in rows[0][-1] and "the first starts at byte 1048576" in rows[0][-1]
+
+
+def test_a_gpt_behind_a_discs_image_is_said(env):
+    (env / "raw.img").write_bytes(_gpt_disk(8 << 20))
+    rows = _rows(_over(env / "raw.img", ISO))
+    assert [r[0] for r in rows] == ["0", "0:joliet", "0:iso9660"] and "a GPT lists 1 partitions" in rows[0][-1]
+
+
+def test_a_gpt_inside_an_archives_member_is_not_the_disks(env):
+    """A tar of a partitioned disk's image, and one of its saved GPT, which lies at the tar's own second sector."""
+    disk = _gpt_disk()
+    for data in (disk, disk[512:34 * 512]):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tar:
+            info = tarfile.TarInfo("saved.bin")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        (env / "x.tar").write_bytes(out.getvalue())
+        (row,) = _rows(env / "x.tar")
+        assert row[-1] == "tar archive"
+
+
 def test_what_is_asked_only_when_something_else_was_found(env, monkeypatch):
     """Over a remote disk each probe is a request."""
     def asked(*_args, **_kwargs):

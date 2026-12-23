@@ -223,6 +223,10 @@ cannot tell which of the two is the present one:
 
 Without `-v`, commands never choose the volumes listed beside volume `0`.
 
+An archive or a CD image written over the start of a partitioned disk leaves the backup GPT at the disk's end. The
+archive is volume `0`, and its description says how many partitions that GPT lists and where the first starts;
+`-v at:OFFSET` opens one.
+
 #### VHD and VHDX
 
 A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
