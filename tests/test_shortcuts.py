@@ -528,6 +528,21 @@ def test_a_looping_ole_directory_and_damaged_compound_files():
         shortcuts.read_automatic(b"not ole" * 100, [])
 
 
+def test_a_compound_files_lost_streams_are_said():
+    """A directory sector of zeros (as a bad sector copies) gave no rows and no note; a stream whose sector chain ends
+    before its size was read short with none."""
+    lnk = _lnk_with(_wstring("x" * 400), 0x20 | 0x80)               # two sectors
+    good = make_cfb({"1": lnk, "DestList": destlist(3, [(1, "C:\\a", FT_CREATED)])})
+    problems = []
+    assert shortcuts.read_automatic(good[:1024] + bytes(512) + good[1536:], problems) == (None, [])
+    assert "OLE root entry is damaged" in problems[0]
+    cut = bytearray(good)
+    struct.pack_into("<I", cut, 512 + 4 * 2, END)                 # stream 1's first sector (2) is its last
+    problems = []
+    _, items = shortcuts.read_automatic(bytes(cut), problems)
+    assert len(items) == 1 and f"512 of its {len(lnk)} bytes" in problems[0]
+
+
 def test_a_custom_destinations_file():
     lnk = make_lnk()
     data = struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", 2) + shortcuts.LINK_CLSID + lnk \

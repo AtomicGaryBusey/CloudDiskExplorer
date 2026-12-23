@@ -490,6 +490,8 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
         raise ValueError(f"its OLE structure cannot be read ({type(exc).__name__})") from None
     streams, seen = {}, set()
     budget = 4 * len(data)       # bytes read from all streams together: a stream chain cannot amplify the file
+    if int(ole.root.entry._mse) != 5:
+        problems.append("its OLE root entry is damaged: its streams may be missing")
     stack = [ole.root.entry._sidChild]
     while stack and len(seen) < MAX_STREAMS:
         sid = stack.pop()
@@ -516,6 +518,9 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
         budget -= entry.size
         try:
             streams[entry.name] = entry.open().read(entry.size)
+            if len(streams[entry.name]) < entry.size:
+                problems.append(f"stream {entry.name!r}: {len(streams[entry.name])} of its {entry.size} bytes could be "
+                                f"read")
         except Exception as exc:
             problems.append(f"stream {entry.name!r} cannot be read ({type(exc).__name__})")
     if stack:
