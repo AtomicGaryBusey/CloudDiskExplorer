@@ -70,8 +70,9 @@ EXFAT_READER = "3"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
-# is free and not blank (fatdeleted.narrowed).
-FAT_READER = "4"
+# is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
+# the same first cluster (what it held had been left out as a loop).
+FAT_READER = "5"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 UDF_READER = "2"                        # 2: such a name's note (`recovery_note`), pointing to udf-history
@@ -1556,6 +1557,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
     # same directory inode twice, or the walk would not end.
     seen = {getattr(root, "inum", None), ("cluster", getattr(root, "cluster", None))}
+    seen_deleted: set = set()       # deleted FAT directories' first clusters: never a reason to skip a live one there
     unreadable = _Unreadable(log)
     while stack:
         path, node = stack.pop()
@@ -1595,12 +1597,17 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                 inum = getattr(child, "inum", None)
                 if inum is None and getattr(child, "cluster", None) is not None:
                     inum = ("cluster", child.cluster)
-                if deleted and (inum in seen or child.cluster is None or not 2 <= child.cluster):
-                    continue     # an older entry of the same directory (renamed, moved), or no cluster: not a loop
-                if inum is not None and inum in seen:
+                if deleted:
+                    if inum in seen or inum in seen_deleted or child.cluster is None or not 2 <= child.cluster:
+                        continue    # an older entry of the same directory (renamed, moved), or no cluster: not a loop
+                    seen_deleted.add(inum)
+                elif inum is not None and inum in seen:
                     loops += 1
                     continue
-                seen.add(inum)
+                else:
+                    # Also where a deleted entry met first names this cluster (this directory's old name, or a removed
+                    # directory's reused cluster): counted as a loop, all the live directory held was left out
+                    seen.add(inum)
                 stack.append((child_path, child))
             if len(rows) >= BATCH:
                 index._insert(rows)
