@@ -7191,6 +7191,14 @@ tree. Writes to AWS: the snapshot (only with `--snapshot`).
 The caller needs `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock` (plus EC2 describe rights to
 list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted snapshots).
 
+When EBS says it could not use the snapshot's KMS key, `aws open` (or the first command that reads the snapshot, if
+EBS lists its blocks and refuses only their contents) stops and gives the two ways on:
+
+- the key's owner lets this sign-in decrypt with it (`kms:Decrypt`), and the key is enabled;
+- a sign-in that can use the present key opens the snapshot, copies it under a key you can use with
+  [`aws preserve NAME --kms-key KEY`](#aws-preserve), and shares the copy if it is in another account. Making the copy
+  needs the present key too, so a sign-in the key refuses cannot make it.
+
 ### aws preserve
 
 `--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).

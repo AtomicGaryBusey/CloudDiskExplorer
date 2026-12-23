@@ -9,7 +9,7 @@ and, for `aws preserve`, `copy_snapshot`, `tag` and `lock_governance`; snapshots
 
 from __future__ import annotations
 
-from .ebs import client as _client
+from .ebs import client as _client, key_refusal
 
 TAG_KEY, TAG_VALUE = "CreatedBy", "CloudDiskExplorer"
 PRESERVED = "CloudDiskExplorer-preserve"
@@ -212,6 +212,9 @@ def wait_readable(snapshot_id: str, region: str | None, profile: str | None, log
             ebs.list_snapshot_blocks(SnapshotId=snapshot_id, MaxResults=100)
             return
         except Exception as exc:
+            hint = key_refusal(exc)
+            if hint:        # its key, also when "not found": waiting would not help
+                raise AwsError(f"{snapshot_id}: {exc}. {hint}") from None
             if type(exc).__name__ != "ResourceNotFoundException" or time.monotonic() > deadline:
                 _call(lambda: (_ for _ in ()).throw(exc))
         if not told:

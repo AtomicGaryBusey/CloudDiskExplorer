@@ -474,3 +474,69 @@ def test_opening_an_encrypted_snapshot_names_its_key(fake_aws, monkeypatch):
     said = []
     cli.aws_open("snap-9", "old", False, None, None, said.append)
     assert any(KEY in line and line.startswith("note: snap-9") for line in said)
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """A real boto3 EBS client whose every request is answered here, before it is sent: botocore's own parser and
+    service model make the error. Returns a function setting the answer; the operations asked are in `.asked`."""
+    import boto3
+    from botocore.awsrequest import AWSResponse
+
+    client = boto3.client("ebs", region_name="us-east-2", aws_access_key_id="test", aws_secret_access_key="test")
+
+    class Raw:
+        def __init__(self, body):
+            self.body = body
+
+        def stream(self, **_):
+            yield self.body
+
+    def refuse(status, code, body):
+        def answer(request, event_name, **_):
+            refuse.asked.append(event_name.rsplit(".", 1)[-1])
+            return AWSResponse(request.url, status, {"x-amzn-errortype": code}, Raw(json.dumps(body).encode()))
+        client.meta.events.register("before-send.ebs", answer)
+        return client
+
+    refuse.asked = []
+    monkeypatch.setattr("cdexp.aws._client", lambda *a: client)
+    monkeypatch.setattr("time.sleep", lambda s: pytest.fail("waited for a key that will not come"))
+    return refuse
+
+
+@pytest.mark.parametrize("status, code, reason", [
+    (403, "AccessDeniedException", "DEPENDENCY_ACCESS_DENIED"),
+    (404, "ResourceNotFoundException", "DEPENDENCY_RESOURCE_NOT_FOUND"),
+    (400, "ValidationException", "INVALID_CUSTOMER_KEY"),
+])
+def test_a_key_that_cannot_be_used_is_said_with_the_next_step(refusing, status, code, reason):
+    from cdexp import aws
+
+    client = refusing(status, code, {"Message": "no", "Reason": reason})
+    with pytest.raises(aws.AwsError, match=f"{SNAP}.*{reason}.*aws preserve NAME --kms-key KEY.*needs the present key too"):
+        aws.wait_readable(SNAP, "us-east-2", None)
+    assert refusing.asked == ["ListSnapshotBlocks"]
+    with pytest.raises(RemoteError, match=f"{reason}.*kms:Decrypt"):      # and from a disk already saved
+        ebs.EbsSnapshotDisk(f"ebs://{SNAP}", ebs_client=client)
+
+
+@pytest.mark.parametrize("body", [
+    {"Message": "no"}, {"Message": "no", "Reason": "UNAUTHORIZED_ACCOUNT"}, {"Message": "no", "Reason": None},
+    {"Message": "DEPENDENCY_ACCESS_DENIED"},
+])
+def test_a_refusal_that_does_not_name_the_key_gets_no_key_advice(refusing, body):
+    from cdexp import aws
+
+    refusing(403, "AccessDeniedException", body)
+    with pytest.raises(aws.AwsError) as caught:
+        aws.wait_readable(SNAP, "us-east-2", None)
+    assert "AccessDeniedException" in str(caught.value) and "--kms-key" not in str(caught.value)
+
+
+def test_errors_without_an_aws_answer_have_no_key_advice():
+    for response in (None, "DEPENDENCY_ACCESS_DENIED", [], {}, {"Reason": ["DEPENDENCY_ACCESS_DENIED"]}):
+        exc = ValueError("x")
+        exc.response = response
+        assert ebs.key_refusal(exc) is None
+    assert ebs.key_refusal(ValueError("x")) is None
