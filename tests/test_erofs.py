@@ -333,3 +333,50 @@ def test_nested_erofs_folders_are_bounded_by_their_paths():
     fs = _written(nodes)
     longest = max(len(e.path) for e in fs.entries())
     assert 32000 < longest <= 32767 and "1 entries are not listed, nor what is below them" in fs.problems[-1]
+
+
+@pytest.mark.parametrize("layout, u", [(0, 4), (4, 21)])
+def test_a_folder_that_claims_more_than_the_volume_is_gone_through_as_far_as_the_volume(layout, u, monkeypatch):
+    """A flat folder of 1 GiB from block 4 on, or one chunk of 1 GiB there, in an image of 4 KB."""
+    import cdexp.erofs as E
+
+    taken, take = [], E.bounded.Blocks.take
+    monkeypatch.setattr(E.bounded.Blocks, "take",
+                        lambda self, block, folder: taken.append(block) or take(self, block, folder))
+    block = _dirblock([(b"ok", 0)]).ljust(512, b"\0")
+    fs = _written([(DIR, layout, 1 << 30, u, struct.pack("<I", 4))], [block])
+    entries = fs.entries()
+    assert [e.path for e in entries] == ["/ok"]
+    assert 0 < len(taken) <= fs.volume_size // 512
+    assert "outside the volume" in fs.unreadable["/"] or "first name" in fs.unreadable["/"]
+    assert str(1 << 30) in fs.unreadable["/"]
+
+
+def test_all_folders_share_one_room(monkeypatch):
+    import cdexp.erofs as E
+
+    monkeypatch.setattr(E, "MAX_FOLDERS", 1024)
+    fs = _three_blocks()
+    fs.entries()
+    assert "more than 1024 bytes" in fs.unreadable["/"]
+    monkeypatch.setattr(E, "MAX_FOLDERS", 1536)
+    assert len(_three_blocks().entries()) == 90
+
+
+def test_a_links_chunks_are_mapped_only_as_far_as_a_link_goes(monkeypatch):
+    """A link of 100,000 chunks, past the chunks mapped for a listing: its target was still read by mapping them all."""
+    import cdexp.erofs as E
+
+    count = 100_000
+    names = _dirblock([(b"link", 4)]).ljust(96, b"\0")
+    monkeypatch.setattr(E, "MAX_CHUNKS", 10)
+    mapped, pieces = [], ErofsFS._pieces
+    monkeypatch.setattr(ErofsFS, "_pieces", lambda self, ino: mapped.append(ino["size"]) or pieces(self, ino))
+    fs = _written([(DIR, 2, 16, 0, names), (0o120777, 4, count * 512, 0, struct.pack("<I", 4) * count)],
+                  [b"target".ljust(512, b"\0")])
+    [link] = fs.entries()
+    assert link.link.startswith("target") and link.runs == [] and max(mapped) <= 4096
+    # a compressed one of that size is not read, and it is said
+    fs = _written([(DIR, 2, 16, 0, names), (0o120777, 1, 1 << 30, 0, bytes(64))])
+    [link] = fs.entries()
+    assert link.link is None and "over the 4096 one has at most: not read" in fs.problems[0]

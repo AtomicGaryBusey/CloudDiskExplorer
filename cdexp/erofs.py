@@ -48,6 +48,9 @@ MAX_EXTENT = 64 << 20               # bytes one compressed extent gives, at most
 MAX_ENTRIES = 10_000_000
 MAX_FILE = 1 << 40
 MAX_DIR = 1 << 30
+MAX_FOLDERS = 1 << 30               # bytes of folders gone through on a volume, however they are stored: over 20 million
+                                    # entries of 50 bytes, twice MAX_ENTRIES
+MAX_LINK = 4096                     # bytes of a symbolic link's target (Linux's PATH_MAX)
 MAX_CHUNKS = 8_000_000              # chunks of chunk-based files mapped for a listing, and of folders gone through: 32 GB
                                     # in chunks of one 4 KiB block (mkfs.erofs makes them larger, or joins them)
 MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
@@ -163,7 +166,7 @@ class ErofsFS:
         # folders, so that neither uses up the other's
         self._chunks = {"dir": MAX_CHUNKS, "file": MAX_CHUNKS}
         self._unmapped = 0
-        self._inflated = MAX_DIR                 # bytes of compressed folders still read
+        self._folder_room = MAX_FOLDERS
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.root_entry = Entry("/", "", "dir", 0, sb["root"])
@@ -507,6 +510,8 @@ class ErofsFS:
         want = ino["size"] if limit is None else min(ino["size"], limit)
         if ino["layout"] in (COMPRESSED_FULL, COMPRESSED_COMPACT):
             return self.read_compressed(ino, self._extents(ino), 0, want)
+        if ino["layout"] == CHUNK_BASED:        # only the chunks wanted are mapped, whatever size the inode gives
+            ino = {**ino, "size": want}
         out = bytearray(want)
         for start, n, at, inline in self._pieces(ino):
             if start >= want:
@@ -539,9 +544,9 @@ class ErofsFS:
         if not self._charge(ino, "dir"):
             raise ErofsError(f"the volume's folders have more than {MAX_CHUNKS} chunks")
         if ino["layout"] in (COMPRESSED_FULL, COMPRESSED_COMPACT):
-            if ino["size"] > self._inflated:
-                raise ErofsError(f"the volume's compressed folders are more than {MAX_DIR} bytes")
-            self._inflated -= ino["size"]
+            if ino["size"] > self._folder_room:
+                raise ErofsError(f"the volume's folders are more than {MAX_FOLDERS} bytes")
+            self._folder_room -= ino["size"]
             pieces = [(0, ino["size"], None, self.read_all(ino))]
         else:
             pieces = self._pieces(ino)
@@ -549,6 +554,16 @@ class ErofsFS:
             if at is None and inline is None:
                 lost, why = lost + length, why or f"a hole at byte {start} of it"
                 continue
+            if inline is None:                      # blocks past the volume's end are not there to go through
+                there = max(0, min(length, self.volume_size - at))
+                if there < length:
+                    lost += length - there
+                    why = why or f"from byte {start + there} of it on, it lies outside the volume"
+                    length = there
+                if length > self._folder_room:      # the names already found are given
+                    lost, why = lost + length, why or f"the volume's folders are more than {MAX_FOLDERS} bytes"
+                    continue
+                self._folder_room -= length
             for here in range(0, length, bs):
                 if inline is None and not self._blocks.take(at + here, path):
                     if self._blocks.spent:
@@ -560,8 +575,8 @@ class ErofsFS:
                 except ErofsError as exc:
                     lost, why = lost + size, why or f"at byte {start + here} of it, {exc}"
         if lost:
-            said = (f"{lost} of the {ino['size']} bytes of this folder hold no names that can be read ({why}): names "
-                    f"there are lost, and the others are listed")
+            said = (f"{lost} of the {ino['size']} bytes of this folder were not read for names ({why}): any "
+                    f"there are not listed, and the others are")
             self.unreadable.setdefault(path, said)
             self.problems.append(f"{path}: {said}")
         return out
@@ -678,8 +693,12 @@ class ErofsFS:
                                             if at is not None or inline is not None]
                                 else:
                                     self._unmapped += 1
+                            if kind == "symlink" and info["size"] > MAX_LINK and info["layout"] in (
+                                    COMPRESSED_FULL, COMPRESSED_COMPACT):
+                                raise ErofsError(f"a link of {info['size']} bytes, over the {MAX_LINK} one has at most: "
+                                                 f"not read")          # its index would be read whole
                             if kind == "symlink":
-                                link = self.read_all(info, 4096).decode("utf-8", "replace")
+                                link = self.read_all(info, MAX_LINK).decode("utf-8", "replace")
                         except ErofsError as exc:
                             self.problems.append(f"{child_path}: {exc}")
                         shared[child] = runs, link
