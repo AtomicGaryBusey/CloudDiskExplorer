@@ -127,7 +127,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "attachments": "; ".join(files_named) or None, "attachment_count": len(item["attached"]) or None,
             "attachment_sha256": None,
             "attachment_mentioned": None,      # not known: the index holds no body or attachments
-            "attachments_removed": None,
+            "attachments_removed": None, "mime_parts": None,
             "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
             "from_owner": None, "message_id": None, "filled_from_index": "every field (only in the index)",
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
@@ -395,6 +395,9 @@ def run_mail(session, opts, log) -> Result:
                        # mbox only: attachments Thunderbird marks as deleted or detached here (the MCP server's
                        # round r1217: a Sent copy with none, stripped or sent without?)
                        "attachments_removed": m.get("attachments_removed"),
+                       # mbox and .dbx: what parts this copy has (the MCP server's round r1225: whether a sent
+                       # message had parts removed or never had any)
+                       "mime_parts": m.get("mime_parts"),
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),

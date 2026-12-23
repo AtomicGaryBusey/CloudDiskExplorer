@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### mail: a message's parts (2026-12-23)
+
+- **Added:** `mime_parts` (mbox and `.dbx`): the types of the parts each message has, so a sent copy that never had an
+  attachment is told from one whose parts were taken out. Feature `mail-mime-parts`. Asked by the MCP server.
+- **Fixed:** the note of a `multipart/alternative` message with no attachment said it had no part one could have been
+  in; some programs attach files to such a message.
+
 ### diff: categories for what Windows writes itself (2026-12-23)
 
 - **Added:** `category` can be `Windows upkeep`, `event logs`, `registry`, `browser history` or `NTFS metadata` (feature

@@ -531,7 +531,7 @@ def test_a_rows_attachments_removed_comes_from_the_store(monkeypatch):
     row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
-    marked = {"folder": "/Sent", "orphan": False, "subject": "marked", "attachments_removed": 0}
+    marked = {"folder": "/Sent", "orphan": False, "subject": "marked", "attachments_removed": 0, "mime_parts": "text/plain"}
     unmarked = {"folder": "/Sent", "orphan": False, "subject": "pst"}
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [marked, unmarked], []))
     no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
@@ -539,6 +539,7 @@ def test_a_rows_attachments_removed_comes_from_the_store(monkeypatch):
                           lambda m: None)
     by = {r["subject"]: r for r in result.rows}
     assert by["marked"]["attachments_removed"] == 0 and by["pst"]["attachments_removed"] is None
+    assert by["marked"]["mime_parts"] == "text/plain" and by["pst"]["mime_parts"] is None
 
 
 def test_each_row_gives_its_stores_number_as_per_store_does(monkeypatch):

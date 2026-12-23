@@ -350,7 +350,7 @@ text) had these already. Left:
 - [x] The same numbers on other file systems: UDF, QNX6 and JFFS2 done 2026-12-23. ext and XFS list no deleted file in
   the tree (`ext-deleted` has `held_now_by`). `unknown` left: QNX4.
 - [x] USB: categories for Internet Explorer's cache and Windows' own upkeep: done 2026-12-23 (not noise).
-- [ ] Mail: whether a sent message had MIME parts removed or never had any.
+- [x] Mail: whether a sent message had MIME parts removed or never had any: done 2026-12-23 (`mime_parts`).
 - [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
   recovered file.
 - [ ] check-image: sampled, or resumable.

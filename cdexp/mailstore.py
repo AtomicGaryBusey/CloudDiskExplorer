@@ -65,6 +65,12 @@ def attachment_note(body: str | None, count: int, structure: str | None = None) 
     found = ATTACH_WORDS.search(body)
     if not found:
         return None
+    if structure is not None and structure != "multipart/mixed" and structure.startswith("multipart/"):
+        # not "no room for one": a real message has two files in its multipart/alternative
+        return (f"{NO_ATTACHMENT_SAID} {found.group(0)!r}: likely none was attached when it was written, as the message "
+                f"is {structure[:80]}, not the multipart/mixed most mail programs make to attach a file, and nothing "
+                f"here marks an attachment deleted or detached. Not certain: some programs attach files to such a "
+                f"message, or another one rewrote this copy; a received or sent copy elsewhere may show it")
     if structure is not None and structure != "multipart/mixed":
         return (f"{NO_ATTACHMENT_SAID} {found.group(0)!r}: most likely none was attached when it was written, as the "
                 f"message is {structure[:80]}, with no part an attachment could have been in (a mail program that "

@@ -22,6 +22,8 @@ MAX_MBOX = 2 << 30              # bytes of an mbox read
 MAX_MESSAGES = 200_000
 MAX_MESSAGE = 64 << 20          # bytes of one message parsed (the rest of a larger one is not)
 BASE64_TEXT = re.compile(r"[A-Za-z0-9+/]*={0,2}")
+MAX_TYPES = 50                 # parts named in mime_parts, each by at most MAX_TYPE characters
+MAX_TYPE = 100
 MAX_PARTS = 1_000
 MAX_HEADER = 4096               # characters of a header kept (and parsed for addresses)
 MAX_ENVELOPE = 1024             # bytes of the "From " line looked at
@@ -89,6 +91,14 @@ def _parts(msg):
     for sub in msg.get_payload():
         if hasattr(sub, "get_content_type"):
             yield from _parts(sub)
+
+
+def mime_parts(msg, cut_short: bool) -> str:
+    """The types of a message's parts in order, containers before what they hold: "multipart/mixed; text/plain;
+    application/pdf". An attachment sent leaves its part here, and one Thunderbird deleted its text/x-moz-deleted."""
+    kinds = [part.get_content_type()[:MAX_TYPE] for part in itertools.islice(_parts(msg), MAX_TYPES + 1)]
+    more = "; ..." if len(kinds) > MAX_TYPES else ""
+    return "; ".join(kinds[:MAX_TYPES]) + more + (" (as far as parsed)" if cut_short else "")
 
 
 UUENCODED = re.compile(r"^begin [0-7]{3} \S", re.MULTILINE)
@@ -201,7 +211,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             if flags & MOZILLA_DELETED else None, "identifier": number,
             # attachments Thunderbird marks as deleted or detached from this copy: 0 says none is marked, so a Sent
             # copy with none was not stripped by Thunderbird's own commands (the MCP server's round r1217)
-            "attachments_removed": len(altered),
+            "attachments_removed": len(altered), "mime_parts": mime_parts(msg, cut_short),
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
             "header_date": headers["Date"], "header_date_utc": date_utc, "header_message_id": headers["Message-ID"],

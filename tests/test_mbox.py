@@ -164,6 +164,7 @@ def test_a_message_without_its_attachments_says_why_it_may_be(tmp_path):
     assert "other.zip detached by Thunderbird, saved outside the message at file:///C:/Users/coral/Desktop/" \
         "other.zip" in row["note"]
     assert "no attachment in this copy" not in row["note"]
+    assert row["mime_parts"] == "multipart/mixed; text/plain; text/x-moz-deleted; application/zip"
     assert row["attachments_removed"] == 2              # in a column too (the MCP server's round r1217)
     # ("Here are the documents" alone speaks of them too, since the MCP server's round r1112)
     assert mbox.message(plain.replace(b"Here are the documents attached", b"See you on Monday"), "Sent", 3, 0)[
@@ -321,3 +322,26 @@ def test_a_message_with_no_room_for_an_attachment_says_none_was_likely_attached(
     for text in (mixed, nested, old, cut):
         assert "none was attached when it was written, or its parts were taken out" in text and "most likely" not in text
     assert "no attachment in this copy" not in note(b"text/plain", "See you on Monday.")
+
+
+def test_a_messages_parts_are_named_and_an_alternative_one_can_hold_a_file(monkeypatch):
+    """The MCP server's round r1225: whether a sent message had parts removed or never had any, for every message. And
+    a real message has two files in its multipart/alternative, so that type does not rule an attachment out."""
+    def mail(kind, *parts):
+        body = b"".join(b"--b\r\n" + p + b"\r\n" for p in parts)
+        return (b"From - Mon Jul  9 14:50:00 2012\r\nFrom: a@b\r\nContent-Type: " + kind + b"; boundary=\"b\"\r\n\r\n"
+                + body + b"--b--\r\n")
+    text = b"Content-Type: text/plain\r\n\r\nThe file is attached."
+    blob = b"Content-Type: application/octet-stream; name=\"a.bin\"\r\n\r\nxyz"
+    held = mbox.message(mail(b"multipart/alternative", text, blob), "Inbox", 1, 0)
+    assert held["mime_parts"] == "multipart/alternative; text/plain; application/octet-stream" and len(held["attachments"]) == 1
+    without = mbox.message(mail(b"multipart/alternative", text), "Sent", 2, 0)
+    assert "likely none was attached" in without["note"] and "some programs attach files to such a message" in without["note"]
+    assert "no part an attachment could have been in" not in without["note"]
+    simple = mbox.message(b"From - x\r\nFrom: a@b\r\n\r\nThe file is attached.\r\n", "Sent", 3, 0)
+    assert simple["mime_parts"] == "text/plain" and "no part an attachment could have been in" in simple["note"]
+    many = mbox.message(mail(b"multipart/mixed", *[text] * 60), "Inbox", 4, 0)["mime_parts"]
+    assert many.count("text/plain") == 49 and many.endswith("; ...")
+    raw = mail(b"multipart/mixed", text, blob)
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 150)
+    assert mbox.message(raw, "Inbox", 5, 0)["mime_parts"].endswith(" (as far as parsed)")
