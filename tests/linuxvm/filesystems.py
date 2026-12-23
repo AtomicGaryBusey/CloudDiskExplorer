@@ -22,7 +22,9 @@ class FileSystem:
     raw_view = "ro"             # ... of one cut off: the volume as it lies, with no journal or log replayed
     replays = True              # a cut file system is also viewed after its log is replayed (on a copy)
     times = (-(1 << 31), (1 << 31) - 1)     # the seconds utime may be given
+    can_cut = True              # a case may end with the disk as it lies, while mounted
     from_directory = False      # a read-only image made from a directory (make() is given it): squashfs, erofs
+    hidden = ()                 # folders Linux hides and cdexp lists on purpose: left out of the comparison
     analysis = None             # cdexp's own deleted-file analysis for it (host side: compare.py's DELETED)
 
     def make(self, rng, device: str, source: str | None = None):
@@ -220,7 +222,258 @@ class Squashfs(FileSystem):
                              ("-no-sparse", .1)):
             if rng.random() < chance:
                 command.append(flag)
+        if rng.random() < .15:
+            command.append(rng.choice(["-no-xattrs", "-all-root", "-nopad", "-tailends"]))
+        if command[7] == "xz" and rng.random() < .4:
+            command += ["-Xbcj", rng.choice(["x86", "arm,arm64", "powerpc", "sparc", "x86,armthumb,ia64"])]
+        if command[7] == "gzip" and rng.random() < .3:
+            command += ["-Xcompression-level", str(rng.randint(1, 9)), "-Xwindow-size", str(rng.randint(8, 15))]
+        if command[7] == "lz4" and rng.random() < .4:
+            command.append("-Xhc")
         return [command], {}
 
 
-FILESYSTEMS = {c.name: c for c in (Ext2, Ext3, Ext4, Xfs, Btrfs, Squashfs)}
+class F2fs(FileSystem):
+    name = kernel_type = "f2fs"
+    module = "f2fs"
+    size_mb = (96, 256)
+    raw_view = "ro,disable_roll_forward"
+    times = (-(1 << 40), 1 << 40)
+    analysis = "f2fs-deleted"
+
+    def make(self, rng, device, source=None):
+        chance = rng.random
+        features = []
+        if chance() < .8:
+            features.append("extra_attr")
+            features += [f for f, p in (("inode_checksum", .6), ("flexible_inline_xattr", .4), ("inode_crtime", .7),
+                                        ("compression", .5), ("project_quota", .2)) if chance() < p]
+        features += [f for f, p in (("sb_checksum", .4), ("lost_found", .3), ("quota", .2), ("verity", .1),
+                                    ("encrypt", .1)) if chance() < p]
+        command = ["mkfs.f2fs", "-f", "-q", "-t", "0", "-a", str(rng.choice([0, 1])), "-s", str(rng.choice([1, 1, 1, 2]))]
+        if chance() < .2:
+            command += ["-C", "utf8"]
+            features.append("casefold")
+        if chance() < .3:
+            command.append("-i")
+        if features:
+            command += ["-O", ",".join(features)]
+        # what is not asked for is asked against: the kernel's defaults are inline data, dentries and attributes
+        self.mount = ["noatime", "relatime", "noatime,noinline_data", "noatime,noinline_dentry", "noatime,noinline_xattr",
+                      "noatime,mode=lfs", "noatime,active_logs=2", "noatime,noextent_cache", "noatime,fsync_mode=strict",
+                      "noatime,inline_xattr,inline_xattr_size=100" if "flexible_inline_xattr" in features else "noatime"]
+        if "compression" in features:
+            self.mount = ["noatime"] + [f"noatime,compress_algorithm={a},compress_log_size={n},compress_extension=*{c}"
+                          for a, n, c in (("lz4", 2, ""), ("lzo", 3, ""), ("lzo-rle", 2, ",compress_chksum"),
+                                          ("zstd", 4, ""), ("lz4:9", 5, ""), ("zstd:6", 2, ",compress_chksum"))]
+        return [[*command, device]], {"features": features, "created": "inode_crtime" in features}
+
+
+class Erofs(FileSystem):
+    name = kernel_type = "erofs"
+    module = "erofs"
+    from_directory = True
+    name_max = 254              # mkfs.erofs 1.7.1 fails on a name of 255 bytes
+    replays = False
+    times = (-(1 << 31), 1 << 40)
+
+    def make(self, rng, device, source=None):
+        chance = rng.random
+        command = ["mkfs.erofs", "--quiet", "-U", uuid_of(rng), "-x", str(rng.choice([-1, 0, 2, 2, 100]))]
+        block = rng.choice([512, 1024, 4096, 4096, 4096])
+        command += ["-b", str(block)]
+        extended = [rng.choice(["force-inode-compact", "force-inode-extended"])] if chance() < .4 else []
+        if chance() < .2:
+            extended.append("noinline_data")
+        if chance() < .2:
+            extended.append("^xattr-name-filter")
+        if chance() < .65:              # LZMA: this kernel has none
+            command += ["-z", rng.choice(["lz4", "lz4", "lz4hc", "deflate", "deflate,9", "lz4hc:deflate"])]
+            if chance() < .6:
+                command += ["-C", str(rng.choice([4096, 16384, 65536, 262144, 1 << 20]))]
+            extended += [f for f, p in (("legacy-compress", .15), ("ztailpacking", .4), ("fragments", .3), ("dedupe", .15),
+                                        ("all-fragments", .1)) if chance() < p]
+            if chance() < .2:
+                command += ["--max-extent-bytes", str(rng.choice([4096, 65536, 1 << 20]))]
+        elif chance() < .5:
+            command += ["--chunksize", str(rng.choice([4096, 8192, 65536, 1 << 20]))]
+            if chance() < .5:
+                extended.append(rng.choice(["force-inode-blockmap", "force-chunk-indexes"]))
+        if extended:
+            command += ["-E", ",".join(extended)]
+        if chance() < .1:
+            command += ["-T", "1234567890"]
+        if chance() < .1:
+            command.append("--ignore-mtime")
+        if chance() < .15:
+            command += ["--xattr-prefix", "user.note"]
+        return [[*command, device, source]], {"block": block}
+
+
+class Reiserfs(FileSystem):
+    name = kernel_type = "reiserfs"
+    module = "reiserfs"
+    size_mb = (64, 160)
+    caps = {"link", "symlink", "special", "xattr", "acl", "sparse", "chown", "chmod", "times"}
+    times = (0, (1 << 32) - 1)
+    analysis = "reiserfs-deleted"
+    hidden = ("/.reiserfs_priv",)       # Linux hides it; cdexp lists it as it is, and says so in reiserfs.py
+
+    def make(self, rng, device, source=None):
+        v = rng.choice(["3.6", "3.6", "3.6", "3.5"])
+        block = rng.choice([4096, 4096, 4096, 1024, 2048])
+        command = ["mkreiserfs", "-q", "-f", "-f", "--format", v, "-b", str(block), "-u", uuid_of(rng),
+                   "-h", rng.choice(["r5", "r5", "tea", "rupasov"]), "-s", str(rng.choice([513, 1024, 4096, 8193]))]
+        if v == "3.5":
+            self.times = (0, (1 << 32) - 1)
+            self.caps = self.caps - {"xattr", "acl"}
+        self.mount = ["noatime", "relatime", "noatime,notail", "noatime,tails=on", "noatime,data=journal",
+                      "noatime,data=writeback", "noatime,commit=1"]
+        if v == "3.6":
+            self.mount += ["noatime,user_xattr,acl", "noatime,user_xattr,tails=on", "noatime,user_xattr,notail"]
+        return [[*command, device]], {"format": v, "block": block}
+
+    def raw_source(self, copy, run):
+        """The volume as it lies: ReiserFS replays its journal even read-only, so a copy whose journal is zeros."""
+        import struct
+
+        raw = "/tmp/raw.img"
+        run("cp", "--sparse=always", copy, raw)
+        with open(raw, "r+b") as f:
+            f.seek(65536)
+            sb = f.read(204)
+            start, _, size = struct.unpack_from("<III", sb, 12)
+            block = struct.unpack_from("<H", sb, 44)[0]
+            for i in range(size):
+                f.seek((start + i) * block)
+                f.write(bytes(block))
+            f.seek((start + size) * block)          # the journal's header: its last flush, not its parameters
+            f.write(bytes(12))
+        return raw
+
+
+ERASE = "import sys;f=open(sys.argv[1],'r+b');n=f.seek(0,2);f.seek(0);[f.write(b'\\xff'*65536) for _ in range(n//65536)]"
+
+
+class Jffs2(FileSystem):
+    """On an MTD device over the disk (block2mtd), which Linux takes for NOR flash: obsolete nodes are marked in place."""
+    name = kernel_type = analysis = "jffs2"
+    module = "jffs2"
+    size_mb = (8, 24)
+    caps = {"link", "symlink", "special", "xattr", "acl", "sparse", "chown", "chmod", "times"}
+    name_max = 254
+    replays = False
+    times = (0, (1 << 32) - 1)
+    mount = ["noatime", "noatime,compr=none", "noatime,compr=zlib", "noatime,compr=lzo", "relatime"]
+    erase = 131072
+
+    def make(self, rng, device, source=None):
+        self.erase = rng.choice([65536, 131072, 131072, 262144])
+        return [["python3", "-c", ERASE, device]], {"erase": self.erase}
+
+    def device(self, disk, run):
+        run("modprobe", "block2mtd")
+        with open("/sys/module/block2mtd/parameters/block2mtd", "w") as f:
+            f.write(f"{disk},{self.erase}")
+        with open("/proc/mtd") as f:
+            return [line.split(":")[0] for line in f if line.startswith("mtd")][-1]
+
+    def release(self, disk, run):
+        run("modprobe", "-r", "block2mtd", check=False)
+
+
+class Jffs2Nand(Jffs2):
+    """On a simulated NAND chip in memory (nandsim: 16 MiB, pages of 512 bytes), whose data is copied to the disk at the
+    end. There Linux marks nothing in place: it writes a directory entry that deletes the name."""
+    name = "jffs2-nand"
+    size_mb = (16, 16)
+    can_cut = False
+
+    def make(self, rng, device, source=None):
+        return [["true"]], {}
+
+    def device(self, disk, run):
+        run("modprobe", "nandsim", "first_id_byte=0x20", "second_id_byte=0x33")
+        with open("/proc/mtd") as f:
+            return [line.split(":")[0] for line in f if line.startswith("mtd")][-1]
+
+    def release(self, disk, run):
+        run("modprobe", "mtdblock")
+        with open("/proc/mtd") as f:
+            chip = [line.split(":")[0] for line in f if line.startswith("mtd")][-1]
+        run("dd", f"if=/dev/{chip}", f"of={disk}", "bs=1M")
+        run("modprobe", "-r", "nandsim", check=False)
+
+
+class Jffs2Image(Jffs2):
+    """JFFS2 made by mkfs.jffs2 from a directory (firmware's way)."""
+    name = "jffs2-image"
+    from_directory = True
+    size_mb = (160, 200)
+    caps = Jffs2.caps - {"sparse"}       # mkfs.jffs2 writes holes out
+
+    def make(self, rng, device, source=None):
+        self.erase = rng.choice([65536, 131072, 262144])
+        command = ["mkfs.jffs2", "-r", source, "-o", "/tmp/jffs2.img", "-e", str(self.erase), "-l",
+                   "-m", rng.choice(["none", "priority", "size", "favourlzo"])]
+        if rng.random() < .3:
+            command.append("-n")
+        if rng.random() < .3:
+            command += ["-s", str(rng.choice([4096, 8192]))]
+        for name in ("lzo", "zlib", "rtime"):
+            if rng.random() < .3:
+                command += ["-x", name]
+        if rng.random() < .7:
+            command.append("--with-xattr")
+        return [command, ["python3", "-c", ERASE, device], ["dd", "if=/tmp/jffs2.img", f"of={device}", "bs=1M"],
+                ["rm", "/tmp/jffs2.img"]], {"erase": self.erase}
+
+
+class Cramfs(FileSystem):
+    name = kernel_type = "cramfs"
+    module = "cramfs"
+    from_directory = True
+    replays = False
+    name_max = 252              # mkfs.cramfs writes a longer name's length as 0, which ends its folder for Linux too
+
+    def make(self, rng, device, source=None):
+        command = ["mkfs.cramfs", "-N", "little", "-e", str(rng.randint(0, 9)), "-n", f"seed{rng.randint(0, 99)}"]
+        command += [f for f in ("-z", "-p") if rng.random() < .4]
+        return [[*command, source, device]], {}
+
+
+class Given(FileSystem):
+    """Images made on the host (given.py) of what no tool here makes, only mounted and looked at."""
+    given = True
+    replays = False
+    size_mb = (32, 32)
+
+    @classmethod
+    def image(cls, seed: int) -> bytes:
+        import given
+
+        return getattr(given, cls.name.replace("-", "_"))(seed)
+
+
+class CramfsDirect(Given):
+    name = "cramfs-direct"
+    kernel_type = module = "cramfs"
+
+
+class Ufs(Given):
+    name = kernel_type = module = "ufs"
+
+    def options(self, seed):
+        return "ro,ufstype=" + ("44bsd", "ufs2")[seed % 2]
+
+
+class Qnx4(Given):
+    name = kernel_type = module = "qnx4"
+
+
+class Qnx6(Given):
+    name = kernel_type = module = "qnx6"
+
+
+FILESYSTEMS = {c.name: c for c in (Ext2, Ext3, Ext4, Xfs, Btrfs, Squashfs, F2fs, Erofs, Reiserfs, Jffs2, Jffs2Nand, Jffs2Image,
+                                   Cramfs, CramfsDirect, Ufs, Qnx4, Qnx6)}
