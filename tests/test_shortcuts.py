@@ -467,8 +467,8 @@ def test_damaged_destlists_are_reported():
     assert shortcuts.parse_destlist(b"\x01\0", []) == (None, [])
 
 
-def _property_store(size=60) -> bytes:
-    return (struct.pack("<I", size) + b"1SPS").ljust(size, b"\x41") + bytes(4)
+def _property_store(size=60, storages=1) -> bytes:
+    return (struct.pack("<I", size) + b"1SPS").ljust(size, b"\x41") * storages + bytes(4)
 
 
 def _with_store(entry: bytes, store: bytes, size: int | None = None) -> bytes:
@@ -482,18 +482,38 @@ def test_a_version_6_destlist_with_property_stores_is_read_whole():
     one, two, three = (_dest_entry(6, n, f"C:\\{n}.txt", FT_CREATED + n) for n in (1, 2, 3))
     head = destlist(6, [], count=3)
     problems = []
-    version, entries = shortcuts.parse_destlist(head + _with_store(one, store) + two + _with_store(three, store * 9),
-                                                problems)
+    data = head + _with_store(one, store) + two + _with_store(three, _property_store(storages=9))
+    version, entries = shortcuts.parse_destlist(data, problems)
     assert (version, [(e.entry, e.path, e.last_access) for e in entries]) == \
         (6, [(n, f"C:\\{n}.txt", _ns(FT_CREATED + n)) for n in (1, 2, 3)])
     assert problems == ["DestList: the property stores of 2 entries are not decoded"]
-    for size, said in ((len(store) + 1000, "runs past the stream"), (0xFFFFFFFF, "runs past the stream")):
+    for size in (len(store) + 1000, 0xFFFFFFFF):
         problems = []
-        entries = shortcuts.parse_destlist(head + _with_store(one, store, size) + two, problems)[1]
-        assert [e.entry for e in entries] == [1] and said in problems[0] and "counts 3 entries; 1" in problems[-1]
+        entries = shortcuts.parse_destlist(head + _with_store(one, store[:-4] + b"\x01\0\0\0", size) + two, problems)[1]
+        assert [e.entry for e in entries] == [1] and "runs past the stream" in problems[0]
+        assert "counts 3 entries; 1" in problems[-1]
     problems = []                                                # a number there that is no store's size
     entries = shortcuts.parse_destlist(destlist(3, [], count=2) + _with_store(one, b"", 7) + two, problems)[1]
     assert [e.entry for e in entries] == [1, 2] and "not the size of a property store" in problems[0]
+
+
+def test_a_property_store_whose_size_does_not_fit_makes_no_entries_of_its_bytes():
+    """A store passed over by a wrong size gave a row made of its bytes, or of the next entry's, in the place of the
+    real one; a store with nothing in it (a size of 4) was taken for a number that is no store's."""
+    store = _property_store(storages=3)
+    one, two = (_dest_entry(6, n, f"C:\\{n}.txt", FT_CREATED + n) for n in (1, 2))
+    head = destlist(6, [], count=2)
+    for size in (1, 20, len(store) - 4, len(store) + 20, 0xFFFFFFFF):
+        problems = []
+        entries = shortcuts.parse_destlist(head + _with_store(one, store, size) + two, problems)[1]
+        assert [(e.entry, e.path) for e in entries] == [(1, "C:\\1.txt"), (2, "C:\\2.txt")]
+        assert len(problems) == 1 and f"ends after {len(store)} bytes, not the {size} its size says" in problems[0]
+    problems = []
+    entries = shortcuts.parse_destlist(head + _with_store(one, bytes(4)) + two, problems)[1]
+    assert [e.entry for e in entries] == [1, 2] and problems == []
+    broken = store[:60] + struct.pack("<I", 61) + store[64:]       # its second storage's size: its own size is used
+    entries = shortcuts.parse_destlist(head + _with_store(one, broken) + two, problems)[1]
+    assert [e.entry for e in entries] == [1, 2] and "property store is damaged" in problems[0]
 
 
 SECTOR = 512

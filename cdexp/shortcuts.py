@@ -435,6 +435,21 @@ class DestEntry:
     droid_file: str | None
 
 
+def _store_end(data: bytes, at: int) -> int | None:
+    """Where the serialized property store at `at` ends: storages, each its size and "1SPS", then a size of 0
+    (MS-PROPSTORE 2.1). None where that cannot be followed."""
+    for _ in range(shellitems.MAX_STORES):
+        if at + 4 > len(data):
+            return None
+        size = struct.unpack_from("<I", data, at)[0]
+        if size == 0:
+            return at + 4
+        if size < 24 or data[at + 4:at + 8] != b"1SPS":
+            return None
+        at += size
+    return None
+
+
 def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[DestEntry]]:
     """(format version, entries) of a DestList stream. Damage goes in `problems`; never raises."""
     if len(data) < 32:
@@ -468,15 +483,24 @@ def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[D
         if modern and end + 4 <= len(data):
             at = end + 4
             extra = struct.unpack_from("<I", data, end)[0]
-            if extra and data[at + 4:at + 8] != b"1SPS":
+            store_end = _store_end(data, at) if extra else at
+            if store_end == at + extra:
+                stores += extra > 4                     # 4: a store with nothing in it
+                at = store_end
+            elif data[at + 4:at + 8] != b"1SPS":
                 problems.append(f"DestList entry {number}: the 4 bytes after its path ({extra}) are not the size of a "
                                 f"property store; the next entry is read right after them")
+            elif store_end is not None:
+                problems.append(f"DestList entry {number}: its property store ends after {store_end - at} bytes, not the "
+                                f"{extra} its size says; the next entry is read from that end")
+                at = store_end
             elif at + extra > len(data):
                 problems.append(f"DestList entry {number}: its property store of {extra} bytes runs past the stream; "
                                 f"the stream ends there")
                 at = len(data)
             else:
-                stores += bool(extra)
+                problems.append(f"DestList entry {number}: its property store is damaged; the next entry is read after "
+                                f"the {extra} bytes its size says")
                 at += extra
     if at < len(data) and len(data) - at >= 4 and data[at:].strip(b"\0"):
         problems.append(f"DestList: {len(data) - at} byte(s) after the last whole entry")
