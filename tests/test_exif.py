@@ -416,3 +416,56 @@ def test_gps_seconds_are_rounded_whole_not_by_their_fraction(seconds, clock):
     exif._gps({"GPS GPSTimeStamp": types.SimpleNamespace(values=[7, 59, Fraction(seconds).limit_denominator(100_000)])},
               photo)
     assert photo.gps_time == clock + "Z"
+
+
+def _ns(text):
+    from datetime import datetime, timezone
+    return int(datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp()) * 10**9
+
+
+def test_a_copy_that_kept_its_sources_time_is_told():
+    """The MCP server's round r1224, on the Windows 10 image: 13 files copied from a phone over MTP, each modified at the
+    second the camera wrote it, on the phone's clock, and created hours later. The times here are theirs."""
+    photo = exif.Photo(datetime_original="2021-04-29T15:15:35.862265")
+    created, modified = _ns("2021-04-30T00:18:31") + 123_456_700, _ns("2021-04-29T15:15:36")
+    kept = exif.kept_time(photo, created, modified)
+    assert kept["clock_gap"] == 0 and not kept["odd_second"] and "at the camera's own time, to the second" in kept["says"]
+    video = exif.Photo(media="video", datetime_original="2021-04-29T20:17:50+00:00", duration=25.5)
+    kept = exif.kept_time(video, created, _ns("2021-04-29T15:17:50"))
+    assert kept["clock_gap"] == -5 * 3600 and "the camera's own time, as UTC, -05:00 from it" in kept["says"]
+    ended = exif.kept_time(video, created, _ns("2021-04-29T20:18:15"))                  # the start in it, the end on disk
+    assert ended["clock_gap"] == 0 and ended["odd_second"]
+    for bad in ((photo, created, modified + 100), (photo, modified, modified), (photo, modified - 10**9, modified),
+                (photo, created, modified + 4 * 10**9), (photo, created, _ns("2021-04-29T15:33:46")),
+                (photo, None, modified), (photo, created, None), (exif.Photo(), created, modified),
+                (exif.Photo(datetime_original="junk"), created, modified),
+                (photo, _ns("2021-05-05T00:00:00"), _ns("2021-04-30T15:15:36"))):      # a day off is no zone's offset
+        assert exif.kept_time(*bad) is None, bad
+
+
+def test_the_command_lists_copies_and_the_phones_it_knows(tmp_path, monkeypatch):
+    from cdexp import winsys
+
+    taken = "2024-05-01T09:59:58"
+    contents = {"/DCIM/a.jpg": (PHOTO, 0), "/DCIM/b.jpg": (PHOTO, 0)}
+    session = _session(tmp_path, monkeypatch, contents)
+    session.index.db.execute("UPDATE entries SET btime = ?, mtime = ? WHERE name = 'a.jpg'",
+                             (_ns("2024-05-02T00:00:00") + 5, _ns(taken) + 10**9))
+    session.index.db.execute("UPDATE entries SET btime = ?, mtime = ? WHERE name = 'b.jpg'",
+                             (_ns("2024-05-02T00:00:00") + 5, _ns(taken) + 5))
+    phone = {"portable_devices": [{"kind": "device (MTP)", "friendly_name": "LG Q7", "device_serial": "S1"},
+                                  {"kind": "volume", "friendly_name": "STICK", "device_serial": "S2"}]}
+
+    def run(finds):
+        monkeypatch.setattr(winsys, "find_usb", finds)
+        result = ops.run_exif(session, types.SimpleNamespace(path=None), lambda m: None)
+        rows = {r["file"]: r for r in result.rows}
+        return rows, result.summary["copies"], next((n for n in result.notes if "are copies" in n), "")
+    rows, copies, note = run(lambda *a: [phone])
+    assert rows["/DCIM/a.jpg"]["copied"].startswith("2024-05-02T00:00:00") and rows["/DCIM/a.jpg"]["copied_basis"]
+    assert (rows["/DCIM/b.jpg"]["copied"], rows["/DCIM/b.jpg"]["copied_basis"], copies) == (None, None, 1)
+    assert "1 of them were modified at an odd second" in note and "LG Q7 (serial S1)" in note and "STICK" not in note
+    assert "names no MTP device" in run(lambda *a: [])[2]
+    assert "MTP devices were not read: broken" in run(lambda *a: (_ for _ in ()).throw(ValueError("broken")))[2]
+    session.volume.fs_type = "exfat"                    # its times are another clock's: nothing is said of them
+    assert run(lambda *a: [])[1:] == (0, "")

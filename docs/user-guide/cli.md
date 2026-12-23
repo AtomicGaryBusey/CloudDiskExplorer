@@ -4828,6 +4828,8 @@ images read, which is also where a GUI job's cancel takes effect. One row per fi
 - `orientation` (the number and its meaning), `width`, `height` (the EXIF image size); `duration` (a video's, in
   seconds);
 - `media`: `image`, or `video`;
+- `copied`, `copied_basis`: when the file was created on this volume (UTC), where it is a copy that kept its source's
+  modification time, and how that shows; see below;
 - `note`: what could not be read, and why.
 
 MP4 and QuickTime videos (`.mp4`, `.m4v`, `.mov`, `.qt`, `.3gp`, `.3g2`, or any file whose first bytes are an MP4
@@ -4854,6 +4856,18 @@ seconds), no GPS time (a fix records one), and a file changed more than a minute
 DateTimeOriginal), with the software that saved it. `stat` shows them as `GPS edit sign`. On the Africa DFIR 2021
 Windows 10 image, the two photos with GPS, from an LG phone, show all three: GIMP 2.10.18 saved them 13 minutes after
 they were taken, at (-16, 23) and (10, 11).
+
+**Copies from a phone (`copied`, NTFS volumes only).** A photo or video copied from a phone over MTP keeps the phone's
+modification time, which has whole seconds and no zone. So the copy is created later than it was modified, at a whole
+second, and that second is the camera's own (`datetime_original`) to within 3 seconds, or a whole number of quarter hours
+from it, a zone's offset. `copied` is given only where all of that holds, and is when the copy was made, not when the
+picture was taken. A copy from a camera's card, an archive or a sync program looks the same, so the closing note says
+that the file does not tell which, how many have an odd second (FAT's modification times and a plain ZIP's are even),
+and the MTP devices the volume's registry names; `summary.copies` counts them. A file saved again after it was copied
+no longer shows it, and one with no `datetime_original` cannot. On the Africa DFIR 2021 Windows 10 desktop, 13 of the 15
+files in `Pictures/Contact` are such copies, made in six seconds on 2021-04-30 from 00:18:25 UTC, 20 seconds after
+`shellbags` has the phone's storage (an LG Q7) opened; the other two are the photos GIMP saved. On the Hacking Case
+and the Data Leakage PC, with 413 and 3,847 image files, none is.
 
 ### carve
 

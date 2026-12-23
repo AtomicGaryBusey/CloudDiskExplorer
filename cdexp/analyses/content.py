@@ -6,11 +6,31 @@ from .. import ops as _ops
 
 from .. import cli
 from .. import rawread
+from ..bounded import Distinct
 from collections import Counter
 import fnmatch
 import json
 import time
 from ..ops import (DOC_EXTENSIONS, DOC_META_COLUMNS, EXIF_COLUMNS, GREP_COLUMNS, GREP_MAX_SIZE, MAX_RECOVERED_NAMED, OTHER_VIDEO, PROGRESS_SECONDS, Result, YARA_COLUMNS, YARA_MAX_SIZE, _csv_line, _jsonl, _ns_text, _simple_result, recovered_documents)
+
+
+def _mtp_devices(session) -> str:
+    """The phones and cameras Windows on this volume knew over MTP, for the note on copied photos."""
+    from .. import winsys
+
+    named = Distinct(8)
+    try:
+        for finding in winsys.find_usb(session.volume, session.disk, session.index):
+            for p in finding.get("portable_devices") or ():
+                if p.get("kind") == "device (MTP)":
+                    named.add(f"{cli._printable(p.get('friendly_name') or '?')} (serial "
+                              f"{cli._printable(p.get('device_serial') or '?')})")
+    except Exception as exc:
+        return f". The registry's MTP devices were not read: {cli._printable(str(exc))[:200]}"
+    if not len(named):
+        return ". This volume's registry names no MTP device"
+    return (f". MTP devices this volume's Windows knew: {named.said()}; `shellbags` has the folders of one that were "
+            f"opened, and when")
 
 
 def run_exif(session, opts, log) -> Result:
@@ -81,8 +101,8 @@ def run_exif(session, opts, log) -> Result:
             found[(row["path"], row["deleted"], row["ref"])] = row
     log(f"reading EXIF from {len(found)} file(s)")
     counts = {"files": len(found), "with_exif": 0, "with_gps": 0, "unreadable": 0, "videos": 0,
-              "videos_not_read": len(skipped)}
-    local = set()
+              "videos_not_read": len(skipped), "copies": 0}
+    local, odd = set(), [0]
 
     def rows():
         for done, (key, row) in enumerate(sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1]))):
@@ -106,6 +126,10 @@ def run_exif(session, opts, log) -> Result:
             counts["with_exif"] += photo.exif
             counts["with_gps"] += photo.latitude is not None
             local.update(photo.local_times)
+            copy = exif.kept_time(photo, row["btime"], row["mtime"]) if session.volume.fs_type == "ntfs" else None
+            if copy:
+                counts["copies"] += 1
+                odd[0] += copy["odd_second"]
             yield {"file": row["path"], "deleted": bool(row["deleted"]), "media": photo.media, "make": photo.make, "model": photo.model,
                    "software": photo.software, "datetime_original": photo.datetime_original,
                    "datetime_digitized": photo.datetime_digitized, "datetime": photo.datetime,
@@ -114,6 +138,7 @@ def run_exif(session, opts, log) -> Result:
                    "gps_time": photo.gps_time, "map_datum": photo.map_datum,
                    "gps_edit_signs": "; ".join(photo.gps_edit_signs) or None, "orientation": photo.orientation,
                    "width": photo.width, "height": photo.height, "duration": photo.duration,
+                   "copied": _ns_text(row["btime"]) if copy else None, "copied_basis": copy["says"] if copy else None,
                    "note": "; ".join((["found by its contents: its name is not an image's"] if key in sniffed else [])
                                      + photo.notes) or None}
         result.summary.update(counts)
@@ -127,6 +152,14 @@ def run_exif(session, opts, log) -> Result:
                             f"{counts['with_exif']} with EXIF (or a video's movie header), {counts['with_gps']} with "
                             f"a GPS position; latitude and longitude are decimal degrees (south and west negative), "
                             f"altitude metres (below sea level negative), gps_time UTC")
+        if counts["copies"]:
+            result.notes.append(
+                f"{counts['copies']} file(s) are copies that kept their source's modification time (copied: when each was "
+                f"created on this volume). Files copied from a phone over MTP look so, as Windows takes the phone's "
+                f"local time for its own; so do ones from a camera's card, an archive or a sync program, and the file "
+                f"does not say which"
+                + (f". {odd[0]} of them were modified at an odd second, which FAT and a plain ZIP cannot record"
+                   if odd[0] else "") + _mtp_devices(session))
         if local:
             result.notes.append(f"{', '.join(sorted(local))} without an offset (OffsetTime*) are the local "
                                 f"clock of the camera or the software that wrote them, in no stated zone: given "
