@@ -205,8 +205,10 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
   the package's or Windows', that every program is built for the package's processor, and that the finished package
   unpacks to the folder it was made from.
 - **The same bytes each time:** the same wheel, interpreter, lock, uv and Windows make the same `.msi`.
-- **Not done yet:** the pins (python.org's embeddable package for ARM64, python-build-standalone for x64), an
-  install, a build on x64, the signing, and SmartScreen on a downloaded file.
+- **Installing it:** `tools/package_install_check_windows.py FILE.msi` says what an install changes; with `--install`
+  it installs a made-up older version, the package over it, uses it, removes it, and looks for anything left.
+- **Not done yet:** the pins (python.org's embeddable package for ARM64, python-build-standalone for x64), a run of
+  the install check, a build on x64, the signing, and SmartScreen on a downloaded file.
 
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
 and cache stay in their own folders.

@@ -1,6 +1,7 @@
 """The Windows package (tools/package.py windows, tools/msi.py; docs/strategy/packaged-builds.md): one user's folder and
 PATH and nothing else, the same bytes from the same folder, no trace of the computer it was built on, and signing that
-is off. The whole build, with the black-box tests run against its result, is the tool's own check. No test installs anything."""
+is off. The whole build, with the black-box tests run against its result, is the tool's own check, and installing it is
+tools/package_install_check_windows.py's: no test installs anything."""
 
 import importlib.util
 import json
@@ -364,6 +365,13 @@ def test_only_a_signed_release_is_signed(package, tmp_path):
                   {"wheel": None, "allow_dirty": False}):
         with pytest.raises(SystemExit, match="only a signed release"):
             package.windows(tmp_path, signing=object(), **wrong)
+
+
+@windows_only
+def test_the_install_check_changes_nothing_until_it_is_told_to():
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "package_install_check_windows.py"), "no such.msi"],
+                          capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0 and "Nothing was changed" in done.stdout and "PATH" in done.stdout, done.stderr
 
 
 def test_the_documents_give_the_folder_the_windows_package_installs():

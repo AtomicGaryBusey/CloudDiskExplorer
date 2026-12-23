@@ -1,5 +1,5 @@
 """Windows Installer packages (.msi), written with what Windows has: msi.dll, makecab.exe and expand.exe. For
-tools/package.py, whose Windows package it wraps.
+tools/package.py, whose Windows package it wraps, and tools/package_install_check_windows.py.
 
 A package here installs one folder for one user: %LOCALAPPDATA%\\Programs\\NAME, with one of its folders on that user's
 PATH. No administrator, no custom program or script, nothing outside the user's own folder and registry. Reading and
