@@ -234,6 +234,13 @@ def btrfs(root, remount):
     write(root + "/outer/nested/n.txt", b"nested")
     os.sync()
     sub("snapshot", root + "/outer", root + "/snap")    # Linux shows an empty folder at /snap/nested
+    sub("create", root + "/holder")
+    write(root + "/holder/before.txt", b"before")
+    sub("create", root + "/holder/gone")
+    write(root + "/holder/after.txt", b"after")
+    sub("snapshot", root + "/holder", root + "/keeps")
+    sub("delete", "--commit-after", root + "/holder/gone")      # /keeps/gone then names a subvolume that is no more
+    subprocess.run(["btrfs", "subvolume", "sync", root], check=True, stdout=subprocess.DEVNULL)
 
 
 INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
