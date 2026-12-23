@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS entries (
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
     ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
     fn_ctime INTEGER, fn_atime INTEGER,                              -- NTFS $FILE_NAME times
-    added INTEGER                -- APFS: when the name was put in its directory (date_added), ns since epoch
+    added INTEGER                -- APFS and HFS+: when the name was put in its directory (date_added), ns since epoch
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
@@ -84,6 +84,9 @@ JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps,
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"
+# HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
+# when each name was put in its folder.
+APPLE_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
 UNIX_READER = "2"
@@ -192,7 +195,7 @@ class Index:
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
                                     "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader', 'unix_reader')"))
+                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'apple_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -205,6 +208,8 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
+            return False   # an earlier reader left out Finder information: built again (HFS+ and APFS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
@@ -408,6 +413,7 @@ class Index:
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
+        info["apple_reader"] = APPLE_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 

@@ -32,6 +32,7 @@ from cdexp import applecrypt, applesparse, cli, files, index, udif  # noqa: E402
 from cdexp.disk import get_volume, volumes  # noqa: E402
 
 from test_gui import env, server, vol_url  # noqa: E402,F401 (fixtures)
+import fixturecopy  # noqa: E402
 import portable  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1266,3 +1267,50 @@ def test_cut_off_adc_and_lzfse_headers_and_native_lzfse_errors_are_udif_errors(m
     monkeypatch.setitem(sys.modules, "lzfse", types.SimpleNamespace(decompress=broken))
     with pytest.raises(udif.UdifError, match="does not decompress: RuntimeError"):
         udif._decompress(udif.LZFSE, b"bvx-" + struct.pack("<I", 1) + b"x" + b"bvx$", 1)
+
+
+# tests/fixtures/hfs-finder.img.gz (make-hfs-finder.sh): an HFS+ volume whose hard links' private folder begins a catalog
+# node, with Finder information, written by macOS. hfs-finder.json is what macOS gave for each entry.
+HFS_FINDER = json.loads((FIXTURES / "hfs-finder.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def hfs_finder(tmp_path_factory):
+    out = tmp_path_factory.mktemp("hfs-finder")
+    disk = cli.open_any(str(fixturecopy.gunzip("hfs-finder.img.gz", out / "hfs.img")))
+    volume = next(v for v in volumes(disk) if v.fs_type == "hfs")
+    index.build_index(volume, disk, out / "index.db", log=lambda *_: None).db.close()
+    idx = index.open_index(out / "index.db")
+    yield disk, volume, idx
+    idx.db.close()
+    disk.close()
+
+
+def test_hfs_files_libfshfs_finds_by_no_id_are_read(hfs_finder):
+    """Listed, but refused by libfshfs's search by ID: each file's contents as macOS read them."""
+    disk, volume, idx = hfs_finder
+    missed = 0
+    for path, want in HFS_FINDER.items():
+        row = idx.lookup(path)
+        assert (row["ref"], row["mtime"]) == (want["inode"], want["mtime"]), path
+        if want["contents"] is None:
+            continue
+        try:
+            volume.fs.volume.get_file_entry_by_identifier(row["ref"])
+        except OSError:
+            missed += 1
+        assert b"".join(files.stream(volume, disk, row)).decode() == want["contents"], path
+    assert missed           # else the fixture no longer shows it, or libfshfs was mended
+
+
+def test_hfs_finder_information_and_date_added(hfs_finder):
+    disk, volume, idx = hfs_finder
+    for path, want in HFS_FINDER.items():
+        row = idx.lookup(path)
+        listed = json.loads(row["streams"] or "{}").get("com.apple.FinderInfo")
+        assert listed == (len(want["finder"]) // 2 if want["finder"] else None), path
+        if want["finder"]:
+            told = b"".join(files.stream(volume, disk, row, size=listed, ads="com.apple.FinderInfo"))
+            assert told.hex() == want["finder"], path
+        assert row["added"] == want["added"], path
+    assert sum(1 for w in HFS_FINDER.values() if w["finder"]) == 3

@@ -133,12 +133,34 @@ def hfs_compressed_ids(fh) -> set[int]:
     return _hfs_catalog(fh)[0]
 
 
-def hfs_catalog_facts(fh) -> tuple[set[int], set[int]]:
-    """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file), in one catalog walk.
+def hfs_catalog_facts(fh) -> tuple[set[int], set[int], dict[int, tuple[bytes, int | None]]]:
+    """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file, {ID: (Finder information,
+    when its name was put in its folder)} where there is either), in one catalog walk.
     libfshfs (20260922) reads such a resource fork past its eighth extent from the data fork's overflow records: those
     forks are read here instead (hfs_data_forks)."""
-    found, _, overflowing = _hfs_catalog(fh, facts=True)
-    return found, overflowing
+    finder: dict = {}
+    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder)
+    return found, overflowing, finder
+
+
+FINDER_INFO = "com.apple.FinderInfo"
+HAS_DATE_ADDED = 0x0080       # a catalog record's flag (kHFSHasDateAddedMask)
+
+
+def _finder_facts(record: bytes) -> tuple[bytes, int | None] | None:
+    """The Finder information of a catalog file or folder record (type and creator codes, the invisible flag, the label
+    colour) as macOS gives it in com.apple.FinderInfo, b"" when nothing is set, with the time its name was put in its
+    folder, in ns since 1970, or None. macOS keeps three numbers of its own in it (a document's number, that time and a
+    count of writes) and leaves them out of the attribute, as it does a symlink's type and creator."""
+    info = bytearray(record[48:80])
+    flags, = struct.unpack_from(">H", record, 2)
+    added, = struct.unpack_from(">I", info, 20)
+    if info[:8] == b"slnkrhap":
+        info[:8] = bytes(8)
+    info[16:24], info[28:32] = bytes(8), bytes(4)
+    kept = bytes(info) if any(info) else b""
+    when = added * 1_000_000_000 if flags & HAS_DATE_ADDED and added else None
+    return (kept, when) if kept or when else None
 
 
 def hfs_data_forks(fh, ids: set[int]) -> dict[int, tuple]:
@@ -248,10 +270,12 @@ def _hfs_complete(fork, overflow_records, block: int) -> list[tuple[int, int]] |
     return extents if covered * block >= size else None
 
 
-def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False):
+def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
+                 finder: dict | None = None):
     """(IDs marked UF_COMPRESSED, {ID: (data fork, resource fork)} for `forks_of`, each (size, [(byte offset, byte
     length)]) or None when its extents cannot all be found), from the catalog's leaf records; the catalog's own extents,
-    and the forks', continued from the extents overflow file where they do not fit their eight."""
+    and the forks', continued from the extents overflow file where they do not fit their eight. `finder` is filled with
+    each record's _finder_facts, by ID."""
     fh.seek(1024)
     header = fh.read(512)
     if len(header) < 512 or header[:2] not in (b"H+", b"HX"):
@@ -268,6 +292,10 @@ def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False):
     read = _hfs_read(fh, block, extents, catalog[0], "catalog")
     found, raw, overflowing = set(), {}, set()
     for data, _, _, record in _hfs_leaf_records(read, catalog[0], "catalog"):
+        if finder is not None and record + 80 <= len(data) and data[record:record + 2] in (b"\0\1", b"\0\2"):
+            told = _finder_facts(data[record:record + 80])
+            if told:
+                finder[struct.unpack_from(">I", data, record + 8)[0]] = told
         if record + 42 <= len(data) and struct.unpack_from(">h", data, record)[0] == 2:   # a file record
             file_id, = struct.unpack_from(">I", data, record + 8)
             if data[record + 41] & UF_COMPRESSED:
@@ -295,7 +323,7 @@ class XattrStream:
     name: str
     size: int
     deleted: bool = False
-    slot: int | None = None   # HFS+: the attribute's position in libfshfs's list (None: the resource fork)
+    slot: int | None = None   # HFS+: its position in libfshfs's list (None: the resource fork, or Finder information)
 
 
 @dataclass
@@ -426,9 +454,11 @@ class HfsFS:
         self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (catalog ID 2)
         self._forks: dict[int, tuple | None] = {}       # files libfshfs refuses, read from their catalog records
         self._resource_forks: dict[int, tuple | None] = {}   # theirs, and those libfshfs would read wrongly
+        self._slots: dict[int, tuple[int, int]] = {}    # catalog ID -> (its folder's, its position there) (_file_entry)
         self._overflowing: set[int] = set()   # resource forks past their eighth extent: read here, not by libfshfs
+        self._finder: dict[int, tuple[bytes, int | None]] = {}      # catalog ID -> its Finder information, date added
         try:
-            self.compressed, self._overflowing = hfs_catalog_facts(fh)
+            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh)
         except (AppleError, OSError, struct.error) as exc:
             self.compressed = None   # every attribute is then listed, as `xattr -l` would show a file not compressed
             _note(self.problems, f"which files are compressed is unknown ({exc}): their decmpfs attribute and resource "
@@ -439,6 +469,9 @@ class HfsFS:
         attribute that the catalog does not mark compressed is not compressed to macOS: both are listed, and its data
         is its data fork (empty: libfshfs refuses the file otherwise), not what libfshfs decompresses."""
         out = []
+        finder, _ = self._finder.get(fe.identifier, (b"", None))
+        if finder:                  # in the catalog record, not among the attributes: listed as macOS lists it
+            out.append(XattrStream(FINDER_INFO, len(finder)))
         try:
             count = min(fe.number_of_extended_attributes, MAX_XATTRS)
             names = []
@@ -448,8 +481,8 @@ class HfsFS:
             compressed = self.compressed is not None and fe.identifier in self.compressed
             if not compressed and entry is not None and any(name == DECMPFS for name, _, _ in names):
                 entry.size, entry.embedded = 0, b""
-            out = [XattrStream(_xattr_name(name), size, slot=i) for name, size, i in names
-                   if not (compressed and name == DECMPFS)]
+            out += [XattrStream(_xattr_name(name), size, slot=i) for name, size, i in names
+                    if not (compressed and name == DECMPFS)]
             if forks and not compressed and fe.has_resource_fork():
                 fork = fe.get_resource_fork()
                 if fork.size:
@@ -489,6 +522,7 @@ class HfsFS:
                                       btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
                                       ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time),
                                       attributes=mode)
+                        entry.added = self._finder.get(entry.ref, (b"", None))[1]
                         refused = False
                         if kind != "dir":
                             try:
@@ -513,7 +547,8 @@ class HfsFS:
                         self._forks[entry.ref] = None   # filled in from the catalog after the walk
                     entry.streams = self._xattrs(fe, child, None if refused else entry, forks=not refused)
                     out.append(entry)
-                    self._by_ref.setdefault(entry.ref, entry)
+                    if self._by_ref.setdefault(entry.ref, entry) is entry:
+                        self._slots[entry.ref] = (directory.identifier, i)
                     if kind == "dir" and fe.identifier not in seen:
                         seen.add(fe.identifier)
                         stack.append((child, fe))
@@ -565,6 +600,29 @@ class HfsFS:
             raise AppleError(f"no catalog entry {ref}")
         return found
 
+    def _file_entry(self, ref: int):
+        """libfshfs's file entry of a catalog ID. Its own search by ID (20260922) misses the root folder's
+        entries in the catalog node before one that starts with the hard links' private folder (macOS names it with four
+        NULs first, which HFS+ sorts last), so files listed could not be read. Found then as the walk found it: each
+        folder's entry by its position, from the root down."""
+        try:
+            return self.volume.get_file_entry_by_identifier(ref)
+        except Exception:
+            self.entries()
+            way, at = [], ref
+            while at in self._slots and len(way) <= len(self._slots):
+                at, position = self._slots[at]
+                way.append(position)
+            root = self.volume.get_root_directory()
+            if at != root.identifier or not way:
+                raise
+            found = root
+            for position in reversed(way):
+                found = found.get_sub_file_entry(position)
+            if found.identifier != ref:
+                raise
+            return found
+
     def open(self, entry: Entry):
         if entry.embedded is not None:   # a decmpfs attribute on a file not marked compressed: its empty data fork
             return io.BytesIO(entry.embedded)
@@ -575,7 +633,7 @@ class HfsFS:
             from .optical import RunStream
 
             return RunStream(self.fh, fork[1], fork[0])
-        fe = self.volume.get_file_entry_by_identifier(entry.ref)
+        fe = self._file_entry(entry.ref)
         return _LibyalFile(fe, entry.size)
 
     def open_stream(self, entry: Entry, name: str):
@@ -584,6 +642,8 @@ class HfsFS:
         found = next((s for s in entry.streams if s.name == name), None)
         if found is None:
             raise AppleError(f"no extended attribute named {name!r}")
+        if found.slot is None and name == FINDER_INFO:
+            return io.BytesIO(self._finder[entry.ref][0])
         if found.slot is None and entry.ref in self._resource_forks:   # from the catalog (see _read_forks)
             from .optical import RunStream
 
@@ -595,7 +655,7 @@ class HfsFS:
             return RunStream(self.fh, runs, size)
         try:
             fe = (self.volume.get_root_directory() if entry is self.root_entry
-                  else self.volume.get_file_entry_by_identifier(entry.ref))
+                  else self._file_entry(entry.ref))
             if found.slot is None:
                 stream = fe.get_resource_fork() if fe.has_resource_fork() else None
             else:

@@ -570,7 +570,8 @@ segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) op
 
 **Extended attributes** on HFS+ and APFS (files, directories, symlinks and the root directory) are listed and read as
 streams, under the names macOS's `xattr` shows, the resource fork as `com.apple.ResourceFork` (on HFS+ it is a fork
-of its own; macOS lists it the same way). They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
+of its own; macOS lists it the same way), and HFS+'s Finder information (type and creator codes, the invisible flag, a
+label's colour), which its catalog holds, as `com.apple.FinderInfo` where any is set. They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
 with `cat PATH:NAME`, a name with `:` in it included, and copied by `cp` as `NAME[STREAM]`:
 
 ```sh

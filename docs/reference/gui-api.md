@@ -155,7 +155,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `deleted` | boolean | `true` for NTFS MFT records not in use |
 | `btime`, `mtime`, `ctime`, `atime` | string or null | Created, modified, metadata changed, accessed. See the [timestamp table](../user-guide/cli.md#timestamps). |
 | `fn_btime`, `fn_mtime`, `fn_ctime`, `fn_atime` | string or null | NTFS `$FILE_NAME` created, modified, metadata changed and accessed |
-| `added` | string or null | APFS: when the name was put in its folder (`date_added`) |
+| `added` | string or null | APFS and HFS+: when the name was put in its folder (`date_added`; HFS+ to the second, null where the volume did not record it) |
 | `link` | string or null | Symbolic link target |
 | `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
 | `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; on ext, XFS, HFS+, APFS, ReiserFS, F2FS, EROFS, SquashFS, Btrfs, VMFS, UFS, QNX, CramFS and JFFS2 one item, the POSIX mode as `mode -rw-r--r-- (0644)` (feature `posix-mode`: before it, all but HFS+ and APFS gave the mode's bits as Windows attribute names); ISO 9660 and UDF flags there; `null` elsewhere |
