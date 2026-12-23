@@ -1274,3 +1274,63 @@ def test_windows_reads_the_same_values(tmp_path):
     ours = [[str(v) for name in "VW" for v in (r.data[name] if isinstance(r.data[name], list) else [r.data[name]])]
             for r in _read(log.bytes())[0]]
     assert ours == shown and len(ours) == 15
+
+
+def test_what_an_earlier_use_of_a_chunk_left_is_not_the_logs_own():
+    """Windows writes a chunk over the one before it, and an exported log had that one's last records after its own:
+    they were given a second time, as live records (332 in 8 of 141 logs)."""
+    log, _ = _numbered(9)
+    log.new_chunk()
+    _numbered(3, log)
+    whole = log.bytes(under={1: bytes(log.chunks[0])})
+    records, problems = _read(whole)
+    assert [r.record for r in records] == list(range(1, 13)) and not any(r.recovered for r in records)
+    assert len(problems) == 1 and problems[0].startswith(f"6 {evtx.LEFT_NOTE}: 6 are copies of records")
+    assert not evtx.read_in_part(problems)              # nothing of the log itself is missing
+    # The same left in a log that does not have them (it wrapped, say): given, and marked. Their names and templates
+    # are in what was written over only where they say so
+    log.chunks[0][:] = log.chunks[0][:512]
+    records, problems = _read(log.bytes(under={1: bytes(_numbered(9)[0].chunks[0])}))
+    left = [r for r in records if r.left]
+    assert [r.record for r in records if not r.left] == [10, 11, 12]
+    assert left and all(r.data == {"N": r.record} and "left from an earlier use of the chunk" in r.recovered for r in left)
+    assert any(f"{len(left)} are given" in p and f"{6 - len(left)} could not" in p for p in problems)
+
+
+def test_a_record_the_chunk_header_does_not_count_yet_is_marked():
+    log, starts = _numbered(9)
+    late = bytes(log.chunks[0])
+    del log.chunks[0][starts[7]:]
+    log.next = 8
+    records, _ = _read(log.bytes(under={0: late}))
+    assert [r.record for r in records] == list(range(1, 10)) and [bool(r.recovered) for r in records] == [False] * 7 + [True] * 2
+    assert all("the chunk's header may be behind" in r.recovered for r in records[7:])
+
+
+def test_a_record_begun_over_an_old_ones_bytes_is_not_given():
+    """A record that did not fit in its chunk had its time and number written over an old record's there before it
+    went to the next chunk: cdexp gave the old one's message with the new one's time."""
+    old = made.Log()
+    old.next = 50
+    _, starts = _numbered(9, old)
+    log, _ = _numbered(3)
+    log.new_chunk()
+    _numbered(2, log)
+    under = bytearray(old.chunks[0])
+    records, _ = _read(log.bytes(under={0: bytes(under)}))
+    given = [r.record for r in records if r.left]
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, *given] and given == list(range(59 - len(given), 59)) and given
+    fourth = next(r for r in records if r.record == 4)
+    at = under.index(struct.pack("<Q", given[0]), starts[given[0] - 50] + 24)       # its data: the time, the number
+    struct.pack_into("<QQ", under, at - 8, fourth.time_created.ns // 100 + evtx.FILETIME_EPOCH, 4)
+    records, problems = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, *given[1:]]
+    assert any("1 have the time and number of a record the log has" in p for p in problems)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
+def test_windows_does_not_give_what_an_earlier_use_left(tmp_path):
+    log, _ = _numbered(9)
+    log.new_chunk()
+    _numbered(3, log)
+    assert len(_windows_events(tmp_path, log.bytes(under={1: bytes(log.chunks[0])}))) == 12

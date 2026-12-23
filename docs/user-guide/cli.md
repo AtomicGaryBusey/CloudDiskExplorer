@@ -4272,8 +4272,14 @@ or not yet counted, are listed after the live ones with `recovered` saying so. T
 Microsoft's `EVENTLOGRECORD` documentation and Joachim Metz's libevt format description; on the CFReDS Hacking Case's
 three logs it returns what dissect.eventlog's own EVT reader does, record for record.
 
-Records in a chunk's free space after its last record (older, overwritten in part) and chunks elsewhere on the volume
-are not searched for.
+A chunk's free space can still hold whole records right after its last one. Windows writes a chunk over the one
+before it, so in an exported log these can be that chunk's last records a second time: exact copies are left out
+and counted in a note (earlier versions listed them twice). Any other is listed with `recovered` saying that it was
+left from an earlier use of the chunk, or that it follows on from the chunk's records and the chunk's header may be
+behind; its time and number may be another record's, as Windows can begin to write the next record there before it
+moves it to a new chunk. Where the log has that next record, the mixed one is left out and counted, as is one whose
+template or names were written over. Records further into the free space
+(older, overwritten in part) and chunks elsewhere on the volume are not searched for.
 
 `--ranges` gives one row per log instead of its records: `oldest_record` and `newest_record`, the lowest and highest
 record number the log holds, with `oldest_written` and `newest_written`, the time each was written (UTC). It decodes

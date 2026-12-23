@@ -20,6 +20,7 @@ Read from the evidence as bytes; nothing here writes.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import itertools
 import math
 import re
@@ -44,10 +45,14 @@ DIRTY_NOTE = ("the file header is marked dirty: the log was not closed cleanly, 
 BEYOND_NOTE = "record(s) the file header does not account for"       # more was read than the header counts, not less
 
 
+LEFT_NOTE = "record(s) found past the end of a chunk's records"      # an earlier use's, not the log's own
+
+
 def read_in_part(notes: list[str]) -> bool:
     """Whether read()'s notes say something of the log was not read, or not soundly. A header behind its chunks (the
-    log of a machine imaged while it ran) is no such thing: the records past it were read."""
-    return any(note != DIRTY_NOTE and BEYOND_NOTE not in note for note in notes)
+    log of a machine imaged while it ran) is no such thing: the records past it were read. Nor is what an earlier use
+    of a chunk left in it."""
+    return any(note != DIRTY_NOTE and BEYOND_NOTE not in note and LEFT_NOTE not in note for note in notes)
 
 
 @dataclass
@@ -64,6 +69,7 @@ class Record:
     chunk: int
     recovered: str | None = None    # why the file header does not account for it, if it does not
     number: int | None = None       # the record header's own number, which the file header counts (see read)
+    left: bool = False              # left past the end of its chunk's records by an earlier use of the chunk
 
 
 @dataclass
@@ -257,7 +263,7 @@ def read(data: bytes, problems: list[str]):
     if header.chunks > whole + (1 if partial else 0):
         problems.append(f"the file header counts {header.chunks} chunk(s), but the file ends at byte {len(data)}, "
                         f"in or before chunk {whole}: it is cut short")
-    beyond_records = 0
+    beyond_records, left = 0, Left(data)
     for number in range(whole + (1 if partial else 0)):
         start = 4096 + number * CHUNK_SIZE
         chunk = data[start:start + CHUNK_SIZE]
@@ -270,8 +276,10 @@ def read(data: bytes, problems: list[str]):
             problems.append(f"chunk {number} (offset {start}): only {len(chunk)} of {CHUNK_SIZE} bytes (the file is "
                             f"cut short); its records are read as far as they go")
             chunk = chunk + bytes(CHUNK_SIZE - len(chunk))
-        for rec in chunk_records(chunk, number, f"chunk {number} (offset {start})", problems, short):
-            if number >= header.chunks:
+        for rec in chunk_records(chunk, number, f"chunk {number} (offset {start})", problems, short, left):
+            if rec.recovered:
+                pass                        # past the end of its chunk's records: no number of the header's is its own
+            elif number >= header.chunks:
                 rec.recovered = f"chunk {number}: past the {header.chunks} chunk(s) the file header counts"
             elif header.next_record and (rec.number if rec.number is not None else rec.record) is not None and \
                     (rec.number if rec.number is not None else rec.record) >= header.next_record:
@@ -279,11 +287,16 @@ def read(data: bytes, problems: list[str]):
                                  if rec.number is not None else
                                  f"record number (EventRecordID; its header's not paired) at or past the file "
                                  f"header's next ({header.next_record})")
+            if rec.left:
+                left.held.append(rec)
+                continue
             beyond_records += bool(rec.recovered)
             yield rec
+    yield from left.rest()
     if beyond_records:
         problems.append(f"{beyond_records} {BEYOND_NOTE} (recovered from chunks "
                         f"written after it was last flushed); each says why in `recovered`")
+    left.tell(problems)
 
 
 FILETIME_EPOCH = 116_444_736_000_000_000        # 1601 to 1970, in 100 ns
@@ -523,10 +536,62 @@ def _first_of(numbers) -> str:
     return ", ".join(map(str, numbers[:10])) + (f" and {len(numbers) - 10} more" if len(numbers) > 10 else "")
 
 
-def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False):
+class Left:
+    """Whole records past the end of a chunk's records (where its header says its free space starts). Windows writes a
+    chunk over the one before it in memory, so an exported log can hold there the last records of the chunk before,
+    byte for byte, a second time (in 9 of 141 logs exported on Windows 11): those are counted and left out. Any other
+    is given, and says where it is from.
+
+    One is no record at all, and is left out too: where the next record does not fit in the chunk, Windows can have
+    written that one's time and EventRecordID over the old bytes before it starts a new chunk with it. The old
+    record's message then has the new one's time (seen in one of the 141 logs)."""
+
+    def __init__(self, log: bytes = b"") -> None:
+        self._log, self._own = log, None
+        self.copies = self.given = self.lost = self.mixed = 0
+        self.firsts: set = set()            # (EventRecordID, time) of each chunk's first own record
+        self.held: list = []
+
+    def rest(self):
+        """The records held back until every chunk was read: those that are not one mixed with a chunk's first."""
+        for rec in self.held:
+            if (rec.record, rec.time_created) in self.firsts:
+                self.given -= 1
+                self.mixed += 1
+            else:
+                yield rec
+
+    def is_copy(self, offset: int, record: bytes) -> bool:
+        """Whether the log's own records have this one, at the same place in a chunk."""
+        if self._own is None:
+            self._own = set()
+            for start in range(4096, len(self._log), CHUNK_SIZE):
+                chunk = self._log[start:start + CHUNK_SIZE]
+                if chunk[:8] == CHUNK_MAGIC and len(chunk) >= CHUNK_HEADER:
+                    self._own.update((at, hashlib.sha256(chunk[at:at + size]).digest())
+                                     for at, size, _ in _records(chunk, _end(chunk), []) if at < _end(chunk))
+        return (offset, hashlib.sha256(record).digest()) in self._own
+
+    def tell(self, problems: list[str]) -> None:
+        found = self.copies + self.given + self.lost + self.mixed
+        if found:
+            problems.append(f"{found} {LEFT_NOTE}: {self.copies} are copies of records the log has, left out; "
+                            f"{self.mixed} have the time and number of a record the log has written over another's "
+                            f"data, left out; {self.given} are given, and say so in `recovered`; {self.lost} could "
+                            f"not be decoded (what they need was written over)")
+
+
+def _end(chunk: bytes) -> int:
+    """Where a chunk's records end, by its header; its own end where that is no offset in it."""
+    free, = struct.unpack_from("<I", chunk, 48)
+    return free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE
+
+
+def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False,
+                  left: Left | None = None):
     """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`. A record
     that cannot be decoded, or whose header is written over, loses no other record but those that need what it holds
-    (see _after_failed)."""
+    (see _after_failed). What is found past the end of the chunk's records is counted in `left`."""
     from . import binxml
 
     _use_own_readers()
@@ -539,24 +604,49 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     checked = free if CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) == records_crc else 0
     if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and not checked:
         problems.append(f"{where}: its records fail their checksum")
-    end = free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE
-    reader, gaps, failed, why, read, told = binxml.Reader(chunk), [], [], None, set(), 0
+    end, own_left = _end(chunk), left is None
+    left = left or Left()
+    reader, gaps, failed, why, read = binxml.Reader(chunk), [], [], None, set()
+    newest, told = None, 0
     for offset, size, header_number in _records(chunk, end, gaps):
+        if offset >= end:
+            if left.is_copy(offset, chunk[offset:offset + size]):
+                left.copies += 1
+                continue
+            unread = reader.unread
+            try:
+                rec = _record(reader.record(offset, size, checked=True), number, reader)
+            except Exception:
+                left.lost += 1
+                reader.unread = unread
+                continue
+            follows = newest is not None and header_number == newest + 1
+            rec.number, rec.left = header_number, not follows
+            rec.recovered = f"past the end of its chunk's records (byte {end} of it): " + (
+                "it follows on from them, so the chunk's header may be behind" if follows else
+                "left from an earlier use of the chunk; its time and record number may be another's, which Windows "
+                "began to write over it")
+            newest = header_number if follows else None
+            left.given += rec.left
+            yield rec
+            continue
         for gap in gaps[told:]:
             if gap[1] > checked:            # as a record that cannot be decoded: its template may be the damaged part
                 _distrust(reader, *gap)
         told = len(gaps)
+        newest = header_number
         try:
             rec = _record(reader.record(offset, size), number, reader)
         except Exception as exc:
-            if offset < end:
-                failed.append(header_number)
-                why = why or type(exc).__name__
+            failed.append(header_number)
+            why = why or type(exc).__name__
             _after_failed(reader, chunk, checked)
             continue
         # an exported log (wevtutil epl) numbers its record headers from 1 and keeps the live log's EventRecordID in
         # the data (seen on Windows 11), and the file header counts the headers
         rec.number = header_number
+        if not read:
+            left.firsts.add((rec.record, rec.time_created))
         read.add(header_number)
         yield rec
     if failed:
@@ -577,6 +667,8 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
         if len(lost) > len(failed):
             problems.append(f"{where}: its header counts records {first} to {last}, and {len(lost)} of them are not "
                             f"read: {_first_of(lost)}")
+    if own_left:
+        left.tell(problems)
 
 
 def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
@@ -596,7 +688,8 @@ def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
         short = len(chunk) < CHUNK_SIZE
         chunk = chunk + bytes(CHUNK_SIZE - len(chunk))
         for rec in chunk_records(chunk, offset, f"the chunk carved at volume byte {offset}", problems, short):
-            rec.recovered = f"carved from free space: a chunk at volume byte {offset}"
+            rec.recovered = f"carved from free space: a chunk at volume byte {offset}" + (
+                f"; {rec.recovered}" if rec.recovered else "")
             yield rec
     if bad:
         problems.append(f"{bad} chunk signature(s) in free space whose header fails its checksum: fragments, not read")
