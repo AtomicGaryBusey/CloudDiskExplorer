@@ -664,6 +664,13 @@ table cut off its buttons; the tree said "Can't open" for an image that was only
 Azure Key Vault for local disks; long cloud errors ran off their panel; an unresolvable host was reported as urllib3's
 exception chain; the Add disk field could not be read back.
 
+## File systems compared with Linux
+
+`tests/linuxvm/` makes random ext2, ext3, ext4, XFS and Btrfs file systems with a real kernel in a throwaway virtual
+machine and compares every entry, and every deleted file, with what cdexp reads. Run it after changing one of those
+readers. It needs `/dev/kvm`, QEMU and Ubuntu's packages: see its
+[README](https://github.com/AtomicGaryBusey/CloudDiskExplorer/blob/main/tests/linuxvm/README.md).
+
 ## Cloud integration checks
 
 The checks below were run by hand against real cloud resources; no automated test reaches a cloud

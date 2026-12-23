@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Shows that the comparison sees a fault: breaks a reader on purpose, one line at a time, in a copy of the package,
+and compares the same images again. Each fault must add differences of the class named for it.
+
+    mutants.py BUILD WORK [--seeds 0-11]"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# (file system, file, the line's text, found once, what it becomes, the class that must grow)
+MUTANTS = [
+    ("ext4", "cdexp/index.py", 'ref, 1 if deleted else 0,\n                _time(child, "ctime") if _is_fat(child) else '
+     '_time(child, "crtime"), _time(child, "mtime"),',
+     'ref, 1 if deleted else 0,\n                _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), '
+     '_time(child, "atime"),', "SILENT mtime"),
+    ("ext4", "cdexp/extfix.py", "add(pointer, 1)", "add(pointer + 1, 1)", "SILENT contents"),
+    ("ext4", "cdexp/analyses/linuxfs.py", "                    runs.append((block * bs, length))\n",
+     "                    runs.append((block * bs + bs, length))\n", "SILENT deleted: content"),
+    ("xfs", "cdexp/xfsfix.py", "            if unwritten:\n", "            if False:\n", "SILENT contents"),
+    ("xfs", "cdexp/xfsdeleted.py", "    if free_count == total:\n", "    if True:\n", "SILENT deleted: content"),
+    ("btrfs", "cdexp/btrfs.py", "attributes=child.mode, uid=child.uid", "attributes=child.mode, uid=child.gid",
+     "SILENT owner"),
+]
+
+
+def classes(args, fs, code=None):
+    out = args.work / "mutants.jsonl"
+    env = {**os.environ, **({"CDEXP_VM_CODE": str(code), "PYTHONPATH": str(code)} if code else {})}
+    subprocess.run([sys.executable, str(HERE / "run.py"), str(args.build), str(args.work), fs, "--seeds", args.seeds,
+                    "--again", "--out", str(out)], env=env, check=True, stdout=subprocess.DEVNULL)
+    counts: dict = {}
+    for line in out.read_text().splitlines():
+        outcome = json.loads(line)
+        for what, _, _ in outcome.get("differences", ()):
+            counts[what] = counts.get(what, 0) + 1
+        counts["failed"] = counts.get("failed", 0) + ("failed" in outcome)
+    out.unlink()
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--seeds", default="0-11")
+    args = parser.parse_args()
+    args.work = args.work / "mutants"
+    shutil.rmtree(args.work, ignore_errors=True)
+    names = sorted({m[0] for m in MUTANTS})
+    subprocess.run([sys.executable, str(HERE / "run.py"), str(args.build), str(args.work), *names, "--seeds", args.seeds,
+                    "--keep", "all"], check=True, stdout=subprocess.DEVNULL)
+    base = {fs: classes(args, fs) for fs in names}
+    missed = 0
+    for fs, name, old, new, expected in MUTANTS:
+        code = args.work / "code"
+        shutil.rmtree(code, ignore_errors=True)
+        shutil.copytree(HERE.parents[1] / "cdexp", code / "cdexp", ignore=shutil.ignore_patterns("__pycache__", "static"))
+        text = (code / name).read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise SystemExit(f"{name}: the text to change is there {text.count(old)} times: {old[:60]!r}")
+        (code / name).write_text(text.replace(old, new), encoding="utf-8")
+        got = classes(args, fs, code)
+        before, after = base[fs].get(expected, 0), got.get(expected, 0)
+        seen = after > before
+        missed += not seen
+        print(f"{'seen  ' if seen else 'MISSED'} {name}: {new.strip().splitlines()[0][:60]!r}: {expected}: "
+              f"{before} -> {after}", flush=True)
+    shutil.rmtree(args.work, ignore_errors=True)
+    raise SystemExit(1 if missed else 0)
+
+
+if __name__ == "__main__":
+    main()
