@@ -486,3 +486,31 @@ def test_a_raid_image_whose_superblock_cannot_be_read_is_left_out_and_named(env)
     at = Path(paths[1]).read_bytes().index(b"DmRd")
     disk = _open_damaged(open_vg, f"vg:{'+'.join(paths)}#{name}", paths, {1: (at, at + 512)})
     assert digest(disk) == linux("lvm-small-raid5", 1) and "the superblock of image" in disk.describe()
+
+
+# ---------------------------------------------------------------- a physical volume with no partition table
+
+def test_a_physical_volume_on_a_whole_disk_lists_its_volumes(env):
+    """`info` showed "whole disk" and nothing of the group."""
+    from cdexp.blob import RemoteError
+
+    case = "lvm-small-snapshot"
+    [path] = members(env, case)
+    data = Path(path).read_bytes()
+    pv = data.index(b"LABELONE") // 4096 * 4096
+    Path(path).write_bytes(data[pv:])
+    disk = cli.open_any(path)
+    listed = {v.label: v for v in volumes(disk)}
+    assert list(listed)[0] == "0" and listed["0"].description == "whole disk"
+    for volume in LINUX[case]["volumes"]:
+        found = listed[f"lvm:{volume['name']}"]
+        assert digest(found.fh) == (volume["size"], volume["sha256"])
+    base = listed["lvm:vg0/base"]
+    disk.seek(base.offset)                  # its place on the disk, for reads planned ahead
+    assert hashlib.sha256(disk.read(base.size)).hexdigest() == LINUX[case]["volumes"][0]["sha256"]
+    disk.close()
+    text = data[pv:].rindex(b"vg0 {\n") // 512 * 512
+    [whole] = volumes(_damaged([path], {0: (text, text + 512)})(path))[:1]
+    assert f"512 bytes at byte {text} (a damaged cluster)" in whole.description
+    with pytest.raises(RemoteError):
+        volumes(_damaged([path], {0: (text, text + 512)}, RemoteError("the disk's source answered 503"))(path))

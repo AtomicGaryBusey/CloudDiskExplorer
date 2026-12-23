@@ -892,6 +892,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             elif copies and copies.sector0 is None and copies.primary is not None:
                 result[0].description += (f" (a GPT header at byte {copies.primary.offset} fails its checks: "
                                           f"{copies.reason}; no backup GPT passes them either, so neither is used)")
+            if result:
+                result.extend(_whole_disk_lvm(result[0]))
     if zipped:
         from .archive.tail import ZIP_LABEL
 
@@ -1015,6 +1017,22 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
     return out
 
 
+def _whole_disk_lvm(whole: "Volume") -> list:
+    """The LVM volumes of a physical volume with no partition table: a whole disk, an opened array or volume."""
+    out = []
+    try:
+        for label, offset, size, fh, note in _lvm_volumes(whole.fh, 0):
+            out.append(Volume(label, offset, size, "LVM logical volume" + (f" ({note})" if note else ""),
+                              fh or SubFile(whole.fh, 0, 0)))
+    except RemoteError:
+        raise
+    except Exception as exc:
+        soft(whole.fh).note(exc)
+    finally:
+        whole.fh.seek(0)
+    return out
+
+
 def _md_volumes(member: "Volume", fresh) -> list:
     """The RAID1 array a volume is a member of, read from it alone ("LABEL:md"), through a handle of its own
     (`fresh`), so reading the array never moves the member's, and what lies inside the array: its partitions
@@ -1048,12 +1066,6 @@ def _md_volumes(member: "Volume", fresh) -> list:
             vol.label, vol.offset = f"{label}:{vol.label}", None
             vol.description += f" (inside the array {label})"
             out.append(vol)
-        known = {vol.label for vol in out}
-        for inner, _, lv_size, fh, note in _lvm_volumes(whole, 0):      # a PV without a partition table
-            if f"{label}:{inner}" in known:
-                continue
-            out.append(Volume(f"{label}:{inner}", None, lv_size, f"LVM logical volume (inside the array {label}"
-                              f"{'; ' + note if note else ''})", fh or SubFile(whole, 0, 0)))
     except Exception as exc:
         out[0].description += f" (what is inside it not listed: {exc})"
     return out
