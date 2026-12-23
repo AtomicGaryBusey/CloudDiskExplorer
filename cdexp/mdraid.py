@@ -83,15 +83,11 @@ def raid1_view(fh: BinaryIO):
     info = member_info(fh)
     if info is None or info[1] != 1:
         return None
-    from dissect.volume.md.md import MD
+    from dissect.volume.md.md import MDPhysicalDisk
 
     try:
-        md = MD([fh])
-        arrays = [vd for cfg in md.configurations for vd in cfg.virtual_disks]
-        if len(arrays) != 1:
-            return None
-        stream = arrays[0].open()
-        size = arrays[0].size
+        vd, _ = assemble([MDPhysicalDisk(fh)])
+        stream, size = vd.open(), vd.size
     except Exception:
         return None
     return stream, size, info[0]
@@ -110,7 +106,7 @@ class MdDisk(io.RawIOBase):
         self.present = present
         self.total = total
         self.cache_path = None
-
+        self.said: list[str] = []           # members left out and other warnings, for describe()
 
     def close(self):
         """The member disks it keeps open, closed with it, as ldm.LdmDisk does: they stayed open until collected,
@@ -122,6 +118,7 @@ class MdDisk(io.RawIOBase):
                 pass
         self._kept = []
         super().close()
+
     def readable(self) -> bool:
         return True
 
@@ -163,7 +160,7 @@ class MdDisk(io.RawIOBase):
             "; a missing member's data rebuilt from parity" if short == 1 else \
             "; the missing members' data rebuilt from P and Q parity" if self.level == 6 and short == 2 else ""
         return f"{getattr(self, 'format', 'Linux MD RAID')} array {self.name!r} ({kind}, {self.present} of " \
-               f"{self.total} members present{rebuilt})"
+               f"{self.total} members present{rebuilt})" + "".join(f"; {what}" for what in self.said)
 
 
 # dissect.volume's RAID4/5/6 and RAID10 streams read `length` (all that is still wanted) from each member where
@@ -341,6 +338,84 @@ def array_size(vd) -> int:
     return vd.size                                  # linear and RAID0 (dissect sums the members), RAID1
 
 
+_RECOVERY_OFFSET, _RESHAPE, _BACKWARDS, _NEW_OFFSET, _REPLACEMENT, _JOURNAL = 2, 4, 16, 32, 64, 512   # feature_map
+_ALL = (1 << 64) - 1
+
+
+def _role(pd) -> int | None:
+    """The member's place in the array by its own superblock; None for a spare, a failed member or a journal."""
+    if pd.sb.major_version == 1:
+        roles = pd.sb.dev_roles
+        role = roles[pd.dev_number] if pd.dev_number < len(roles) else 0xFFFF
+        return role if role < 0xFF00 else None
+    return pd.raid_disk if pd.raid_disk < pd.raid_disks and not pd.sb.this_disk.state & 1 else None
+
+
+def current_members(disks: list) -> tuple[dict, list[str]]:
+    """({place: member}, what was left out and why) for the superblocks of one array, as mdadm and md choose them
+    (mdadm's Assemble.c, md.c's super_1_validate). A member that failed or was unplugged keeps its old superblock,
+    which still names its place, and its old data: its event count is behind. dissect.volume takes every member there
+    is, so an array with such a member gave its old contents in the stripes it held (found 2026-12-23 by comparing
+    with Linux). Left out too: a journal (dissect takes it for member 0), a spare, a member whose rebuild had not
+    ended, and one the newest superblock calls failed. Two members that differ by one event were both in the array
+    when it stopped."""
+    newest = max(disks, key=lambda pd: pd.events)
+    found: dict = {}
+    said = []
+    for n, pd in enumerate(disks, 1):
+        role = _role(pd)
+        what = f"disk {n}" + (f" (member {role})" if role is not None else "")
+        v1 = pd.sb.major_version == 1
+        if role is None:
+            journal = v1 and pd.dev_number < len(pd.sb.dev_roles) and pd.sb.dev_roles[pd.dev_number] == 0xFFFD
+            said.append(f"{what} is {'the write journal' if journal else 'a spare or failed'}")
+            continue
+        if pd.events + 1 < newest.events:
+            said.append(f"{what} is stale, {newest.events - pd.events} events behind the array: not read")
+            continue
+        if v1 and pd is not newest:
+            roles = newest.sb.dev_roles
+            if (roles[pd.dev_number] if pd.dev_number < len(roles) else 0xFFFF) >= 0xFF00:
+                said.append(f"{what} is out of the array by its newest superblock: not read")
+                continue
+        if v1 and pd.sb.feature_map & _RECOVERY_OFFSET:
+            said.append(f"{what} was still being rebuilt ({pd.sb.recovery_offset * 512} bytes done): not read")
+            continue
+        other = found.get(role)
+        if other is not None:
+            if v1 and pd.sb.feature_map & _REPLACEMENT:
+                continue
+            if not (other.sb.major_version == 1 and other.sb.feature_map & _REPLACEMENT):
+                raise MdError(f"two of the disks are member {role} of the array: name each member once")
+        found[role] = pd
+    if not found:
+        raise MdError("none of the disks is a member the array can be read from: " + "; ".join(said))
+    return dict(sorted(found.items())), said
+
+
+def assemble(disks: list):
+    """(dissect's VirtualDisk over the array's current members, what the examiner is told of the others)."""
+    from dissect.volume.raid.raid import VirtualDisk
+
+    members, said = current_members(disks)
+    newest = max(members.values(), key=lambda pd: pd.events)
+    vd = VirtualDisk(newest.set_name or str(newest.set_uuid), str(newest.set_uuid), 0, _signed(newest.level),
+                     newest.layout, newest.chunk_size, newest.raid_disks,
+                     {role: (0, pd) for role, pd in members.items()})
+    if vd.level in (-1, 0):
+        vd.size = sum(pd.size // (pd.chunk_size or 1) * (pd.chunk_size or 1) for pd in members.values())
+    else:
+        vd.size = newest.sb.size * 512
+        vd.size = array_size(vd)
+    if newest.sb.major_version == 1 and newest.sb.feature_map & _JOURNAL:
+        said.append("the array has a write journal, which is not replayed: writes only it holds are missing here")
+    return vd, said
+
+
+def _signed(value: int) -> int:
+    return value - (1 << 32) if value & 0x80000000 and value > 0 else value
+
+
 def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
     """Open ``md:NAME1+NAME2[+...][#set]``: member disks by saved name, URL or path; ``#set`` picks one array when
     the members hold more than one."""
@@ -382,35 +457,47 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         raise MdError("the members mix MD RAID and DDF: name the members of one array")
     ddf = kinds == {"ddf"}
 
+    said: list[str] = []
     try:
         if ddf:
             from dissect.volume.ddf.ddf import DDF
 
             md = DDF([fh for _, fh in member_fhs])
+            arrays = [(len(cfg.physical_disks), vd) for cfg in md.configurations for vd in cfg.virtual_disks]
         else:
-            from dissect.volume.md.md import MD
+            from dissect.volume.md.md import MDPhysicalDisk
 
-            md = MD([fh for _, fh in member_fhs])
+            sets: dict = {}
+            for _, fh in member_fhs:
+                pd = MDPhysicalDisk(fh)
+                sets.setdefault(pd.set_uuid, []).append(pd)
+            md = list(sets.values())
+            arrays = [(pds, pds[0]) for pds in md]
     except Exception as exc:
         raise MdError(str(exc)) from exc
-    arrays = [(cfg, vd) for cfg in md.configurations for vd in cfg.virtual_disks]
+
+    def name_of(array) -> str:
+        return array[1].name if ddf else array[1].set_name or str(array[1].set_uuid)
+
+    names = ", ".join(sorted(name_of(a) for a in arrays)) or "none"
     if want:
-        arrays = [(c, v) for c, v in arrays if v.name == want or v.name.rsplit(":", 1)[-1] == want]
+        arrays = [a for a in arrays if name_of(a) == want or name_of(a).rsplit(":", 1)[-1] == want]
         if not arrays:
-            raise MdError(f"no MD array named {want!r} in the given members")
+            raise MdError(f"no MD array named {want!r} in the given members (they hold: {names})")
     if len(arrays) != 1:
-        names = ", ".join(v.name for _, v in arrays) or "none"
         raise MdError(f"the members hold {len(arrays)} arrays ({names}); choose one with md:...#NAME")
-    cfg, vd = arrays[0]
-    if not ddf:                 # DDF's size is its virtual disk record's own
-        vd.size = array_size(vd)
+    present, vd = arrays[0]
     try:
+        if not ddf:
+            vd, said = assemble(present)
+            present = len(vd.disk_map)
         stream = vd.open()
+    except MdError as exc:
+        raise MdError(f"{name_of(arrays[0])}: {exc}") from exc
     except Exception as exc:
-        raise MdError(f"{vd.name}: {exc}") from exc
-    if stream is None:
-        raise MdError(f"{vd.name}: {_LEVEL_NAMES.get(vd.level, f'level {vd.level}')} is not supported for reading")
-    disk = MdDisk(md, stream, vd.name, vd.level, len(cfg.physical_disks), vd.num_disks)
+        raise MdError("; ".join([f"{name_of(arrays[0])}: {exc}", *said])) from exc
+    disk = MdDisk(md, stream, vd.name, vd.level, present, vd.num_disks)
+    disk.said = said
     disk.format = "SNIA DDF" if ddf else "Linux MD RAID"
     disk._kept = kept
     disk._stats_source = first_disk

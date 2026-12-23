@@ -1,0 +1,63 @@
+{
+ "md-journal": {
+  "disks": [
+   12582912,
+   12582912,
+   12582912,
+   20971520
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "8b3b877c2f2ab6e347928614d55a0209bcc15030455399ad55b007de6cad5c9e",
+    "size": 23068672
+   }
+  ]
+ },
+ "md-recovering-raid1": {
+  "disks": [
+   41943040,
+   41943040,
+   41943040
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "c9d4825d18053c4f5a024dae3e73e253eb5e5f696990b64f5c1f3ab767ba2ad2",
+    "size": 40894464
+   }
+  ]
+ },
+ "md-stale-raid1-first-1.2": {
+  "disks": [
+   12582912,
+   12582912
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "a13e7eb2d472c0af1aefd6fc10c211bf809d85ed447f99cbf89532902e8c3ed8",
+    "size": 11534336
+   }
+  ]
+ },
+ "md-stale-raid5-1.2": {
+  "disks": [
+   12582912,
+   12582912,
+   12582912,
+   12582912
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "7f77c1c4c1248550ab770242256e726af423ad27b7173f350b43de7041f8d21a",
+    "size": 34603008
+   }
+  ]
+ }
+}
