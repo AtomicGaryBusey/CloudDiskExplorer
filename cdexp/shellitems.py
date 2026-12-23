@@ -767,10 +767,12 @@ class UNKNOWN_0x74(SHITEM):
     @property
     def name(self) -> str:
         ext = self.extension(EXTENSION_BLOCK_BEEF0004)
-        if ext and ext.long_name:
-            return ext.long_name
+        return ext and ext.long_name or self._entry_name()
+
+    def _entry_name(self) -> str:
         if self.subitem and self.subitem.type & 0x4:            # UTF-16, where there is no short name
-            return _wide(io.BytesIO(bytes(self.buf[0x18:]) + b"\0\0"))
+            raw = bytes(self.buf[0x18:0x0C + self.item.subitem_size])      # the file entry's own bytes, no further
+            return _wide(io.BytesIO(raw[:len(raw) & ~1] + b"\0\0"))
         return self.subitem.primary_name.decode(CODE_PAGE, "replace") if self.subitem else "<UNKNOWN_0x74>"
 
     @property

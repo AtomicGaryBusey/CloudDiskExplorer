@@ -178,6 +178,19 @@ def test_a_folder_in_the_users_profile_has_its_long_name():
     assert bare.name == "漢字"
 
 
+def test_a_profile_folders_utf16_name_with_no_end_does_not_raise():
+    """One of an odd length raised EOFError from the item's name: no row for that shortcut, and none after it for
+    shellbags; one with no NUL ran on into the bytes after the entry."""
+    entry = b"\x35\0" + struct.pack("<IIH", 0, 0, 0x10) + b"a\0b\0"
+    for name in (entry, entry + b"c"):
+        (item,) = shellitems.parse_shell_item_list(_item(b"\x74\0" + struct.pack("<HIH", len(name) + 6, 0x46534643,
+                                                                                 len(name)) + name))
+        assert item.name == "ab"
+    (item,) = shellitems.parse_shell_item_list(_item(b"\x74\0" + struct.pack("<HIH", len(entry) + 6, 0x46534643,
+                                                                             len(entry)) + entry + b"xyz\0\0"))
+    assert item.name == "ab"
+
+
 # -- shortcuts --------------------------------------------------------------------------------------------------
 
 def _tracker(machine=b"desktop-7", droid=DROID_FILE) -> bytes:
