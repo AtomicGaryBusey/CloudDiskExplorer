@@ -13,6 +13,7 @@ import pytest
 
 from cdexp import archive
 from cdexp.archive import open_archive, tar
+from cdexp.archive.check import check
 
 
 def _read(fs, member) -> bytes:
@@ -291,3 +292,12 @@ def test_zstandard_data_that_needs_a_dictionary_or_a_long_window_is_not_called_c
         with pytest.raises(archive.ArchiveError, match=reason) as caught:
             _open(data).entries()
         assert ("corrupt" in str(caught.value)) == (reason == "corrupt compressed data")
+
+
+def test_check_archive_says_what_follows_a_compressed_tar():
+    """Bytes after the end of a tar.gz's stream were noted for a plain .gz only: a tar.gz was "ok"."""
+    data = gzip.compress(_tar(b"a", b"A") + END)
+    for extra, wanted in ((b"", []), (b"hidden", ["6 bytes after the compressed data"])):
+        rows = list(check(_open(data + extra)))
+        assert [r["detail"] for r in rows if r["path"] == "(archive)"] == wanted
+        assert [r["status"] for r in rows if r["path"] == "(gzip stream)"] == ["ok"]
