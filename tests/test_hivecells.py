@@ -660,3 +660,12 @@ def test_every_reader_gives_the_same_reading_of_8_bit_text():
     listed = registry.key_json(hive, "Microsoft/Windows/CurrentVersion/Uninstall/App")["values"]
     assert [v["data"] for v in listed] == [found["name"], found["install_date"]]
     assert sum("stored as 8-bit text" in n for n in registry.lookup_notes(hive)) == 4
+
+
+@pytest.mark.parametrize("text", ["さしすせそたちつてと", "ここにあなたのなまえ", "このこがあそこにいた", "用户 公用 打印机"])
+def test_kana_and_spaces_between_chinese_words_do_not_make_8_bit_text(text):
+    """Each is all printable ASCII bytes and NULs, 16 bytes or more: "U0W0Y0..." and "(u7b ", "lQ(u ", "SbpS:g"."""
+    for kind, tail, strings in ((1, "\0", text), (1, "", text), (7, "\0\0", [text]), (7, "", [text])):
+        value = _value(kind, (text + tail).encode(U16))
+        assert value["data"] == strings and "stored as 8-bit" not in value.get("note", "")
+    assert _value(1, b"tcp/10.0.0.100:8080,udp/53\0\0")["data"] == "tcp/10.0.0.100:8080,udp/53"       # some "0" does no harm

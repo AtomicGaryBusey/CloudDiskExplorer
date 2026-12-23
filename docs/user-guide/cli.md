@@ -2348,7 +2348,8 @@ names and values are decoded as Windows' registry API gives them, compared key b
   Here cdexp differs from Windows: the value is the ASCII text where its bytes leave little doubt, and the note says that
   it was stored as 8-bit text and what a Windows program reads. That takes 8 printable ASCII bytes where the value does
   not end as UTF-16 does (it has a NUL but no UTF-16 one, or an odd length and no NUL), and 16 where it does, or where
-  other bytes follow the text; a `REG_MULTI_SZ` is judged as a whole. A quarter of the common Chinese characters are two
+  other bytes follow the text (pairs that would be a Latin letter or Japanese kana in UTF-16 are not counted among the
+  16); a `REG_MULTI_SZ` is judged as a whole. A quarter of the common Chinese characters are two
   such bytes, so with fewer the value stays as Windows shows it, and the note gives the text that it "may be". `reg`, the
   API and every analysis give the same reading, and `data_hex` has the bytes in both cases.
 - A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.

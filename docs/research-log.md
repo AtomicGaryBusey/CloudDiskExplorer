@@ -1879,7 +1879,11 @@ emptied through the API, had a count of 0 beside a list.
 only the text, so the value is given as ASCII where its bytes leave little doubt, with Windows' reading in a note. Of the
 3,755 characters of GB 2312's first level, 954 (25.4%) are two printable ASCII bytes in UTF-16, and of the 2,965 kanji of
 JIS level 1, about 27%: 8 such bytes alone would misread one four-character Chinese text in 240, 16 bytes one of eight
-characters in 58,000. So 8 are enough only where the value does not end as UTF-16 does. This is worked out from the
+characters in 58,000. So 8 are enough only where the value does not end as UTF-16 does. 62 of
+the 83 hiragana are such bytes too, so one hiragana text of eight characters in ten would pass 16; and a list with
+`用户 公用 打印机` in it did, its spaces taken for the ends of strings. The 16 therefore count only pairs that would be neither
+kana nor a Latin letter. Common words are not random characters: `用户`, `公用` and `打印机` are such bytes throughout,
+and a text of eight or more characters made of such words is still taken for ASCII. The note then has the right text. This is worked out from the
 character tables, not from real hives.
 
 Not compared: old-format (`DIRT`) logs, which this Windows does not write.

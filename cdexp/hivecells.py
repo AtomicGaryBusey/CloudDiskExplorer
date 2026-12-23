@@ -109,7 +109,8 @@ def ascii_text(kind: int, data: bytes) -> str | list[str] | None:
     A quarter of the common Chinese and Japanese characters are two printable ASCII bytes in UTF-16 (25.4% of the 3,755
     of GB 2312's first level), so bytes alone do not tell. Eight are enough where the end does not fit UTF-16: a NUL
     but no UTF-16 one, or an odd length with no NUL. Sixteen are needed where it does, or where other bytes follow the
-    text."""
+    text, and only bytes that would be a Chinese character's count: not a unit with a NUL, a Latin letter between
+    Chinese ones, nor one whose high byte is "0" (U+30xx), as three of four hiragana are two ASCII bytes."""
     if len(data) < LEAST_ASCII or not data[1]:          # UTF-16 of a Latin letter has a NUL there
         return None
     body = data.rstrip(b"\0") if kind == 7 else data.partition(b"\0")[0]
@@ -117,8 +118,11 @@ def ascii_text(kind: int, data: bytes) -> str | list[str] | None:
     if any(len(p) < 2 or not ASCII_TEXT.fullmatch(p) for p in parts):
         return None
     ends_as_utf16 = _terminator(data) < len(data) // 2 * 2 or data[-1] and not len(data) % 2
-    least = LEAST_ASCII_FITTING if ends_as_utf16 or data[len(body):].strip(b"\0") else LEAST_ASCII
-    if sum(map(len, parts)) < least:
+    if ends_as_utf16 or data[len(body):].strip(b"\0"):
+        enough = 2 * sum(low != 0 and high not in b"\x000" for low, high in zip(body[::2], body[1::2])) >= LEAST_ASCII_FITTING
+    else:
+        enough = sum(map(len, parts)) >= LEAST_ASCII
+    if not enough:
         return None
     texts = [p.decode("ascii") for p in parts]
     return texts if kind == 7 else texts[0]
