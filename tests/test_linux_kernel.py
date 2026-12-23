@@ -589,3 +589,36 @@ def test_f2fs_addresses_of_a_compressed_file_by_cluster_size():
     ino = fs.parse_inode(entry.ref, bytes(raw))
     list(fs._addresses(ino, ino["addrs"] + 2 * 1016 + 2 * 1016 * 1018 + 8))
     assert nodes == [(0, 1016, 1016)] * 2 + [(1, 1016 * 1018, 1016)] * 2 + [(2, 8, 1016)]
+
+
+def test_f2fs_deleted_gives_a_files_last_state(analysis):
+    """Eight files each written eight times and deleted. The footer's checkpoint version has the checkpoint's CRC in its
+    high 32 bits: compared whole, any of the eight states came first (the fourth, 24,000 bytes of 48,000)."""
+    rows = {r["name"]: r for r in analysis("f2fs-copies", "f2fs-deleted")[0]}
+    assert sorted(rows) == list("abcdefgh")
+    assert {n: (r["size"], r["sha256"]) for n, r in rows.items()} == {
+        n: (48_000, hashlib.sha256(line(f"{n}8", 48_000)).hexdigest()) for n in "abcdefgh"}
+
+
+def test_f2fs_copies_of_one_checkpoint_version_go_by_the_logs_order():
+    from cdexp.f2fs import F2fsFS
+
+    last = F2fsFS._last_written
+    assert last({3: 1600, 9: 4700}, 5, {(5, 3): 9}) == 4700
+    assert last({3: 1600, 9: 4700}, 5, {(5, 9): 3}) == 1600                 # the log went on to a lower segment
+    assert last({3: 1600, 9: 4700}, 5, {(5, 9): 6, (5, 6): 3}) == 1600      # through another
+    assert last({3: 1600, 9: 4700}, 5, {(4, 9): 3}) == 4700                 # another version's way says nothing
+    assert last({3: 1600, 9: 4700}, 5, {(5, 9): 3, (5, 3): 9}) in (1600, 4700)      # a loop ends
+    assert last({1: 600, 2: 1100, 3: 1600}, 5, {(5, n): n + 1 for n in range(4, 9999)} | {(5, 3): 1, (5, 1): 2}) == 1100
+
+
+def test_f2fs_two_copies_of_one_version_in_one_segment():
+    """The later of them is the higher: here the last copy of "a" is given the version of the one before it."""
+    data, fs = f2fs("f2fs-copies")
+    found = next(f for f in fs.history() if f["name"] == "a")
+    older = [at for at in range(fs.sb["main_blkaddr"] * 4096, len(data), 4096)
+             if struct.unpack_from("<II", data, at + 4072) == (found["nid"],) * 2 and at != found["block"] * 4096]
+    for at in older:
+        data[at + 4084:at + 4092] = data[found["block"] * 4096 + 4084:found["block"] * 4096 + 4092]
+    again = next(f for f in fs.history() if f["name"] == "a")
+    assert len(older) >= 2 and again["block"] == max(found["block"], *(at // 4096 for at in older))

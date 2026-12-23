@@ -61,6 +61,7 @@ FEATURE_ENCRYPT, FEATURE_EXTRA_ATTR, FEATURE_FLEXIBLE_INLINE_XATTR = 0x1, 0x8, 0
 FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
 CP_COMPACT_SUM, CP_LARGE_NAT_BITMAP = 0x4, 0x400
 SUM_SIZE, SUM_FOOTER, SUM_JOURNAL = 7, 5, 507      # a segment summary's entry, its footer and its journal
+MAX_LOG_WAY = 1024                          # segments the log is followed through from one copy of an inode
 SUM_KEPT = 64                               # segment summaries kept in memory
 FADVISE_ENCRYPT = 0x04
 DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
@@ -691,7 +692,8 @@ class F2fsFS:
     def history(self, log=lambda m: None, earlier: bool = False) -> list[dict]:
         """Inodes whose older copies are left in node segments: deleted files (the copy's node ID is free now, or
         another file's), and with `earlier`, earlier versions of live ones. One record per file (node ID and
-        generation), from its newest copy (the footer's checkpoint version)."""
+        generation), from its newest copy: the one of the latest checkpoint version (the low 32 bits of the footer's: the
+        high ones are the checkpoint's CRC), and of those the last written (_last_written)."""
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
         segments = self.node_segments()
@@ -699,6 +701,8 @@ class F2fsFS:
         current: dict[int, tuple[int | None, int | None]] = {}
         best: dict[tuple[int, int], dict] = {}
         copies: dict[tuple[int, int], int] = {}
+        alike: dict[tuple[int, int], dict[int, int]] = {}   # segment -> its last copy of the version in `best`
+        onward: dict[tuple[int, int], int] = {}             # (checkpoint version, segment) -> the segment written next
         for n, segno in enumerate(segments):
             if n and n % 100 == 0:
                 log(f"{n} of {len(segments)} node segments read")
@@ -707,7 +711,11 @@ class F2fsFS:
             area = self.fh.read(self.blocks_per_seg * BLOCK)
             for i in range(len(area) // BLOCK):
                 raw = area[i * BLOCK:(i + 1) * BLOCK]
-                nid, ino, flag, cp_version = struct.unpack_from("<IIIQ", raw, BLOCK - 24)
+                nid, ino, flag, cp_version, _crc, following = struct.unpack_from("<IIIIII", raw, BLOCK - 24)
+                if nid:
+                    after = (following - self.sb["main_blkaddr"]) // self.blocks_per_seg
+                    if after != segno:
+                        onward[cp_version, segno] = after
                 if not nid or nid != ino or flag >> 3 or not statmod.S_IFMT(struct.unpack_from("<H", raw, 0)[0]):
                     continue                                    # not an inode's own node (offset 0)
                 address = first + i
@@ -739,9 +747,16 @@ class F2fsFS:
                     state = "earlier version of a live file"
                 key = (nid, ino_info["generation"])
                 copies[key] = copies.get(key, 0) + 1
-                if key not in best or cp_version > best[key]["cp_version"]:
+                if key in best and cp_version == best[key]["cp_version"]:
+                    before = best[key]["block"]
+                    alike.setdefault(key, {(before - self.sb["main_blkaddr"]) // self.blocks_per_seg: before})[segno] = address
+                elif key not in best or cp_version > best[key]["cp_version"]:
+                    alike.pop(key, None)
                     best[key] = {"nid": nid, "state": state, "block": address, "cp_version": cp_version,
                                  "inode": ino_info}
+        for key, held in alike.items():
+            address = self._last_written(held, best[key]["cp_version"], onward)
+            best[key].update(block=address, inode=self.parse_inode(key[0], self.block(address)))
         out = []
         for key, found in best.items():
             ino_info = found["inode"]
@@ -756,6 +771,22 @@ class F2fsFS:
             out.append(found)
         out.sort(key=lambda f: (f["parent_path"] or "~", f["name"], -f["cp_version"]))
         return out
+
+    @staticmethod
+    def _last_written(held: dict[int, int], version: int, onward: dict[tuple[int, int], int]) -> int:
+        """Of one node's copies of one checkpoint version, {segment: its last one there}, the one written last: a segment
+        is written upwards, and its last node names the block the log goes on in (`onward`). The copy no other is
+        reached from; where the log's way is lost, the last in address order of those."""
+        ends = set(held)
+        for start in held:
+            segment, seen = start, {start}
+            while len(ends) > 1 and len(seen) <= MAX_LOG_WAY and (segment := onward.get((version, segment))) is not None \
+                    and segment not in seen:
+                seen.add(segment)
+                if segment in ends:
+                    ends.discard(start)
+                    break
+        return held[max(ends)]
 
     def history_pieces(self, found: dict) -> tuple[list, list[str]]:
         """A found copy's data: its inline bytes, or the blocks its own addresses name, with the nodes that still
