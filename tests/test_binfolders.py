@@ -350,3 +350,13 @@ def test_an_item_windows_10_purged_is_not_called_restored(tmp_path, monkeypatch)
     row, _ = listed(tmp_path, monkeypatch, [*MOVE, *away])
     assert row["purged"] is True and row["removed_how"].startswith("purged: the change journal's rename of it into /$Extend")
     assert row["removed"].startswith("2026-10-26T07:34:50")
+
+
+def test_a_file_not_kept_is_not_one_that_was_in_it_once_there_is_room_again():
+    room = binfolders.Room(0)
+    folder = binfolders.Folder((71, WANTED.lower()), WANTED.lower(), None, room=room)
+    folder.begin()
+    folder.child((60, 1), "a.txt", CREATE, None)
+    room.free = 5                       # another folder, recycled again, gave its own back
+    folder.child((60, 1), "a.txt", DELETE | CLOSE, None)
+    assert folder.said(True)[0] is None
