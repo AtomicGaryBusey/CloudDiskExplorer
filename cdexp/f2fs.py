@@ -646,7 +646,7 @@ class F2fsFS:
                                     length = struct.unpack_from("<H", stored)[0] if len(stored) >= 2 else 0
                                     link = nokey_name(stored[2:2 + length], 0)
                                 elif kind == "symlink":
-                                    link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                                    link = self._read(child, entry.size, 4096).decode("utf-8", "backslashreplace")
                             except F2fsError as exc:
                                 self.problems.append(f"{child_path}: its data not mapped ({exc})")
                             shared[child] = runs, link
