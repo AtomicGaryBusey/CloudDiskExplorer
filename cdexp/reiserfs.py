@@ -627,9 +627,10 @@ class ReiserFS:
         finally:
             self.tree_nodes, self._replayed = nodes, False
             self.problems = noted
-        found: dict = {}            # obj -> (trans, v2, body, journal block, real block)
-        named: dict = {}            # obj -> (trans, parent obj, name)
-        items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
+        # `rank`: (transaction, 0), or (-1, a time) of free space, whose leaves tell no other order than their times
+        found: dict = {}            # obj -> (rank, v2, body, journal block, real block)
+        named: dict = {}            # obj -> (rank, parent obj, name)
+        items: dict = {}            # obj -> {key offset: (rank, type, body, where)}
         leaves = read = 0
         full = False
         self.node_copies: list[tuple[int, int]] = []
@@ -646,6 +647,8 @@ class ReiserFS:
                 continue
             leaves += 1
             here = where if where is not None else real      # the block these bytes were read from
+            rank = trans, 0 if trans >= 0 else max((self._stat(v2, body).get("ctime", 0) for key, v2, _, body, _ in
+                                                    self._leaf_items(raw, here, None) if key[3] == TYPE_STAT), default=0)
             for (dir_id, objectid, offset, kind), v2, count, body, at in self._leaf_items(raw, here, None):
                 read += 1
                 if read > MAX_ITEMS or len(found) + len(named) + len(items) > 3 * MAX_HISTORY_OBJECTS:
@@ -653,19 +656,20 @@ class ReiserFS:
                     break
                 obj = (dir_id, objectid)
                 if kind == TYPE_STAT and obj not in stats:
-                    if obj not in found or trans > found[obj][0]:
-                        found[obj] = (trans, v2, body, where, real)
+                    own = rank if trans >= 0 else (-1, self._stat(v2, body).get("ctime", 0))
+                    if obj not in found or own > found[obj][0]:
+                        found[obj] = (own, v2, body, where, real)
                 elif kind == TYPE_DIRECTORY:
                     for name, child, _odd in self._entries_of(body, count):
                         if child not in stats and name not in (b"", b".", b"..") and (
-                                child not in named or trans > named[child][0]):
-                            named[child] = (trans, obj, name)
+                                child not in named or rank > named[child][0]):
+                            named[child] = (rank, obj, name)
                 elif kind in (TYPE_INDIRECT, TYPE_DIRECT) and obj not in stats:
                     held = items.setdefault(obj, {})
-                    if (offset not in held or trans > held[offset][0]) and len(held) < MAX_FILE_RUNS:
+                    if (offset not in held or rank > held[offset][0]) and len(held) < MAX_FILE_RUNS:
                         # the item's own place, as the leaf gives it: raw.index(body) found the first bytes like it,
                         # another item's when two were alike (the engineering review's D-516)
-                        held[offset] = (trans, kind, body, at if kind == TYPE_DIRECT else None)
+                        held[offset] = (rank, kind, body, at if kind == TYPE_DIRECT else None)
             if full:
                 self.problems.append(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
                                      f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")
@@ -673,7 +677,7 @@ class ReiserFS:
         log(f"{leaves} leaves (the journal's copies, and stale ones in free space); {len(found)} object(s) not in the "
             f"live tree")
         out = []
-        for obj, (trans, v2, body, where, real) in found.items():
+        for obj, ((trans, _), v2, body, where, real) in found.items():
             info = self._stat(v2, body)
             name_trans, parent, name = named.get(obj, (None, None, None))
             text = (escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
@@ -686,13 +690,13 @@ class ReiserFS:
                         "parent_path": parent_entry.path if parent_entry is not None else None,
                         "blocks": self._blocks_named(items.get(obj, {})),
                         "items": [(o, k, b, w) for o, (_, k, b, w) in
-                                  sorted(items.get(obj, {}).items(), key=lambda i: -i[1][0])]})
+                                  sorted(items.get(obj, {}).items(), key=lambda i: i[1][0], reverse=True)]})
         out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -(f["transaction"] or -1)))
         return out
 
     def _blocks_named(self, held: dict) -> list[tuple[int, int, int]]:
         out: list = []
-        for trans, kind, body, _ in held.values():
+        for (trans, _), kind, body, _ in held.values():
             if kind != TYPE_INDIRECT:
                 continue
             for number, in struct.iter_unpack("<I", body[:len(body) & ~3]):

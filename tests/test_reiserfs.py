@@ -365,3 +365,17 @@ def test_an_internal_nodes_keys_of_both_forms():
     for kind in (rw.STAT, rw.INDIRECT, rw.DIRECT, rw.DIRECTORY):
         for v2 in (True, False):
             assert _node_key(b"head" + rw.key(2, 9, 4097, kind, v2), 4) == (2, 9, 4097, kind), (kind, v2)
+
+
+@pytest.mark.parametrize("blocks", [(300, 301), (301, 300)])
+def test_of_copies_in_free_space_the_newest_is_given(blocks):
+    """The first found was, so an older state where its leaf lay lower."""
+    data = bytearray(rw.sample()[0])
+    for block, body, when in zip(blocks, (b"older one", b"newer"), (1_600_000_000, 1_600_009_999)):
+        data[block * rw.BS:(block + 1) * rw.BS] = rw.leaf([
+            (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, *rw.directory([(b"name" + body[:1], 2, 9)])),
+            (rw.key(2, 9, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, len(body), when), 0xFFFF),
+            (rw.key(2, 9, 1, rw.DIRECT), 1, body, 0xFFFF)])
+    fs = ReiserFS(io.BytesIO(data))
+    found, = fs.history()
+    assert (found["name"], _content(fs, found), found["leaf"]) == ("namen", b"newer", blocks[1])

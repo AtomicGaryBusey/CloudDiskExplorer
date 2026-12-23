@@ -5875,7 +5875,8 @@ When the tree shrinks (files deleted), the leaves it lets go of stay in their bl
 the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
 (`found_in`: `journal` or `free space`, or, on a volume that was not unmounted, `journal, not replayed yet: not
 deleted` for a file Linux puts in the tree when it next mounts the volume, which indexing says too; a free-space find has no `transaction`, and where both hold an object the
-journal's newest copy is used). On a volume Linux wrote with 1,200 files deleted with their folder
+journal's newest copy is used, and of copies in free space alone the one with the newest change time). A file is given as
+its newest copy left has it, which need not be its last state. On a volume Linux wrote with 1,200 files deleted with their folder
 (`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
 identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are
 more).
