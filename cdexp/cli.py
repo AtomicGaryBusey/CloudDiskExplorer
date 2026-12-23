@@ -305,8 +305,10 @@ def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
     """`disk` starts with a disk image's first bytes and with a volume of its own (start.head_over_volume): the disk
     inside when it opens and holds something cdexp knows, else `disk` as it is, its first bytes being left from an
     earlier use. `info` says it either way."""
+    from .blob import FAILED_REQUESTS
+
     name, under = found
-    inner = None
+    inner, failed_before = None, FAILED_REQUESTS.count
     try:
         inner = _open_any(source, keys, settled=True)
         known = False
@@ -330,6 +332,11 @@ def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
         return inner
     if inner is not None:
         inner.close()
+    failed = FAILED_REQUESTS.count - failed_before
+    if failed:                      # a reader can take that for a "no" too, or say it in words of its own
+        disk.close()
+        raise RemoteError(f"the disk starts with the first bytes of {name}, and {failed} read(s) from its source failed "
+                          f"while that was opened, so it is not known whether it is one; run it again")
     disk.cdexp_start = f"the disk starts with the first bytes of {name} too, which {why}: read as the disk it is " \
                        f"({under.what}), those bytes most likely left from an earlier use of it"
     return disk
@@ -996,23 +1003,22 @@ def _format_of(disk) -> str | None:
     describe = getattr(disk, "describe", None)
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
+    from .archive.start import answered, whole_zip
 
-    found = locate(disk) if container is None or hasattr(disk, "boundaries") else None
+    found = answered(locate, disk) if container is None or hasattr(disk, "boundaries") else None
     if found is None:
         return container
     kind, at = found
     if kind == "zip":
         from .archive.tail import tail_zip
 
-        zipped = tail_zip(disk)     # found from its end only: the image's format when its volumes say so
+        zipped = answered(tail_zip, disk)     # found from its end only: the image's format when its volumes say so
         if zipped:
             vols = volumes(disk, detect=False)
             if any(zipped.said in v.description for v in vols):
                 return container
             if not any(v.tree == "archive:zip" for v in vols):
                 return f"{container or 'disk image'}; {zipped.said}: {zipped.copy_out}"
-    from .archive.start import whole_zip
-
     if kind not in ("adf", "d64") and not (kind == "zip" and whole_zip(disk)) \
             and any(v.beside and v.tree == f"archive:{kind}" for v in volumes(disk, detect=False)):
         return container                # volume 0's description names it (archive/start.py)

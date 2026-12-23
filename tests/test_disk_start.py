@@ -21,6 +21,7 @@ import pytest
 import fixturecopy
 from cdexp import cli, disk as diskmod
 from cdexp.archive import start
+from cdexp.blob import RemoteError
 from cdexp.gui.state import DiskState
 from test_zip_end import _command, _index_kind, _ls, _raw, _rows, env  # noqa: F401 (env is a fixture)
 
@@ -39,10 +40,10 @@ def _tar() -> bytes:
     return out.getvalue()
 
 
-def _zipped() -> bytes:
+def _zipped(more: int = 0) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
-        z.writestr("inside.txt", b"in the zip")
+        z.writestr("inside.txt", b"in the zip" + bytes(more))
     return out.getvalue()
 
 
@@ -499,3 +500,144 @@ def test_starts_cut_short_or_filled_with_ones():
     for head in HEADS.values():
         for cut in range(0, len(head) + 1):
             start.head_over_volume(io.BytesIO(head[:cut]))
+
+
+# -- a source that does not answer ---------------------------------------------------------------------------------------
+
+class _Unanswered(io.BytesIO):
+    """A disk whose `at`th read fails as a remote one does, once; `at` None: none, and `reads` counts them."""
+
+    def __init__(self, data: bytes, at: int | None = None):
+        super().__init__(data)
+        self.size, self.at, self.reads = len(data), at, 0
+
+    def read(self, n=-1):
+        self.reads += 1
+        if self.reads == self.at:
+            raise RemoteError("the disk's source did not answer")
+        return super().read(n)
+
+
+def _fails_out(data: bytes, ask, disk=_Unanswered) -> int:
+    """`ask(disk)` raises RemoteError whichever of its reads fails; how many there are."""
+    whole = disk(data)
+    ask(whole)
+    for at in range(1, whole.reads + 1):
+        try:
+            said = ask(disk(data, at))
+        except RemoteError:
+            continue
+        pytest.fail(f"read {at} of {whole.reads} failed, and the answer was {said!r}")
+    return whole.reads
+
+
+def _swap() -> bytes:
+    data = bytearray(1 << 20)
+    data[4086:4096] = b"SWAPSPACE2"
+    struct.pack_into("<II", data, 1024, 1, 255)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("what", ["nothing", "swap", "lvm", "md", "btrfs", "zfs", "a zip"])
+def test_a_failed_read_is_never_a_no(env, what):
+    """Every reader's recognition takes an error for "not mine"; asked over a source that did not answer, that listed
+    the archive and hid the volume."""
+    data = {"nothing": lambda: bytes(1 << 20), "swap": _swap, "a zip": lambda: bytes(4096) + _zipped()}.get(
+        what, lambda: _raw(env, {"lvm": "lvm.bin.gz", "md": "md/fs-raid1-0.img.gz", "btrfs": "btrfs-plain.img.gz",
+                                 "zfs": "zfs/tank12-e1.img.xz"}[what]).read_bytes()[:16 << 20])()
+    assert _fails_out(data, start.volume_under) > 3
+    _fails_out(data, lambda fh: start.volume_under(fh, udf=False))
+    _fails_out(data, lambda fh: start.archive_beside(fh, "tar"))
+    _fails_out(data, start.whole_zip)
+    _fails_out(data, start.container_head)
+
+
+def test_a_failed_read_of_a_containers_head(env):
+    plain = _raw(env, "linux-ext4.img.gz").read_bytes()
+    for head in (HEADS["a VHDX"], _zipped()):
+        _fails_out(head.ljust(K, b"\0") + plain[K:], start.head_over_volume)
+
+
+def test_a_failed_read_is_not_a_no_beside_udf(env, monkeypatch):
+    """UDF is the volume when no signature is there that wins over it: not when one could not be looked for."""
+    from cdexp import udf
+
+    data = _raw(env, "optical-udf.img.gz").read_bytes()
+    begun = []
+
+    class Disk(_Unanswered):
+        def read(self, n=-1):
+            return super().read(n) if begun else io.BytesIO.read(self, n)
+
+    def kind(fh):
+        begun.clear()
+        return diskmod.detect_filesystem(fh)[0]
+
+    monkeypatch.setattr(udf, "UdfFS", lambda _fh: begun.append(True) or object())
+    assert kind(_Unanswered(data)) == "udf"
+    assert _fails_out(data, kind, Disk) > 10
+
+
+def test_a_failed_read_of_the_other_gpt():
+    from cdexp import gptcheck
+
+    data = _gpt_disk()
+    table = gptcheck.check(_Unanswered(data), (512,), len(data)).primary
+    assert _fails_out(data, lambda fh: diskmod._leads_to_its_backup(fh, table)) == 1
+
+
+LISTED = {
+    "tar over ext4": lambda env: _over(_raw(env, "linux-ext4.img.gz"), _tar(), upto=K),
+    "tar over swap": lambda env: _tar()[:K] + _swap()[K:],
+    "zip at its end": lambda env: _swap() + _zipped(),
+    "ISO over swap": lambda env: _swap()[:32 * K] + ISO[32 * K:] + bytes(1 << 20),
+    "tar over GPT": lambda env: _tar().ljust(20 * K, b"\0") + _gpt_disk()[20 * K:],
+    "tar over an ISO": lambda env: _tar() + ISO[len(_tar()):],
+    "ISO": lambda env: ISO, "tar": lambda env: _tar().ljust(200 * K, b"\0"),
+    "zip": lambda env: _zipped(200 * K), "nothing": lambda env: bytes(1 << 20)}
+
+
+@pytest.mark.parametrize("what", list(LISTED))
+def test_a_listing_with_a_failed_read_is_none(env, monkeypatch, what):
+    """From where the partition table is known on: what the disk starts with, and what is beside it. The searches for
+    the volumes inside a whole disk (_apfs_volumes and the two like it) are not in this."""
+    from cdexp import optical
+
+    data = LISTED[what](env)
+    data = data.read_bytes() if isinstance(data, Path) else data
+    listed = diskmod.volumes(_Unanswered(data), detect=False)
+    trees, begun = optical.trees, []
+
+    def first(fh):
+        begun.append(True)
+        return trees(fh)
+
+    class Disk(_Unanswered):
+        def read(self, n=-1):
+            return super().read(n) if begun else io.BytesIO.read(self, n)
+
+    def volumes(fh):
+        begun.clear()
+        return [(v.label, v.description) for v in diskmod.volumes(fh, detect=False)]
+
+    monkeypatch.setattr(optical, "trees", first)
+    for inside in ("_apfs_volumes", "_zfs_volumes", "_md_volumes"):
+        monkeypatch.setattr(diskmod, inside, lambda *_args: [])
+    assert _fails_out(data, volumes, Disk) > 5
+    monkeypatch.setattr(cli, "volumes", lambda *_args, **_kwargs: listed)
+    _fails_out(data, cli.image_format)
+
+
+def test_a_disk_image_whose_source_failed_is_not_said_to_be_none(env, monkeypatch):
+    """The image is opened from its source again: what failed there can come as any error, or as "not mine"."""
+    from cdexp import blob
+
+    over = str(_over(_raw(env, "linux-ext4.img.gz"), HEADS["a VHDX"].ljust(K, b"\0")))
+
+    def failing(*_args, **_kwargs):
+        blob.FAILED_REQUESTS.add("x", (0, 1))
+        raise cli.ContainerError("VHDX: cannot be read")
+
+    monkeypatch.setattr(cli, "_open_container", failing)
+    with pytest.raises(RemoteError, match="not known whether it is one"):
+        cli.open_any(over)

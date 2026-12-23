@@ -10,13 +10,73 @@ tail.py does the same for a ZIP known from its end.
 
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass
+
+from ..blob import RemoteError
 
 FS_LABEL = "0:fs"           # the file system beside optical trees that keep volume 0 (a hybrid disc's HFS+)
 NAMES = {"ntfs": "NTFS", "ext": "ext2, ext3 or ext4", "xfs": "XFS", "fat": "FAT", "exfat": "exFAT", "hfs": "HFS+",
          "udf": "UDF", "refs": "ReFS", "reiserfs": "ReiserFS", "erofs": "EROFS", "f2fs": "F2FS", "squashfs": "SquashFS",
          "cramfs": "CramFS", "jffs2": "JFFS2", "btrfs": "Btrfs", "vmfs": "VMFS", "ufs": "UFS", "qnx": "QNX"}
 CANNOT_TELL = "one of the two is left from an earlier use of the disk, and cdexp cannot tell which"
+
+
+class _Watched(io.RawIOBase):
+    """`fh`, keeping the first failure of the source behind it, whatever the reader above makes of it."""
+
+    def __init__(self, fh):
+        self.fh, self.failed = fh, None
+
+    def __setattr__(self, name, value):     # what detect_filesystem notes on a volume's stream is for its caller
+        if name.startswith("cdexp_"):
+            setattr(self.fh, name, value)
+        else:
+            super().__setattr__(name, value)
+
+    def __getattr__(self, name):        # what a reader asks a volume's stream for, beside its bytes
+        if name in ("size", "data_ranges") or name.startswith("cdexp_"):
+            return getattr(self.fh, name)
+        raise AttributeError(name)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.fh.tell()
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        return self.fh.seek(offset, whence)
+
+    def read(self, n=-1):
+        try:
+            return self.fh.read(n)
+        except RemoteError as exc:
+            self.failed = self.failed or exc
+            raise
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+def answered(probe, fh, *args):
+    """probe(fh, *args), which says whether something is in `fh`. A reader's recognition takes any error for a "no",
+    also that the disk's source did not answer: that failure is raised here instead, whatever the probe said."""
+    watched = _Watched(fh)
+    try:
+        found = probe(watched, *args)
+    except Exception:
+        if watched.failed is None:
+            raise
+        raise watched.failed from None
+    if watched.failed is not None:
+        raise watched.failed
+    return found
 
 
 @dataclass
@@ -29,7 +89,12 @@ class Under:
 
 def volume_under(fh, udf: bool = True) -> Under | None:
     """What `fh` starts with that cdexp opens or names as a volume. Only what lies at the start counts: a RAID
-    superblock or DDF anchor at the end can be older than all of it. `udf` False: UDF is what it was asked beside."""
+    superblock or DDF anchor at the end can be older than all of it. `udf` False: UDF is what it was asked beside.
+    RemoteError when the disk's source did not answer, so that it is not known."""
+    return answered(_volume_under, fh, udf)
+
+
+def _volume_under(fh, udf: bool) -> Under | None:
     from .. import lvmvg, spaces
     from ..apple import apfs_volumes, is_apfs_container
     from ..disk import describe_swap, detect_encryption, detect_filesystem
@@ -84,6 +149,11 @@ def archive_beside(fh, kind: str) -> Under | None:
 
 
 def whole_zip(fh) -> bool:
+    """Whether the ZIP that `fh` ends with starts at its first byte."""
+    return answered(_whole_zip, fh)
+
+
+def _whole_zip(fh) -> bool:
     from . import ArchiveError
     from .zip import ZipFS, find_end
 
@@ -100,6 +170,10 @@ def whole_zip(fh) -> bool:
 
 def container_head(fh) -> str | None:
     """The disk image format whose first bytes `fh` starts with, by its magic alone, as cli.open_any looks for them."""
+    return answered(_container_head, fh)
+
+
+def _container_head(fh) -> str | None:
     from .. import ad1, aff, aff4, ewf, floppy, vdi
 
     fh.seek(0)

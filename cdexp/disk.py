@@ -272,7 +272,12 @@ def detect_filesystem(fh, tree: str | None = None):
     # UDF's anchor is at sector 256, where Btrfs, ReiserFS, UFS2 and others have no structure of their own: one left
     # from an earlier use of the disk opens as UDF does, so theirs are looked for before UDF is taken for the volume
     before = getattr(fh, "cdexp_unreadable", None)
-    kind, fs = _detect_by_signature(fh)
+    if udf is None:
+        kind, fs = _detect_by_signature(fh)
+    else:                       # their "no" is one only when the disk's source answered
+        from .archive.start import answered
+
+        kind, fs = answered(_detect_by_signature, fh)
     if kind:
         fh.cdexp_also_udf = udf is not None
         return kind, fs
@@ -687,6 +692,8 @@ def _leads_to_its_backup(disk, table) -> bool:
     try:
         disk.seek(table.alternate * table.sector)
         head = disk.read(40)
+    except RemoteError:
+        raise                       # the source did not answer: not "there is none"
     except (OSError, OverflowError, ValueError):
         return False
     return len(head) == 40 and head[:8] == b"EFI PART" and \
@@ -715,17 +722,17 @@ def _trees_or_volume(disk, usable: int, found: list) -> tuple[list, list, str, b
     tree on a disc for both Macs and PCs: the trees keep volume 0 then, and with a volume known only by its
     signature."""
     from .archive import FORMAT_NAMES, recognize
-    from .archive.start import CANNOT_TELL, FS_LABEL, volume_under
+    from .archive.start import CANNOT_TELL, FS_LABEL, answered, volume_under
     from .optical import TREE_NAMES
 
     under = volume_under(SubFile(disk, 0, usable), udf=False)
     if under is None:
         # An archive at the first byte: left from before the disc's image was written, or a tar or zip of one, whose
         # image happens to lie at a whole sector of it
-        kind = recognize(SubFile(disk, 0, min(usable, 16 * 2048)))
+        kind = answered(recognize, SubFile(disk, 0, min(usable, 16 * 2048)))
         if kind is None:
             return found, [], "", False
-        if not any(detect_filesystem(SubFile(disk, 0, usable), tree)[0] for tree in found):
+        if not any(answered(detect_filesystem, SubFile(disk, 0, usable), tree)[0] for tree in found):
             return [], [], " (an optical image's descriptors are at byte 32768 too, but its trees cannot be read)", False
         label = f"0:{kind}"
         return found, [Volume(label, 0, usable, f"{FORMAT_NAMES[kind]} archive or data beside volume 0",
@@ -734,7 +741,7 @@ def _trees_or_volume(disk, usable: int, found: list) -> tuple[list, list, str, b
     beside, reason = [], None
     for tree in found if under.sure else ():
         stream = SubFile(disk, 0, usable)
-        if detect_filesystem(stream, tree)[0] is None:
+        if answered(detect_filesystem, stream, tree)[0] is None:
             reason = reason or getattr(stream, "cdexp_unreadable", None)
             continue
         beside.append(Volume(f"iso:{tree}" if beside else "iso", 0, usable,
@@ -820,10 +827,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     # An optical image (ISO 9660, UDF): one volume per directory tree, over the whole image. A hybrid ISO
     # (most Linux install media) also has an MBR/GPT whose partitions are listed as well.
+    from .archive.start import CANNOT_TELL, answered, archive_beside, volume_under
     from .optical import TREE_NAMES, trees as optical_trees
 
     try:
         found_trees = optical_trees(SubFile(disk, 0, usable)) if usable >= 64 * 2048 else []
+    except RemoteError:
+        raise                       # the source did not answer: not "no disc"
     except Exception:
         found_trees = []
     beside, said_beside, bare = [], "", False    # what a disk with no partitions carries beside the volume it starts with
@@ -841,9 +851,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees:
         # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
         from .archive.retro import rdb_partitions
-        from .archive.start import CANNOT_TELL, archive_beside, volume_under
 
-        amiga = rdb_partitions(SubFile(disk, 0, usable))
+        amiga = answered(rdb_partitions, SubFile(disk, 0, usable))
         under = volume_under(SubFile(disk, 0, usable)) if amiga else None
         for n, part in enumerate(amiga):
             dostype = part["dostype"][:3].decode("latin-1", "replace") + f"\\{part['dostype'][3]}"
@@ -863,11 +872,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         from .archive import FORMAT_NAMES, locate
         from .archive.tail import tail_zip, volume_at_start
 
-        found = locate(SubFile(disk, 0, usable))
+        found = answered(locate, SubFile(disk, 0, usable))
         if found and found[0] in ("zip", "adf", "d64"):
-            zipped = tail_zip(SubFile(disk, 0, usable))
+            zipped = answered(tail_zip, SubFile(disk, 0, usable))
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
-                holds, unread = volume_at_start(SubFile(disk, 0, usable))
+                holds, unread = answered(volume_at_start, SubFile(disk, 0, usable))
                 found, zipped = (None, zipped) if holds else (found, None)
                 if not holds and table and _from_gpt(disk, table):
                     found = None                        # a file of a partition that a GPT copy still places (below)
@@ -886,7 +895,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 said_beside += f" (the first bytes are an archive's too, volume {vol.label}: {what}; {CANNOT_TELL})"
                 vol.description += " beside volume 0"
                 beside.append(vol)
-                archive, zipped = None, tail_zip(SubFile(disk, 0, usable))
+                archive, zipped = None, answered(tail_zip, SubFile(disk, 0, usable))
             else:
                 if under:
                     vol.description += f" (the disk starts with a volume too: {under.what}; {CANNOT_TELL})"
@@ -898,6 +907,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         try:  # a Nero image says where its data track is; other raw images are recognized by their sync
             nrg = [t for t in (nrg_tracks(SubFile(disk, 0, disk.size)) or []) if t.mode != "audio"]
             raw_track = nrg[0] if nrg else detect_raw(SubFile(disk, 0, usable))
+        except RemoteError:
+            raise
         except Exception:
             raw_track = None
         def cooked_track():   # a track in a later session: the disc's address space, which its file system counts in
