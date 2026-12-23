@@ -1334,9 +1334,10 @@ def test_overlapping_names_and_tokens_have_a_limit(monkeypatch):
     log.add([("EventData", [], [made.data("a", "x")])], [])
     log = _numbered(3, log)[0].bytes()
     assert len(_read(log)[0]) == 4
-    for limit in ("MAX_NAMES", "MAX_TOKENS"):
+    for limit, value in (("MAX_NAMES", 150), ("MAX_TOKENS", 150), ("MAX_NODES", 20), ("MAX_CHUNK_NODES", 60),
+                         ("MAX_TEXT", 100), ("MAX_CHUNK_TEXT", 600)):
         with monkeypatch.context() as patched:
-            patched.setattr(binxml, limit, 150)
+            patched.setattr(binxml, limit, value)
             records, problems = _read(log)
             assert len(records) < 4 and evtx.UNDECODED_MARK in problems[0]
 
@@ -1387,6 +1388,8 @@ def test_xml_in_an_attribute_is_not_a_value():
     log.add([("EventData", [("k", made.sub(4, made.BINXML))], [])], [(made.BINXML, [("X", [], ["q"])])])
     records, problems = _read(log.bytes())
     assert records == [] and evtx.UNDECODED_MARK in problems[0]
+    records, problems = _content("2", attribute=[("X", [], ["q"])])         # an element written there itself
+    assert records == [] and evtx.UNDECODED_MARK in problems[0]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
@@ -1427,6 +1430,27 @@ def test_what_an_earlier_use_of_a_chunk_left_is_not_the_logs_own():
     assert [r.record for r in records if not r.left] == [10, 11, 12]
     assert left and all(r.data == {"N": r.record} and "left from an earlier use of the chunk" in r.recovered for r in left)
     assert any(f"{len(left)} are given" in p and f"{6 - len(left)} could not" in p for p in problems)
+
+
+def test_a_name_written_over_in_what_an_earlier_use_left_is_not_given():
+    """A name has its own hash beside it: one that no longer fits is not the one the event had."""
+    old, starts = made.Log(), []
+    old.next = 50
+    for n in range(4):
+        starts.append(len(old.chunks[0]) if old.chunks else 512)
+        old.add([("EventData", [], [(f"Only{n}", [], ["v"])])], [], template="t%d" % n)
+    log = made.Log()
+    log.next = 60
+    log.add([("EventData", [], [("Only0", [], ["v"])])], [], template="t0")
+    assert len(log.bytes()) and len(log.chunks[0]) == starts[1]         # so what is left starts where its record ends
+    under = bytearray(old.chunks[0])
+    records, _ = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.data for r in records] == [{"Only0": "v"}, {"Only1": "v"}, {"Only2": "v"}, {"Only3": "v"}]
+    at = under.index("Only2".encode("utf-16-le"))
+    under[at] ^= 1
+    records, problems = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.data for r in records] == [{"Only0": "v"}, {"Only1": "v"}, {"Only3": "v"}]
+    assert any("1 could not be decoded (what they need was written over)" in p for p in problems)
 
 
 def test_a_record_the_chunk_header_does_not_count_yet_is_marked():
