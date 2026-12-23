@@ -7,10 +7,12 @@
 
 ### The page cache of a remote disk, shared by cdexp processes (2026-12-22)
 
-- **Fixed, macOS, can affect results:** two cdexp processes (or two opens in one, such as the GUI's) reading one remote
+- **Fixed, can affect results:** two cdexp processes (or two opens in one, such as the GUI's) reading one remote
   disk through one cache at the same time could blank each other's cached pages: a page then read as zeros, still
-  counted as held, in later runs too. Since 2026-10-30. Local images were not affected, nor was a disk only one
-  process read at a time.
+  counted as held, in later runs too. On macOS since 2026-10-30, easily: a write gave back the gap behind it, by one
+  process's own list of pages. On Linux, in a narrow race seen in a stress test (about 1 process in 70 left a page or
+  two so). Windows runs the code that raced on Linux and is taken as affected, not tested. Local images were not
+  affected, nor was a disk only one process read at a time.
   Pages are now written under a lock and one map is shared, and a cached page of zeros is believed only if it was
   stored as zeros: older caches are adopted, and theirs are read again, which repairs a blanked page.
   **What to do:** restart every running cdexp (GUI, MCP server) after updating. An index or a result made while two

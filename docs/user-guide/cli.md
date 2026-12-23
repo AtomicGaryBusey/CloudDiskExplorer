@@ -7701,7 +7701,8 @@ Other sources:
 | DMG | the image's own cache directory (its compressed chunks are what is fetched) |
 
 Several cdexp processes (a terminal, the GUI, the MCP server) can read one disk through one cache at the same time.
-Builds before 2026-12-22 could not do so safely on macOS: one could blank pages another had just cached. Update and
+Builds before 2026-12-22 could not do so safely: one could blank pages another had just cached (easily on macOS,
+rarely on Linux). Update and
 restart every cdexp process on the computer, then see the [changelog](../../CHANGELOG.md) for which results to check.
 
 A cache from an earlier version (`pages-65536.bitmap`, or v0.1's `chunks.bitmap`) is adopted automatically; its pages

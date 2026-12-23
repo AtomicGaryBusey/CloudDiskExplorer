@@ -120,6 +120,18 @@ def test_a_page_an_older_cache_blanked_is_read_again(served):
             assert (disk.stats.requests > before) is asked
 
 
+def test_a_bitmap_cut_short_by_two_writers_is_adopted_as_far_as_it_goes(tmp_path):
+    """Two processes of an older build wrote one temporary file: the bitmap could end early (an IndexError on Linux
+    ARM64, the ZGX engineer's stress run of 2026-12-22). The pages past its end are not held."""
+    (tmp_path / "pages-65536.bitmap").write_bytes(b"\x03")
+    (tmp_path / "chunks.bin").write_bytes(b"A" * P + bytes(P))
+    store = PageStore(tmp_path, 64 * P, P)
+    try:
+        assert store.get(0, P) == b"A" * P and store.has(1) and store.get(1, P) is None and not store.has(63)
+    finally:
+        store.close()
+
+
 def test_a_cache_another_process_does_not_let_go_is_read_around(served, monkeypatch):
     url, data, cache = served
     with RemoteDisk(url, cache_dir=cache) as disk:
