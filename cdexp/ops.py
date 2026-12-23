@@ -1634,7 +1634,6 @@ def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, t
             if ns is None and value:
                 notes.append(f"{key}{f' {value}' if isinstance(values, list) else ''}: {UNREAD_TIME}")
                 tally["not checked"] += 1
-                first = first or key == keys[0]
                 continue
             fixed, said = clock_fix(windows, ns)
             if said:

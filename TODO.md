@@ -328,6 +328,8 @@ text) had these already. Left:
 - [x] A hashed diff ended with an error: fixed, see CHANGELOG 2026-12-22.
 - [ ] Clock: an estimated corrected time for each row of browser-history and timeline; clock correction for registry times
   (done 2026-12-23: `lnk` and `journal --clock-corrected`).
+- [ ] A path given to lnk, jumplists and the like (`_artifact_files`) that is itself a symbolic link is passed by with no
+  note (read in the code by the MCP server's session, 2026-12-23): name it, as a path not found is.
 - [ ] Linux: ext-deleted by generation, not only by inode; persistence's web scripts by newest change.
 - [x] The NTFS journal: (done 2026-12-22: `path_now`, `path_before_delete`) a file's current path; the path before a
   POSIX delete; (done 2026-12-22: a note) why prefetch_first can be later than last_run.
