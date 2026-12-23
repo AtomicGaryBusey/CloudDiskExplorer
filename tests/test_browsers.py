@@ -1407,3 +1407,19 @@ def test_a_host_of_many_labels_costs_no_more():
         asked = Counted.asked
         assert browsers.ad_domain("a." * 5000 + "doubleclick.net") is None and Counted.asked == asked   # no DNS name
     assert browsers.ad_domain("x." * 119 + "doubleclick.net") == "doubleclick.net"                      # 253 characters
+
+
+def test_tor_folders_are_a_few_and_each_once(tmp_path, monkeypatch):
+    second = TOR.replace("TorBrowser", "Other/TorBrowser")
+    session = _session(tmp_path, monkeypatch, {f"{TOR}/Data/Tor/torrc": b"", f"{second}/Data/Tor/torrc": b""})
+    index = session.index
+    columns = [c[1] for c in index.db.execute("PRAGMA table_info(entries)")]
+    row = dict(index.db.execute("SELECT * FROM entries WHERE name = 'TorBrowser' ORDER BY path").fetchone())
+    row |= {"deleted": 1} | ({"id": 10**6} if "id" in columns else {})          # a deleted entry of the same path
+    index.db.execute(f"INSERT INTO entries ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                     [row[c] for c in columns])
+    found, more = browsers.tor_browsers(index)
+    assert len(found) == 2 and len({f["path"] for f in found}) == 2 and more is False
+    monkeypatch.setattr(browsers, "MAX_TOR", 1)
+    found, more = browsers.tor_browsers(index)
+    assert len(found) == 1 and more is True

@@ -160,11 +160,11 @@ def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
     """Each Tor Browser folder of the index (its Browser/TorBrowser/Data), and whether its profile was ever started:
     history lists nothing for one that was not, and that was not said (the MCP server's round r1224). `under`: only
     those the function takes. Also whether there were more than MAX_TOR."""
-    found = []
+    found, taken = [], Distinct(MAX_TOR)
     for row in index.db.execute("SELECT * FROM entries WHERE kind = 'dir' AND name = 'TorBrowser' COLLATE NOCASE "
                                 "ORDER BY path, deleted"):
         path = row["path"]
-        if (under is not None and not under(path)) or any(f["path"] == path for f in found):
+        if (under is not None and not under(path)) or path in taken.values:
             continue
         # every folder of that name: one beside "Data" that differs only in case, as a case-sensitive folder can hold,
         # must not stand in for the one used. All of them, and the search for them, share one budget
@@ -177,7 +177,7 @@ def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
                 folders.add(child["path"])
         if not len(folders):
             continue
-        if len(found) >= MAX_TOR:
+        if not taken.add(path):
             return found, True
         started, gone = set(), set()
         for entry in (e for folder in folders for e in index.walk(folder)):
@@ -186,7 +186,8 @@ def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
                 break
             if entry["kind"] == "file" and entry["name"].lower() in TOR_STARTED:
                 (gone if entry["deleted"] else started).add(entry["name"].lower())
-        found.append({"path": path, "deleted": bool(row["deleted"]), "user": user_of(path), "created": iso_ns(index_ns(row["btime"])),
+        found.append({"path": path, "deleted": bool(row["deleted"]), "user": user_of(path),
+                      "created": iso_ns(index_ns(row["btime"])),
                       "data_folders": len(folders) + folders.dropped,
                       "started": True if started else
                       None if gone or looked > MAX_TOR_ENTRIES or folders.dropped else False,
