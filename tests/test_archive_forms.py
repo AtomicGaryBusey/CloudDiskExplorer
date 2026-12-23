@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import io
 
+import pytest
+
 from cdexp import archive
 from cdexp.archive import open_archive
 
@@ -98,3 +100,22 @@ def test_tar_modes_say_the_type_of_the_member():
     assert {m.name: archive.mode_text(m.mode) for m in fs.entries()} == {
         "p": "prw-r--r--", "c": "crw-r--r--", "b": "brw-r--r--", "d": "drwxr-xr-x", "f": "-rw-------",
         "s": "lrwxrwxrwx"}
+
+
+def test_tar_hard_links_stand_for_the_member_an_extraction_links_them_to():
+    """A name stored twice: a link gave the first copy's contents with the last one's size. A link to a link, or to
+    "a" where the archive stores "./a", was "not in the archive"."""
+    fs = _open(_tar(b"f", b"one") + _tar(b"h1", kind=b"1", link=b"f") + _tar(b"./f", b"second")
+               + _tar(b"h2", kind=b"1", link=b"f") + _tar(b"h3", kind=b"1", link=b"./h2")
+               + _tar(b"early", kind=b"1", link=b"late") + _tar(b"late", b"after it")
+               + _tar(b"me", kind=b"1", link=b"me") + _tar(b"gone", kind=b"1", link=b"no such") + END)
+    tree = _tree(fs)
+    assert {n: (tree[n].size, _read(fs, tree[n])) for n in ("/h1", "/h2", "/h3", "/early")} == {
+        "/h1": (3, b"one"), "/h2": (6, b"second"), "/h3": (6, b"second"), "/early": (8, b"after it")}
+    for name in ("/me", "/gone"):
+        assert tree[name].size == 0
+        with pytest.raises(archive.ArchiveError, match="which is not in the archive"):
+            fs.open(tree[name])
+    # opened by its ref alone, before any list
+    alone = _open(_tar(b"f", b"one") + _tar(b"h", kind=b"1", link=b"f") + END)
+    assert alone.open(alone.entry(1024)).read(9) == b"one"

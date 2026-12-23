@@ -129,6 +129,7 @@ class ArchiveFS:
         self._members: list[Member] | None = None
         self._entries: list[Member] | None = None
         self._by_ref: dict[int, Member] = {}
+        self._targets: dict[int, Member] | None = None     # link_targets
         self.problems: list[str] = []   # what stopped the listing early, and similar
         self.comment: str | None = None
         self.label = ""
@@ -279,8 +280,7 @@ class ArchiveFS:
         if member.kind == "dir":
             return io.BytesIO(b"")
         if member.hardlink and member.link is not None:
-            target = next((m for m in self.members() if m.stored.rstrip("/") == member.link.rstrip("/")
-                           and not m.hardlink and m.ref != member.ref), None)
+            target = self.link_targets().get(member.ref)
             if target is None:
                 raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
             return self.open(target)
@@ -291,6 +291,31 @@ class ArchiveFS:
                                f"(cdexp unlock -v VOLUME --password-file FILE)")
         with damage():
             return self._open(member)
+
+    def link_targets(self, members: list[Member] | None = None) -> dict[int, Member]:
+        """The member each hard link stands for, by the link's ref: the last one of that name before the link (an
+        extraction links to what is there when it comes to the link), through other links; when there is none, the
+        first after it. Names are compared as paths: "./a" is "a". `members`: the list, while _scan makes it."""
+        if self._targets is None:
+            targets: dict[int, Member] = {}
+            last: dict[tuple, Member] = {}
+            waiting: dict[tuple, list[int]] = {}
+            for m in self.members() if members is None else members:
+                if m.kind == "dir":
+                    continue
+                own = tuple(split_name(m.stored, m.backslash)[0])
+                if m.hardlink and m.link is not None:
+                    named = tuple(split_name(m.link, m.backslash)[0])
+                    if named not in last:
+                        waiting.setdefault(named, []).append(m.ref)
+                        continue
+                    targets[m.ref] = last[own] = last[named]
+                else:
+                    last[own] = m
+                    for ref in waiting.pop(own, ()):
+                        targets[ref] = m
+            self._targets = targets
+        return self._targets
 
     def volume_runs(self, member: Member) -> list[tuple[int, int]]:
         """(offset, length) ranges of the volume holding the member's bytes, after `open`: the data itself when
