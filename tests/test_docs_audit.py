@@ -337,21 +337,22 @@ def test_locked_versions_named_in_the_platforms_table_are_the_locked_ones():
         assert all(hashes for _, _, hashes in lock_pins(lock).values()), f"{lock}: a pin has no hashes"
 
 
-EXAMPLE_DOCS = ("README.md", "docs/user-guide")
 EXAMPLE_LANGS = ("", "sh", "bash", "shell", "console", "powershell", "ps1", "pwsh", "cmd", "bat")
-EXAMPLE_START = re.compile(r"^(?:\$ |PS> |> )?(?:cdexp|\.venv[/\\](?:bin|Scripts)[/\\]cdexp(?:\.exe)?|CloudDiskExplorer) ")
+EXAMPLE_START = re.compile(r"^(?:\$ |PS> |> )?(?:cdexp|\.?v(?:env)?[/\\](?:bin|Scripts)[/\\]cdexp(?:\.exe)?|CloudDiskExplorer) ")
 # a syntax summary, not a command: [optional], A|B alternatives, (groups), ..., <PLACEHOLDERS>
-EXAMPLE_SUMMARY = re.compile(r"[\[\]()…]|\.\.\.|\S\|\S|<[A-Za-z]")
+EXAMPLE_SUMMARY = re.compile(r"[\[\]()…]|\.\.\.|\S\|\S|<[A-Za-z]|\b(?:NAME|DISK|TEXT)\b")
+EXAMPLE_PLACEHOLDER = re.compile(r"(?!)")          # none: every line of a shell block is a command
+PIPED = re.compile(r"^.*\|\s*cdexp ")               # another program's output piped into cdexp
 SHELL_OPERATORS = re.compile(r"\s(?:\|\|?|&&|>>?|<|2>&1|2>)\s.*$")
 
 
 def doc_examples() -> list[tuple[str, int, str]]:
-    """Every cdexp command in a README or user-guide code block: (file, line, command), continuation lines joined,
-    syntax summaries left out."""
+    """Every cdexp command in a code block of a tracked Markdown file (CHANGELOG and TODO, which are history,
+    aside): (file, line, command), continuation lines joined, syntax summaries left out."""
     found = []
-    for name in EXAMPLE_DOCS:
-        path = ROOT / name
-        for doc in sorted(path.rglob("*.md")) if path.is_dir() else [path]:
+    for name in tracked():
+        if name.endswith(".md") and name not in ("CHANGELOG.md", "TODO.md"):
+            doc = ROOT / name
             fence, joined, start = None, "", 0
             for n, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
                 stripped = line.strip()
@@ -362,8 +363,8 @@ def doc_examples() -> list[tuple[str, int, str]]:
                     continue
                 if joined:
                     joined += " " + stripped
-                elif EXAMPLE_START.match(stripped):
-                    joined, start = re.sub(r"^(?:\$ |PS> |> )", "", stripped), n
+                elif EXAMPLE_START.match(stripped) or PIPED.search(stripped):
+                    joined, start = re.sub(r"^(?:\$ |PS> |> )", "", PIPED.sub("cdexp ", stripped)), n
                 else:
                     continue
                 if joined.endswith(("\\", "`", "^")):
@@ -372,7 +373,10 @@ def doc_examples() -> list[tuple[str, int, str]]:
                 command, joined = joined, ""
                 command = re.sub(r"\s#.*$", "", command)              # a comment
                 command = SHELL_OPERATORS.sub("", command)            # what the shell does with the output
-                if not EXAMPLE_SUMMARY.search(command):
+                # in a block with no language, [optional], A|B and NAME are a usage summary; in a shell block,
+                # "..." stands for a value in a command that is meant to be typed
+                summary = EXAMPLE_SUMMARY if fence == "" else EXAMPLE_PLACEHOLDER
+                if not summary.search(command):
                     found.append((str(doc.relative_to(ROOT)), start, command))
     return found
 
@@ -386,6 +390,7 @@ def test_every_command_example_in_the_docs_parses():
     import shlex
 
     examples = doc_examples()
+    parser = cli.build_parser("cdexp")
     assert len(examples) > 150, "the examples are no longer found: the extractor needs a look"
     wrong = []
     for doc, line, command in examples:
@@ -397,7 +402,7 @@ def test_every_command_example_in_the_docs_parses():
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                cli.build_parser("cdexp").parse_args(argv)
+                parser.parse_args(argv)
         except SystemExit as exc:
             if exc.code:
                 wrong.append(f"{doc}:{line}: {command}\n    {err.getvalue().strip().splitlines()[-1]}")
