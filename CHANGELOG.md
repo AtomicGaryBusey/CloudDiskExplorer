@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Indexes made by an earlier version (2026-12-23)
+
+- **Fixed:** in the development version since commit 68bb7822 of this day, a volume indexed by an earlier version did not
+  open ("no such column: exact"). It is indexed again, as intended. No stable build had this fault.
+
 ### Linux volumes against Linux itself (2026-12-23)
 
 ext, XFS and Btrfs were compared with Linux 6.8 on hundreds of random volumes. No difference in live files is left on any

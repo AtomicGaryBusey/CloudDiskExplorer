@@ -2,6 +2,7 @@
 Windows an open SQLite connection keeps the index file locked."""
 
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -153,3 +154,48 @@ def test_times_and_refs_past_64_bits_are_read_back_exactly(tmp_path):
     assert index.lookup_ref(a)["path"] == "/a" and index.lookup_ref(b)["path"] == "/b"
     assert index.lookup_ref((1 << 70) + 2) is None
     index.db.close()
+
+
+def test_an_index_made_before_the_exact_column_opens_and_is_built_again(tmp_path):
+    """Schema 21 and before: `entries` has no `exact`, and the script run at every open failed on its index over it."""
+    import re
+
+    from cdexp import index as I
+
+    path = tmp_path / "old.db"
+    script, columns = re.subn(r"added INTEGER,(.*)\n +exact TEXT.*\n", r"added INTEGER\1\n", I.SCHEMA)
+    script, indexes = re.subn(r"CREATE INDEX IF NOT EXISTS entries_exact .*\n", "", script)
+    assert (columns, indexes) == (1, 1)
+    old = sqlite3.connect(path)
+    old.executescript(script + "INSERT INTO entries (path, name, kind) VALUES ('/a', 'a', 'file');"
+                      "INSERT INTO meta VALUES ('complete', '1'), ('schema', '21'), ('fs_type', 'ntfs');")
+    old.close()
+    for _ in range(2):
+        opened = I.open_index(path)
+        assert not opened.complete                      # built again, not refused
+        assert [(r["path"], r["exact"]) for r in opened.db.execute("SELECT * FROM entries")] == [("/a", None)]
+        opened.db.close()
+
+
+def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
+    """A version compared in `complete` but not read there kept its volumes from ever being complete."""
+    import re
+
+    from cdexp import index as I
+
+    source = Path(I.__file__).read_text(encoding="utf-8")
+    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs", "unix": "ext",
+             "folder": "erofs", "vss": "ntfs"}
+    versions = {key: getattr(I, f"{key.upper()}_READER") for key in kinds}
+    assert set(re.findall(r'meta\.get\("(\w+)_reader"\)', source)) == set(kinds)
+    for key, fs_type in kinds.items():
+        opened = I.Index(tmp_path / f"{key}.db")
+        with opened.db:
+            opened.db.executemany("INSERT INTO meta VALUES (?, ?)", [
+                ("complete", "1"), ("schema", I.SCHEMA_VERSION), ("fs_type", fs_type),
+                ("volume", "1@vss1" if key == "vss" else "1")] + [(f"{k}_reader", v) for k, v in versions.items()])
+        assert opened.complete, key
+        with opened.db:
+            opened.db.execute("UPDATE meta SET value = 'older' WHERE key = ?", (f"{key}_reader",))
+        assert not opened.complete, key
+        opened.db.close()

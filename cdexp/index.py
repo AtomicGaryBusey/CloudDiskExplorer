@@ -245,16 +245,30 @@ class Index:
         self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
+            self._add_exact()
             self.db.executescript(SCHEMA)
         except BaseException:
             self.db.close()                 # not a usable index (a file that is not one): nothing for a caller to close
             raise
 
+    def _add_exact(self) -> None:
+        """An index made before schema 22 has no column `exact`, and SCHEMA's own index on it fails there: the volume
+        could not be opened at all, where `complete` should say that it is to be indexed again. The column is added
+        empty, so an earlier cdexp still reads the file as before."""
+        columns = [row[1] for row in self.db.execute("PRAGMA table_info(entries)")]
+        if columns and "exact" not in columns:
+            try:
+                self.db.execute("ALTER TABLE entries ADD COLUMN exact TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):      # another process added it since
+                    raise
+
     @property
     def complete(self) -> bool:
+        # every reader's version, by the end of its name: one left out of a list here was never found equal, and its
+        # volumes were indexed again at each opening
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'folder_reader')"))
+                                    "'fs_type') OR substr(key, -7) = '_reader'"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
