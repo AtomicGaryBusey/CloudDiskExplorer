@@ -215,6 +215,13 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
                 if (log_sizes and o.opcode == 0x03 and o.nested is not None and o.directory
                         and o.value is not None and len(o.value) == 40):
                     sizes[(o.directory, o.nested)] = struct.unpack_from("<Q", o.value, 0x10)[0]
+                # A file's own table given a new root (0x04): its 124-byte record, the four times at +0x00, the
+                # attributes at +0x20, the size at +0x30 and the allocated size at +0x38. A file whose data is not
+                # kept in its record logs its size only here (Windows 11 Dev Drive, 2026-12-23: the size of each of
+                # the 108 live files with such a row, against Windows' own)
+                elif (log_sizes and o.opcode == 0x04 and o.nested is not None and o.directory
+                        and len(o.key) == 124):
+                    sizes[(o.directory, o.nested)] = struct.unpack_from("<Q", o.key, 0x30)[0]
                 if o.opcode == 0x0F and o.nested is None and o.directory:
                     destroyed.setdefault(o.directory, lsn)
                 elif o.opcode == 0x0F and o.nested is not None and o.directory:
