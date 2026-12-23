@@ -8,6 +8,8 @@ from __future__ import annotations
 import gzip
 import io
 import lzma
+import struct
+import zlib
 
 import pytest
 
@@ -301,3 +303,47 @@ def test_check_archive_says_what_follows_a_compressed_tar():
         rows = list(check(_open(data + extra)))
         assert [r["detail"] for r in rows if r["path"] == "(archive)"] == wanted
         assert [r["status"] for r in rows if r["path"] == "(gzip stream)"] == ["ok"]
+
+
+# -- zip ------------------------------------------------------------------------------------------------------------
+
+def _zip(*members: dict, comment: bytes = b"", count: int | None = None, before_end=None) -> bytes:
+    """A zip of stored members. Of each: name, data, and made (version and system), flags, extra, local_extra, eattr,
+    comment, date, time, crc. `before_end(directory offset, its size, members)`: what goes before the end record."""
+    body, directory = b"", b""
+    for m in members:
+        name, data = m["name"], m.get("data", b"")
+        crc = m.get("crc", zlib.crc32(data))
+        common = struct.pack("<HHHHIII", m.get("flags", 0), 0, m.get("time", 0), m.get("date", 0x5821), crc, len(data),
+                             len(data))
+        extra, local = m.get("extra", b""), m.get("local_extra", m.get("extra", b""))
+        directory += (b"PK\x01\x02" + struct.pack("<HH", m.get("made", 3 << 8 | 20), 20) + common
+                      + struct.pack("<HHHHHII", len(name), len(extra), len(m.get("comment", b"")), 0, 0,
+                                    m.get("eattr", 0o100644 << 16), len(body)) + name + extra + m.get("comment", b""))
+        body += b"PK\x03\x04" + struct.pack("<H", 20) + common + struct.pack("<HH", len(name), len(local)) + name \
+            + local + data
+    n = len(members) if count is None else count
+    between = before_end(len(body), len(directory), n) if before_end else b""
+    return body + directory + between + b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, n, n, len(directory), len(body),
+                                                                    len(comment)) + comment
+
+
+def test_zip64_records_whose_values_fit_the_old_ones():
+    """bsdtar's zip:zip64 option writes the Zip64 end records and the plain values too: "no zip central directory"."""
+    def records(offset, size, n):
+        return (b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 44, 45, 45, 0, 0, n, n, size, offset)
+                + b"PK\x06\x07" + struct.pack("<IQI", 0, offset + size, 1))
+
+    for front in (b"", b"in front of it " * 40):
+        fs = _open(front + _zip({"name": b"a", "data": b"A"}, {"name": b"b", "data": b"B"}, before_end=records))
+        assert {p: _read(fs, m) for p, m in _tree(fs).items()} == {"/a": b"A", "/b": b"B"}
+        assert fs.zip64 and not fs.problems
+    # a comment that ends as a Zip64 locator does is only a comment
+    fs = _open(_zip({"name": b"a", "data": b"A", "comment": b"PK\x06\x07" + bytes(16)}))
+    assert _read(fs, _tree(fs)["/a"]) == b"A" and not fs.zip64
+
+
+def test_a_zip_of_65535_members_needs_no_zip64_record():
+    """65,535 is the count that says "see the Zip64 record", and also a number of members Python's zipfile writes."""
+    fs = _open(_zip(*({"name": b"%d" % n} for n in range(65535))))
+    assert len(fs.members()) == 65535 and not fs.problems and not fs.zip64
