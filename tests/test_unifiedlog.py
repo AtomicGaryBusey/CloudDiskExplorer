@@ -504,18 +504,18 @@ def test_a_chunkset_cut_short_or_damaged_inside():
     good = b"bv41" + struct.pack("<II", len(plain), len(block)) + block
     out = bytearray()
     with pytest.raises(ul.LogError, match="cut short"):
-        ul._decompress((good + good)[:-3], 0, 2 * len(good) - 3, out)
+        ul._decompress((good + good)[:-3], 0, 2 * len(good) - 3, out, [0])
     assert out == plain + plain[:-3]
     out = bytearray()
     with pytest.raises(ul.LogError, match="unknown block"):
-        ul._decompress(good + b"xxxx" + good, 0, 2 * len(good) + 4, out)
+        ul._decompress(good + b"xxxx" + good, 0, 2 * len(good) + 4, out, [0])
     assert out == plain
     # LZBITMAP: the whole chunks before the damaged one, nothing of it
     stream = _lzbitmap12(b"ABCDEFGH", [(9, None, None)])
     stream = stream[:-6] + _lzbitmap12(b"A", [(15, None, 99)])[4:]                  # a distance past the output
     out = bytearray(b"")
     with pytest.raises(ul.LogError, match="distance"):
-        ul._decompress(stream, 0, len(stream), out)
+        ul._decompress(stream, 0, len(stream), out, [0])
     assert out == b"ABCDEFGH"
 
 
@@ -583,7 +583,7 @@ def test_the_memory_a_file_takes_is_bounded_and_nothing_is_lost_by_it(monkeypatc
     want, notes = _threads(data), []
     calls = []
     real = ul._decompress
-    monkeypatch.setattr(ul, "_decompress", lambda d, at, size, out: calls.append(at) or real(d, at, size, out))
+    monkeypatch.setattr(ul, "_decompress", lambda d, at, size, out, work: calls.append(at) or real(d, at, size, out, work))
     monkeypatch.setattr(ul, "MAX_HELD", 500)
     assert _threads(data, notes) == want and notes == []
     assert 6 < len(calls) <= 11                                        # the first held, the rest read a second time
@@ -607,3 +607,67 @@ def test_a_files_notes_are_bounded(monkeypatch):
     notes = []
     assert _threads(_header() + _catalog([(0, 1)] * 9) + bad * 8 + _chunkset(_records(0, 1)), notes) == [0]
     assert len(notes) == 4 and "5 more" in notes[-1]
+
+
+def test_a_block_that_gives_its_contents_as_nothing_is_not_decompressed(monkeypatch):
+    """The review of this branch: a size of 0 passes any limit, and dissect's Python LZ4 decoder takes it for "find the
+    size yourself"; the native one refuses it. A result of another length than the block says is refused too."""
+    from dissect.util.compression import lz4
+
+    asked = []
+    monkeypatch.setattr(lz4, "decompress", lambda block, size: asked.append(size) or b"longer than it says")
+    empty = b"bv41" + struct.pack("<II", 0, 9) + bytes(9) + b"bv4$"
+    with pytest.raises(ul.LogError, match="as 0 bytes"):
+        ul.decompress(empty, 0, len(empty))
+    assert asked == []
+    other = b"bv41" + struct.pack("<II", 4, 9) + bytes(9) + b"bv4$"
+    with pytest.raises(ul.LogError, match="gives 19 bytes, not the 4"):
+        ul.decompress(other, 0, len(other))
+
+
+def test_many_damaged_chunks_do_not_crowd_out_what_is_said_once(monkeypatch):
+    monkeypatch.setattr(ul, "MAX_NOTES", 2)
+    monkeypatch.setattr(ul, "MAX_OVERSIZE", 1)
+    big = b"".join(_chunk(ul.OVERSIZE, 0, struct.pack("<QIBBHQIHH", 1, 7, 0, 0, 0, 0, k, 8, 0) + bytes(8))
+                   for k in range(3))
+    monkeypatch.setattr(ul, "MAX_FILE_CONTENTS", 200)
+    data = _catalog([(0, 1)] * 9) + _chunk(ul.CHUNKSET, 0, b"xxxx") * 5 + _chunkset(big) * 3          # and no header
+    notes = []
+    _threads(data, notes)
+    said = " ".join(notes)
+    assert "no header could be read" in said and "oversize record(s) not kept" in said and "the most read of" in said
+    assert "3 more notes" in said
+
+
+def test_a_tag_is_searched_for_once_however_many_places_are_damaged(monkeypatch):
+    class Counted(bytes):
+        searched = 0
+
+        def find(self, what, start=0, *rest):
+            found = bytes.find(self, what, start, *rest)
+            Counted.searched += (found if found >= 0 else len(self)) - start
+            return found
+
+    one = struct.pack("<IIQ", 0x77, 0, 1 << 40) + _chunkset(bytes(64))
+    data = Counted(_header() + _catalog() + one * 300)
+    notes = []
+    got = list(ul.readable_chunks(data, ul.FILE_TAGS, lambda *n: notes.append(n), "the file"))
+    assert len(got) == 302 and Counted.searched <= 3 * len(data)
+    monkeypatch.setattr(ul, "MAX_RECOVERIES", 50)
+    notes = []
+    got = list(ul.readable_chunks(data, ul.FILE_TAGS, lambda *n: notes.append(n), "the file"))
+    assert len(got) == 51 and "more than 50 damaged places" in notes[-1][0] and notes[-1][1]
+
+
+def test_a_chunkset_that_fails_late_is_charged_for_its_decoding(monkeypatch):
+    big = bytes(3000)
+    late = _chunk(ul.CHUNKSET, 0, b"bv41" + struct.pack("<II", 3000, 4) + b"\xff\xff\xff\xff" + b"bv4$")
+    bitmap = _lzbitmap12(b"ABCDEFGH" * 2, [(9, None, None)] * 2 + [(15, None, 99)])              # fails after 16 bytes
+    work, out = [0], bytearray()
+    with pytest.raises(ul.LogError):
+        ul._decompress(bitmap, 0, len(bitmap), out, work)
+    assert out == b"" and work[0] >= 16
+    monkeypatch.setattr(ul, "MAX_FILE_CONTENTS", 10_000)
+    notes = []
+    assert _threads(_header() + _catalog([(0, 1)] * 9) + late * 8 + _chunkset(_records(0, 1)), notes) == []
+    assert any(n.startswith("5 chunkset(s) from") for n in notes) and len(big) * 4 > 10_000
