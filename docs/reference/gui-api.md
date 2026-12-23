@@ -239,6 +239,7 @@ A background index build or export.
 | `output` | string | Exports only: the output folder |
 | `custody` | string | Finished `azure preserve`, `aws preserve` and `gcp preserve` jobs: the path of the chain-of-custody record |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
+| `cut_short` | array of strings | Exports only, and only when there are any: up to 100 copies that were kept but are not whole files, since the archive they are in is cut short inside them, each with its manifest note (`/log.txt: CUT SHORT, not the whole file: ...`) |
 | `incomplete`, `unreadable_dirs`, `unreadable_paths` | true, number, array of strings | Index builds that finished with gaps only: `status` is still `done`, but `unreadable_dirs` directories could not be listed (a remote read that kept failing after the retries, or damage), so what they hold is missing from the index; `unreadable_paths` names the first 20. Index again (`rebuild`) to try them again. |
 
 Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
@@ -1368,7 +1369,8 @@ The job then:
 
 It checks for cancellation before each file. Per-file failures are collected in `errors` and the
 export continues. On completion `message` is
-`Exported X of Y file(s) to FOLDER`, with `; N failed (first: ...)` appended if any failed.
+`Exported X of Y file(s) to FOLDER`, with `; N cut short, not the whole file(s) (first: ...)` appended if any copy is of
+a file whose archive is cut short inside it (all of them in `cut_short`), and `; N failed (first: ...)` if any failed.
 
 Alternate data streams are exported with their files as `NAME[STREAM]` (unless `streams` is `false`), or alone with an
 item's `stream`.
@@ -1514,7 +1516,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |
 | `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |
 | `collect` | `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`) | files (dry run) | `txt` |
-| `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`; `root_a`, `root_b`; `under`; `exclude`: list; `deleted`, `hash`: bool; `hash_max_size`: with `hash`, files larger than this many bytes are not read (a whole number, at least 1; feature `diff-hash-max-size`), and their `hash` says `not hashed: larger than N bytes (--hash-max-size)`; `label_a`, `label_b` (the summary's `a` and `b`); `noise`: `include` (the default), `exclude` or `only`; `folder_depth`: 1 to 64 (default 3); `into_images`: bool (compare inside changed disk images, rows `IMAGE#PATH`, the summary's `inside_images`); `older_first`: bool (swap the sides when the other volume is the earlier), or `"likely"` (also when only `likely_older`, an inference, says so; the summary's `swapped_on` names it) | changes (`from`: a move's old path; the summary's `sides_order`: `older` (`A`, `B` or null), `basis` and `swapped`; `records_reused`: record numbers another file or folder took up, not taken for moves; the summary's `by_folder` lists the folders with the most changes, at most 100, each `folder` (cut to `folder_depth` levels below the root compared), `total`, a count per kind of change, and `noise`; with `hash`, `hash`: `same`, `differs`, `not hashed: sizes differ`, `unreadable on side A`/`B`/`both sides`, or null for rows that are not a pair of files; the summary's `hash` counts them) | `txt`, `json` |
+| `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`; `root_a`, `root_b`; `under`; `exclude`: list; `deleted`, `hash`: bool; `hash_max_size`: with `hash`, files larger than this many bytes are not read (a whole number, at least 1; feature `diff-hash-max-size`), and their `hash` says `not hashed: larger than N bytes (--hash-max-size)`; `label_a`, `label_b` (the summary's `a` and `b`); `noise`: `include` (the default), `exclude` or `only`; `folder_depth`: 1 to 64 (default 3); `into_images`: bool (compare inside changed disk images, rows `IMAGE#PATH`, the summary's `inside_images`); `older_first`: bool (swap the sides when the other volume is the earlier), or `"likely"` (also when only `likely_older`, an inference, says so; the summary's `swapped_on` names it) | changes (`from`: a move's old path; the summary's `sides_order`: `older` (`A`, `B` or null), `basis` and `swapped`; `records_reused`: record numbers another file or folder took up, not taken for moves; the summary's `by_folder` lists the folders with the most changes, at most 100, each `folder` (cut to `folder_depth` levels below the root compared), `total`, a count per kind of change, and `noise`; with `hash`, `hash`: `same`, `differs`, `not hashed: sizes differ`, `unreadable on side A`/`B`/`both sides`, `cut short on side A`/`B`/`both sides` (a file whose archive ends inside it: its contents are not compared), or null for rows that are not a pair of files; the summary's `hash` counts them) | `txt`, `json` |
 | `pageranges` | — | ranges | `txt` |
 | `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
 | `carve` (the disk, or a volume) | `out`: absolute folder (required; the carved files and `cdexp-manifest.csv` go in it), `types`: PhotoRec file type names, comma-separated, `free_only`: bool (a volume's free space only: ext, NTFS, FAT and exFAT), `output_identity` (feature `carve-output-identity`): as export's, the folder must exist and be that object, checked before any work and again after PhotoRec ends (`409 output_changed`), the carved files created and the manifest appended through it. PhotoRec works in a private staging folder in cdexp's cache, never in `out`; each carved file is hashed there and copied into `out`, checked against that hash. Free space must be known and enough for the input copy and 1 GiB, and PhotoRec is stopped under 1 GiB free; a cancel stops it. PhotoRec is `CDEXP_PHOTOREC` or the one on the PATH, never named in the request | carved files, each with its runs on the disk | `csv`, `json` |
@@ -1552,7 +1554,8 @@ Body `{"format": "csv"}`. Response `201` `{"ticket": "...", "expires_in": 60}`, 
 like a file download: no `Content-Length`, and an error after the first bytes resets the connection.
 Errors: `400 bad_format`, `401 bad_ticket`.
 With a case open, the download's line in the examination record has `sent`: the `sha256` and `size` of the bytes
-sent, and `complete` (false when the download was cut short). So does every other download (`download`, `raw`;
+sent, and `complete` (false when the download was cut short, and when `view` gave what there is of a file that is cut
+short itself). So does every other download (`download`, `raw`;
 feature `download-hashes`), and `cdexp case report` lists them. `sent` is the server's own; the line's `query` is
 what the client asked, values it chose included.
 

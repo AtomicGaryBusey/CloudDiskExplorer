@@ -1228,10 +1228,11 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    notes = []
+    notes, cut = [], False
     try:
         copy(stream(volume, disk, entry, size=size, ads=ads))
     except CutShort as exc:
+        cut = True
         notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
                      f"({exc})")
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
@@ -1269,7 +1270,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "sha384": sha384.hexdigest(), "notes": "; ".join(notes)}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")

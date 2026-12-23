@@ -5456,7 +5456,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
         files.prefetch_entries(session.volume, session.disk, entries)
-    copied = 0
+    copied = cut = 0
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
     def not_exported(entry, shown, reason):
@@ -5501,6 +5501,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             not_exported(entry, shown, f"{exc} (the partial copy was removed)")
             continue
         copied += 1
+        cut += bool(result.get("cut_short"))
         total += result["size"]
         times = manifest_times(entry, fs_type, zone)
         write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
@@ -5536,6 +5537,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     manifest.close()
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
+    if cut:
+        log(f"warning: {cut} of them cut short, not the whole file(s): see the notes above (the manifest's notes say "
+            "CUT SHORT)")
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
