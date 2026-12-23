@@ -9,7 +9,7 @@ from cdexp import bounded
 ROOT = Path(__file__).resolve().parent.parent / "cdexp"
 # The raw forms' counts on 2026-12-19, outside bounded.py. Lower them when code moves to the helpers; never raise them:
 # new code uses Capped, Distinct and local_time
-RAW_CAPS_AT_MOST = 177                    # `len(x) < MAX_...` / `len(x) >= MAX_...`
+RAW_CAPS_AT_MOST = 175                    # `len(x) < MAX_...` / `len(x) >= MAX_...`
 RAW_FROMTIMESTAMP_AT_MOST = 2             # case.py and gui/analysis.py, of this computer's own clock
 CAP = re.compile(r"len\([^)]*\) *(?:<|>=) *MAX_")
 

@@ -32,6 +32,8 @@ from collections import Counter
 import struct
 from dataclasses import dataclass, field, replace
 
+from . import bounded
+
 HEADER = b"SQLite format 3\x00"
 WAL_MAGIC = (0x377F0682, 0x377F0683)
 MAX_PAGES = 200_000             # pages and frames read from one database and its log
@@ -1104,16 +1106,15 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     walked, steps = set(), [MAX_TREE_STEPS]
     reached = _leaves(current, [1], walked, steps) if 1 in current else set()
     schema_leaves = frozenset(reached)
-    late: list[str] = []                                # tables in use whose schema the budget did not reach
-    differing: list[str] = []
+    late = bounded.Capped(MAX_UNREAD_NAMES)                                # tables in use whose schema the budget did not reach
+    differing = bounded.Capped(MAX_UNREAD_NAMES)
 
     def named_as(table: Table, called: str) -> Table:
         """A table in use under the name SQLite calls it, sqlite_master's, and its statement's told where it differs
         (never in what SQLite writes). Whether it is SQLite's own is the statement's to say, not that name's."""
         if not called or called == table.name:
             return table
-        if len(differing) < MAX_UNREAD_NAMES:
-            differing.append(f"{called[:80]!r} is {table.name[:80]!r} in its CREATE TABLE")
+        differing.add(f"{called[:80]!r} is {table.name[:80]!r} in its CREATE TABLE")
         return replace(table, name=called)
     live_schema = [MAX_SCHEMA_BYTES]
     indexed: dict[str, Table] = {}                      # the WITHOUT ROWID tables in use, by name
@@ -1126,8 +1127,8 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 sql = str(values.get("sql") or "")
                 if without(sql):
                     table = parse(sql, live_parsing, True)
-                    if table is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
-                        late.append(str(values.get("name") or "")[:80])
+                    if table is None and live_parsing[0] <= 0:
+                        late.add(str(values.get("name") or "")[:80])
                     if table is not None:
                         table = named_as(table, str(values.get("name") or ""))
                         indexed[table.name] = table
@@ -1135,8 +1136,8 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                             index_owners[leaf] = table
                     continue
                 own = parse(sql, live_parsing)
-                if own is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
-                    late.append(str(values.get("name") or "")[:80])
+                if own is None and live_parsing[0] <= 0:
+                    late.add(str(values.get("name") or "")[:80])
                 name_of = str(values.get("name") or "")
                 if own is not None and not own.name.startswith("sqlite_"):
                     own = named_as(own, name_of)
@@ -1168,9 +1169,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                      f"may be missed")
     if differing:
         notes.append(f"{name}: a table's name differs from its statement's, which SQLite does not write: "
-                     f"{'; '.join(differing)}")
+                     f"{differing.said('; ')}")
     if late:
-        notes.append(f"{name}: too much schema text: not read, though in use: {', '.join(map(repr, late))}")
+        notes.append(f"{name}: too much schema text: not read, though in use: {late.said(show=repr)}")
     if not tables and not indexed:
         notes.append(_why_no_tables(data, versions, name))
     ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
