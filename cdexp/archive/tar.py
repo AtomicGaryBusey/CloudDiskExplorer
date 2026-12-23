@@ -198,7 +198,8 @@ class TarFS(ArchiveFS):
         m.atime = _ns(pax.get("atime")) if "atime" in pax else _header_time(info, 345)
         m.ctime = _ns(pax.get("ctime")) if "ctime" in pax else _header_time(info, 357)
         m.btime = _ns(pax.get("LIBARCHIVE.creationtime"))
-        m.mode = info.mode | MODE_TYPES.get(kind, 0)
+        # the type is the header's own: some writers put the whole st_mode in the mode field, type bits too
+        m.mode = info.mode & 0o7777 | SPECIAL_MODES.get(info.type, MODE_TYPES.get(kind, 0))
         m.info["mode"] = m.mode
         owner = info.uname or str(info.uid)
         group = info.gname or str(info.gid)

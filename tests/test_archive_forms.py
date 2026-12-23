@@ -88,3 +88,13 @@ def test_gnu_tar_members_of_other_types():
     assert tree["/d"].ref is not None and tree["/d"].mode == 0o40755
     assert _read(fs, tree["/rest"]) == b"of it" and "from its byte 5000" in tree["/rest"].info["note"]
     assert _read(fs, tree["/odd"]) == b"kept" and "b'Q'" in tree["/odd"].info["note"]
+
+
+def test_tar_modes_say_the_type_of_the_member():
+    """A FIFO or a device was shown with no type ("?rw-r--r--"), and a directory whose writer had put a file's type
+    bits in the mode field as a socket."""
+    fs = _open(_tar(b"p", kind=b"6") + _tar(b"c", kind=b"3") + _tar(b"b", kind=b"4") + _tar(b"d/", kind=b"5",
+               mode=0o100755) + _tar(b"f", b"x", mode=0o100600) + _tar(b"s", kind=b"2", link=b"f", mode=0o777) + END)
+    assert {m.name: archive.mode_text(m.mode) for m in fs.entries()} == {
+        "p": "prw-r--r--", "c": "crw-r--r--", "b": "brw-r--r--", "d": "drwxr-xr-x", "f": "-rw-------",
+        "s": "lrwxrwxrwx"}
