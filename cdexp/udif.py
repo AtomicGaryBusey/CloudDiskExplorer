@@ -62,7 +62,11 @@ def is_udif(fh) -> bool:
         if size < KOLY:
             return False
         fh.seek(size - KOLY)
-        return fh.read(4) == b"koly"
+        if fh.read(4) != b"koly":
+            return False
+        from .archive.tail import foreign_trailer
+
+        return foreign_trailer(fh) is None      # not a disk whose last file is a DMG
     except RemoteError:
         raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:

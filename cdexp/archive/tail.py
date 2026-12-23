@@ -112,3 +112,71 @@ def _signature(fh) -> str | None:
     if head[1024:1026] in (b"H+", b"HX") and struct.unpack_from(">H", head, 1026)[0] in (4, 5):
         return "HFS+, recognised by its volume header but not read"
     return None
+
+
+# -- the trailers of disk images ---------------------------------------------------------------------------------------
+# A DMG's koly block and a VHD's footer are the last 512 bytes of their file, so a disk whose last sector is the end of
+# such a file ends with one too. The trailer's own offsets tell: they count from the start of the file it belongs to.
+
+TRAILER = 512
+
+
+def _last(fh) -> tuple[int, bytes]:
+    fh.seek(0, 2)
+    size = fh.tell()
+    if size < TRAILER:
+        return size, b""
+    fh.seek(size - TRAILER)
+    return size, fh.read(TRAILER)
+
+
+def _starts_a_disk(fh, size: int) -> bool:
+    """Whether `fh`, read as it is, has a partition table, an optical tree or a volume at its start."""
+    from ..disk import SubFile, volumes
+
+    whole = SubFile(fh, 0, size)
+    whole.cdexp_no_footer = True        # its last sector is what is being asked about (read_footer asks here)
+    listed = volumes(whole, detect=False)
+    if len(listed) > 1 or listed[0].tree or listed[0].offset or listed[0].size != size:
+        return True
+    return volume_at_start(SubFile(fh, 0, size))[0]
+
+
+def foreign_trailer(fh) -> str | None:
+    """What the DMG or VHD trailer `fh` ends with says it is, when it is another file's: the structures it places are
+    not there, and `fh` starts with a disk or a volume of its own. None when there is no trailer, when it is `fh`'s own,
+    or when nothing else is known in `fh` (a damaged DMG or VHD is still said to be one)."""
+    size, trailer = _last(fh)
+    where = "ends at the end of the image; if it is a file here, inner:DISK#VOLUME:PATH opens it"
+    if trailer[:4] == b"koly":
+        at, length = struct.unpack_from(">QQ", trailer, 0xD8)
+        if not length:                              # a resource fork only: nothing here to check it by
+            return None
+        fh.seek(min(at, size))
+        if fh.read(64).lstrip().startswith((b"<?xml", b"<!DOCTYPE", b"<plist", b"bplist")):
+            return None
+        what = "an Apple disk image (DMG)"
+    elif trailer[:8] == b"conectix":
+        kind, = struct.unpack_from(">I", trailer, 60)
+        if kind == 2:
+            disk_size, = struct.unpack_from(">Q", trailer, 48)
+            start = size - TRAILER - disk_size
+            if start <= 0:
+                return None                         # this image's own, or one cut short
+            what = "a fixed VHD"
+            where = (f"of {disk_size} bytes {where}; in one piece, `cdexp read DISK {start} {size - start}` copies it "
+                     f"out")
+        elif kind in (3, 4):
+            header, = struct.unpack_from(">Q", trailer, 16)
+            fh.seek(0)
+            if fh.read(8) == b"conectix":           # the footer's copy, which starts a dynamic VHD
+                return None
+            fh.seek(min(header, size))
+            if fh.read(8) == b"cxsparse":
+                return None
+            what = "a dynamic VHD" if kind == 3 else "a differencing VHD"
+        else:
+            return None
+    else:
+        return None
+    return f"{what} {where}" if _starts_a_disk(fh, size) else None

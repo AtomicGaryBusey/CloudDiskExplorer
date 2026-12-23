@@ -929,7 +929,16 @@ MAX_ERROR_RANGES = 20     # an E01's unread ranges listed by `info`
 
 
 def image_format(disk) -> str | None:
-    """What a container image (VHDX, DMG) or an archive says about itself; None for raw images and fixed VHDs."""
+    """What a container image (VHDX, DMG) or an archive says about itself; None for raw images and fixed VHDs. With a
+    ZIP, a DMG or a VHD that is a file at the end of the disk, that is said too."""
+    from .archive.tail import foreign_trailer
+
+    said, trailer = _format_of(disk), foreign_trailer(disk)
+    return f"{said or 'disk image'}; {trailer}" if trailer else said
+
+
+def _format_of(disk) -> str | None:
+    """image_format, but for a disk image's trailer at the end."""
     describe = getattr(disk, "describe", None)
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate

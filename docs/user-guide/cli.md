@@ -211,6 +211,10 @@ inside it, through its block allocation table: only the blocks a read touches ar
 written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
 the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
 
+The footer and a DMG's trailer are the last 512 bytes of their file, so a disk whose last file is a VHD or a DMG can
+end with one too. When what it places is not there and the disk starts with partitions or a volume of its own, the disk
+is read as it is, and the `image` line of `info` names the file at its end.
+
 A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only what changed; the rest comes from
 its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
 the child's blob in the same container, with the same SAS query. The locators come from the evidence, so an

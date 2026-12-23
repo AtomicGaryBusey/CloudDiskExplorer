@@ -108,11 +108,15 @@ def open_source(source: str, cache_dir: Path | None = None, **kwargs):
 
 
 def read_footer(disk) -> VhdFooter | None:
-    if disk.size < VHD_FOOTER:
+    if disk.size < VHD_FOOTER or getattr(disk, "cdexp_no_footer", False):
         return None
     disk.seek(disk.size - VHD_FOOTER)
     footer = disk.read(VHD_FOOTER)
     if footer[:8] != b"conectix":
+        return None
+    from .archive.tail import foreign_trailer
+
+    if foreign_trailer(disk):       # of a VHD that is a file at the disk's end: it does not say this disk's size
         return None
     disk_type = VHD_TYPES.get(int.from_bytes(footer[60:64], "big"), "unknown")
     return VhdFooter(disk_type, int.from_bytes(footer[48:56], "big"))
@@ -1427,7 +1431,6 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
-
     for vol in vols:    # recorded by a build that took the volume for an archive, or did not: probed again
         if known.get(vol.label) and (known[vol.label] == "archive") != (vol.tree or "").startswith("archive:"):
             del known[vol.label]

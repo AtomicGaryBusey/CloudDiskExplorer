@@ -117,7 +117,11 @@ def sparse_type(fh) -> int | None:
     if footer[:8] != b"conectix":
         return None
     kind, = struct.unpack_from(">I", footer, 60)
-    return kind if kind in (DYNAMIC, DIFFERENCING) else None
+    if kind not in (DYNAMIC, DIFFERENCING):
+        return None
+    from .archive.tail import foreign_trailer
+
+    return kind if foreign_trailer(fh) is None else None        # not a disk whose last file is a VHD
 
 
 class VhdDisk(io.RawIOBase):

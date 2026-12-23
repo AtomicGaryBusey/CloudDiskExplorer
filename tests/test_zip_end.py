@@ -322,6 +322,86 @@ def test_an_amiga_or_commodore_disk_with_a_zip_near_its_end(env, name, kind):
     assert _same_but_for_the_zip(plain, zipped, at)[0][4] == f"archive:{kind}"
 
 
+# -- a DMG or a VHD as the last file -----------------------------------------------------------------------------------
+
+def _footer(kind: int, size: int) -> bytes:
+    """A VHD footer (Microsoft's Virtual Hard Disk Image Format Specification: cookie, data offset, sizes, type)."""
+    out = bytearray(512)
+    out[:8] = b"conectix"
+    struct.pack_into(">Q", out, 16, (1 << 64) - 1 if kind == 2 else 512)
+    struct.pack_into(">QQ", out, 40, size, size)
+    struct.pack_into(">I", out, 60, kind)
+    struct.pack_into(">I", out, 64, ~sum(out) & 0xFFFFFFFF)
+    return bytes(out)
+
+
+def _last_file(kind: str, folder: Path) -> bytes:
+    if kind == "dmg":
+        return (FIXTURES / "dmg-hfs-zlib.dmg").read_bytes()
+    if kind == "dynamic":
+        fixturecopy.unpack(FIXTURES / "vhd-dynamic.vhd.xz", folder / "d.vhd")
+        whole = (folder / "d.vhd").read_bytes()
+        return whole[:4096] + whole[-512:]      # its header and its footer: what tells it from the disk's own
+    return bytes(65536) + _footer(2, 65536)
+
+
+@pytest.mark.parametrize("name,fs_type", [("linux-ext4.img.gz", "ext"), ("fat32-test.img.gz", "fat"),
+                                          ("luks2.img.gz", None)])
+@pytest.mark.parametrize("kind,said", [("dmg", "an Apple disk image (DMG) ends"), ("dynamic", "a dynamic VHD ends"),
+                                       ("fixed", "a fixed VHD of 65536 bytes ends")])
+def test_a_disk_image_as_the_last_file_is_not_the_disk(env, capsys, name, fs_type, kind, said):
+    """Whole or partitioned, the disk was refused ("DMG: unreadable property list", "VHD: no dynamic disk header") or,
+    for a fixed VHD, read as only as long as that VHD."""
+    plain = _raw(env, name)
+    before = _rows(plain)
+    last = _last_file(kind, env)
+    with open(plain, "r+b") as fh:
+        fh.seek(-len(last), io.SEEK_END)
+        fh.write(last)
+    assert _rows(plain) == before and before[0][1] == fs_type
+    cli.main(["info", str(plain)])
+    out = capsys.readouterr().out
+    assert f"image:    disk image; {said} at the end of the image" in out
+    if kind == "fixed":
+        start, length = map(int, re.search(r"`cdexp read DISK (\d+) (\d+)`", out).groups())
+        assert plain.read_bytes()[start:start + length] == last
+
+
+def test_disk_images_themselves_are_as_they_were(env):
+    fixturecopy.unpack(FIXTURES / "linux-ext4.img.gz", env / "ext.img")
+    ext = (env / "ext.img").read_bytes()
+    (env / "fixed.vhd").write_bytes(ext + _footer(2, len(ext)))
+    fixturecopy.unpack(FIXTURES / "vhd-dynamic.vhd.xz", env / "d.vhd")
+    for path, said in ((env / "fixed.vhd", None), (env / "d.vhd", "VHD"), (FIXTURES / "dmg-hfs-zlib.dmg", "UDIF")):
+        disk = cli.open_any(str(path))
+        found = cli.image_format(disk)
+        assert (found is None) if said is None else (said in found and "ends at the end" not in found), path
+        disk.close()
+    assert _rows(env / "fixed.vhd")[0][:4] == ("0", "ext", 0, len(ext))
+
+
+def test_a_damaged_dmg_or_vhd_is_said_to_be_one_still(env):
+    """Nothing known starts the file, so the trailer is all there is to go by."""
+    fixturecopy.unpack(FIXTURES / "vhd-dynamic.vhd.xz", env / "d.vhd")
+    dmg, vhd = bytearray((FIXTURES / "dmg-hfs-zlib.dmg").read_bytes()), bytearray((env / "d.vhd").read_bytes())
+    at, = struct.unpack_from(">Q", dmg, len(dmg) - 512 + 0xD8)
+    dmg[at:at + 512] = bytes(512)
+    vhd[:2048] = bytes(2048)
+    for data, said in ((dmg, "DMG: "), (vhd, "VHD: no dynamic disk header")):
+        (env / "x.img").write_bytes(data)
+        with pytest.raises(SystemExit, match=said):
+            cli.open_any(str(env / "x.img"))
+
+
+def test_trailers_whose_numbers_are_not_to_be_believed():
+    for trailer in (b"koly" + b"\xff" * 508, b"koly" + bytes(508), b"conectix" + b"\xff" * 504,
+                    b"conectix" + bytes(504), _footer(2, (1 << 64) - 1), _footer(3, 0), _footer(4, 0)):
+        assert tail.foreign_trailer(io.BytesIO(bytes(4096) + trailer)) is None
+    nested = _footer(2, 512) * 4000         # each sector a footer: asked about once, not once inside another
+    assert tail.foreign_trailer(io.BytesIO(nested)) is None
+    assert tail.foreign_trailer(io.BytesIO(b"")) is None
+
+
 # -- what an earlier build kept --------------------------------------------------------------------------------------
 
 def _as_an_earlier_build(monkeypatch, run):
