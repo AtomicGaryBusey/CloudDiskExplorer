@@ -214,12 +214,13 @@ def test_a_listing_past_its_row_cap_still_gives_its_summary(tmp_path, monkeypatc
     assert any("more than 3 rows" in n for n in result.notes)
 
 
-def test_an_apt_history_line_past_the_cap_is_said_not_skipped():
+def test_an_apt_history_line_past_the_cap_is_said_not_skipped(monkeypatch):
     """The engineering review's D-433 (2026-12-15), a third part: apt_history skipped a line over MAX_APT_FIELD without
     a word, the packages it named missing from the listing. It is a row of its own now, saying so."""
     from cdexp import packages
 
     long_list = ", ".join(f"pkg{n}:amd64 (1.0)" for n in range(5000))
+    monkeypatch.setattr(packages, "MAX_APT_FIELD", 64 << 10)
     text = f"Start-Date: 2026-01-02  03:04:05\nCommandline: apt install many\nInstall: {long_list}\n"
     assert len(long_list) > packages.MAX_APT_FIELD
     rows = list(packages.apt_history(text, None, set()))
@@ -373,3 +374,11 @@ def test_apts_failed_cut_short_and_disappeared_runs():
         ("disappeared", "f", None, "3", None, None), ("upgrade", "i", "1", "2", None, None)]
     assert told == ["2 package name(s) not in apt's form, not read"]
     assert rows[-1]["time_local"] == "2026-01-02T05:00:00"
+
+
+def test_a_release_upgrades_long_list_is_read():
+    """A real apt history had a line of 85,221 characters: over the 65,536 read, so none of its packages was listed."""
+    names = ", ".join(f"package-{n}:amd64 (1.2.3-4ubuntu{n}, 1.2.4-1ubuntu{n})" for n in range(5000))
+    rows = list(packages.apt_history(f"Start-Date: 2026-01-02  03:04:05\nUpgrade: {names}\n", None, set(), told := []))
+    assert len(names) > 200_000 and len(rows) == 5000 and told == []
+    assert (rows[-1]["package"], rows[-1]["version"]) == ("package-4999", "1.2.4-1ubuntu4999")

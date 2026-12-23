@@ -29,7 +29,7 @@ MAX_HEADER_ENTRIES = 4096
 # Tokens that cannot overlap (a package name holds no ":", spaces or brackets), so a line that does not match
 # fails at once instead of backtracking; and no line longer than MAX_LINE is matched at all
 MAX_LINE = 4096
-MAX_APT_FIELD = 64 << 10        # characters of an apt history field read (a long Install: list still fits)
+MAX_APT_FIELD = 4 << 20         # characters of an apt history field read: a real one took 85,221
 DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge|disappear) ([^\s:]+)(?::([^\s:]+))? "
                        r"(\S+) (\S+)\s*$")
 DPKG_FORM = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (?!(?:install|upgrade|remove|purge|disappear) )[a-z]")
