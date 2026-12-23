@@ -1310,7 +1310,8 @@ def test_tables_not_looked_for_in_free_space_are_named(tmp_path):
     data = path.read_bytes()
     said = "deleted rows of sqlite_sequence, by name and columns SQLite's own, are looked for on pages in use"
     root = data.find(b"tablesqlite_sequencesqlite_sequence") + len(b"tablesqlite_sequencesqlite_sequence")
-    for held in (data, data[:root] + b"\x7f" + data[root + 1:]):           # in use, and reached by no table
+    dropped = data[:103] + bytes(2) + data[105:]            # no schema record in use: its text is left in free space
+    for held in (data, data[:root] + b"\x7f" + data[root + 1:], dropped):   # in use, reached by no table, dropped
         notes: list = []
         sqlitecarve.read(held, None, "a.db", notes)
         assert sum(said in n for n in notes) == 1, notes
