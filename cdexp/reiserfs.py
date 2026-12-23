@@ -365,7 +365,7 @@ class ReiserFS:
                         link = None
                         if kind == "symlink":
                             try:
-                                link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                                link = self._read(child, entry.size, 4096).decode("utf-8", "backslashreplace")
                             except ReiserError as exc:
                                 self.problems.append(f"{child_path}: link target not read: {exc}")
                         shared[child] = self._runs(child, entry.size), link
