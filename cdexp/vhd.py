@@ -102,7 +102,8 @@ def _checksum_ok(raw: bytes, at: int) -> bool:
 
 
 def sparse_type(fh) -> int | None:
-    """DYNAMIC or DIFFERENCING if the file ends in a VHD footer of that type, else None."""
+    """DYNAMIC or DIFFERENCING if the file ends in a VHD footer of that type, or starts with the whole copy such a VHD
+    keeps there (a file cut short has lost its end: it was opened as a raw disk of the VHD's own bytes); else None."""
     try:
         fh.seek(0, io.SEEK_END)
         size = fh.tell()
@@ -110,11 +111,14 @@ def sparse_type(fh) -> int | None:
             return None
         fh.seek(size - FOOTER)
         footer = fh.read(FOOTER)
+        if footer[:8] != b"conectix":
+            fh.seek(0)
+            footer = fh.read(FOOTER)
+            if footer[:8] != b"conectix" or not _checksum_ok(footer, 64):
+                return None
     except RemoteError:
         raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
-        return None
-    if footer[:8] != b"conectix":
         return None
     kind, = struct.unpack_from(">I", footer, 60)
     if kind not in (DYNAMIC, DIFFERENCING):
@@ -132,14 +136,24 @@ class VhdDisk(io.RawIOBase):
         self.source = source
         self.search = tuple(search)   # folders to look for the parent in too (parents:)
         self.parent = None
+        self.footer_problem = ""
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
         self.file_size = fh.tell()
         footer = self._read(self.file_size - FOOTER, FOOTER)
-        if footer[:8] != b"conectix":
-            footer = self._read(0, FOOTER)          # the copy at the start, if the end was damaged
-            if footer[:8] != b"conectix":
+        self.footer_at_end = footer[:8] == b"conectix"
+        if not self.footer_at_end or not _checksum_ok(footer, 64):
+            copy = self._read(0, FOOTER)            # the copy at the start, if the end was damaged or cut off
+            if copy[:8] == b"conectix" and (not self.footer_at_end or _checksum_ok(copy, 64)):
+                footer = copy
+            elif not self.footer_at_end:
                 raise VhdError("no VHD footer (conectix)")
+            else:
+                copy = None
+            self.footer_problem = ("; no footer at the end of the file (cut short, or damaged): read from the copy at "
+                                   "its start, and a block past the end is an error" if not self.footer_at_end else
+                                   "; the footer at the end fails its checksum: read from the copy at its start"
+                                   if copy else "")
         self.footer_checksum_ok = _checksum_ok(footer, 64)
         header_offset, = struct.unpack_from(">Q", footer, 16)
         self.size, = struct.unpack_from(">Q", footer, 48)
@@ -330,7 +344,7 @@ class VhdDisk(io.RawIOBase):
         bad = [n for n, ok in (("footer", self.footer_checksum_ok), ("header", self.header_checksum_ok)) if not ok]
         return (f"VHD, {self.kind()}, {self.size / 2**30:.2f} GiB, {self.block_size >> 10} KiB blocks"
                 + (f", {depth} parent{'s' if depth > 1 else ''}" if depth else "")
-                + (f"; {' and '.join(bad)} checksum wrong" if bad else ""))
+                + (f"; {' and '.join(bad)} checksum wrong" if bad else "") + self.footer_problem)
 
     def close(self):
         try:

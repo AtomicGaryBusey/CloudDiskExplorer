@@ -206,8 +206,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 
 #### VHD and VHDX
 
-A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so) is opened as the disk
-inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
+A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
+start where the end was cut off, which `info` says) is opened as the disk inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
 written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
 the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
 
