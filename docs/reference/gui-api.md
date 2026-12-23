@@ -1596,8 +1596,11 @@ each must be 1-64 characters of letters, digits, `_`, `.`, `@`, `+` or `-` (`400
   machine's AWS configuration; an empty list when boto3 is not installed).
 - `GET /api/aws/identity?profile=&region=`: `{"account", "arn", "profile", "region"}`.
 - `GET /api/aws/resources?profile=&region=`: `{"region", "resources": [{"kind": "volume"|"snapshot", "id",
-  "name" (Name tag), "sizeGb", "state", "encrypted", "instance", "instance_name", ...}]}`; volumes add
-  `zone`, snapshots `volume`, `started`, `description`, `created_by_cdexp`.
+  "name" (Name tag), "sizeGb", "state", "encrypted", "kms_key", "warning", "instance", "instance_name", ...}]}`; volumes add
+  `zone`, snapshots `volume`, `started`, `description`, `created_by_cdexp`, `shared`, `owner`. `kms_key` is the ARN AWS
+  gives, or null. `warning` is null unless `encrypted`: a sentence that says EBS decrypts at rest if the sign-in may use
+  the key (not known from the listing), that a shared snapshot's key has to be shared too, and that BitLocker or LUKS
+  inside the guest is separate and not listed.
 - `GET /api/aws/opened`: `{"NAME": {"snapshot", "region", "profile", "created_by_cdexp"}}`.
 - `POST /api/aws/open` `{"target", "name", "snapshot": bool, "region", "profile"}`: `202 {"job": Job}`
   (kind `aws`). `target` is a snapshot or volume ID or Name tag; `snapshot` must be `true` for a volume

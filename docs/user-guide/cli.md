@@ -7155,7 +7155,14 @@ cdexp aws disks [--profile PROFILE] [--region REGION]
 # region eu-west-1
 volume   vol-0c3d5e7f9a1b2c4d6    app01-root                      30G in-use     encrypted instance=i-0f1e2d3c4b5a69788 (app01)
 snapshot snap-0a1b2c3d4e5f60718   app01-root-case42               30G completed  encrypted from=vol-0c3d5e7f9a1b2c4d6 instance=i-0f1e2d3c4b5a69788 (app01)
+# encrypted: at rest, with a KMS key. EBS decrypts it as it is read, if this sign-in may use its KMS key (kms:Decrypt); the listing does not say whether it may.
+# BitLocker or LUKS set up inside the guest is separate, and AWS does not list it: once open, `cdexp info` shows it and `cdexp unlock` takes its key.
 ```
+
+`encrypted` is EBS encryption at rest, with a KMS key. The two lines under the list are printed when anything in it
+is encrypted. An encrypted snapshot that another account shared also has a `!` line: its key has to be shared
+too. `aws open` names the key (its ARN) before it reads anything. Nothing here asks KMS, so no extra permission is
+needed, and whether the key is AWS's or a customer's is not said.
 
 ### aws open
 

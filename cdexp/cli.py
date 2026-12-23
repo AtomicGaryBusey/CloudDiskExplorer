@@ -6818,7 +6818,8 @@ def cmd_aws_disks(args):
 
     region = aws.session_region(args.region, args.profile)
     _out(f"# region {region}")
-    for r in aws.resources(region, args.profile):
+    found = aws.resources(region, args.profile)
+    for r in found:
         where = f"instance={r['instance']}" + (f" ({r['instance_name']})" if r["instance_name"] else "") \
             if r["instance"] else ""
         if r["kind"] == "snapshot" and r["volume"]:
@@ -6827,6 +6828,11 @@ def cmd_aws_disks(args):
             where = f"shared-by={r.get('owner') or '?'} " + where
         _out(f"{r['kind']:8} {r['id']:<24} {(r['name'] or '-'):<28} {r['sizeGb']:>5}G {r['state']:<10} "
               f"{'encrypted ' if r['encrypted'] else ''}{where}".rstrip())
+        if r["encrypted"] and r.get("shared"):
+            _out(f"         ! {aws.SHARED_KEY}")
+    if any(r["encrypted"] for r in found):      # once: with encryption by default on, every row is encrypted
+        _out(f"# encrypted: at rest, with a KMS key. {aws.AT_REST}.")
+        _out(f"# {aws.IN_GUEST}.")
 
 
 @_aws
@@ -6846,6 +6852,9 @@ def aws_open(target_name: str, name: str, snapshot: bool, region: str | None, pr
     if not region:
         raise SystemExit("no AWS region: pass --region, or set one for the profile")
     target = aws.find(target_name, region, profile)
+    warning = aws.readability_warning(target)
+    if warning:
+        log(f"note: {target['id']} is {warning}")
     created = False
     if target["kind"] == "volume":
         if not snapshot:

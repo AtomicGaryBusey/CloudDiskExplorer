@@ -716,7 +716,9 @@ stores no credentials.
   start time. When the sign-in is missing or expired, the error says to run
   `aws login --profile PROFILE` in a terminal, then refresh.
   Snapshots another account shared with this one are listed too, marked "shared by ACCOUNT"; public
-  snapshots are not.
+  snapshots are not. "encrypted" is EBS encryption at rest, with a KMS key: the snapshot reads as usual if the
+  sign-in may use the key (`kms:Decrypt`). BitLocker or LUKS inside the guest is separate, is not in the list, and
+  is unlocked after opening.
 - **Open…** (`aws open`): a name. A snapshot is saved as an `ebs://` source, read block by block with
   the EBS direct APIs; snapshots that are not `completed` cannot be opened. A volume can be opened only
   by ticking **Create a snapshot first**, which writes to your AWS account (a snapshot tagged

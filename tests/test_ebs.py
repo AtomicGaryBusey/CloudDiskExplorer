@@ -419,3 +419,58 @@ def test_a_shared_snapshot_opens_by_its_id_only_and_its_owner_is_recorded(monkey
     where = placement.of("theirs", cli._load_sources()["theirs"])
     assert where["shared"] is True and where["owner"] == "222222222222" and where["account"] == "111111111111"
     assert any("shared with this account by 222222222222" in line for line in said)
+
+
+KEY = "arn:aws:kms:us-east-2:222222222222:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+
+def test_the_listing_says_what_encryption_at_rest_means_for_reading(monkeypatch, capsys):
+    """An encrypted volume or snapshot is listed with its key and what reading it takes; what AWS does not say (whether
+    this sign-in may use the key, a key it left out) is said as not known; an unencrypted one gets no note."""
+    from types import SimpleNamespace
+
+    from cdexp import aws, cli
+
+    def snap(sid, owner, **more):
+        return {"SnapshotId": sid, "OwnerId": owner, "VolumeSize": 8, "State": "completed", **more}
+
+    own = [snap("snap-plain", "111111111111", Encrypted=False), snap("snap-nokey", "111111111111", Encrypted=True)]
+    restorable = [snap("snap-theirs", "222222222222", Encrypted=True, KmsKeyId=KEY)]
+    volume = {"VolumeId": "vol-1", "Size": 8, "AvailabilityZone": "us-east-2a", "State": "available", "Encrypted": True,
+              "KmsKeyId": KEY}
+
+    def paginate(operation):
+        return SimpleNamespace(paginate=lambda **kw: [
+            {"Volumes": [volume]} if operation == "describe_volumes" else
+            {"Snapshots": own if "OwnerIds" in kw else restorable}])
+
+    # nothing but the two describe calls is stubbed: a call to KMS would fail here
+    monkeypatch.setattr(aws, "ec2", lambda region, profile: SimpleNamespace(get_paginator=paginate))
+    monkeypatch.setattr(aws, "session_region", lambda region, profile: "us-east-2")
+    rows = {r["id"]: r for r in aws.resources("us-east-2", None)}
+    assert rows["snap-plain"]["warning"] is None and rows["snap-plain"]["kms_key"] is None
+    assert rows["vol-1"]["kms_key"] == KEY and KEY in rows["vol-1"]["warning"]
+    assert "does not say whether it may" in rows["vol-1"]["warning"] and "cdexp unlock" in rows["vol-1"]["warning"]
+    assert "shared" not in rows["vol-1"]["warning"] and "has to be shared too" in rows["snap-theirs"]["warning"]
+    assert "does not name" in rows["snap-nokey"]["warning"]
+
+    args = SimpleNamespace(region=None, profile=None)
+    cli.cmd_aws_disks(args)
+    out = capsys.readouterr().out
+    assert out.count("kms:Decrypt") == 1 and out.count("cdexp unlock") == 1      # once, not on every row
+    lines = out.splitlines()
+    marked = [i for i, line in enumerate(lines) if line.startswith("         ! ")]
+    assert len(marked) == 1 and "snap-theirs" in lines[marked[0] - 1]
+    own[:], restorable[:], volume["Encrypted"] = own[:1], [], False
+    cli.cmd_aws_disks(args)
+    assert "KMS" not in capsys.readouterr().out
+
+
+def test_opening_an_encrypted_snapshot_names_its_key(fake_aws, monkeypatch):
+    from cdexp import aws, cli
+
+    row = {**aws.find("snap-9", None, None), "encrypted": True, "kms_key": KEY}
+    monkeypatch.setattr(aws, "find", lambda *a: row)
+    said = []
+    cli.aws_open("snap-9", "old", False, None, None, said.append)
+    assert any(KEY in line and line.startswith("note: snap-9") for line in said)
