@@ -145,6 +145,57 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261223b: e5db1399 (named 2026-12-23, tag object `TAGOBJ`)
+
+The twenty-fifth named build, the second of its day, named on my own judgment under the owner's standing word of
+2026-12-19: every build since 2026-10-23 can list `sqlite` rows under the wrong table. 42 commits after
+`stable-20261223`:
+
+- **Fixed, can affect results:** `sqlite` gave a row in use to the first table whose columns it fitted, so rows of two
+  tables with the same columns (messages sent and received, say) all came back under one name. **Check the `table` of
+  any row relied on from an earlier build where the database has such tables.** It also left out rows in use that were
+  written before a column was added to their table, or whose value has a type the column does not declare.
+  `google-drive` and `packages` use the same reader.
+- **Fixed, can affect results:** `--clock-corrected` on `evtx`, `prefetch` and `browser-history` ended with an error at a
+  time outside the years 1 to 9999, and a row whose second time had a note lacked the warning on its first. An
+  analysis given a PATH that is a symbolic link passed it by with no word.
+- **Fixed:** `browser-history`'s `host` of a browser's own page was a drive letter.
+- **Added:** `sqlite` reads `WITHOUT ROWID` tables and SQLite's own, and says which tables it did not read; how many
+  clusters of a deleted file are in use again, beside its copy, download and hashes (NTFS, FAT, exFAT); `url_kind` in
+  `browser-history`; `time_estimated`; `--clock-corrected` for `reg`, `lnk` and `journal`; `generation` in `ext-deleted`.
+- **Changed:** `persistence` lists the web scripts of all web roots newest change first; `cdexp-manifest.csv` has two
+  more columns, last.
+
+Commit `e5db1399fc9504243400faa27b9869cfebde31b5`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 5,151 passed, 0 failed, 0 errors, 48 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 674 of 674 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 40 min |
+| Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 5,141 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261223`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261223`'s | 674 of 674 | 3.11.18, 3.12.10, 3.13.14 and 3.14.6: 190 passed each; both installs passed | 79 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 5` | 5,148 passed, 0 failed, 0 errors, 51 skipped (the same as `stable-20261223`'s run, by reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261223`'s | 674 of 674 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 32 min |
+| Windows 11 ARM64 (the RTX Spark laptop) | 2 | `tools/ci.py run`, with Postgres | 5,144 passed, 0 failed, 0 errors, 47 skipped (the same as `stable-20261223`'s run, by reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261223`'s | 674 of 674 | 3.11.18, 3.12.16, 3.13.18 and 3.14.10, 191 passed each; both installs passed | 92 min |
+
+The MCP server's session also compared it with `stable-20261222d` on six past cases: the listings of every volume and
+the hashes of 9,556 files (up to 1 MiB) are identical, and every other difference it found is a change named above or in
+`stable-20261223`. Calls with options other than a path were compared only in part.
+
+Known in it, fixed on `main` after it:
+
+- `sqlite` finds few deleted rows of a table that has had columns added, where they were written before that: their
+  absence does not show that there were none (`ae06d88a` to `e780f436`).
+- `journal --exclude FOLDER` still lists the delete records of files that Windows 10 and later deleted from that folder
+  (`5049fb09`). To leave them out by hand, keep every row whose `path_before_delete` is empty, then of the others drop
+  those that name the folder: a filter that drops empty cells would drop nearly all rows.
+
+Known in it and in every earlier build, found after its runs:
+
+- **A ZIP near the end of an image with no partition table hides its file system:** when the last 64 KiB hold the end of
+  a ZIP, DOCX, XLSX or JAR, live or deleted, `info` lists only a zip archive. **If a USB stick's or a volume's image opens
+  as a zip archive, open volume `at:0` as well** (`cdexp ls DISK / -v at:0`). Disks with partitions look unaffected from
+  the code; that has not been tested. The fix is being written.
+- `logins`, `system` and `text-logs` misread `wtmp`, `btmp`, `utmp` and `lastlog` of 64-bit ARM Linux, with no warning:
+  most records come out empty or with a made-up type. Read those files with the system's own `last` until the fix.
+
 ### stable-20261223: 98790e39 (named 2026-12-23, tag object `6182c2a0`)
 
 The twenty-fourth named build, named on my own judgment under the owner's standing word of 2026-12-19:
