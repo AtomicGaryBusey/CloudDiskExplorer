@@ -46,6 +46,12 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### The Explorer tree and the systemd journal in the browser (2026-12-23)
+
+- **Added:** the systemd journal is in the Analyze menu, under Linux, with the command's options.
+- **Fixed:** Enter on a disk or a volume in the Explorer tree opens its tab, as a click does.
+- **Fixed:** a menu entry in the Explorer tree no longer also clicks its row: "Open in new tab" on a volume opened two tabs.
+
 ### Command output and the documentation's examples (2026-12-23)
 
 - **Fixed:** on Windows, piping cdexp into a program that stops reading early (`| head`, `| Select-Object -First`) ends quietly.

@@ -256,6 +256,7 @@ export type AnalysisKind =
   | "logins"
   | "pcap"
   | "text-logs"
+  | "systemd-journal"
   | "zipscan"
   | "search-index"
   | "srum"

@@ -17,8 +17,8 @@ and an order.
   Done 2026-12-22.
 - [x] (done 2026-12-23) Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
 - [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
-- [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
-- [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [x] (done 2026-12-23) Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
+- [x] (done 2026-12-23) Explorer tree: a volume's "Open in new tab" opens two tabs.
 - [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
   decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
 - [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
@@ -30,7 +30,7 @@ and an order.
 - [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
 - [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
-- [ ] `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
+- [ ] (done 2026-12-23) `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 
