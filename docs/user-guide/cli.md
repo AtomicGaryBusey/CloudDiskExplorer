@@ -2064,6 +2064,14 @@ An EMDMgmt volume left without a device takes its mount's (`paired_by` begins `s
 has its `device_serial` and `tied_by`. Windows 10 names a volume of an MBR disk by the signature and the partition's
 offset, `{b41f7a44-0000-0000-0000-300300000000}`: `volume_guid_is` says so, and the drive letter is matched by them.
 
+Cheap devices share serial numbers, so a serial alone does not name a device where several have it. A record that names
+one is matched by its class too (vendor, product and revision; `usbstor`), and gives its key as `device_key`. A record
+nothing tells apart has no `device_key`: `device_candidates` lists the key of each device it may be, and a note names the
+devices that share a serial. The USB IDs (`vid`, `pid`) are those of the `Enum\USB` key with the device's serial; where
+several have it, the one with the device's `ContainerID`, which Windows 7 and later give to every key of one device, and
+where that does not tell either, `usb_candidates` lists them. A `MountedDevices` value cdexp cannot decode (kind `unknown`) is never
+taken for another value's volume.
+
 A volume recorded by MBR disk signature is proven to be its device's by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
 4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
@@ -2081,15 +2089,15 @@ In `--json` (and the API's `found`), a finding has `artifact` (the SYSTEM hive),
 Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vid`, `pid`, `serial`,
 `serial_from_device`, `friendly_name`, `installed`, `first_installed`, `last_arrival`, `last_removal`,
 `setupapi_first_install_local`, and where the log read is XP's also `setupapi_log` (`setupapi.log`),
-`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path). Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
-`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `device_key` (the device of that serial),
+`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path); `usb_candidates`. Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
+`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `usbstor`, `device_key`, `device_candidates`,
 `volume_guid`, `drive_letter`, `device_serial`, `tied_by`, `candidates` and `this_disk_volume`. Each volume name:
-`this_disk_volume`, `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
+`this_disk_volume`, `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`, `device_key`, `device_candidates`, `usbstor`,
 `paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,
 `drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `mount_paired_by`). Each portable device: `key`,
-`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `device_key` and
+`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `usbstor`, `device_key`, `device_candidates` and
 its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `volume_guid_is`,
-`share`, `drive_letter`, `device_serial` and `tied_by`.
+`share`, `drive_letter`, `device_serial`, `device_key`, `device_candidates` and `tied_by`.
 
 **macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
 

@@ -449,7 +449,7 @@ def test_windows_xps_parent_id_prefix_names_the_device():
     other = _device("X") | {"parent_id_prefix": "7&326659cd&01"}
     first = dict(value)
     assert _tie([first], [stick, other]) == [("0123", [])] and first["tied_by"].startswith("recorded")
-    assert _tie([dict(value)], [stick, dict(stick, serial="other")])[0][0] is None
+    assert _tie([dict(value)], [stick, dict(stick, serial="other", key="k2")])[0][0] is None
 
 
 def _boot(kind, serial):
@@ -535,3 +535,99 @@ def test_a_volume_guid_made_of_the_signature_and_offset_is_read():
     names = [_volume("HDD", 9000 * S)]                       # and an EMDMgmt volume mounted under such a GUID
     usb.pair_volumes(names, [], [], [{"volume_guid": guid, "user": "u", "written": 9000 * S}], mounted)
     assert (names[0]["disk_signature"], names[0]["partition_offset"]) == ("b41f7a44", 53477376)
+
+
+def _two_with_one_serial(containers=False):
+    """The MCP server's round of 2026-12-23: two sticks with one serial number, as cheap ones have, and E: the second's."""
+    system = hw.Key("SYSTEM")
+    system.key("Select").value("Current", hw.REG_DWORD, 1)
+    enum = system.key("ControlSet001").key("Enum")
+    storage, nodes = enum.key("USBSTOR"), enum.key("USB")
+    for n, (name, ids) in enumerate((("Ven_Kingston&Prod_DT&Rev_1", "VID_0951&PID_1666"),
+                                     ("Ven_Generic&Prod_Flash&Rev_1", "VID_058F&PID_6387"))):
+        stor = storage.key(f"Disk&{name}").key("0123456789&0").value("FriendlyName", hw.REG_SZ, name)
+        node = nodes.key(ids).key("0123456789")
+        if containers:
+            for key in (stor, node):
+                key.value("ContainerID", hw.REG_SZ, f"{{0000000{n}-3dcc-5a21-a9bc-b9311fd83c43}}")
+    path = f"USBSTOR#Disk&Ven_Generic&Prod_Flash&Rev_1#0123456789&0#{INTERFACE}"
+    system.key("MountedDevices").value("\\DosDevices\\E:", hw.REG_BINARY, f"\\??\\{path}".encode("utf-16-le")) \
+        .value(f"\\??\\Volume{GUID}", hw.REG_BINARY, f"\\??\\{path}".encode("utf-16-le"))
+    software = hw.Key("SOFTWARE")
+    devices = software.key("Microsoft").key("Windows Portable Devices").key("Devices")
+    devices.key(f"SWD#WPDBUSENUM#_??_{path.upper()}").value("FriendlyName", hw.REG_SZ, "STICK")
+    software.key("Microsoft").key("Windows NT").key("CurrentVersion").key("EMDMgmt") \
+        .key(f"_??_{path}STICK_1551191358")
+    ntuser = hw.Key("NTUSER")
+    ntuser.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("MountPoints2") \
+        .key(GUID)
+    hives = [registry.open_hive(hw.hive(h))[0] for h in (system, software, ntuser)]
+    return usb.summary(hives[0], hives[1], [("u", hives[2])], None)
+
+
+def test_two_devices_with_one_serial_are_told_apart():
+    """Both took the first one's USB IDs, and E:, which names the second, took the first's device_key, with no note."""
+    found = _two_with_one_serial()
+    first, second = found["devices"]
+    generic = next(d["key"] for d in (first, second) if "Generic" in d["key"])
+    for record in (*found["mounted"], *found["portable_devices"], *found["volume_names"], *found["mount_points"]):
+        assert (record["device_key"], record["device_candidates"]) == (generic, []), record
+    for d in (first, second):                         # nothing here says which IDs are whose: both are named
+        assert (d["vid"], d["pid"], d["usb_candidates"]) == (None, None, ["058F:6387", "0951:1666"])
+    assert any("2 devices have the serial number 0123456789" in n for n in found["notes"])
+    text = "\n".join(cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
+                                                                               "applied": 0, "notes": []}, **found}))
+    assert "serial 0123456789, USB one of 058F:6387, 0951:1666" in text
+    assert "which it was" not in text
+    found["portable_devices"][0].update(device_key=None, device_candidates=["a", "b"])
+    assert any("STICK" in line and "[2 listed device(s) have this serial: which it was is not known]" in line
+               for line in cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
+                                             "applied": 0, "notes": []}, **found}))
+    # Windows gives a device's USB key and its USBSTOR key one ContainerID (all four devices of two real images)
+    assert {(d["vendor"], d["vid"], d["pid"]) for d in _two_with_one_serial(True)["devices"]} == {
+        ("Kingston", "0951", "1666"), ("Generic", "058F", "6387")}
+
+
+def test_a_record_that_names_no_device_there_names_the_candidates():
+    system, software, ntuser = _hives()
+    found = usb.summary(system, software, [], None)
+    keys = [d["key"] for d in found["devices"]]
+    look = usb.Named(found["devices"])
+    assert look.find("disk&ven_sandisk&prod_cruzer_fit&rev_2.01\\4c530012550531106501&0", "4C530012550531106501") == (
+        keys[0], [])
+    assert look.find("Disk&Ven_Other\\4C530012550531106501&0", "4C530012550531106501") == (None, [keys[0]])
+    assert look.find(None, "4C530012550531106501") == (keys[0], []) and look.find(None, None) == (None, [])
+    twice = usb.Named(found["devices"] + [dict(found["devices"][0], key="other", **{"class": "c"})])
+    assert twice.find(None, "4C530012550531106501") == (None, [keys[0], "other"])
+
+
+def test_ties_keep_devices_with_one_serial_apart():
+    a, b = _device("S", key_written=1000 * S) | {"key": "a"}, _device("S", key_written=1001 * S) | {"key": "b"}
+    c = _device("C", last_arrival=9000 * S)
+    one = [_mbr("1", 1, guid="{a}")]
+    assert _tie(one, [a, b], [("{a}", 1000 * S)]) == [(None, ["S"])]                      # near both: neither
+    assert (one[0]["device_key"], one[0]["device_candidates"]) == (None, ["a", "b"])
+    one = [_mbr("1", 1, guid="{a}"), _mbr("2", 1)]
+    b["key_written"] = 5000 * S
+    assert _tie(one, [a, b, c], [("{a}", 1000 * S)]) == [("S", []), (None, [])]           # b is still free: two left
+    assert one[0]["device_key"] == "a"
+    names = [_volume("X", 1000 * S)]
+    usb.pair_volumes(names, [a, dict(b, first_installed=1000 * S), dict(a, key="d", first_installed=1000 * S)], [], [], [])
+    assert (names[0]["device_serial"], names[0]["candidates"], names[0]["device_candidates"]) == (None, ["S"], ["b", "d"])
+    assert "2 devices" in names[0]["unpaired"]
+
+
+def test_values_that_say_nothing_are_not_one_volume():
+    """Two MountedDevices values cdexp cannot decode had one signature of nothing: a user's mount of the one took the
+    other's drive letter."""
+    system = hw.Key("SYSTEM")
+    system.key("Select").value("Current", hw.REG_DWORD, 1)
+    system.key("MountedDevices").value("\\DosDevices\\T:", hw.REG_BINARY, b"TrueCryptVolumeT") \
+        .value(f"\\??\\Volume{GUID}", hw.REG_BINARY, b"VeraCryptVolumeX")
+    ntuser = hw.Key("NTUSER")
+    ntuser.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("MountPoints2") \
+        .key(GUID)
+    system, ntuser = (registry.open_hive(hw.hive(h))[0] for h in (system, ntuser))
+    found = usb.summary(system, None, [("u", ntuser)], None)
+    assert [m["kind"] for m in found["mounted"]] == ["unknown", "unknown"]
+    assert found["mount_points"][0]["drive_letter"] is None

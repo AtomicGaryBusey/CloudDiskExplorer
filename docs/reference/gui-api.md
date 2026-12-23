@@ -1013,7 +1013,7 @@ them (feature `usb`). Response `200`: `{"volume", "fs_type", "found": [FINDING, 
 On a macOS volume with no Windows `found` is empty: macOS keeps no registry of the USB devices it saw (`cdexp usb` says to look in the unified logs).
 
 - `devices`: `{"key", "class", "type", "vendor", "product", "revision", "serial", "serial_from_device",
-  "friendly_name", "parent_id_prefix", "vid", "pid", "key_written", "installed", "first_installed", "last_arrival",
+  "friendly_name", "parent_id_prefix", "vid", "pid", "usb_candidates", "key_written", "installed", "first_installed", "last_arrival",
   "last_removal", "setupapi_first_install_local"}` (times ns since 1970 UTC, or `null`; the setupapi time is local,
   `"2015-03-24 09:58:32.859"`). Where the log read is Windows XP's `setupapi.log`
   ([what is and is not read](../user-guide/cli.md#usb); checked on one real XP log, which has no USB storage device), each device also has
@@ -1021,10 +1021,10 @@ On a macOS volume with no Windows `found` is empty: macOS keeps no registry of t
   `"no success line"` or `null`), its times have no fraction, and `setupapi_first_install_local` is the first
   install the log both still holds and says finished.
 - `mounted`: `{"name", "drive_letter", "volume_guid", "kind": "mbr" | "gpt" | "device" | "unknown", "disk_signature",
-  "partition_offset", "partition_guid", "device", "serial", "device_key", "device_serial", "tied_by", "candidates",
+  "partition_offset", "partition_guid", "device", "serial", "usbstor", "device_key", "device_candidates", "device_serial", "tied_by", "candidates",
   "this_disk_volume"}` (fields as the kind gives them): `tied_by` says how the value's USB device (`device_serial`) is
   known, or that the value is the examined disk's own (`this_disk_volume`, its volume); `candidates` when it is not.
-- `volume_names`: `{"key", "label", "volume_serial", "device_serial", "written", "paired_by", "candidates",
+- `volume_names`: `{"key", "label", "volume_serial", "device_serial", "usbstor", "device_key", "device_candidates", "written", "paired_by", "candidates",
   "volume_guid", "drive_letter", "disk_signature", "partition_offset", "mounted_by", "unpaired", "label_shared_with",
   "this_disk_volume"}`
   (`label_shared_with`: the other serial numbers this label has, or `null`): `paired_by` says how
@@ -1032,10 +1032,14 @@ On a macOS volume with no Windows `found` is empty: macOS keeps no registry of t
   `null`; `candidates` the devices it may be when more than one fits; the mount fields come from a MountPoints2 key
   written within 5 s (feature `usb-pairing`).
 - `portable_devices`: `{"key", "friendly_name", "kind": "volume" | "device (MTP)" | "unknown", "device_serial",
-  "vid", "pid", "written", "device_key"}`, and for an MTP device `usb_key`, `device_description`, `installed`,
+  "vid", "pid", "written", "usbstor", "device_key", "device_candidates"}`, and for an MTP device `usb_key`, `device_description`, `installed`,
   `first_installed`, `last_arrival`, `last_removal` (feature `usb-pairing`).
 - `mount_points`: `{"user", "key", "volume_guid", "volume_guid_is", "share", "drive_letter", "written", "device_serial",
-  "tied_by"}` (`volume_guid_is`: what a GUID made of an MBR signature and an offset, or of a GPT partition's GUID, names).
+  "device_key", "device_candidates", "tied_by"}` (`volume_guid_is`: what a GUID made of an MBR signature and an offset, or of a GPT partition's GUID, names).
+
+In all of these `device_key` is the listed device's key, or `null` where several devices have the record's serial number
+and nothing tells them apart: `device_candidates` then has each one's key. `usb_candidates` has the `"VID:PID"` a device may
+have where its `vid` and `pid` are `null` for the same reason.
 
 ### GET /api/disks/{disk}/volumes/{label}/registry
 

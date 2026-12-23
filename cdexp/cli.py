@@ -4418,7 +4418,8 @@ def usb_lines(finding: dict) -> list[str]:
     lines.append(f"devices:         {len(finding['devices'])} (Enum\\USBSTOR, control set {finding['control_set']})")
     for d in finding["devices"]:
         name = " ".join(_printable(p) for p in (d["vendor"], d["product"], d["revision"]) if p) or _printable(d["class"])
-        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else ""
+        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else f", USB one of {', '.join(d['usb_candidates'])}" \
+            if d.get("usb_candidates") else ""
         serial = _printable(d["serial"]) + ("" if d["serial_from_device"] else " (made by Windows: the device has none)")
         lines.append(f"  {name}  serial {serial}{ids}")
         if d["friendly_name"]:
@@ -4435,6 +4436,12 @@ def usb_lines(finding: dict) -> list[str]:
             lines.append(f"    setupapi:        {d['setupapi_unfinished_local']} (local time, an install of it in "
                          f"setupapi.log not shown to have finished: {d['setupapi_unfinished']})")
         lines.append(f"    key:             {_printable(d['key'])} (written {_time(d['key_written'])})")
+    def which(record):
+        """What to say of a record whose serial number does not tell which listed device it means."""
+        keys = record.get("device_candidates") or ()
+        return f"  [{len(keys)} listed device(s) have this serial: which it was is not known]" \
+            if record.get("device_serial") and keys else ""
+
     for m in finding["mounted"]:
         what = {"mbr": lambda: f"MBR disk signature {m['disk_signature']}, partition at byte {m['partition_offset']}",
                 "gpt": lambda: f"GPT partition {m['partition_guid']}",
@@ -4444,12 +4451,12 @@ def usb_lines(finding: dict) -> list[str]:
         if m.get("tied_by"):
             tied = m.get("device_serial") or ("one of " if len(m.get("candidates") or ()) > 1 else "") + ", ".join(
                 m.get("candidates") or ()) or ("this disk" if m.get("this_disk_volume") is not None else "-")
-            lines.append(f"  device:        {_printable(tied)} ({_printable(m['tied_by'])})")
+            lines.append(f"  device:        {_printable(tied)} ({_printable(m['tied_by'])}){which(m)}")
     for v in finding["volume_names"]:
         lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
                      f"(EMDMgmt, written {_time(v['written'])})")
         if v.get("device_serial"):
-            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])})")
+            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])}){which(v)}")
         elif v.get("candidates"):
             lines.append(f"  device:        {'one of' if len(v['candidates']) > 1 else 'perhaps'} {', '.join(_printable(c) for c in v['candidates'])}")
         if not v.get("device_serial") and v.get("unpaired"):
@@ -4465,7 +4472,7 @@ def usb_lines(finding: dict) -> list[str]:
     for p in finding.get("portable_devices", []):
         ids = f", USB {p['vid']}:{p['pid']}" if p.get("vid") else ""
         lines.append(f"portable device: {_printable(p['friendly_name'] or '-')}  ({p['kind']}, serial "
-                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])})")
+                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])}){which(p)}")
         if p.get("device_description"):
             lines.append(f"  name:          {_printable(p['device_description'])}")
         for field, label in (("first_installed", "first installed"), ("last_arrival", "last arrival"),
