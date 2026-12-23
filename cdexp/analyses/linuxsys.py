@@ -10,6 +10,8 @@ from .. import bounded
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from collections import Counter
 import calendar
 import collections
@@ -20,6 +22,10 @@ import json
 import types
 import uuid
 from ..ops import (COLLAPSE_NUMBER, INSTALLS_COLUMNS, INSTALL_FILES_COLUMNS, LOGIN_COLUMNS, LOGIN_DEFAULT, LOGIN_EVENTS, LOGIN_FOLDERS, MAX_FAILED_PAIRS, MAX_GREP, MAX_MIRC_SESSIONS, MIRC_TOP_SPEAKERS, PERSISTENCE_COLUMNS, Result, SYSTEMD_JOURNAL_COLUMNS, TEXT_LOG_COLUMNS, TEXT_LOG_FOLDERS, TEXT_LOG_NAMES, _csv_line, _jsonl, _ns_text, _simple_result)
+
+
+INSTALLS_ELSEWHERE = "open the Data volume, or macOS as it boots"
+INSTALL_PLACES = ("/Library/Receipts", "/private/var/db/receipts", "/Library/Apple/System/Library/Receipts")
 
 
 def run_installs(session, opts, log) -> Result:
@@ -39,6 +45,7 @@ def run_installs(session, opts, log) -> Result:
         return b"".join(files.stream(session.volume, session.disk, row))
 
     notes, entries, receipts = [], [], []
+    strange, looked_at = [], 0          # property lists beside the receipts that are none; how many were read
     row = live(installs.HISTORY)
     if row is not None:
         try:
@@ -53,6 +60,8 @@ def run_installs(session, opts, log) -> Result:
                                   (found[0]["path"],)):
             if not r["name"].lower().endswith(".plist"):
                 continue
+            looked_at += 1
+            notes_before = len(notes)
             try:
                 got = installs.receipt(read(r, installs.MAX_RECEIPT))
             except Exception as exc:
@@ -60,6 +69,8 @@ def run_installs(session, opts, log) -> Result:
                 notes.append(f"{cli._printable(r['path'])}: not read: {cli._printable(str(exc)[:200])}")
             if got is not None:
                 receipts.append((got, r))
+            elif len(notes) == notes_before:
+                strange.append(f"{cli._printable(r['path'])}: no receipt in it")
     log(f"reading {len(entries)} install history entr(ies) and {len(receipts)} package receipt(s)")
 
     def bom_of(r):
@@ -81,7 +92,7 @@ def run_installs(session, opts, log) -> Result:
             return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
                          if not r["deleted"]), None)
 
-        return _install_files(session, receipts, patterns, bool(getattr(opts, "check", False)), bom_of, entry, log)
+        return _install_files(session, receipts, patterns, bool(getattr(opts, "check", False)), bom_of, entry, log, notes)
     boms = {}
     for _, r in receipts:       # the path count only: the entries are read again for --files
         bom_row, listed = bom_of(r)
@@ -128,10 +139,12 @@ def run_installs(session, opts, log) -> Result:
             result.notes.append("no install history or receipts found (open the Data volume, or macOS as it boots)")
         result.notes.extend(notes)
 
-    return _simple_result("installs", INSTALLS_COLUMNS, rows)
+    return norows.explained(session, _simple_result("installs", INSTALLS_COLUMNS, rows), lambda: [
+        Looked("install history and package receipts", (row is not None) + looked_at, notes + strange,
+               hint=INSTALLS_ELSEWHERE, places=INSTALL_PLACES)])
 
 
-def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Result:
+def _install_files(session, receipts, patterns, check, bom_of, entry, log, unread) -> Result:
     """`installs --files`: each path the bills of materials of the matching packages list, compared with the volume:
     whether it is there, and how it differs (kind, size, modification time, link target; with `check`, a file's
     checksum, which reads it)."""
@@ -213,7 +226,9 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log) -> Re
                             "differs too")
         result.notes.extend(notes)
 
-    return _simple_result("installs", INSTALL_FILES_COLUMNS, rows)
+    return norows.explained(session, _simple_result("installs", INSTALL_FILES_COLUMNS, rows), lambda: [
+        Looked("package receipts", len(receipts), [*unread, *(notes if chosen else ())],
+               0 if chosen else len(receipts), hint=INSTALLS_ELSEWHERE, places=INSTALL_PLACES)])
 
 
 def run_persistence(session, opts, log) -> Result:

@@ -6,6 +6,7 @@ from .. import bounded
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
 from .. import private
 from .. import rawread
 from collections import Counter
@@ -846,6 +847,7 @@ def run_burns(session, opts, log) -> Result:
 
     result = Result("burns", [(c, c.replace("_", " ")) for c in BURN_COLUMNS], [], {})
     notes, staged = [], {}
+    journal_read, evtx_said = False, []         # what each source gave, for a result with no row
     log("reading the change journal for burn staging files")
     try:
         journal_opts = _types.SimpleNamespace(**{**KINDS["journal"][1], "name": ["DAT?????.tmp", "FIL?????.tmp",
@@ -860,6 +862,7 @@ def run_burns(session, opts, log) -> Result:
                 got["first"] = min(t for t in (got["first"], when) if t is not None)
                 got["last"] = max(t for t in (got["last"], when) if t is not None)
             got["deleted"] |= "FILE_DELETE" in row["reasons"]
+        journal_read = True
     except SystemExit as exc:
         notes.append(f"no change journal read ({exc}): staging files not looked for")
     burns = []
@@ -957,7 +960,9 @@ def run_burns(session, opts, log) -> Result:
     try:
         evtx_opts = _types.SimpleNamespace(**{**KINDS["evtx"][1], "path": ["/Windows/System32/winevt/Logs/System.evtx"],
                                               "ids": ["133", "113"], "providers": ["cdrom"]})
-        events = [r for r in _ops.run_evtx(session, evtx_opts, lambda m: None).rows]
+        logged = _ops.run_evtx(session, evtx_opts, lambda m: None)
+        events = list(logged.rows)
+        evtx_said = norows.of_result("System.evtx's cdrom events", logged)
     except SystemExit as exc:
         notes.append(f"System.evtx not read ({exc}): no drive events")
     loose = []
@@ -1047,7 +1052,10 @@ def run_burns(session, opts, log) -> Result:
     result.rows = rows()
     result.renderers = {"csv": lambda rows, _s: (_csv_line(r) for r in [BURN_COLUMNS] + [
         [x[c] if x[c] is not None else "" for c in BURN_COLUMNS] for x in rows]), "json": _jsonl}
-    return result
+    # the journal holds the last weeks or months only: read whole, it can say nothing of a burn before them
+    said = [("not found", "the change journal: no burn's staging file (DAT, FIL or POST and five digits, .tmp) in the "
+                          "time it still covers") if journal_read else ("not read", notes[0])]
+    return norows.explained(session, result, list, said + evtx_said)
 
 
 def _udf_removal(item) -> dict:

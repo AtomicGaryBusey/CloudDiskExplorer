@@ -5,6 +5,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from .. import registry
 from collections import Counter
 from ..ops import (FORTE_COLUMNS, GDRIVE_COLUMNS, GDRIVE_FILES, MAX_FORTE_FILE, MAX_GDRIVE_FILE, MAX_GDRIVE_SHADOWS, Result, SEARCH_INDEX_COLUMNS, SRUM_COLUMNS, STICKY_COLUMNS, STICKY_FILES, TASK_COLUMNS, _ns_text, _search_person, _simple_result)
@@ -106,7 +108,7 @@ def run_search_index(session, opts, log) -> Result:
         raise SystemExit(f"--grep: {exc}")
     whole = bool(getattr(opts, "text", False))
     log(f"reading {len(found)} Windows Search database(s)")
-    notes: list = []
+    notes, unread = [], []      # unread: of the notes, those that leave something unread
 
     person = _search_person
     placed = _OnVolume(session)
@@ -175,6 +177,7 @@ def run_search_index(session, opts, log) -> Result:
                 told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
                             f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
         yield from placed.finish()
         result.summary.update(databases=len(found), items=items, shown=shown)
         if placed.counts:
@@ -198,7 +201,10 @@ def run_search_index(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(notes)
 
-    return _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
+    result = _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
+    return norows.explained(session, result, lambda: [
+        Looked("Windows Search databases", len(found), unread, result.summary.get("items", 0), missing=missing,
+               places=opts.path or [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE], asked="the stores or the text given")])
 
 
 def run_tasks(session, opts, log) -> Result:
@@ -208,11 +214,10 @@ def run_tasks(session, opts, log) -> Result:
     from .. import registry, schedtasks, timezone
 
     index = session.index
+    notes, xml_files, hives = [], {}, []
 
     def rows(result):
-        notes: list = []
         folder = index.lookup_all(schedtasks.TASKS_FOLDER, case_insensitive=True)
-        xml_files = {}
         if folder and folder[0]["kind"] == "dir":
             root = folder[0]["path"]
             for row in index.walk(root):
@@ -230,7 +235,7 @@ def run_tasks(session, opts, log) -> Result:
                 xml_files[name.lower()] = (name, raw)
         else:
             notes.append(f"no {schedtasks.TASKS_FOLDER} folder")
-        hives, _more = timezone.config_hives(index, "software")
+        hives.extend(timezone.config_hives(index, "software")[0])
         log(f"reading {len(xml_files)} task file(s) and {len(hives)} SOFTWARE hive(s)")
         counts = {"tasks": 0, "hidden": 0, "removed": 0, "xml_changed": 0}
         compared = [0]
@@ -267,9 +272,12 @@ def run_tasks(session, opts, log) -> Result:
                             "what the task file says, set by whoever wrote it")
         result.notes.extend(notes)
 
-    return _ops.with_clock(session, opts, log, _simple_result("tasks", TASK_COLUMNS, rows),
-                           ("last_run", "stored", "tree_written"), "the Task Scheduler", _ops.REGISTRY_ELSEWHERE,
-                           "registration_date and the triggers' times are the task's own text, as its author gave them")
+    result = _ops.with_clock(session, opts, log, _simple_result("tasks", TASK_COLUMNS, rows),
+                             ("last_run", "stored", "tree_written"), "the Task Scheduler", _ops.REGISTRY_ELSEWHERE,
+                             "registration_date and the triggers' times are the task's own text, as its author gave them")
+    return norows.explained(session, result, lambda: [
+        Looked(f"task files in {schedtasks.TASKS_FOLDER} and SOFTWARE hives", len(xml_files) + len(hives),
+               norows.trouble_of(notes), places=[schedtasks.TASKS_FOLDER, *timezone.CONFIG_FOLDERS])])
 
 
 def run_srum(session, opts, log) -> Result:
@@ -295,7 +303,7 @@ def run_srum(session, opts, log) -> Result:
             missing.append(path)
     wanted = [t for t in srum.TABLES if t in (getattr(opts, "tables", None) or srum.TABLES)]
     log(f"reading {len(found)} SRUM database(s)")
-    notes: list = []
+    notes, unread = [], []      # unread: of the notes, those that leave something unread
 
     def rows(result):
         counts = {t: 0 for t in wanted}
@@ -316,6 +324,7 @@ def run_srum(session, opts, log) -> Result:
                 told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
                             f"not read: {str(exc)[:200]}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
         result.summary.update(databases=len(found), **counts)
         result.notes.append("times are UTC, each a row's hour as SRUM wrote it; an app is a program's path (its volume "
                             "as Windows numbered it, \\Device\\HarddiskVolumeN), a service or a packaged app, #N where "
@@ -325,7 +334,9 @@ def run_srum(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(notes)
 
-    return _simple_result("srum", SRUM_COLUMNS, rows)
+    return norows.explained(session, _simple_result("srum", SRUM_COLUMNS, rows), lambda: [
+        Looked("SRUM databases", len(found), unread, missing=missing, places=opts.path or [srum.DEFAULT],
+               asked=f"only {', '.join(wanted)}", uncounted=len(wanted) < len(srum.TABLES))])
 
 
 def run_forte_agent(session, opts, log) -> Result:
@@ -336,15 +347,16 @@ def run_forte_agent(session, opts, log) -> Result:
     from .. import forteagent
 
     index = session.index
-    notes: list = []
+    notes, unread = [], []      # unread: of the notes, those that leave something unread
 
     accounts: list = []
+    folders: list = []
+    counts: Counter = Counter()
 
     def rows(result):
-        folders = [r["parent_path"] or "/" for r in index.db.execute(
+        folders.extend([r["parent_path"] or "/" for r in index.db.execute(
             "SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND lower(name) = 'agent.ini' "
-            "LIMIT 1000")]
-        counts = Counter()
+            "LIMIT 1000")])
         for folder in folders:
             here = {r["name"].upper(): r for r in index.db.execute(
                 "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?", (folder,))}
@@ -357,6 +369,7 @@ def run_forte_agent(session, opts, log) -> Result:
                     return _ops._read_capped(session, row, MAX_FORTE_FILE)
                 except Exception as exc:    # unreadable or too large: said, never taken as empty
                     notes.append(f"{cli._printable(row['path'])}: not read ({cli._printable(str(exc))[:200]})")
+                    unread.append(notes[-1])
                     return None
             log(f"reading Forté Agent's files in {folder}")
             ini = read("AGENT.INI")
@@ -451,7 +464,9 @@ def run_forte_agent(session, opts, log) -> Result:
             f"those whose From is the account's address. Dates are as each article's Date header gives them")
         result.notes.extend(notes)
 
-    return _simple_result("forte-agent", FORTE_COLUMNS, rows)
+    return norows.explained(session, _simple_result("forte-agent", FORTE_COLUMNS, rows), lambda: [
+        Looked("Forté Agent Data folders (AGENT.INI)", len(folders), unread, counts["groups_listed"],
+               asked="groups subscribed to")])
 
 
 def run_google_drive(session, opts, log) -> Result:
@@ -476,7 +491,7 @@ def run_google_drive(session, opts, log) -> Result:
             parent, _, name = path.rpartition("/")
             folders.setdefault(parent or "/", {}).setdefault(name.lower(), (row, bool(deleted)))
     log(f"reading {len(folders)} Google Drive account folder(s)")
-    problems = []
+    problems, unread = [], []       # unread: of the problems, those that leave something unread
     ntfs = session.volume.fs_type == "ntfs"
     if ntfs:
         from .. import journal
@@ -543,6 +558,7 @@ def run_google_drive(session, opts, log) -> Result:
                 gdrive.match_lost_inos(events)
             except Exception as exc:
                 problems.append(f"{cli._printable(folder)}: {cli._printable(str(exc))[:300]}")
+                unread.append(problems[-1])
                 continue
             for event in events:
                 listed += 1
@@ -562,6 +578,7 @@ def run_google_drive(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(folder)}: deleted, read where their data still is: "
                                 + ", ".join(sorted(gone)) + shadows_hint())
             problems.extend(f"{cli._printable(folder)}: {cli._printable(n)}" for n in notes)
+            unread.extend(f"{cli._printable(folder)}: {cli._printable(n)}" for n in notes)
         label = str(getattr(session.volume, "label", ""))
         result.summary.update(folders=len(folders), rows=listed, problems=len(problems), databases_state=states,
                               shadows=[{"label": f"{label}@vss{index}", "made": cli._time(created)}
@@ -583,7 +600,11 @@ def run_google_drive(session, opts, log) -> Result:
                                 + ", ".join(cli._printable(p) for p in drivefs[:10])
                                 + (" and more" if len(drivefs) > 10 else ""))
 
-    return _simple_result("google-drive", GDRIVE_COLUMNS, rows)
+    result = _simple_result("google-drive", GDRIVE_COLUMNS, rows)
+    return norows.explained(session, result, lambda: [
+        Looked("Google Drive account folders", len(folders), unread, missing=missing, places=opts.path or None),
+        *([Looked("Drive for desktop (DriveFS) folders", n, ["google-drive does not read them"])]
+          if (n := result.summary.get("drivefs_folders")) else [])])
 
 
 def run_sticky_notes(session, opts, log) -> Result:
@@ -616,4 +637,5 @@ def run_sticky_notes(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("sticky-notes", STICKY_COLUMNS, rows)
+    return norows.explained(session, _simple_result("sticky-notes", STICKY_COLUMNS, rows), lambda: [
+        Looked("StickyNotes.snt files", len(found), problems, missing=missing, places=opts.path or None)])

@@ -1330,7 +1330,7 @@ class Analyses:
                 job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
-            return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
+            return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
 
         job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
         return {"job": job.to_json()}

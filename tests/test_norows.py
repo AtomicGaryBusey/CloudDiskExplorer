@@ -1,0 +1,261 @@
+"""Why an analysis gives no row (cdexp/norows.py): not read, left out, not found or empty, said one way by all of them, and
+never "empty" while something of what was looked for, or a folder that may hold it, was not read."""
+
+import json
+import sqlite3
+import struct
+import types
+
+import pytest
+
+from cdexp import files, norows, ops
+from cdexp.gui.analysis import KINDS
+from cdexp.index import Index
+from cdexp.norows import Looked
+
+# each analysis, and a file of the kind it reads
+READS = {
+    "quarantine": "/Users/a/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2",
+    "tcc": "/Library/Application Support/com.apple.TCC/TCC.db", "biome": "/private/var/db/biome/streams/public/App.InFocus/local/1",
+    "installs": "/Library/Receipts/InstallHistory.plist",
+    "recent": "/Users/a/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentDocuments.sfl3",
+    "ds-store": "/Users/a/.DS_Store", "spotlight": "/.Spotlight-V100/Store-V2/X/store.db",
+    "forte-agent": "/Agent/Data/AGENT.INI", "jumplists":
+    "/Users/a/AppData/Roaming/Microsoft/Windows/Recent/AutomaticDestinations/1b4dd67f29cb1962.automaticDestinations-ms",
+    "shellbags": "/Users/a/NTUSER.DAT", "explorer": "/Users/a/NTUSER.DAT", "mail": "/m/outlook.pst",
+    "browser-history": "/Users/a/AppData/Local/Google/Chrome/User Data/Default/History",
+    "ps-history": "/Users/a/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+    "google-drive": "/Users/a/AppData/Local/Google/Drive/user_default/snapshot.db",
+    "sticky-notes": "/Users/a/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt", "pcap": "/c/a.pcap",
+    "prefetch": "/Windows/Prefetch/A.EXE-00000001.pf", "evtx": "/Windows/System32/winevt/Logs/System.evtx",
+    "srum": "/Windows/System32/sru/SRUDB.dat",
+    "search-index": "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
+    "tasks": "/Windows/System32/config/SOFTWARE", "execution": "/Windows/System32/config/SYSTEM",
+    "launched": "/Windows/System32/config/SYSTEM"}
+KINDS_SAID = [*READS, "lnk", "burns"]
+
+
+def _session(tmp_path, monkeypatch, contents, unread=None, streams=None):
+    """A volume of `contents` ({path: bytes, or None for one no byte of can be read}); `unread` {folder: why} for the
+    folders the index could not list."""
+    folders = {"/"}
+    for path in contents:
+        while path := path.rsplit("/", 1)[0]:
+            folders.add(path)
+    where = tmp_path / str(len(list(tmp_path.iterdir())))
+    ix = Index(where)
+    ix._reset()
+    ix._insert([(p, (p.rsplit("/", 1)[0] or "/") if p != "/" else None, p.rsplit("/", 1)[1], "dir", 0, 10 + n, 0)
+                for n, p in enumerate(sorted(folders))]
+               + [(p, p.rsplit("/", 1)[0] or "/", p.rsplit("/", 1)[1], "file", len(d) if d is not None else 4096, 1000 + n, 0)
+                  for n, (p, d) in enumerate(contents.items())])
+    ix._finish({})
+    if unread:
+        ix.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_paths', ?)", (json.dumps(unread),))
+        ix.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_dirs', ?)", (str(len(unread)),))
+    for path, held in (streams or {}).items():
+        ix.db.execute("UPDATE entries SET streams = ? WHERE path = ?", (json.dumps({k: len(v) for k, v in held.items()}), path))
+
+    def stream(volume, disk, row, ads=None, **_):
+        data = contents[row["path"]] if ads is None else streams[row["path"]][ads]
+        if data is None:
+            raise OSError("bad sector")
+        return iter([data])
+
+    def open_entry(volume, row, *_):
+        raise OSError("bad sector")
+    monkeypatch.setattr(files, "stream", stream)
+    monkeypatch.setattr(files, "open_entry", open_entry)
+    monkeypatch.setattr(ops, "run_journal", _no_journal)
+    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, zone=lambda: None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def _no_journal(*_):
+    raise SystemExit("this volume has no change journal")
+
+
+def _run(session, kind, **options):
+    run = getattr(ops, "run_" + kind.replace("-", "_"))
+    result = run(session, types.SimpleNamespace(**{"path": None, **KINDS[kind][1], **options}), lambda m: None)
+    rows = list(result.rows)
+    assert (not rows) == ("no_rows" in result.summary) == result.notes[0].startswith("0 rows: "), result.notes[:2]
+    return result.summary.get("no_rows"), result.notes[0]
+
+
+@pytest.mark.parametrize("kind", KINDS_SAID)
+def test_a_volume_with_nothing_of_the_kind(kind, tmp_path, monkeypatch):
+    what, said = _run(_session(tmp_path, monkeypatch, {"/x/other.bin": b"x"}), kind)
+    if kind == "burns":             # its journal cannot be read here
+        assert what == "not read" and "this volume has no change journal" in said and "System.evtx" in said
+    else:
+        assert what == "not found", said
+
+
+@pytest.mark.parametrize("kind", KINDS_SAID)
+def test_a_folder_not_listed_may_hold_it(kind, tmp_path, monkeypatch):
+    """The whole volume's root, and a folder in or above the places an analysis looks in."""
+    session = _session(tmp_path, monkeypatch, {"/x/other.bin": b"x"}, {"/": "damaged index"})
+    what, said = _run(session, kind)
+    assert what == "not read" and "damaged index" in said
+
+
+@pytest.mark.parametrize("kind", READS)
+def test_a_file_not_read_is_never_empty(kind, tmp_path, monkeypatch):
+    what, said = _run(_session(tmp_path, monkeypatch, {READS[kind]: None}), kind)
+    assert what == "not read", said
+    assert "bad sector" in said and "no record in them" not in said
+
+
+def test_the_places_looked_in(tmp_path, monkeypatch):
+    """An unreadable folder counts where the analysis looked, any case, above or below: not elsewhere."""
+    def run(folder, kind="evtx", **options):
+        return _run(_session(tmp_path, monkeypatch, {"/x/other.bin": b"x"}, {folder: "damaged index"}), kind, **options)[0]
+    assert run("/Users") == run("/Windows/System32/winevt/Logs2") == "not found"
+    assert run("/windows") == run("/Windows/System32/WINEVT/logs") == run("/Windows/System32/winevt/Logs/sub") == "not read"
+    assert run("/Users/b", "lnk") == run("/any", "ds-store") == "not read"            # looked for on the whole volume
+    assert run("/any", "ds-store", under="/Users") == "not found" and run("/Users/a", "ds-store", under="/users") == "not read"
+    # one whose name was not kept can be anywhere
+    session = _session(tmp_path, monkeypatch, {"/x/a": b"x"})
+    session.index.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_dirs', '3')")
+    what, said = _run(session, "evtx")
+    assert what == "not read" and "3 folder(s) could not be read" in said
+
+
+def _database(tmp_path, *statements):
+    path = tmp_path / f"db{len(list(tmp_path.iterdir()))}"
+    db = sqlite3.connect(path)
+    for statement in statements:
+        db.execute(statement)
+    db.commit()
+    db.close()
+    return path.read_bytes()
+
+
+def test_read_whole_and_empty(tmp_path, monkeypatch):
+    empty_db = _database(tmp_path, "CREATE TABLE LSQuarantineEvent (LSQuarantineEventIdentifier TEXT)",
+                         "CREATE TABLE access (service TEXT, client TEXT)")
+    pcap = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    for kind, data in (("quarantine", empty_db), ("tcc", empty_db), ("ps-history", b""), ("mail", b""), ("pcap", pcap),
+                       ("quarantine", b""), ("forte-agent", b"")):
+        session = _session(tmp_path, monkeypatch, {READS[kind]: data})
+        what, said = _run(session, kind)
+        assert what == "empty" and "1 read, and no record in them" in said, (kind, said)
+        session = _session(tmp_path, monkeypatch, {READS[kind]: data}, {"/": "damaged index"})
+        assert _run(session, kind)[0] == "not read", kind           # another may be in the folder that was not listed
+    # one of two not read
+    history = READS["ps-history"]
+    what, said = _run(_session(tmp_path, monkeypatch, {history: b"", history.replace("/a/", "/b/"): None}), "ps-history")
+    assert what == "not read" and "2 found" in said and "/Users/b/" in said
+    # a capture cut in its header, or with packets of a link type that is not read, holds what was not read
+    for data in (pcap[:20], pcap + bytes(7), pcap[:20] + struct.pack("<I", 147) + struct.pack("<IIII", 1, 0, 4, 4) + b"abcd"):
+        assert _run(_session(tmp_path, monkeypatch, {READS["pcap"]: data}), "pcap")[0] == "not read"
+    # with no extension, and its first bytes not read: it may be one
+    what, said = _run(_session(tmp_path, monkeypatch, {"/c/capture": None}), "pcap")
+    assert what == "not read" and "/c/capture" in said
+
+
+def test_left_out_by_what_was_asked_for(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/ProgramData/a.lnk": b"x", READS["prefetch"]: b"x", READS["biome"]: b"x",
+                                               READS["browser-history"]: _database(tmp_path, "CREATE TABLE urls (id INTEGER)",
+                                                                                   "CREATE TABLE visits (id INTEGER)")})
+    what, said = _run(session, "lnk")
+    assert what == "left out" and "1 not read" in said and "--all" in said
+    what, said = _run(session, "prefetch", names=["other*"])
+    assert what == "left out" and "1 not read" in said
+    assert _run(session, "prefetch", names=["other*"], list_only=True)[0] == "left out"
+    assert _run(session, "biome", streams=["Safari.History"])[0] == "left out"
+    what, said = _run(session, "browser-history", kinds=["download"])
+    assert what == "left out" and "only download" in said
+    assert _run(session, "browser-history")[0] == "empty"
+    # a file marked, and no download
+    marked = {"/a.txt": {"com.apple.quarantine": b"0082;5a5a5a5a;TextEdit;"}}
+    session = _session(tmp_path, monkeypatch, {"/a.txt": b"x"}, streams=marked)
+    what, said = _run(session, "quarantine")
+    assert what == "left out" and "--all" in said and "1 record(s)" in said
+    assert _run(session, "quarantine", all=True) [0] is None
+
+
+def test_execution_says_which_hives_are_missing(tmp_path, monkeypatch):
+    what, said = _run(_session(tmp_path, monkeypatch, {"/x/a": b"x"}), "execution")
+    assert what == "not found"
+    for words in ("NTUSER.DAT hives (userassist): none found", "SYSTEM hives (shimcache): none found", "SYSTEM hives (bam)",
+                  "Amcache.hve (amcache): none found", "RecentFileCache.bcf (recentfilecache): none found"):
+        assert words in said
+    result = ops.run_execution(_session(tmp_path, monkeypatch, {"/x/a": b"x"}), types.SimpleNamespace(sources=["bam"]),
+                               lambda m: None)
+    assert not list(result.rows) and "no SYSTEM hives found on this volume: no bam read" in result.notes
+
+
+def test_a_hive_without_the_key_was_read(tmp_path, monkeypatch):
+    """A SYSTEM hive with no BAM key (Windows before 10) is read whole; one with a value that cannot be read is not."""
+    from cdexp import execution
+
+    session = _session(tmp_path, monkeypatch, {READS["execution"]: b"x"})
+    monkeypatch.setattr(execution, "load", lambda *_: (types.SimpleNamespace(), {}))
+    monkeypatch.setattr("cdexp.registry.lookup_notes", lambda *_: [])
+    for note, what in (("no BAM key in ControlSet001", "empty"), ("S-1-5: value 'x' cannot be read", "not read")):
+        monkeypatch.setattr(execution, "bam", lambda hive, note=note: ([], [note]))
+        assert _run(session, "execution", sources=["bam"])[0] == what
+
+
+def test_launched_joins_its_sources_reasons(tmp_path, monkeypatch):
+    def source(rows, **summary):
+        return lambda *_: types.SimpleNamespace(rows=iter(rows), notes=[f"0 rows: {summary.get('why')}", "SYSTEM not read: x"],
+                                                summary=summary)
+
+    def run(execution, prefetch, jumplists):
+        for name, made in (("execution", execution), ("prefetch", prefetch), ("jumplists", jumplists)):
+            monkeypatch.setattr(ops, "run_" + name, made)
+        return _run(session, "launched")
+    session = _session(tmp_path, monkeypatch, {"/x/a": b"x"})
+    none = source([], no_rows="not found", why="nothing here")
+    assert run(none, none, none) == ("not found", "0 rows: execution: nothing here; prefetch: nothing here; jumplists: nothing here")
+    what, said = run(source([], no_rows="empty", why="read"), none, source([], no_rows="not read", why="bad sector"))
+    assert what == "not read" and "jumplists: bad sector" in said
+    shortcut = {"source": "userassist", "path": "a.lnk", "run_count": 1, "time": None, "user": None}
+    what, said = run(source([shortcut], problems=0), none, none)
+    assert what == "left out" and "1 entry(ies) read that name no .exe file: userassist 1" in said
+    assert run(source([shortcut], problems=2), none, none)[0] == "not read"
+    monkeypatch.setattr(ops, "run_execution", _no_journal)
+    assert _run(session, "launched")[0] == "not read"
+
+
+def test_burns_with_a_journal_read(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/x/a": b"x"})
+    monkeypatch.setattr(ops, "run_journal", lambda *_: types.SimpleNamespace(rows=iter(())))
+    what, said = _run(session, "burns")
+    assert what == "not found" and "in the time it still covers" in said and "System.evtx's cdrom events: " in said
+    session = _session(tmp_path, monkeypatch, {READS["evtx"]: None})
+    monkeypatch.setattr(ops, "run_journal", lambda *_: types.SimpleNamespace(rows=iter(())))
+    assert _run(session, "burns")[0] == "not read"
+
+
+def test_the_first_reason_and_the_words(tmp_path, monkeypatch):
+    def said(*looked, session=None):
+        result = types.SimpleNamespace(rows=iter(()), summary={}, notes=["others"])
+        session = session or _session(tmp_path, monkeypatch, {"/x/a": b"x"})
+        assert norows.explained(session, result, lambda: list(looked)) is result and list(result.rows) == []
+        assert result.notes[1:] == ["others"]
+        return result.summary["no_rows"], result.notes[0]
+    assert said(Looked("logs", 1), Looked("hives")) == ("not found", "0 rows: logs: 1 read, and no record in them; hives: none found")
+    assert said(Looked("logs", 1), Looked("hives", 1, passed=3))[0] == "left out"
+    assert said(Looked("logs", 3, [f"t{n}" for n in range(9)], passed=2), Looked("hives", 1, passed=3)) == (
+        "not read", "0 rows: logs: 3 found, not all of it read, or not surely whole: t0; t1; t2; t3; t4 and more; logs: 3 read, "
+                    "and 2 record(s) in them, none of them what was asked for; hives: 1 read, and 3 record(s) in them, none of "
+                    "them what was asked for")
+    assert said(Looked("tables", 1, uncounted=True, asked="only network"))[0] == "left out"
+    assert said(Looked("logs", missing=["/no/such"])) == ("not found", "0 rows: not found: /no/such")
+    assert said()[0] == "not read"                          # with no reason known, it is not called empty
+    # rows given: no reason, and the rows as they were
+    result = types.SimpleNamespace(rows=iter([{"a": 1}, {"a": 2}]), summary={}, notes=[])
+    norows.explained(None, result, lambda: 1 / 0)
+    assert list(result.rows) == [{"a": 1}, {"a": 2}] and not result.summary and not result.notes
+
+
+def test_what_leaves_nothing_unread():
+    """By the reader's own first words; a name from the evidence that copies them is kept."""
+    harmless = ["write-ahead log applied: 3 committed frame(s)", "empty file", "no BAM key in ControlSet001"]
+    kept = ["no such key: value 'x' cannot be read", "no history tables could be read", "empty files", "damaged",
+            "/a/empty file: not opened"]
+    assert norows.trouble_of(harmless + kept) == kept

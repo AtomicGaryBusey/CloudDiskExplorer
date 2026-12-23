@@ -1220,6 +1220,22 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
   `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
   removed too (see [Exit status](#exit-status)).
+- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `ds-store`,
+  `evtx`, `execution`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `installs`, `jumplists`, `launched`, `lnk`,
+  `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
+  `srum`, `sticky-notes`, `tasks` and `tcc`) say why when they give no row: a first note that starts `0 rows:`, with what
+  was looked for and how much of it was found, and one word in the summary's `no_rows`:
+
+  | `no_rows` | Meaning |
+  | --- | --- |
+  | `not read` | Something of the kind is there and was not read, or perhaps not whole; or a folder that may hold it could not be read when the volume was indexed. |
+  | `left out` | There are records or files of the kind, all outside what was asked for (a filter, or the default places). |
+  | `not found` | Nothing of the kind was found on the volume. |
+  | `empty` | All that was found was read whole, and holds no record. |
+
+  Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
+  called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
+  `not found` and `empty` say what the volume holds now, not that something never was there.
 
 ### Timestamps
 

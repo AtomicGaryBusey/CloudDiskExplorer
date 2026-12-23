@@ -5,6 +5,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from collections import Counter
 import itertools
 import math
@@ -202,6 +204,14 @@ def run_launched(session, opts, log) -> Result:
     programs: dict = {}
     notes: list = []
     left_out = Counter()
+    silent: list = []           # why each source gave nothing, as no_rows takes the reasons
+
+    def heard(name, result):
+        """What a source, its rows read, says of having none, or of what it did not read."""
+        said = norows.of_result(name, result)
+        if not said and (problems := (getattr(result, "summary", None) or {}).get("problems")):
+            said = [("not read", f"{name}: {problems} problem(s) in reading it, which `{name}` gives")]
+        silent.extend(said)
 
     def entry(key, name):
         got = programs.get(key)
@@ -265,13 +275,17 @@ def run_launched(session, opts, log) -> Result:
                     got["users"].add(row["user"])
             elif row["source"] in ("shimcache", "amcache"):
                 got[row["source"]] += 1
-        notes.extend(f"execution: {n}" for n in execution.notes if "not found" in n or "not read" in n)
+        notes.extend(f"execution: {n}" for n in execution.notes
+                     if ("not found" in n or "not read" in n) and not n.startswith("0 rows: "))
+        heard("execution", execution)
     except SystemExit as exc:
         notes.append(f"the registry's execution evidence not read: {exc}")
+        silent.append(("not read", notes[-1]))
     log(f"read {LAUNCHED_SHARES[0]} of 100 (source 2 of 4); reading Prefetch's run counts")
     try:
         prefetch_opts = _types.SimpleNamespace(**{**KINDS["prefetch"][1], "list_only": True, "run_counts": True})
-        for row in _ops.run_prefetch(session, prefetch_opts, lambda m: None).rows:
+        listed = _ops.run_prefetch(session, prefetch_opts, lambda m: None)
+        for row in listed.rows:
             known = _program_key(row["executable"], cut=True)
             if known is None:
                 left_out["prefetch"] += 1
@@ -285,8 +299,10 @@ def run_launched(session, opts, log) -> Result:
             got["prefetch_last"] = later(got["prefetch_last"], row["last_run"])
             if row["file_created"] and (got["prefetch_first"] is None or row["file_created"] < got["prefetch_first"]):
                 got["prefetch_first"], got["first_modified"] = row["file_created"], row.get("file_modified")
+        heard("prefetch", listed)
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
+        silent.append(("not read", notes[-1]))
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
@@ -299,7 +315,8 @@ def run_launched(session, opts, log) -> Result:
     log(f"read {sum(LAUNCHED_SHARES[:3])} of 100 (source 4 of 4); reading jump lists")
     apps: dict = {}
     try:
-        for row in _ops.run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None).rows:
+        listed = _ops.run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None)
+        for row in listed.rows:
             app = row.get("application") or "unknown AppID"
             if app == "unknown AppID":
                 app = f"unknown AppID {row.get('app_id')}"
@@ -308,8 +325,10 @@ def run_launched(session, opts, log) -> Result:
             got["last"] = later(got["last"], row.get("last_access"))
             if row.get("user"):
                 got["users"].add(row["user"])
+        heard("jumplists", listed)
     except SystemExit as exc:
         notes.append(f"jump lists not read: {exc}")
+        silent.append(("not read", notes[-1]))
     clock: list = []
 
     def clock_changes() -> tuple[list, str | None]:
@@ -436,8 +455,12 @@ def run_launched(session, opts, log) -> Result:
     result.rows = rows()
     result.renderers = {"csv": lambda rows, _s: (_csv_line(r) for r in [LAUNCHED_COLUMNS] + [
         [x[c] if x[c] is not None else "" for c in LAUNCHED_COLUMNS] for x in rows]), "json": _jsonl}
-    return _ops.with_clock(session, opts, log, result, ("last_run", "bam_last", "prefetch_first"), "each source",
-                           _ops.REGISTRY_ELSEWHERE, "a time in per_path or note is as recorded")
+    result = _ops.with_clock(session, opts, log, result, ("last_run", "bam_last", "prefetch_first"), "each source",
+                             _ops.REGISTRY_ELSEWHERE, "a time in per_path or note is as recorded")
+    if left_out:
+        silent.append(("left out", f"{sum(left_out.values())} entry(ies) read that name no .exe file: " + ", ".join(
+            f"{source} {n}" for source, n in sorted(left_out.items()))))
+    return norows.explained(session, result, list, silent)
 
 
 def run_ps_history(session, opts, log) -> Result:
@@ -587,7 +610,8 @@ def run_ps_history(session, opts, log) -> Result:
 
     from ..shortcuts import user_of as shortcuts_user
 
-    return _simple_result("ps-history", PS_HISTORY_COLUMNS, rows)
+    return norows.explained(session, _simple_result("ps-history", PS_HISTORY_COLUMNS, rows), lambda: [
+        Looked("PowerShell history files", len(found), problems, missing=missing, places=opts.path or None)])
 
 
 def _count_after(records: list, asked: list) -> list[int]:

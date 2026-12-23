@@ -1537,6 +1537,10 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `check-image` (disk-level; EnCase images) | `sample` (percent, above 0 to 100: as `--sample`), `seed` (a whole number, as `--seed`), `resume` (boolean); `seed` and `resume` need `sample`, else `400 bad_request` | findings (damaged chunks, unread sectors, a hash that differs, repaired tables), each damaged range with `files` (per volume it falls in, the files whose data is there; "not indexed" for a volume without an index); the summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified`. With `sample`: not a verification; the summary has `result` (begins `A SAMPLE, NOT A VERIFICATION`), `chunks checked`, `chunks in the image`, `chunks with a checksum of their own`, `seed`, `damage found`, `verified` (always false), and no computed hash. A cancelled sample continues with `resume` | `txt`, `json` |
 | `check-archive` | `path`: an archive file inside the volume, on any volume (without it, archive volumes only) | members | `txt`, `json`, `csv` |
 
+A result with no row: `summary.no_rows` is `not read`, `left out`, `not found` or `empty`, and the first note starts
+`0 rows:` with the reasons (the kinds that do so, and what each word means: "0 rows, and why" in the command-line
+reference's output conventions). A result with rows has no `no_rows`.
+
 Invalid options, or a kind run on a volume it does not apply to (for example `mlog` on NTFS): `400 bad_request` with the CLI's own message. A failure while running (for example
 a volume without a change journal) ends the job with `status` `error` and the CLI's message.
 A disk-level kind (`check-disk`, `check-image`) asked of a volume: `404 no_route`. `check-image` on a disk that
