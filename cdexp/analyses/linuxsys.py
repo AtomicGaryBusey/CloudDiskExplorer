@@ -1419,7 +1419,7 @@ def run_systemd_journal(session, opts, log) -> Result:
 
     def rows(result):
         counts = {"files": len(found), "entries": 0, "shown": 0, "unlisted": 0, "entries_with_problems": 0}
-        told, problems = bounded.Capped(_ops.MAX_JOURNAL_FILES_TOLD), []
+        told, problems, open_notes = bounded.Capped(_ops.MAX_JOURNAL_FILES_TOLD), [], []
         stopped, unsure = False, 0
         for path, row in sorted(found.items()):
             if stopped:
@@ -1482,18 +1482,19 @@ def run_systemd_journal(session, opts, log) -> Result:
                                                  for n, v in values.items()}) if every else None,
                            "note": "; ".join(notes + entry.problems) or None}
                 state = journal.state
-                notes = list(journal.notes)
+                notes, unclosed = list(journal.notes), []
                 if stopped:
                     notes.append("not read to its end: --limit")
-                if state != "offline" and state != "archived":
-                    notes.append(f"its state is {state}: not closed (the system stopped, or this copy was taken, while "
+                if state != "offline" and state != "archived":      # said, and no problem: any running system's
+                    unclosed.append(f"its state is {state}: not closed (the system stopped, or this copy was taken, while "
                                  f"journald had it open), so its last entries may be missing")
                 told.add({"file": path, "state": state, "flags": journal.flags, "file_id": journal.file_id,
                           "machine_id": journal.machine_id, "sequence_id": journal.sequence_id, "entries": seen,
                           "header_entries": journal.n_entries,
                           "first": cli._time_full(first) if first is not None else None,
-                          "last": cli._time_full(last) if last is not None else None, "notes": notes})
+                          "last": cli._time_full(last) if last is not None else None, "notes": notes + unclosed})
                 problems.extend(f"{shown_path}: {n}" for n in notes)
+                open_notes.extend(f"{shown_path}: {n}" for n in unclosed)
             except Exception as exc:
                 problems.append(f"{shown_path}: not read" + (f" past {seen} entr(ies)" if seen else "")
                                 + f": {cli._printable(str(exc))[:200]}")
@@ -1501,6 +1502,7 @@ def run_systemd_journal(session, opts, log) -> Result:
                 if fh is not None and getattr(session.volume, "fs_type", None) == "archive":
                     fh.close()
         result.summary.update(counts, problems=len(problems), journal_files=list(told))
+        result.notes.extend(open_notes)
         result.notes.append(
             f"{counts['files']} systemd journal file(s), {counts['entries']} entr(ies) read, {counts['shown']} shown; "
             f"time is UTC by the system's clock when journald received the entry, monotonic the seconds since that "

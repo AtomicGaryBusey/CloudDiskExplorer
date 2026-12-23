@@ -15,8 +15,11 @@ and an order.
 - [x] The current row follows the selected file when the list is sorted: Enter opened another file. Done 2026-12-22.
 - [x] The Close buttons out of the tab list's ARIA role, the arrow keys between tabs, and Delete to close one.
   Done 2026-12-22.
-- [ ] Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
-- [ ] Date columns wide enough for wider text spacing.
+- [x] (done 2026-12-23) Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
+- [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
+- [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
+- [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [ ] `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 

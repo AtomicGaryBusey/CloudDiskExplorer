@@ -322,6 +322,7 @@ def test_the_rows(tmp_path, monkeypatch):
     assert first["state"] == "offline" and first["notes"] == [] and first["machine_id"] == "22" * 16
     assert second["state"] == "online" and second["flags"] == ["keyed-hash", "compact"]
     assert any("user-1000@1-2.journal~: its state is online: not closed" in n for n in result.notes)
+    assert result.summary["problems"] == sum("online" not in n for f in result.summary["journal_files"] for n in f["notes"])
     assert any("a sealed journal's seals are not checked" in n for n in result.notes)
     assert any(n.startswith("1 deleted journal file(s) not read") for n in result.notes)
     again = tmp_path / "again"

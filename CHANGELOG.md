@@ -5,6 +5,22 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### systemd's journal (2026-12-23)
+
+- **Added:** `cdexp systemd-journal` lists the entries of `/var/log/journal` and `/run/log/journal`: UTC time, monotonic
+  time and boot, host, unit, sender, priority and message, by unit, text and time range. Files not closed properly or
+  cut short are read as far as they go, and entries no list in the file leads to are marked (`listed` false). Compared
+  with `journalctl` on 100 files (3.9 million entries, 97 million fields): all the same. Feature `systemd-journal`.
+- **Changed:** `system`'s note on a journald-only Linux root names `systemd-journal`.
+
+### The GUI in narrow windows (2026-12-23)
+
+- **Changed:** in a window under 1000 CSS pixels wide, one pane shows at a time, so 400% zoom is usable (WCAG 2.2,
+  1.4.10). Feature `narrow-panes`.
+- **Fixed:** dates, kinds and the Deleted flag are no longer cut off under wider text spacing (WCAG 2.2, 1.4.12).
+- **Added:** the Google Cloud view names whose key encrypts a disk, and it and the AWS view show what reading an
+  encrypted disk or snapshot takes. Feature `gui-cloud-key-warnings`.
+
 ### NTFS and ReFS, checked against Windows itself (2026-12-23)
 
 Eight images Windows 11 made (NTFS on VHD and VHDX, a differencing disk, a ReFS Dev Drive), compared with Windows' own

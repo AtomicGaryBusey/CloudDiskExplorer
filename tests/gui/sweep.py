@@ -87,7 +87,10 @@ class Sweep:
         self.shots.mkdir(parents=True, exist_ok=True)
         # this checkout's cdexp, never another one an editable install points at (2026-12-21: the console script
         # loaded the main checkout's, so a worktree's GUI change was swept against the main checkout's old bundle)
+        nobody = work / "no-cloud-account"      # the GUI asks az, aws and gcloud who is signed in: never this machine's
         self.env = {**os.environ, "CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache"),
+                    "AZURE_CONFIG_DIR": str(nobody / "az"), "CLOUDSDK_CONFIG": str(nobody / "gcloud"),
+                    "AWS_CONFIG_FILE": str(nobody / "aws"), "AWS_SHARED_CREDENTIALS_FILE": str(nobody / "aws-keys"),
                     "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")]))}
         self.results: list[dict] = []
         self.gui = None
