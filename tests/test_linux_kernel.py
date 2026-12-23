@@ -347,3 +347,17 @@ def test_ext_deleted_data_that_only_the_journal_has(analysis):
     assert texts["journaled.txt"] == (b"journaled " * 500)
     piece = (b"taker " * 2731)[:1 << 14]                # the recipe writes this again and again
     assert texts["taker.bin"] == (piece * 200)[:len(texts["taker.bin"])]
+
+
+def test_ext_deleted_discarded_blocks_are_said(tmp_path, analysis, monkeypatch):
+    """A deleted file whose blocks were trimmed was "recoverable", with the SHA-256 of zeros."""
+    rows, data = analysis("ext4-deleted", "ext-deleted")
+    row = next(r for r in rows if r.get("likely_name") == "gone2.txt")
+    at, length = map(int, row["data_runs"].split("+"))
+    trimmed = lzma.compress(data[:at] + bytes(length) + data[at + length:])
+    (tmp_path / "fixtures").mkdir()
+    (tmp_path / "fixtures" / "kernel-trimmed.img.xz").write_bytes(trimmed)
+    monkeypatch.setitem(globals(), "FIXTURES", tmp_path / "fixtures")
+    rows, _ = analysis("trimmed", "ext-deleted")
+    said = {r["likely_name"]: r["recovery"][:10] for r in rows if (r.get("likely_name") or "").startswith("gone")}
+    assert said == {"gone0.txt": "recoverabl", "gone1.txt": "recoverabl", "gone2.txt": "only zeros", "gone3.txt": "recoverabl"}

@@ -6065,7 +6065,8 @@ file's data since: where the journal shows that, `recovery` says `overwritten`, 
 A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
 file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
 soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
-`recovery` counts them. A recoverable file gets `data_runs` (volume byte
+`recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros`: an SSD gives zeros
+for blocks that were discarded (`fstrim`, or the `discard` mount option), whatever they held. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
 `sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are

@@ -1998,9 +1998,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                         target = extdeleted.name_text(held)
                 if hashing:
                     sha = hashlib.sha256()
+                    zeros = True
                     for chunk in pieces():
                         sha.update(chunk)
+                        zeros = zeros and chunk.count(0) == len(chunk)
                     digest = sha.hexdigest()
+                    if zeros and size and recovery.startswith("recoverable"):
+                        # an SSD gives zeros for what was trimmed: with fstrim's weekly run, every deleted file
+                        recovery = ("only zeros: its blocks were discarded (TRIM) or never written, or the file held "
+                                    "zeros; " + recovery)
             # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
             # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
             others = list(earlier_files(number, now))
