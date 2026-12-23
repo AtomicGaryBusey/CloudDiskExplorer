@@ -160,7 +160,7 @@ def test_a_real_logonly_folder_keeps_its_name_and_its_files_open(monkeypatch):
 
     rows = [("/", None, "", "dir"), ("/$LogOnly", "/", "$LogOnly", "dir")]
     event = _types.SimpleNamespace(action="create", path="/new.txt", old_path=None, is_dir=False, size=3,
-                                   times=None, in_checkpoint=False)
+                                   times=None, latest_times=None, in_checkpoint=False)
     monkeypatch.setattr("cdexp.refs.mlog.timeline", lambda fs, paths: [event])
     assert index_mod._refs_log_only(object(), {}, rows, lambda t: None, lambda m: None) == 1
     assert ("/$LogOnly (2)", "/") == rows[2][:2] and rows[3][0] == "/$LogOnly (2)/new.txt"

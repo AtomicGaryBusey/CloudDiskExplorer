@@ -277,6 +277,10 @@ the usable size is the footer's current size; otherwise the whole file.
   makes dissect visit each EBR once (at most 256) and refuse a GPT entry array that is not 128 x 2^n bytes
   per entry, at most 4 MiB in all. When dissect cannot read the table, `_mbr_fallback` lists the MBR's own
   entries (each EBR read once) and the reason goes into each volume's description.
+- `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from
+  the backup at the end of the disk when that passes all its checks; the first partition's description says so, and
+  names any entry only the damaged primary has. With nothing in sector 0 a whole GPT is still used, unless the whole
+  disk holds a file system, an encrypted volume or a pool (then volume `0` says that a GPT is there).
 - If there is no partition table, one volume `0` covers the whole disk.
 - Inside each partition, `_lvm_volumes` tries `dissect.volume.lvm.LVM2`. Each logical volume is
   labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single

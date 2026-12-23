@@ -4,13 +4,16 @@ found; this shows what the table says, so a container, an empty slot with a type
 seen (the MCP server's round r1203, ask 13).
 
 Every count and offset comes from the disk: the EBR chain is followed with a record of where it has been and at most
-MAX_EBRS links; GPT entries are read up to MAX_GPT_ENTRIES.
+MAX_EBRS links; GPT entries are read up to MAX_GPT_ENTRIES. A GPT's checksums are checked (gptcheck.py): a primary that
+fails them is listed as it is written, with the backup's entries after it ("in": "GPT backup").
 """
 
 from __future__ import annotations
 
 import struct
 import uuid
+
+from . import gptcheck
 
 SECTOR = 512
 MAX_EBRS = 256
@@ -33,7 +36,14 @@ def read(disk) -> dict:
     except Exception as exc:                      # the table itself not read: said, never raised
         out["notes"].append(f"not read: {type(exc).__name__}")
         return out
+    copies = gptcheck.check(disk)
     if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
+        table = copies.backup or copies.primary
+        if table is not None:
+            out["notes"].append(f"sector 0 holds no partition table; a GPT header is at byte {table.offset}")
+            if table is copies.primary:
+                return _gpt(disk, mbr[table.offset:table.offset + 92], size, out, table.sector, copies)
+            _backup(copies, size, out)
         return out
     whole = _volume_boot_sector(mbr)
     if any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
@@ -43,7 +53,13 @@ def read(disk) -> dict:
             if mbr[sector:sector + 8] == b"EFI PART":
                 if sector != SECTOR:
                     out["notes"].append("GPT header at 4096: a disk of 4096-byte sectors (4Kn), its blocks counted so")
-                return _gpt(disk, mbr[sector:sector + 92], size, out, sector)
+                return _gpt(disk, mbr[sector:sector + 92], size, out, sector, copies)
+    if copies.sector0 == "protective" and copies.backup is not None:
+        for slot, (boot, kind, first, count) in enumerate(_mbr_entries(mbr)):
+            if kind or first or count:
+                out["entries"].append(_entry("MBR", slot, boot, kind, first * SECTOR, count * SECTOR, size))
+        _backup(copies, size, out)
+        return out
     out["scheme"] = "mbr"
     extended_base = None
     for slot, (boot, kind, first, count) in enumerate(_mbr_entries(mbr)):
@@ -130,8 +146,21 @@ def _ebrs(disk, base: int, size: int, out: dict) -> None:
     out["notes"].append(f"more than {MAX_EBRS} EBRs: the rest are not listed")
 
 
-def _gpt(disk, header: bytes, size: int, out: dict, sector: int = SECTOR) -> dict:
+def _backup(copies, size: int, out: dict) -> None:
+    """The backup GPT's entries, where the primary is damaged or gone."""
     out["scheme"] = "gpt"
+    out["notes"].append(f"the primary GPT is damaged ({copies.reason}): the entries of the backup GPT at byte "
+                        f"{copies.backup.offset}, which passes its checks, are listed as \"GPT backup\"")
+    _gpt_entries(copies.backup.entries, copies.backup.entry_size, copies.backup.sector, size, out, "GPT backup")
+
+
+def _gpt(disk, header: bytes, size: int, out: dict, sector: int, copies) -> dict:
+    out["scheme"] = "gpt"
+    if copies.backup is not None:
+        _backup(copies, size, out)
+    elif copies.primary is not None and copies.primary.problems:
+        out["notes"].append(f"the primary GPT is damaged ({copies.reason}), and no backup GPT passes its checks: its "
+                            "entries as they are written")
     lba, count, entry_size = struct.unpack_from("<QII", header, 72)
     if not 128 <= entry_size <= 4096 or count == 0:
         out["notes"].append(f"GPT entries of {entry_size} bytes, {count} of them: not read")
@@ -145,16 +174,20 @@ def _gpt(disk, header: bytes, size: int, out: dict, sector: int = SECTOR) -> dic
     except Exception as exc:
         out["notes"].append(f"GPT entries not read: {type(exc).__name__}")
         return out
+    _gpt_entries(table, entry_size, sector, size, out, "GPT")
+    return out
+
+
+def _gpt_entries(table: bytes, entry_size: int, sector: int, size: int, out: dict, where: str) -> None:
     for i in range(len(table) // entry_size):
         raw = table[i * entry_size:(i + 1) * entry_size]
         if not any(raw[:16]):
             continue
         first, last, attributes = struct.unpack_from("<QQQ", raw, 32)
         name = raw[56:128].decode("utf-16-le", errors="replace").split("\0", 1)[0]
-        entry = {"in": "GPT", "slot": i, "type": str(uuid.UUID(bytes_le=raw[:16])),
+        entry = {"in": where, "slot": i, "type": str(uuid.UUID(bytes_le=raw[:16])),
                  "guid": str(uuid.UUID(bytes_le=raw[16:32])), "name": "".join(c if c.isprintable() else "?" for c in name),
                  "start": first * sector, "size": max(0, last - first + 1) * sector, "attributes": f"0x{attributes:016x}"}
         if (last + 1) * sector > size:
             entry["past_end"] = True
         out["entries"].append(entry)
-    return out

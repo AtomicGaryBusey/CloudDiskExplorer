@@ -1051,6 +1051,14 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
                   {"txt": as_text, "json": as_json}, summary)
 
 
+def _fill_said(fill: dict) -> str:
+    """A fill region's sectors by pattern, in one line of text."""
+    said = ", ".join(f"{u['unit']} in {u['sectors']} sector(s) from {u['first_offset']}" for u in fill["by_sector"])
+    if fill["other_units_sectors"]:
+        said += f", further patterns in {fill['other_units_sectors']}"
+    return f"fill by sector: {said}; {fill['runs_total']} run(s) of one pattern"
+
+
 def run_check_disk(disk, opts, log, volumes=None) -> Result:
     """Space outside every partition: what was written there and what explains it (see cdexp/diskcheck.py). A Storage
     Spaces space's mirror copies that differ and stripes that do not match their parity lie inside its volumes: with
@@ -1061,8 +1069,12 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     report = diskcheck.survey(disk)
     rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
              "first_bytes": r.head[:16].hex(), "finding": diskcheck.unexplained_kind(r.kind) and r.nonzero > 0,
-             "fill_pattern": diskcheck.fill_pattern(r.head) if "repeated" in r.kind else None}
+             "fill_pattern": {**(diskcheck.fill_pattern(r.head) or {}), **r.fill.said()} if r.fill else None}
             for r in report["regions"]]
+    for row in rows:
+        where = diskcheck.place(row["offset"], row["offset"] + row["length"], report["file_systems"])
+        if where:
+            row["placed"] = where
     mirror = None
     if getattr(disk, "copies", 1) > 1 and hasattr(disk, "compare_copies"):
         # A mirror (a Storage Spaces space, every slab's copies interleave by interleave; a Windows dynamic mirror,
@@ -1160,7 +1172,10 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
             nonzero = " " * 17 if r["nonzero"] is None else f"{r['nonzero']:>8} non-zero"
             yield f"{mark} {r['offset']:>16} +{r['length']:<10} {nonzero}  {r['what']}" + \
                   (f"  [{r['first_bytes']}]" if r["finding"] and r["first_bytes"] else "") + \
-                  (f"  files: {r['files']}" if r.get("files") else "") + "\n"
+                  (f"  files: {r['files']}" if r.get("files") else "") + \
+                  (f"  in {r['placed']}" if r.get("placed") else "") + "\n"
+            if r.get("fill_pattern"):
+                yield f"{'':20}{_fill_said(r['fill_pattern'])}\n"
         for item in summary["extracted"]:
             yield f"extracted {item['offset']}+{item['length']} to {item['file']}  sha256={item['sha256']}\n"
 
@@ -1169,11 +1184,17 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
 
     result = Result("check-disk", [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"),
                                    ("what", "what"), ("first_bytes", "first bytes"), ("finding", "finding")]
-                    + ([("files", "files")] if any("files" in r for r in rows) else []),
+                    + ([("files", "files")] if any("files" in r for r in rows) else [])
+                    + ([("placed", "placed")] if any("placed" in r for r in rows) else []),
                     rows, {"txt": as_text, "json": as_json}, summary)
     if report["unexplained"]:
         result.notes.append(f"{len(report['unexplained'])} unexplained region(s) with data outside the partitions "
                             f"(marked !); export them with --extract")
+    if any("placed" in r for r in rows):
+        result.notes.append("`placed` says where a region lies in a file system the partition table does not list, by "
+                            "that file system's boot sector: it assumes the sector describes what was on the disk "
+                            "there, and does not show whether the region's bytes are that file system's or were "
+                            "written over it since")
     for found in report["file_systems"]:
         result.notes.append(f"a {found['fs']} file system the partition table does not list is at {found['offset']}"
                             + (" (only its backup boot sector is left)" if found["boot_sector_found"] != "yes" else "")

@@ -356,6 +356,32 @@ def header_sound(chunk: bytes) -> bool:
         zlib.crc32(chunk[:120] + chunk[128:CHUNK_HEADER]) == struct.unpack_from("<I", chunk, 124)[0]
 
 
+def _after_failed(reader, chunk: bytes, checked: int) -> bool:
+    """Set dissect's chunk `reader` to go on after the record it could not decode; False where it cannot.
+
+    A record's header gives its size, and the next is only read where that leads to another header whose closing size
+    copy agrees, as always. A record also uses templates and names that earlier ones hold, though, and what the
+    failed one holds may be the damaged part: a record that needs any of it is not decoded, rather than decoded
+    with field names that may be wrong. `checked` is up to where the chunk's records pass their checksum: a failed
+    record in that part is as Windows wrote it (dissect cannot read it), so its templates and names stand."""
+    at = reader.data_offset - 24
+    if at < CHUNK_HEADER:
+        return False
+    magic, size = struct.unpack_from("<II", chunk, at)
+    end = at + size
+    if magic != RECORD_MAGIC or size < 28 or end > len(chunk):
+        return False
+    if end > checked:
+        reader.templates = {offset: t for offset, t in reader.templates.items() if not at <= offset < end}
+        reader.stream.seek(at)
+        reader.stream.write(b"\xff" * size)      # a name read from here is longer than the chunk, which is an error
+    for template in reader.templates.values():      # its values are the last record's: not left to show in another's
+        for sub in template.subs.values():
+            sub.set(None)
+    reader.stream.seek(end)
+    return True
+
+
 def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False):
     """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`."""
     from dissect.eventlog.evtx import ElfChnk
@@ -365,18 +391,33 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     free, records_crc = struct.unpack_from("<II", chunk, 48)
     if not header_sound(chunk):
         problems.append(f"{where}: its header fails its checksum")
-    if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) != records_crc:
+    checked = free if CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) == records_crc else 0
+    if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and not checked:
         problems.append(f"{where}: its records fail their checksum")
     seen = _record_headers(chunk, free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE)
-    decoded, out = 0, []
+    decoded, out, failed, why, done = 0, [], 0, None, 0
     try:
-        for raw in ElfChnk(chunk).read():
-            decoded += 1
-            out.append(_record(raw, number))
-    except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
+        reader = ElfChnk(chunk)
+        going = True
+        while going:
+            going = False
+            try:
+                for raw in reader.read():
+                    decoded += 1
+                    out.append(_record(raw, number))
+                    done = reader.data_offset
+            except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
+                failed, why = failed + 1, why or type(exc).__name__
+                # only ever forward: where not even a record's header can be read, the reader is still at the last one
+                going = reader.data_offset > done and _after_failed(reader, chunk, checked)
+                done = max(done, reader.data_offset)
+    except Exception as exc:
+        failed, why = failed + 1, why or type(exc).__name__
+    if failed:
         # (said of this chunk alone: "the chunk's later records are not read" was taken for the rest of the log)
-        problems.append(f"{where}: {UNDECODED_MARK} ({type(exc).__name__}); the records after it in "
-                        f"this one 64 KiB chunk are not read, and the log's other chunks are")
+        problems.append(f"{where}: {UNDECODED_MARK} ({why}); {failed} not decoded in this one 64 KiB chunk: that one, "
+                        f"and any after it that use its template or names or are damaged too. The chunk's other records "
+                        f"are read, and the log's other chunks are")
     # Each record's own header number: an exported log (wevtutil epl) numbers its headers from 1 and keeps the live
     # log's EventRecordID in the data (seen on Windows 11), and the file header counts the headers. Paired only when
     # dissect read every record whose header chains, so the order is the same (a chunk is at most 64 KiB)

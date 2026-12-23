@@ -78,15 +78,18 @@ def _utf16_prefix(raw) -> tuple[str | None, bytes]:
     return raw.decode("utf-16-le", "replace") or None, b""
 
 
-def _items_path(raw) -> str | None:
+def _items_path(raw) -> tuple[str | None, str | None]:
+    """(a shell item list's path, what its items could not be read for)"""
     try:
-        return shellitems.path_of(list(shellitems.parse_shell_item_list(bytes(raw)))) or None
-    except Exception:
-        return None
+        items = list(shellitems.parse_shell_item_list(bytes(raw)))
+        return shellitems.path_of(items) or None, "; ".join(i.problem for i in items if i.problem) or None
+    except Exception as exc:
+        return None, f"its shell items could not be read ({type(exc).__name__})"
 
 
-def _folder(list_name: str, rest: bytes) -> str | None:
-    """The folder after the program in a LastVisited list: Windows XP's LastVisitedMRU keeps it as a UTF-16 string
+def _folder(list_name: str, rest: bytes) -> tuple[str | None, str | None]:
+    """The folder after the program in a LastVisited list, and a note on it: Windows XP's LastVisitedMRU keeps it as a
+    UTF-16 string
     ("C:\\Documents and Settings\\Mr. Evil\\Desktop" on the Hacking Case, read as shell items before, which gave
     "<UNKNOWN ... type=0x3a>": the 0x3A was the string's colon), LastVisitedPidlMRU as a shell item list. A string
     is taken where the value has one, ended by a NUL with nothing but padding after it and no control character in
@@ -94,7 +97,7 @@ def _folder(list_name: str, rest: bytes) -> str | None:
     if list_name == "LastVisitedMRU":
         text, after = _utf16_prefix(rest)
         if text and not after.strip(b"\x00") and not any(ord(c) < 32 or c == "\ufffd" for c in text):
-            return text
+            return text, None
     return _items_path(rest)
 
 
@@ -180,7 +183,7 @@ def _recent_docs(hive):
             if not isinstance(raw, (bytes, bytearray)):
                 continue
             text, rest = _utf16_prefix(raw)
-            yield _row("RecentDocs", path, key, position, name, text, _items_path(rest[:4096]) if rest else None)
+            yield _row("RecentDocs", path, key, position, name, text, *(_items_path(rest[:4096]) if rest else ()))
 
 
 def _dialogs(hive):
@@ -198,7 +201,8 @@ def _dialogs(hive):
             order = _mru_ex(key) or list(str(_value(key, "MRUList") or ""))
             for position, name, raw in _ordered(key, order):
                 if isinstance(raw, (bytes, bytearray)):
-                    yield _row(list_name, path, key, position, name, _items_path(raw))
+                    text, note = _items_path(raw)
+                    yield _row(list_name, path, key, position, name, text, note=note)
                 else:
                     yield _row(list_name, path, key, position, name, str(raw))
     for list_name in ("LastVisitedPidlMRU", "LastVisitedMRU"):
@@ -210,7 +214,7 @@ def _dialogs(hive):
         for position, name, raw in _ordered(key, order):
             if isinstance(raw, (bytes, bytearray)):
                 program, rest = _utf16_prefix(raw)
-                yield _row(list_name, path, key, position, name, program, _folder(list_name, rest) if rest else None)
+                yield _row(list_name, path, key, position, name, program, *(_folder(list_name, rest) if rest else ()))
             else:
                 yield _row(list_name, path, key, position, name, str(raw))
 

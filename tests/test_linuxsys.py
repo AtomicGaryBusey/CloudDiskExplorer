@@ -91,7 +91,7 @@ def test_not_a_linux_root_and_a_journald_only_one(tmp_path, monkeypatch):
                                                "/var/log/journal/x/system.journal": b"\0"})
     (found,) = linuxsys.find_system(None, None, ix)
     assert found["id"] == "fedora" and found["boots"] == [] and found["name"] is None
-    assert any("a journald system keeps them in /var/log/journal, not read here" in n for n in found["notes"])
+    assert any("a journald system keeps them in /var/log/journal: `cdexp systemd-journal` lists it" in n for n in found["notes"])
 
 
 def test_hostile_lines_are_bounded():

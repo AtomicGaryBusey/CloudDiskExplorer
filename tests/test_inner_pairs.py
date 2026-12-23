@@ -380,9 +380,9 @@ def slot(unpack, work):
 
 KINDS = ("zip", "tar.gz", "7z", "e01", "qcow2")
 # Left out: qcow2 (466944 bytes) in the files too small for it; on the 2 GiB ReFS image, all but the two that read
-# farthest apart (run time); and (ufs, zip), reported to the project lead.
+# farthest apart (run time).
 LEFT_OUT = {(name, "qcow2") for name in ("exfat-fragmented", "hfs-fragmented", "reiserfs", "erofs")}
-LEFT_OUT |= {("refs-fragmented", kind) for kind in ("tar.gz", "7z", "e01")} | {("ufs", "zip")}
+LEFT_OUT |= {("refs-fragmented", kind) for kind in ("tar.gz", "7z", "e01")}
 IN_SLOTS = [(name, kind) for name in SLOTS for kind in KINDS if (name, kind) not in LEFT_OUT]
 
 
