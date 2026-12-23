@@ -316,3 +316,18 @@ def test_ext4_bigalloc_free_blocks(tmp_path):
         for start, count in fs.get(name).dataruns():
             assert start is None or not free & set(range(start, start + count))
             assert start is None or layout.block_in_use(start)
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_earlier_files_data_by_the_copy_from_before_its_deletion(analysis, volume):
+    """An earlier file's row was read from the journal's last copy of its inode, which the deletion had cleared: no
+    size and no blocks, though the copy before it has both."""
+    rows, data = analysis(volume, "ext-deleted")
+    old = next(r for r in rows if r.get("likely_name") == "in-one.txt")
+    assert old["earlier_file"] and old["size"] == 3000 and old["data_runs"] and old["deleted"]
+    lost = next(r for r in rows if r.get("likely_name") == "lost.bin")
+    at, length = map(int, lost["data_runs"].split("+"))
+    assert lost["size"] == length == 40_000
+    # /kept/taker.bin filled the volume after it: its blocks were taken, or its data is there
+    assert lost["recovery"].startswith("overwritten: 40 of 40 blocks") or (
+        lost["recovery"].startswith("recoverable") and data[at:at + length] == (b"lost " * 8000))

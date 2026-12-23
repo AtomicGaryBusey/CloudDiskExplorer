@@ -1526,8 +1526,9 @@ def run_ext_deleted(session, opts, log) -> Result:
         """(transaction, inode, a later copy's transaction, that copy): the latest intact journal copy of the same
         file (same generation and type) that still gives its data, and the latest one with a name where that is
         another, whose data is lost: what the first gives is then an older state of the file."""
-        if number not in found_earlier:
-            found_earlier[number] = None, None, None, None
+        key = number, now["generation"], statmod.S_IFMT(now["mode"])
+        if key not in found_earlier:
+            found_earlier[key] = None, None, None, None
             later = None, None
             for tx, inode in reversed(copies.get(number, [])):
                 if not (tx.intact and inode["generation"] == now["generation"]
@@ -1535,11 +1536,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                     continue
                 if inode["size"] and (extdeleted.inline_data(inode) or extdeleted.extents(
                         inode, node_reader(tx.order, [], set()))):
-                    found_earlier[number] = tx, inode, *later
+                    found_earlier[key] = tx, inode, *later
                     break
                 if inode["links"] and later[0] is None:
                     later = tx, inode
-        return found_earlier[number]
+        return found_earlier[key]
+
+    def older_state(later_tx, later, recovery):
+        return (f"an older state of the file: a later copy of its inode ({_tx_text(later_tx)}) gives {later['size']} "
+                f"bytes and its data is lost; the older one is {recovery}")
 
     def own_modified(number, inode):
         """(the file's own modification time, where it is from or None for the inode itself). Linux sets a deleted
@@ -1593,15 +1598,21 @@ def run_ext_deleted(session, opts, log) -> Result:
                     if entry["state"] == "live" and t.commit_ns is not None and (made is None or t.commit_ns >= made)
                     and (until is None or t.commit_ns < until)]
             name, name_at = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
-            inline = extdeleted.inline_data(inode)
+            # its data by its last copy that gives it: the latest copy is mostly from after the deletion, which clears
+            # an inode's size and list of blocks
+            data_tx, data, later_tx, later = earlier(number, inode)
+            data_tx, data = (data_tx, data) if data else (tx, inode)
+            inline = extdeleted.inline_data(data)
             runs, recovery, holder = None, None, None
             if inline:
-                recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
-                runs = inline_runs(inode, inode.get("at"), inline)
-            elif inode["size"] and extdeleted.extents(inode):
-                recovery, runs, _, holder = recover(inode, [], tx.order, number)
+                recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(data_tx)})"
+                runs = inline_runs(data, data.get("at"), inline)
+            elif data["size"] and data is not inode or extdeleted.extents(data):
+                recovery, runs, _, holder = recover(data, [], data_tx.order, number)
+            if later is not None and recovery:
+                recovery = older_state(later_tx, later, recovery)
             modified, modified_from = own_modified(number, inode)
-            size = inode["size"]
+            size = data["size"]
             if size == 0 and not inline and statmod.S_ISREG(inode["mode"]) and not extdeleted.extents(inode):
                 # the journal's copy is of the inode after it was cleared: 0 is not "an empty file" here either
                 # (the cdexp MCP server's round r1113: 37292.c still read as size 0 in an earlier file's row)
@@ -1622,7 +1633,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "likely_from": ("live in the last directory copy committed while it held this inode"
                                    if name is not None else None),
                    "likely_basis": "live-while-held" if name is not None else None,
-                   "earlier_from": _tx_text(tx), "recovery": recovery,
+                   "earlier_from": _tx_text(data_tx), "recovery": recovery,
                    "inline_data": (extdeleted.name_text(inline) if inline.isascii() else "hex:" + inline.hex())
                    if inline else None,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
@@ -1927,8 +1938,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             else:
                 recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
             if later is not None and not inline and not current:
-                recovery = (f"an older state of the file: a later copy of its inode ({_tx_text(later_tx)}) gives "
-                            f"{later['size']} bytes and its data is lost; the older one is {recovery}")
+                recovery = older_state(later_tx, later, recovery)
             size = then["size"] if then is not None and not current else now["size"]
             if size == 0 and not data and not current and then is None and statmod.S_ISREG(now["mode"]):
                 # ext3 and ext4 clear a deleted inode's size with its block map: 0 here is not "an empty file" (the
