@@ -224,3 +224,12 @@ def test_ext_names_without_the_filetype_feature():
         (12, b"a", "live", None), (13, b"bcd", "live", None)]
     gone = entry(12, 1024, b"a", kind=0x6E)[:12] + entry(13, 1012, b"bcd", kind=0x78)      # one in the slack
     assert [(e["name"], e["state"]) for e in dir_entries(gone, 100, False)] == [(b"a", "live"), (b"bcd", "slack")]
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_folder_is_not_named_dot(analysis, volume):
+    """The folder's own block (".") was logged after the block that names it: its likely name was "." in itself."""
+    rows, _ = analysis(volume, "ext-deleted")
+    assert {(r["parent_dir"], r["likely_name"]) for r in rows if r.get("kind") == "directory"} == {
+        ("/", "one"), ("/", "two"), ("/kept", "folder")}
+    assert not any('"name":".' in (r.get("names_json") or "") for r in rows)

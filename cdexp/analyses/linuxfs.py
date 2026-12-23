@@ -1296,6 +1296,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                             capped["copies"].add(number)
                 elif kind == "directory":
                     for entry in decoded:
+                        if entry["name"] in (b".", b".."):      # what a folder calls itself, not its name
+                            continue
                         if entry["inode"] in found and len(names[entry["inode"]]) < _ops.MAX_COPIES_PER_INODE:
                             names[entry["inode"]].append((tx, tag.fs_block, entry))
                         elif entry["inode"] in found:
@@ -1332,6 +1334,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             read_bytes += len(data)
             for at in range(0, len(data) - bs + 1, bs):
                 for entry in extdeleted.dir_entries(data[at:at + bs], layout.inodes_count, layout.filetype) or ():
+                    if entry["name"] in (b".", b".."):
+                        continue
                     if entry["state"] == "slack" and entry["inode"] in found and \
                             len(now_names[entry["inode"]]) < _ops.MAX_NAMES_PER_INODE:
                         now_names[entry["inode"]].append(row["path"].rstrip("/") + "/" + extdeleted.name_text(
