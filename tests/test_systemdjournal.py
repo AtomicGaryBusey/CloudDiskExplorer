@@ -8,11 +8,14 @@ import random
 import shutil
 import struct
 import subprocess
+import types
 
 import pytest
 
 import journalmaker
-from cdexp import systemdjournal
+from cdexp import cli, files, ops, systemdjournal
+from cdexp.gui import analysis
+from cdexp.index import Index
 from cdexp.systemdjournal import JournalError, JournalFile
 
 T0 = 1_700_000_000_000_000          # 2023-11-14T22:13:20Z, in microseconds
@@ -251,3 +254,175 @@ def test_damaged_files_never_raise_or_give_an_entry_twice():
             places = [e.offset for e, _ in got]
             assert len(set(places)) == len(places) <= len(data) // 64
 
+
+# -- the analysis
+
+HOSTILE = "\x1b[31mred\nline two = \x00 end"
+
+
+def _session(tmp_path, monkeypatch, contents, deleted=()):
+    rows, seen = [("/", None, "", "dir", 0, 2, 0)], {"/"}
+    for path in contents:
+        parts = path.split("/")
+        for n in range(2, len(parts)):
+            folder = "/".join(parts[:n])
+            if folder not in seen:
+                seen.add(folder)
+                rows.append((folder, folder.rsplit("/", 1)[0] or "/", parts[n - 1], "dir", 0, len(rows) + 2, 0))
+        rows.append((path, path.rsplit("/", 1)[0] or "/", parts[-1], "file", len(contents[path]), len(rows) + 2,
+                     int(path in deleted)))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(contents[row["path"]]), [], 1))
+    return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=types.SimpleNamespace(
+        fs_type="ext4", label="0", fs=None, is_contiguous=False))
+
+
+def _run(session, **opts):
+    result = ops.run_systemd_journal(session, analysis.Analyses._options("systemd-journal", opts), lambda m: None)
+    return result, list(result.rows)
+
+
+FOLDER = "/var/log/journal/" + "22" * 16
+
+
+def _two_files():
+    maker = _made(4)
+    maker.add([("MESSAGE", "Started the web server."), ("UNIT", "web.service"), ("_SYSTEMD_UNIT", "init.scope"),
+               ("SYSLOG_IDENTIFIER", "systemd"), ("_PID", "1"), ("_SOURCE_REALTIME_TIMESTAMP", str(T0 - 5))], T0 + 90_000)
+    other = journalmaker.Maker(compact=True)
+    other.add([("MESSAGE", HOSTILE), ("_PID", "not a number"), ("PRIORITY", "9")], T0 + 500)
+    other.add([("MESSAGE", b"bytes \xff\xfe"), ("MESSAGE", "a second")], 1 << 63, 3)
+    other.add([("_PID", "5")], T0 + 600, link=False)
+    return {f"{FOLDER}/system.journal": maker.bytes(), f"{FOLDER}/user-1000@1-2.journal~": other.bytes(state=1),
+            f"{FOLDER}/notes.txt": b"no journal", "/home/a/old.journal": _made(1).bytes(),
+            "/run/log/journal/x/gone.journal": _made(1).bytes()}
+
+
+def test_the_rows(tmp_path, monkeypatch):
+    result, rows = _run(_session(tmp_path, monkeypatch, _two_files(), ["/run/log/journal/x/gone.journal"]))
+    assert [(r["file"].rsplit("/", 1)[1], r["sequence"]) for r in rows] == [
+        *(("system.journal", n) for n in range(1, 6)), *(("user-1000@1-2.journal~", n) for n in range(1, 4))]
+    row = rows[1]
+    assert {k: row[k] for k in ("time", "monotonic", "boot_id", "host", "unit", "identifier", "pid", "uid", "priority",
+                                "level", "listed", "fields", "note")} == {
+        "time": "2023-11-14T22:13:20.0010000Z", "monotonic": "5.000001", "boot_id": "33" * 16, "host": "alpha",
+        "unit": "db.service", "identifier": "demo", "pid": 101, "uid": 33, "priority": 1, "level": "alert",
+        "listed": True, "fields": None, "note": None}
+    assert rows[4]["about_unit"] == "web.service" and rows[4]["source_time"] == "2023-11-14T22:13:19.9999950Z"
+    assert rows[5]["message"] == HOSTILE and rows[5]["pid"] == "not a number" and rows[5]["level"] is None
+    assert rows[6]["message"] == "bytes \\xff\\xfe" and rows[6]["time"].startswith("(out of range")
+    assert "2 MESSAGE fields" in rows[6]["note"]
+    assert rows[7]["listed"] is False and rows[7]["message"] is None and "no list of its entries" in rows[7]["note"]
+    summary = result.summary
+    assert (summary["files"], summary["entries"], summary["shown"], summary["unlisted"]) == (2, 8, 8, 1)
+    first, second = summary["journal_files"]
+    assert first["state"] == "offline" and first["notes"] == [] and first["machine_id"] == "22" * 16
+    assert second["state"] == "online" and second["flags"] == ["keyed-hash", "compact"]
+    assert any("user-1000@1-2.journal~: its state is online: not closed" in n for n in result.notes)
+    assert any("a sealed journal's seals are not checked" in n for n in result.notes)
+    assert any(n.startswith("1 deleted journal file(s) not read") for n in result.notes)
+    again = tmp_path / "again"
+    again.mkdir()
+    csv = "".join(ops.run_systemd_journal(
+        _session(again, monkeypatch, _two_files()),
+        analysis.Analyses._options("systemd-journal", {}), lambda m: None).render("csv"))
+    assert csv.splitlines()[0] == ",".join(ops.SYSTEMD_JOURNAL_COLUMNS)
+
+
+def test_the_filters(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, _two_files())
+
+    def kept(**opts):
+        result, rows = _run(session, **dict({"path": f"{FOLDER}/system.journal"}, **opts))
+        return [r["sequence"] for r in rows]
+
+    assert kept(unit="web") == kept(unit=["web.service"]) == kept(unit="w*") == [1, 3, 5]      # from it, or about it
+    assert kept(unit=["db", "init.scope"]) == [2, 4, 5]
+    assert kept(grep="MESSAGE 2|started") == [3, 5]
+    assert kept(after="2023-11-14T22:13:20.001Z", before="2023-11-14T22:13:20.003Z") == [2, 3]
+    assert kept(limit=2) == [1, 2] and kept(limit=5) == [1, 2, 3, 4, 5]
+    limited, _ = _run(session, limit=2)
+    assert any(n.startswith("--limit: stopped at 2") for n in limited.notes)
+    assert not any(n.startswith("--limit") for n in _run(session, limit=9)[0].notes)
+    _, rows = _run(session, path=FOLDER, fields=True)                   # a folder: the journals in it, not notes.txt
+    assert len(rows) == 8 and json.loads(rows[6]["fields"])["MESSAGE"] == ["bytes \\xff\\xfe", "a second"]
+    assert json.loads(rows[0]["fields"])["_SYSTEMD_UNIT"] == "web.service"
+    assert len(_run(session, path="/home/a/old.journal")[1]) == 1
+
+
+def test_an_entry_left_out_with_a_field_not_read_is_counted(tmp_path, monkeypatch):
+    maker = journalmaker.Maker()
+    maker.add([("MESSAGE", "invented"), ("_PID", "9")], T0)
+    data = bytearray(maker.bytes())
+    data[maker.data[b"MESSAGE=invented"]] = 7                           # no value's object any more
+    result, rows = _run(_session(tmp_path, monkeypatch, {f"{FOLDER}/a.journal": bytes(data)}), grep="invented")
+    assert rows == [] and any(n.startswith("1 entr(ies) left out by --unit or --grep") for n in result.notes)
+
+
+def test_a_file_that_cannot_be_read_stops_nothing(tmp_path, monkeypatch):
+    contents = {f"{FOLDER}/a.journal": b"not one", f"{FOLDER}/b.journal": _made(2).bytes()}
+    session = _session(tmp_path, monkeypatch, contents)
+    result, rows = _run(session)
+    assert len(rows) == 2 and any("a.journal: not read: not a systemd journal file" in n for n in result.notes)
+
+    class Breaks(io.BytesIO):
+        def read(self, n=-1):
+            raise OSError("a bad sector")
+
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (Breaks(), [], 1))
+    result, rows = _run(session)
+    assert rows == [] and sum("not read: a bad sector" in n for n in result.notes) == 2
+
+
+def test_the_command_and_the_api_take_the_same_options():
+    args = cli.build_parser().parse_args(["systemd-journal", "d", "/x", "--unit", "a", "--unit", "b", "--grep", "g",
+                                          "--after", "2026-01-01", "--before", "2026-01-02", "--limit", "3", "--fields"])
+    assert args.func is cli.cmd_systemd_journal
+    opts = analysis.Analyses._options("systemd-journal", {
+        "path": "/x", "unit": ["a", "b"], "grep": "g", "after": "2026-01-01", "before": "2026-01-02", "limit": 3,
+        "fields": True})
+    for key in ("path", "units", "grep", "after", "before", "limit", "fields"):
+        assert getattr(args, key) == getattr(opts, key), key
+    for bad in ({"limit": 0}, {"limit": True}, {"limit": "3"}, {"fields": "yes"}, {"grep": "("}, {"grep": "x" * 501},
+                {"after": "yesterday"}, {"unit": 5}):
+        with pytest.raises(analysis.ApiError):
+            analysis.Analyses._options("systemd-journal", bad)
+
+
+@pytest.mark.skipif(shutil.which("mkfs.ext4") is None, reason="mkfs.ext4 is not installed")
+def test_the_gui_saves_what_the_cli_prints_from_an_ext4_image(tmp_path, monkeypatch):
+    import threading
+
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+    from test_gui_parity import _cli, _run as run_job, _saved
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    root, image = tmp_path / "root", tmp_path / "ext4.img"
+    for path, data in _two_files().items():
+        (root / path[1:]).parent.mkdir(parents=True, exist_ok=True)
+        (root / path[1:]).write_bytes(data)
+    subprocess.run(["mkfs.ext4", "-q", "-d", str(root), str(image), "8M"], check=True, capture_output=True)
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        client = Client(app.port, app.token)
+        client.app = app
+        client.json("POST", "/api/disks", {"name": "made", "url": str(image)}, expect=201)
+        label = client.json("GET", "/api/disks/made")["volumes"][0]["label"]
+        job = client.json("POST", f"/api/disks/made/volumes/{label}/index", {}, expect=202)["job"]
+        if job:
+            client.wait_job(job["id"])
+        job = run_job(client, "made", "systemd-journal", {"fields": True})
+        assert job["status"] == "done" and job["result"]["rows"] == 9, job
+        for fmt in ("csv", "json"):
+            assert _saved(client, job, fmt) == _cli(["systemd-journal", str(image), "--fields", "--format", fmt])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()
+        app.library.close()

@@ -123,6 +123,7 @@ Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes,
 | [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
 | [`ext-deleted`](#ext-deleted) | ext2/3/4: deleted inodes from every inode table, with the names and earlier extents the journal still holds | yes |
 | [`ext-journal`](#ext-journal) | ext3/4: the jbd2 journal's transactions and the blocks each logged, with inode changes and directory entries | yes |
+| [`systemd-journal`](#systemd-journal) | Linux: the entries of systemd's journal files, with those no list in the file leads to | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
@@ -2138,7 +2139,7 @@ zone (as [timezone](#timezone) reads it), each kernel installed (`/boot/vmlinuz-
 time is the local clock without a year), and `install_clues`: the created and modified times of `/lost+found` (made
 with the file system), `/var/log/installer`, `/etc/machine-id` (the first boot) and `/root/anaconda-ks.cfg`, each a
 file's own time, which whoever controls the system can set. A journald-only system keeps its boots in
-`/var/log/journal`, not read here: a note says so. `cdexp packages` lists the packages. Feature `linux-system`.
+`/var/log/journal`: a note says so, and [`systemd-journal`](#systemd-journal) reads it. `cdexp packages` lists the packages. Feature `linux-system`.
 
 ### reg
 
@@ -3957,6 +3958,53 @@ skipped and counted in the notes; a record cut short at the end of a file (a cop
 reported in the notes, never an error. Nothing in a file says which record size it has: the size whose records make
 sense is used, and a note says so when it is the 64-bit ARM one, or when both fit. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
 record on the same `line`.
+
+### systemd-journal
+
+List the entries of systemd's journal files, the log of most Linux systems since about 2015: one row per entry, with its
+time in UTC.
+
+```
+cdexp systemd-journal [-v LABEL] [--unit NAME ...] [--grep REGEX] [--after TIME] [--before TIME] [--limit N] [--fields]
+                      [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH: every `.journal` and `.journal~` file in `/var/log/journal` and `/run/log/journal` and the folders in
+them (one for each machine ID). A PATH is a journal file, whatever its name, or a folder for every one under it. Live
+files only: a note counts the deleted ones. `--unit` keeps the entries from a systemd unit or about it, with `*` and
+`?` as wildcards; a name with no type is a service's (`ssh` is `ssh.service`), and it can be given more than once.
+`--grep` keeps those whose message a regular expression matches (any case); `--after` (inclusive) and `--before`
+(exclusive) those of a time range, by `time`. `--limit N` stops after N entries, and a note says that more match.
+
+One row per entry:
+
+| Column | What it holds |
+|---|---|
+| `file`, `offset`, `sequence` | The journal file, the entry's place in it, and its sequence number |
+| `time` | When journald received it, by the system's clock (UTC) |
+| `monotonic`, `boot_id` | Seconds since that boot started (time asleep not counted), and which boot: a change of the clock does not move these |
+| `source_time` | The time the sender gave, where it gave one (`_SOURCE_REALTIME_TIMESTAMP`) |
+| `host`, `unit`, `user_unit`, `transport`, `command`, `pid`, `uid` | What journald itself recorded of the sender (`_HOSTNAME`, `_SYSTEMD_UNIT`, `_SYSTEMD_USER_UNIT`, `_TRANSPORT`, `_COMM`, `_PID`, `_UID`) |
+| `identifier`, `priority`, `level`, `message`, `about_unit` | What the sender wrote (`SYSLOG_IDENTIFIER`, `PRIORITY` and its name, `MESSAGE`, and the unit it is about, such as systemd's `UNIT`): any program can write any of these |
+| `listed` | False for an entry that no list in the file leads to |
+| `fields` | With `--fields`: every field of the entry, as JSON |
+| `note` | What of this entry was not read, and why |
+
+The rows are in file order: each file's entries as journald wrote them, so all of them together are not one list in time
+order. Two entries of the same time are two rows. Bytes that are not UTF-8 are shown as `\xff`.
+
+A file that was not closed properly (its state is `online`: the system stopped, or the disk was copied, while journald
+had it open; journald renames such a file to `.journal~` when it finds it) or that is cut short is read as far as it goes,
+and a note says so. After the entries a file's lists lead to, every object in it is walked for entries that no list leads to
+(`listed` false, `summary.unlisted`): one written just before the system stopped and never linked, or one whose list is
+damaged. `journalctl` does not show these, and cdexp cannot say which of the two it is. The walk stops at the first damaged
+object, which is said too.
+
+Both of the format's layouts (regular and compact), files with and without keyed hashes, and values compressed with
+zstd, xz or LZ4 are read. Of a value longer than 1 MiB, the first 1 MiB is given and the row's `note` says so. Not checked:
+the hashes of the entries' values, and the seals of a sealed journal (`journalctl --verify` checks both on an exported
+file). `summary.journal_files` gives each file's `state`, `flags`, `file_id`, `machine_id`, `sequence_id`, `entries`
+read, `header_entries` (the count in its header), `first` and `last` time, and `notes`.
 
 ### evtx
 

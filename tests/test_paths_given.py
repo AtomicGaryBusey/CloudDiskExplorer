@@ -12,7 +12,8 @@ KINDS = {"lnk": "run_lnk", "jumplists": "run_jumplists", "shellbags": "run_shell
          "ps-history": "run_ps_history", "doc-meta": "run_doc_meta", "exif": "run_exif", "recycle-bin": "run_recycle_bin",
          "sticky-notes": "run_sticky_notes", "google-drive": "run_google_drive", "explorer": "run_explorer",
          "evtx": "run_evtx", "pcap": "run_pcap", "browser-history": "run_browser_history", "prefetch": "run_prefetch",
-         "srum": "run_srum", "text-logs": "run_text_logs", "logins": "run_logins", "search-index": "run_search_index"}
+         "srum": "run_srum", "text-logs": "run_text_logs", "logins": "run_logins", "search-index": "run_search_index",
+         "systemd-journal": "run_systemd_journal"}
 
 
 @pytest.fixture

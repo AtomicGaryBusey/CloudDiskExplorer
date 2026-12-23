@@ -515,6 +515,18 @@ MAX_MIRC_LOGS = 10_000          # mIRC log files read with no PATH, at most
 MAX_GREP = 500
 
 
+SYSTEMD_JOURNAL_COLUMNS = ["file", "offset", "sequence", "time", "monotonic", "boot_id", "source_time", "host", "unit",
+                           "user_unit", "about_unit", "transport", "identifier", "command", "pid", "uid", "priority",
+                           "level", "message", "listed", "fields", "note"]
+# journald's folders: a machine's (or MACHINE.NAMESPACE, or remote), and the file names it gives
+SYSTEMD_JOURNAL_FILES = __import__("re").compile(r"^/(?:var|run)/log/journal/(?:[^/]+/)?[^/]+\.journal~?$")
+SYSTEMD_ABOUT_UNIT = ("UNIT", "USER_UNIT", "OBJECT_SYSTEMD_UNIT", "OBJECT_SYSTEMD_USER_UNIT", "COREDUMP_UNIT",
+                      "COREDUMP_USER_UNIT")         # the unit a message is about, by systemd or another sender
+SYSTEMD_UNIT_FIELDS = ("_SYSTEMD_UNIT", "_SYSTEMD_USER_UNIT", *SYSTEMD_ABOUT_UNIT)
+SYSLOG_LEVELS = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
+MAX_JOURNAL_FILES_TOLD = 1000       # journal files described one by one in the summary
+
+
 MAX_MIRC_SESSIONS = 2000      # mIRC sessions summed up in a logs result's summary
 MIRC_TOP_SPEAKERS = 10
 
@@ -1893,7 +1905,7 @@ from .analyses.winshell import (run_jumplists, run_lnk, run_recent, run_shellbag
 from .analyses.linuxfs import (_XfsLogBlocks, _XfsLogClaims, _earlier_name, _ext_time, _live_overlap, _read_pieces, run_ext_deleted, run_ext_journal, run_f2fs_deleted, run_reiserfs_deleted, run_xfs_deleted, run_xfs_log)  # noqa: E402,F401
 from .analyses.mail import (_cross_reference_search_index, _indexed_messages, _indexed_only, _indexed_only_row, run_mail, run_mail_diff)  # noqa: E402,F401
 from .analyses.winapps import (_OnVolume, run_forte_agent, run_google_drive, run_search_index, run_srum, run_sticky_notes, run_tasks)  # noqa: E402,F401
-from .analyses.linuxsys import (_collapsed, run_installs, run_logins, run_persistence, run_text_logs)  # noqa: E402,F401
+from .analyses.linuxsys import (_collapsed, run_installs, run_logins, run_persistence, run_systemd_journal, run_text_logs)  # noqa: E402,F401
 from .analyses.records import (_dhcp_adapter, _state_in_utc, run_browser_history, run_evtx, run_pcap)  # noqa: E402,F401
 from .analyses.recovery import (_udf_removal, run_burns, run_fat_orphans, run_recycle_bin, run_udf_history)  # noqa: E402,F401
 from .analyses.content import (_selected_files, run_doc_meta, run_exif, run_grep, run_yara, run_zipscan)  # noqa: E402,F401

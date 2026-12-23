@@ -5021,6 +5021,15 @@ def cmd_text_logs(args):
     session.close()
 
 
+def cmd_systemd_journal(args):
+    """systemd's journal files (see ops.run_systemd_journal)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_systemd_journal(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_reg(args):
     """A registry key in a hive file on the volume: its last-write time, subkeys and values."""
     from . import registry
@@ -8416,6 +8425,23 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-kernel", action="store_true",
                    help="leave out the kernel's own lines (syslog's \"kernel:\"), counted in the summary as "
                         "kernel_left_out")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("systemd-journal", cmd_systemd_journal,
+                     "systemd's journal files (/var/log/journal, /run/log/journal; .journal and .journal~): one row per "
+                     "entry, its time in UTC, monotonic time and boot, unit, sender and message, with the entries no "
+                     "list in the file leads to")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a journal file, or a folder for every one under it (default "
+                                                           "/var/log/journal and /run/log/journal)")
+    p.add_argument("--unit", dest="units", action="append", metavar="NAME",
+                   help="only entries from or about this systemd unit, * and ? as wildcards; a name with no type is a "
+                        ".service (repeatable)")
+    p.add_argument("--grep", metavar="REGEX", help="only entries whose message matches this (any case)")
+    p.add_argument("--after", metavar="TIME", help="only entries at or after this ISO 8601 time (UTC unless it says)")
+    p.add_argument("--before", metavar="TIME", help="only entries before this ISO 8601 time")
+    p.add_argument("--limit", type=int, metavar="N", help="stop after N entries")
+    p.add_argument("--fields", action="store_true", help="every field of each entry too, as JSON in a fields column")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
