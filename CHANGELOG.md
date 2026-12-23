@@ -37,6 +37,11 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### launched: why a first run can be later than the last (2026-12-22)
+
+- **Added:** a note where `prefetch_first` is later than `last_run`: Windows writes a prefetch file some seconds after
+  the program starts. It says how many rows, by how much, and which of them that delay does not explain.
+
 ### journal: files a wiping tool renamed (2026-12-22)
 
 - **Added:** `journal --lifecycles` has a column `wipe_renames`: a file renamed five times or more in quick succession,

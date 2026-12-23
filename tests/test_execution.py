@@ -738,6 +738,25 @@ def test_prefetch_list_names_the_programs_and_reads_no_file(tmp_path, monkeypatc
         cli.cmd_prefetch(cli.build_parser().parse_args(["prefetch", "disk", "--run-counts"]))
 
 
+def test_launched_says_why_a_first_run_is_later_than_the_last(monkeypatch):
+    """The MCP server's round r1225: Windows writes a prefetch file about 10 s after the program starts, so a program
+    run once has a prefetch_first later than its last_run."""
+    def note(*created):
+        prefetch = [{"executable": f"P{n}.EXE", "run_count": 1, "last_run": "2015-03-25T15:14:00.0000000Z",
+                     "file_created": f"2015-03-25T{time}.0000000Z"} for n, time in enumerate(created)]
+        monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=[], notes=[]))
+        monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
+        monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
+        result = ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None)
+        assert len(list(result.rows)) == len(created)
+        return [n for n in result.notes if n.startswith("prefetch_first is later than last_run")]
+    said, = note("15:14:10", "15:14:04", "15:13:00")
+    assert "on 2 row(s), by 10 s at most" in said and "does not explain" not in said
+    said, = note("15:14:10", "16:14:00")
+    assert "1 of them by more than 60 s, which that delay does not explain" in said
+    assert note("15:13:00", "15:14:00") == []
+
+
 def test_launched_joins_the_sources_by_program(monkeypatch):
     """The MCP server's round r1203, ask 6: one row per program across Prefetch, UserAssist, BAM, the Shimcache,
     Amcache and jump lists. Joined by file name cut at 29 characters (Prefetch's cut); the Shimcache and Amcache

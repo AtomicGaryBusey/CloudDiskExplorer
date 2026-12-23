@@ -140,6 +140,9 @@ def _per_path_text(per_path: dict) -> str | None:
     return " | ".join(parts)
 
 
+PREFETCH_WRITTEN_WITHIN = 60       # seconds after a run its prefetch file can be new without a word
+
+
 def run_launched(session, opts, log) -> Result:
     """Every program Windows recorded as run, one row each, across Prefetch (run counts and last run), UserAssist (a
     user's launches from Explorer), BAM (last run, per user), the Shimcache and Amcache (files Windows saw, which is
@@ -147,6 +150,7 @@ def run_launched(session, opts, log) -> Result:
     summary, put together by hand from five analyses before. Executables are joined by file name, cut at 29
     characters as Prefetch cuts them, so two programs of one name in different folders are one row (paths lists
     them); jump lists name a program by its AppID, not its file, and are rows of their own."""
+    import datetime as _dt
     import types as _types
 
     from ..gui.analysis import KINDS
@@ -264,7 +268,7 @@ def run_launched(session, opts, log) -> Result:
         notes.append(f"jump lists not read: {exc}")
 
     def rows():
-        made = []
+        made, after = [], []
         for got in programs.values():
             ran = bool(got["sources"] & {"prefetch", "userassist", "bam"})
             last, came = None, None
@@ -272,6 +276,9 @@ def run_launched(session, opts, log) -> Result:
                                  (got["bam_last"], "bam")):
                 if value is not None and (last is None or value > last):
                     last, came = value, where
+            if last is not None and got["prefetch_first"] is not None and got["prefetch_first"] > last:
+                after.append((_dt.datetime.fromisoformat(got["prefetch_first"][:19])
+                              - _dt.datetime.fromisoformat(last[:19])).total_seconds())
             entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
@@ -327,6 +334,17 @@ def run_launched(session, opts, log) -> Result:
                     + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(loose) > MAX_RAN_NOT_INSTALLED else "")
                     + "): copied in or unpacked, portable, part of Windows or of another program, or removed after; "
                       "where each ran from is in its paths")
+        if after:
+            # the MCP server's round r1225: a first run later than the last read as an error. On three images (Windows
+            # XP, 7 and 10), 92 of 93 such rows were at most 11 s apart and one 27 s
+            long = sum(gap > PREFETCH_WRITTEN_WITHIN for gap in after)
+            result.notes.append(
+                f"prefetch_first is later than last_run on {len(after)} row(s), by {max(after):.0f} s at most: Windows "
+                f"writes a program's prefetch file some seconds after the program starts (about 10 s, sooner if it "
+                f"ends first), so for a program run once the file's creation comes after the run it records; "
+                f"last_run is the time of the run"
+                + (f". {long} of them by more than {PREFETCH_WRITTEN_WITHIN} s, which that delay does not explain: a "
+                   f"clock set in between, or a prefetch file copied there, are possible" if long else ""))
         joined = sorted(r["program"] for r in made if (r.get("folders") or 0) > 1)
         result.summary["joined_folders"] = joined[:MAX_RAN_NOT_INSTALLED]
         if joined:

@@ -329,8 +329,8 @@ text) had these already. Left:
 - [ ] Clock: an estimated corrected time for each row of browser-history and timeline; clock correction for lnk, registry
   and journal times.
 - [ ] Linux: ext-deleted by generation, not only by inode; persistence's web scripts by newest change.
-- [ ] The NTFS journal: a file's current path; the path before a POSIX delete; why prefetch_first can be later than
-  last_run.
+- [ ] The NTFS journal: a file's current path; the path before a POSIX delete; (done 2026-12-22: a note) why
+  prefetch_first can be later than last_run.
 - [ ] Browser and shell lists: one row for each search by default; file: and outlook: hosts apart from web sites.
 - [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
   MIME parts removed or never had any.

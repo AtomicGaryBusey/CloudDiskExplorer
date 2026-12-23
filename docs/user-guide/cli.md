@@ -4833,7 +4833,8 @@ opened files; `no run recorded` where only the Shimcache or Amcache has it: a fi
 run, and none of the others records one),
 `last_run` and `last_run_from` (the latest of Prefetch's last run, UserAssist's and BAM's), `prefetch_runs` (summed over
 its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
-Prefetch kept), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
+Prefetch kept; Windows writes the file about 10 s after the program starts, so for a program run once it is later than
+`last_run`, which a note counts and which is the time of the run), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
 `paths`, and `uninstall_entry` and `uninstall_match`: the installed programs (Uninstall keys) whose InstallLocation
 holds its path (with no InstallLocation, as on most of Windows XP's, the folder a file of its UninstallString or
 DisplayIcon is in, said as an inference: `PROGRA~1` is read as Program Files), the most specific first, the drives compared where both are known (a path in BAM's device form
