@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import lzma
+import struct
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,21 @@ def test_a_superblock_with_an_impossible_chunk_is_refused(env):
             f.write(bytes(4))
     with pytest.raises(SystemExit, match="a chunk of 0 bytes"):
         cli.open_any("md:" + "+".join(paths))
+
+
+def test_a_member_whose_size_is_no_multiple_of_4_kib_is_found(env):
+    """Metadata 1.0 lies near the end, at a multiple of 4 KiB: the second disk's was looked for in the wrong sector,
+    so its listing showed a blank disk and the array could not be opened from it."""
+    path = members(env, "md-raid1-1.0-unequal")[1]
+    assert opened("md:" + path)[0] == linux("md-raid1-1.0-unequal")
+
+
+def test_a_superblock_that_counts_too_many_members_is_no_superblock():
+    from cdexp.mdraid import find_super_block, is_md
+
+    head = bytearray(1 << 20)
+    head[4096:4104] = struct.pack("<2I", 0xA92B4EFC, 1)
+    assert find_super_block(io.BytesIO(head)) == (8, 1, 0)
+    head[4096 + 220:4096 + 224] = struct.pack("<I", 1921)
+    assert not is_md(io.BytesIO(head))
+    assert not is_md(io.BytesIO(head[:4100])) and not is_md(io.BytesIO(b""))

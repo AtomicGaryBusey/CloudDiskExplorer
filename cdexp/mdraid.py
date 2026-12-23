@@ -309,9 +309,36 @@ def _raid10_read(self, offset: int, length: int) -> bytes:
     return b"".join(result)
 
 
+MD_MAGIC, MAX_ROLES = 0xA92B4EFC, 1920          # md_p.h; a 1.x superblock is at most 4 KiB, md.c: 1920 roles
+
+
+def find_super_block(fh) -> tuple[int | None, int | None, int | None]:
+    """(sector, major, minor) of the superblock, as mdadm and md look for it (super0.c, super1.c), or three Nones.
+    dissect.volume looks for metadata 1.0 at 8 KiB from the end; Linux rounds that down to a multiple of 4 KiB, so a
+    member on a disk or partition whose size is not one was not seen as a member at all."""
+    size = getattr(fh, "size", None)
+    size = (fh.seek(0, io.SEEK_END) if size is None else size) // 512
+    for sector, version in ((size // 128 * 128 - 128, 0), ((size - 16) // 8 * 8, 1), (0, 1), (8, 1)):
+        if sector < 0:
+            continue
+        fh.seek(sector * 512)
+        head = fh.read(256)
+        if len(head) < 256:
+            continue
+        magic, major, minor = struct.unpack_from("<3I", head)
+        if magic != MD_MAGIC or major != version:
+            continue
+        if major == 1 and struct.unpack_from("<I", head, 220)[0] > MAX_ROLES:
+            continue
+        return sector, major, minor
+    return None, None, None
+
+
 def _install_reads() -> None:
+    from dissect.volume.md import md
     from dissect.volume.raid import stream
 
+    md.find_super_block = find_super_block
     stream.RAID456Stream._read = _raid456_read
     stream.RAID10Stream._read = _raid10_read
 
