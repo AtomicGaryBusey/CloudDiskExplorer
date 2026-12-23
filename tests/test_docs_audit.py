@@ -264,6 +264,79 @@ def test_the_cli_guides_extras_table_lists_every_extra():
     assert rows == extras
 
 
+# docs/platforms.md's Windows on Arm claims against the locks. A lock line is "name==version ; marker \" and then its
+# hashes. The marker is copied from pyproject.toml, so the locks show which packages were left out on Windows on Arm
+# (a decision), not whether PyPI has a wheel there: a hash names no file, so that stays a per-release check.
+LOCK_PIN = re.compile(r"^([A-Za-z0-9_.-]+)==(\S+?)\s*(?:;\s*(.*?))?\s*\\?$")
+LEFT_OUT_ON_ARM = "platform_machine != 'ARM64'"
+LOCKS = ("requirements.lock", "requirements-test.lock")
+# the versions the platforms table states for locked wheels (checked on the same line of the table)
+DOCUMENTED_PINS = {"awscrt": "0.38.0", "lzfse": "0.4.2.post1", "indexed-gzip": "1.10.3", "psycopg-binary": "3.3.9",
+                   "yara-x": "1.24.0", "libpff-python": "20261030", "zstandard": "0.25.0",
+                   "libfshfs-python": "20260922", "cryptography": "51.0.0"}
+
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def lock_pins(lock):
+    # name -> (version, marker, number of hashes)
+    pins = {}
+    lines = (ROOT / lock).read_text(encoding="utf-8").splitlines()
+    for n, line in enumerate(lines):
+        m = LOCK_PIN.match(line)
+        if m:
+            hashes = 0
+            for follow in lines[n + 1:]:
+                if not follow.lstrip().startswith("--hash=sha256:"):
+                    break
+                hashes += 1
+            pins[norm(m[1])] = (m[2], m[3] or "", hashes)
+    return pins
+
+
+def test_windows_on_arm_gaps_in_the_platforms_table_match_the_locks():
+    import tomllib
+
+    text = (ROOT / "docs" / "platforms.md").read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if "No `win_arm64` wheel for" in x)
+    documented = {norm(n) for n in re.findall(r"`([^`]+)`", line) if n != "win_arm64"}
+
+    for lock in LOCKS:
+        left_out = {name for name, (_, marker, _) in lock_pins(lock).items() if LEFT_OUT_ON_ARM in marker}
+        assert left_out == documented, (f"{lock}: the marker leaves out {sorted(left_out)}, "
+                                        f"the table says {sorted(documented)}")
+
+    # pyproject.toml's markers say the same: psycopg[binary] is psycopg-binary in the lock
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    from_pyproject = set()
+    for deps in extras.values():
+        for dep in deps:
+            req, _, marker = dep.partition(";")
+            name = re.match(r"\s*([A-Za-z0-9_.-]+)(\[(\w+)\])?", req)
+            if LEFT_OUT_ON_ARM in marker:
+                # boto3[crt] pulls in awscrt, psycopg[binary] is psycopg-binary
+                from_pyproject.add(norm({"crt": "awscrt", "binary": "psycopg-binary"}.get(name[3], name[1])))
+    assert from_pyproject == documented, f"pyproject.toml's markers leave out {sorted(from_pyproject)}"
+
+    # the table says [aws] and [postgres] install plain boto3 and psycopg in its place: no marker on those
+    for lock in LOCKS:
+        pins = lock_pins(lock)
+        assert pins["boto3"][1] == "" and pins["psycopg"][1] == "", f"{lock}: boto3 or psycopg has a marker"
+
+
+def test_locked_versions_named_in_the_platforms_table_are_the_locked_ones():
+    text = (ROOT / "docs" / "platforms.md").read_text(encoding="utf-8").splitlines()
+    pins = lock_pins("requirements.lock")
+    for name, version in DOCUMENTED_PINS.items():
+        assert pins[name][0] == version, f"requirements.lock pins {name} {pins[name][0]}, the table says {version}"
+        assert any(name in x and version in x for x in text), f"docs/platforms.md does not give {name} {version}"
+    # every locked package has hashes, so a wheels-only install can check what it fetched
+    for lock in LOCKS:
+        assert all(hashes for _, _, hashes in lock_pins(lock).values()), f"{lock}: a pin has no hashes"
+
+
 EXAMPLE_DOCS = ("README.md", "docs/user-guide")
 EXAMPLE_LANGS = ("", "sh", "bash", "shell", "console", "powershell", "ps1", "pwsh", "cmd", "bat")
 EXAMPLE_START = re.compile(r"^(?:\$ |PS> |> )?(?:cdexp|\.venv[/\\](?:bin|Scripts)[/\\]cdexp(?:\.exe)?|CloudDiskExplorer) ")
