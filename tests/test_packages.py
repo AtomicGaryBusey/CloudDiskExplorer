@@ -113,6 +113,10 @@ def test_debian_status_log_and_history(tmp_path, monkeypatch):
     # as a field too, not only the note's words (the MCP server's list, 2026-12-19): empty where no command line
     assert (first["by_hand"], dependency["by_hand"], installer["by_hand"]) == (True, True, False)
     assert log[0]["by_hand"] is None
+    # every row has every column: the rows of packages gone since had no by_hand, and the CSV ended with a KeyError
+    assert {frozenset(r) for r in rows} == {frozenset(ops.PACKAGE_COLUMNS)} and any(
+        r["action"].startswith("state now") for r in rows)
+    assert len(list(result.renderers["csv"](rows, {}))) == len(rows) + 1
     # The cdexp MCP server's round 29: the installs typed by hand, listed with how long after the installer
     (said,) = [n for n in result.notes if "run outside the installer, by hand or by a script" in n]
     assert said.startswith("1 install command(s) run outside the installer") and "installer's last ran 2016-04-03T16:06:12Z" in said

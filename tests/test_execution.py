@@ -741,8 +741,10 @@ def test_prefetch_list_names_the_programs_and_reads_no_file(tmp_path, monkeypatc
 def test_launched_says_why_a_first_run_is_later_than_the_last(monkeypatch):
     """The MCP server's round r1225: Windows writes a prefetch file about 10 s after the program starts, so a program
     run once has a prefetch_first later than its last_run."""
-    def note(*created):
-        prefetch = [{"executable": f"P{n}.EXE", "run_count": 1, "last_run": "2015-03-25T15:14:00.0000000Z",
+    def note(*created, last="2015-03-25T15:14:00.0000000Z"):
+        """`last`: the first program's last run."""
+        prefetch = [{"executable": f"P{n}.EXE", "run_count": 1,
+                     "last_run": last if n == 0 else "2015-03-25T15:14:00.0000000Z",
                      "file_created": f"2015-03-25T{time}.0000000Z"} for n, time in enumerate(created)]
         monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=[], notes=[]))
         monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
@@ -755,6 +757,10 @@ def test_launched_says_why_a_first_run_is_later_than_the_last(monkeypatch):
     said, = note("15:14:10", "16:14:00")
     assert "1 of them by more than 60 s, which that delay does not explain" in said
     assert note("15:13:00", "15:14:00") == []
+    # a planted prefetch file whose time is no date: its row is listed, and it stops no others (the commit security
+    # review of 64f67037)
+    said, = note("15:14:10", "15:14:05", last="(out of range: 9 ns since 1970)")
+    assert "on 1 row(s), by 5 s at most" in said
 
 
 def test_launched_joins_the_sources_by_program(monkeypatch):
@@ -799,6 +805,9 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert (joined["prefetch_runs"], joined["userassist_runs"]) == (4, 1)
     notepad = rows["Notepad (64-bit)"]
     assert notepad["sources"] == "jumplists" and notepad["ran"] == "yes" and "AppID" in notepad["note"]
+    # every row has every column: a jump list's own row had no per_path since 2026-12-18, and the CSV ended with a KeyError
+    assert {frozenset(r) for r in rows.values()} == {frozenset(ops.LAUNCHED_COLUMNS)}
+    assert len(list(result.renderers["csv"](list(rows.values()), {}))) == len(rows) + 1
     assert list(rows)[0] == "Eraser.exe"                                          # latest first
     cleaner = rows["CCleaner64.exe"]
     assert (cleaner["ran"], cleaner["note"], cleaner["sources"]) == ("yes", None, "jumplists shimcache")

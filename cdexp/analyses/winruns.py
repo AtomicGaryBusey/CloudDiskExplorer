@@ -277,8 +277,11 @@ def run_launched(session, opts, log) -> Result:
                 if value is not None and (last is None or value > last):
                     last, came = value, where
             if last is not None and got["prefetch_first"] is not None and got["prefetch_first"] > last:
-                after.append((_dt.datetime.fromisoformat(got["prefetch_first"][:19])
-                              - _dt.datetime.fromisoformat(last[:19])).total_seconds())
+                try:
+                    after.append((_dt.datetime.fromisoformat(got["prefetch_first"][:19])
+                                  - _dt.datetime.fromisoformat(last[:19])).total_seconds())
+                except ValueError:
+                    pass        # the evidence's time is no date ("(out of range: ...)"): its row says so, uncounted
             entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
@@ -312,11 +315,11 @@ def run_launched(session, opts, log) -> Result:
                 if row["note"] and row["note"].startswith("only the Shimcache"):
                     row["note"] = None
                 continue
-            made.append({"program": app, "ran": "yes", "last_run": got["last"], "last_run_from": "jumplists",
-                         "prefetch_runs": None, "prefetch_files": None, "prefetch_first": None,
-                         "userassist_runs": None, "bam_last": None, "users": " | ".join(sorted(got["users"])) or None,
-                         "shimcache": None, "amcache": None, "sources": "jumplists", "paths": None, "folders": None, "jump_list": None,
-                         "uninstall_entry": None, "uninstall_match": None,
+            # every column, empty where a jump list has nothing for it: a missing one stopped the CSV
+            made.append({**dict.fromkeys(LAUNCHED_COLUMNS),
+                         "program": app, "ran": "yes", "last_run": got["last"], "last_run_from": "jumplists",
+                         "users": " | ".join(sorted(got["users"])) or None,
+                         "sources": "jumplists",
                          "note": f"a jump list's program, named by its AppID ({got['entries']} entries): it opened "
                                  f"files; not joined to an executable: its AppID was not computed from one's path"})
         made.sort(key=lambda r: r["last_run"] or "", reverse=True)     # latest run first; none last

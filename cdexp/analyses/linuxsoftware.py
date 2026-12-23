@@ -183,7 +183,7 @@ def run_packages(session, opts, log) -> Result:
                 yield {"source": "(dpkg's status and the logs)", "time": packages.utc_text(when), "time_local": None,
                        "action": f"state now: {state}", "package": package, "arch": None, "version": version,
                        "old_version": None, "status": status, "installed_now": False, "commandline": None,
-                       "requested_by": None, "note": f"the logs' last record of it: {action} ({where})"}
+                       "requested_by": None, "by_hand": None, "note": f"the logs' last record of it: {action} ({where})"}
         result.summary.update(files=len(sources), rows=listed, problems=len(problems), installs_by_hand=len(typed),
                               not_installed_now=gone)
         if gone:

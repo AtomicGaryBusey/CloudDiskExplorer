@@ -37,6 +37,14 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### launched and packages: the CSV ended with an error (2026-12-22)
+
+- **Fixed:** `launched` printed as CSV, the default, ended with `KeyError: 'per_path'` and no rows where a jump list's
+  program was not joined to an executable, as on most Windows 7 and later disks (since 2026-12-18). JSON, and so the
+  API and the MCP server, was not affected.
+- **Fixed:** `packages` as CSV ended the same way (`KeyError: 'by_hand'`) at the first package that the logs show and
+  dpkg's status no longer has as installed, after the rows before it (since 2026-12-19).
+
 ### launched: why a first run can be later than the last (2026-12-22)
 
 - **Added:** a note where `prefetch_first` is later than `last_run`: Windows writes a prefetch file some seconds after
