@@ -219,6 +219,10 @@ A folder is loaded 10,000 entries at a time. When it holds more, a banner says s
 the next 10,000. Sorting and the name filter apply to the entries loaded so far; search the volume to find a
 name among the rest.
 
+With a keyboard, the arrow keys move through the tree and expand and collapse it, and **Enter** does what a click on
+the item does: a disk's overview or a volume's folder opens in a tab, and a locked volume asks to be unlocked.
+**Shift+F10** opens the item's menu.
+
 | Action | Mouse | Keyboard |
 |---|---|---|
 | Select | Click | Up, Down, Page Up, Page Down, Home, End |

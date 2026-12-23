@@ -1819,6 +1819,74 @@ class Sweep:
         self.record("menus", "a job's right-click menu", "Copy message" in self.menu_items(page))
         page.keyboard.press("Escape")
 
+    def step_tree(self, page):
+        """The Explorer tree: Enter does what a click on the row does (a disk's or a volume's tab opens), the arrow keys
+        only expand and collapse, and a menu entry does its own thing without the row's click as well."""
+        tabs = page.locator(".tab-button")
+        disk = page.get_by_role("treeitem", name="meta", exact=True).first
+        row = "> .fui-TreeItemLayout"
+        disk.wait_for()
+
+        def press(item, key: str):
+            item.focus()
+            page.keyboard.press(key)
+            page.wait_for_timeout(700)
+            return tabs.count(), item.get_attribute("aria-expanded")
+
+        before = tabs.count()
+        count, expanded = press(disk, "ArrowRight")
+        page.wait_for_timeout(800)
+        self.record("tree", "the right arrow expands a disk and opens no tab", count == before and expanded == "true",
+                    f"{before} -> {count} tabs, expanded {expanded}")
+        count, expanded = press(disk, "Enter")
+        self.record("tree", "Enter on a disk opens its tab, and toggles it as a click does",
+                    count == before + 1 and expanded == "false", f"{before} -> {count} tabs, expanded {expanded}")
+        press(disk, "ArrowRight")
+        volume = page.get_by_role("treeitem", name=re.compile(r"^Volume 0")).first
+        before = tabs.count()
+        was = volume.get_attribute("aria-expanded")
+        count, expanded = press(volume, "Enter")
+        self.shot(page, "tree-enter")
+        self.record("tree", "Enter on a volume opens its tab, and toggles it as a click does",
+                    count == before + 1 and expanded != was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+        was, before = expanded, count
+        count, expanded = press(volume, "ArrowRight" if was == "false" else "ArrowLeft")
+        self.record("tree", "the arrow keys expand and collapse a volume and open no tab",
+                    count == before and expanded != was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+
+        def entry(item, name: str, how: str):
+            before, was = tabs.count(), item.get_attribute("aria-expanded")
+            if how == "button":
+                item.locator(row).first.hover()
+                item.get_by_role("button", name="More actions").first.click()
+            else:
+                item.locator(row).first.click(button="right")
+            page.wait_for_timeout(300)
+            choice = page.get_by_role("menuitem", name=name, exact=True)
+            if how == "keyboard":
+                choice.focus()
+                page.keyboard.press("Enter")
+            else:
+                choice.click()
+            page.wait_for_timeout(900)
+            return before, tabs.count(), was, item.get_attribute("aria-expanded")
+
+        for how in ("button", "right-click", "keyboard"):
+            before, count, was, expanded = entry(volume, "Open in new tab", how)
+            self.record("tree", f"a volume's Open in new tab ({how}) opens one tab and leaves the tree as it was",
+                        count == before + 1 and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+        press(volume, "ArrowRight")
+        folder = volume.get_by_role("treeitem").first
+        before, count, was, expanded = entry(folder, "Open in new tab", "button")
+        self.record("tree", "a folder's Open in new tab opens one tab and leaves the tree as it was",
+                    count == before + 1 and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+        # a disk menu entry that opens no tab of its own must not open the disk's, as the row's click would
+        for _ in range(tabs.count()):
+            page.locator(".tab-close").first.click()
+        before, count, was, expanded = entry(disk, "Refresh", "button")
+        self.record("tree", "a disk menu's Refresh does not also open its overview tab",
+                    count == before and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2217,7 +2285,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
