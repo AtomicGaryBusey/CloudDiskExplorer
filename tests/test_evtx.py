@@ -1334,3 +1334,24 @@ def test_windows_does_not_give_what_an_earlier_use_left(tmp_path):
     log.new_chunk()
     _numbered(3, log)
     assert len(_windows_events(tmp_path, log.bytes(under={1: bytes(log.chunks[0])}))) == 12
+
+
+@pytest.mark.parametrize("over", [bytes(evtx.CHUNK_SIZE), b"garbage!"], ids=["zeroed", "signature"])
+def test_a_chunk_the_file_header_counts_and_is_not_there_is_said(over):
+    """A chunk of zeros was passed over in silence, as one never used is; --ranges was silent for any lost chunk."""
+    log, _ = _numbered(4)
+    for _ in range(2):
+        log.new_chunk()
+        _numbered(4, log)
+    data = bytearray(log.bytes())
+    at = 4096 + 2 * evtx.CHUNK_SIZE
+    data[at:at + len(over)] = over
+    records, problems = _read(bytes(data))
+    assert [r.record for r in records] == list(range(1, 9)) and evtx.read_in_part(problems)
+    assert len(problems) == 1 and problems[0].startswith(f"chunk 2 (offset {at}): ")
+    told = []
+    row = evtx.record_range(lambda offset, length: bytes(data[offset:offset + length]), len(data), told)
+    assert row["newest_record"] == 8 and row["doubt"] == "chunk_header_missing"
+    assert len(told) == 1 and told[0].startswith("1 of the 3 chunk(s) the file header counts have no chunk header")
+    # chunks the header does not count and never used (a log's file is made larger than it needs) are no loss
+    assert _read(log.bytes() + bytes(evtx.CHUNK_SIZE))[1] == []

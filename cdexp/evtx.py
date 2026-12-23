@@ -271,6 +271,9 @@ def read(data: bytes, problems: list[str]):
         if chunk[:8] != CHUNK_MAGIC:
             if chunk.strip(b"\x00"):
                 problems.append(f"chunk {number} (offset {start}): no chunk header (ElfChnk); not read")
+            elif number < header.chunks:
+                problems.append(f"chunk {number} (offset {start}): all zeros, though the file header counts it; its "
+                                f"records are lost")
             continue
         if short:
             problems.append(f"chunk {number} (offset {start}): only {len(chunk)} of {CHUNK_SIZE} bytes (the file is "
@@ -350,13 +353,14 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
                         f"not in these numbers")
     oldest = newest = None      # (record number, written FILETIME), each from a record's own header
     claimed = None              # the highest last record number a chunk header names with no record header there
-    unsound = differs = lost = 0
+    unsound = differs = lost = gone = 0
     for number in range(out["chunks"]):
         if number % 256 == 0:
             progress(number, out["chunks"])
         at = 4096 + number * CHUNK_SIZE
         data = read_at(at, need)
         if data[:8] != CHUNK_MAGIC:
+            gone += number < (out["header_chunks"] or 0)
             continue            # never used, or cleared
         if len(data) < need or not header_sound(data[:CHUNK_HEADER]):
             unsound += 1
@@ -383,6 +387,10 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
             differs += last != last_id
         if newest is None or last > newest[0]:
             newest = (last, last_written)
+    if gone:
+        doubt.append("chunk_header_missing")
+        problems.append(f"{gone} of the {out['header_chunks']} chunk(s) the file header counts have no chunk header "
+                        f"(zeroed or written over): not counted, so the oldest or newest record may be one of theirs")
     if unsound:
         doubt.append("chunk_checksum_failed")
         problems.append(f"{unsound} chunk(s) whose header fails its checksum: not counted")

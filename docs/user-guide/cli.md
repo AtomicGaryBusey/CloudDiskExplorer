@@ -4239,7 +4239,8 @@ read, whatever the file header says, and each chunk's header and records are che
 - a chunk that fails a checksum, a record that cannot be decoded (the chunk's other records are still read, except
   those that use a template or a name the bad record holds, which may be its damaged part) and a stretch with no whole
   record in it (treated the same way) are named in the notes, by chunk number and file offset, and reading carries on.
-  Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers;
+  Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers.
+  A chunk the file header counts and that is all zeros, or has no chunk header, is said too;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
 **Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the
@@ -4302,7 +4303,7 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   the header is marked so. `doubt` names, space-separated, why the numbers may not be the log's: `cut_short` (the
   file ends inside a chunk, or before the chunks its header counts), `last_record_header_missing` (a chunk's last
   record has no header where the chunk says: the newest may be later than given), `chunk_checksum_failed` (chunks
-  not counted), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
+  not counted), `chunk_header_missing` (chunks the file header counts are zeroed or written over), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
   nothing of the numbers, and are not among them.
 - Oldest and newest are by record number, not by time. Where the clock was set back, a record between them can be
   the log's latest, and the oldest can be written after the newest: the note says so, and the two times then do not
