@@ -7464,6 +7464,9 @@ cdexp gcp close [--delete-snapshot] NAME
 deleting. Anything not labelled `created-by=clouddiskexplorer` is never deleted. The firewall rule goes
 with the last reader. The local cache and index are kept.
 
+If `gcp close` fails or is stopped while it deletes the reader, run it again. Until then `gcp open` starts a new
+reader rather than share one that may be about to go.
+
 ### gcp cleanup
 
 List reader disks that no VM uses: left when Google deleted their reader at its time limit, or reclaimed
@@ -7757,7 +7760,7 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
 | `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_cdexp": bool, "expires": UNIX_TIME}}` |
 | `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
-| `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}` |
+| `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}`; `"closing": true` from when `gcp close` begins to delete the reader |
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
 | `gcp/project-ID.lock` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | Empty: the lock by which these take turns in a project. Stays; it holds nothing up when no command runs |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |

@@ -1643,7 +1643,8 @@ digits or `-`; `400 bad_request`).
   up to 62 lower-case letters, digits or `-`; else `400 bad_request`); `snapshot` must be `true` for a
   disk; `hours` a number (`400 bad_request` otherwise; 0.17-168, checked by the job, default 8);
   `400 bad_name`, `409 name_taken` as for AWS. `opened` entries add `expires` (Unix time when Google
-  deletes the reader VM), `device` (`evidence`, `evidence-2`, ...) and `spot`.
+  deletes the reader VM), `device` (`evidence`, `evidence-2`, ...) and `spot`, and `closing` (`true`) once a close
+  has begun to delete the reader: still there, that close is running, failed or was stopped (close it again).
 - `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created"}]`, reader disks (labelled
   `cdexp-role=reader`) that no VM uses: left when Google deleted their reader at its time limit.
 - `POST /api/gcp/cleanup` `{"project"}`: deletes them, forgets the names that read them, and deletes the

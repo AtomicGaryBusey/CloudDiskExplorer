@@ -7081,8 +7081,11 @@ def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
     """A reader this machine started that is still running in the zone (the newest), to attach another disk to."""
     from . import gcp
 
-    candidates = sorted((e for e in _gcp_state().values()
+    entries = _gcp_state().values()
+    closing = {e["vm"] for e in entries if e.get("closing")}    # its close was cut short: it may be on its way out
+    candidates = sorted((e for e in entries
                          if e["project"] == project and e["zone"] == zone and bool(e.get("spot")) == spot
+                         and e["vm"] not in closing
                          and e.get("expires", 0) > time.time() + 600),
                         key=lambda e: e.get("started", 0), reverse=True)
     for entry in candidates:
@@ -7267,6 +7270,8 @@ def _gcp_close_held(name: str, entry: dict, state: dict, delete_snapshot: bool, 
         gcp.release_disk(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
         log(f"the reader {entry['vm']} keeps serving {', '.join(sharing)}")
     else:
+        with private.changing(_gcp_state_file()) as saved:      # cut short from here on, no open shares this reader
+            saved[name]["closing"] = True
         gcp.stop_reader(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
         gcp.token_file(entry["vm"]).unlink(missing_ok=True)
     if delete_snapshot:

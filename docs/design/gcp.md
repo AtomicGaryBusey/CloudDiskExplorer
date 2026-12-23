@@ -144,6 +144,8 @@ and `cleanup --yes` now hold one lock (`gcp.readers_held`, `gcp/project-ID.lock`
 - **Order.** This lock first, then `private.changing`'s, never the other way, and never two projects' at once.
 - **The holder dies:** the system releases the lock (`flock`; on Windows a byte-range lock). A gcloud call is
   stopped after 30 minutes, so that is also how long a second command waits.
+- **A close cut short:** Google may still delete the reader after an open saw it running. The close marks the entry
+  `closing` before it asks, and no open shares a reader so marked.
 - **Not covered:** two computers, or two `CDEXP_CONFIG` folders, in one project. They never share a reader, but
   they do share the firewall rule and see each other's leftover disks.
 

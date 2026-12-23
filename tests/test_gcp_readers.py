@@ -227,6 +227,22 @@ def test_a_killed_holder_holds_nothing(world):
     assert cli._gcp_state() == {} and world.names("instances") == set()
 
 
+def test_a_reader_whose_close_was_cut_short_is_not_shared(world):
+    """The close was killed as it asked Google to delete the reader, which can still happen after an open saw the
+    reader running."""
+    world.run(*opening("snap-a", "one"))
+    close = world.start("close", "one", stop_at="instances delete")
+    world.stopped(close)
+    close.kill()
+    close.wait()
+    world.run(*opening("snap-b", "two"))
+    state = cli._gcp_state()
+    assert state["one"]["vm"] in world.names("instances")       # still there: only the mark tells
+    assert state["two"]["vm"] != state["one"]["vm"]
+    world.run("close", "one")
+    assert set(cli._gcp_state()) == {"two"} and world.lost() == []
+
+
 # -- within one process: the GUI's jobs are threads ---------------------------------------------------------------
 
 @pytest.fixture
