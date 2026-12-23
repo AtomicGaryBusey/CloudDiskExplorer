@@ -67,6 +67,52 @@ def test_wtmp_records_every_type_and_both_address_families():
     assert told == ["1 empty record(s) (all zeros) skipped"]
 
 
+def _utmp64(ut_type, user="", line="", host="", sec=0, usec=0, addr=b"", pid=0, ut_id="", session=0):
+    return struct.pack("<hxxi32s4s32s256shhqqq16s24x", ut_type, pid, line.encode(), ut_id.encode(), user.encode(),
+                       host.encode(), 0, 0, session, sec, usec, addr.ljust(16, b"\0"))
+
+
+def test_the_64_bit_arm_records_are_told_from_the_x86_ones():
+    """glibc on 64-bit ARM writes 400-byte utmp and 296-byte lastlog records (64-bit times). Read as 384 and 292, an
+    ARM64 server's wtmp of 675 records gave 607 "EMPTY" ones with no note, and a lastlog the wrong uid and time."""
+    def records(make):
+        return [make(2, "reboot", "~", "6.8.0", sec=1_700_000_000, ut_id="~~"),
+                make(7, "alice", "pts/0", "203.0.113.9", sec=1_700_000_100, usec=250_000,
+                     addr=bytes([203, 0, 113, 9]), pid=1234, ut_id="ts/0", session=9),
+                make(8, line="pts/0", sec=1_700_000_200, pid=1234)]
+
+    def fields(data):
+        return [(r.type, r.user, r.line, r.host, r.address, r.pid, r.id, r.session, r.time_ns, r.note)
+                for r in linuxlogs.read_utmp(data, [])]
+
+    x86, arm = records(_utmp), records(_utmp64)
+    assert (len(x86[0]), len(arm[0])) == (384, 400)
+    for count in (1, 2, 3, 75):         # 24 * 400 == 25 * 384: a size alone does not tell
+        assert fields(b"".join(arm * 25)[:count * 400]) == fields(b"".join(x86 * 25)[:count * 384])
+    assert fields(b"".join(arm) + arm[0][:399]) == fields(b"".join(x86))
+    assert fields(b"".join(x86) + x86[0][:16]) == fields(b"".join(x86))
+    assert fields(x86[1] + x86[1][:16]) == fields(x86[1])       # one whole record, and a size that is 400
+    list(linuxlogs.read_utmp(b"".join(arm), told := []))
+    assert told == ["read as 400-byte records with 64-bit times (glibc on 64-bit ARM, RISC-V and LoongArch)"]
+    late = next(linuxlogs.read_utmp(_utmp64(7, "x", sec=2 ** 33), []))
+    assert late.time_ns == 2 ** 33 * NS and next(linuxlogs.read_utmp(_utmp64(7, sec=-5), [])).time_ns == -5 * NS
+
+    for at in (0, 73, 1000):
+        data = bytes(296 * at) + struct.pack("<q32s256s", 1_700_000_000, b"pts/3", b"198.51.100.4") + bytes(296)
+        (one,) = linuxlogs.read_lastlog(data, told := [])
+        assert (one.uid, one.line, one.host, one.time_ns) == (at, "pts/3", "198.51.100.4", 1_700_000_000 * NS)
+        assert "296-byte" in told[0]
+        (one,) = linuxlogs.read_lastlog(bytes(292 * at) + _lastlog(1_700_000_000, "pts/3", "h") + bytes(292), told := [])
+        assert (one.uid, one.line, one.host) == (at, "pts/3", "h") and told == []
+
+
+def test_records_that_fit_both_sizes_are_said():
+    # a time and nothing else, 73 * 296 == 74 * 292 bytes in: the same bytes in either layout
+    data = bytes(73 * 296) + struct.pack("<i", 1_700_000_000) + bytes(296 * 73 - 4)
+    list(linuxlogs.read_lastlog(data, told := []))
+    assert "fit 292 bytes (x86) and 296 (64-bit ARM) equally well: read as 292" in told[0]
+
+
 def test_a_record_cut_short_is_reported_not_raised():
     data = _utmp(7, "alice", "pts/0", sec=1_600_000_000) + _utmp(7, "eve", sec=1)[:100]
     told = []
@@ -76,7 +122,7 @@ def test_a_record_cut_short_is_reported_not_raised():
 
 def test_hostile_utmp_does_not_raise():
     rng = random.Random(13)
-    for size in (0, 1, 383, 384, 385, 384 * 7 + 5):
+    for size in (0, 1, 383, 384, 385, 384 * 7 + 5, 399, 400, 401, 400 * 7 + 5, 9600):
         list(linuxlogs.read_utmp(bytes(rng.getrandbits(8) for _ in range(size)), []))
     odd = list(linuxlogs.read_utmp(_utmp(77, "x", sec=-1, usec=-5), []))[0]
     assert odd.type == "77" and "unknown record type" in odd.note and "microseconds" in odd.note
@@ -131,6 +177,15 @@ def _index(tmp_path, contents: dict[str, bytes], dirs=()):
 def _session(ix, fs_type="ext"):
     return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
                                  volume=types.SimpleNamespace(fs_type=fs_type, label="0"))
+
+
+def test_an_arm64_login_file_is_said_to_be_one_and_is_no_problem(tmp_path, monkeypatch):
+    contents = {"/var/log/wtmp": _utmp64(7, "alice", "pts/0", "203.0.113.9", sec=1_700_000_000)}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(_index(tmp_path, contents, dirs=("/var", "/var/log"))),
+                            types.SimpleNamespace(path=None), lambda m: None)
+    assert [r["user"] for r in result.rows] == ["alice"] and result.summary["problems"] == 0
+    assert any(n.startswith("/var/log/wtmp: read as 400-byte records") for n in result.notes)
 
 
 def test_the_logins_command_over_an_index(tmp_path, monkeypatch):

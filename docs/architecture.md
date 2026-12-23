@@ -99,8 +99,8 @@ flowchart TD
 | `cdexp/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |
 | `cdexp/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
 | `cdexp/ebs.py` | EBS snapshots as a disk: `ListSnapshotBlocks` (written 512 KiB blocks and tokens), `GetSnapshotBlock` (SHA-256 checked), on RemoteDisk's page cache and audit log | `EbsSnapshotDisk`, `parse`, `make_source`, `client` |
-| `cdexp/aws.py` | EC2 and STS through boto3 and the AWS CLI's credential chain; snapshots tagged `CreatedBy=CloudDiskExplorer` | `identity`, `resources`, `find`, `create_snapshot`, `delete_snapshot`, `wait_readable`, `AwsError` |
-| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule (reused and deleted only if it is Cloud Disk Explorer's) and tunnel, the reader's mutual authentication, `gcp://` sources | `gcloud`, `resources`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `ReaderAuth`, `wait_until_serving`, `open_reader`, `GcpError` |
+| `cdexp/aws.py` | EC2 and STS through boto3 and the AWS CLI's credential chain; snapshots tagged `CreatedBy=CloudDiskExplorer` | `identity`, `resources`, `find`, `create_snapshot`, `delete_snapshot`, `wait_readable`, `readability_warning`, `AwsError` |
+| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule (reused and deleted only if it is Cloud Disk Explorer's) and tunnel, the reader's mutual authentication, `gcp://` sources | `gcloud`, `resources`, `customer_key`, `readability_warning`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `ReaderAuth`, `wait_until_serving`, `open_reader`, `GcpError` |
 | `cdexp/gcp_reader.py` | The block server a reader VM runs (standard library only): `HEAD`/`GET` with one `Range` on `/disk/NAME` (devices named `evidence`, `evidence-N`), each request authenticated with an HMAC made with the token (`X-Cdexp-Auth`, a nonce used once) and each answer with the reader's HMAC (`X-Cdexp-Proof`); connections from outside IAP's range dropped; nothing parsed | `make_server`, `request_mac`, `response_mac`, `main` |
 | `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
 | `cdexp/udf.py` | UDF 1.02-2.60, our own reader (ECMA-167 / OSTA UDF): file entries, all allocation descriptor types, metadata and virtual (VAT) partitions, deleted identifiers | `UdfFS`, `UdfError` |
@@ -188,7 +188,8 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
   VHDX, VHD and DMG checks. Inside `inner:`, only a one-segment E01 can be read. An L01 is the same set with an
   ltree: `EwfDisk.l01` holds its tree, and `disk.volumes` makes it one `archive:l01` volume before looking for
   partitions. `ewf.refusal` names EWF2's Lx01, which is refused. The image's `evidence` (case details, stored hashes, unread sectors) feeds
-  `cli.evidence_lines` (`info`, the GUI's layout) and `ops.run_check_image` (`check-image`).
+  `cli.evidence_lines` (`info`, the GUI's layout) and `ops.run_check_image` (`check-image`; with `--sample`,
+  `imagesample.py`, which keeps its progress in the cache's `check-image/`).
 - An encrypted Apple disk image (an `encrcdsa` header at its start: DMG or sparse image) is first wrapped in
   `applecrypt.EncryptedImage` with the password saved under the disk's `image` key (`cli._decrypted`); without one,
   `applecrypt.ImageLocked` (a SystemExit) carries the header for `cdexp unlock DISK -v image` to check a password
@@ -276,6 +277,10 @@ the usable size is the footer's current size; otherwise the whole file.
   makes dissect visit each EBR once (at most 256) and refuse a GPT entry array that is not 128 x 2^n bytes
   per entry, at most 4 MiB in all. When dissect cannot read the table, `_mbr_fallback` lists the MBR's own
   entries (each EBR read once) and the reason goes into each volume's description.
+- `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from
+  the backup at the end of the disk when that passes all its checks; the first partition's description says so, and
+  names any entry only the damaged primary has. With nothing in sector 0 a whole GPT is still used, unless the whole
+  disk holds a file system, an encrypted volume or a pool (then volume `0` says that a GPT is there).
 - If there is no partition table, one volume `0` covers the whole disk.
 - Inside each partition, `_lvm_volumes` tries `dissect.volume.lvm.LVM2`. Each logical volume is
   labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single
@@ -620,7 +625,8 @@ nothing is stored. `cli.aws_open` snapshots a volume only with `--snapshot` (tag
 they lag EC2 by a minute or so) and saves `ebs://SNAPSHOT?region=R&profile=P`. `aws.json` records which
 snapshots Cloud Disk Explorer made; `aws close --delete-snapshot` checks it and the tag.
 
-`gcp.py` runs `gcloud`. `cli.gcp_open` finds the snapshot (snapshotting a disk only with `--snapshot`),
+`gcp.py` runs `gcloud`. Opening, closing and cleaning up readers hold `gcp.readers_held`, a lock per project on
+a file in `$CDEXP_CONFIG/gcp/`, from choosing the reader until `gcp.json` is saved. `cli.gcp_open` finds the snapshot (snapshotting a disk only with `--snapshot`),
 then either attaches a disk made from it, read-only, to a reader VM this machine already runs in the
 zone (`attach_to_reader`, device `evidence-N`) or creates one in a single call (`start_reader`: e2-small,
 Debian 12, no external IP, no service account, shielded VM, the disk attached read-only as `evidence`,

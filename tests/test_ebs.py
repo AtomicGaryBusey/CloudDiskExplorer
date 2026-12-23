@@ -419,3 +419,124 @@ def test_a_shared_snapshot_opens_by_its_id_only_and_its_owner_is_recorded(monkey
     where = placement.of("theirs", cli._load_sources()["theirs"])
     assert where["shared"] is True and where["owner"] == "222222222222" and where["account"] == "111111111111"
     assert any("shared with this account by 222222222222" in line for line in said)
+
+
+KEY = "arn:aws:kms:us-east-2:222222222222:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+
+def test_the_listing_says_what_encryption_at_rest_means_for_reading(monkeypatch, capsys):
+    """An encrypted volume or snapshot is listed with its key and what reading it takes; what AWS does not say (whether
+    this sign-in may use the key, a key it left out) is said as not known; an unencrypted one gets no note."""
+    from types import SimpleNamespace
+
+    from cdexp import aws, cli
+
+    def snap(sid, owner, **more):
+        return {"SnapshotId": sid, "OwnerId": owner, "VolumeSize": 8, "State": "completed", **more}
+
+    own = [snap("snap-plain", "111111111111", Encrypted=False), snap("snap-nokey", "111111111111", Encrypted=True)]
+    restorable = [snap("snap-theirs", "222222222222", Encrypted=True, KmsKeyId=KEY)]
+    volume = {"VolumeId": "vol-1", "Size": 8, "AvailabilityZone": "us-east-2a", "State": "available", "Encrypted": True,
+              "KmsKeyId": KEY}
+
+    def paginate(operation):
+        return SimpleNamespace(paginate=lambda **kw: [
+            {"Volumes": [volume]} if operation == "describe_volumes" else
+            {"Snapshots": own if "OwnerIds" in kw else restorable}])
+
+    # nothing but the two describe calls is stubbed: a call to KMS would fail here
+    monkeypatch.setattr(aws, "ec2", lambda region, profile: SimpleNamespace(get_paginator=paginate))
+    monkeypatch.setattr(aws, "session_region", lambda region, profile: "us-east-2")
+    rows = {r["id"]: r for r in aws.resources("us-east-2", None)}
+    assert rows["snap-plain"]["warning"] is None and rows["snap-plain"]["kms_key"] is None
+    assert rows["vol-1"]["kms_key"] == KEY and KEY in rows["vol-1"]["warning"]
+    assert "does not say whether it may" in rows["vol-1"]["warning"] and "cdexp unlock" in rows["vol-1"]["warning"]
+    assert "shared" not in rows["vol-1"]["warning"] and "has to be shared too" in rows["snap-theirs"]["warning"]
+    assert "does not name" in rows["snap-nokey"]["warning"]
+
+    args = SimpleNamespace(region=None, profile=None)
+    cli.cmd_aws_disks(args)
+    out = capsys.readouterr().out
+    assert out.count("kms:Decrypt") == 1 and out.count("cdexp unlock") == 1      # once, not on every row
+    lines = out.splitlines()
+    marked = [i for i, line in enumerate(lines) if line.startswith("         ! ")]
+    assert len(marked) == 1 and "snap-theirs" in lines[marked[0] - 1]
+    own[:], restorable[:], volume["Encrypted"] = own[:1], [], False
+    cli.cmd_aws_disks(args)
+    assert "KMS" not in capsys.readouterr().out
+
+
+def test_opening_an_encrypted_snapshot_names_its_key(fake_aws, monkeypatch):
+    from cdexp import aws, cli
+
+    row = {**aws.find("snap-9", None, None), "encrypted": True, "kms_key": KEY}
+    monkeypatch.setattr(aws, "find", lambda *a: row)
+    said = []
+    cli.aws_open("snap-9", "old", False, None, None, said.append)
+    assert any(KEY in line and line.startswith("note: snap-9") for line in said)
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """A real boto3 EBS client whose every request is answered here, before it is sent: botocore's own parser and
+    service model make the error. Returns a function setting the answer; the operations asked are in `.asked`."""
+    import boto3
+    from botocore.awsrequest import AWSResponse
+
+    client = boto3.client("ebs", region_name="us-east-2", aws_access_key_id="test", aws_secret_access_key="test")
+
+    class Raw:
+        def __init__(self, body):
+            self.body = body
+
+        def stream(self, **_):
+            yield self.body
+
+    def refuse(status, code, body):
+        def answer(request, event_name, **_):
+            refuse.asked.append(event_name.rsplit(".", 1)[-1])
+            return AWSResponse(request.url, status, {"x-amzn-errortype": code}, Raw(json.dumps(body).encode()))
+        client.meta.events.register("before-send.ebs", answer)
+        return client
+
+    refuse.asked = []
+    monkeypatch.setattr("cdexp.aws._client", lambda *a: client)
+    monkeypatch.setattr("time.sleep", lambda s: pytest.fail("waited for a key that will not come"))
+    return refuse
+
+
+@pytest.mark.parametrize("status, code, reason", [
+    (403, "AccessDeniedException", "DEPENDENCY_ACCESS_DENIED"),
+    (404, "ResourceNotFoundException", "DEPENDENCY_RESOURCE_NOT_FOUND"),
+    (400, "ValidationException", "INVALID_CUSTOMER_KEY"),
+])
+def test_a_key_that_cannot_be_used_is_said_with_the_next_step(refusing, status, code, reason):
+    from cdexp import aws
+
+    client = refusing(status, code, {"Message": "no", "Reason": reason})
+    with pytest.raises(aws.AwsError, match=f"{SNAP}.*{reason}.*aws preserve NAME --kms-key KEY.*needs the present key too"):
+        aws.wait_readable(SNAP, "us-east-2", None)
+    assert refusing.asked == ["ListSnapshotBlocks"]
+    with pytest.raises(RemoteError, match=f"{reason}.*kms:Decrypt"):      # and from a disk already saved
+        ebs.EbsSnapshotDisk(f"ebs://{SNAP}", ebs_client=client)
+
+
+@pytest.mark.parametrize("body", [
+    {"Message": "no"}, {"Message": "no", "Reason": "UNAUTHORIZED_ACCOUNT"}, {"Message": "no", "Reason": None},
+    {"Message": "DEPENDENCY_ACCESS_DENIED"},
+])
+def test_a_refusal_that_does_not_name_the_key_gets_no_key_advice(refusing, body):
+    from cdexp import aws
+
+    refusing(403, "AccessDeniedException", body)
+    with pytest.raises(aws.AwsError) as caught:
+        aws.wait_readable(SNAP, "us-east-2", None)
+    assert "AccessDeniedException" in str(caught.value) and "--kms-key" not in str(caught.value)
+
+
+def test_errors_without_an_aws_answer_have_no_key_advice():
+    for response in (None, "DEPENDENCY_ACCESS_DENIED", [], {}, {"Reason": ["DEPENDENCY_ACCESS_DENIED"]}):
+        exc = ValueError("x")
+        exc.response = response
+        assert ebs.key_refusal(exc) is None
+    assert ebs.key_refusal(ValueError("x")) is None

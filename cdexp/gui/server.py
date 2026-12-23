@@ -53,13 +53,15 @@ from ..index import build_index
 from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
-from ..disk import AT_LABEL
+from ..disk import at_place, holds_note, merged_data_label
 from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
                     hold_secret, iso_time, release_secret, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["mail-mime-parts", "diff-categories-windows", "deleted-clusters-in-use", "browser-url-kind", "clock-time-estimated", "clock-corrected-journal-lnk", "journal-path-before-delete", "journal-path-now", "journal-wipe-renames", "text-logs-address", "system-uninstall-command", "browser-url-accounts", "text-logs-chat-nicks", "ext-deleted-again", "clock-changes-guest-clock", "clock-changes-check-times", "journal-under-follows", "evtx-linked-logon", "system-against", "export-output-identity", "registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "diff-atime", "diff-accessed-named", "text-logs-group", "text-logs-no-kernel", "job-progress-phase", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "text-logs-collapse-repeated", "clock-corrected-evtx-prefetch", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "journal-names-outside-bin", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
+            "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
+            "qnx-deleted-names", "gcp-readers-lock", "check-image-sample", "cloud-key-notes", "usb-xp-setupapi", "mail-mime-parts", "diff-categories-windows", "deleted-clusters-in-use", "browser-url-kind", "clock-time-estimated", "clock-corrected-journal-lnk", "journal-path-before-delete", "journal-path-now", "journal-wipe-renames", "text-logs-address", "system-uninstall-command", "browser-url-accounts", "text-logs-chat-nicks", "ext-deleted-again", "clock-changes-guest-clock", "clock-changes-check-times", "journal-under-follows", "evtx-linked-logon", "system-against", "export-output-identity", "registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "diff-atime", "diff-accessed-named", "text-logs-group", "text-logs-no-kernel", "job-progress-phase", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "text-logs-collapse-repeated", "clock-corrected-evtx-prefetch", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "journal-names-outside-bin", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "diff-move-hash", "diff-hash-max-size", "diff-noise", "udf-history", "f2fs-deleted", "reiserfs-deleted", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "find-changed", "evtx", "evtx-sort", "pcap", "evtx-evt", "evtx-decoded", "evtx-free", "check-volume-fat", "check-volume-udf", "check-volume-exfat", "open-inner-nested", "separator-safe-lists", "pcap-macs-agents", "journal-lifecycles", "pcap-http", "journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "timezone-history", "clock-changes-windows", "pcap-request-status", "journal-replacements", "search-index-on-volume", "volume-metadata-local",
@@ -123,6 +125,13 @@ class _VaultKeys:
         except cli.KeyVaultError as exc:
             status = 502 if exc.code == "azure" else 422
             raise ApiError(status, scrub(exc), "keyvault_failed") from None
+
+
+def _key_label(label: str) -> str:
+    """The volume whose key opens `label`: an APFS snapshot's or an earlier ZFS state's is its volume's, and a merged
+    Mac volume's (LABEL:apfsN+apfsM) is its Data volume's."""
+    base = label.partition("@snap")[0].partition("@txg")[0]
+    return merged_data_label(base) or base
 
 
 def _save_flag(body) -> tuple[dict, bool]:
@@ -584,6 +593,9 @@ class App:
             if not sep or not child or not all(folders.split("+")) or not _paths_ok(url):
                 raise ApiError(400, "parents:DIR[+DIR...]#CHILD: folders (paths or URLs) to look for a differencing "
                                     "disk's parents in, then the disk; saved name, URL or path", "bad_url")
+        elif url.startswith("raw:"):
+            if not Path(url[len("raw:"):]).expanduser().is_file():
+                raise ApiError(400, "raw:PATH: an existing local image file, read as it is", "bad_url")
         elif url.startswith("parts:"):
             pieces = url[len("parts:"):].split("+")
             if len(pieces) < 2 or not all(pieces):
@@ -708,20 +720,28 @@ class App:
             self._release_source(source)
 
     def _layout(self, name) -> dict:
+        return self._when_read(name, lambda state, **how: state.layout(**how))
+
+    def _volumes_near(self, name, label) -> list:
+        """The rows `label` is looked for among: the disk's volumes, or those at the offset it names."""
+        listed = self._layout(name)["volumes"]          # (404 for an unknown disk)
+        return self._when_read(name, lambda state, **how: state.at_volumes(label, **how)) if at_place(label) else listed
+
+    def _when_read(self, name, read):
         state = self.library.disk(name)
         # The layout is behind the disk's lock, held while it is first read. While a read of this disk waits out an
         # outage, a request does not queue there: the cached layout if it can be had at once, else 503
         # source_waiting (asked by the MCP server, 2026-11-12: the volume routes waited on it unsaid)
         waiting = source_waiting(name)
         if waiting is not None:
-            known = state.layout(nowait=True)
+            known = read(state, nowait=True)
             if known is not None:
                 return known
             raise ApiError(503, f"the volumes of {name} are not known yet, and a read of it is waiting out an outage "
                                 f"of its source: {waiting}. Try again when it has ended", "source_waiting",
                            retry=True, source_waiting=waiting, **retry_after(name))
         try:
-            return state.layout()
+            return read(state)
         except ApiError:
             raise
         except Exception as exc:
@@ -749,12 +769,16 @@ class App:
                 **({"transient": True} if transient else {})}
 
     def volume(self, name, label, allow_locked=False) -> VolumeState:
-        info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
-        if info is None and AT_LABEL.fullmatch(label.partition("@vss")[0]):
-            return self.library.disk(name).volume(label)   # a file system at an offset (get_volume checks it)
+        near = self._volumes_near(name, label)
+        base = _key_label(label)
+        # a dataset at an earlier pool state (@txgN) is not listed: its dataset is, and opening it checks the txg
+        info = next((v for v in near if v["label"] == (base if "@txg" in label else label)), None)
+        if info is None and (place := at_place(label)):
+            if place in (label, label.partition("@vss")[0]) or not near:
+                return self.library.disk(name).volume(label)   # a file system at an offset (get_volume checks it)
+            raise ApiError(404, f"no volume {label!r} on {name!r}: {place} is {near[0]['description']}", "no_volume")
         if info is None:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
-        base = label.partition("@snap")[0]   # an APFS snapshot is locked with its volume, and unlocked by it
         if info.get("locked") and not allow_locked and base not in self.library.keys(name):
             raise ApiError(423, f"volume {base} is {info['encryption']}-encrypted; unlock it with Unlock… in the "
                                 f"GUI or `cdexp unlock {name} -v {base} ...`", "locked")
@@ -768,9 +792,9 @@ class App:
         Key material is never echoed: every error message here is fixed text.
         """
         self.volume(name, label, allow_locked=True)  # 404 for unknown disks and volumes
-        label = label.partition("@snap")[0]   # an APFS snapshot's key is its volume's
+        label = _key_label(label)
         body, save = _save_flag(body)
-        info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
+        info = next((v for v in self._volumes_near(name, label) if v["label"] == label), None)
         if set(body) == {"keyfile_base64"} and info and info.get("encryption") == "zfs":   # a raw or hex key file
             value = body["keyfile_base64"]
             if not isinstance(value, str) or not value or len(value) > (MAX_KEY_FILE // 3 + 1) * 4 + 4:
@@ -940,7 +964,8 @@ class App:
                     with state.fs_lock:
                         volume = state.open_volume()
                         if not volume.fs_type:
-                            raise ApiError(409, f"volume {label} has no recognized filesystem", "no_filesystem")
+                            raise ApiError(409, f"volume {label} has no recognized filesystem" + holds_note(volume),
+                                           "no_filesystem")
                         state.reset_index()
                         start = time.perf_counter()
                         index = build_index(volume, state.disk_state.disk, state.index_path, log=log)
@@ -1838,6 +1863,9 @@ class App:
             volume = state.open_volume()
             meta = volmeta.read(volume, state.disk_state.disk if label.startswith("at:") else None)
         meta["notes"] = [scrub(note) for note in meta["notes"]]
+        if at_place(label) == label:    # what the disk's own `volumes` does not list, in the same shape
+            meta["volumes"] = [dict(v, indexed=state.disk_state.volume(v["label"]).is_indexed())
+                               for v in self._volumes_near(name, label)]
         return {"volume": label, **meta}
 
     def windows_view(self, name, label, view: str, query=None) -> dict:
@@ -2381,13 +2409,19 @@ def _gcp_where(params: dict) -> tuple[str | None, str | None]:
     return out[0], out[1]
 
 
+GCP_CLEANUP_WAIT = 20.0     # seconds: the cleanup is a request the page waits for, not a job
+
+
 def _gcp_call(func):
-    """Run a gcloud-backed call; its errors become 502 gcp (bad input from the CLI's checks, 400)."""
+    """Run a gcloud-backed call; its errors become 502 gcp (409 gcp_busy when another command has the readers; bad
+    input from the CLI's checks, 400)."""
     from ..blob import RemoteError
-    from ..gcp import ComputeDisabled, GcpError
+    from ..gcp import ComputeDisabled, GcpError, ReadersBusy
 
     try:
         return func()
+    except ReadersBusy as exc:
+        raise ApiError(409, scrub(f"gcp: {exc}"), "gcp_busy") from None
     except ComputeDisabled as exc:
         raise ApiError(502, scrub(f"gcp: {exc}"), "compute_disabled") from None
     except (GcpError, RemoteError) as exc:
@@ -3010,7 +3044,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, _gcp_call(lambda: gcp.leftover_disks(cli._gcp_project(project))))
             case ("POST", "gcp", "cleanup"):
                 project, _ = _gcp_where(self._body())
-                deleted = _gcp_call(lambda: cli.gcp_cleanup(cli._gcp_project(project), lambda *_: None))
+                deleted = _gcp_call(lambda: cli.gcp_cleanup(cli._gcp_project(project), lambda *_: None,
+                                                             wait=GCP_CLEANUP_WAIT))
                 for name in list(app.library._disks):
                     if name not in cli._load_sources():
                         app.library.forget(name)

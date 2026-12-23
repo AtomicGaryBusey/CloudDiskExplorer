@@ -166,3 +166,23 @@ def test_a_4kn_gpt_disk_is_read_as_gpt_in_4096_byte_sectors():
         (part,) = table["entries"]
         assert table["scheme"] == "gpt" and (part["start"], part["size"]) == (256 * sector, 256 * sector), sector
         assert ("GPT header at 4096" in " ".join(table["notes"])) == (sector == 4096)
+
+
+def test_a_hybrid_mbr_lists_the_gpts_partitions_too(tmp_path):
+    """A hybrid MBR (a Mac with Boot Camp; gdisk's "h") names some partitions beside its protective entry. Sizing GPT
+    entries by their last LBA (above) asked the same of the MBR's own, which have none: the GPT was given up, and only
+    the MBR's partitions were listed, "not fully readable"."""
+    import uuid
+
+    from cdexp import disk
+
+    data = bytearray(512 * 4096)
+    data[0:512] = _mbr([_entry(0, 0xEE, 1, 99), _entry(0x80, 0x0C, 3000, 500)])
+    data[512:604] = struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, 1, 4095, 34, 4062, bytes(16), 2,
+                                128, 128, 0)
+    for slot, first, last in ((0, 100, 1999), (1, 2000, 2999), (2, 3000, 3499)):
+        data[1024 + 128 * slot:1024 + 128 * slot + 56] = uuid.UUID(int=1).bytes_le + uuid.UUID(
+            int=slot + 2).bytes_le + struct.pack("<QQQ", first, last, 0)
+    vols = disk.volumes(Disk(bytes(data)), detect=False)
+    assert [(v.offset // 512, v.size // 512) for v in vols] == [(100, 1900), (2000, 1000), (3000, 500), (3000, 500)]
+    assert not any("not fully readable" in v.description for v in vols)

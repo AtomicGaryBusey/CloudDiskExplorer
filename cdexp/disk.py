@@ -36,6 +36,8 @@ class Volume:
     unlocked: bool = False
     tree: str | None = None          # optical images: which directory tree (optical.TREES)
     placed_at: int | None = None     # the partition's own offset, once unlocking has moved `offset` past a header
+    holds: list = field(default_factory=list, repr=False)   # an APFS container's or ZFS pool's own volumes, by label
+    trouble: str | None = None       # why a container's or pool's volumes are not listed
 
     @property
     def is_contiguous(self) -> bool:
@@ -45,6 +47,11 @@ class Volume:
     def place(self) -> int | None:
         """Where the partition table puts the volume (what an index records), whatever unlocking did to `offset`."""
         return self.placed_at if self.placed_at is not None else self.offset
+
+
+# The largest offset a file can seek to. A partition table can place a partition past it (a GPT's LBAs are 64 bits):
+# the seek raised OverflowError, so one such entry kept every volume of the disk from being listed.
+MAX_SEEK = (1 << 63) - 1
 
 
 class SubFile(io.RawIOBase):
@@ -73,6 +80,8 @@ class SubFile(io.RawIOBase):
         if n is None or n < 0:
             n = self.size - self._pos
         n = max(0, min(n, self.size - self._pos))
+        if self.offset + self._pos > MAX_SEEK:      # past any file's end: nothing, as a read past the end gives
+            return b""
         self.parent.seek(self.offset + self._pos)
         data = self.parent.read(n)
         self._pos += len(data)
@@ -88,6 +97,8 @@ class SubFile(io.RawIOBase):
         from .sparse import data_ranges
 
         start, end = max(0, offset), min(self.size, offset + length)
+        if self.offset + start > MAX_SEEK:
+            return []
         return [(at - self.offset, n) for at, n in data_ranges(self.parent, self.offset + start, end - start)]
 
 
@@ -106,11 +117,15 @@ def open_source(source: str, cache_dir: Path | None = None, **kwargs):
 
 
 def read_footer(disk) -> VhdFooter | None:
-    if disk.size < VHD_FOOTER:
+    if disk.size < VHD_FOOTER or getattr(disk, "cdexp_no_footer", False):
         return None
     disk.seek(disk.size - VHD_FOOTER)
     footer = disk.read(VHD_FOOTER)
     if footer[:8] != b"conectix":
+        return None
+    from .archive.tail import foreign_trailer
+
+    if foreign_trailer(disk):       # of a VHD that is a file at the disk's end: it does not say this disk's size
         return None
     disk_type = VHD_TYPES.get(int.from_bytes(footer[60:64], "big"), "unknown")
     return VhdFooter(disk_type, int.from_bytes(footer[48:56], "big"))
@@ -621,6 +636,43 @@ MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: 
              0xEF: "EFI system", 0xFB: "VMware VMFS", 0xFC: "VMware swap", 0xFD: "Linux RAID"}
 
 
+def _from_gpt(disk, table) -> list:
+    """The partitions of one GPT copy (gptcheck.Table), with a hybrid MBR's own entries where dissect puts them, so
+    each has the number it has when the primary is read."""
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from . import gptcheck
+
+    listed = [SimpleNamespace(offset=offset, size=size, type=UUID(bytes_le=kind), name=name)
+              for offset, size, kind, name in gptcheck.partitions(table)]
+    disk.seek(0)
+    mbr, out, placed = disk.read(512), [], False
+    for at in range(446, 510, 16) if mbr[510:512] == b"\x55\xaa" else ():
+        kind = mbr[at + 4]
+        start, count = struct.unpack_from("<II", mbr, at + 8)
+        if kind == gptcheck.PROTECTIVE:
+            out += [] if placed else listed
+            placed = True
+        elif kind and count and kind not in _EXTENDED:
+            out.append(SimpleNamespace(offset=start * table.sector, size=count * table.sector, type=kind, name=None))
+    return out if placed else listed
+
+
+def _whole_disk_use(found: list) -> str | None:
+    """What a disk with no table in sector 0 is as one volume (`found`: that volume, and those inside it), or None
+    when nothing is recognized: a GPT copy left from before must not take the place of what is there now."""
+    whole = found[0]
+    if len(found) > 1 or whole.description != "whole disk":
+        return "a pool, a container or an array's member"
+    kind = detect_filesystem(whole.fh)[0] or detect_encryption(whole.fh) or describe_swap(whole.fh)
+    if kind or getattr(whole.fh, "cdexp_unreadable", None):
+        return f"{kind or 'a file system'} on the whole disk"
+    whole.fh.seek(0)
+    head = whole.fh.read(4 * 512)
+    return "an LVM physical volume" if any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512)) else None
+
+
 def _type_text(kind) -> str:
     """A partition's type as the volume list shows it: an MBR type byte in hex with its usual meaning (the meaning
     is the table's word for what should be there, not what is: fs_type says what was found); any other (a GPT type
@@ -639,15 +691,17 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         # says which bytes are which file (archive/l01fs.py). Nothing in it is a partition table.
         vol = Volume("0", 0, disk.size, "files of an EnCase logical evidence file (L01)", SubFile(disk, 0, disk.size))
         vol.tree = "archive:l01"
+        if detect:
+            vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
         return [vol]
     footer = read_footer(disk)
     usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
 
-    from . import partfix
+    from . import gptcheck, partfix
 
     partfix.patch()  # dissect.volume follows EBR loops and trusts the GPT entry count
     result = []
-    problem = None
+    problem = gpt_note = copies = None
     sector = 512
     try:
         disk.cdexp_partition_problem = None
@@ -656,8 +710,18 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         pass
     try:
         sector = sector_size(disk)
-        disk.seek(0)  # dissect reads from the current position
-        partitions = Disk(disk, sector_size=sector).partitions
+        # dissect checks neither CRC of a GPT and never reads its second copy (gptcheck.py)
+        sizes = (sector,) if getattr(disk, "logical_sector", None) else (512, 4096)
+        copies = gptcheck.check(disk, sizes, usable)
+        if copies.sector0 == "protective" and copies.backup is not None:
+            partitions = _from_gpt(disk, copies.backup)
+            gpt_note = gptcheck.said(copies)
+        else:
+            disk.seek(0)  # dissect reads from the current position
+            partitions = Disk(disk, sector_size=sector).partitions
+            if copies.sector0 == "protective" and copies.primary is not None and copies.primary.problems:
+                gpt_note = f"the primary GPT is damaged ({copies.reason}) and no backup GPT passes its checks: " \
+                           "read as it is written"
     except Exception as exc:
         # A table dissect can't read whole (a BSD slice with no disklabel, a stray 0xEE entry, a looping EBR, a
         # GPT with an impossible entry array) must not hide the partitions the MBR does list, nor pass silently.
@@ -686,7 +750,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol = Volume(label, 0, usable, f"{TREE_NAMES[tree]} tree of the optical image", SubFile(disk, 0, usable))
         vol.tree = tree
         result.append(vol)
-    archive = None
+    archive = zipped = unread = None
+    table = copies and copies.sector0 is None and \
+        (copies.backup or (copies.primary if copies.primary and not copies.primary.problems else None))
     if not partitions and not found_trees:
         # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
         from .archive.retro import rdb_partitions
@@ -701,8 +767,16 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
+        from .archive.tail import tail_zip, volume_at_start
 
         found = locate(SubFile(disk, 0, usable))
+        if found and found[0] in ("zip", "adf", "d64"):
+            zipped = tail_zip(SubFile(disk, 0, usable))
+            if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
+                holds, unread = volume_at_start(SubFile(disk, 0, usable))
+                found, zipped = (None, zipped) if holds else (found, None)
+                if not holds and table and _from_gpt(disk, table):
+                    found = None                        # a file of a partition that a GPT copy still places (below)
         if found:
             archive, at = found
             what = f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz", "zstd", "adf", "d64",
@@ -742,10 +816,33 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.extend(_apfs_volumes(result[-1]))
             result.extend(_zfs_volumes(result[-1]))
             result.extend(_md_volumes(result[-1], SubFile(disk, 0, usable)))
+            if table:
+                # Sector 0 holds no partition table, but a whole GPT is on the disk: its first sectors were wiped or
+                # damaged, or the disk was partitioned once and is used whole now.
+                read = gptcheck.said(copies) if copies.backup else f"read from a GPT at byte {table.offset}"
+                use, listed = unread or _whole_disk_use(result), _from_gpt(disk, table)
+                if use is None and listed:
+                    result.clear()
+                    partitions = listed
+                    gpt_note = f"sector 0 holds no partition table: {read}"
+                elif listed:
+                    result[0].description += (f" (a GPT lists {len(listed)} partitions, and this is {use}: most likely "
+                                              f"an earlier partitioning; {read}; at:OFFSET opens one, the first starts "
+                                              f"at byte {listed[0].offset})")
+            elif copies and copies.sector0 is None and copies.primary is not None:
+                result[0].description += (f" (a GPT header at byte {copies.primary.offset} fails its checks: "
+                                          f"{copies.reason}; no backup GPT passes them either, so neither is used)")
+    if zipped:
+        from .archive.tail import ZIP_LABEL
+
+        result[0].description += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
+        result.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
+                             "zip archive near the end of the image: a file of volume 0, or what is left of one",
+                             SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip"))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
-        note = getattr(disk, "cdexp_partition_note", None)
+        note = "; ".join(n for n in (gpt_note, getattr(disk, "cdexp_partition_note", None)) if n)
         if note and i == 0:   # how the table was read, said once
             desc += f" ({note})"
         if problem:
@@ -776,21 +873,26 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     if detect:
         for vol in result:
-            vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
-            if vol.fs_type and getattr(vol, "ldm_container", False):
-                # Probed all the same: the type byte and the private header are the image's to write, so a file
-                # system is never hidden on them. Said instead: on a real dynamic disk, what begins here can be a
-                # whole simple volume or only the first part of a spanned, striped or RAID-5 one.
-                vol.description += (" (a file system found where the dynamic disk's partition begins: it may be a "
-                                    "whole simple volume, or only the first part of a spanned, striped or RAID-5 "
-                                    "one; the :ldm volumes are assembled from the disk's database)")
-            reason = getattr(vol.fh, "cdexp_unreadable", None)
-            if reason:
-                vol.description += f" (not readable yet: {reason})"
-            note = getattr(vol.fh, "cdexp_note", None)
-            if note:
-                vol.description += f" ({note})"
+            _detect_listed(vol)
     return result
+
+
+def _detect_listed(vol: Volume) -> None:
+    """Detect a listed volume's file system; what is said of it goes in its description."""
+    vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
+    if vol.fs_type and getattr(vol, "ldm_container", False):
+        # Probed all the same: the type byte and the private header are the image's to write, so a file
+        # system is never hidden on them. Said instead: on a real dynamic disk, what begins here can be a
+        # whole simple volume or only the first part of a spanned, striped or RAID-5 one.
+        vol.description += (" (a file system found where the dynamic disk's partition begins: it may be a "
+                            "whole simple volume, or only the first part of a spanned, striped or RAID-5 "
+                            "one; the :ldm volumes are assembled from the disk's database)")
+    reason = getattr(vol.fh, "cdexp_unreadable", None)
+    if reason:
+        vol.description += f" (not readable yet: {reason})"
+    note = getattr(vol.fh, "cdexp_note", None)
+    if note:
+        vol.description += f" ({note})"
 
 
 LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR's dynamic disk; GPT's LDM data
@@ -855,7 +957,8 @@ def _zfs_volumes(container: "Volume") -> list:
     try:
         found = pool_volumes(container.fh)
     except Exception as exc:                # listing must not stop the disk's other volumes being listed
-        container.description += f" (ZFS, its pool not listed: {exc})"
+        container.trouble = f"ZFS, its pool not listed: {exc}"
+        container.description += f" ({container.trouble})"
         return []
     finally:
         container.fh.seek(0)
@@ -863,6 +966,8 @@ def _zfs_volumes(container: "Volume") -> list:
         return []
     described, datasets = found
     container.description += f" ({described})"
+    if not datasets:
+        container.trouble = described
     out = []
     for obj, _name, description in datasets:
         vol = Volume(f"{container.label}:zfs{obj}", container.offset, container.size, description,
@@ -870,22 +975,31 @@ def _zfs_volumes(container: "Volume") -> list:
                      SubFile(container.fh.parent, container.fh.offset, container.size))
         vol.tree = f"zfs:{obj}"
         out.append(vol)
+    container.holds += [vol.label for vol in out]
     return out
 
 
 def _apfs_volumes(container: "Volume") -> list:
     """The volumes inside an APFS container partition, each its own Volume ("LABEL:apfsN")."""
-    from .apple import apfs_volumes, is_apfs_container
+    from .apple import apfs_declared_size, apfs_volumes, is_apfs_container
 
+    is_container = False
     try:
-        if not is_apfs_container(container.fh):
+        is_container = is_apfs_container(container.fh)
+        if not is_container:
             return []
+        declared = apfs_declared_size(container.fh)
         found = apfs_volumes(container.fh)
-    except Exception:
+    except Exception as exc:                # a damaged container is said, and the disk's other volumes still listed
+        if is_container:
+            container.trouble = f"APFS container, its volumes not listed: {exc or type(exc).__name__}"
+            container.description += f" ({container.trouble})"
         return []
     finally:
         container.fh.seek(0)
-    container.description += " (APFS container)"
+    short = f", {declared} bytes by its own superblock but only {container.size} here: what lies past them is not " \
+            f"read" if declared > container.size else ""
+    container.description += f" (APFS container{short})"
     out = []
     for index, name, why, encrypted, hint in found:
         description = f"APFS volume {name!r}" + (", encrypted (FileVault)" if encrypted else "") + \
@@ -911,6 +1025,7 @@ def _apfs_volumes(container: "Volume") -> list:
                         else SubFile(container.fh.parent, container.fh.offset, container.size))
         merged.tree = f"apfsmac:{system}:{data}"
         out.append(merged)
+    container.holds += [vol.label for vol in out]
     return out
 
 
@@ -1018,12 +1133,31 @@ def detect_encryption(fh) -> str | None:
     return None
 
 
-AT_UNLOCK_NOTE = ("; a volume found at an offset (at:OFFSET) is unlocked as BitLocker or LUKS only: an encrypted "
-                  "APFS or ZFS volume there is not opened as one yet")
-
-
 class UnlockError(Exception):
     pass
+
+
+class VolumeLocked(KeyError):
+    """A volume at an offset that is encrypted, with no key saved that opens it. `label`: the volume whose key does."""
+
+    def __init__(self, vol: Volume):
+        self.label, self.encryption = merged_data_label(vol.label) or vol.label, vol.encryption
+        super().__init__(f"volume {vol.label} is {vol.encryption}-encrypted and locked: unlock it with "
+                         f"`cdexp unlock DISK -v {self.label}` and its key")
+
+
+MAX_HOLDS_SAID = 20     # of a container's volumes, how many a message names
+
+
+def holds_note(vol: Volume) -> str:
+    """What to say after "there is no file system on this volume": why what is there is not read, or the volumes of
+    the APFS container or ZFS pool it is, by the labels that open them. "" for nothing recognized."""
+    reason = vol.trouble or getattr(vol.fh, "cdexp_unreadable", None)
+    said = f": {reason}" if reason else ""
+    if vol.holds:
+        more = f" and {len(vol.holds) - MAX_HOLDS_SAID} more" if len(vol.holds) > MAX_HOLDS_SAID else ""
+        said += f"; it holds volumes of its own, each opened by its label: {', '.join(vol.holds[:MAX_HOLDS_SAID])}{more}"
+    return said
 
 
 # What a LUKS header on hostile evidence may ask for before any key is tried. cryptsetup writes LUKS2 headers of
@@ -1270,6 +1404,15 @@ def shadow_copies(fh) -> list:
 # an image's second file system): at:OFFSET, to the end of the disk, or at:OFFSET:SIZE, in bytes, decimal. One
 # spelling per place, so one place never gets two indexes.
 AT_LABEL = re.compile(r"at:(0|[1-9][0-9]{0,18})(?::([1-9][0-9]{0,18}))?")
+# A volume of the APFS container or ZFS pool there: that label, then what a partition's has after its number
+AT_INSIDE = re.compile(rf"({AT_LABEL.pattern}):(?:apfs[0-9]+(?:\+apfs[0-9]+)?|zfs[0-9]+)")
+
+
+def at_place(label: str) -> str | None:
+    """The at:OFFSET[:SIZE] part of a label at an offset (`at:65536` of `at:65536:apfs1@snap2`); None for others."""
+    base = re.split("@(?:vss|snap|txg)", label, maxsplit=1)[0]
+    inside = AT_INSIDE.fullmatch(base)
+    return inside[1] if inside else base if AT_LABEL.fullmatch(base) else None
 
 
 def volume_at(disk, label: str) -> Volume:
@@ -1287,6 +1430,28 @@ def volume_at(disk, label: str) -> Volume:
         raise KeyError(f"no volume {label}: the disk has {usable} bytes, so {what} does not fit")
     return Volume(label, offset, size, f"read at byte offset {offset}, not from the partition table",
                   SubFile(disk, offset, size))
+
+
+def volumes_at(disk, label: str, detect: bool = False) -> list[Volume]:
+    """The volume at the offset `label` names, then those of the APFS container or ZFS pool it is, listed and labelled
+    as a partition's are (at:OFFSET:apfsN, at:OFFSET:zfsID). KeyError when the place does not fit the disk."""
+    found = [volume_at(disk, at_place(label) or label)]
+    found += _apfs_volumes(found[0]) + _zfs_volumes(found[0])
+    if detect:
+        for vol in found:
+            _detect_listed(vol)
+    return found
+
+
+def volumes_for(disk, label: str) -> list[Volume]:
+    """The volumes `label` is looked for among, not yet detected: the disk's, or those at the offset it names."""
+    return volumes_at(disk, label) if label.startswith("at:") else volumes(disk, detect=False)
+
+
+def no_volume_at(label: str, found: list[Volume]) -> str:
+    """Why `label` names none of the volumes `found` at its offset."""
+    return f"no volume {label!r}: {found[0].label} is {found[0].description}" + \
+        (holds_note(found[0]) if found[0].holds else "")
 
 
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
@@ -1313,7 +1478,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         from .zfs.volume import ZfsError, ZfsFS
 
         base_label, _, number = label.partition("@txg")
-        base = next((v for v in volumes(disk, detect=False) if v.label == base_label), None)
+        base = next((v for v in volumes_for(disk, base_label) if v.label == base_label), None)
         if base is None or not (base.tree or "").startswith("zfs:") or not number.isdigit():
             raise KeyError(f"no volume {label!r}: earlier states are of ZFS datasets, as LABEL@txgN")
         saved = keys.get(base_label) or {}
@@ -1330,7 +1495,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         from .apple import AppleError, ApfsFS
 
         base_label, _, number = label.partition("@snap")
-        base = next((v for v in volumes(disk, detect=False) if v.label == base_label), None)
+        base = next((v for v in volumes_for(disk, base_label) if v.label == base_label), None)
         if base is None or not (base.tree or "").startswith("apfs:") or not number.isdigit():
             raise KeyError(f"no volume {label!r}: snapshots are of APFS volumes, as LABEL@snapN")
         # the saved key as the live volume reads it (disk.py's unlock): "passwords" first, so a volume unlocked by
@@ -1347,6 +1512,9 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
+    for vol in vols:    # recorded by a build that took the volume for an archive, or did not: probed again
+        if known.get(vol.label) and (known[vol.label] == "archive") != (vol.tree or "").startswith("archive:"):
+            del known[vol.label]
 
     def probe(vol) -> str | None:
         if not vol.unlocked:
@@ -1369,15 +1537,20 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 
     if label.startswith("at:"):
-        vol = volume_at(disk, label)
+        found = volumes_at(disk, label)
+        vol = next((v for v in found if v.label == label), None)
+        if vol is None:
+            raise KeyError(no_volume_at(label, found))
         kind = probe(vol)
         if kind and kind.endswith(":locked"):
-            raise KeyError(f"volume {label} is {vol.encryption}-encrypted and locked: unlock it with "
-                           f"`cdexp unlock DISK -v {label}` and its key")
+            raise VolumeLocked(vol)
         return vol
 
     if label == "auto":
+        from .archive.tail import ZIP_LABEL
         from .blob import FAILED_REQUESTS
+
+        vols = [v for v in vols if v.label != ZIP_LABEL]        # opened by its name, never picked for the disk
 
         failed_before = FAILED_REQUESTS.count
         if not all(known.get(v.label) for v in vols):

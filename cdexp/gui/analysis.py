@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import blob, cli, ops, private
+from .. import blob, cli, imagesample, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -43,7 +43,7 @@ KINDS = {
     # request (the MCP server's round r1216: fat-orphans and check-disk point at `cdexp carve`, which the API lacked)
     "carve": (None, {"out": None, "types": None, "free_only": False, "volume": None, "photorec": None,
                      "format": "csv", "output": None}),
-    "check-image": (None, {"json": False}),
+    "check-image": (None, {"json": False, "sample": None, "seed": None, "resume": False}),
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False, "path": None}),
     "check-times": (("ntfs", "apfs", "fat", "exfat"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
@@ -70,6 +70,8 @@ KINDS = {
                          "no_kernel": False, "address": None,
                          "format": "csv",
                          "output": None}),
+    "systemd-journal": (None, {"path": None, "units": None, "grep": None, "after": None, "before": None, "limit": None,
+                               "fields": False, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
@@ -365,6 +367,20 @@ class Analyses:
             opts["extract_unowned"] = folder("extract_unowned")
             opts["ram_slack"] = bool(body.get("ram_slack"))
             opts["integrity"] = bool(body.get("integrity"))
+        elif kind == "check-image":
+            sample, seed, resume = body.get("sample"), body.get("seed"), body.get("resume", False)
+            if not isinstance(resume, bool):
+                raise ApiError(400, "resume must be true or false", "bad_request")
+            try:
+                if sample not in (None, ""):
+                    opts["sample"] = cli._share_argument(str(sample) if not isinstance(sample, bool) else "true")
+                if seed not in (None, ""):
+                    opts["seed"] = cli._seed_argument(str(seed) if not isinstance(seed, bool) else "true")
+            except argparse.ArgumentTypeError as exc:
+                raise ApiError(400, f"check-image: {exc}", "bad_request")
+            if opts["sample"] is None and (resume or opts["seed"] is not None):
+                raise ApiError(400, "resume and seed go with sample", "bad_request")
+            opts["resume"] = resume
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
         elif kind == "carve":
@@ -516,6 +532,30 @@ class Analyses:
                 if not isinstance(body.get("remote", False), bool):
                     raise ApiError(400, "remote must be true or false", "bad_request")
                 opts["remote"] = body.get("remote", False)
+        elif kind == "systemd-journal":
+            for key in ("path", "unit"):
+                if isinstance(body.get(key), str):
+                    body = dict(body, **{key: [body[key]] if body[key] else None})
+            grep = text("grep")
+            if grep is not None:
+                try:
+                    if len(grep) > ops.MAX_GREP:
+                        raise ValueError(f"at most {ops.MAX_GREP} characters")
+                    __import__("re").compile(grep)
+                except (ValueError, __import__("re").error) as exc:
+                    raise ApiError(400, f"grep: {exc}", "bad_request")
+            for key in ("after", "before"):
+                try:
+                    cli._when(text(key))
+                except SystemExit as exc:
+                    raise ApiError(400, f"{key}: {exc}", "bad_request")
+            limit = body.get("limit")
+            if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
+                raise ApiError(400, "limit must be a whole number of entries, 1 or more", "bad_request")
+            if not isinstance(body.get("fields", False), bool):
+                raise ApiError(400, "fields must be true or false", "bad_request")
+            opts.update(path=strings("path"), units=strings("unit"), grep=grep, after=text("after"),
+                        before=text("before"), limit=limit, fields=body.get("fields") is True)
         elif kind == "text-logs":
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
@@ -969,6 +1009,8 @@ class Analyses:
                 return self._run_holding(opts, f"Carve {name}", "carve", name, None,
                                          lambda job, log: _carve(whole, opts, log, job))
             if kind == "check-image":
+                if opts.sample is not None:
+                    opts.progress = imagesample.progress_path(cli.CACHE, disk_state.source)
                 return self._run(f"Check image {name}", "check-image", name, None,
                                  lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log,
                                                                       self._indexed_volumes(disk_state)))
@@ -1001,7 +1043,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
             + f" {inner_title(name, state.disk_state.source)} / {label}"    # an inner disk by its file, not its hash
 
         if kind in ("diff", "mail-diff"):
@@ -1081,6 +1123,8 @@ class Analyses:
                 return ops.run_pcap(session, opts, log)
             if kind == "logins":
                 return ops.run_logins(session, opts, log)
+            if kind == "systemd-journal":
+                return ops.run_systemd_journal(session, opts, log)
             if kind == "text-logs":
                 return ops.run_text_logs(session, opts, log)
             if kind == "doc-meta":

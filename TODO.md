@@ -15,8 +15,17 @@ and an order.
 - [x] The current row follows the selected file when the list is sorted: Enter opened another file. Done 2026-12-22.
 - [x] The Close buttons out of the tab list's ARIA role, the arrow keys between tabs, and Delete to close one.
   Done 2026-12-22.
-- [ ] Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
-- [ ] Date columns wide enough for wider text spacing.
+- [x] (done 2026-12-23) Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
+- [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
+- [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
+- [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
+  opens as raw, unsaid); a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused; a split
+  set whose last parts are gone says nothing.
+- [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
+- [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
+  first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
+- [ ] `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 
@@ -246,12 +255,15 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
-- [ ] An encrypted APFS or ZFS volume found at an offset (at:OFFSET), opened and unlocked as one: today at:OFFSET
-  gets no file-system tree, so the CLI and GUI unlock it as BitLocker or LUKS only (from D-817, 2026-12-20).
+- [ ] (found 2026-12-23) A time before 1677-09-21 or after 2262-04-11 loses digits in the index: it is stored as
+  decimal text, which SQLite turns into a float in an INTEGER column, so 9999-12-31T23:59:59 reads 23:59:58.99.
+- [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
+  (at:OFFSET), opened and unlocked as one (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
 - [x] (done 2026-12-21: the viewer offers it by the first bytes, inner.openable_as) Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
   command line's `inner:`. A content check (file-types) could offer it for any file.
-- [ ] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format.
+- [x] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format: since
+  2026-12-23 tests/test_inner_pairs.py covers every way a file system or an archive hands over bytes (but UFS2 with a ZIP).
 
 ## Platform test coverage
 
@@ -317,7 +329,8 @@ text) had these already. Left:
 
 - [x] **The disk list, a change lost:** done 2026-12-22 (private.changing), with the placements, the examiner's zones,
   the unlock keys and the lists of disks opened from a cloud.
-- [ ] **Google Cloud, one reader and two processes:** `gcp close` decides from the list whether another disk still uses
+- [x] **Google Cloud, one reader and two processes** (done 2026-12-23: gcp.readers_held; two computers in one project are
+  not covered): `gcp close` decides from the list whether another disk still uses
   the reader, then stops it, which takes a while: a `gcp open` in another process that attaches a disk to the same
   reader meanwhile loses its reader. Both would have to hold a lock for the whole command.
 - [x] **The extent table (`cdexp owner`), built twice at once:** done 2026-12-22: built under a lock; the second waits and
@@ -351,9 +364,10 @@ text) had these already. Left:
   the tree (`ext-deleted` has `held_now_by`). `unknown` left: QNX4.
 - [x] USB: categories for Internet Explorer's cache and Windows' own upkeep: done 2026-12-23 (not noise).
 - [x] Mail: whether a sent message had MIME parts removed or never had any: done 2026-12-23 (`mime_parts`).
-- [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
+- [x] (done 2026-12-23, `fat-orphans` only: `udf-history` has no end check) FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
   recovered file.
-- [ ] check-image: sampled, or resumable.
+- [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; still open: the GUI's menu item
+  has no such controls).
 
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
@@ -374,8 +388,8 @@ text) had these already. Left:
 - [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; (answered 2026-12-22: `writer_offsets` and `writers` are it) a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
   $R folder; (done 2026-12-22) a sent mail's attachments not stored,
   detached or not parsed.
-- [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
-  file went with its folder; owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
+- [x] FAT/UDF: (done 2026-12-23) check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
+  file went with its folder; (done 2026-12-23) owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail (per_path has it since r1218) and (done 2026-12-22: by the uninstaller's folder) uninstall_entry; (done 2026-12-21) mail news and mail counted
@@ -455,7 +469,7 @@ Asked 99.4% (r1218 95.5%), 25 of 26 rows 3/3. Section 4b of
   (done 2026-12-19: host named), FileZilla (done 2026-12-19: network's file-transfer finding), recycle-bin hard-link notes (done 2026-12-19: the Burn folder's reason), programs in no
   Uninstall list (done 2026-12-19: launched's ran_not_installed).
 - [ ] XP UserAssist and Dhcp items (UserAssist, Dhcp vendor and prefetch done in r1218's; setupapi's reason done
-  2026-12-19; left: XP setupapi.log not parsed, no USBSTOR in the one XP image; Dhcp tied to an adapter, done 2026-12-19). - [x] exFAT / USB items (doc-meta's Word parts and picture-only note done 2026-12-19; mail-diff's help done;
+  2026-12-19; XP's setupapi.log read 2026-12-23, checked on a real log with no USB storage in it: a log with some is still wanted; Dhcp tied to an adapter, done 2026-12-19). - [x] exFAT / USB items (doc-meta's Word parts and picture-only note done 2026-12-19; mail-diff's help done;
   the per-entry writer verdict done 2026-12-19: writers). - [x] per_store repeating long store paths: the MCP server shortens them in its replies (82f6669,
   _per_store_named); cdexp keeps whole paths, which its store mapping reads (agreed 2026-12-19).
 
@@ -622,7 +636,7 @@ Checked against the code on 2026-12-21: most were fixed in later rounds and neve
   guards fail it, and how close is it on the slowest machine? Replace with counts (reads, lines looked at) where it
   can be done.
 - [ ] Left from the audit: the `[apple]`, `[zstd]`, `[gzip]` and `[yara]` wheels per platform are "check per
-  release" by hand (could be read from the locks' markers and PyPI per platform); README's timings and the reproduce
+  release" by hand (what the locks tell is a test since 2026-12-23; which wheels exist, only PyPI says); README's timings and the reproduce
   table are one-off measurements (dated in docs/benchmarks.md); the doc examples are parsed, not run.
 - [ ] The GitHub workflow (manual only) has not run since 2026-10-13; its matrix now matches pyproject. Running it
   once costs Actions minutes: the owner's call.
@@ -1950,10 +1964,6 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     as LABEL:ldmN.) (Done the same day: which side of a mirror is read is said, and #VOLUME:N reads side N.) (And check-disk compares a
     mirror's sides block by block, as for Storage Spaces.) Still open: Windows 7 and later databases
     (no image here; Windows 11 client builds make none).)
-  - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
-    stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
-    parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5
-    streams). Legacy (superseded by Storage Spaces). No fixtures ship; need a Windows VM to make dynamic disks.
   - **LVM thin pools — done 2026-10-29** (`cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py`): the thin
     volumes are read — dissect's `ThinSegment.open` already maps them through the pool, so the earlier pool-skip fix
     had already made them readable; this pass verified a thin volume's data reads. It was not the `open_pool()`
@@ -1993,7 +2003,6 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     write-back cache formats, and two missing members of dual parity / LRC (Reed-Solomon over GF(16), every pair of
     real 7- and 11-column Server 2025 spaces). Telling stale-parity rows apart: done 2026-11-09 (the parity
     journal, research log 95).
-  - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future
 
@@ -2021,8 +2030,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   chains, block trees and directories itself (three dissect.qnxfs bugs, in the upstream table). (Done 2026-11-21:
   deleted files: QNX6's earlier snapshot, read under its other superblock when its checksum holds, and inodes marked
   `QNX6_FILE_DELETED` that no name reaches; QNX4's entries not in use that keep their names, BUSY ones left out as
-  dinit's /lost+found showed. Tested on edited copies: the images hold no deleted file. Not done: QNX6 directory
-  slots cleared with a name left (no name to tie to an inode), and QNX4's bitmap check of a deleted file's blocks.)
+  dinit's /lost+found showed. Tested on edited copies: the images hold no deleted file. Done 2026-12-23:
+  names left in cleared QNX6 slots, by name alone, and QNX4's bitmap check of a deleted file's blocks.)
   To check on a volume QNX wrote: what its rm leaves (a QNX4 slot's status and name, a QNX6 inode's status), from a
   QNX SDK or device image. Left: the Audi
   MMI 3G superblock layout (`qnx6_mmi_super_block`, mounted by Linux with `mmi_fs`) is not tried; a fixture from a
@@ -2035,7 +2044,7 @@ Mostly from-scratch and near-zero cloud/forensic hit rate; one-liners, no fixtur
 
 - ~~**CramFS**~~ (done 2026-11-01: cdexp's own reader, `cdexp/cramfs.py`, both byte orders and padded images, its
   CRC checked; research log 88. dissect.cramfs was tried first and set aside: see Upstream reports to consider.
-  Left: LZO/XZ/LZ4 blocks of patched kernels, direct block pointers.)
+  Direct block pointers and XZ blocks: done 2026-12-23, on made-up images. Left: LZO and LZ4 blocks of patched kernels.)
 - **JFS** — IBM; old AIX and Linux. From scratch.
 - **VxFS (Veritas)** — proprietary, enterprise Unix (HP-UX/Solaris/AIX); format only partly public. From scratch.
 - **GPFS / IBM Spectrum Scale** — HPC cluster filesystem, proprietary and complex; likely impractical.
@@ -2298,6 +2307,8 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 - `aws preserve` into another account: not supported yet; it needs a second account to build and test against.
 - Browse S3 buckets for disk images, like `azure blobs`. A presigned S3 URL opens as an HTTPS source (checked live
   2026-10-16).
+- (The listing-time note done 2026-12-23, on made-up answers only; still open: `warning` shown in the GUI's cloud panels,
+  whose Google one calls every customer's key "customer-managed", and a check on a live cloud.)
 - **Encryption readability and key access**, the counterpart to Azure's `readability_warning` + `unlock --keyvault` (which pulls the ADE BEK/passphrase from Key Vault and unlocks end to end). AWS has no equivalent today: add a listing-time note that separates at-rest KMS encryption (read transparently once the snapshot is shared and `kms:Decrypt` is granted) from in-guest LUKS/BitLocker (download, then `cdexp unlock`); and, for a snapshot under a CMK this account cannot use, surface the existing `copy_snapshot(kms_key=...)` re-encrypt-to-a-usable-key path from the `aws open` flow rather than only as a helper. AWS has no Key-Vault-style escrow of in-guest keys, so there is no symmetric auto-fetch; a later nicety is reading a key the examiner placed in AWS Secrets Manager when pointed at it. No dissect work — cloud glue over the existing BitLocker/LUKS unlock.
 
 ## Google Cloud support

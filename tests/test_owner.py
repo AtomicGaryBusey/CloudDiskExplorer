@@ -362,8 +362,13 @@ def test_a_long_clause_many_notes_share_is_said_once(env, tmp_path, capsys):
     cli.main(["owner", "--format", "json", str(image), *map(str, (300 * 2048, 301 * 2048, 302 * 2048, 16 * 2048))])
     out = capsys.readouterr()
     rows, err = [json.loads(line) for line in out.out.splitlines()], out.err
-    for row, block in zip(rows, (300 - 288, 301 - 288, 302 - 288)):
-        assert row["note"].startswith(f"block {block} of partition 8192: [") and "space bitmap" not in row["note"]
+    # whole in the first row that has it, with its number; said in words as the same in the rows after (r1224, r1225)
+    assert rows[0]["note"].startswith(f"block {300 - 288} of partition 8192: a write-once partition keeps no space")
+    assert rows[0]["note"].split("; ")[0].endswith("]") or "[1]" in rows[0]["note"]
+    for row, block in zip(rows[1:], (301 - 288, 302 - 288)):
+        assert row["note"].startswith(f"block {block} of partition 8192: (same as [") and "space bitmap …)" not in \
+            row["note"].split("(same as")[0]
+        assert "[2: " not in row["note"] and "a write-once partition keeps no space" in row["note"]
     assert rows[3]["note"] == "the volume recognition sequence"           # a note of its own stays whole
     assert "in 3 rows' notes: a write-once partition keeps no space bitmap" in err
     # nothing is lost: putting the legend back gives each note it had
@@ -371,10 +376,11 @@ def test_a_long_clause_many_notes_share_is_said_once(env, tmp_path, capsys):
              "at 2: a long explanation that many rows repeat word for word; own part two",
              "at 3: a long explanation that many rows repeat word for word", None, "short; short"]
     out, legend = shared_clauses(notes)
-    # each [N] keeps the clause's first words, so a row reads on its own (the MCP server's round r1221)
-    assert out[:3] == ["at 1: [1: a long explanation that many rows …]; own part one",
-                       "at 2: [1: a long explanation that many rows …]; own part two",
-                       "at 3: [1: a long explanation that many rows …]"] and out[3:] == [None, "short; short"]
+    # the first note keeps the clause whole, so it reads on its own; the later ones say what they are the same as
+    assert out[:3] == ["at 1: a long explanation that many rows repeat word for word [1]; own part one",
+                       "at 2: (same as [1] above: a long explanation that many rows …); own part two",
+                       "at 3: (same as [1] above: a long explanation that many rows …)"]
+    assert out[3:] == [None, "short; short"]
     assert legend == [("a long explanation that many rows repeat word for word", 3)]
     two, none = shared_clauses(notes[:2])
     assert two == notes[:2] and none == []                 # in two rows only: left as it was
@@ -469,3 +475,54 @@ def test_two_processes_that_build_one_table_both_answer_from_a_whole_one(tmp_pat
     assert [[o["path"] for o in answers.get(who, [])] for who in ("first", "second")] == [["/a"], ["/a"]]
     assert len(fills) == (1 if locks else 2)
     assert [p.name for p in tmp_path.iterdir() if ".partial" in p.name] == []
+
+
+def test_a_byte_that_live_entries_share_says_so(env, tmp_path, capsys, monkeypatch):
+    """Two live entries' extents over one byte (hard links, clones, cross-linked files) stood as two rows with no word
+    that they share it."""
+    from cdexp import owner
+
+    def item(path, deleted=False):
+        return {"path": path, "deleted": deleted}
+    assert owner._shared_note([item("/a"), item("/a")]) is None
+    assert owner._shared_note([item("/a"), item("/b", True)]) is None
+    said = owner._shared_note([item("/a"), item("/b")])
+    assert said.startswith("shared: this byte is in the data of more than one live entry (/a, /b)")
+    monkeypatch.setattr(owner, "SHARED_NAMES", 2)
+    assert "(/a, /b and at least 1 more)" in owner._shared_note([item("/a"), item("/b"), item("/c")])
+
+
+def test_owner_says_that_cross_linked_files_share(env, tmp_path, capsys):
+    """A FAT volume with a second root entry at a live file's cluster."""
+    import argparse
+    import shutil
+    import struct
+    import tarfile
+
+    from cdexp import fatdeleted
+
+    with tarfile.open(Path(__file__).parent / "fixtures" / "fat-deleted-windows.tar.xz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    image = tmp_path / "winorph.vhd"
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    row = session.index.db.execute("SELECT ref FROM entries WHERE kind = 'file' AND deleted = 0 AND size > 0 "
+                                   "ORDER BY ref").fetchone()
+    fs.fh.seek(row["ref"])
+    entry = bytearray(fs.fh.read(32))
+    start = fatdeleted.cluster_offset(fs, struct.unpack_from("<H", entry, 26)[0])
+    root = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
+    fs.fh.seek(root)
+    slots = fs.fh.read(fs.bpb.BPB_RootEntCnt * 32)
+    free = next(root + i for i in range(0, len(slots), 32) if slots[i] in (0, 0xE5))
+    session.close()
+    entry[:11] = b"TWIN    DAT"
+    image = shutil.copy(image, tmp_path / "twin.vhd")           # a new path, so indexed anew
+    with open(image, "r+b") as f:
+        f.seek(base + free)
+        f.write(entry)
+    capsys.readouterr()
+    cli.main(["owner", "--format", "json", str(image), str(start)])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(rows) == 2 and "/TWIN.DAT" in {r["path"] for r in rows}
+    assert all("shared: this byte is in the data of more than one live entry" in r["note"] for r in rows), rows

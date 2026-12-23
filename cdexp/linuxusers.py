@@ -570,8 +570,9 @@ def find_accounts(volume, disk, index) -> list[dict]:
 
         # sorted once by their lower-case names, each account's range found by bisection: every account against
         # every package was accounts x packages, both from the evidence (the commit security review of 2fbeeea5)
-        installed = sorted({(pkg.lower(), pkg) for pkg, _, _, status in packages.dpkg_status(status_text)
-                            if pkg and (status or "").endswith(" installed")})
+        installed = sorted({(pkg.lower(), pkg) for pkg, _, _, status, _, _ in packages.dpkg_database(
+                                status_text, packages.dpkg_updates(volume, disk, index, notes))
+                            if pkg and packages.is_installed(status)})
     for user in users:
         named = user["name"].lower()
         if installed is None or not named:

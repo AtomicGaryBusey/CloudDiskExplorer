@@ -156,6 +156,8 @@ class Log:
         if (version not in (1, 2) or not 0 < length <= MAX_RECORD or not 0 <= nops <= MAX_OPS
                 or (self.uuid and h[304:320] != self.uuid) or lsn != (cycle << 32 | block)):
             return None
+        if cycle == REC_MAGIC:
+            return None                                # XFS passes this number by: a stamp is never the magic
         if version == 2 and h_size > MAX_RECORD:
             return None                                # no log has records larger than 256 KiB
         xheads = -(-h_size // HEADER_CYCLE_SIZE) if version == 2 and h_size > HEADER_CYCLE_SIZE else 1
@@ -166,26 +168,34 @@ class Log:
 
     def load(self, rec: Record) -> bytes:
         """The record's data with the cycle stamps undone, and rec.state: "checksum good", "checksum wrong", "no
-        checksum" (version 1, or 0 as mkfs writes) or "partly overwritten" (a block stamped with another cycle: no
-        data is returned)."""
-        head = self.blocks_at(rec.block, rec.xheads)
-        data = bytearray(self.blocks_at(rec.block + rec.xheads, rec.nblocks))
+        checksum" (version 1, or 0 as mkfs writes), "partly overwritten" (a block stamped with another cycle: no
+        data is returned) or "cut short" (the log ends inside it: none either)."""
+        # The stamps are looked at first, a few blocks at a time: whatever a header claims, no more is read than up to
+        # the next record's header, whose first word is never a stamp. Each header checked over all it claims made
+        # a log of nothing but headers take 6 seconds for each MiB
+        whole, step, count = bytearray(), 4, rec.xheads + rec.nblocks
+        while len(whole) < count * BB:
+            have = len(whole) // BB
+            whole += self.blocks_at(rec.block + have, min(step, count - have))
+            step *= 4
+            for i in range(max(have, 1), len(whole) // BB):
+                if whole[i * BB:i * BB + 4] != rec.cycle.to_bytes(4, "big"):
+                    rec.state = "partly overwritten"
+                    return b""
+            if len(whole) // BB < min(have + step // 4, count):
+                self.notes.append(f"record {lsn_text(rec.cycle, rec.block)}: its data is not all there: not read")
+                rec.state = "cut short"
+                return b""
+        head, data = whole[:rec.xheads * BB], whole[rec.xheads * BB:]
         if rec.version == 2 and rec.crc:
-            body = head[:32] + b"\0\0\0\0" + head[36:REC_HEADER_LEN]
+            body = bytes(head[:32]) + b"\0\0\0\0" + head[36:REC_HEADER_LEN]
             for x in range(1, min(rec.xheads, -(-rec.length // HEADER_CYCLE_SIZE))):
                 body += head[x * BB:x * BB + EXT_HEADER_LEN]     # those the data needs (the rest may be stale)
             rec.state = "checksum good" if _crc32c.crc32c(body + bytes(data[:rec.length])) == rec.crc \
                 else "checksum wrong"
         else:
             rec.state = "no checksum"
-        for x in range(1, rec.xheads):
-            if struct.unpack_from(">I", head, x * BB)[0] != rec.cycle:
-                rec.state = "partly overwritten"
-                return b""
         for i in range(rec.nblocks):
-            if struct.unpack_from(">I", data, i * BB)[0] != rec.cycle:
-                rec.state = "partly overwritten"
-                return b""
             x, j = divmod(i, HEADER_CYCLE_SIZE // BB)
             word_at = (44 if x == 0 else x * BB + 4) + 4 * j
             data[i * BB:i * BB + 4] = head[word_at:word_at + 4]

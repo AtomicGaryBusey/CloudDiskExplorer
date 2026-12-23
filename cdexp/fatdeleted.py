@@ -28,6 +28,8 @@ from __future__ import annotations
 import struct
 from datetime import datetime
 
+from . import bounded
+
 DELETED = 0xE5
 ATTR_LONG_NAME = 0x0F
 ATTR_VOLUME_ID, ATTR_DIRECTORY = 0x08, 0x10
@@ -45,6 +47,8 @@ IN_USE = "clusters in use again"        # some of that run belongs to other file
 AMBIGUOUS = "first cluster ambiguous"   # FAT32 with the high 16 bits cleared: several places it could start
 OUTSIDE = "first cluster outside the data area"
 EMPTY = "empty"
+UNPLACED = "cannot be placed: its directory fits no known geometry"   # see foreign_dot
+MAX_UNPLACED = 4096          # directories of unknown geometry listed; more are counted, not listed
 
 
 def short_checksum(name11: bytes) -> int:
@@ -117,6 +121,57 @@ def first_clusters(fs, hi: int, lo: int) -> list[int]:
     return [c for c in range(lo, data_clusters(fs), 0x10000) if c >= 2][:MAX_CANDIDATES]
 
 
+def _dot_cluster(slot: bytes) -> int:
+    return struct.unpack_from("<H", slot, 20)[0] << 16 | struct.unpack_from("<H", slot, 26)[0]
+
+
+def foreign_dot(fs, head: bytes, cluster: int) -> int | None:
+    """The cluster a directory-shaped `head` (the first 64 bytes of this volume's `cluster`) names in its "." entry when
+    that is another cluster: a directory written under another geometry (an earlier format's cluster size or data
+    start), or a copy of a directory's cluster written elsewhere. None when `head` is no such thing. Both "." and ".."
+    must be directory entries of size 0, as every FAT writer makes them, so other data is not taken for one."""
+    if len(head) < 64 or head[:11] != b".          " or head[32:43] != b"..         ":
+        return None
+    if any(head[at + 11] & 0xD8 != ATTR_DIRECTORY or head[at + 28:at + 32] != bytes(4) for at in (0, 32)):
+        return None
+    named = _dot_cluster(head)
+    if named == cluster or (getattr(fs.fat, "bits_per_entry", 0) < 28 and named & 0xFFFF == cluster):
+        return None
+    return named
+
+
+def unplaced_at(fs, offset: int) -> bool:
+    """Whether volume byte `offset` lies in a cluster, free in the FAT (or overwritten there), that begins a directory
+    of another geometry: the cluster numbers in its entries say nothing about this volume."""
+    start = fs.first_data_sector * fs.sector_size
+    if offset < start:
+        return False
+    cluster = (offset - start) // fs.cluster_size + 2
+    if cluster_offset(fs, cluster) is None:
+        return False
+    try:
+        value = fs.fat.get(cluster)
+    except Exception:
+        return False
+    if value != 0 and not _impossible(fs, value):
+        return False
+    fs.fh.seek(cluster_offset(fs, cluster))
+    return foreign_dot(fs, fs.fh.read(64), cluster) is not None
+
+
+def unplaced_entries(fs, cluster: int) -> list:
+    """(entry, volume offset) of a directory of unknown geometry: the entries after "." and "..", up to the end mark or
+    the first slot that is no entry, within this volume's cluster there (how large its own clusters were is not
+    known). None of them is placed (Deleted with placed=False): no cluster number is followed."""
+    start = cluster_offset(fs, cluster)
+    fs.fh.seek(start)
+    data = fs.fh.read(fs.cluster_size)
+    end = 64
+    while end + 32 <= len(data) and data[end] and _plausible(data[end:end + 32]):
+        end += 32
+    return list(scan(fs, data[64:end], lambda position: start + 64 + position, everything=True, placed=False))
+
+
 def _dot_names(fs, cluster: int) -> bool:
     """Whether a free cluster begins with the "." entry of a directory at that cluster (all 32 bits of it)."""
     start = cluster_offset(fs, cluster)
@@ -136,10 +191,10 @@ class Deleted:
 
     cdexp_deleted = True
 
-    def __init__(self, fs, slot: bytes, name: dict, offset: int):
+    def __init__(self, fs, slot: bytes, name: dict, offset: int, placed: bool = True):
         from dissect.fat.fat import dostimestamp
 
-        self.fs, self.offset = fs, offset
+        self.fs, self.offset, self.placed = fs, offset, placed
         self.attributes = slot[11]
         self.continued = None          # the cluster it was read in, when past its directory's first
         self.skipped = 0               # clusters of something else passed over to reach it
@@ -153,9 +208,13 @@ class Deleted:
         # Only an entry Windows marked deleted had its high 16 bits cleared; one inside a deleted directory, left as
         # it was, still has all 32.
         self.candidates = [(hi << 16) | lo] if slot[0] != DELETED else (first_clusters(fs, hi, lo) if hi or lo else [0])
-        self.cluster = self.candidates[0] if len(self.candidates) == 1 else None
-        self.cluster_from = "the entry" if len(self.candidates) == 1 else None
-        if self.is_directory() and self.cluster is None:     # its "." entry has the high 16 bits too
+        if not placed:      # of another geometry: its number is what it recorded, and nothing here is read by it
+            self.candidates = [(hi << 16) | lo]
+        self.cluster = self.candidates[0] if placed and len(self.candidates) == 1 else None
+        self.cluster_from = "the entry" if self.cluster is not None else None
+        if not placed:
+            pass
+        elif self.is_directory() and self.cluster is None:     # its "." entry has the high 16 bits too
             found = [c for c in self.candidates if _dot_names(fs, c)]
             if len(found) == 1:
                 self.cluster, self.cluster_from = found[0], "its own \".\" entry, which keeps all 32 bits"
@@ -187,7 +246,9 @@ class Deleted:
         return bool(self.attributes & ATTR_VOLUME_ID) and not self.is_directory()
 
     def contents(self) -> str:
-        """What can be said of the contents (READABLE, IN_USE, AMBIGUOUS, OUTSIDE or EMPTY)."""
+        """What can be said of the contents (READABLE, IN_USE, AMBIGUOUS, OUTSIDE, EMPTY or UNPLACED)."""
+        if not self.placed:
+            return UNPLACED
         if self.is_directory():
             return "directory"
         if self.cluster is not None and len(self.candidates) > 1:     # inferred (narrowed) in __init__
@@ -199,6 +260,8 @@ class Deleted:
         found = {"name_from": NAME_FROM_LONG if self._name["long_name"] else NAME_FROM_SHORT,
                  "long_name": self._name["long_name_status"], "first_char": self._name["first_char_status"],
                  "cluster": self.cluster, "contents": self.contents()}
+        if not self.placed:
+            found["recorded_cluster"] = self.candidates[0]
         if self.continued:
             found["read_in"] = (f"cluster {self.continued}, read as its directory's next: the directory's chain was "
                                 f"freed, so this is an assumption"
@@ -313,7 +376,7 @@ class Claims:
                 second = row
 
 
-def scan(fs, data: bytes, offset_of, everything: bool = False):
+def scan(fs, data: bytes, offset_of, everything: bool = False, placed: bool = True):
     """(Deleted, volume offset of its 8.3 entry) for each deleted entry in a directory's bytes, in order. With
     `everything` (a deleted directory's cluster), entries not marked deleted are deleted too, as their directory is."""
     pieces: list[bytes] = []          # the long-name entries just before this slot
@@ -334,7 +397,7 @@ def scan(fs, data: bytes, offset_of, everything: bool = False):
             continue
         name = recover_name(slot, pieces, kept=first != DELETED)
         pieces.clear()
-        entry = Deleted(fs, slot, name, offset_of(position))
+        entry = Deleted(fs, slot, name, offset_of(position), placed)
         yield entry, entry.offset
 
 
@@ -570,13 +633,14 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
     """(cluster, ".." cluster, entries) of every free cluster that begins with a directory's "." entry naming it:
     the first cluster of a deleted directory. `entries` are (Deleted, offset) as `scan` gives them. `prefetch`
     (absolute byte ranges) runs before each batch when the volume has a disk offset. `stats` gets "free" (free
-    clusters) and "checked" (those read) as the scan goes."""
+    clusters), "checked" (those read) and "unplaced" (a Capped of (cluster, the cluster its "." names, the one its ".."
+    names) for directories of another geometry: foreign_dot) as the scan goes."""
     pending: list[int] = []
     checked = found = 0
     counts = census(fs)        # one pass over the FAT first, for a progress fraction and the summary
     total = counts["free"] + counts["impossible"]
     stats = stats if stats is not None else {}
-    stats.update(counts, checked=0)
+    stats.update(counts, checked=0, unplaced=bounded.Capped(MAX_UNPLACED))
 
     def batch():
         nonlocal checked, found
@@ -587,10 +651,15 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
             fs.fh.seek(start)
             head = fs.fh.read(64)
             if len(head) < 64 or head[:11] != b".          " or not head[11] & ATTR_DIRECTORY or \
-                    head[32:43] != b"..         " or \
-                    (struct.unpack_from("<H", head, 20)[0] << 16 | struct.unpack_from("<H", head, 26)[0]) != c:
+                    head[32:43] != b"..         ":
                 continue
-            parent = struct.unpack_from("<H", head, 52)[0] << 16 | struct.unpack_from("<H", head, 58)[0]
+            parent = _dot_cluster(head[32:64])
+            named = _dot_cluster(head)
+            # FAT12 and FAT16 keep other things in bytes 20-21 (OS/2's extended attributes): their low word names it
+            if named != c and not (getattr(fs.fat, "bits_per_entry", 0) < 28 and named & 0xFFFF == c):
+                if foreign_dot(fs, head, c) is not None:
+                    stats["unplaced"].add((c, named, parent))
+                continue
             found += 1
             entries = list(directory_entries(fs, c))
             stats["continued"] = stats.get("continued", 0) + any(e.continued for e, _ in entries)
@@ -648,4 +717,4 @@ def entry_at(fs, offset: int) -> Deleted:
             break
         pieces.insert(0, piece)
     name = recover_name(slot, pieces, kept=slot[0] != DELETED)
-    return Deleted(fs, slot, name, offset)
+    return Deleted(fs, slot, name, offset, not unplaced_at(fs, offset))

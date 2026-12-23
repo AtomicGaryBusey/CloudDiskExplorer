@@ -410,6 +410,13 @@ def is_apfs_container(fh) -> bool:
     return fh.read(4) == b"NXSB"
 
 
+def apfs_declared_size(fh) -> int:
+    """An APFS container's size in bytes by its superblock (nx_block_size times nx_block_count, not yet checked)."""
+    fh.seek(36)
+    block_size, block_count = struct.unpack("<IQ", fh.read(12))
+    return block_size * block_count
+
+
 # -- HFS+ ---------------------------------------------------------------------------------------------
 
 class _LibyalFile(io.RawIOBase):

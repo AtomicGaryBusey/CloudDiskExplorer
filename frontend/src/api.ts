@@ -407,6 +407,9 @@ export interface AwsResource {
   sizeGb: number;
   state: string;
   encrypted: boolean;
+  kms_key?: string | null;
+  /** What has to be true before it can be read, or null. */
+  warning?: string | null;
   instance: string | null;
   instance_name: string | null;
   zone?: string;
@@ -434,7 +437,13 @@ export interface GcpResource {
   state: string | null;
   instance: string | null;
   source: string | null;
+  /** A customer's own key, not Google's: `customer_key` says which kind. */
   encrypted: boolean;
+  customer_key?: "managed" | "supplied" | "unknown" | null;
+  kms_key?: string | null;
+  source_customer_key?: "managed" | "supplied" | "unknown" | null;
+  /** What has to be true before it can be read, or null. */
+  warning?: string | null;
   created?: string | null;
   created_by_cdexp: boolean;
 }

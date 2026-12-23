@@ -7,6 +7,7 @@ events in a log of their own, exported with wevtutil; evtx-windows.json is the s
 each. The VM was renamed CDEXP-TEST for it, so the computer each event names is a neutral one."""
 
 import datetime
+import io
 import json
 import struct
 import types
@@ -899,3 +900,63 @@ def test_evtx_rows_say_the_linked_logon_whatever_the_filter(tmp_path, monkeypatc
     assert [r["linked_logon"] for r in result.rows] == ["logon ID 0xb (named by this record's TargetLinkedLogonId)"]
     assert (result.summary["linked_logons"], result.summary["linked_logons_unmatched"]) == (0, 1)
     assert not any("count such a pair" in n for n in result.notes) and any("no record beside" in n for n in result.notes)
+
+
+def _record_places(data, base=4096):
+    """(offset, size) of the first chunk's records."""
+    at, out = base + 512, []
+    while data[at:at + 4] == b"\x2a\x2a\0\0":
+        out.append((at, struct.unpack_from("<I", data, at + 4)[0]))
+        at += out[-1][1]
+    return out
+
+
+def test_a_record_that_cannot_be_decoded_does_not_take_the_ones_after_it():
+    """dissect.eventlog stops a chunk at the first record it cannot decode, so one bad byte lost up to 64 KiB of
+    records. The ones after it are read, but none that needs what the bad one holds (its template, a name), as that may
+    be the damaged part."""
+    good = WINDOWS_LOG.read_bytes()
+    truth, _ = _read(good)
+    places = _record_places(good)
+    assert len(truth) == len(places) == 20
+    given = []
+    for at, _size in places:
+        data = bytearray(good)
+        data[at + 24] = 0xEE                                             # no such binary XML token
+        records, problems = _read(bytes(data))
+        assert all(r in [t.data for t in truth] for r in (x.data for x in records))
+        assert {(r.record, repr(r.data)) for r in records} <= {(t.record, repr(t.data)) for t in truth}
+        assert any(evtx.UNDECODED_MARK in p and f"{20 - len(records)} not decoded" in p for p in problems)
+        given.append(len(records))
+    # the first record holds the template all use, and the fourth one that four others use as well
+    assert given == [0, 19, 19, 15] + [19] * 16
+
+
+def test_a_name_in_an_undecodable_record_is_not_read_from_it():
+    """A later template can name a string an earlier record holds: with that record damaged, the name may be wrong."""
+    good = WINDOWS_LOG.read_bytes()
+    chunk = good[4096:4096 + 65536]
+    at, size = (_record_places(good)[1][0] - 4096, _record_places(good)[1][1])
+    reader = types.SimpleNamespace(data_offset=at + 24, templates={at + 40: None, 600: types.SimpleNamespace(subs={})},
+                                   stream=io.BytesIO(chunk))
+    assert evtx._after_failed(reader, chunk, 0) and list(reader.templates) == [600]
+    assert reader.stream.tell() == at + size and reader.stream.getvalue()[at:at + size] == b"\xff" * size
+    # where the chunk passes its checksum the record is as Windows wrote it, and what it holds stands
+    reader.templates, reader.stream = {at + 40: types.SimpleNamespace(subs={})}, io.BytesIO(chunk)
+    assert evtx._after_failed(reader, chunk, at + size) and list(reader.templates) == [at + 40]
+    assert reader.stream.getvalue() == chunk
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_random_damage_gives_only_records_of_the_log_and_ends(seed):
+    import random
+
+    rnd, good = random.Random(seed), WINDOWS_LOG.read_bytes()
+    places = _record_places(good)
+    for _ in range(12):
+        data = bytearray(good)
+        for at, size in rnd.sample(places[1:], 3):
+            data[at + rnd.randrange(4, 24)] = rnd.randrange(256)           # a record's header: size, number, time
+            data[at + 24] = rnd.choice((0xEE, data[at + 24]))
+        records, _ = _read(bytes(data))
+        assert len(records) <= 20 and {repr(r.data) for r in records} <= {repr(t.data) for t in _read(good)[0]}

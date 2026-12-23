@@ -241,17 +241,139 @@ def test_an_unpaired_volume_says_what_would_decide_which_it_was():
         "bytes 440 to 443" in alone["would_decide"]
 
 
-def test_a_null_setupapi_says_why(monkeypatch):
-    """The MCP server's round r1219 (the Hacking Case, XP): setupapi was null with no reason. XP keeps
-    WINDOWS/setupapi.log, a format not read; otherwise the Vista-on log is missing or could not be read."""
-    from cdexp import timezone, winsys
+def test_a_null_setupapi_says_why():
+    """The MCP server's round r1219 (the Hacking Case, XP): setupapi was null with no reason."""
+    from cdexp import winsys
 
-    files = {"/WINDOWS/setupapi.log": {"path": "/WINDOWS/setupapi.log", "kind": "file"}}
-    monkeypatch.setattr(timezone, "_lookup", lambda index, path: files.get(path))
-    said = winsys.setupapi_note(None, "/WINDOWS", None)
-    assert said.startswith("no setupapi.dev.log (Windows Vista and later keep it in Windows/inf): this Windows keeps "
-                           "Windows XP's /WINDOWS/setupapi.log, whose format is not read")
-    files.clear()
-    assert winsys.setupapi_note(None, "/Windows", None) == "no setupapi.dev.log found at /Windows/inf/setupapi.dev.log"
     there = {"path": "/Windows/INF/setupapi.dev.log", "kind": "file"}
-    assert winsys.setupapi_note(None, "/Windows", there) == "/Windows/INF/setupapi.dev.log could not be read"
+    xp = {"path": "/WINDOWS/setupapi.log", "kind": "file"}
+    assert winsys.setupapi_note("/Windows", there, None) == "/Windows/INF/setupapi.dev.log could not be read"
+    assert winsys.setupapi_note("/WINDOWS", None, xp) == "/WINDOWS/setupapi.log could not be read"
+    assert winsys.setupapi_note("/Windows", None, None) == (
+        "no setupapi.dev.log found at /Windows/inf/setupapi.dev.log, nor Windows XP's /Windows/setupapi.log")
+
+
+# Windows XP's setupapi.log, made up here from its documented format, and from the shapes of a real one (NIST CFReDS's
+# Hacking Case, which has no USB storage device).
+WIN7 = "USBSTOR\\DISK&VEN_SANDISK&PROD_CRUZER_FIT&REV_2.01\\4C530012550531106501&0"
+WIN8 = "USBSTOR\\DISK&VEN_SANDISK&PROD_CRUZER_FIT&REV_2.01\\7&2A4B4B2&0"
+
+
+def _section(when, *lines):
+    return "\r\n".join([f"[{when} 672.4 Driver Install]", *lines, ""])
+
+
+def _finished(path):
+    return f'#I121 Device install of "{path}" finished successfully.'
+
+
+XP = "[SetupAPI Log]\r\nOS Version = 5.1.2600 Service Pack 2\r\n" + "".join((
+    _section("2004/08/19 22:35:04", "#-019 Searching for hardware ID(s): usbstor\\disksandisk_cruzer_fit___2.01",
+             "#-198 Command line processed: C:\\WINDOWS\\system32\\services.exe"),       # names no instance
+    _section("2004/08/20 10:00:00", f'#-124 Doing copy-only install of "{WIN7}".'),
+    _section("2004/08/20 10:00:05", f'#I123 Doing full install of "{WIN7}".', _finished(WIN7)),
+    _section("2004/08/21 11:00:00", _finished(WIN7)),
+    _section("2004/08/22 12:00:00", f'#-123 Doing full install of "{WIN8}".', "#E122 Device install failed. Error 2"),
+))
+
+
+def _xp(text):
+    return usb.setupapi_xp(text, {WIN7, WIN8})
+
+
+def test_xp_setupapi_log_times_only_sections_naming_the_device():
+    assert _xp(XP) == {WIN7: {"finished": "2004-08-20 10:00:05", "unfinished": "2004-08-20 10:00:00",
+                              "outcome": "no success line"},
+                       WIN8: {"finished": None, "unfinished": "2004-08-22 12:00:00", "outcome": "error line"}}
+    system, software, _ = _hives()
+    summed = usb.summary(system, software, [], XP, "setupapi.log")
+    win7, win8 = summed["devices"]
+    assert (win7["setupapi_first_install_local"], win7["setupapi_unfinished_local"], win7["setupapi_log"]) == (
+        "2004-08-20 10:00:05", "2004-08-20 10:00:00", "setupapi.log")
+    assert win8["setupapi_first_install_local"] is None and win8["setupapi_unfinished"] == "error line"
+    assert usb.XP_NOTE in summed["notes"] and any("and setupapi.log bound them" in n for n in summed["notes"])
+    text = "\n".join(cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
+                                                                               "applied": 0, "notes": []}, **summed}))
+    assert "2004-08-20 10:00:05 (local time, first finished install setupapi.log still holds)" in text
+    assert "not shown to have finished: error line)" in text
+    # Vista-on output has none of XP's fields
+    vista = usb.summary(system, software, [], SETUPAPI)
+    assert "setupapi_log" not in vista["devices"][0] and usb.XP_NOTE not in vista["notes"]
+
+
+def test_an_xp_section_header_with_no_words_after_its_numbers():
+    """78 of the 190 sections of the real log open so, three of them with an install that finished."""
+    text = ("[2004/08/19 17:25:30 280.1747]\r\n"
+            '#-199 Executing "C:\\WINDOWS\\system32\\setup.exe" with command line: setup -newsetup\r\n'
+            f'#-124 Doing copy-only install of "{WIN7}".\r\n#I121 Device install of "{WIN7}" finished successfully.\r\n')
+    assert _xp(text) == {WIN7: {"finished": "2004-08-19 17:25:30", "unfinished": None, "outcome": None}}
+
+
+def test_xp_setupapi_log_encodings():
+    for data in (XP.encode("cp1252"), XP.encode("utf-16"), XP.encode("utf-16-le"), b"\xef\xbb\xbf" + XP.encode()):
+        assert _xp(usb.setupapi_xp_text(data))[WIN7]["finished"] == "2004-08-20 10:00:05"
+    # a code page's byte that str.splitlines would take as a line end (0x85) does not split a line
+    odd = _section("2004/01/01 00:00:00", "#-198 Command line processed: \x85" + _finished(WIN7))
+    assert _xp(usb.setupapi_xp_text(odd.encode("latin-1"))) == {}
+
+
+def test_malformed_xp_setupapi_log():
+    good = _finished(WIN7)
+    for text in ("", good, "[", "\0" * 4096, _section("2004/13/40 25:00:00", good),
+                 "[2004/08/19 22:35:04 Driver Install]\n" + good, "[2004/08/19 22:35:04 672.4 Driver Install\n" + good,
+                 _section("2004/08/19 22:35:04", good[:-3]), _section("2004/08/19 22:35:04", good.replace('"', "")),
+                 _section("2004/08/19 22:35:04", good.replace("successfully.", "with errors.")),
+                 _section("2004/08/19 22:35:04", good + "x" * usb.MAX_SETUPAPI_LINE),
+                 # a damaged header ends the section before it: its lines get no one's time
+                 _section("2004/08/19 22:35:04") + "[2005/01/01 ??\r\n" + good,
+                 _section("2004/08/19 22:35:04", _finished("USBSTOR\\OTHER\\1"))):
+        assert _xp(text) == {}, text[:200]
+    assert _xp(usb.setupapi_xp_text(b"\xff\xfe[\x00\x00")) == {}
+    # cut off part way (a capped log): lines before the first header left are not used
+    cut = XP[XP.index("#-124"):]
+    assert _xp(cut)[WIN7] == {"finished": "2004-08-20 10:00:05", "unfinished": None, "outcome": None}
+
+
+class _Counted:
+    def __init__(self, pattern):
+        self.pattern, self.lengths = pattern, []
+
+    def match(self, line):
+        self.lengths.append(len(line))
+        return self.pattern.match(line)
+
+
+def test_hostile_xp_setupapi_log_is_bounded(monkeypatch):
+    """No pattern sees a long line."""
+    names = ("XP_HEADER", "XP_STARTED", "XP_FINISHED", "XP_ERROR")
+    counted = [_Counted(getattr(usb, n)) for n in names]
+    for name, pattern in zip(names, counted):
+        monkeypatch.setattr(usb, name, pattern)
+    hostile = ("[" * 100_000 + "\n"
+               + _section("2004/08/19 22:35:04", '#I121 Device install of "' + "USBSTOR\\" * 100_000,
+                          "#I022 Found a driver.", *(_finished(f"USBSTOR\\X\\{n}") for n in range(2000))))
+    assert _xp(hostile) == {}       # and only the devices asked about are kept, however many a log names
+    assert all(c.lengths and max(c.lengths) <= usb.MAX_SETUPAPI_LINE for c in counted)
+
+
+def test_find_usb_reads_xp_log_only_without_the_vista_one(monkeypatch):
+    from cdexp import execution, registry, timezone, winsys
+
+    system, software, _ = _hives()
+    row = {"path": "/WINDOWS/system32/config/SYSTEM", "kind": "file"}
+    files = {"/WINDOWS/setupapi.log": {"path": "/WINDOWS/setupapi.log", "kind": "file"}}
+    data = {"/WINDOWS/setupapi.log": XP.encode("utf-16"), "/WINDOWS/inf/setupapi.dev.log": SETUPAPI.encode()}
+    monkeypatch.setattr(execution, "user_hives", lambda index: ([], False))
+    monkeypatch.setattr(winsys, "_each_installation", lambda index, name: ([(row, "system")], False))
+    monkeypatch.setattr(timezone, "load_hive", lambda *args: (system, None, []))
+    monkeypatch.setattr(timezone, "replay_json", lambda replayed: {})
+    monkeypatch.setattr(timezone, "_lookup", lambda index, path: files.get(path))
+    monkeypatch.setattr(timezone, "_read", lambda volume, disk, row, limit: data[row["path"]])
+    monkeypatch.setattr(registry, "add_lookup_notes", lambda *args: None)
+    found = winsys.find_usb(None, None, None)[0]
+    assert found["setupapi"] == "/WINDOWS/setupapi.log" and "setupapi_note" not in found
+    assert found["devices"][0]["setupapi_first_install_local"] == "2004-08-20 10:00:05"
+    files["/WINDOWS/inf/setupapi.dev.log"] = {"path": "/WINDOWS/inf/setupapi.dev.log", "kind": "file"}
+    found = winsys.find_usb(None, None, None)[0]
+    assert found["setupapi"] == "/WINDOWS/inf/setupapi.dev.log" and "setupapi_log" not in found["devices"][0]
+    assert found["devices"][0]["setupapi_first_install_local"] == "2015-03-24 09:58:32.859"

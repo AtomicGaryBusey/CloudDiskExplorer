@@ -28,6 +28,7 @@ import re
 
 from . import bounded
 from . import files
+from . import packages
 
 MAX_FILE = 1 << 20            # bytes of a configuration or marker file read
 MAX_DEPTH = 3                 # folders below a root an application's own folder may be
@@ -298,7 +299,7 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
                              + REMOVED_NOTE})
     for package in sorted(packages_status):
         status, version = packages_status[package]
-        if SERVER_PACKAGES.match(package) and status.endswith(" installed"):
+        if SERVER_PACKAGES.match(package) and packages.is_installed(status):
             rows.append({"application": package, "version": version, "folder": None, "root": None,
                          "named_by": SERVER_SOURCE, "marker": "/var/lib/dpkg/status", "marker_modified": None,
                          "note": "the web server's or PHP's package"})
@@ -415,10 +416,14 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
                         f"begins a request's path)" + (f"; {other} request(s) under no row's URL" if other else ""))
 
 
+def _dpkg_rows(reader: Reader, text: str):
+    updates = packages.dpkg_updates(reader.volume, reader.disk, reader.index, reader.notes)
+    return ((name, arch, version, status) for name, arch, version, status, _, _ in
+            packages.dpkg_database(text, updates))
+
+
 def _dpkg(reader: Reader) -> dict:
     """package -> (Status, Version) from dpkg's status, {} where there is none."""
-    from . import packages
-
     row = reader.live("/var/lib/dpkg/status")
     if row is None or row["kind"] != "file":
         return {}
@@ -430,7 +435,12 @@ def _dpkg(reader: Reader) -> dict:
     except Exception as exc:
         reader.notes.append(f"/var/lib/dpkg/status: not read: {str(exc)[:200]}")
         return {}
-    return {name: (status or "", version) for name, _, version, status in packages.dpkg_status(text)}
+    found: dict = {}
+    for name, _, version, status in _dpkg_rows(reader, text):
+        # one instance per architecture: a removed one never hides the installed one
+        if name not in found or not packages.is_installed(found[name][0]):
+            found[name] = (status or "", version)
+    return found
 
 
 def files_time(ns) -> str | None:

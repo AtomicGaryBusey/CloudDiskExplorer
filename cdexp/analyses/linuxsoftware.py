@@ -89,11 +89,24 @@ def run_packages(session, opts, log) -> Result:
 
     def rows(result):
         listed, times_seen, capped = 0, set(), False
-        in_status: dict = {}            # package -> dpkg's Status, when dpkg's status was read
+        in_status: dict = {}            # package -> {architecture: dpkg's Status}, when dpkg's status was read
         live_dpkg = any(p == "/var/lib/dpkg/status" and not r["deleted"] for p, r in sources)
-        last_seen: dict = {}            # package -> (UTC ns, action, log, version) of the logs' latest record of it
+        last_seen: dict = {}            # package -> {architecture: (UTC ns, order, action, log, version)}, latest
+
+        def instances():
+            """(package, architecture, its latest record) of each the logs name: one for a package of architecture
+            "all", which apt names by the system's own; records naming none belong to each architecture named."""
+            for package in sorted(last_seen):
+                arches = last_seen[package]
+                named = sorted(a for a in arches if a not in ("all", None))
+                if "all" in arches or "all" in in_status.get(package, {}):
+                    yield package, "all", max(arches.values(), key=lambda r: r[:2])
+                    continue
+                for arch in named or [None]:
+                    yield package, arch, max((arches[a] for a in {arch, None} if a in arches), key=lambda r: r[:2])
+
         for path, row in sources:
-            name = path.rsplit("/", 1)[1]
+            name, told = path.rsplit("/", 1)[1], []
             try:
                 if path.endswith("/Packages"):
                     problems.append(f"{path}: rpm's Berkeley DB package database is not read (rpmdb.sqlite is)")
@@ -101,27 +114,35 @@ def run_packages(session, opts, log) -> Result:
                 data = _ops._read_capped(session, row, packages.MAX_LOG)
                 if name == "status":
                     was = bool(row["deleted"])          # a deleted status: what it said, never what is installed now
+                    updates = [] if was else packages.dpkg_updates(session.volume, session.disk, index, problems)
+                    if updates:
+                        problems.append(f"{packages.UPDATES}: {len(updates)} change(s) an interrupted dpkg left, read "
+                                        f"over status as dpkg reads them; their rows name the file")
                     found = ({"action": ("installed when this deleted status was written" if was else "installed now")
-                              if (status or "").endswith(" installed") else f"listed ({status})",
+                              if packages.is_installed(status) else f"listed ({status})",
                               "package": pkg, "arch": arch, "version": version, "status": status,
-                              **({"note": "from a deleted dpkg status (no live one is on the volume)"} if was else {})}
-                             for pkg, arch, version, status in packages.dpkg_status(data.decode("utf-8", "replace")))
+                              **({"note": "from a deleted dpkg status (no live one is on the volume)"} if was else {}),
+                              **({"source": update, "note": "from dpkg's journal: dpkg was interrupted before it put "
+                                                            f"this in status, which says {before}"} if update else {})}
+                             for pkg, arch, version, status, update, before in
+                             packages.dpkg_database(data.decode("utf-8", "replace"), updates))
                 elif name == "rpmdb.sqlite":
                     found = packages.rpm_sqlite(data, problems)
                 elif name.startswith("dpkg.log"):
                     found = packages.dpkg_log(packages.decompress(data, name).decode("utf-8", "replace"), zone,
-                                              times_seen)
+                                              times_seen, told)
                 else:
                     found = packages.apt_history(packages.decompress(data, name).decode("utf-8", "replace"), zone,
-                                                 times_seen)
+                                                 times_seen, told)
                 for item in found:
                     commandline, when = item.get("commandline"), item.get("time")
                     if name == "status" and item.get("package"):
-                        in_status[item["package"]] = item.get("status") or ""
+                        in_status.setdefault(item["package"], {})[item.get("arch")] = item.get("status") or ""
                     elif item.get("package") and when is not None and name != "rpmdb.sqlite":
-                        held = last_seen.get(item["package"])
+                        arches = last_seen.setdefault(item["package"], {})
+                        held = arches.get(item.get("arch"))
                         if held is None or when >= held[0]:
-                            last_seen[item["package"]] = (when, item.get("action"), path, item.get("version"))
+                            arches[item.get("arch")] = (when, listed, item.get("action"), path, item.get("version"))
                     if commandline and not by_hand(commandline) and when is not None and \
                             (installer_end[0] is None or when > installer_end[0]):
                         installer_end[0] = when
@@ -150,8 +171,9 @@ def run_packages(session, opts, log) -> Result:
                     # database lists only installed ones; null where neither was read
                     pkg = item.get("package")
                     now = (True if name == "rpmdb.sqlite" or path.endswith("/rpm/Packages") else
-                           (in_status.get(pkg) or "").endswith(" installed") if live_dpkg and pkg else None)
-                    yield {"source": path, "time": packages.utc_text(item.get("time")),
+                           packages.is_installed(packages.state_of(in_status.get(pkg, {}), item.get("arch")))
+                           if live_dpkg and pkg else None)
+                    yield {"source": item.get("source") or path, "time": packages.utc_text(item.get("time")),
                            "time_local": item.get("time_local"), "action": item.get("action"),
                            "package": pkg, "arch": item.get("arch"), "version": item.get("version"),
                            "old_version": item.get("old_version"), "status": item.get("status"),
@@ -160,6 +182,7 @@ def run_packages(session, opts, log) -> Result:
                            "by_hand": item.get("by_hand"), "note": item.get("note")}
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+            problems.extend(f"{cli._printable(path)}: {t}" for t in told)
             if capped:
                 break
         # Each package the logs show that dpkg's status does not list as installed: its state now and the logs'
@@ -167,11 +190,11 @@ def run_packages(session, opts, log) -> Result:
         # history, absent from the status, read as a lookup that failed)
         gone = 0
         if not capped and any(p == "/var/lib/dpkg/status" and not r["deleted"] for p, r in sources) and in_status:
-            for package in sorted(last_seen):
-                status = in_status.get(package)
-                if status is not None and status.endswith(" installed"):
+            for package, arch, record in instances():
+                status = packages.state_of(in_status.get(package, {}), arch)
+                if packages.is_installed(status):
                     continue
-                when, action, where, version = last_seen[package]
+                when, _order, action, where, version = record
                 state = ("not in dpkg's status (purged, or its record lost)" if status is None else
                          "removed, its configuration files kept" if status.endswith(" config-files") else
                          "purged" if status.endswith(" not-installed") else status)
@@ -181,15 +204,15 @@ def run_packages(session, opts, log) -> Result:
                     problems.append(f"more than {packages.MAX_ROWS} rows: the rest are not listed")
                     break
                 yield {"source": "(dpkg's status and the logs)", "time": packages.utc_text(when), "time_local": None,
-                       "action": f"state now: {state}", "package": package, "arch": None, "version": version,
+                       "action": f"state now: {state}", "package": package, "arch": arch, "version": version,
                        "old_version": None, "status": status, "installed_now": False, "commandline": None,
                        "requested_by": None, "by_hand": None, "note": f"the logs' last record of it: {action} ({where})"}
         result.summary.update(files=len(sources), rows=listed, problems=len(problems), installs_by_hand=len(typed),
                               not_installed_now=gone)
         if gone:
             result.notes.append(f"{gone} package(s) the logs show are not installed now (action \"state now: ...\", "
-                                f"source \"(dpkg's status and the logs)\"): removed, purged, or gone from dpkg's "
-                                f"status; time is the logs' last record of each")
+                                f"source \"(dpkg's status and the logs)\"): removed, purged, left part-installed, or gone from "
+                                f"dpkg's status; time is the logs' last record of each")
         if typed:
             ordered = sorted(typed.items(), key=lambda kv: (kv[1][0] is None, kv[1][0] or 0))
             end = installer_end[0]

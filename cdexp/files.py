@@ -397,6 +397,9 @@ def _open_fat_deleted(fs, entry, raw: bytes):
         return io.BytesIO(b"")
     hi, = struct.unpack_from("<H", raw, 20)
     lo, size = struct.unpack_from("<HI", raw, 26)
+    if size and fatdeleted.unplaced_at(fs, entry["ref"]):
+        raise ContentsUnavailable(f"deleted file {entry['path']}: {fatdeleted.UNPLACED}, so the cluster it records "
+                                  f"({(hi << 16) | lo}) is not one of this volume's")
     candidates = [(hi << 16) | lo] if raw[0] != fatdeleted.DELETED else \
         (fatdeleted.first_clusters(fs, hi, lo) if hi or lo else [0])
     state = fatdeleted.contents_state(fs, candidates, size)

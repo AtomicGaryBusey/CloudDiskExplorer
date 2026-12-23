@@ -14,9 +14,12 @@ and the IAP firewall rule when no reader is left. Credentials stay with gcloud.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .winpath import remove_tree
@@ -37,6 +40,10 @@ class GcpError(RuntimeError):
 
 class ComputeDisabled(GcpError):
     """The project does not have the Compute Engine API enabled."""
+
+
+class ReadersBusy(GcpError):
+    """Another open, close or cleanup kept the project's readers for as long as this one would wait."""
 
 
 BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and no Python to run its ..\\lib\\gcloud.py "
@@ -104,6 +111,44 @@ def instances(project: str) -> list[dict]:
             for i in gcloud("compute", "instances", "list", project=project) or []]
 
 
+def customer_key(key) -> str | None:
+    """Whose key a disk's `diskEncryptionKey` or a snapshot's `snapshotEncryptionKey` names: "managed" (CMEK: a Cloud
+    KMS key, by its name), "supplied" (CSEK: Google keeps only the key's SHA-256), "unknown" (neither is given), or None
+    when there is no such field (Google's own keys)."""
+    if key is None:
+        return None
+    if isinstance(key, dict) and key.get("kmsKeyName"):
+        return "managed"
+    return "supplied" if isinstance(key, dict) and key.get("sha256") else "unknown"
+
+
+def readability_warning(resource: dict) -> str | None:
+    """What has to be true before a listed disk or snapshot can be read, as azure.readability_warning says it. Only
+    what the listing proves; a supplied key's SHA-256 is not shown."""
+    key = resource.get("customer_key")
+    if key == "supplied":
+        return ("encrypted with a customer-supplied key (CSEK), which Google does not keep: `gcp open` cannot give "
+                "Google that key, so it cannot open this")
+    if key == "managed":
+        return (f"encrypted with the customer's Cloud KMS key {resource.get('kms_key')} (CMEK): it opens only if that "
+                f"key is enabled and Compute Engine's service agent (or the service account set for the key) may decrypt "
+                f"with it, which the listing does not say")
+    if key:
+        return "encrypted with a customer's key; Google does not say which kind, so whether this opens is not known"
+    if resource.get("source_customer_key"):
+        return ("its source disk was encrypted with a customer's key, but the snapshot names no key of its own: whether "
+                "it opens is not known")
+    return None
+
+
+def _key_fields(key, source_key=None) -> dict:
+    kind = customer_key(key)
+    fields = {"encrypted": kind is not None, "customer_key": kind,
+              "kms_key": key["kmsKeyName"] if kind == "managed" else None,
+              "source_customer_key": customer_key(source_key)}
+    return {**fields, "warning": readability_warning(fields)}
+
+
 def resources(project: str) -> list[dict]:
     """Disks and snapshots of a project (`gcp disks`), each with the VM using the disk."""
     found = []
@@ -113,7 +158,7 @@ def resources(project: str) -> list[dict]:
                       "region": _short(d.get("region")), "sizeGb": int(d.get("sizeGb", 0)),
                       "state": d.get("status"), "instance": _short((d.get("users") or [None])[0]),
                       "source": _short(d.get("sourceSnapshot") or d.get("sourceImage")),
-                      "encrypted": "diskEncryptionKey" in d, "reader": labels.get("cdexp-role") == "reader",
+                      **_key_fields(d.get("diskEncryptionKey")), "reader": labels.get("cdexp-role") == "reader",
                       "created_by_cdexp": labels.get(LABEL_KEY) == LABEL_VALUE})
     by_disk = {(r["name"]): r for r in found}
     for s in gcloud("compute", "snapshots", "list", project=project) or []:
@@ -124,7 +169,8 @@ def resources(project: str) -> list[dict]:
                       "region": None, "sizeGb": int(s.get("diskSizeGb", 0)), "state": s.get("status"),
                       "instance": disk["instance"] if disk else None, "source": source,
                       "sourceZone": _short(s.get("sourceDisk", "").split("/disks/")[0]) if s.get("sourceDisk") else None,
-                      "created": s.get("creationTimestamp"), "encrypted": "snapshotEncryptionKey" in s,
+                      "created": s.get("creationTimestamp"),
+                      **_key_fields(s.get("snapshotEncryptionKey"), s.get("sourceDiskEncryptionKey")),
                       "reader": False, "created_by_cdexp": labels.get(LABEL_KEY) == LABEL_VALUE})
     return [r for r in found if not r["reader"]]
 
@@ -591,6 +637,78 @@ def token_file(vm: str) -> Path:
     from . import cli
 
     return cli.CONFIG / "gcp" / f"{vm}.token"
+
+
+READERS_WAIT = CLI_TIMEOUT      # seconds a command waits for another's: as long as one gcloud call may take
+READERS_SAID = 10.0             # seconds between a waiting command's messages
+_READERS: dict[str, threading.Lock] = {}
+
+
+def readers_lock_file(project: str) -> Path:
+    from . import cli
+
+    # a domain-scoped project is "example.com:name"; two names that came to one file would only wait for each other
+    return cli.CONFIG / "gcp" / f"project-{re.sub(r'[^a-z0-9-]', '_', project.lower())[:100]}.lock"
+
+
+@contextmanager
+def readers_held(project: str, log=lambda *_: None, wait: float | None = None):
+    """Held while the readers of `project` are chosen, made, attached to, detached from or deleted, and until the list
+    of opened disks (gcp.json) says so: by one thread of one cdexp process at a time. Without it a `gcp close` that
+    found nobody else on a reader deleted it under a `gcp open` that had just attached a disk to it. It is the
+    project's, not one reader's: the firewall rule is shared by all its readers, and `gcp cleanup` takes a disk made
+    but not attached yet for a leftover.
+
+    The system lets the lock go when its holder ends, however it ends. A second waits, saying so, for up to `wait`
+    seconds (READERS_WAIT), then ReadersBusy. Always taken before private.changing's lock, never inside it, and never
+    two projects' at once, so no two commands can wait for each other. Snapshots are made, and a reader's boot is
+    waited for, outside it. Where the file system has no locks it holds for this process's threads only, and says so."""
+    from . import private, proclock
+    from .winpath import io_path
+
+    path = readers_lock_file(project)
+    private.mkdir(path.parent)
+    inside = _READERS.setdefault(str(path), threading.Lock())
+    wait = READERS_WAIT if wait is None else wait
+    with os.fdopen(os.open(io_path(path), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
+
+        def take() -> bool | None:
+            """True: held. None: held for this process only (no locks here). False: another has it."""
+            if not inside.acquire(blocking=False):
+                return False
+            held: bool | None = False
+            try:
+                held = proclock.try_hold(fh)
+            except OSError:
+                held = None
+            finally:
+                if held is False:
+                    inside.release()
+            return held
+
+        started, said = time.monotonic(), None
+        while (held := take()) is False:
+            waited = time.monotonic() - started
+            if waited >= wait:
+                raise ReadersBusy(f"another cdexp command is still opening, closing or cleaning up Google Cloud "
+                                  f"readers in project {project} after {waited:.0f} seconds: no reader was changed; "
+                                  f"run this again when it has finished")
+            if said is None or waited - said >= READERS_SAID:
+                log(f"waiting for another cdexp command that is opening, closing or cleaning up Google Cloud readers "
+                    f"in project {project}" + (f" ({waited:.0f} seconds)" if said is not None else ""))
+                said = waited
+            time.sleep(0.2)
+        try:
+            if held is None:
+                log(f"note: {path.parent} is on a file system without locks: run no other `cdexp gcp` command in "
+                    f"project {project} until this one ends")
+            yield
+        finally:
+            try:
+                if held:
+                    proclock.release(fh)
+            finally:
+                inside.release()
 
 
 NO_ALLOCATION = "Google Cloud does not say which parts of a disk were written"     # limit gcp-no-allocation

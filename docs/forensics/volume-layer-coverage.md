@@ -13,7 +13,7 @@ exists upstream, cdexp does not call it yet", which is a wiring job, not a new r
 
 | Layer | cdexp | How it is reached / tested | Notes |
 |---|---|---|---|
-| MBR / GPT / APM partition tables | **yes** | `dissect.volume.disk`; `tests/test_secreview_containers.py`, `partfix` tests | GPT entry-array and APM/MBR hardening fixed upstream (see README upstream reports) |
+| MBR / GPT / APM partition tables | **yes** | `dissect.volume.disk`; `tests/test_secreview_containers.py`, `partfix` tests; `cdexp/gptcheck.py`, `tests/test_gptcheck.py` (a damaged primary GPT read from its backup) | GPT entry-array and APM/MBR hardening fixed upstream (see README upstream reports) |
 | BSD disklabel | **yes** | `dissect.volume.disk` | |
 | LVM2, single PV, one linear segment | **yes** | `cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py` | gets an absolute offset, so the prefetch planners run on it |
 | LVM2, single PV, striped / mirrored / multi-segment | **yes** | `_lvm_volumes` (via dissect's LV stream); `tests/test_lvm_volume.py` | read without the prefetch-offset optimisation |
