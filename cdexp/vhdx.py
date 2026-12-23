@@ -51,6 +51,8 @@ KNOWN_METADATA = {FILE_PARAMETERS, VIRTUAL_DISK_SIZE, VIRTUAL_DISK_ID, LOGICAL_S
                   PARENT_LOCATOR}
 NOT_PRESENT, UNDEFINED, ZERO, UNMAPPED, FULLY_PRESENT, PARTIALLY_PRESENT = 0, 1, 2, 3, 6, 7
 SB_PRESENT = 6
+UNMAPPED_V095 = 5       # what the format's version 0.95 wrote for UNMAPPED; QEMU reads it as zeros too
+STATES = (NOT_PRESENT, UNDEFINED, ZERO, UNMAPPED, UNMAPPED_V095, FULLY_PRESENT, PARTIALLY_PRESENT)
 
 
 class VhdxError(Exception):
@@ -89,6 +91,11 @@ class _LogOverlay:
         self.fh.seek(offset)
         data = bytearray(self.fh.read(length))
         if len(data) < length:
+            # past the end of the file only what the log writes there is known: the rest is missing, not zeros
+            for page in range((offset + len(data)) // 4096 * 4096, offset + length, 4096):
+                if page not in self.sectors and not any(start <= page and page + 4096 <= start + size
+                                                        for start, size in self.zeros):
+                    raise VhdxReadError(f"short read at byte {max(page, offset + len(data))} of the VHDX")
             data += bytes(length - len(data))
         for start, size in self.zeros:   # data a later entry wrote over a zeroed range is in self.sectors
             lo, hi = max(start, offset), min(start + size, offset + length)
@@ -132,7 +139,9 @@ class VhdxDisk(io.RawIOBase):
             entries = -(-blocks // self.chunk_ratio) * (self.chunk_ratio + 1)
         else:                # up to the last payload block
             entries = blocks + (blocks - 1) // self.chunk_ratio
-        length = min(bat_length, entries * 8)
+        length = entries * 8
+        if bat_length < length:         # the blocks past it would read as zeros
+            raise VhdxError(f"the BAT region is {bat_length} bytes, and a disk of {self.size} bytes needs {length}")
         fh.seek(0, io.SEEK_END)
         if bat_offset + length > fh.tell():
             raise VhdxError(f"the BAT ({length} bytes at byte {bat_offset}) runs past the end of the file")
@@ -220,6 +229,10 @@ class VhdxDisk(io.RawIOBase):
                            ("logical sector size", LOGICAL_SECTOR_SIZE)):
             if guid not in items:
                 raise VhdxError(f"no {name} metadata item")
+        for guid, need in ((FILE_PARAMETERS, 8), (VIRTUAL_DISK_SIZE, 8), (LOGICAL_SECTOR_SIZE, 4),
+                           (PHYSICAL_SECTOR_SIZE, 4), (VIRTUAL_DISK_ID, 16)):
+            if guid in items and len(items[guid]) < need:
+                raise VhdxError(f"a metadata item of {len(items[guid])} bytes where {need} are needed: damaged")
         self.block_size, bits = struct.unpack_from("<II", items[FILE_PARAMETERS], 0)
         self.leave_allocated, self.has_parent = bool(bits & 1), bool(bits & 2)
         self.size, = struct.unpack_from("<Q", items[VIRTUAL_DISK_SIZE], 0)
@@ -240,6 +253,8 @@ class VhdxDisk(io.RawIOBase):
         if len(raw) < 20 or raw[:16] != VHDX_LOCATOR_TYPE:
             raise VhdxError("a differencing VHDX without a VHDX parent locator")
         count, = struct.unpack_from("<H", raw, 18)
+        if 20 + 12 * count > len(raw):
+            raise VhdxError(f"a parent locator of {len(raw)} bytes with {count} entries: damaged")
         out = {}
         for i in range(count):
             ko, vo, kl, vl = struct.unpack_from("<IIHH", raw, 20 + 12 * i)
@@ -372,15 +387,26 @@ class VhdxDisk(io.RawIOBase):
 
     def _entry_for(self, block: int) -> tuple[int, int]:
         index = block + block // self.chunk_ratio
-        value = self.bat[index] if index < len(self.bat) else 0
-        return value & 7, (value >> 20) * MB
+        value = self.bat[index]
+        state, at = value & 7, (value >> 20) * MB
+        if state not in STATES or (state == PARTIALLY_PRESENT and self.parent is None):
+            raise VhdxReadError(f"block {block} has payload state {state}" + (
+                " (partially present) in a disk with no parent" if state == PARTIALLY_PRESENT else
+                ", which the format does not define") + ": the block table is damaged")
+        if state in (FULLY_PRESENT, PARTIALLY_PRESENT) and at < MB:
+            raise VhdxReadError(f"block {block} is stored at byte {at}, inside the file's headers: the block table is "
+                                f"damaged")
+        return state, at
 
-    def _bitmap(self, block: int) -> bytes | None:
+    def _bitmap(self, block: int) -> bytes:
         chunk = block // self.chunk_ratio
         index = (chunk + 1) * (self.chunk_ratio + 1) - 1
-        value = self.bat[index] if index < len(self.bat) else 0
-        if value & 7 != SB_PRESENT:
-            return None
+        value = self.bat[index]
+        if value & 7 != SB_PRESENT or value >> 20 == 0:
+            # a partly present block always has one (it says which sectors are this file's): without it, all of the
+            # block was read as the parent's, the older state
+            raise VhdxReadError(f"block {block} is partly present, and its sector bitmap is not there (state "
+                                f"{value & 7}, byte {(value >> 20) * MB}): the block table is damaged")
         with self.lock:
             bitmap = self._bitmaps.get(chunk)
             if bitmap is None:   # through the log, which can hold sector bitmap writes as well as BAT ones
@@ -405,7 +431,7 @@ class VhdxDisk(io.RawIOBase):
                 first_sector = (block % self.chunk_ratio) * (self.block_size // sector)
                 def present(s):
                     bit = first_sector + s
-                    return bitmap is not None and bitmap[bit // 8] >> (bit % 8) & 1
+                    return bitmap[bit // 8] >> (bit % 8) & 1
 
                 pos = 0
                 while pos < n:                       # runs of sectors with the same owner
@@ -416,7 +442,7 @@ class VhdxDisk(io.RawIOBase):
                         m = min(n - pos, m + sector)
                     yield offset + pos, m, (file_offset + inside + pos) if here else "parent"
                     pos += m
-            elif state in (NOT_PRESENT, PARTIALLY_PRESENT) and self.parent is not None:
+            elif state == NOT_PRESENT and self.parent is not None:
                 yield offset, n, "parent"
             else:                                    # undefined, zero, unmapped, or not present without a parent
                 yield offset, n, None
@@ -424,11 +450,16 @@ class VhdxDisk(io.RawIOBase):
 
     def data_ranges(self, offset: int, length: int) -> list[tuple[int, int]]:
         """What of [offset, offset + length) may hold data (sparse.data_ranges): the blocks stored in this file, and
-        what a differencing disk's parent holds for the rest. A block never written reads as zeros."""
+        what a differencing disk's parent holds for the rest. A block never written reads as zeros. A block table that
+        cannot be followed gives the whole piece (the read then says why)."""
         from .sparse import data_ranges, in_file, joined
 
         out: list[tuple[int, int]] = []
-        for voff, n, where in self.block_runs(offset, length):
+        try:
+            runs = list(self.block_runs(offset, length))
+        except (VhdxError, OSError):
+            return [(offset, length)]
+        for voff, n, where in runs:
             if where == "parent":
                 for run in data_ranges(self.parent, voff, n):
                     joined(out, *run)

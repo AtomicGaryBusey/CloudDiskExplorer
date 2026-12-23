@@ -2,12 +2,15 @@
 image is made here (dynamic_vhd and vhdx_image are tests/test_secreview_containers.py's builders) and damaged in the one
 place under test; what qemu-img does with the same damage is given where it was tried (7.2 or later, 2026-12-23)."""
 
+import io
+import plistlib
 import struct
+import uuid
 
 import pytest
 
-from cdexp import cli, vhd
-from test_secreview_containers import _vhd_checksum, dynamic_vhd
+from cdexp import cli, qcow, udif, vdi, vhd, vhdx
+from test_secreview_containers import _dmg, _vhd_checksum, dynamic_vhd, vhdx_image
 
 MB = 1 << 20
 
@@ -64,3 +67,75 @@ def test_a_raw_disk_that_starts_with_the_word_conectix_stays_raw(tmp_path):
         disk = _open(tmp_path, bytes(start) + bytes(MB))
         assert disk.size == MB + 512 and not isinstance(disk, vhd.VhdDisk)
         disk.close()
+
+
+# -- VHDX ---------------------------------------------------------------------------------------------------------
+
+def _payload(state, mb):
+    return mb << 20 | state
+
+
+def _vhdx(**kw):
+    return vhdx.VhdxDisk(io.BytesIO(vhdx_image(**kw)))
+
+
+def test_a_vhdx_block_in_a_state_the_format_does_not_define_is_an_error():
+    """States 4 and (with no parent) 7 read as zeros. qemu-img gives an I/O error for both."""
+    for state in (4, 7):
+        disk = _vhdx(bat={0: _payload(state, 4)}, blocks={4 * MB: b"\x55" * MB})
+        with pytest.raises(vhdx.VhdxReadError, match=f"payload state {state}.*damaged"):
+            disk.read(512)
+        assert disk.data_ranges(0, MB) == [(0, MB)]     # a scan must not take it for a hole
+    for state in (0, 1, 2, 3, 5):
+        assert _vhdx(bat={0: _payload(state, 4)}, blocks={4 * MB: b"\x55" * MB}).read(MB) == bytes(MB)
+    assert _vhdx(bat={0: _payload(6, 4)}, blocks={4 * MB: b"\x55" * MB}).read(MB) == b"\x55" * MB
+
+
+def test_a_vhdx_block_stored_in_the_headers_is_an_error():
+    with pytest.raises(vhdx.VhdxReadError, match="inside the file's headers"):
+        _vhdx(bat={0: _payload(6, 0)}).read(512)
+
+
+def test_a_vhdx_block_table_too_short_for_the_disk_is_refused():
+    """Its blocks past the table read as zeros."""
+    with pytest.raises(vhdx.VhdxError, match="the BAT region is 8 bytes, and a disk of 2097152 bytes needs 16"):
+        _vhdx(size=2 * MB, bat_length=8)
+
+
+@pytest.mark.parametrize("item,length", [(vhdx.FILE_PARAMETERS, 4), (vhdx.VIRTUAL_DISK_SIZE, 0),
+                                         (vhdx.LOGICAL_SECTOR_SIZE, 2)])
+def test_a_short_vhdx_metadata_item_is_refused_in_words(item, length):
+    """It raised struct.error, which no caller expects."""
+    image = bytearray(vhdx_image())
+    at = image.index(item, MB)
+    struct.pack_into("<I", image, at + 20, length)
+    with pytest.raises(vhdx.VhdxError, match="metadata item of"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(image)))
+
+
+def _child(bitmap_entry, total=6 * MB):
+    parent = vhdx.VhdxDisk(io.BytesIO(vhdx_image(bat={0: _payload(6, 4)}, blocks={4 * MB: b"\x11" * MB})))
+    linkage = "{" + str(uuid.UUID(bytes_le=bytes(range(16)))) + "}"
+    ratio = (1 << 23) * 512 // MB
+    image = vhdx_image(locator={"parent_linkage": linkage}, dwg=bytes(16 * [9]), total=6 * MB,
+                       bat={0: _payload(7, 4), ratio: bitmap_entry},
+                       blocks={4 * MB: b"\x22" * MB, 5 * MB: b"\x01" + bytes(MB - 1)})
+    return vhdx.VhdxDisk(io.BytesIO(image[:total]), parent=parent)
+
+
+def test_a_differencing_vhdx_whose_sector_bitmap_is_missing_is_an_error_not_the_parent():
+    """The bitmap says which sectors are the child's. Without it (not present, or past the end of a cut file) the whole
+    block was read from the parent: an older state of the disk, without a word."""
+    assert _child(_payload(6, 5)).read(1024) == b"\x22" * 512 + b"\x11" * 512
+    for entry in (_payload(0, 5), _payload(6, 0)):
+        with pytest.raises(vhdx.VhdxReadError, match="its sector bitmap is not there"):
+            _child(entry).read(1024)
+    with pytest.raises(vhdx.VhdxReadError, match="short read at byte 5505024"):
+        _child(_payload(6, 5), total=5 * MB + MB // 4).read(1024)
+
+
+def test_a_vhdx_parent_locator_that_counts_more_than_it_holds_is_refused_in_words():
+    image = bytearray(vhdx_image(locator={"parent_linkage": "{x}"}))
+    struct.pack_into("<H", image, image.index(vhdx.VHDX_LOCATOR_TYPE, MB) + 18, 900)
+    with pytest.raises(vhdx.VhdxError, match="with 900 entries: damaged"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(image)))
