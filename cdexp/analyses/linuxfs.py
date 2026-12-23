@@ -1276,9 +1276,25 @@ def run_ext_deleted(session, opts, log) -> Result:
     copies: dict = collections.defaultdict(list)
     names: dict = collections.defaultdict(list)
     capped: dict = {"copies": set(), "names": set(), "names_now": set(), "names_listed": set()}   # inodes cut short
-    block_dir: dict = {}            # a directory's first block, as the journal logged it: its own inode (".")
-    dir_parent: dict = {}           # a directory inode's parent ("..")
-    dir_name: dict = {}             # a directory inode's name, and the block that named it
+    # What the journal says of directories, each a list in its order: blocks and inode numbers are used again, so what
+    # a name's folder was is asked for the transaction that logged the name, not of the last one
+    generations: dict = collections.defaultdict(list)       # an inode number: (order, generation)
+    dir_runs: dict = collections.defaultdict(list)          # a directory inode: (order, its block ranges)
+    dir_blocks: dict = collections.defaultdict(list)        # a block: (order, the directory inode that held it)
+    dir_up: dict = collections.defaultdict(list)            # a directory inode: (order, its parent, by "..")
+    dir_name: dict = collections.defaultdict(list)          # and (order, its name, the block naming it, that one's ".")
+    room = {"left": _ops.MAX_PARENT_RANGES, "blocks": 1 << 24}
+
+    def remember(history, order, *what):
+        if room["left"] > 0 and (not history or history[-1][1:] != what):
+            history.append((order, *what))
+            room["left"] -= 1
+            return True
+        return False
+
+    def upto(history, order):
+        """The last item of `history` from transaction `order` or before, or None."""
+        return next((item for item in reversed(history or ()) if item[0] <= order), None)
     txs = []
     if found:
         journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
@@ -1288,6 +1304,16 @@ def run_ext_deleted(session, opts, log) -> Result:
                 if kind == "inode table":
                     place = in_journal(tag.journal_block)
                     for number, inode in decoded:
+                        if inode and tx.intact:
+                            remember(generations[number], tx.order, inode["generation"])
+                            if inode["kind"] == "directory" and inode["links"]:
+                                runs = tuple((b, b + min(n, MAX_PARENT_RUNS)) for _, b, n, _ in
+                                             extdeleted.extents(inode))
+                                if remember(dir_runs[number], tx.order, runs):
+                                    for start, end in runs:
+                                        room["blocks"] -= end - start
+                                        for b in range(start, end) if room["blocks"] > 0 else ():
+                                            remember(dir_blocks[b], tx.order, number)
                         if number in found and inode and place is not None:     # where this copy is, on the volume
                             inode["at"] = place + layout.inode_offset(number) % layout.block_size
                         if number in found and inode and len(copies[number]) < _ops.MAX_COPIES_PER_INODE:
@@ -1302,18 +1328,14 @@ def run_ext_deleted(session, opts, log) -> Result:
                             names[entry["inode"]].append((tx, tag.fs_block, entry))
                         elif entry["inode"] in found:
                             capped["names"].add(entry["inode"])
-                    if len(block_dir) < MAX_PARENT_DIRS:
-                        own = next((e["inode"] for e in decoded[:2] if e["name"] == b"." and e["state"] == "live"), None)
-                        up = next((e["inode"] for e in decoded[:2] if e["name"] == b".." and e["state"] == "live"),
-                                  None)
-                        if own:
-                            block_dir[tag.fs_block] = own
-                            if up:
-                                dir_parent[own] = up
-                        for e in decoded:
-                            if e["type"] == "directory" and e["state"] == "live" and e["name"] not in (b".", b"..") \
-                                    and len(dir_name) < MAX_PARENT_DIRS:
-                                dir_name[e["inode"]] = (e["name"], tag.fs_block)
+                    own = next((e["inode"] for e in decoded[:2] if e["name"] == b"." and e["state"] == "live"), None)
+                    up = next((e["inode"] for e in decoded[:2] if e["name"] == b".." and e["state"] == "live"), None)
+                    if own and up:
+                        remember(dir_up[own], tx.order, up)
+                    for e in decoded:
+                        e["folder"] = own
+                        if e["type"] == "directory" and e["state"] == "live" and e["name"] not in (b".", b".."):
+                            remember(dir_name[e["inode"]], tx.order, e["name"], tag.fs_block, own)
     bs = layout.block_size
     # Names on the volume now: deleted entries left in the slack of the live directories' blocks, naming a deleted
     # inode (the cdexp MCP server's round 14). Read through the index's directories, whose blocks indexing read.
@@ -1347,37 +1369,43 @@ def run_ext_deleted(session, opts, log) -> Result:
     owner_starts: list = []
     live_dirs: dict = {}
 
-    def directory_of(block):
-        """The directory whose data held file system block `block`: the one the journal's copy of it names (its "."
-        entry), else the live directory whose extents hold it now; its path from the live index, or rebuilt from the
-        journal's ".." entries and names, a part it cannot place given as "(deleted directory, inode N)"."""
-        if block is None:
-            return None
-        if block in block_dir:
-            return directory_path(block_dir[block])
-        return live_owner(block)
+    def directory_of(tx, block, entry):
+        """The directory whose data held file system block `block` when transaction `tx` logged it with `entry`: the
+        one the copy itself names (its "." entry), or whose inode held the block by then, else the live directory
+        whose extents hold it now; its path from the live index, or rebuilt from the journal's names and ".."
+        entries, a part it cannot place given as "(deleted directory, inode N)". None where it is not known."""
+        own = entry.get("folder") or (upto(dir_blocks.get(block), tx.order) or (0, None))[1]
+        return directory_path(own, tx.order) if own else live_owner(block, tx.order)
 
-    def live_owner(block):
+    def live_owner(block, order):
         import bisect
 
         live_owners()
         at = bisect.bisect_right(owner_starts, block) - 1
         if at >= 0 and block < owners[at][1]:
-            return owners[at][2]
+            was = upto(dir_runs.get(owners[at][3]), order)
+            if was is None or not was[1] or any(start <= block < end for start, end in was[1]):
+                return owners[at][2]
         return None
 
-    def directory_path(inode, depth=0):
+    def generation_at(inode, order):
+        past = generations.get(inode)
+        return (upto(past, order) or past[0])[1] if past else None
+
+    def directory_path(inode, order, depth=0):
         live_owners()
-        if inode in live_dirs:
-            return live_dirs[inode]
         if inode == 2:
             return "/"
-        if depth > 64 or inode not in dir_name:
+        generation = generation_at(inode, order)
+        if inode in live_dirs and (generation is None or generation == generations[inode][-1][1]):
+            return live_dirs[inode]
+        named = [n for n in dir_name.get(inode, ()) if generation_at(inode, n[0]) == generation]
+        if depth > 64 or not named:
             return f"(deleted directory, inode {inode})"
-        name, block = dir_name[inode]
-        parent = dir_parent.get(inode) or block_dir.get(block)
-        above = directory_path(parent, depth + 1) if parent and parent != inode else \
-            (live_owner(block) or "(deleted directory)")
+        _, name, block, folder = upto(named, order) or named[0]
+        parent = folder or (upto(dir_blocks.get(block), order) or upto(dir_up.get(inode), order) or (0, None))[1]
+        above = directory_path(parent, order, depth + 1) if parent and parent != inode else \
+            (live_owner(block, order) or "(deleted directory)")
         return f"{above.rstrip('/')}/{extdeleted.name_text(name)}"
 
     def live_owners():
@@ -1400,13 +1428,13 @@ def run_ext_deleted(session, opts, log) -> Result:
                     continue
                 for start, count in runs[:MAX_PARENT_RUNS]:
                     if start is not None and count:
-                        owners.append((start, start + count, row_["path"]))
+                        owners.append((start, start + count, row_["path"], row_["ref"]))
                 if len(owners) >= _ops.MAX_PARENT_RANGES:
                     notes.append(f"more than {_ops.MAX_PARENT_RANGES} directory extents: parent_dir is looked for in "
                                  f"the first only")
                     break
             owners.sort()
-            owner_starts = [start for start, _, _ in owners]
+            owner_starts = [run[0] for run in owners]
 
     def held_by(number, tx, generation) -> bool | None:
         """Whether the file of this generation held inode `number` at transaction `tx`, by the last copy of the inode
@@ -1485,10 +1513,10 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 dtime * 1_000_000_000 + 1_000_000_000 if dtime else None)
                     if t is not None]
             until = min(ends) if ends else None
-            live = [(t.commit_ns, entry["name"], block) for t, block, entry in names_of(number, generation)[0]
+            live = [(t.commit_ns, entry["name"], (t, block, entry)) for t, block, entry in names_of(number, generation)[0]
                     if entry["state"] == "live" and t.commit_ns is not None and (made is None or t.commit_ns >= made)
                     and (until is None or t.commit_ns < until)]
-            name, name_block = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
+            name, name_at = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
             inline = extdeleted.inline_data(inode)
             runs, recovery, holder = None, None, None
             if inline:
@@ -1507,7 +1535,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             yield {**{c: None for c in EXT_DELETED_COLUMNS}, "inode": number, "kind": inode["kind"],
                    # the folder whose block named it: an earlier file's row had none, so 37292.c's /tmp was
                    # inferred from the inode's other row (the MCP server's round r1218)
-                   "parent_dir": directory_of(name_block) if name is not None else None,
+                   "parent_dir": directory_of(*name_at) if name is not None else None,
                    "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
                    "size": size, "links": inode["links"], "deleted": _ext_dtime(dtime) if dtime else None,
                    "orphan_next_inode": inode["dtime"] if orphan else None,
@@ -1633,7 +1661,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 other_owner["count"] += 1   # and so is this
                 continue
             heard: dict = {}
-            likely, likely_ns, likely_block = None, None, None
+            likely, likely_ns, likely_at = None, None, None
             earlier_name, earlier_ns, earlier_basis = None, None, None
             created = now.get("crtime")
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
@@ -1646,7 +1674,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 # 37292.c live until 11:23:45, its file made at 11:24:03; the MCP server's eval round r1104)
                 own = not created or tx.commit_ns is None or tx.commit_ns >= created
                 if entry["state"] == "live" and before and own and (likely_ns is None or tx.commit_ns >= likely_ns):
-                    likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
+                    likely, likely_ns, likely_at = entry["name"], tx.commit_ns, (tx, block, entry)
             likely_from = "live in the last directory copy before its deletion" if likely is not None else None
             likely_basis = "live-before-deletion" if likely is not None else None
             if likely is None and deleted_ns is not None and mine:
@@ -1659,7 +1687,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 seen = [tx.commit_ns for tx, _, _ in mine]
                 if len(only) == 1 and seen and None not in seen and min(seen) >= deleted_ns:
                     likely = next(iter(only))
-                    likely_block = next(block for _, block, _ in mine)
+                    likely_at = mine[0]
                     likely_from = ("the only name heard for this inode, in deleted directory entries, all in copies "
                                    "committed after its deletion (an earlier file of the same inode could have had it)")
                     likely_basis = "only-name-after-deletion"
@@ -1674,7 +1702,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 own = [n for n, seen in first.items() if seen >= created and n in {e["name"] for _, _, e in mine}]
                 if len(own) == 1:
                     likely = own[0]
-                    likely_block = next(block for _, block, entry in mine if entry["name"] == likely)
+                    likely_at = next(n for n in mine if n[2]["name"] == likely)
                     likely_from = (f"the only name first seen after this inode's file was made ({_ext_time(created)});"
                                    f" the others were in copies committed before: earlier files of the same inode")
                     likely_basis = "only-name-after-creation"
@@ -1737,9 +1765,9 @@ def run_ext_deleted(session, opts, log) -> Result:
             likely_seen = (None if not seen else _ext_time(seen[0]) if seen[0] == seen[-1]
                            else f"{_ext_time(seen[0])} to {_ext_time(seen[-1])}")
             # the folder: the live directory whose data block held the likely name, else the one all its names were in
-            blocks_heard = {block for _, block, _ in names.get(number, [])}
-            parent = directory_of(likely_block) if likely_block is not None else (
-                directory_of(next(iter(blocks_heard))) if len({directory_of(b) for b in blocks_heard}) == 1 else None)
+            folders = {directory_of(*likely_at)} if likely_at is not None else {
+                directory_of(*n) for n in names.get(number, ())}
+            parent = next(iter(folders)) if len(folders) == 1 else None
             # --exclude GLOB: an inode whose folder, or likely path, matches is left out with its earlier files,
             # before any of its data is read (the MCP server's round r1212: PostgreSQL's pg_stat_tmp churn filled
             # pages, and its agents dropped those inodes by hand)

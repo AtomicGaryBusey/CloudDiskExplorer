@@ -262,3 +262,11 @@ def test_ext_deleted_does_not_name_a_file_after_an_earlier_one(analysis, volume)
     names = {(r["inode"], r["likely_name"]) for r in rows if r.get("inode") in (13, 14, 16)}
     assert names == {(13, "one"), (13, "two"), (14, "in-one.txt"), (14, "in-two.txt"), (16, "lost.bin"),
                      (16, "taker.bin")}
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_folder_of_a_name_is_the_one_it_was_in_then(analysis, volume):
+    """/two took the inode and the block of /one: /one/in-one.txt was given as /two/in-one.txt."""
+    rows, _ = analysis(volume, "ext-deleted")
+    assert {r["likely_name"]: r["parent_dir"] for r in rows if (r.get("likely_name") or "").startswith("in-")} == {
+        "in-one.txt": "/one", "in-two.txt": "/two"}
