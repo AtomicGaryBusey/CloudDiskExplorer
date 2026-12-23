@@ -23,6 +23,7 @@ directory walker counts as an unreadable directory and `cat`/`cp` report as an e
 
 from __future__ import annotations
 
+import functools
 import io
 import stat
 import struct
@@ -34,6 +35,32 @@ MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
 
 INCOMPAT_META_BG = 0x10
 RO_COMPAT_SPARSE_SUPER, COMPAT_SPARSE_SUPER2 = 0x1, 0x200
+
+
+BIGALLOC = 0x200                # s_feature_ro_compat
+
+
+class _Alike:
+    """A volume read with another superblock."""
+
+    def __init__(self, fh, superblock: bytes):
+        self.fh, self.superblock, self.at = fh, superblock, 0
+
+    def seek(self, offset, whence=0):
+        self.at = self.fh.seek(offset, whence)
+        return self.at
+
+    def tell(self):
+        return self.at
+
+    def read(self, size=-1):
+        self.fh.seek(self.at)
+        data = self.fh.read(size)
+        first, end = max(self.at, 1024), min(self.at + len(data), 1024 + len(self.superblock))
+        if first < end:
+            data = data[:first - self.at] + self.superblock[first - 1024:end - 1024] + data[end - self.at:]
+        self.at += len(data)
+        return data
 
 
 def _has_super(fs, group: int) -> bool:
@@ -164,6 +191,24 @@ def patch() -> None:
         return group_desc
 
     extfs.ExtFS._read_group_desc = _read_group_desc
+
+    original_init = extfs.ExtFS.__init__
+
+    @functools.wraps(original_init)
+    def __init__(self, fh):
+        """dissect.extfs's refuses bigalloc, whose clusters are larger than its blocks, though only the block bitmaps
+        count in clusters: every block number read here is a block's. It is shown the two sizes alike."""
+        fh.seek(1024)
+        head = fh.read(1024)
+        blocks, clusters = struct.unpack_from("<II", head, 0x18) if len(head) == 1024 else (0, 0)
+        if blocks == clusters or not struct.unpack_from("<I", head, 0x64)[0] & BIGALLOC or not blocks <= clusters <= 20:
+            original_init(self, fh)
+            return
+        original_init(self, _Alike(fh, head[:0x1C] + head[0x18:0x1C] + head[0x20:]))
+        self.fh = fh
+        self.sb.s_log_cluster_size = clusters
+
+    extfs.ExtFS.__init__ = __init__
 
     original_dataruns = extfs.INode.dataruns
 

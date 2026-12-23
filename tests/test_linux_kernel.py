@@ -3,6 +3,7 @@ kernel (6.8, in a VM: tests/linuxvm/recipes.py says step by step), and kernel-NA
 name, time, link target, size and SHA-256. The same comparison as tests/linuxvm runs on random file systems."""
 
 import hashlib
+import io
 import json
 import lzma
 import struct
@@ -290,3 +291,28 @@ def test_ext_deleted_older_state_of_a_file(differences, analysis, volume):
     grown = next(r for r in rows if r.get("likely_name") == "grows.bin")
     assert grown["earlier_size"] == 15_360 or grown["recovery"].startswith("an older state of the file: ")
     assert [d for d in differences(volume) if d[0].startswith("SILENT")] == []
+
+
+def test_ext4_bigalloc(differences, analysis):
+    """A volume whose clusters are larger than its blocks was not opened at all. Its block bitmap has a bit a cluster."""
+    assert differences("ext4-bigalloc") == []
+    rows, _ = analysis("ext4-bigalloc", "ext-deleted")
+    gone = next(r for r in rows if r.get("likely_name") == "f3")
+    assert gone["recovery"].startswith("recoverable")
+
+
+def test_ext4_bigalloc_free_blocks(tmp_path):
+    """Free by the bitmap: none of the blocks a file has, and as many as the superblock counts."""
+    from cdexp import extdeleted, extfix, freesearch
+    from dissect.extfs import ExtFS
+
+    extfix.patch()
+    data = lzma.decompress((FIXTURES / "kernel-ext4-bigalloc.img.xz").read_bytes())
+    fs = ExtFS(io.BytesIO(data))
+    layout = extdeleted.Layout(fs)
+    free = {b for start, count in freesearch.ext_free_runs(layout, []) for b in range(start, start + count)}
+    assert len(free) == struct.unpack_from("<I", data, 1024 + 12)[0]
+    for name in ("d/f5", "sparse"):
+        for start, count in fs.get(name).dataruns():
+            assert start is None or not free & set(range(start, start + count))
+            assert start is None or layout.block_in_use(start)

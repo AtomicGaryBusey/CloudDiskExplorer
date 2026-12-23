@@ -29,6 +29,7 @@ BG_BLOCK_UNINIT = 0x2
 RO_GDT_CSUM, RO_METADATA_CSUM = 0x10, 0x400
 INCOMPAT_FILETYPE, INCOMPAT_64BIT, INCOMPAT_META_BG = 0x2, 0x80, 0x10
 INCOMPAT_EXTENTS = 0x40
+RO_BIGALLOC = 0x200
 MAX_GROUPS = 1 << 20
 KEEP_DESC = 64                 # bytes of each group descriptor kept: every field read is in them
 MAX_INODES_SCANNED = 1 << 27      # inode slots read, at most (32 GiB of 256-byte inodes)
@@ -361,6 +362,9 @@ class Layout:
         self.inodes_per_group = sb.s_inodes_per_group
         self.blocks_per_group = sb.s_blocks_per_group
         self.first_data_block = sb.s_first_data_block
+        # the blocks one bit of a block bitmap stands for: a cluster's, with bigalloc
+        self.per_bit = 1 << sb.s_log_cluster_size - sb.s_log_block_size if \
+            sb.s_feature_ro_compat & RO_BIGALLOC and 0 <= sb.s_log_cluster_size - sb.s_log_block_size <= 20 else 1
         self.inodes_count = sb.s_inodes_count
         self.block_count = fs.block_count
         self.incompat, self.ro_compat = sb.s_feature_incompat, sb.s_feature_ro_compat
@@ -493,6 +497,7 @@ class Layout:
         group, bit = divmod(block - self.first_data_block, self.blocks_per_group)
         if group >= len(self.groups):
             return None
+        bit //= self.per_bit
         bitmap = self._bitmap("block_bitmap", group)
         if bitmap is None:
             return False
