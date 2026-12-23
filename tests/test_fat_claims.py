@@ -94,6 +94,15 @@ def test_a_directory_that_holds_itself_is_still_a_loop(tmp_path):
     assert any("1 directory loops skipped" in line for line in said)
 
 
+def test_a_deleted_folder_two_deleted_entries_name_is_gone_through_once(tmp_path):
+    image = _image(tmp_path / "twice.img", [_entry(b"\xe5LD        ", 3, 0, DIRECTORY), _entry(b"\xe5EW        ", 3, 0, DIRECTORY)],
+                   {3: _folder(3, 0, _entry(b"\xe5EPT    TXT", 4, 5)), 4: b"kept\n"}, [])
+    disk, _, rows, _ = _index(image, tmp_path)
+    disk.close()
+    assert ("/?LD", 1) in rows and ("/?EW", 1) in rows
+    assert len([p for p, _ in rows if p.endswith("EPT.TXT")]) == 1
+
+
 def _written_over(tmp_path):
     """FIRST (3 clusters) deleted, then SECOND written over its middle one and deleted; ALONE beside them; BEFORE and
     AFTER, one file's old name and new one, both deleted."""
@@ -150,7 +159,9 @@ def test_the_claims_found_shared_are_those_that_overlap(seed):
     r = random.Random(seed)
     for _ in range(200):
         claims = fatdeleted.Claims()
-        rows = [(ref, r.randrange(30), r.randrange(1, 9), r.randrange(3), r.random() < .8) for ref in range(r.randrange(12))]
+        clusters = r.choice((3, 30))        # few: many with the same run, or the same start
+        rows = [(ref, r.randrange(clusters), r.randrange(1, r.choice((3, 9))), r.randrange(3), r.random() < .8)
+                for ref in range(r.randrange(12))]
         for ref, first, count, made, mark in rows + rows[::2]:                   # the walk may meet an entry twice
             claims.add(first, count, ref, made, f"{ref}", mark)
         told = list(claims.shared())
