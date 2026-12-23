@@ -130,7 +130,8 @@ def log_events(text: str, notes: list):
             yield event
 
 
-NUMBERS = {"inode_number", "child_inode_number", "parent_inode_number", "modified", "created", "size"}
+NUMBERS = {"inode_number", "child_inode_number", "parent_inode_number", "modified", "created", "size",
+           "shared", "removed"}
 TEXTS = {"filename", "doc_id", "checksum", "resource_type", "entry_key", "data_key", "data_value"}
 
 
@@ -146,6 +147,9 @@ def _as_expected(record) -> None:
         elif column in TEXTS and not isinstance(value, str):
             record.values[column] = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
             record.notes.append(f"{column} is not text here (a {type(value).__name__})")
+        elif isinstance(value, bytes):          # any other column: no bytes reach the output
+            record.values[column] = value.hex()
+            record.notes.append(f"{column} is bytes here, given in hex")
 
 
 def database_rows(name: str, data: bytes | None, wal: bytes | None, notes: list):

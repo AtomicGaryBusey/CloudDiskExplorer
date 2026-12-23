@@ -847,3 +847,65 @@ def test_an_earlier_copy_whose_present_owner_has_the_same_columns_is_said_to_be_
     assert old.state == "older copy" and any("told by its columns alone" in n and "'twin'" in n for n in old.notes)
     new, = [r for r in records if r.values.get("who") == "new"]
     assert new.table == "after" and not new.notes                   # the page as it is now: no guess
+
+
+def test_free_space_cannot_spend_the_schema_budget_of_the_tables_in_use(tmp_path, monkeypatch):
+    """The commit security review of 7ee44318: schema texts left in free space used up the parsing budget, and the
+    table in use was then not read."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE kept (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("INSERT INTO kept (who) VALUES ('here')")
+    for n in range(40):
+        con.execute(f"CREATE TABLE junk{n} (a TEXT, b TEXT, c{n} TEXT)")
+    con.commit()
+    for n in range(40):
+        con.execute(f"DROP TABLE junk{n}")
+    con.commit()
+    con.close()
+    data = path.read_bytes()
+    real, spent = sqlitecarve.parse_create, []
+    monkeypatch.setattr(sqlitecarve, "parse_create", lambda sql: spent.append(sql) or real(sql))
+    monkeypatch.setattr(sqlitecarve, "_create_texts", lambda page, budget: iter([f"CREATE TABLE j{n} (a TEXT)" for n in range(40)]))
+    # the first pass finds `kept` first on its page; make the free space's texts spend the budget before it
+    order = sqlitecarve.page_records
+
+    def junk_first(page, number, tables, **kw):
+        if tables == [sqlitecarve.MASTER] and kw.get("budget") != [0]:
+            yield {"type": "table", "name": "j", "sql": "CREATE TABLE j (" + "a" * 900 + " TEXT)"}, None, None, False, 0, []
+        yield from order(page, number, tables, **kw)
+    monkeypatch.setattr(sqlitecarve, "page_records", junk_first)
+    monkeypatch.setattr(sqlitecarve, "MAX_SCHEMA_BYTES", 900)
+    notes: list = []
+    _, records = sqlitecarve.read(data, None, "a.db", notes)
+    assert [r.values["who"] for r in records if r.table == "kept" and r.state == "live"] == ["here"]
+    assert not any("though in use" in n for n in notes)
+    monkeypatch.setattr(sqlitecarve, "MAX_SCHEMA_BYTES", 60)            # not enough for the table in use itself: named
+    notes = []
+    _, records = sqlitecarve.read(data, None, "a.db", notes)
+    assert not [r for r in records if r.state == "live"]
+    assert any("too much schema text: not read, though in use: 'kept'" in n for n in notes)
+
+
+def test_google_drives_cloud_rows_hold_no_bytes(tmp_path):
+    import json
+
+    from cdexp import gdrive
+
+    path = tmp_path / "snapshot.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE cloud_entry (doc_id TEXT, filename TEXT, modified INTEGER, created INTEGER, size INTEGER, "
+                "checksum TEXT, shared INTEGER, removed INTEGER, resource_type TEXT, acl_role INTEGER)")
+    con.execute("INSERT INTO cloud_entry VALUES (?, 'a', ?, 1, 2, ?, ?, 'yes', 'file', ?)",
+                (b"id\xff", 2**62, b"c", b"\x01", b"\x02"))
+    con.commit()
+    con.close()
+    row, = gdrive.database_rows("snapshot.db", path.read_bytes(), None, [])
+    json.dumps(row)
+    assert row["doc_id"] == "id\ufffd" and row["shared"] is None and row["removed"] is None and row["name"] == "a"
+    for said in ("shared is not a whole number here", "removed is not a whole number here", "acl_role is bytes here"):
+        assert said in row["note"]
+    from cdexp.analyses import winapps
+
+    winapps._ns_text(row["modified"])                               # a time out of range ends nothing

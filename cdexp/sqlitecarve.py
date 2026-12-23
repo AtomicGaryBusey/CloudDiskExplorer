@@ -872,13 +872,17 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     tables: dict[str, Table] = {}
     unread: dict[str, str] = {}             # a table with rows here that this reader does not read -> why
     schema_budget = [MAX_SCHEMA_BYTES]
-    parsing, known = [MAX_SCHEMA_BYTES], {}
+    parsing, live_parsing, known = [MAX_SCHEMA_BYTES], [MAX_SCHEMA_BYTES], {}
 
-    def parse(sql: str) -> Table | None:
-        """parse_create, once for each text, within a budget: a crafted page can hold one text many times over."""
+    def parse(sql: str, budget: list) -> Table | None:
+        """parse_create, once for each text, within a budget: a crafted page can hold one text many times over. The
+        tables in use now have a budget of their own (`live_parsing`), which nothing in free space or an old page can
+        spend; a text not parsed because a budget ran out is not remembered as one that does not parse."""
         if sql not in known:
-            parsing[0] -= min(len(sql), MAX_SQL) + 64
-            known[sql] = parse_create(sql) if parsing[0] > 0 else None
+            budget[0] -= min(len(sql), MAX_SQL) + 64
+            if budget[0] <= 0:
+                return None
+            known[sql] = parse_create(sql)
         return known[sql]
     for i in range(len(versions) - 1, -1, -1):
         number, page = versions[i][1], versions[i][2]
@@ -887,10 +891,10 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             if values.get("type") == "table" and values.get("name") and not values["name"].startswith("sqlite_") \
                     and values["name"] not in tables \
                     and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
-                parsed = parse(values.get("sql") or "")
+                parsed = parse(values.get("sql") or "", parsing)
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
-                elif parsed is None and len(unread) < MAX_UNREAD_NAMES:
+                elif parsed is None and len(unread) < MAX_UNREAD_NAMES and parsing[0] > 0:
                     unread.setdefault(values["name"], WITHOUT_ROWID if _without_rowid(values["sql"]) else
                                       "its CREATE TABLE is in a form this reader does not parse")
             elif values.get("type") == "table" and len(unread) < MAX_UNREAD_NAMES and re.match(
@@ -898,7 +902,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 unread.setdefault(values["name"], "a virtual table: what it keeps here is in the tables named after it")
     for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
         for text in _create_texts(versions[i][2], schema_budget):
-            parsed = parse(text)
+            parsed = parse(text, parsing)
             if parsed and parsed.name not in tables and not parsed.name.startswith("sqlite_"):
                 tables[parsed.name] = parsed
     for reason in dict.fromkeys(unread.values()):       # one whose text was read after all is in `tables`
@@ -912,13 +916,16 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     walked, steps = set(), [MAX_TREE_STEPS]
     reached = _leaves(current, [1], walked, steps) if 1 in current else set()
     schema_leaves = frozenset(reached)
+    late: list[str] = []                                # tables in use whose schema the budget did not reach
     owners: dict[int, tuple] = {}                       # a page in a table's b-tree -> (its name, the Table or None)
     for number in sorted(reached):                      # sqlite_master's live leaves: their records' only, no carving
         for values, _, _, live, _, _ in page_records(current[number], number, [MASTER],
                                                      header_offset=100 if number == 1 else 0, budget=[0]):
             if live and isinstance(values.get("rootpage"), int) and values.get("type") == "table" \
                     and values["rootpage"] not in walked:
-                own = parse(str(values.get("sql") or ""))
+                own = parse(str(values.get("sql") or ""), live_parsing)
+                if own is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
+                    late.append(str(values.get("name") or "")[:80])
                 name_of = str(values.get("name") or "")
                 if own is not None and own.name.startswith("sqlite_"):
                     own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
@@ -931,6 +938,8 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if schema_budget[0] <= 0 or steps[0] <= 0 or parsing[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
+    if late:
+        notes.append(f"{name}: too much schema text: not read, though in use: {', '.join(map(repr, late))}")
     if not tables:
         notes.append(_why_no_tables(data, versions, name))
     ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
