@@ -1441,7 +1441,7 @@ def test_the_searches_for_deleted_rows_do_not_starve_each_other(tmp_path, monkey
     assert fewer < who and same == new and any("after 5 tries, rows with fewer values" in n for n in notes)
     monkeypatch.undo()
     # tables the types rule out cost nothing
-    numbers = [sqlitecarve.Table(f"n{n}", ["a", "b", "c"], ["integer", "integer", "integer"]) for n in range(50)]
+    numbers = [sqlitecarve.Table(f"n{n}", ["a", "b", "c"], ["integer", "text", "integer"]) for n in range(50)]
     left = [3]
     row = bytes((3, 19, 21)) + b"onefour"
     held = sqlitecarve.Table("t", ["a", "b", "c"], ["text", "text", "text"])
