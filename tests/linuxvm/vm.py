@@ -34,7 +34,8 @@ def boot(build: Path, folder: Path, cases: list[dict], limit: int = LIMIT) -> di
     drives = []
     for lun, case in enumerate(cases):
         image = folder / f"{case['fs']}-{case['seed']}.img"
-        case["size"] = size_of(filesystems.FILESYSTEMS[case["fs"]], case["seed"])
+        if "size" not in case:
+            case["size"] = size_of(filesystems.FILESYSTEMS[case["fs"]], case["seed"])
         case["lun"] = lun
         with open(image, "wb") as f:
             f.truncate(case["size"])
@@ -44,7 +45,7 @@ def boot(build: Path, folder: Path, cases: list[dict], limit: int = LIMIT) -> di
         tmp = Path(tmp)
         (tmp / "job.json").write_text(json.dumps({"cases": cases}))
         with tarfile.open(tmp / "job.tar", "w") as tar:
-            for path in (HERE / "guest.py", HERE / "filesystems.py", tmp / "job.json"):
+            for path in (HERE / "guest.py", HERE / "filesystems.py", HERE / "recipes.py", tmp / "job.json"):
                 tar.add(path, arcname=path.name)
         out = tmp / "out.raw"
         with open(out, "wb") as f:

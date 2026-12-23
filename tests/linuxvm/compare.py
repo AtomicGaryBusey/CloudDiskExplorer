@@ -180,6 +180,8 @@ def compare_entry(session, report, entry, row, path, strict=True):
             report.add(f"NOTE no {name}", path, f"Linux {theirs}")
         elif theirs is None:
             report.add(f"NOTE {name} only in cdexp", path, ours)
+        elif abs(theirs) > 1 << 63 and float(ours) == float(theirs):    # the index keeps it as a double
+            report.add(f"NOTE {name} past 2262, to the microsecond", path, f"{ours}, Linux {theirs}")
         else:
             report.add(f"SILENT {name}", path, f"{ours}, Linux {theirs} (off by {(ours - theirs) / SECOND:.9f} s)")
     if kind == "symlink":

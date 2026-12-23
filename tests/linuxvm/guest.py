@@ -793,6 +793,31 @@ def run_case(case):
     return out
 
 
+def run_recipe(case):
+    """A file system made by recipes.py's steps, not by chance, and Linux's view of it."""
+    import recipes
+
+    fs = filesystems.FILESYSTEMS[case["fs"]]()
+    _, _, command, steps = recipes.RECIPES[case["recipe"]]
+    disk = disk_of(case["lun"])
+    time.clock_settime(time.CLOCK_REALTIME, 1_790_000_000)
+    if fs.module:
+        run("modprobe", fs.module)
+    run(*command, disk, env=getattr(fs, "environment", None))
+    out = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"], "mkfs": [" ".join(command)],
+           "ending": "unmounted", "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
+    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], "noatime")
+
+    def remount():
+        umount(MNT)
+        mount(disk, MNT, fs.kernel_type, options)
+    mount(disk, MNT, fs.kernel_type, options)
+    steps(os.fsdecode(MNT), remount)
+    umount(MNT)
+    views(fs, disk, None, out)
+    return out
+
+
 def too_long(*_):
     raise TimeoutError("the case took too long")
 
@@ -806,7 +831,7 @@ def main(job_path, output):
             started = time.monotonic()
             signal.alarm(case.get("limit", 120))
             try:
-                result = run_case(case)
+                result = run_recipe(case) if "recipe" in case else run_case(case)
             except Exception:
                 result = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"],
                           "error": traceback.format_exc()}

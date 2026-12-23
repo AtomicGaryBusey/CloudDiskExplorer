@@ -1,0 +1,135 @@
+"""Small file systems made step by step, each for faults found with the random ones: `fixtures.py` makes
+tests/fixtures/kernel-*.img.xz from them, for tests that need no VM. A recipe is (file system, MB, mkfs command, steps);
+the steps get the mounted root and `remount()`."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+
+S = 1_000_000_000
+# the seconds at the edges of the 32-bit field and of its two epoch bits, and of XFS's bigtime
+EDGES = [-(1 << 31), -1, 0, 1, (1 << 31) - 1, 1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 7, (1 << 34) - (1 << 31) - 1]
+
+
+def write(path, data, at=0):
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o644)
+    os.pwrite(fd, data, at)
+    os.fsync(fd)
+    os.close(fd)
+
+
+def text(name, size):
+    line = f"{name} ".encode()
+    return (line * (size // len(line) + 1))[:size]
+
+
+def times(root, seconds):
+    os.mkdir(root + "/times")
+    for s in seconds:
+        path = f"{root}/times/{s}"
+        write(path, b"x")
+        os.utime(path, ns=(s * S, s * S + 999_999_999 if s != seconds[-1] else s * S))
+
+
+def links(root, *lengths):
+    os.mkdir(root + "/links")
+    os.symlink(b"caf\xe9/\xff", root + "/links/latin1")
+    for n in lengths:
+        os.symlink(text("target", n), f"{root}/links/{n}")
+
+
+def ext4(root, remount):
+    times(root, EDGES)
+    links(root, 59, 60, 61, 700)
+    os.mkdir(root + "/inline")
+    for size in (59, 60, 61, 120, 150):
+        write(f"{root}/inline/file{size}", text(f"inline{size}", size))
+    for count in (2, 4, 9):                 # in i_block alone, then in the rest of the inode too
+        os.mkdir(f"{root}/inline/dir{count}")
+        for n in range(count):
+            write(f"{root}/inline/dir{count}/n{n}", text(f"n{n}", 10))
+    for name in ("n0", "n5", "n8"):         # an entry's room given to the one before it
+        os.unlink(f"{root}/inline/dir9/{name}")
+    # a hole, then blocks preallocated and not written, then data
+    path = root + "/hole-prealloc-data"
+    write(path, text("start", 1024))
+    fd = os.open(path, os.O_WRONLY)
+    os.posix_fallocate(fd, 8 * 1024, 4 * 1024)
+    os.close(fd)
+    write(path, text("end", 1024), 20 * 1024)
+    write(root + "/before", b"b")
+    # a folder of one block whose last entry is 12 bytes, at the block's very end
+    os.mkdir(root + "/full")
+    write(root + "/full/abcdefgh", b"")     # 16 bytes; 12 + 12 + 16 + 82 * 12 = 1024
+    for n in range(82):
+        write(f"{root}/full/{n:02}", b"")
+
+
+def ext4_deleted(root, remount):
+    os.mkdir(root + "/d")
+    for n in range(4):
+        write(f"{root}/d/kept{n}.txt", text(f"kept{n}", 3000))
+        write(f"{root}/d/gone{n}.txt", text(f"gone{n}", 3000))
+        os.utime(f"{root}/d/gone{n}.txt", ns=((1_600_000_000 + n) * S, (1_500_000_000 + n) * S))
+    remount()
+    for n in range(4):
+        os.unlink(f"{root}/d/gone{n}.txt")
+
+
+def ext4_last_inode(root, remount):
+    n = 0
+    while True:                             # until there is no inode left: the last has the highest number
+        try:
+            write(f"{root}/f{n}", b"")
+        except OSError:
+            break
+        n += 1
+
+
+def ext4_bigalloc(root, remount):
+    os.mkdir(root + "/d")
+    for n in range(6):
+        write(f"{root}/d/f{n}", text(f"f{n}", 3000 * (n + 1)))
+    write(root + "/sparse", text("sparse", 5000), 100_000)
+    remount()
+    os.unlink(root + "/d/f3")
+
+
+def xfs(root, remount):
+    times(root, [s for s in EDGES if s <= (1 << 31) - 1])
+    links(root, 60, 500, 1023)
+
+
+def btrfs(root, remount):
+    times(root, [-(1 << 40), *EDGES, 1 << 40])
+    links(root, 60, 700)
+    # inline data, and the file made longer after it
+    write(root + "/inline-then-hole", text("inline", 100))
+    remount()
+    os.truncate(root + "/inline-then-hole", 12_288)
+    sub = lambda *a: subprocess.run(["btrfs", "subvolume", *a], check=True, stdout=subprocess.DEVNULL)  # noqa: E731
+    sub("create", root + "/outer")
+    write(root + "/outer/o.txt", b"outer")
+    sub("create", root + "/outer/nested")
+    write(root + "/outer/nested/n.txt", b"nested")
+    os.sync()
+    sub("snapshot", root + "/outer", root + "/snap")    # Linux shows an empty folder at /snap/nested
+
+
+INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
+RECIPES = {
+    "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
+                         "^resize_inode", "-J", "size=1", "-N", "400"], ext4),
+    "ext4-deleted": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
+                                 "64"], ext4_deleted),
+    "ext4-last-inode": ("ext4", 2, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^has_journal,^resize_inode",
+                                    "-N", "32"], ext4_last_inode),
+    "ext4-bigalloc": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "bigalloc,^resize_inode", "-C",
+                                  "4096", "-J", "size=1", "-N", "64"], ext4_bigalloc),
+    "xfs-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i", "size=256,attr=2", "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l",
+                           "size=4m"], xfs),
+    "xfs-v5": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=0,rmapbt=0,reflink=0",
+                           "-d", "agcount=1"], xfs),
+    "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
+}
