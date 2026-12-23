@@ -378,6 +378,12 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
+- [ ] ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
+  differ), and an image cut just after its first file shows no volume. Needs a tolerant directory walk of our own.
+- [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
+- [ ] The GUI does not show `exfat_recovery`, so not its `shared_with` either.
+- [ ] NTFS and ext do not say that two deleted files claim the same clusters, as FAT and exFAT do.
+- [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
 - [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.
 - [x] (done 2026-12-23) `diff --hash-estimate` in the GUI's dialog.

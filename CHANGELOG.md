@@ -63,6 +63,21 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
+
+- **Fixed, can hide evidence:** on FAT, a folder still in use was left out with all it held when a deleted entry named the same
+  first cluster. Every earlier version has this fault, v0.1.0 included. FAT volumes are indexed again when next opened.
+- **Fixed, can affect results:** an ISO 9660 image cut short listed a file past its end with the size left of it, and hashed it
+  with no warning. The file keeps its recorded size, and reading it is an error.
+- **Fixed, can affect results:** `owner` no longer names blocks as belonging to a short ext symbolic link or an inline file.
+- **Fixed:** APFS times before 1970 were shown as after 2262.
+- **Fixed:** some files of an HFS+ volume's root folder were listed but could not be read.
+- **Fixed:** an ISO image written by macOS opens when a name in it has an odd version number.
+- **Added:** a deleted FAT or exFAT file says when another deleted entry claims the same clusters, as its contents may be that
+  file's. Not every such file can be told: one written over by a file whose own entry is gone carries the general caution only.
+- **Added:** HFS+ files list their Finder information and the date they were added to their folder. A hard link in a tar or
+  RAR archive says when its member is stored after it.
+
 ### Reused MFT records, and numbers past 64 bits (2026-12-23)
 
 - **Fixed, can affect results:** `logfile` no longer gives a row from before an MFT record's reuse the folder that has the
