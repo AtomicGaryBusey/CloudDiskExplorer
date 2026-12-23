@@ -1,0 +1,73 @@
+"""Forms of archives that real tools write, or that damage leaves, which cdexp read wrongly or in part: found by
+comparing it with tar, bsdtar, 7-Zip, unzip, gzip, bzip2, xz and zstd (tests/test_archive_tools.py runs such a
+comparison). Every archive here is built by the test, byte for byte in the form the tool named beside it writes, so
+no tool is needed."""
+
+from __future__ import annotations
+
+import io
+
+from cdexp.archive import open_archive
+
+
+def _read(fs, member) -> bytes:
+    with fs.open(member) as stream:
+        return stream.read(member.size + 1)
+
+
+def _tree(fs) -> dict:
+    return {m.path: m for m in fs.entries()}
+
+
+# -- tar ------------------------------------------------------------------------------------------------------------
+
+GNU, USTAR, V7 = b"ustar  \0", b"ustar\x0000", bytes(8)
+END = bytes(1024)
+
+
+def _tar(name: bytes, data: bytes = b"", kind: bytes = b"0", link: bytes = b"", magic: bytes = GNU, mode: int = 0o644,
+         size: int | None = None, **fields) -> bytes:
+    """One header block and its data. `fields`: at_OFFSET=bytes, put into the header before its checksum."""
+    block = bytearray(512)
+    block[:len(name)] = name
+    block[100:108], block[108:116], block[116:124] = b"%07o\0" % mode, b"%07o\0" % 1000, b"%07o\0" % 1000
+    block[124:136] = b"%011o\0" % (len(data) if size is None else size)
+    block[136:148] = b"%011o\0" % 1000
+    block[156:157], block[157:157 + len(link)], block[257:265] = kind, link, magic
+    for key, value in fields.items():
+        at = int(key[3:])
+        block[at:at + len(value)] = value
+    block[148:156] = b" " * 8
+    block[148:156] = b"%06o\0 " % sum(block)
+    return bytes(block) + data + bytes(-len(data) % 512)
+
+
+def _pax(*records: tuple[bytes, bytes], kind: bytes = b"x") -> bytes:
+    out = b""
+    for key, value in records:
+        body = b" " + key + b"=" + value + b"\n"
+        length = len(body)
+        while length != len(str(length)) + len(body):
+            length = len(str(length)) + len(body)
+        out += str(length).encode() + body
+    return _tar(b"PaxHeaders/x", out, kind, magic=USTAR)
+
+
+def _open(data: bytes):
+    return open_archive(io.BytesIO(data))
+
+
+def test_gnu_incremental_members_keep_their_names_and_times():
+    """GNU tar --listed-incremental keeps a member's access and change times where ustar has its name prefix: they
+    were put in front of the name, as a folder (/15313035121/etc/passwd)."""
+    times = {"at_345": b"%011o\0" % 1_700_000_000, "at_357": b"%011o\0" % 1_700_000_005}
+    fs = _open(_tar(b"etc/passwd", b"root", **times) + _tar(b"etc/link", kind=b"2", link=b"passwd", **times)
+               + _tar(b"etc/group", b"wheel") + _tar(b"n", b"ustar", magic=USTAR, at_345=b"pre/fix") + END)
+    tree = _tree(fs)
+    assert sorted(p for p, m in tree.items() if m.ref is not None) == ["/etc/group", "/etc/link", "/etc/passwd",
+                                                                      "/pre/fix/n"]
+    passwd = tree["/etc/passwd"]
+    assert _read(fs, passwd) == b"root"
+    assert (passwd.atime, passwd.ctime) == (1_700_000_000 * 10**9, 1_700_000_005 * 10**9)
+    assert tree["/etc/group"].atime is None and tree["/pre/fix/n"].atime is None
+    assert fs._member_at(passwd.ref).stored == "etc/passwd"         # one member, without the list
