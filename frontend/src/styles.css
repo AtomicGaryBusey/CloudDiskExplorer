@@ -1105,12 +1105,14 @@ body {
   .activitybar .active,
   .panebar button[aria-current],
   .tab.active,
-  .tab.active .tab-button {
+  .tab.active .tab-button,
+  .tree-active > .fui-TreeItemLayout {
     position: relative;
   }
   .activitybar .active::before,
   .panebar button[aria-current]::before,
-  .tab.active::before {
+  .tab.active::before,
+  .tree-active > .fui-TreeItemLayout::before {
     content: "";
     position: absolute;
     inset: 0;

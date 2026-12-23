@@ -1104,6 +1104,14 @@ class Sweep:
             self.record("accessibility", f"{theme} shows the focus on the open tab",
                         *focus_shows(tab.locator(".tab-button")))
             self.record("accessibility", f"{theme} marks the open tab", *mark_shows(tab, unclass, reclass))
+            page.get_by_role("tab", name="meta", exact=True).first.click()      # its overview: the open item is the disk
+            page.wait_for_timeout(500)
+            self.record("accessibility", f"{theme} marks the open disk in the tree",
+                        *mark_shows(page.locator(".tree-active > .fui-TreeItemLayout"),
+                                    "e => e.parentElement.classList.remove('tree-active')",
+                                    "e => e.parentElement.classList.add('tree-active')"))
+            page.get_by_role("tab", name="meta : 0", exact=True).last.click()
+            page.wait_for_timeout(500)
             self.shot(page, f"accessibility-contrast-{scheme}")
 
         page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
