@@ -114,6 +114,9 @@ def _gpt(disk, table, parts: list) -> list:
             else:                               # a BSD slice, whose own partitions are listed in its place
                 part = _part(offset, max(0, last - begin + 1) * table.sector, kind, _name(raw))
                 wanted.append(part)
+            if last < begin:
+                part.notes.append(f"it ends before it starts, at block {last} from {begin}, so its size is not known: "
+                                  f"at:{begin * table.sector} opens what is there")
     return wanted
 
 

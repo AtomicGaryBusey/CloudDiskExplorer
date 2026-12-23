@@ -303,3 +303,13 @@ def test_an_mbr_that_counts_in_4096_byte_sectors_is_said_to():
     assert "counted in 4096-byte sectors one does: try at:65536, at:1081344" in found[0][3]
     assert "4096-byte" not in _volumes(_image({**sectors, 16: _boot()}))[0][3]          # 512-byte sectors fit
     assert "4096-byte" not in _volumes(_image({0: sectors[0]}))[0][3]                   # nothing at either
+
+
+# --- a partition that ends before it starts
+
+def test_a_gpt_partition_that_ends_before_it_starts_has_no_size():
+    """Its size was negative when read from the primary GPT."""
+    found = _volumes(_gpt([(LINUX, 500, 400, "rev"), (LINUX, 600, 700, "ok")]))
+    assert [v[:3] for v in found] == [("0", 500, 0), ("1", 600, 101)]
+    assert found[0][3].endswith("rev (it ends before it starts, at block 400 from 500, so its size is not known: "
+                                "at:256000 opens what is there)")
