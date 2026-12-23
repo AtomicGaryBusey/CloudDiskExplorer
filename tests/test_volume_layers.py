@@ -7,6 +7,7 @@ import io
 import itertools
 import json
 import lzma
+import re
 import struct
 from pathlib import Path
 
@@ -210,3 +211,34 @@ def test_whole_disk_members_with_the_arrays_partition_table_open(env):
     no members."""
     case = "md-small-raid5-whole-1.0"
     assert opened("md:" + "+".join(members(env, case)))[0] == linux(case)
+
+
+@pytest.mark.parametrize("case", ["md-reshape-small-raid5-grow", "md-reshape-small-raid10-chunk"])
+def test_an_array_stopped_while_being_reshaped_reads_both_layouts(env, case):
+    """mdadm --grow (a fourth member; another chunk size, with the data's start moved), stopped on the way."""
+    got, said = opened("md:" + "+".join(members(env, case)))
+    assert got == linux(case)
+    place, size = map(int, re.search(r"reshaped, (\d+) bytes of (\d+)", said).groups())
+    assert 0 < place < size == got[0]
+
+
+def test_an_array_being_reshaped_in_place_is_refused(env):
+    """The superblock's position stays behind the data that was moved (Linux 6.8: it said 0 with 40 % moved)."""
+    paths = members(env, "md-reshape-small-raid10-chunk")
+    for path in paths:
+        with open(path, "r+b") as f:
+            f.seek(4096 + 8)                    # feature_map: the reshape, without a new place for the data
+            f.write(struct.pack("<I", 4))
+    with pytest.raises(SystemExit, match="reshaped in place"):
+        cli.open_any("md:" + "+".join(paths))
+
+
+@pytest.mark.parametrize("disks, matches", [(0, "of 0 members"), (2, "of 2 members")])
+def test_a_raid6_of_too_few_members_is_refused(env, disks, matches):
+    paths = members(env, "md-small-raid6-la")
+    for path in paths:
+        with open(path, "r+b") as f:
+            f.seek(4096 + 92)                   # raid_disks
+            f.write(struct.pack("<I", disks))
+    with pytest.raises(SystemExit, match=matches):
+        cli.open_any("md:" + "+".join(paths))

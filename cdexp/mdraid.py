@@ -461,7 +461,7 @@ def array_size(vd) -> int:
     return per_member                               # RAID1; linear and RAID0, their members summed
 
 
-_RECOVERY_OFFSET, _RESHAPE, _BACKWARDS, _NEW_OFFSET, _REPLACEMENT, _JOURNAL = 2, 4, 16, 32, 64, 512   # feature_map
+_RECOVERY_OFFSET, _RESHAPE, _REPLACEMENT, _BACKWARDS, _NEW_OFFSET, _JOURNAL = 2, 4, 16, 32, 64, 512   # feature_map
 _ALL = (1 << 64) - 1
 
 
@@ -536,8 +536,7 @@ def assemble(disks: list):
     vd = VirtualDisk(set_label(newest), str(newest.set_uuid), 0, _signed(newest.level),
                      newest.layout, newest.chunk_size, newest.raid_disks,
                      {role: (0, pd) for role, pd in members.items()})
-    if vd.level in (0, 4, 5, 6, 10) and (vd.stripe_size <= 0 or vd.stripe_size % 512):
-        raise MdError(f"the superblock gives a chunk of {vd.stripe_size} bytes")
+    _possible(vd)
     if vd.level == 0:                   # whole chunks, then raid0_size's mask, which a 12 KiB chunk feels
         vd.size = sum(pd.size // vd.stripe_size * vd.stripe_size & ~(vd.stripe_size - 1) for pd in members.values())
     elif vd.level == -1:                # linear.c: each member's whole chunks, one after another
@@ -547,6 +546,7 @@ def assemble(disks: list):
     else:                               # what each member gives: sectors in metadata 1.x, KiB in 0.90
         vd.size = newest.sb.size * (512 if newest.sb.major_version == 1 else 1024)
         vd.size = array_size(vd)
+    vd.reshape = _reshape(vd, newest, said)
     if vd.level == 0 and vd.layout not in (1, 2):
         zones = _raid0_zones({n: pd.size for n, pd in members.items()}, vd.stripe_size)
         if len(zones) > 1 and len(zones[1][2]) > 1:
@@ -558,6 +558,80 @@ def assemble(disks: list):
     return vd, said
 
 
+def _possible(vd) -> None:
+    """Raises for a geometry md itself would not run, before anything divides by it."""
+    if vd.level in (0, 4, 5, 6, 10) and (vd.stripe_size <= 0 or vd.stripe_size % 512):
+        raise MdError(f"the superblock gives a chunk of {vd.stripe_size} bytes")
+    if vd.num_disks < {4: 2, 5: 2, 6: 3, 10: 2}.get(vd.level, 1):
+        raise MdError(f"the superblock gives a RAID{vd.level} of {vd.num_disks} members")
+
+
+def _reshape(vd, newest, said: list[str]):
+    """An array stopped while it was being reshaped (mdadm --grow: another member, chunk, layout): (place in the array
+    where the old and new layouts meet, whether it moves backwards, the old, the new). None for any other array.
+    md writes the place down as it goes; `level`, `layout` and `chunksize` stay the old ones until the end, while
+    raid_disks is the new count already. raid5.c's and raid10.c's make_request: going forwards, what lies before the
+    place has the new layout; going backwards, what lies after it. The data may begin elsewhere in the new layout.
+    Until 2026-12-23 the old layout was read over the new number of members: wrong bytes nearly everywhere."""
+    from dissect.volume.raid.raid import VirtualDisk
+
+    sb = newest.sb
+    v1 = sb.major_version == 1
+    if not (sb.feature_map & _RESHAPE if v1 else sb.minor_version >= 91):
+        return None
+    if vd.level not in (4, 5, 6, 10) or sb.new_level != newest.level:
+        raise MdError(f"the array was stopped while being changed from RAID{vd.level} to RAID{_signed(sb.new_level)}: "
+                      "this change is not supported")
+    if sb.reshape_position == _ALL:
+        return None                     # marked, not begun
+    delta = _signed(sb.delta_disks)
+    if delta == 0 and not (v1 and sb.feature_map & _NEW_OFFSET):
+        raise MdError("the array was stopped while being reshaped in place (another chunk size, layout or level, the "
+                      "same members). Linux does not write down how far that has come before it moves data, so no "
+                      "one can tell which layout holds where: only mdadm with its backup file can finish it")
+    backwards = delta < 0 or v1 and delta == 0 and bool(sb.feature_map & _BACKWARDS)
+    if v1 and any(pd.sb.reshape_position != sb.reshape_position for _, pd in vd.disk_map.values()):
+        said.append("its members do not agree how far the reshape had come: the furthest in events is followed")
+    old = VirtualDisk(vd.name, vd.uuid, 0, vd.level, vd.layout, vd.stripe_size, vd.num_disks - delta,
+                      {role: at for role, at in vd.disk_map.items() if role < vd.num_disks - delta})
+    new = VirtualDisk(vd.name, vd.uuid, 0, vd.level, sb.new_layout, sb.new_chunk * (512 if v1 else 1), vd.num_disks,
+                      {role: (_signed(pd.sb.new_offset) * 512 if v1 and pd.sb.feature_map & _NEW_OFFSET else 0, pd)
+                       for role, (_, pd) in vd.disk_map.items()})
+    for each in (old, new):
+        _possible(each)
+        each.size = sb.size * (512 if v1 else 1024)
+        each.size -= each.size % max(old.stripe_size, new.stripe_size)
+        each.size = array_size(each)
+    vd.size = min(old.size, new.size)   # raid5_size, raid10_size: the array grows when the reshape has ended
+    place = sb.reshape_position * 512
+    said.append(f"it was stopped while being reshaped, {place} bytes of {vd.size} from its start "
+                f"({'going backwards' if backwards else 'going forwards'}): both layouts are read, each on its side")
+    return place, backwards, old, new
+
+
+class ReshapeStream(AlignedStream):
+    """An array between two layouts, each read on its own side of the place the reshape had come to."""
+
+    def __init__(self, vd):
+        self.place, self.backwards, old, new = vd.reshape
+        self.before, self.after = (old.open(), new.open()) if self.backwards else (new.open(), old.open())
+        super().__init__(vd.size)
+
+    def _read(self, offset: int, length: int) -> bytes:
+        length = min(length, self.size - offset)
+        first = max(0, min(length, self.place - offset))
+        out = b""
+        if first:
+            self.before.seek(offset)
+            out = self.before.read(first)
+            if len(out) < first:
+                return out
+        if first < length:
+            self.after.seek(offset + first)
+            out += self.after.read(length - first)
+        return out
+
+
 def open_stream(vd):
     """The array's bytes. dissect.volume gives a RAID1 as its first member's whole data area, which can be larger
     than the array (metadata 1.0 and 1.1, unequal disks): what lies past the array's end is not the array's."""
@@ -566,6 +640,8 @@ def open_stream(vd):
         return RangeStream(member.fh, member.offset + start, vd.size)
     if vd.level == 0:
         return Raid0Stream(vd, vd.layout)
+    if getattr(vd, "reshape", None):
+        return ReshapeStream(vd)
     return vd.open()
 
 

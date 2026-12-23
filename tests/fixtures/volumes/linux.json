@@ -75,6 +75,40 @@
    }
   ]
  },
+ "md-reshape-small-raid10-chunk": {
+  "disks": [
+   8388608,
+   8388608,
+   8388608,
+   8388608
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "4df2684afaf5132e62bcfed285ca71683e366ca4f7a0b02b7a15b0e050170436",
+    "size": 12582912,
+    "uuid": "944bcc29:69500491:ba0d850a:cb3ca8bc"
+   }
+  ]
+ },
+ "md-reshape-small-raid5-grow": {
+  "disks": [
+   8388608,
+   8388608,
+   8388608,
+   8388608
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "07985a399862321249879dd2deb8bd252ef5abac5b43070863dd521f2b6028f3",
+    "size": 12582912,
+    "uuid": "694ea8c3:abfedaed:dfe458da:50826aba"
+   }
+  ]
+ },
  "md-small-raid0-alternate": {
   "disks": [
    3250585,
