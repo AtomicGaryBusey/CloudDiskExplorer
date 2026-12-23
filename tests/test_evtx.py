@@ -1142,3 +1142,31 @@ def test_a_chunk_of_any_bytes_does_not_raise():
         records, problems = _read(bytes(bad))
         assert len(records) == 13 or problems
         json.dumps([r.data for r in records])
+
+
+def test_an_events_own_value_named_as_a_system_field_is_kept():
+    """An event's own Version, Task, EventID or Level was renamed Version_1 and so on, and one whose name began with
+    Security_, Provider_, Execution_, Correlation_ or TimeCreated_ was left out of `data`, with no note."""
+    names = ["Version", "Task", "EventID", "Level", "Computer", "Security_ID", "Provider_Name", "Execution_Time",
+             "Correlation_Id", "TimeCreated_SystemTime"]
+    records, problems = _read(_event_data(*((name, *made.u32(100 + n)) for n, name in enumerate(names))).bytes())
+    assert problems == [] and records[0].data == {name: 100 + n for n, name in enumerate(names)}
+    assert (records[0].event_id, records[0].level, records[0].provider, records[0].computer, records[0].record) == (
+        7, 4, "cdexp-made", "MADE-PC", 1)
+
+
+def test_values_of_one_name_are_all_kept():
+    records, problems = _read(_event_data(
+        *((name, *made.u32(n)) for n, name in enumerate(["a", "a_1", "a", "a_1", "a"]))).bytes())
+    assert problems == [] and records[0].data == {"a": 0, "a_1": 1, "a_2": 2, "a_1_1": 3, "a_3": 4}
+
+
+def test_names_in_user_data_are_paths():
+    log = made.Log()
+    value = [made.sub(made.FIRST + n, made.UINT32) for n in range(4)]
+    log.add([("UserData", [], [("Ev", [("kind", value[0])], [
+        ("P", [], [value[1]]), ("P", [], [value[2]]), ("Q", [("n", "1")], [("R", [], [value[3]])]), ("Lit", [], ["x"])])]),
+             ("System", [], [("Level", [], ["2"])])], [made.u32(n) for n in range(4)])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].level == 4 and records[0].data == {
+        "Ev_P": 1, "Ev_P_1": 2, "Ev_Q_R": 3, "Q_n": "1", "Ev_Lit": "x", "Ev_kind": 0, "Level": "2"}

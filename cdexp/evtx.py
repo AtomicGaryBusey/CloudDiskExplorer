@@ -39,10 +39,6 @@ RECORD_SIGNATURE = b"\x2a\x2a\x00\x00"
 MAX_EVTX = 1 << 30          # a log larger than this is not read (Windows' own default maximum is 20 MB to 1 GB)
 DIRTY, FULL = 1, 2
 LEVELS = {0: "LogAlways", 1: "Critical", 2: "Error", 3: "Warning", 4: "Information", 5: "Verbose"}
-# The <System> part of a record, as dissect.eventlog names its fields; everything else is the event's own data.
-SYSTEM_FIELDS = {"EventID", "EventID_Qualifiers", "Version", "Level", "Task", "Opcode", "Keywords", "EventRecordID",
-                 "Channel", "Computer"}
-SYSTEM_PREFIXES = ("Provider_", "TimeCreated_", "Correlation_", "Execution_", "Security_")
 
 
 DIRTY_NOTE = ("the file header is marked dirty: the log was not closed cleanly, so it may not count the newest chunks "
@@ -447,16 +443,81 @@ def _after_failed(reader, chunk: bytes, checked: int) -> bool:
     return True
 
 
-def _decoded(chunk: bytes, reader, offset: int, size: int) -> dict:
-    """The names and values of the record at `offset`, as dissect.eventlog reads its binary XML; `reader` has the
-    whole chunk's stream and templates, for those the record uses. Raises for one it cannot read."""
+class _Names(dict):
+    """An event's values by name. A name used again gets _1, _2 and so on, passing over a name already taken: an
+    event's own "a_1" beside two values named "a" would otherwise replace one of them."""
+
+    def put(self, name: str, value) -> None:
+        if name in self:
+            number = self._again.get(name, 0) + 1
+            while f"{name}_{number}" in self:
+                number += 1
+            self._again[name] = number
+            name = f"{name}_{number}"
+        self[name] = value
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._again: dict[str, int] = {}
+
+
+def _collect(node, path: list, out: _Names) -> None:
+    """Every value under `node` (an element, a template's or a value) into `out`: a <Data Name="x"> by its Name, any
+    other by its path below EventData or UserData ("EventXML_Param"), an attribute as ELEMENT_ATTRIBUTE."""
+    from dissect.eventlog.bxml import BxmlSub, BxmlTag, Template
+
+    if isinstance(node, Template):
+        node = node.element
+    elif isinstance(node, BxmlSub):
+        return _collect(node.get(), path, out)
+    if isinstance(node, BxmlTag):
+        for child in node.children:
+            _collect(child, [*path, node], out)
+        for key, value in node.attributes.items():
+            if (node.name, key) != ("Data", "Name"):
+                out.put(f"{node.name}_{key}", value)
+        return None
+    if not path:
+        out.put("Event", node)          # text straight under the root element
+        return None
+    tag = path[-1]
+    out.put(str(tag.attributes["Name"]) if tag.name == "Data" and "Name" in tag.attributes else
+            "_".join(t.name for t in path[1:]) or tag.name, node)
+    return None
+
+
+def _fields(event) -> tuple[_Names, _Names]:
+    """(the <System> element's values, the event's own) of a record's tree. They are kept apart: an event's own value
+    may be named as a system field is (Version, Task, EventID, Level, Security_ID)."""
+    from dissect.eventlog.bxml import BxmlTag, Template
+
+    system, data = _Names(), _Names()
+    root = event.element if isinstance(event, Template) else event
+    if not isinstance(root, BxmlTag):
+        raise ValueError("no element")
+    seen = False
+    for part in root.children:
+        if isinstance(part, BxmlTag) and part.name == "System" and not seen:
+            seen = True
+            _collect(part, [], system)
+        else:
+            _collect(part, [], data)
+    return system, data
+
+
+def _decoded(chunk: bytes, reader, offset: int, size: int):
+    """The record at `offset` as a tree, as dissect.eventlog reads its binary XML; `reader` has the whole chunk's
+    stream and templates, for those the record uses. Raises for one it cannot read."""
     from dissect.eventlog import bxml
 
     record = bxml.Bxml(io.BytesIO(chunk[offset + 24:offset + size - 4]), reader.stream)
     reader.data_offset = offset + 24
     record.data_offset, record.templates, record.template = offset + 24, reader.templates, None
     record.set_name_reader(bxml.EvtxNameReader(record))
-    return bxml.parse_bxml(record)
+    event = record.read_token()
+    while event == bxml.BxmlToken.BXML_FRAGMENT_HEADER:
+        event = record.read_token()
+    return event
 
 
 def _first_of(numbers) -> str:
@@ -539,16 +600,17 @@ def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
         problems.append(f"{bad} chunk signature(s) in free space whose header fails its checksum: fragments, not read")
 
 
-def _record(raw, chunk: int) -> Record:
-    get = raw.get
+def _record(event, chunk: int) -> Record:
+    system, own = _fields(event)
+    get = system.get
     when = get("TimeCreated_SystemTime")
     when = when.get() if hasattr(when, "sub_id") else when
-    data = {str(k): _value(v) for k, v in raw.items()
-            if k not in SYSTEM_FIELDS and not str(k).startswith(SYSTEM_PREFIXES)}
-    data = {k: v for k, v in data.items() if v is not None}
+    if not isinstance(when, datetime.datetime):
+        raise ValueError("no time")         # every record has one: its System element is damaged
+    data = {k: v for k, v in ((k, _value(v)) for k, v in own.items()) if v is not None}
     sid = _value(get("Security_UserID"))
     return Record(record=_int(get("EventRecordID")),
-                  time_created=when if isinstance(when, datetime.datetime) else None, event_id=_int(get("EventID")),
+                  time_created=when, event_id=_int(get("EventID")),
                   level=_int(get("Level")), provider=_value(get("Provider_Name")) or None,
                   channel=_value(get("Channel")) or None, computer=_value(get("Computer")) or None,
                   user_sid=sid or None, data=data, chunk=chunk)

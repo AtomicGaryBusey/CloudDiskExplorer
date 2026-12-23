@@ -4309,7 +4309,13 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 - `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
   a float, which gave 10 of the two test logs' 25 event times a microsecond early and dropped the 100 ns digit.
 
-**How `data` writes a value.** As Windows does (`wevtutil qe /lf:true`) unless this says otherwise:
+**How `data` names and writes a value.** A `<Data Name="x">` goes by its name, any other element by its path below
+`EventData` or `UserData` (`EventXML_Param1`), an attribute by its element's name and its own (`EventData_Name`). A
+name used again in the event gets `_1`, `_2` and so on, and an array's values are a list. A value the event leaves
+null is not listed. A name is the event's own even where a system field has the same one (`Version`, `Task`,
+`Level`): earlier versions called these `Version_1` and so on, and left out those whose names begin with `Security_`,
+`Provider_`, `Execution_`, `Correlation_` or `TimeCreated_`. A value is written as Windows does (`wevtutil qe
+/lf:true`) unless this says otherwise:
 
 - a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
   order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
