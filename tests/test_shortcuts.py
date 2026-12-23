@@ -839,6 +839,17 @@ def test_an_item_that_only_resembles_a_zips_file_is_not_one():
         assert isinstance(next(shellitems.parse_shell_item_list(struct.pack("<H", size) + whole[2:size])).name, str)
 
 
+def test_an_installed_app_is_named_by_its_appusermodelid():
+    """SHGetNameFromIDList's parsing name for the item; it was <UNKNOWN0 0x53f>, in target_path too."""
+    applications = root_item(uuid.UUID("4234d49b-0245-4df3-b780-3893943456e1"))
+    app = "Example.App_8wekyb3d8bbwe!App"
+    for store, name in ((_store(shellitems.FMTID_APP_USER_MODEL, 5, app), app), (b"", "<APPLICATION>")):
+        data = b"\0\0" + struct.pack("<H4sH", len(store) + 8, b"APPS", len(store)) + bytes(8) + store + bytes(4)
+        link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(applications + _item(data)) + 2) + applications
+                                             + _item(data) + b"\0\0", 0x1 | 0x80))
+        assert link.target_path == "Applications\\" + name and link.problems == []
+
+
 def test_library_items_get_their_names():
     library = uuid.UUID("491e922f-5643-4af4-a7eb-4e7a138d8174").bytes_le     # FOLDERID_VideosLibrary
     head = struct.pack("<HBBHIHH", 0, 0, 0, 0, 0x23FEBBEE, 0, 16) + library

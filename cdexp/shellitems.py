@@ -323,6 +323,11 @@ FMTID_STORAGE = uuid.UUID("b725f130-47ef-101a-a5f1-02608c9eebac").bytes_le
 # a one, as a character count and UTF-16 ("Search Results in Authorized USB (E:)" on the CFReDS Data Leakage PC)
 SEARCH_CAPTION = uuid.UUID("7fde1a1e-8b31-49a5-93b8-6be14cfa4943").bytes_le + b"\xff" * 12 + \
     (0).to_bytes(4, "little") + (1).to_bytes(4, "little")
+# An installed app's item ("APPS", under the Applications folder): its AppUserModelID, which is how the Shell names it
+# (Microsoft.WindowsCalculator_8wekyb3d8bbwe!App); the title shown comes from the app's own files, not the item
+APPS_SIGNATURE = 0x53505041
+FMTID_APP_USER_MODEL = uuid.UUID("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3").bytes_le
+PID_APP_USER_MODEL_ID = 5
 PID_STG_NAME = 10                   # System.ItemNameDisplay: the name Explorer shows
 VT_LPWSTR = 0x1F
 MAX_STORES = 64
@@ -568,6 +573,12 @@ class URI(SHITEM):
     @property
     def name(self) -> str:
         return self.uri or "<URI>"
+
+
+class APPLICATION(SHITEM):
+    @property
+    def name(self) -> str:
+        return property_string(bytes(self.buf), FMTID_APP_USER_MODEL, PID_APP_USER_MODEL_ID) or "<APPLICATION>"
 
 
 class CONTROL_PANEL(SHITEM):
@@ -877,6 +888,8 @@ def _item_class(item_buf, size: int):
             return MTP_VOLUME
         if signature in (0x10141981, 0x23A3DFD5, 0x23FEBBEE, 0x3B93AFBB, 0xBEEBEE00):
             return USERS_PROPERTY_VIEW
+        if signature == APPS_SIGNATURE:
+            return APPLICATION
         if signature == 0x46534643:
             return UNKNOWN_0x74
     if size >= 38 and bytes(item_buf[size - 32:size - 16]) == DELEGATE_ITEM_IDENTIFIER:
