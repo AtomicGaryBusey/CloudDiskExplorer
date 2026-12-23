@@ -66,7 +66,8 @@ def _ns(value) -> int | None:
 RECORD_MAX = 64 << 20   # the most tarfile may read at once: a GNU long name or a pax header (with a sparse map)
 
 
-RESYNC_MAX = 16 << 20   # the most of an archive looked through, in all, for headers after damaged ones
+RESYNC_MAX = 16 << 20   # the most of an archive looked through, in all, for headers after damaged ones; and the longest
+                        # run of zeros after an archive's end that is read past
 PROBLEMS_KEPT = 20      # places where the listing met damage named one by one; the others are counted
 # what tarfile lets out for a header it cannot take, its own errors apart
 BAD_HEADER = (tarfile.TarError, ArchiveError, EOFError, ValueError, IndexError, KeyError, OverflowError, RecursionError)
@@ -300,7 +301,7 @@ class TarFS(ArchiveFS):
         tar.offset = 0
         tar.members = []
         tar.firstmember = None
-        self._left, self._damaged, self._searched = RESYNC_MAX, 0, None
+        self._left, self._damaged, self._beyond, self._searched = RESYNC_MAX, 0, False, None
         while True:
             before, taken, why = tar.offset, tar.fileobj.taken, None
             try:
@@ -322,7 +323,11 @@ class TarFS(ArchiveFS):
             if info.type == VOLUME:
                 self.label = self.label or info.name
             m = self._member(info)
-            if self._searched is not None:
+            if self._beyond:
+                m.info["_beyond"] = True
+                m.info["caution"] = ("stored after the archive's end mark, where tar and bsdtar stop (GNU tar's "
+                                     "--ignore-zeros reads on)")
+            elif self._searched is not None:
                 m.info["caution"] = (f"found by looking for headers after the damaged one at tar offset {self._searched}:"
                                      " it may be from inside that member's contents")
             out.append(m)
@@ -357,7 +362,7 @@ class TarFS(ArchiveFS):
                     if why:
                         self._damage(f"listing stopped at tar offset {offset}: {why}")
                     return None
-                return None
+                return self._past_end(offset)
             if len(block) < tarfile.BLOCKSIZE:
                 self._damage(f"listing stopped at tar offset {offset}: the archive is cut short inside a header")
                 return None
@@ -406,6 +411,30 @@ class TarFS(ArchiveFS):
                 self._left -= tarfile.BLOCKSIZE
                 if piece[i] and is_tar(piece[i:i + tarfile.BLOCKSIZE]):
                     return at + i
+            if len(piece) < count:
+                return None
+            at, count = at + count, 256 << 10
+        return None
+
+    def _past_end(self, at: int) -> int | None:
+        """The header of another archive after the zero blocks at `at` that end this one (`cat a.tar b.tar`), or
+        None: tar programs stop at the zeros, so what follows would be missed without a word."""
+        start, count = at, 8 << 10
+        while at - start < RESYNC_MAX:
+            self.fh.seek(at)
+            piece = self.fh.read(count)
+            zeros = len(piece) - len(piece.lstrip(b"\0"))
+            if zeros < len(piece):
+                at += zeros // tarfile.BLOCKSIZE * tarfile.BLOCKSIZE
+                self.fh.seek(at)
+                if not is_tar(self.fh.read(tarfile.BLOCKSIZE)):
+                    return None
+                if not self._beyond:
+                    self.problems.append(f"the archive ends at tar offset {start}, and more members follow, from "
+                                         f"{at} (another archive joined to it?): tar and bsdtar do not list them")
+                self._beyond = True
+                self.tar.pax_headers = {}       # the first archive's global records are not this one's
+                return at
             if len(piece) < count:
                 return None
             at, count = at + count, 256 << 10

@@ -581,6 +581,8 @@ class IndexedGzip(io.RawIOBase):
 
     def listed(self) -> None:
         """The tar listing is done: complete the index (the little after the tar's end) and save it."""
+        if not self._points():
+            self._size = None       # known from a read that reached the end, which makes no seek points in a small file
         self.size
         self._save()
 

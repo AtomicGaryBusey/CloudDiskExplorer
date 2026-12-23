@@ -235,7 +235,8 @@ class ArchiveFS:
             out.append(Member(stored="", kind="dir", size=0, ref=None, path=path, name=name,
                               info={"note": "no entry of its own in the archive (implied by the paths below it)"}))
         for path in order:
-            ms = placed[path]
+            # a member after the archive's end mark (tar) is no copy an extraction would keep: before the others
+            ms = sorted(placed[path], key=lambda m: "_beyond" not in m.info)
             directories = [m for m in ms if m.kind == "dir"]
             others = [m for m in ms if m.kind != "dir"]
             if directories:

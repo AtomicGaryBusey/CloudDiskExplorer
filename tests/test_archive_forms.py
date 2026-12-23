@@ -196,3 +196,17 @@ def test_tar_listing_goes_on_after_a_damaged_header(monkeypatch):
     monkeypatch.undo()
     fs = _open((a + _damaged(c)) * 30 + END)
     assert len(fs.members()) == 30 and len(fs.problems) == tar.PROBLEMS_KEPT + 1 and fs.problems[-1].startswith("10 more")
+
+
+def test_tar_archives_joined_together_are_all_listed():
+    """`cat a.tar b.tar`: tar and bsdtar stop at the first archive's end mark, and so did cdexp, without a word."""
+    first = _pax((b"mtime", b"77"), kind=b"g") + _tar(b"f", b"first") + bytes(10240)
+    second = _tar(b"f", b"second") + _tar(b"g", b"more") + END
+    fs = _open(first + second + bytes(512) + _tar(b"h", b"third"))
+    tree = _tree(fs)
+    assert {p: _read(fs, m) for p, m in tree.items()} == {"/f": b"first", "/f;1": b"second", "/g": b"more",
+                                                          "/h": b"third"}
+    assert "caution" not in tree["/f"].info and "end mark" in tree["/f;1"].info["caution"]
+    assert (tree["/f"].mtime, tree["/g"].mtime) == (77 * 10**9, 1000 * 10**9)
+    assert len(fs.problems) == 1 and "more members follow, from 12288" in fs.problems[0]
+    assert _open(first).members() and not _open(first).problems     # an archive's own padding is no news
