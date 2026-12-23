@@ -2524,6 +2524,27 @@ volume`, or the shadow copy's label). A folder's `contents_type` is `folder`, no
 empty, and nothing beyond the records is read. On the Hacking Case it types and hashes Mr. Evil's four installers
 (Windows executables) from the volume.
 
+`folder_was_empty` says whether a recycled folder was empty when it was deleted, for a folder that is empty now or gone
+as much as for one that holds files. It starts with `no`, `yes` or `cannot be told`, and gives the basis:
+
+- `no`: it holds files now or in a shadow copy; its `$I` record gives a size above 0 (the size of everything in it);
+  the change journal has files deleted from it, or moved out of it, after it was recycled and not put there after; or
+  `$LogFile` has such an entry taken out of its index.
+- `yes`: only from the change journal. It must have the folder's move into the bin, and nothing taken out of it from
+  then to the folder's own deletion, or, for a folder still there and empty, to the journal's end.
+- `cannot be told`: with what there is. A `$I` size of 0 alone does not say it, as empty files and folders have no
+  bytes. Names the folder held at some time (its index's slack, deleted files' records) are given, but not when they
+  left it. `$LogFile` never gives a `yes`: its older records have gaps.
+
+It is empty for a file, and for an item nothing on the volume says was a folder. The journal is read a second time
+only for a folder the sizes and contents do not settle. On the Data Leakage PC all five recycled folders are `no` by
+their sizes. With the sizes and shadow copies set aside, the journal alone gives `no` for the four recorded on the
+volume, naming 2, 4, 6 and 3 files. No image tested has a folder that was empty when recycled, so `yes` rests on
+built records.
+
+An item Windows 10 or later deleted from the bin is `purged`, though the journal has it first as a rename into
+`$Extend\$Deleted` (that read as moved out of the bin before 2026-12-23).
+
 A recycled folder's row gives `members`, its files on the volume (each `path` within the folder and `size`, at
 most 100), and `members_total`, how many there are; null for a file, or a folder not on the volume.
 

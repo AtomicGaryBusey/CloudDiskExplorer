@@ -150,6 +150,7 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now`, `wipe_renames` | a name reused in the same folder within 60 seconds; the name's suffix; quick renames to names of one length |
 | `journal` | `recycled` | the journal's renames into the bin; else the bin's own record of the item; else a bin record of the same path within 60 seconds of the delete (said as perhaps) |
 | `recycle-bin` | `purged`, `removed`, `removed_how`, `user` | the change journal matched on the bin's names; the bin folder's SID |
+| `recycle-bin` | `folder_was_empty` | contents now or in a shadow copy, the `$I` size, the change journal's records of its files after the move, `$LogFile`'s index entries; `yes` from the journal only |
 | `ext-deleted` | `likely_name`, `likely_from`, `likely_basis`, `likely_seen` | names in journal copies, by the rule `likely_basis` names |
 | `xfs-deleted` | `deleted` | the inode's change time: XFS records no deletion time |
 | `owner` | `mft_record`, `mft_record_is` | the offset in `$MFT` divided by the record size |

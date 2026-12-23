@@ -171,7 +171,7 @@ ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_t
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
-                   "contents_sha256", "contents_read_from", "members", "members_total", "other_names",
+                   "contents_sha256", "contents_read_from", "members", "members_total", "folder_was_empty", "other_names",
                    "record_file", "record_file_deleted", "note"]
 MAX_BIN_MEMBERS = 100           # a recycled folder's files given in its row (members_total counts them all)
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps

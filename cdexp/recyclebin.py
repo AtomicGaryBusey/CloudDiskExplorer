@@ -103,6 +103,16 @@ def parse_i(data: bytes) -> Item:
 MAX_RECORD_BYTES = 256 << 20     # of all record files, in one reading of them
 
 
+def within(pieces, limit: int) -> bytes:
+    """The bytes of `pieces`, read no further than `limit`, whatever size the disk states."""
+    data = bytearray()
+    for piece in pieces:
+        data += piece
+        if len(data) > limit:
+            raise ValueError(f"more than {limit} bytes: larger than any such file")
+    return bytes(data)
+
+
 class PastBudget(Exception):
     """The record files read so far reached the limit on all of them."""
 
