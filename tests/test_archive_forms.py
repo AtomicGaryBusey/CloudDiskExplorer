@@ -10,7 +10,7 @@ import io
 import pytest
 
 from cdexp import archive
-from cdexp.archive import open_archive
+from cdexp.archive import open_archive, tar
 
 
 def _read(fs, member) -> bytes:
@@ -159,3 +159,40 @@ def test_tar_hard_link_that_holds_the_files_contents():
         assert list(tree) == ["/f", "/h", "/after"] and not fs.problems
         assert tree["/h"].hardlink and tree["/h"].link == "f"
         assert _read(fs, tree["/h"]) == (contents or b"old" * 300)
+
+
+def _damaged(member: bytes) -> bytes:
+    return bytes([member[0] ^ 1]) + member[1:]
+
+
+def test_tar_listing_goes_on_after_a_damaged_header(monkeypatch):
+    """One damaged header ended the listing: every member after it was missing. tar and bsdtar go on at the next one."""
+    a, b, c = _tar(b"a", b"A" * 700), _tar(b"b", _tar(b"inner", b"I"), size=1024), _tar(b"c", b"C")
+    fs = _open(a + _damaged(b) + c + END)
+    assert [m.stored for m in fs.members()] == ["a", "c"]           # found by b's size: not b's own contents, a tar
+    assert len(fs.problems) == 1 and "damaged at tar offset 1536" in fs.problems[0] and "'c'" in fs.problems[0]
+    assert "caution" not in _tree(fs)["/c"].info
+    # the size gone as well: looked for a block at a time, and what is found is said to be perhaps b's contents
+    broken = bytearray(b)
+    broken[124:136] = b"\xee" * 12
+    fs = _open(a + bytes(broken) + c + END)
+    assert [m.stored for m in fs.members()] == ["a", "inner", "c"]
+    assert all("damaged one at tar offset 1536" in _tree(fs)[n].info["caution"] for n in ("/inner", "/c"))
+    assert _read(fs, _tree(fs)["/c"]) == b"C"
+    # a pax record that is none, first in the archive or later: the member it was for keeps its header's name
+    bad = _tar(b"x", b"30 path=abc\n", b"x", magic=USTAR)
+    for front in (b"", a):
+        fs = _open(front + bad + c + END)
+        assert [m.stored for m in fs.members()][-1] == "c" and "name may be cut short" in fs.problems[0]
+    # a sparse map cut short
+    sparse = _pax((b"GNU.sparse.major", b"1"), (b"GNU.sparse.minor", b"0"), (b"GNU.sparse.name", b"s"),
+                  (b"GNU.sparse.realsize", b"9")) + _tar(b"s", b"1\n5\n".ljust(512, b"\0"), magic=USTAR)
+    fs = _open(a + sparse + c + END)
+    assert [m.stored for m in fs.members()] == ["a", "s", "c"] and len(fs.problems) == 1
+    # looked for only so far, and each place named only up to a number
+    monkeypatch.setattr(tar, "RESYNC_MAX", 4096)
+    fs = _open(a + b"\xee" * 8192 + c + END)
+    assert [m.stored for m in fs.members()] == ["a"] and "listing stopped at tar offset 1536" in fs.problems[0]
+    monkeypatch.undo()
+    fs = _open((a + _damaged(c)) * 30 + END)
+    assert len(fs.members()) == 30 and len(fs.problems) == tar.PROBLEMS_KEPT + 1 and fs.problems[-1].startswith("10 more")
