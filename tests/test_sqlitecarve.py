@@ -1082,3 +1082,73 @@ def test_a_table_whose_statement_goes_on_past_its_page_is_read(tmp_path):
         row, = [r for r in records if r.table == "t" and r.state == "live"]
         assert row.values["id"] == "one" and row.values["a_long_column_name_59"] == "last" and len(row.values) == 61
         assert not any("not read" in n for n in notes), notes
+
+
+def test_a_new_without_rowid_table_does_not_hide_an_earlier_table_of_its_name(tmp_path):
+    """The commit security review of f371a424: the earlier table's schema was dropped, and its deleted rows with it."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE filler (x TEXT)")
+    con.execute("CREATE TABLE secrets (id INTEGER PRIMARY KEY, who TEXT, body TEXT)")
+    con.executemany("INSERT INTO secrets (who, body) VALUES (?, ?)", [(f"who {n}", "words " * 30) for n in range(200)])
+    con.commit()
+    con.execute("DROP TABLE secrets")
+    con.execute("CREATE TABLE secrets (k TEXT PRIMARY KEY) WITHOUT ROWID")
+    con.execute("INSERT INTO secrets VALUES ('new')")
+    con.commit()
+    con.close()
+    data = path.read_bytes()
+    if b"CREATE TABLE secrets (id" not in data:             # some builds write over the old schema record: put it in the
+        text = b"CREATE TABLE secrets (id INTEGER PRIMARY KEY, who TEXT, body TEXT)"        # free space of page 1
+        data = data[:1000] + text + data[1000 + len(text):]
+    _, records = sqlitecarve.read(data, None, "a.db", [])
+    gone = [r for r in records if r.table == "secrets" and r.state == "deleted" and str(r.values.get("who")).startswith("who")]
+    assert len(gone) > 100 and all("of an earlier table of this name" in "; ".join(r.notes) for r in gone)
+    new, = [r for r in records if r.values.get("k") == "new"]
+    assert new.state == "live" and not new.notes
+
+
+def test_a_wal_does_not_change_the_databases_encoding(tmp_path):
+    """The commit security review of f371a424: a -wal whose page 1 names another encoding made every text unreadable."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE t (a TEXT)")
+    con.execute("INSERT INTO t VALUES ('words')")
+    con.commit()
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute("CREATE TABLE u (a TEXT)")
+    con.commit()
+    data, wal = path.read_bytes(), bytearray((tmp_path / "a.db-wal").read_bytes())
+    con.close()
+    at = wal.find(sqlitecarve.HEADER)
+    wal[at + 56:at + 60] = struct.pack(">I", 2)
+    notes: list = []
+    _, records = sqlitecarve.read(data, bytes(wal), "a.db", notes)
+    assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
+    assert any("names another text encoding (utf-16-le)" in n for n in notes)
+
+
+def test_crafted_schema_rows_and_index_cells_are_bounded(monkeypatch):
+    # cells laid over each other, each saying it fills the page
+    size, count = 4096, 1000
+    page = bytearray(b"\x07" * size)
+    page[0:8] = struct.pack(">BHHHB", 0x0D, 0, count, 3000, 0)
+    for n in range(count):
+        at = 2100 + n
+        struct.pack_into(">H", page, 8 + 2 * n, at)
+    page[2100:3200] = b"\x07" * 1100
+    left = [1000]
+    tried = []
+    real = sqlitecarve._decode
+    monkeypatch.setattr(sqlitecarve, "_decode", lambda *a, **kw: tried.append(1) or real(*a, **kw))
+    list(sqlitecarve._schema_rows({5: bytes(page)}, 5, [1000], left))
+    assert left[0] <= 0 and 0 < len(tried) < 30
+    tried.clear()
+    page[0] = 0x0A
+    page[2100:3200] = b"\x86\x00" * 550                   # payloads of 768 bytes and more
+    missed = [0]
+    table = sqlitecarve.parse_create("CREATE TABLE t (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID", True)
+    list(sqlitecarve.index_records(bytes(page), table, True, missed))
+    assert len(tried) < 100 and missed[0] == count

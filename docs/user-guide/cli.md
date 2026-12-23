@@ -3522,7 +3522,8 @@ several tables have the same, its note names the others it may be of.
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that
 is **not read**: a `WITHOUT ROWID` table dropped since, or whose key this reader does not parse (open an exported copy
-with SQLite), a virtual table (what it stores is in the tables named after it), or a `CREATE TABLE` this reader does not parse.
+with SQLite), a virtual table (what it stores is in the tables named after it), or a `CREATE TABLE` this reader does
+not parse.
 
 Text is read in the encoding the database's header names: UTF-8, UTF-16LE or UTF-16BE (FileZilla's `queue.sqlite3`
 is UTF-16LE), and a note says which when it is not UTF-8. A `-wal` with no database file left is read as UTF-8, and

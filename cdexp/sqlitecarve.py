@@ -30,7 +30,7 @@ import contextvars
 import re
 from collections import Counter
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 HEADER = b"SQLite format 3\x00"
 WAL_MAGIC = (0x377F0682, 0x377F0683)
@@ -769,10 +769,11 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         at += 1
 
 
-def _schema_rows(pages: dict, number: int, steps: list):
+def _schema_rows(pages: dict, number: int, steps: list, left: list):
     """The values of each sqlite_master record in use on its leaf `number`, one too long for the page followed onto its
     overflow pages, as far as a statement is parsed: a table whose CREATE TABLE goes on there was not known, and none
-    of its rows given (512-byte pages, or a statement of some thousand characters)."""
+    of its rows given (512-byte pages, or a statement of some thousand characters). `left`: [bytes to read], as a
+    crafted page's cells can lie over each other."""
     page, base = pages[number], 100 if number == 1 else 0
     if len(page) < base + 8 or page[base] != 0x0D:
         return
@@ -784,6 +785,9 @@ def _schema_rows(pages: dict, number: int, steps: list):
         except IndexError:
             continue
         local = _local_size(payload, len(page))
+        if left[0] <= 0:
+            return
+        left[0] -= min(payload, 4 * MAX_SQL) + 64
         record = page[at:at + local]
         wanted = min(payload, 4 * MAX_SQL)
         if local < payload and at + local + 4 <= len(page):
@@ -833,14 +837,18 @@ def index_records(page: bytes, table: Table, current: bool, missed: list):
     so its rows must fit the table whole, and say that they may be another's. `missed`: [cells not read]."""
     if len(page) < 12 or page[0] not in (0x02, 0x0A):
         return
-    interior = page[0] == 0x02
+    interior, left = page[0] == 0x02, 4 * len(page)         # cells do not overlap: a crafted page's are not all read
     for pointer in _pointers(page, 12 if interior else 8):
+        if left <= 0:
+            missed[0] += current
+            continue
         try:
             payload, at = varint(page, pointer + (4 if interior else 0))
         except IndexError:
             missed[0] += current
             continue
         local = _local_size(payload, len(page), index=True)
+        left -= local
         decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=current, own=current)
         if decoded is None:
             missed[0] += current
@@ -1001,12 +1009,16 @@ def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = No
 
 def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
     """The tables and the records of a database (its file's bytes, or None when it is gone) and its -wal, its text read
-    in the encoding its header names: the newest one, as a new database's own page 1 may still name none with the first
-    transactions in the -wal (UTF-8 where no header is left: said so when that is a guess)."""
+    in the encoding its header names; where that names none (a new database, its first transactions in the -wal only),
+    the one page 1 in the -wal names. SQLite never changes it, so a -wal that names another is said, not followed
+    (UTF-8 where no header is left: said so when that is a guess)."""
     encoding = text_encoding(data)
-    for _, number, _, page in wal_frames(wal or b""):
-        if number == 1:
-            encoding = text_encoding(page) or encoding
+    in_log = {text_encoding(page) for _, number, _, page in wal_frames(wal or b"") if number == 1} - {None}
+    if encoding is None and len(in_log) == 1:
+        encoding, = in_log
+    elif in_log - {encoding}:
+        notes.append(f"{name}: its -wal's page 1 names another text encoding ({', '.join(sorted(in_log))}), which SQLite "
+                     f"does not write: not followed")
     token = TEXT_ENCODING.set(encoding or "utf-8")
     try:
         found = _read(data, wal, name, notes)
@@ -1052,6 +1064,14 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 return None
             known[sql, without_rowid] = parse_create(sql, True) if without_rowid else parse_create(sql)
         return known[sql, without_rowid]
+    def without(sql: str) -> bool:
+        """_without_rowid, as `parse` is: once for each text, within the budget of the tables in use."""
+        if (sql, None) not in known:
+            live_parsing[0] -= min(len(sql), MAX_SQL) + 64
+            if live_parsing[0] <= 0:
+                return False
+            known[sql, None] = _without_rowid(sql)
+        return known[sql, None]
     for i in range(len(versions) - 1, -1, -1):
         number, page = versions[i][1], versions[i][2]
         for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0,
@@ -1080,19 +1100,21 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     reached = _leaves(current, [1], walked, steps) if 1 in current else set()
     schema_leaves = frozenset(reached)
     late: list[str] = []                                # tables in use whose schema the budget did not reach
+    live_schema = [MAX_SCHEMA_BYTES]
     indexed: dict[str, Table] = {}                      # the WITHOUT ROWID tables in use, by name
     index_owners: dict[int, Table] = {}                 # a page in one's b-tree -> the table
     owners: dict[int, tuple] = {}                       # a page in a table's b-tree -> (its name, the Table or None)
     for number in sorted(reached):                      # sqlite_master's live leaves: their records' only, no carving
-        for values in _schema_rows(current, number, steps):
+        for values in _schema_rows(current, number, steps, live_schema):
             if isinstance(values.get("rootpage"), int) and values.get("type") == "table" \
                     and values["rootpage"] not in walked:
                 sql = str(values.get("sql") or "")
-                if _without_rowid(sql):
+                if without(sql):
                     table = parse(sql, live_parsing, True)
                     if table is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
                         late.append(str(values.get("name") or "")[:80])
                     if table is not None:
+                        table = replace(table, name=str(values.get("name") or table.name))  # as SQLite calls it
                         indexed[table.name] = table
                         for leaf in _index_pages(current, values["rootpage"], walked, steps):
                             index_owners[leaf] = table
@@ -1101,6 +1123,8 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 if own is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
                     late.append(str(values.get("name") or "")[:80])
                 name_of = str(values.get("name") or "")
+                if own is not None and name_of and own.name != name_of:
+                    own = replace(own, name=name_of)    # as SQLite calls it, whatever its statement says
                 if own is not None and own.name.startswith("sqlite_"):
                     own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
                 elif own is not None:
@@ -1112,7 +1136,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     reached |= set(index_owners)
     for table in indexed:
         unread.pop(table, None)
-        tables.pop(table, None)                         # one an earlier or carved schema had under that name
+    # An earlier table of the same name that had rowids, from an older or carved schema: its deleted rows are looked
+    # for as any table's, and said to be its own (the commit security review of f371a424: they were left out)
+    earlier = {t.name for t in tables.values() if t.name in indexed}
     for reason in dict.fromkeys(unread.values()):       # one whose text was read after all is in `tables`
         names = [n for n, why in unread.items() if why == reason and (n not in tables or why == WITHOUT_ROWID)]
         if names:
@@ -1122,7 +1148,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         notes.append(f"{name}: deleted rows are not looked for in WITHOUT ROWID tables: "
                      + ", ".join(repr(n[:80]) for n in list(indexed)[:MAX_UNREAD_NAMES])
                      + (" and more" if len(indexed) > MAX_UNREAD_NAMES else ""))
-    if schema_budget[0] <= 0 or steps[0] <= 0 or parsing[0] <= 0:
+    if schema_budget[0] <= 0 or steps[0] <= 0 or parsing[0] <= 0 or live_schema[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
     if late:
@@ -1149,9 +1175,11 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             found = itertools.chain(found, index_records(page, index_owners[number], newest[number] == i, missed))
         for values, table, rowid, live, offset, cut in found:
             twins = [t for t in alike.get((tuple(table.kinds), table.alias), ()) if t != table.name]
-            if twins and (number not in owners or owners[number][1] is not table or newest[number] != i):
+            if twins and table.declared is None and (number not in owners or owners[number][1] is not table or newest[number] != i):
                 cut = cut + [f"its table is told by its columns alone: it may be of "
                              f"{', '.join(repr(t[:80]) for t in twins[:5])}{' or others' if len(twins) > 5 else ''}"]
+            if table.declared is None and table.name in earlier:
+                cut = cut + ["of an earlier table of this name, which was no WITHOUT ROWID table"]
             if not live or (newest[number] == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
