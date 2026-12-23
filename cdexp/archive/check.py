@@ -101,6 +101,9 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
                 yield {"path": f"({wrapper} stream)", "status": "ok", "method": wrapper, "size": total,
                        "stored_crc": "", "read_crc": "",
                        "detail": f"{stream.members} stream(s); their own checks passed"}
+            if stream.trailing:         # a single file's are among fs.problems
+                yield {"path": "(archive)", "status": "bad", "method": "", "size": None, "stored_crc": "",
+                       "read_crc": "", "detail": f"{stream.trailing} bytes after the compressed data"}
         except ArchiveError as exc:
             yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": None, "stored_crc": "",
                    "read_crc": "", "detail": str(exc)}
