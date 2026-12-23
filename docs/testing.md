@@ -89,6 +89,10 @@ also skipped when neither bsdtar nor 7-Zip is installed.
 and `dpkg-query` on files it makes from fixed seeds; each of its four parts is skipped where its tool is missing (all
 of them off Linux). `CDEXP_LINUX_TOOLS_SEEDS=2000` runs 2,000 seeds of each part, in under a minute.
 
+`test_archive_tools.py` compares the archive readers with the files that `tar`, `bsdtar`, `cpio`, `zip`, `7z`, `gzip`,
+`bzip2`, `xz` and `zstd` made the archives from; each part is skipped where its tool is missing (all of them off Linux).
+`CDEXP_ARCHIVE_TOOLS_SEEDS=100` runs 100 seeds of each part, in about six minutes.
+
 On Windows 11 (x64, 2026-12-03: 34 skips in a whole run, ARM64 alike), every skip is one of these, and none is a
 check that could be written to run there:
 
@@ -668,6 +672,13 @@ What it found on 2026-10-18, all fixed: the folder toolbar hid Show deleted and 
 table cut off its buttons; the tree said "Can't open" for an image that was only locked; the unlock dialog started at
 Azure Key Vault for local disks; long cloud errors ran off their panel; an unresolvable host was reported as urllib3's
 exception chain; the Add disk field could not be read back.
+
+## File systems compared with Linux
+
+`tests/linuxvm/` makes random ext2, ext3, ext4, XFS and Btrfs file systems with a real kernel in a throwaway virtual
+machine and compares every entry, and every deleted file, with what cdexp reads. Run it after changing one of those
+readers. It needs `/dev/kvm`, QEMU and Ubuntu's packages: see its
+[README](https://github.com/AtomicGaryBusey/CloudDiskExplorer/blob/main/tests/linuxvm/README.md).
 
 ## Cloud integration checks
 

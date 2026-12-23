@@ -701,6 +701,19 @@ taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Inf
 UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
 description counts the members with only an MS-DOS time.
 
+A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
+as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
+header's name field holds. Up to 16 MiB of the archive are looked through for such headers. A member found that way,
+rather than where the damaged header says, has a `caution`: it may be from a tar inside that member's contents. Members after the
+archive's end mark (`cat a.tar b.tar`, or data added behind it), which `tar -t` and bsdtar do not show without
+`--ignore-zeros`, are listed with a `caution` and a note of where they start; of two members with one path, the one
+before the mark is the one an extraction gives. A tar hard link stands for the last member of that name before it, or
+holds the contents itself when the archive stored them there; a volume of a multi-volume tar lists the rest of a file
+begun in an earlier one, with the byte it goes on from.
+
+A Zstandard file made with a dictionary, or with a window of over 128 MiB (`zstd --long=28` and up), is refused with
+that reason. A PPMd or Deflate64 member under encryption (in a 7z, BCJ2 too) is not read: extract it with 7-Zip.
+
 An archive is evidence too, so its own numbers are checked before they are used (the limits are in
 [SECURITY.md](../../SECURITY.md#parser-faults)). An archive past a limit (a 7z header that decodes to more than
 1 GiB, a tar header record over 64 MiB, paths that imply more directories than are listed) stops with an error
@@ -1111,7 +1124,7 @@ On every file system:
 
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
-An index is reused only if it was completed, has the current schema version (21, the `schema` that `cdexp index` prints) and was built for this
+An index is reused only if it was completed, has the current schema version (22, the `schema` that `cdexp index` prints) and was built for this
 volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
 another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
 
@@ -5329,14 +5342,16 @@ which have no row (an archive's description counts every member).
 
 | Format | Checked against | When it cannot be checked |
 |---|---|---|
-| zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members; members on other parts of a split set |
+| zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members with no password given, or in a method cdexp does not decompress under encryption; members on other parts of a split set |
 | cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it); a member whose blocks only some carry a checksum is `unchecked`, with how many were checked |
 | gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | an xz stream made with `--check=none`, or a Zstandard frame without a content checksum: `unchecked` (it decompresses, but cannot be verified) |
 | tar | nothing: tar keeps a checksum of each header (checked when listing), none of the data | every member: `unchecked` |
 
 zip also compares each member's local header (the copy before its data) with its central directory entry: a
 name, method, CRC-32 or size that differs is a `warning`. Archive tools read one or the other, so an edited
-archive can show one name in a listing and extract another. Problems met while listing (a listing that
+archive can show one name in a listing and extract another. A local header whose member the central directory does not
+list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
+the archive (a 7z's too) are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
 stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
