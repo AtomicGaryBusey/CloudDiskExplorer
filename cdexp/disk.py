@@ -38,6 +38,7 @@ class Volume:
     placed_at: int | None = None     # the partition's own offset, once unlocking has moved `offset` past a header
     holds: list = field(default_factory=list, repr=False)   # an APFS container's or ZFS pool's own volumes, by label
     trouble: str | None = None       # why a container's or pool's volumes are not listed
+    beside: bool = False             # listed beside the volume the disk starts with: opened by its label, never picked
 
     @property
     def is_contiguous(self) -> bool:
@@ -258,15 +259,33 @@ def detect_filesystem(fh, tree: str | None = None):
         pass
     from .udf import UdfError, UdfFS
 
+    udf = udf_reason = None
     try:   # UDF on a hard disk partition, as Windows formats it (`format /FS:UDF`; 512-byte blocks)
-        return "udf", UdfFS(fh)
+        udf = None if getattr(fh, "cdexp_no_udf", False) else UdfFS(fh)
     except UdfError as exc:
         if not str(exc).startswith("no UDF anchor"):
-            fh.cdexp_unreadable = str(exc)
+            udf_reason = str(exc)
     except RemoteError:
         raise
     except OSError:
         pass
+    # UDF's anchor is at sector 256, where Btrfs, ReiserFS, UFS2 and others have no structure of their own: one left
+    # from an earlier use of the disk opens as UDF does, so theirs are looked for before UDF is taken for the volume
+    before = getattr(fh, "cdexp_unreadable", None)
+    kind, fs = _detect_by_signature(fh)
+    if kind:
+        fh.cdexp_also_udf = udf is not None
+        return kind, fs
+    if udf is not None:
+        fh.cdexp_unreadable = before
+        return "udf", udf
+    if udf_reason and not getattr(fh, "cdexp_unreadable", None):
+        fh.cdexp_unreadable, fh.cdexp_udf_reason = udf_reason, True
+    return None, None
+
+
+def _detect_by_signature(fh):
+    """detect_filesystem's readers that go by a signature at a place of its own, the last it asks."""
     from .refs import open_refs
 
     refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read
@@ -670,6 +689,43 @@ def _whole_disk_use(found: list) -> str | None:
     return "an LVM physical volume" if any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512)) else None
 
 
+def _trees_or_volume(disk, usable: int, found: list) -> tuple[list, list, str, bool]:
+    """An unpartitioned disk with optical descriptors at 32 KiB can start with a volume too: (the trees that keep
+    volume 0, the volumes listed beside volume 0, what volume 0's description says of them, whether volume 0 holds no
+    file system of its own: encrypted, a pool's or an array's). A volume whose reader opens it is volume 0, and the
+    trees that can be read are beside it (iso, iso:TREE), as beside partitions. HFS+ is made to lie under an ISO 9660
+    tree on a disc for both Macs and PCs: the trees keep volume 0 then, and with a volume known only by its
+    signature."""
+    from .archive.start import CANNOT_TELL, FS_LABEL, volume_under
+    from .optical import TREE_NAMES
+
+    under = volume_under(SubFile(disk, 0, usable), udf=False)
+    if under is None:
+        return found, [], "", False
+    beside, reason = [], None
+    for tree in found if under.sure else ():
+        stream = SubFile(disk, 0, usable)
+        if detect_filesystem(stream, tree)[0] is None:
+            reason = reason or getattr(stream, "cdexp_unreadable", None)
+            continue
+        beside.append(Volume(f"iso:{tree}" if beside else "iso", 0, usable,
+                             f"{TREE_NAMES[tree]} tree of the optical image beside volume 0", SubFile(disk, 0, usable),
+                             tree=tree, beside=True))
+    if not under.sure or under.kind == "hfs" and beside:
+        why = "as on a disc made for both Macs and PCs, or left from an earlier use of the disk: cdexp cannot tell " \
+              "which" if under.sure else CANNOT_TELL
+        return found, [Volume(FS_LABEL, 0, usable, f"whole disk, beside the optical image's trees: {under.what}",
+                              SubFile(disk, 0, usable), beside=True)], \
+            f" (the disk starts with a volume too, {FS_LABEL}: {under.what}; {why})", False
+    if beside:
+        said = f"an optical image's trees are here too: volume{'s' if len(beside) > 1 else ''} " \
+               f"{', '.join(v.label for v in beside)}; {CANNOT_TELL}"
+    else:
+        said = f"an optical image's descriptors are at byte 32768 too, most likely left from an earlier use of the " \
+               f"disk: its trees cannot be read{': ' + reason if reason else ''}"
+    return [], beside, f" ({said})", under.kind is None
+
+
 def _type_text(kind) -> str:
     """A partition's type as the volume list shows it: an MBR type byte in hex with its usual meaning (the meaning
     is the table's word for what should be there, not what is: fs_type says what was found); any other (a GPT type
@@ -741,6 +797,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         found_trees = optical_trees(SubFile(disk, 0, usable)) if usable >= 64 * 2048 else []
     except Exception:
         found_trees = []
+    beside, said_beside, bare = [], "", False    # what a disk with no partitions carries beside the volume it starts with
+    if found_trees and not partitions:
+        found_trees, beside, said_beside, bare = _trees_or_volume(disk, usable, found_trees)
     base = "0" if not partitions else "iso"
     for n, tree in enumerate(found_trees):
         label = base if n == 0 else f"{base}:{tree}"
@@ -829,13 +888,18 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             elif copies and copies.sector0 is None and copies.primary is not None:
                 result[0].description += (f" (a GPT header at byte {copies.primary.offset} fails its checks: "
                                           f"{copies.reason}; no backup GPT passes them either, so neither is used)")
+    if said_beside:
+        result[0].description += said_beside
+        result[0].fh.cdexp_no_udf = bare        # the UDF found on it is the one listed beside it
+        result.extend(beside)
     if zipped:
         from .archive.tail import ZIP_LABEL
 
         result[0].description += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
         result.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
-                             SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip"))
+                             SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip",
+                             beside=True))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
@@ -890,6 +954,10 @@ def _detect_listed(vol: Volume) -> None:
     note = getattr(vol.fh, "cdexp_note", None)
     if note:
         vol.description += f" ({note})"
+    if getattr(vol.fh, "cdexp_also_udf", False) and "optical image" not in vol.description:
+        from .archive.start import CANNOT_TELL
+
+        vol.description += f" (UDF's structures are here too, and are not listed: {CANNOT_TELL})"
 
 
 LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR's dynamic disk; GPT's LDM data
@@ -1509,8 +1577,10 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
-    for vol in vols:    # recorded by a build that took the volume for an archive, or did not: probed again
-        if known.get(vol.label) and (known[vol.label] == "archive") != (vol.tree or "").startswith("archive:"):
+    for vol in vols:    # recorded by a build that took the volume for an archive or a disc, or did not: probed again
+        kind = known.get(vol.label)
+        if kind and ((kind == "archive") != (vol.tree or "").startswith("archive:") or kind == "iso9660" and not vol.tree
+                     or kind == "udf" and getattr(vol.fh, "cdexp_no_udf", False)):
             del known[vol.label]
 
     def probe(vol) -> str | None:
@@ -1544,10 +1614,9 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         return vol
 
     if label == "auto":
-        from .archive.tail import ZIP_LABEL
         from .blob import FAILED_REQUESTS
 
-        vols = [v for v in vols if v.label != ZIP_LABEL]        # opened by its name, never picked for the disk
+        vols = [v for v in vols if not v.beside]        # opened by its name, never picked for the disk
 
         failed_before = FAILED_REQUESTS.count
         if not all(known.get(v.label) for v in vols):

@@ -206,6 +206,21 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
     to look at the container itself, or at a disk that only looks like one.
 
+#### A disk that starts as two things
+
+A file system does not use all of its first bytes: ext4 leaves the first 1024 alone, Btrfs and ReiserFS the first
+64 KiB. What an earlier use of the disk wrote there stays, such as a CD image's descriptors at
+32 KiB. On a disk with no partition table cdexp lists both, says so in volume `0`'s description, and says that it
+cannot tell which of the two is the present one:
+
+- The volume that opens (a file system, an encrypted volume, a swap area, a RAID, LVM or ZFS member) is volume `0`.
+- A CD image's trees are `iso`, `iso:joliet`, ... beside it. If their folders were written over, only the description
+  names them.
+- A disc with HFS+ and ISO 9660 (made for both Macs and PCs) keeps its trees as `0`, `0:joliet`, ..., and the HFS+
+  file system is `0:fs`. The same holds for a file system that cdexp only knows by its signature.
+
+Without `-v`, commands never choose the volumes listed beside volume `0`.
+
 #### VHD and VHDX
 
 A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
@@ -282,6 +297,7 @@ one.
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. |
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
+| `iso`, `iso:TREE`, `0:fs` | On a disk with no partition table that is a CD image and a file system at once. See [A disk that starts as two things](#a-disk-that-starts-as-two-things). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |

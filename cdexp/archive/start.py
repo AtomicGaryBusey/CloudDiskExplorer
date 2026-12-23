@@ -1,0 +1,74 @@
+"""An unpartitioned disk whose first bytes can be read in two ways. A file system leaves bytes unused at its start (ext4
+the first 1024, Btrfs and ReiserFS the first 64 KiB, F2FS most of its first MiB, a FAT32 made by Windows its reserved
+sectors), and what an earlier use of the disk wrote there stays: a tar's header, a CD image's descriptors at 32 KiB. Or
+the disk is the later thing now, and the file system's own first structure is what is left. cdexp cannot tell which, so
+both are listed (disk.volumes): the volume as the disk without the other would be, "0", and the other beside it.
+tail.py does the same for a ZIP known from its end.
+
+`volume_under` is asked only when something else was recognized first: over a remote disk each probe can be a request.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+FS_LABEL = "0:fs"           # the file system beside optical trees that keep volume 0 (a hybrid disc's HFS+)
+NAMES = {"ntfs": "NTFS", "ext": "ext2, ext3 or ext4", "xfs": "XFS", "fat": "FAT", "exfat": "exFAT", "hfs": "HFS+",
+         "udf": "UDF", "refs": "ReFS", "reiserfs": "ReiserFS", "erofs": "EROFS", "f2fs": "F2FS", "squashfs": "SquashFS",
+         "cramfs": "CramFS", "jffs2": "JFFS2", "btrfs": "Btrfs", "vmfs": "VMFS", "ufs": "UFS", "qnx": "QNX"}
+CANNOT_TELL = "one of the two is left from an earlier use of the disk, and cdexp cannot tell which"
+
+
+@dataclass
+class Under:
+    """The volume a disk starts with, whatever else its first bytes look like."""
+    what: str               # in words: "Btrfs file system", "LUKS volume"
+    kind: str | None        # its fs_type, when a reader opened it
+    sure: bool              # opened, encrypted, a pool or an array's member; False for a signature no reader opens
+
+
+def volume_under(fh, udf: bool = True) -> Under | None:
+    """What `fh` starts with that cdexp opens or names as a volume. Only what lies at the start counts: a RAID
+    superblock or DDF anchor at the end can be older than all of it. `udf` False: UDF is what it was asked beside."""
+    from .. import lvmvg, spaces
+    from ..apple import apfs_volumes, is_apfs_container
+    from ..disk import describe_swap, detect_encryption, detect_filesystem
+    from ..zfs.volume import looks_like_zfs
+    from .retro import is_adf, is_d64
+    from .tail import _signature
+
+    encryption = detect_encryption(fh)
+    if encryption:
+        return Under({"bitlocker": "BitLocker volume", "luks": "LUKS volume"}.get(encryption, encryption), None, True)
+    kind = detect_filesystem(fh)[0]
+    if kind and (udf or kind != "udf"):
+        return Under(f"{NAMES.get(kind, kind)} file system", kind, True)
+    if is_adf(fh) or is_d64(fh):
+        return Under("Amiga or Commodore volume", None, True)
+    for found, what in ((lambda: is_apfs_container(fh) and apfs_volumes(fh), "APFS container"),
+                        (lambda: looks_like_zfs(fh), "ZFS pool"),
+                        (lambda: spaces.is_member(fh), "Storage Spaces member"),
+                        (lambda: _md_at_start(fh), "Linux MD RAID member"),
+                        (lambda: lvmvg.is_pv(fh), "LVM physical volume"),
+                        (lambda: describe_swap(fh), "Linux swap area")):
+        try:
+            if found():
+                return Under(what, None, True)
+        except Exception:           # its signature is there and what it leads to is not
+            continue
+    said = getattr(fh, "cdexp_unreadable", None)
+    if not udf and getattr(fh, "cdexp_udf_reason", False):
+        said = None
+    said = said or _signature(fh)
+    return Under(said, None, False) if said else None
+
+
+def _md_at_start(fh) -> bool:
+    """A Linux MD superblock where versions 1.1 and 1.2 put it (0.90 and 1.0 are at the end)."""
+    from ..mdraid import is_md
+
+    for at in (0, 4096):
+        fh.seek(at)
+        if fh.read(4) == b"\xfc\x4e\x2b\xa9":
+            return is_md(fh)
+    return False
