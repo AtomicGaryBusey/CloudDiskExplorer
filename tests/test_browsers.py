@@ -883,6 +883,28 @@ def test_a_host_record_is_kind_host_and_still_listed():
     assert browsers.host_of("https://user@Example.com:8080/a") == "example.com"
 
 
+def test_a_visit_outside_the_years_that_can_be_read_is_listed_with_clock_corrected(tmp_path, monkeypatch):
+    """The commit security review of a6da1186: a visit time past the year 9999 in a Chromium history ended the whole
+    analysis with --clock-corrected; and without it, the time was printed with its end cut off."""
+    db = tmp_path / "History"
+    make_chrome(db)
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (9,1,?,0,1)", (2**63 - 1,))
+    con.commit()
+    con.close()
+    (tmp_path / "s").mkdir()
+    session = _session(tmp_path / "s", monkeypatch, {CHROME: db.read_bytes()})
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    plain = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
+    opts = _opts()
+    opts.clock_corrected = True
+    rows = list(ops.run_browser_history(session, opts, lambda m: None).rows)
+    assert len(rows) == len(plain) > 1
+    far = [r for r in rows if r["time"] and r["time"].startswith("(out of range")]
+    assert far and all(r["time"].endswith("ns since 1970)") for r in far)
+    assert all(f"time: {ops.UNREAD_TIME}" in r["clock_note"] and r["time_corrected"] is None for r in far)
+
+
 def test_clock_corrected_puts_the_corrected_time_beside_the_recorded_one(tmp_path, monkeypatch):
     """The MCP server's eval round r1204: browser-history had no --clock-corrected. A visit written while Windows'
     clock ran an hour fast keeps its recorded time, with the corrected one beside it; one outside the stretch is

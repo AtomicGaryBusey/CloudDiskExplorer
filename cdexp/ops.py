@@ -1326,11 +1326,11 @@ def guest_clock_session(session, log=lambda message: None, changes=None) -> dict
     if anchor is None:
         return None
     start = last.get("clock_set") or last.get("boot")
-    start = cli._when(start) if start else None
+    start = _printed_ns(start) if start else None
     # ShutdownTime is the last clean shutdown's: the last session's only where the log has that shutdown in it (not
     # after a crash, or in an image of a running machine), and one clock's only where every setting of the clock has
     # its place (the commit security review of 51938fdf)
-    logged = cli._when(last["shutdown_logged"]) if last.get("shutdown_logged") else None
+    logged = _printed_ns(last["shutdown_logged"]) if last.get("shutdown_logged") else None
     why = ("the logs have no boot to start it from" if start is None else
            f"the clock was set in it by a change only another log has: {last['clock_set_elsewhere']}"
            if last.get("clock_set_elsewhere") else
@@ -1479,9 +1479,9 @@ def estimated_note(sessions: list, ns) -> str | None:
     if ns is None:
         return None
     for row in sessions:
-        start = cli._when(row["boot"]) if row.get("boot") else None
-        end = cli._when(row["until"]) if row.get("until") else None
-        if start is None or ns < start or (end is not None and ns >= end):
+        start = _printed_ns(row["boot"]) if row.get("boot") else None
+        end = _printed_ns(row["until"]) if row.get("until") else None
+        if start is None or ns < start or (ns >= end if end is not None else row.get("until")):
             continue
         if row.get("corrections") or not row.get("estimate"):
             return None
@@ -1613,6 +1613,15 @@ def clock_unknown(windows: list) -> str | None:
             f"{largest['log']}); not corrected")
 
 
+UNREAD_TIME = "outside the years that can be read, so not checked against the clock changes"
+
+
+def row_time(value) -> int | None:
+    """A row's time as UTC ns to check against the clock changes; None for none, and for one outside the years Python
+    reads (evidence can hold any: one such time ended the analysis; the commit security review of a6da1186)."""
+    return _printed_ns(value) if isinstance(value, str) and value else None
+
+
 def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     """`rows` with time_corrected (the first of `keys`, corrected) and clock_note (each of `keys` inside a stretch
     Windows wrote on a wrong clock), as browser-history and timeline --clock-corrected give them (the MCP server's
@@ -1631,17 +1640,18 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         for key in keys:
             values = r.get(key)
             for value in values if isinstance(values, list) else [values]:
-                ns = cli._when(value) if isinstance(value, str) and value else None
+                ns = row_time(value)
+                if ns is None and value:
+                    notes.append(f"{key}{f' {value}' if isinstance(values, list) else ''}: {UNREAD_TIME}")
+                    tally["not checked"] += 1
                 fixed, said = clock_fix(windows, ns)
                 if said:
                     notes.append(f"{key} {value}: {said}" if isinstance(values, list) else f"{key} {said}")
                     tally["ambiguous" if fixed is None else "corrected"] += 1
                 if key == keys[0] and not isinstance(values, list) and fixed is not None and said:
                     r["time_corrected"] = cli._time_full(fixed)
-        offered = measured_note(measured, cli._when(r[keys[0]]) if isinstance(r.get(keys[0]), str) and r.get(keys[0])
-                                else None) if not notes else None
-        estimated = estimated_note(estimates, cli._when(r[keys[0]]) if isinstance(r.get(keys[0]), str)
-                                   and r.get(keys[0]) else None) if not notes and not offered else None
+        offered = measured_note(measured, row_time(r.get(keys[0]))) if not notes else None
+        estimated = estimated_note(estimates, row_time(r.get(keys[0]))) if not notes and not offered else None
         if offered:
             notes.append(f"{keys[0]}: {offered}")
             tally["measured session"] += 1

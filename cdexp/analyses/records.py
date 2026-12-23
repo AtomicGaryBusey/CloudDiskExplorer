@@ -832,6 +832,14 @@ def _ese_logs_beside(session, path: str) -> str:
             f"{also}")
 
 
+def _microseconds(ns) -> str | None:
+    """A browser's time as printed: microseconds; one outside the years Python reads as _time_full says it."""
+    if ns is None:
+        return None
+    text = cli._time_full(ns, nine=True)
+    return text[:-4] + "Z" if text.endswith("Z") else text
+
+
 def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
     history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
@@ -1082,16 +1090,16 @@ def run_browser_history(session, opts, log) -> Result:
                     count_accounts(named, e)
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
-                       "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
+                       "time": _microseconds(e.time_ns),
                        "url": e.url, "host": browsers.host_of(e.url), "title": e.title,
                        "search_terms": e.search_terms, "search_from": e.search_from, "visit_count": e.visit_count,
                        "typed": e.typed, "transition": e.transition, "visit_id": e.visit_id,
                        "from_visit": e.from_visit, "download_path": e.download_path,
                        "received_bytes": e.received_bytes, "total_bytes": e.total_bytes, "state": e.state,
-                       "end_time": cli._time_full(e.end_ns, nine=True)[:-4] + "Z" if e.end_ns is not None else None,
+                       "end_time": _microseconds(e.end_ns),
                        "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as,
                        "times_seen": e.times_seen,
-                       "last_time": cli._time_full(e.last_ns, nine=True)[:-4] + "Z" if e.last_ns is not None else None,
+                       "last_time": _microseconds(e.last_ns),
                        "url_accounts": " | ".join(
                            f"{name}={value}".replace("|", "%7C") for name, value in named) or None}   # one is never two
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
@@ -1101,7 +1109,7 @@ def run_browser_history(session, opts, log) -> Result:
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
         if accounts:
             def when(ns):
-                return cli._time_full(ns, nine=True)[:-4] + "Z" if ns is not None else None
+                return _microseconds(ns)
             result.summary["url_accounts"] = [
                 {"account": got[0], "parameter": name, "host": host, "rows": got[1], "first": when(got[2]),
                  "last": when(got[3])}
@@ -1171,16 +1179,18 @@ def run_browser_history(session, opts, log) -> Result:
                 notes = []
                 r["time_corrected"] = None
                 for key in ("time", "end_time", "last_time"):
-                    ns = cli._when(r[key]) if r[key] else None
+                    ns = _ops.row_time(r[key])
+                    if ns is None and r[key]:
+                        notes.append(f"{key}: {_ops.UNREAD_TIME}")
+                        tally["not checked"] += 1
                     fixed, said = clock_fix(windows, ns)
                     if said:
                         notes.append(f"{key} {said}")
                         tally["ambiguous" if fixed is None else "corrected"] += 1
                     if key == "time" and fixed is not None and said:
-                        r["time_corrected"] = cli._time_full(fixed, nine=True)[:-4] + "Z"
-                offered = measured_note(measured, cli._when(r["time"]) if r["time"] else None) if not notes else None
-                estimated = estimated_note(estimates, cli._when(r["time"]) if r["time"] else None) \
-                    if not notes and not offered else None
+                        r["time_corrected"] = _microseconds(fixed)
+                offered = measured_note(measured, _ops.row_time(r["time"])) if not notes else None
+                estimated = estimated_note(estimates, _ops.row_time(r["time"])) if not notes and not offered else None
                 if offered:
                     notes.append(f"time: {offered}")
                     tally["measured session"] += 1

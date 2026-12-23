@@ -595,6 +595,32 @@ def test_evtx_and_prefetch_times_are_clock_corrected_as_browser_history_is(monke
         analysis.Analyses._options("evtx", {"clock_corrected": "yes"})
 
 
+def test_a_time_outside_the_years_that_can_be_read_does_not_end_a_corrected_run(monkeypatch):
+    """The commit security review of a6da1186: evidence can hold any time, and one past the year 9999 ended the whole
+    analysis with "not an ISO 8601 time". The row is listed with a note, and the rows after it are corrected."""
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change]))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    result = types.SimpleNamespace(summary={}, notes=[])
+    late, early = ops._ns_text(253402300800 * 10**9), ops._ns_text(-62135596801 * 10**9)
+    noon, zero = "2024-03-01T12:00:00.0000000Z", ops._ns_text(-11644473600 * 10**9)        # FILETIME 0
+    rows = [{"time": late}, {"time": early}, {"time": zero}, {"time": None}, {"time": noon},
+            {"time": noon, "runs": [late, noon]}]
+    out = list(ops.clock_corrected(session, rows, ("time", "runs"), result, lambda m: None, "the log"))
+    assert [r["time"] for r in out] == [late, early, zero, None, noon, noon]
+    assert out[0]["clock_note"] == out[1]["clock_note"] == f"time: {ops.UNREAD_TIME}"
+    assert "clock here is not known" in out[2]["clock_note"] and out[3]["clock_note"] is None
+    assert out[4]["time_corrected"].startswith("2024-03-01T11:00:00")
+    assert f"runs {late}: {ops.UNREAD_TIME}" in out[5]["clock_note"] and f"runs {noon}: -3600 s" in out[5]["clock_note"]
+    assert result.summary["clock_corrected"]["not checked"] == 3
+    # a session whose end cannot be read is not taken as one that never ended
+    session_row = {"boot": "2024-03-01T00:00:00Z", "until": late, "corrections": None, "estimate": "about 60 s fast"}
+    assert ops.estimated_note([session_row], cli._when(noon)) is None
+    assert "about 60 s fast" in ops.estimated_note([dict(session_row, until=None)], cli._when(noon))
+    assert ops.estimated_note([dict(session_row, boot=late, until=None)], cli._when(noon)) is None
+
+
 def test_wrong_since_is_a_boot_before_the_change_in_record_order(monkeypatch, tmp_path):
     """The engineering review's D-402 (2026-12-15): wrong_since took the last boot whose time was at or before the old
     time, whatever its place in the log, so a reboot logged just after a fast clock was set back (its real time below

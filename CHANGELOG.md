@@ -10,6 +10,10 @@
 - **Added:** `lnk` and `journal` take `--clock-corrected` (API `clock_corrected`), as `evtx`, `prefetch`,
   `browser-history` and `timeline` do: `time_corrected` beside the recorded time, and `clock_note` with the correction or
   why there is none. NTFS only. Feature `clock-corrected-journal-lnk`.
+- **Fixed:** `--clock-corrected` on `evtx`, `prefetch` and `browser-history` ended with "not an ISO 8601 time" where the
+  evidence held one time outside the years 1 to 9999. Such a row is listed now, its `clock_note` saying that its time
+  was not checked, and `summary.clock_corrected` counts it (`not checked`). `browser-history` printed such a time with
+  its end cut off.
 
 ### The page cache of a remote disk, shared by cdexp processes (2026-12-22)
 
