@@ -362,3 +362,18 @@ def test_zip_unix_times_after_2038():
     assert {m.name: m.mtime // 10**9 for m in fs.entries()} == {
         "late": 4_000_000_000, "early": signed, "old late": 4_000_000_000, "old early": signed}
     assert _tree(fs)["/old late"].atime == 4_000_000_000 * 10**9
+
+
+def test_zip_comments_are_read_as_names_are():
+    """Comments written on Linux or macOS are UTF-8 with no flag to say so (zip -z, 7-Zip): shown in code page 437."""
+    text, dos = "r\u00e9sum\u00e9 \u65e5", "r\u00e9sum\u00e9"
+    utf8, raw = text.encode(), dos.encode("cp437")
+    field = b"\1" + struct.pack("<I", zlib.crc32(raw)) + utf8
+    unicode_field = b"uc" + struct.pack("<H", len(field)) + field
+    fs = _open(_zip({"name": b"plain", "comment": utf8}, {"name": b"flagged", "comment": utf8, "flags": 0x800},
+                    {"name": b"dos", "comment": raw}, {"name": b"field", "comment": raw, "extra": unicode_field},
+                    {"name": b"stale", "comment": raw + b"!", "extra": unicode_field},
+                    {"name": b"bad", "comment": b"\xff", "flags": 0x800}, comment=utf8))
+    assert {m.name: m.info["comment"] for m in fs.entries()} == {
+        "plain": text, "flagged": text, "dos": dos, "field": text, "stale": dos + "!", "bad": "\\xff"}
+    assert fs.comment == text and _open(_zip({"name": b"a"}, comment=raw)).comment == dos
