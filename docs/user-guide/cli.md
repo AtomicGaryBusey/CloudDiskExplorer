@@ -2344,9 +2344,13 @@ names and values are decoded as Windows' registry API gives them, compared key b
 - A string is UTF-16 up to its first NUL. What follows the NUL, half a surrogate pair (shown as `\uD83D`) and an odd
   last byte are not in the text: the line says so, and `--json` has the value's bytes in `data_hex` and the reason in
   `note`. A `REG_MULTI_SZ` keeps the empty strings between others (`PendingFileRenameOperations` marks a deletion so).
-- Some programs write 8-bit text into a string value. It is shown as Windows shows it, as UTF-16 (`path` comes out as
-  `慰桴`), with a note that gives the 8-bit text, in `reg` and in every analysis that reads the value. A short Chinese or
-  Japanese string can look like such text, so the note says "may be".
+- Some programs write 8-bit text into a string value, which Windows then shows as other characters (`path` as `慰桴`).
+  Here cdexp differs from Windows: the value is the ASCII text where its bytes leave little doubt, and the note says that
+  it was stored as 8-bit text and what a Windows program reads. That takes 8 printable ASCII bytes where the value does
+  not end as UTF-16 does (it has a NUL but no UTF-16 one, or an odd length and no NUL), and 16 where it does, or where
+  other bytes follow the text; a `REG_MULTI_SZ` is judged as a whole. A quarter of the common Chinese characters are two
+  such bytes, so with fewer the value stays as Windows shows it, and the note gives the text that it "may be". `reg`, the
+  API and every analysis give the same reading, and `data_hex` has the bytes in both cases.
 - A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.
 - The key's default value has no name: it is shown as `(Default)`, with `"default": true` in `--json`. A value really
   named `(Default)` has no such mark, and its line says what it is.

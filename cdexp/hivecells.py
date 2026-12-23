@@ -3,9 +3,11 @@
 dissect.regf parses the hive's records; what they hold is decoded here, because its readings differ from what the
 registry API gives for the same hive (compared key by key on Windows 11, docs/research-log.md 89):
 
-- a string (REG_SZ, REG_EXPAND_SZ) is UTF-16, always: dissect.regf reads one whose first character has a high byte
-  as 8-bit text, so a Chinese or Japanese value came out as other characters. Some programs do write 8-bit text into
-  one, which Windows then shows as such characters: where the bytes can be that, a note gives the text (eight_bit);
+- a string (REG_SZ, REG_EXPAND_SZ) is UTF-16: dissect.regf reads one whose first character has a high byte as 8-bit
+  text, so a Chinese or Japanese value came out as other characters. Some programs do write 8-bit text into one, which
+  Windows then shows as such characters. Where the bytes are long enough ASCII to be sure of it, the value is that text,
+  the one place this differs from Windows, and a note gives Windows' reading (ascii_text); where they only may be, the
+  value is Windows' and the note gives the text (eight_bit);
 - a name stored as 8-bit characters is Latin-1, never UTF-8 (`Ã©` is not `é`), and one holding half of a surrogate
   pair is still a name (written \\uD83D, see names.py);
 - the default value has no name, and is not a value named "(Default)";
@@ -72,15 +74,68 @@ def _terminator(data: bytes) -> int:
 
 
 PRINTABLE = re.compile(rb"[\t\n\r\x20-\x7e\x80-\xff]+")
+ASCII_TEXT = re.compile(rb"[\x20-\x7e]+")
+LEAST_ASCII = 8                     # bytes of ASCII that are 8-bit text where the value does not end as UTF-16 does
+LEAST_ASCII_FITTING = 16            # and where it does: UTF-16 text can be all ASCII bytes by chance
+
+
+def _utf16(kind: int, data: bytes) -> tuple[str | list[str], str | None]:
+    """(a string's or a list of strings' text as Windows reads it, what of its bytes that leaves out or None)."""
+    if kind == 7:
+        text = data[:len(data) // 2 * 2].decode("utf-16-le", "surrogatepass")
+        # every string, the empty ones between others too (PendingFileRenameOperations marks a deletion with one). At
+        # the end, one NUL ends the last string, one the list, and one more is an empty last string; more only pad
+        body = text.rstrip("\0")
+        nuls = len(text) - len(body)
+        parts = body.split("\0") if body else []
+        if body and nuls == 3:
+            parts.append("")
+        shown = [decode_utf16(p.encode("utf-16-le", "surrogatepass")) for p in parts]
+        why = "an odd byte follows the text" if len(data) % 2 and data[-1] else None
+    else:
+        end = _terminator(data)
+        text = data[:end].decode("utf-16-le", "surrogatepass")
+        shown, left = decode_utf16(data[:end]), data[end:]
+        why = f"{len(left)} bytes follow the text" if left.strip(b"\0") else None
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        why = "; ".join(filter(None, (why, "not valid UTF-16: half a surrogate pair is written \\uXXXX")))
+    return shown, why
+
+
+def ascii_text(kind: int, data: bytes) -> str | list[str] | None:
+    """The ASCII text a program stored in a string value, or None when the value is UTF-16 or may be. A list of strings
+    is judged as a whole.
+
+    A quarter of the common Chinese and Japanese characters are two printable ASCII bytes in UTF-16 (25.4% of the 3,755
+    of GB 2312's first level), so bytes alone do not tell. Eight are enough where the end does not fit UTF-16: a NUL
+    but no UTF-16 one, or an odd length with no NUL. Sixteen are needed where it does, or where other bytes follow the
+    text."""
+    if len(data) < LEAST_ASCII or not data[1]:          # UTF-16 of a Latin letter has a NUL there
+        return None
+    body = data.rstrip(b"\0") if kind == 7 else data.partition(b"\0")[0]
+    parts = body.split(b"\0")
+    if any(len(p) < 2 or not ASCII_TEXT.fullmatch(p) for p in parts):
+        return None
+    ends_as_utf16 = _terminator(data) < len(data) // 2 * 2 or data[-1] and not len(data) % 2
+    least = LEAST_ASCII_FITTING if ends_as_utf16 or data[len(body):].strip(b"\0") else LEAST_ASCII
+    if sum(map(len, parts)) < least:
+        return None
+    texts = [p.decode("ascii") for p in parts]
+    return texts if kind == 7 else texts[0]
 
 
 def eight_bit(kind: int, data: bytes) -> str | None:
-    """What a string's bytes say if a program wrote 8-bit text where Windows keeps UTF-16, as a note; None when they
-    cannot be that, or most likely are not. Two Chinese characters can be four ASCII letters too, so it is only said
-    beside the UTF-16 reading: for text ended by a single NUL, and for four or more ASCII characters with no NUL, or
-    eight with several."""
-    if kind not in (1, 2, 7) or len(data) < 3 or not data[1]:       # UTF-16 of a Latin letter has a NUL there
+    """A note on a string whose bytes are 8-bit text where Windows keeps UTF-16 (ascii_text), with what a Windows
+    program reads there; or on one whose bytes may be, with that text; or None. Two Chinese characters can be four ASCII
+    letters too, so "may be" is only said for text ended by a single NUL, and for four or more ASCII characters with no
+    NUL, or eight with several."""
+    if kind not in (1, 2, 7) or len(data) < 3 or not data[1]:
         return None
+    if ascii_text(kind, data) is not None:
+        read = _utf16(kind, data)[0]
+        part = read[:200] if isinstance(read, str) else [t[:200] for t in read[:20]]
+        return (f"stored as 8-bit text, not UTF-16: a Windows program reads {part!r}"
+                + ("" if part == read else " (and more)"))
     if kind == 7:
         parts = data.rstrip(b"\0").split(b"\0")
         likely = all(len(p) > 1 and p.isascii() for p in parts) and len(data) - len(b"\0".join(parts)) < 3 \
@@ -109,27 +164,14 @@ def decode(kind: int, data: bytes) -> tuple[int | str | list[str] | bytes, str |
             raise ValueError(f"a {registry.TYPES[kind]} of {len(data)} bytes, not {size}"
                              + (f": {data[:16].hex(' ')}{' ...' if len(data) > 16 else ''}" if data else ""))
         return struct.unpack(form, data)[0], None
-    if kind in (1, 2):
-        end = _terminator(data)
-        text = data[:end].decode("utf-16-le", "surrogatepass")
-        shown, left = decode_utf16(data[:end]), data[end:]
-        why = f"{len(left)} bytes follow the text" if left.strip(b"\0") else None
-    elif kind == 7:
-        text = data[:len(data) // 2 * 2].decode("utf-16-le", "surrogatepass")
-        # every string, the empty ones between others too (PendingFileRenameOperations marks a deletion with one). At
-        # the end, one NUL ends the last string, one the list, and one more is an empty last string; more only pad
-        body = text.rstrip("\0")
-        nuls = len(text) - len(body)
-        parts = body.split("\0") if body else []
-        if body and nuls == 3:
-            parts.append("")
-        shown = [decode_utf16(p.encode("utf-16-le", "surrogatepass")) for p in parts]
-        why = "an odd byte follows the text" if len(data) % 2 and data[-1] else None
-    else:
+    if kind not in (1, 2, 7):
         return data, None
-    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
-        why = "; ".join(filter(None, (why, "not valid UTF-16: half a surrogate pair is written \\uXXXX")))
-    return shown, "; ".join(filter(None, (why, eight_bit(kind, data)))) or None
+    text, why = _utf16(kind, data)
+    stored = ascii_text(kind, data)
+    if stored is not None:
+        rest = b"" if kind == 7 else data[len(stored):]
+        text, why = stored, f"{len(rest)} bytes follow the text" if rest.strip(b"\0") else None
+    return text, "; ".join(filter(None, (why, eight_bit(kind, data)))) or None
 
 
 class KeyValue(regf.KeyValue):

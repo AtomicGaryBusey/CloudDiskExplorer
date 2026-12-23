@@ -1873,8 +1873,14 @@ for case the second is out of order, and is removed from the file as the hive is
 A second reader's check added seven arrangements of logs beside a hive with no base block (three seeds). Windows takes
 the older of two logs that follow on, whichever file holds it, and the newer one where entries between are missing;
 cdexp took the first file's, and lost the older entries. It now gives the same keys in all 21. None of 63,096 keys, some
-emptied through the API, had a count of 0 beside a list. A string written as 8-bit text is shown as Windows shows it, and
-a note gives the text.
+emptied through the API, had a count of 0 beside a list.
+
+**8-bit text in string values.** Programs write it, and Windows then shows other characters. A search for the text finds
+only the text, so the value is given as ASCII where its bytes leave little doubt, with Windows' reading in a note. Of the
+3,755 characters of GB 2312's first level, 954 (25.4%) are two printable ASCII bytes in UTF-16, and of the 2,965 kanji of
+JIS level 1, about 27%: 8 such bytes alone would misread one four-character Chinese text in 240, 16 bytes one of eight
+characters in 58,000. So 8 are enough only where the value does not end as UTF-16 does. This is worked out from the
+character tables, not from real hives.
 
 Not compared: old-format (`DIRT`) logs, which this Windows does not write.
 

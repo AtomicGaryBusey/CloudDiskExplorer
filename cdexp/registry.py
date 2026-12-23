@@ -334,7 +334,8 @@ def key_written_ns(key) -> int | None:
 def value_json(value) -> dict:
     """A value as {name, type, data}: strings and numbers as they are, binary data as hex. The key's default value,
     which has no name, is named "(Default)" with `default` true. Where `data` does not hold everything the value's
-    bytes do (bytes after a string's end, half a surrogate pair) or they may be 8-bit text, `data_hex` gives them all and `note` says why; a
+    bytes do (bytes after a string's end, half a surrogate pair) or they are, or may be, 8-bit text (hivecells.ascii_text), `data_hex` gives them all and
+    `note` says why; a
     value that cannot be read as its type has `error`, with `data_hex` when its bytes can be."""
     from .hivecells import decode
 

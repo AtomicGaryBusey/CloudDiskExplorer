@@ -392,7 +392,7 @@ def test_a_crafted_list_costs_no_more_than_the_hive_is_large():
 
 
 @pytest.mark.parametrize("kind,data,text", [
-    (1, b"C:\\Tools\\run.exe\0", "'C:\\\\Tools\\\\run.exe'"), (1, b"path\0", "'path'"), (2, b"abc\0", "'abc'"),
+    (1, b"path\0", "'path'"), (2, b"abc\0", "'abc'"),
     (1, b"no end", "'no end'"), (1, b"M\xfcller\0", "'Müller' (read as Windows-1252)"),
     (1, b"in a buffer" + bytes(21), "'in a buffer'"), (7, b"one\0two\0\0", "['one', 'two']")])
 def test_8_bit_text_in_a_string_value_is_given_beside_what_windows_shows(kind, data, text):
@@ -596,3 +596,67 @@ def test_a_value_whose_data_cell_has_no_size_is_an_error():
     struct.pack_into("<i", raw, raw.index(b"\7" * 100) - 4, 0)
     value, = registry.key_json(registry.open_hive(bytes(raw))[0], "")["values"]
     assert "data" not in value and "has a bad size, 0" in value["error"]
+
+
+@pytest.mark.parametrize("kind,data,text", [
+    # 8 bytes where the end does not fit UTF-16
+    (1, b"setup.ex\0", "setup.ex"), (1, b"setup.exe\0", "setup.exe"), (2, b"setup.exe", "setup.exe"),
+    (1, b"setup.exe\0\0", "setup.exe"), (7, b"one\0two\0six\0", ["one", "two", "six"]),
+    # 16 where it does
+    (1, b"C:\\Tools\\run.exe", "C:\\Tools\\run.exe"), (1, b"C:\\Tools\\run.exe\0\0\0", "C:\\Tools\\run.exe"),
+    (1, b"C:\\Tools\\run2.exe\0\0\0", "C:\\Tools\\run2.exe"), (1, b"C:\\Tools\\run.exe\0junk", "C:\\Tools\\run.exe"),
+    (7, b"C:\\Tools1\0run2.exe\0\0\0", ["C:\\Tools1", "run2.exe"])])
+def test_ascii_stored_in_a_string_value_is_the_value(kind, data, text):
+    value = _value(kind, data)
+    assert value["data"] == text and value["data_hex"] == data.hex()
+    windows = data[:len(data) // 2 * 2].decode(U16).split("\0")[0]
+    assert f"stored as 8-bit text, not UTF-16: a Windows program reads {windows!r}"[:-1] in value["note"].replace("['", "'")
+    assert ("5 bytes follow the text" in value["note"]) is data.endswith(b"junk")
+
+
+@pytest.mark.parametrize("kind,data", [
+    (1, b"setup.e\0"), (1, b"set.exe"), (7, b"one\0two\0s\0"), (7, b"one\0four\0"),        # fewer than 8
+    (1, b"setup.exe.bak.1"[:14]), (1, b"C:\\Tools\\run.ex"[:14] + b"\0\0"), (1, b"C:\\Tools\\run.ex\0\0\0"),   # than 16
+    (1, b"setup.ex\0junk"), (7, b"C:\\To\0run.exe\0\0\0"),
+    (1, b"setup\texe\0"), (1, b"m\xfcller.exe\0")])                                              # not all printable ASCII
+def test_fewer_ascii_bytes_leave_the_value_as_windows_reads_it(kind, data):
+    value = _value(kind, data)
+    units = data[:len(data) // 2 * 2].decode(U16)
+    assert value["data"] == (units.split("\0")[0] if kind == 1 else units.rstrip("\0").split("\0"))
+    assert "stored as 8-bit" not in value.get("note", "")
+
+
+@pytest.mark.parametrize("text", [
+    "用户", "公用", "打印机", "用户公用打印机", "用户公用", "日本語", "デスクトップ", "お気に入り", "Администратор",
+    "Общие документы"])
+def test_chinese_japanese_and_russian_text_stays_utf_16(text):
+    """The first five are printable ASCII bytes throughout: 用户 is "(u7b"."""
+    for tail in ("\0", "", "\0\0"):
+        value = _value(1, (text + tail).encode(U16))
+        assert value["data"] == text and "stored as 8-bit" not in value.get("note", "")
+    for strings in ([text], [text, text], ["用户", text]):
+        value = _value(7, ("\0".join(strings) + "\0\0").encode(U16))
+        assert value["data"] == strings and "stored as 8-bit" not in value.get("note", "")
+
+
+def test_every_reader_gives_the_same_reading_of_8_bit_text():
+    """A path, a SID's folder, a name and a date from values stored as 8-bit text, by analyses and by `reg`."""
+    from cdexp import winsys
+
+    root = hw.Key("ROOT")
+    microsoft = root.key("Microsoft")
+    nt = microsoft.key("Windows NT").key("CurrentVersion")
+    sid = "S-1-5-21-1-2-3-1001"
+    nt.key("ProfileList").key(sid).values.append(("ProfileImagePath", 2, b"C:\\Users\\examiner\0"))
+    nt.key("Winlogon").values.append(("DefaultUserName", 1, b"examiner\0"))
+    program = microsoft.key("Windows").key("CurrentVersion").key("Uninstall").key("App")
+    program.values += [("DisplayName", 1, b"An old program\0"), ("InstallDate", 1, b"20240506\0")]
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert winsys.profiles(hive)[0]["path"] == "C:\\Users\\examiner"
+    logon = winsys.last_logon(hive)
+    assert logon["user"] == "examiner" and logon["sid"] == sid           # found by the folder's name
+    (found,), _, _ = winsys._programs(hive)
+    assert found["name"] == "An old program" and found["install_date"] == "20240506"
+    listed = registry.key_json(hive, "Microsoft/Windows/CurrentVersion/Uninstall/App")["values"]
+    assert [v["data"] for v in listed] == [found["name"], found["install_date"]]
+    assert sum("stored as 8-bit text" in n for n in registry.lookup_notes(hive)) == 4
