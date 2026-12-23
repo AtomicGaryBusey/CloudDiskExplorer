@@ -1319,3 +1319,88 @@ def test_tables_not_looked_for_in_free_space_are_named(tmp_path):
         notes: list = []
         sqlitecarve.read(held, None, "a.db", notes)
         assert sum(said in n for n in notes) == 1, notes
+
+
+@pytest.mark.parametrize("alias", [True, False])
+def test_a_deleted_row_from_before_a_column_was_added_is_found(tmp_path, alias):
+    """A deleted row was looked for with all its table's columns, so those written before ALTER TABLE ADD COLUMN, which
+    SQLite does not rewrite, were lost: on their table's page, and on a page no table has any more."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    key = "INTEGER PRIMARY KEY" if alias else "INTEGER"
+    con.execute(f"CREATE TABLE seen (id {key}, who TEXT, body TEXT)")
+    con.execute(f"CREATE TABLE gone (id {key}, who TEXT, body TEXT)")
+    con.execute("CREATE TABLE numbers (a INTEGER, b INTEGER)")
+    rows = [(n, f"who {n}", f"the message {n} " * 4) for n in range(1, 301)]
+    con.executemany("INSERT INTO seen VALUES (?, ?, ?)", rows[:20])
+    con.executemany("INSERT INTO gone VALUES (?, ?, ?)", rows[20:])
+    for table in ("seen", "gone"):
+        con.execute(f"ALTER TABLE {table} ADD COLUMN later TEXT DEFAULT 'since'")
+        con.execute(f"ALTER TABLE {table} ADD COLUMN more INTEGER")
+    con.commit()
+    con.execute("DELETE FROM seen WHERE id IN (3, 9, 14)")
+    con.execute("DELETE FROM gone")
+    con.commit()
+    con.close()
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+    found = {r.values["who"]: r for r in records if r.state == "deleted"}
+    # where the first column is no rowid alias, SQLite's freeblock header is over its type: such a row is not read
+    mine = [found[f"who {n}"] for n in (3, 9, 14)] if alias else []
+    assert all(r.table == "seen" and r.values["body"].startswith("the message") for r in mine)
+    assert all("later, more not in the row" in "; ".join(r.notes) and r.values["later"] is None for r in mine)
+    assert len(mine) == (3 if alias else 0)
+    freed = [r for r in records if r.state == "deleted" and int(r.values["who"].split()[1]) > 20]
+    assert len(freed) > 200 and all(r.values["body"].startswith("the message") for r in freed)
+    assert all("its table is a guess" in "; ".join(r.notes) for r in freed if r.where != freed[0].where)
+    live = [r for r in records if r.table == "seen" and r.state == "live"]
+    assert len(live) == 17
+
+
+def test_a_schema_record_is_no_row_from_before_a_column_was_added(tmp_path):
+    """Seen on real Chrome databases while this was written: sqlite_autoindex records came back as rows of autofill."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE autofill (name TEXT, value TEXT, value_lower TEXT, created INTEGER, used TEXT, count INTEGER)")
+    for n in range(60):
+        con.execute(f"CREATE TABLE other{n} (a TEXT UNIQUE, b TEXT)")
+    con.commit()
+    con.execute("INSERT INTO other1 VALUES ('x', 'y')")
+    for n in range(20, 60):
+        con.execute(f"DROP TABLE other{n}")                 # schema records in free space, and on pages set free
+    con.commit()
+    con.close()
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+    assert [r.values for r in records if r.table == "autofill"] == []
+
+
+def test_deleted_rows_of_a_grown_table_are_found_and_few_are_wrong(tmp_path):
+    rng = random.Random(5)
+    deleted = found = wrong = 0
+    for case in range(25):
+        path = tmp_path / f"{case}.db"
+        con = sqlite3.connect(path)
+        con.execute("PRAGMA secure_delete = OFF")
+        con.execute(f"PRAGMA page_size = {rng.choice((1024, 4096))}")
+        con.execute("CREATE TABLE a (id INTEGER PRIMARY KEY, who TEXT, n INTEGER, body TEXT)")
+        con.execute("CREATE TABLE z (id INTEGER PRIMARY KEY, t TEXT, u TEXT)")
+        written = set()
+        for most, column in ((300, "x TEXT"), (50, "y INTEGER"), (20, None)):
+            for _ in range(rng.randint(5, most)):
+                row = (f"who{rng.random()}", rng.randint(0, 10**6), "b" * rng.randint(3, 90))
+                con.execute("INSERT INTO a (who, n, body) VALUES (?, ?, ?)", row)
+                written.add(row)
+            if column:
+                con.execute(f"ALTER TABLE a ADD COLUMN {column}")
+        con.commit()
+        deleted += con.execute(f"DELETE FROM a WHERE id % {rng.choice((1, 2, 5))} = 0").rowcount
+        con.commit()
+        con.close()
+        _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+        gone = [r for r in records if r.state == "deleted"]
+        assert not [r for r in gone if r.table == "z"]              # nothing was ever written to it
+        right = {row for r in gone if (row := (r.values["who"], r.values["n"], r.values["body"])) in written}
+        found += len(right)
+        wrong += sum(1 for r in gone if (r.values["who"], r.values["n"], r.values["body"]) not in written)
+    assert deleted > 1500 and found > 0.95 * deleted and wrong < 0.01 * deleted, (deleted, found, wrong)

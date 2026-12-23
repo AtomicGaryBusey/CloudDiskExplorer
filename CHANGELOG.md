@@ -16,6 +16,14 @@
 - **Added:** `hashset` rows of deleted files have `clusters` and `clusters_in_use`, and their note says what they mean.
 - **Fixed:** the entry's `ntfs_recovery` counted clusters it could not look up as free. It says so now.
 
+### sqlite: deleted rows from before a column was added (2026-12-23)
+
+- **Fixed: deleted rows were not found** where they were written before a column was added to their table (an app's
+  update, mostly): they hold fewer values than the table has columns. In a test of 16,813 such and other deleted rows,
+  1,268 were found before and nearly all are now. Each says which columns it lacks, and, on a page no table has now,
+  that its table is a guess.
+- **Fixed:** a cut piece of a deleted row was listed as another table's.
+
 ### sqlite: `WITHOUT ROWID` tables, and every way to declare a table (2026-12-23)
 
 - **Added:** the rows of `WITHOUT ROWID` tables, in use and in older copies in the `-wal`. Deleted ones are not looked

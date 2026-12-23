@@ -340,7 +340,7 @@ text) had these already. Left:
 - [x] sqlite gave 0 rows with no reason: done 2026-12-23 (notes; `WITHOUT ROWID` tables named as not read).
 - [x] sqlite: rows in use given to the first table they fitted, and those written before `ADD COLUMN` lost: done
   2026-12-23.
-- [ ] sqlite: a deleted row written before `ADD COLUMN` (fewer values than its table has columns) is not found.
+- [x] sqlite: a deleted row written before `ADD COLUMN` (fewer values than its table has columns): done 2026-12-23.
 - [x] sqlite: read `WITHOUT ROWID` tables: done 2026-12-23, their rows in use and older copies.
 - [ ] sqlite: deleted rows of `WITHOUT ROWID` tables, in free space and on pages no table reaches now.
 - [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23

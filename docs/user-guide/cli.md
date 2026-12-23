@@ -3517,7 +3517,8 @@ A row in use is told to be a table's by the page it is in, as SQLite tells it, w
 written before a column was added has no value for it: the value is null and the note says so, where SQLite shows the
 column's default. A deleted row on a table's page is tried as that table's first. One on a page no table reaches any
 more (or in an earlier copy of a page, which may have been another table's) is told by its columns alone, and when
-several tables have the same, its note names the others it may be of.
+several tables have the same, its note names the others it may be of. Deleted rows from before a column was added are
+found too, where the lengths in the row or its freed space confirm how many values it has.
 
 SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
 looked for on their own pages only.

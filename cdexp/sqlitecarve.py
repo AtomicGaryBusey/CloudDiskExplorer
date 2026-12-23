@@ -489,8 +489,65 @@ def _freeblock_header(page: bytes, at: int, limit: int) -> int:
     return end if at + 6 <= end <= limit and (not following or end <= following < len(page)) else 0
 
 
+def _shorter(table: Table, count: int) -> Table:
+    """`table` as it was with its first `count` columns: what a row written before ALTER TABLE ADD COLUMN holds."""
+    return Table(table.name, table.columns[:count], table.kinds[:count], table.alias)
+
+
+def _shorter_ones(table: Table) -> list:
+    """The forms `table` can have had before columns were added, the widest first: its rowid alias is in each, as such
+    a column cannot be added, and a text column, whose value confirms a carved row."""
+    least = max(table.kinds.index("text"), table.alias or 0) + 1 if "text" in table.kinds else len(table.columns)
+    return [_shorter(table, count) for count in range(len(table.columns) - 1, least - 1, -1)]
+
+
+def _older_row(page: bytes, at: int, count: int, tables: list[Table], end: int, own: Table | None, tries: list,
+               overflow: bool = False) -> tuple[Table, dict, int, list] | None:
+    """The record at `at`, of `count` values, as a row one of `tables` had before columns were added to it: (table,
+    values, the offset after it, notes), or None. Where the page is not known to be that table's (`own`), a guess;
+    never a record of the schema (an index's fits a table of a text, a text, a text and a number: autofill)."""
+    if count == len(MASTER.columns) and _plain_schema(_decode(page, at, MASTER, end, overflow)):
+        return None
+    for table in tables:
+        if len(table.columns) <= count or (table.alias is not None and table.alias >= count):
+            continue
+        if tries[0] <= 0:
+            return None
+        tries[0] -= DECODE_COST
+        short = _shorter(table, count)
+        decoded = _decode(page, at, short, end, overflow) if "text" in short.kinds else None
+        if decoded is None or not _plausible(decoded[0], short):
+            continue
+        values, notes = _grown(decoded[0], table, decoded[2])
+        if table is not own:
+            notes.append("its table is a guess: it has fewer values than any table here has columns")
+        return table, values, decoded[1], notes
+    return None
+
+
+def _grown(values: dict, table: Table, notes: list) -> tuple[dict, list]:
+    """A shorter form's row as its table's: the columns added since are null, and said to be."""
+    later = tuple(table.columns[len(values):])
+    return {**values, **dict.fromkeys(later)}, notes + [_later_columns(later)]
+
+
+def _record_end(page: bytes, at: int) -> int | None:
+    """Where the record whose header is at `at` (a one-byte header length: _serial_count) ends by its serial types."""
+    cursor, stop, size = at + 1, at + page[at], 0
+    while cursor < stop:
+        try:
+            serial, cursor = varint(page, cursor)
+        except IndexError:
+            return None
+        one = _size(serial)
+        if one is None:
+            return None
+        size += one
+    return stop + size if cursor == stop and stop + size <= len(page) else None
+
+
 def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries: list,
-                      exact: bool) -> tuple[Table, dict, int, list] | None:
+                      exact: bool, own: Table | None = None) -> tuple[Table, dict, int, list] | None:
     """A deleted cell at `at` whose first four bytes SQLite wrote over with a freeblock header (the next freeblock's
     offset, this one's size: [the SQLite file format] 1.6), read from the serial types that follow. Those four bytes
     held the payload length, the rowid and the header's first bytes; with one-byte varints, the header length and
@@ -500,6 +557,9 @@ def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries
     the record (numbers alone match anywhere), and with `exact` (in unallocated space, where no chain names the
     freeblock) only when _fits_its_freeblock confirms it too. Found by the black-box tests (tests/blackbox, finding
     3): every deleted row but the last one written was lost.
+
+    `own`: the table whose page this is. A row of it from before a column was added has fewer values: tried last, and
+    only where the freeblock's size confirms it, as nothing on the page says how many values it had.
 
     The serial types are read once, not per table, and values only for a table they fit; `tries` ([tables left to
     try]) bounds the rest: a page made of freeblock headers took 22 s, and 32 MiB of them are carved."""
@@ -514,7 +574,9 @@ def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries
     tries[0] -= 8
     if not any(serial >= 15 and serial % 2 for serial, _ in after):
         return None                             # no text of any length: no table's record (_plausible)
-    for table in tables:
+    # on a table's own page, another table's row is taken only whole: a cut piece of the page's own fits many a table
+    forms = [(table, exact or (own is not None and table is not own)) for table in tables] + [(short, True) for short in (_shorter_ones(own) if own else ())]
+    for table, sized in forms:
         if "text" not in table.kinds:
             continue
         attempts = [([], None)]
@@ -535,10 +597,16 @@ def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries
             if decoded is None or not _plausible(decoded[0], table):
                 continue
             values, stop, notes = decoded
-            if exact and not _fits_its_freeblock(page, at, stop):
+            if notes and own is not None and table is not own:
+                continue                        # nor a shorter form: how many values it had would be a guess
+            if sized and not _fits_its_freeblock(page, at, stop):
                 continue
             notes = [f"its first 4 bytes are a freeblock header SQLite wrote when it was deleted: its rowid is lost"
                      + (f"; {why}" if why else "")] + notes
+            if own is not None and sized and table.name == own.name and len(table.columns) < len(own.columns):
+                values, notes = _grown(values, own, notes)
+                notes.append("how many values it had is told by its size alone")
+                table = own
             return table, values, stop, notes
     return None
 
@@ -656,6 +724,8 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     name, own = owner or (None, None)
     if own is not None:
         tables = [own] + [t for t in tables if t is not own]
+    if tries is None:
+        tries = [MAX_HEADER_TRIES]
     base = header_offset
     if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
         return
@@ -692,7 +762,19 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 found += 1
                 break
         else:
-            strangers[pointer] = (at, payload, local, cell_end)
+            # a page no table has now, or an earlier copy: its cells may be older than a column of their table
+            count = _serial_count(page, at, MAX_COLUMNS) if (owner is None or not current) and not schema_page else None
+            hit = _older_row(page, at, count, tables, min(len(page), at + local), None, tries, local < payload) \
+                if count and _record_end(page, at) == at + payload else None
+            if hit is None:
+                strangers[pointer] = (at, payload, local, cell_end)
+                continue
+            table, values, end, notes = hit
+            if table.alias is not None:
+                values[table.columns[table.alias]] = rowid
+            live_spans.append((pointer, max(end, cell_end)))
+            yield values, table, rowid, True, pointer, notes
+            found += 1
     pointers_end = base + 8 + 2 * cells
     at = pointers_end
     if budget is not None:                      # [bytes left]: the free space carved, across all pages
@@ -703,8 +785,6 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     for table in tables:
         by_count.setdefault(len(table.columns), []).append(table)
     widest = max(by_count, default=0)
-    if tries is None:
-        tries = [MAX_HEADER_TRIES]
     freed, content = [], 0
     if page[header_offset] == 0x0D:
         freed = _freeblocks(page, header_offset)
@@ -746,7 +826,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         # per offset, before any table is tried (pages of zeros, and of anything, are carved byte by byte)
         freeblock_end = _freeblock_header(page, at, content if inside is None else inside) if tries[0] > 0 else 0
         if freeblock_end:
-            hit = _freeblock_record(page, at, freeblock_end, tables, tries, exact=inside is None)
+            hit = _freeblock_record(page, at, freeblock_end, tables, tries, exact=inside is None, own=own)
             if hit is not None:
                 table, values, stop, notes = hit
                 if table.alias is not None:
@@ -772,6 +852,20 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
             found += 1
             at = end - 1
             break
+        else:
+            # a row from before a column was added: of the page's own table, or on a page no table has, of any with
+            # more columns. Only a cell whose own lengths agree
+            end = _record_end(page, at) if count and count < widest and tries[0] > 0 else None
+            rowid = _rowid_before(page, at, end) if end is not None else None
+            hit = _older_row(page, at, count, [own] if own is not None else tables, len(page), own, tries) \
+                if rowid is not None else None
+            if hit is not None:
+                table, values, _, notes = hit
+                if table.alias is not None:
+                    values[table.columns[table.alias]] = rowid
+                yield values, table, rowid, False, at, notes
+                found += 1
+                at = end - 1
         at += 1
 
 
