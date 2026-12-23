@@ -97,8 +97,13 @@ def find_end(fh) -> tuple[int, bytes] | None:
             if cd_offset == 0xFFFFFFFF or entries == 0xFFFF or cd_size == 0xFFFFFFFF:
                 if _zip64_directory_found(fh, start + at, signature_at, probes):
                     return start + at, tail[at:]
-                continue
+                if cd_offset == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:
+                    continue                # else 65,535 members exactly, and no Zip64 record
             if signature_at(start + at - cd_size, b"PK\x01\x02"):
+                return start + at, tail[at:]
+            # a Zip64 record in between although the values fit here (bsdtar's zip:zip64 option)
+            if start + at >= 20 and tail[max(0, at - 20):at].startswith(b"PK\x06\x07") and \
+                    _zip64_directory_found(fh, start + at, signature_at, probes):
                 return start + at, tail[at:]
 
 
@@ -147,11 +152,17 @@ class ZipFS(ArchiveFS):
         disk, cd_disk, _, self.count, self.cd_size, cd_offset, comment_length = struct.unpack_from("<HHHHIIH", record, 4)
         self.comment = record[22:22 + comment_length].decode("cp437") or None
         self.zip64 = False
-        if self.count == 0xFFFF or cd_offset == 0xFFFFFFFF or self.cd_size == 0xFFFFFFFF:
-            fh.seek(self.end_offset - 20)
-            locator = fh.read(20)
-            if locator[:4] != b"PK\x06\x07":
-                raise ArchiveError("Zip64 values without a Zip64 locator")
+        full = cd_offset == 0xFFFFFFFF or self.cd_size == 0xFFFFFFFF
+        fh.seek(max(0, self.end_offset - 20))
+        locator = fh.read(20)
+        located = self.end_offset >= 20 and locator[:4] == b"PK\x06\x07"
+        if full and not located:
+            raise ArchiveError("Zip64 values without a Zip64 locator")
+        if located and not full and self.count != 0xFFFF:
+            # values that fit, and a locator all the same: a Zip64 record, or a member's comment that reads like one
+            fh.seek(max(0, self.end_offset - self.cd_size))
+            located = self.cd_size > 0 and fh.read(4) != b"PK\x01\x02"
+        if located:
             z64_disk, z64 = struct.unpack_from("<IQ", locator, 4)
             if self.disk_starts and z64_disk < len(self.disk_starts):
                 z64 += self.disk_starts[z64_disk]
