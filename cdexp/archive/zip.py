@@ -358,11 +358,10 @@ class ZipFS(ArchiveFS):
             # writer's local clock, with no zone, and was taken for UTC)
             basis = "MS-DOS time: the writer's local clock, no zone recorded (shown as if UTC)"
             if 0x5855 in fields and len(fields[0x5855]) >= 8:     # Info-ZIP's old Unix field: access, then modified
-                accessed, modified = struct.unpack_from("<II", fields[0x5855], 0)
-                m.mtime, m.atime = modified * 1_000_000_000, accessed * 1_000_000_000
+                m.atime, m.mtime = (_unix_time(fields[0x5855], at, date) for at in (0, 4))
                 basis = "UTC (the Info-ZIP Unix extra field, 0x5855)"
             if 0x5455 in fields and len(fields[0x5455]) >= 5 and fields[0x5455][0] & 1:
-                m.mtime = struct.unpack_from("<i", fields[0x5455], 1)[0] * 1_000_000_000
+                m.mtime = _unix_time(fields[0x5455], 1, date)
                 basis = "UTC (the extended timestamp extra field, 0x5455)"
             if 0x000A in fields:
                 times = _ntfs_times(fields[0x000A])
@@ -537,6 +536,15 @@ def _extras(extra: bytes) -> dict[int, bytes]:
         fields.setdefault(tag, extra[at + 4:at + 4 + length])
         at += 4 + length
     return fields
+
+
+def _unix_time(data: bytes, at: int, dos_date: int) -> int:
+    """A 32-bit Unix time from an extra field, in ns. It is signed, but writers put times after January 2038 in it too:
+    one that would be before 1970 is that when the member's MS-DOS date says 2038 or later (as unzip reads it)."""
+    value, = struct.unpack_from("<i", data, at)
+    if value < 0 and dos_date >> 9 >= 2038 - 1980:
+        value += 1 << 32
+    return value * 1_000_000_000
 
 
 def _ntfs_times(data: bytes):
