@@ -581,6 +581,7 @@ class VolumeState:
         self.index: SharedIndex | None = None
         self.index_job: str | None = None  # id of a running index build
         self._zone = ...                   # the zone of record, once resolved (zoneofrecord)
+        self._zone_seen = None             # what it was resolved from: see _zone_sources
         self._clock = None                 # (ops.clock_known, its notes), once asked for
         self._clock_lock = threading.Lock()
 
@@ -765,8 +766,10 @@ class VolumeState:
 
     def zone(self):
         """The zone of record (zoneofrecord): the examiner's, this volume's system's, or that of another volume of the
-        same disk already indexed. Resolved once; reset when the examiner sets one or the index is rebuilt."""
-        if self._zone is not ...:
+        same disk already indexed. Kept until the examiner sets one, here or with `cdexp zone` in another process, this
+        index is rebuilt, or, where this volume has none of its own, another volume's index is made."""
+        seen = self._zone_sources()
+        if self._zone is not ... and seen == self._zone_seen:
             return self._zone
         from .. import zoneofrecord
 
@@ -802,8 +805,27 @@ class VolumeState:
                     found = zoneofrecord.from_finding(finding, f"the system on volume {label} of this disk: "
                                                                f"{finding.get('artifact')}")
                     break
-        self._zone = found
+        self._zone, self._zone_seen = found, seen
         return found
+
+    def _zone_sources(self) -> tuple:
+        """What a zone of record depends on that changes with no word to this process or this volume: the examiner's
+        file and which volumes of the disk are indexed. Cheap (a stat, and the cached layout with a look at each
+        index), as every request asks; a "none" kept without it stayed for as long as the server ran."""
+        from .. import zoneofrecord
+
+        try:
+            at = (cli.CONFIG / zoneofrecord.ZONES_FILE).stat()
+            file = (at.st_mtime_ns, at.st_size)
+        except OSError:
+            file = None
+        try:
+            layout = self.disk_state.layout(nowait=True)
+        except Exception:
+            layout = None
+        if layout is None:          # being read: nothing new is known of the others
+            return file, self._zone_seen[1] if self._zone_seen else ()
+        return file, tuple(v["label"] for v in layout["volumes"] if v.get("indexed"))
 
     def close(self):
         self.reset_index()

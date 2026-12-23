@@ -199,6 +199,16 @@ class GuiSession(cli.Session):
     def note(self, message: str) -> None:
         self.notes.append(message)
 
+    def zone(self):
+        """As cli.Session.zone, after the zone the examiner set for this session only (save false), which the browsing
+        routes use: an analysis' local times went without it."""
+        if self._zone is ...:
+            library = getattr(self._state.disk_state, "library", None)
+            found = library.session_zone(self.disk_name, self._state.label) if library is not None else None
+            if found is not None:
+                self._zone = found
+        return super().zone()
+
     @property
     def index(self):
         if self._index is None:
