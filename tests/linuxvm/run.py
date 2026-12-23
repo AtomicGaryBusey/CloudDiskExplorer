@@ -67,6 +67,9 @@ def main():
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--show", type=int, default=3, help="examples shown of each class")
     parser.add_argument("--ending", choices=("unmounted", "cut"), help="every case ends so")
+    parser.add_argument("--cases", type=Path, help="cases written by hand, a JSON list: fs and seed, and any of mkfs "
+                        "(a shell command, DISK and SOURCE put in), mount (options), script (shell commands run in the "
+                        "mounted file system, no random operations), steps, size, ending")
     parser.add_argument("--out", type=Path, help="every case's outcome, as JSON lines")
     args = parser.parse_args()
     import vm
@@ -114,6 +117,8 @@ def main():
     else:
         cases = [{"fs": f, "seed": s, **({"ending": args.ending} if args.ending else {})}
                  for f in args.fs for s in seeds_of(args.seeds)]
+        if args.cases:
+            cases += json.loads(args.cases.read_text())
         for at in range(0, len(cases), args.per_boot):
             with tempfile.TemporaryDirectory(dir=args.work, prefix="batch-") as tmp:
                 batch = cases[at:at + args.per_boot]
@@ -122,7 +127,7 @@ def main():
         sink.close()
     for fs, total in totals.items():
         print(f"\n== {fs}: {total['cases']} cases compared, {len(total['failed'])} not")
-        for case, why in total["failed"][:5]:
+        for case, why in total["failed"][:args.show + 2]:
             print(f"   {case}: {why}")
         for what in ("live", "deleted"):
             for key, n in sorted(total[what].items()):

@@ -22,14 +22,16 @@ from types import SimpleNamespace
 
 SECOND = 1_000_000_000
 UNWRITTEN, INLINE, ENCODED, UNPLACED = 0x800, 0x200, 0x8, 0x2 | 0x4       # FIEMAP_EXTENT_*
-WALKED = ("ext", "xfs")         # these keep a byte that is not UTF-8 as \xNN, the others as \uDCNN (cdexp/names.py)
+WALKED = ("ext", "xfs")         # FIEMAP's addresses are compared for these, and inode numbers
+# these keep a byte that is not UTF-8 as \xNN, the others as \uDCNN (cdexp/names.py)
+BACKSLASHED = (*WALKED, "f2fs", "reiserfs", "jffs2", "cramfs", "erofs")
 
 
 def shown(raw: bytes, fs_type: str) -> str:
     """A name or link target as cdexp's index keeps it."""
     text = raw.decode("utf-8", "surrogateescape")
     if any("\udc80" <= c <= "\udcff" for c in text):
-        if fs_type in WALKED:
+        if fs_type in BACKSLASHED:
             return raw.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape").decode(
                 "utf-8", "backslashreplace")
         return re.sub("[\ud800-\udfff]", lambda m: f"\\u{ord(m.group()):04X}", text)
@@ -194,7 +196,8 @@ def compare_entry(session, report, entry, row, path, strict=True):
         want = bytes.fromhex(entry["link"])
         if row["link"] is None:
             report.add("SILENT no link target", path, f"Linux {want[:80]!r}")
-        elif row["link"] not in (shown(want, session.volume.fs_type), want.decode("utf-8", "surrogateescape")):
+        elif row["link"] not in (shown(want, session.volume.fs_type), want.decode("utf-8", "surrogateescape"),
+                                 shown(want, "")):      # "": as the index spells bytes that are not UTF-8 itself
             report.add("SILENT link target", path, f"{row['link'][:80]!r}, Linux {want[:80]!r}")
     if kind == "file" and "sha256" in entry:
         report.live["files read"] += 1
@@ -210,6 +213,10 @@ def compare_entry(session, report, entry, row, path, strict=True):
         report.live["entries whose extended attributes cdexp does not list"] += 1
     elif streams:
         want = {bytes.fromhex(k).decode("utf-8", "surrogateescape"): len(v) // 2 for k, v in entry.get("xattrs", {}).items()}
+        if session.volume.fs_type == "jffs2":       # an ACL is given in JFFS2's own form, as cdexp/jffs2.py says
+            for name in ("system.posix_acl_access", "system.posix_acl_default"):
+                if name in streams and name in want:
+                    streams[name] = want[name]
         if streams != want:
             report.add("SILENT extended attributes", path, f"{streams}, Linux {want}")
         else:
@@ -217,6 +224,8 @@ def compare_entry(session, report, entry, row, path, strict=True):
 
             for name, value in entry["xattrs"].items():
                 name = bytes.fromhex(name).decode("utf-8", "surrogateescape")
+                if session.volume.fs_type == "jffs2" and name.startswith("system.posix_acl_"):
+                    continue
                 data = b"".join(files.stream(session.volume, session.disk, row, ads=name, size=len(value) // 2))
                 if data.hex() != value:
                     report.add("SILENT extended attribute's value", path, name)
@@ -595,7 +604,14 @@ def indexed_deleted(session, report, result):
             report.add("SILENT deleted: content", row["path"], f"no deleted file held these {row['size']} bytes")
 
 
-DELETED = {"ext-deleted": ext_deleted, "xfs-deleted": xfs_deleted, "btrfs": btrfs_deleted}
+def log_deleted(session, report, result):
+    import deleted_more
+
+    deleted_more.compare(session, report, result)
+
+
+DELETED = {"ext-deleted": ext_deleted, "xfs-deleted": xfs_deleted, "btrfs": btrfs_deleted, "f2fs-deleted": log_deleted,
+           "reiserfs-deleted": log_deleted, "jffs2": log_deleted}
 
 
 def compare(result, image) -> dict:
@@ -604,7 +620,7 @@ def compare(result, image) -> dict:
     report = Report()
     fs = filesystems.FILESYSTEMS[result["fs"]]
     if "view" not in result:
-        report.add("NOTE Linux could not mount it", "/", result.get("view_error"))
+        report.add("NOTE Linux could not mount it", "/", result.get("kernel_said") or result.get("view_error"))
         return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
     session = None
     try:
@@ -618,6 +634,9 @@ def compare(result, image) -> dict:
             compare_btrfs(session, report, result)
         else:
             compare_live(session, report, view, strict=result["ending"] != "cut")
+            if fs.hidden:
+                report.differences[:] = [d for d in report.differences if d[0] != "SILENT listed, not in Linux" or
+                                         not any(d[1] == h or d[1].startswith(h + "/") for h in fs.hidden)]
         said = [line for line in logged if "warning" in line or "note:" in line]
         if result["ending"] == "cut" and "replayed" in result and _views_differ(view, result["replayed"]):
             report.live["cut off, and the log holds newer files"] += 1

@@ -191,6 +191,7 @@ class Work:
         self.history = {}               # (dev, ino) -> [(sha256, size)] of the states a file was left in
         self.renames = []               # (when, old path, new path), a folder's too
         self.serial = 0
+        self.syncs = []                 # when everything written until then was sent to the disk
         self.subvolumes = []            # btrfs: paths
         self.gone_subvolumes = []
         self.epoch = 0                  # counts sync and remounts
@@ -620,6 +621,7 @@ class Work:
                 self.rng.choice(["zlib", "lzo", "zstd", ""]), check=False)
 
     def sync(self):
+        self.syncs.append(time.time_ns())
         os.sync()
         self.epoch += 1
 
@@ -682,8 +684,13 @@ def forget_caches():
         f.write("3")
 
 
-def make(fs, rng, disk, source=None):
+def make(fs, rng, disk, source=None, given=None):
     refused = []
+    if given:                           # a case that names its own mkfs command
+        fs.make(rng, disk, source)
+        command = given.replace("DISK", disk).replace("SOURCE", source or "")
+        run("sh", "-c", command)
+        return [[command]], {}, refused
     for _ in range(12):
         commands, facts = fs.make(rng, disk, source)
         for command in commands:
@@ -700,7 +707,8 @@ def views(fs, source, cut_copy, out):
     """What Linux sees read-only, and where the case was cut off, what it sees once the log is replayed."""
     forget_caches()
     try:
-        mount(source, RAW, fs.kernel_type, fs.raw_view if cut_copy else fs.view)
+        raw_copy = fs.raw_source(cut_copy, run) if cut_copy and hasattr(fs, "raw_source") else None
+        mount(raw_copy or source, RAW, fs.kernel_type, (fs.raw_view if cut_copy else fs.view) + ",loop" * bool(raw_copy))
         out["view_options"] = fs.raw_view if cut_copy else fs.view
         try:
             out["view"] = view(RAW)
@@ -708,6 +716,7 @@ def views(fs, source, cut_copy, out):
             umount(RAW)
     except RuntimeError as exc:
         out["view_error"] = str(exc)
+        out["kernel_said"] = run("dmesg", check=False).stdout.decode("utf-8", "replace").splitlines()[-6:]
     if fs.name == "btrfs" and "view" in out:        # the top level, when another subvolume is the default
         mount(source, RAW, fs.kernel_type, "subvolid=5," + out["view_options"])
         try:
@@ -736,6 +745,13 @@ def run_case(case):
     time.clock_settime(time.CLOCK_REALTIME, base + rng.random())
     if fs.module:
         run("modprobe", fs.module)
+    if hasattr(fs, "given"):            # made on the host: only looked at
+        out.update(ending="unmounted", deleted=[], names_gone=[], gone_subvolumes=[], renames=[], mkfs=["given.py"])
+        if hasattr(fs, "options"):
+            fs.view = fs.options(case["seed"])
+        views(fs, disk, None, out)
+        out["kernel_said"] = run("dmesg", check=False).stdout.decode("utf-8", "replace").splitlines()[-6:]
+        return out
     staging = None
     if fs.from_directory:               # the operations run on ext4 in memory, then its image is made
         staging = "/tmp/staging.img"
@@ -744,19 +760,22 @@ def run_case(case):
         run("mke2fs", "-F", "-q", "-t", "ext4", "-I", "256", staging)
         source, options, kind = staging, ["loop,noatime"], "ext4"
     else:
-        commands, out["facts"], out["mkfs_refused"] = make(fs, rng, disk)
+        commands, out["facts"], out["mkfs_refused"] = make(fs, rng, disk, None, case.get("mkfs"))
         out["mkfs"] = [" ".join(c) for c in commands]
         source, options, kind = fs.device(disk, run), fs.mount, fs.kernel_type
-    out["mounts"] = [rng.choice(options)]
+    out["mounts"] = [case.get("mount") or rng.choice(options)]
     mount(source, MNT, kind, out["mounts"][0])
     work = Work(fs, rng, MNT)
-    ending = "unmounted" if fs.from_directory or rng.random() < .7 else "cut"
+    ending = "unmounted" if fs.from_directory or rng.random() < .7 or not fs.can_cut else "cut"
     out["ending"] = case.get("ending") or ending
     failed = None
     try:
-        for _ in range(case.get("steps") or rng.choice([15, 60, 150, 300])):
+        for command in case.get("script", ()):          # a small case written by hand, in place of random operations
+            run("sh", "-c", command, cwd=MNT)
+        for _ in range(0 if "script" in case else case.get("steps") or rng.choice([15, 60, 150, 300])):
             work.step()
             if rng.random() < .015 and not work.held:
+                work.syncs.append(time.time_ns())
                 umount(MNT)
                 out["mounts"].append(rng.choice(options))
                 mount(source, MNT, kind, out["mounts"][-1])
@@ -773,7 +792,7 @@ def run_case(case):
         umount(MNT)
     copy = None
     if fs.from_directory:
-        commands, out["facts"], out["mkfs_refused"] = make(fs, rng, disk, os.fsdecode(MNT))
+        commands, out["facts"], out["mkfs_refused"] = make(fs, rng, disk, os.fsdecode(MNT), case.get("mkfs"))
         out["mkfs"] = [" ".join(c) for c in commands]
         finish()
         os.unlink(staging)
@@ -785,7 +804,7 @@ def run_case(case):
     if failed:
         raise RuntimeError(failed)
     out.update(deleted=work.deleted, names_gone=work.names_gone, gone_subvolumes=work.gone_subvolumes, renames=work.renames,
-               op_errors=work.errors)
+               op_errors=work.errors, syncs=work.syncs)
     views(fs, source, copy, out)
     fs.release(disk, run)
     if copy:

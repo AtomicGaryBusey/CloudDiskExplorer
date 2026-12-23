@@ -15,24 +15,38 @@ Nothing is mounted on the host, no root and no network are used, and the VM has 
 `linux-image`, `linux-modules` and `linux-modules-extra` of one kernel, `e2fsprogs`, `xfsprogs` (with `libinih1`,
 `libedit2`, `libbsd0`, `libmd0`, `liburcu8t64`), `btrfs-progs`, `squashfs-tools`, `erofs-utils`, `f2fs-tools`, `mtd-utils`,
 `nilfs-tools`, `reiserfsprogs` (with `libreiserfscore0t64`), `jfsutils`, `acl`, `attr`, `kmod`, `liblzo2-2` and
-`libdeflate0`. The root file system is the Docker image `python:3.12-slim` with those unpacked into it. About 1 GB.
+`libdeflate0`. `mkfs.cramfs` is copied from the host if it is there. The root file system is the Docker image `python:3.12-slim` with those unpacked into it. About 1 GB.
 
 ## Running
 
     python tests/linuxvm/run.py BUILD WORK ext4 xfs btrfs --seeds 0-99 --keep silent
     python tests/linuxvm/run.py BUILD WORK ext4 --seeds 17 --keep all
     python tests/linuxvm/run.py BUILD WORK --again               # the kept images again, after a fix: no VM
+    python tests/linuxvm/run.py BUILD WORK --cases FILE.json --keep all     # cases written by hand
+
+The file systems: `ext2`, `ext3`, `ext4`, `xfs`, `btrfs`, `squashfs`, `f2fs`, `erofs`, `reiserfs`, `jffs2` (as NOR
+flash), `jffs2-nand`, `jffs2-image` (mkfs.jffs2's), `cramfs`; and, only looked at, images `given.py` makes or takes from
+`tests/fixtures`: `cramfs-direct`, `ufs`, `qnx4`, `qnx6`. Not here: NILFS2, JFS, Minix and other types cdexp has no
+reader for. Linux 6.8's own faults and limits, which are not cdexp's: `qnx6` seeds 0 and 1 show the older of the two
+snapshots (seeds 2 and 3 have the newer in both places, and agree); SquashFS XZ images with some BCJ filters are not
+mounted; ReiserFS replays its log even read-only, so the harness wipes a copy's log to see the volume as it lies.
 
 A case is a file system's name and a seed (`ext4:17`). The seed gives the mkfs options, the operations, the clock and
 the ending, so the same case can be made again; where the kernel puts blocks can differ a little from run to run, so
 keep the image of a case worth looking at. 24 cases run in one boot, in a few seconds. `--keep` moves images to
 `WORK/kept` with Linux's view beside each as JSON. A kept image can be read with any `cdexp` command.
 
+A case written by hand (to find the least that shows a fault) is a list of
+`{"fs": "f2fs", "seed": 1000, "size": 104857600, "mkfs": "mkfs.f2fs -f -q DISK", "mount": "noatime",
+"script": ["echo hi > a", "sync", "rm a"], "ending": "unmounted"}`: the shell commands run in the new file system. `mkfs`
+of a type made from a folder has `SOURCE` too, and its script fills the folder; `ending` may be `cut`. Deleted files are
+not recorded there: look at what cdexp lists.
+
 Differences come in classes. `SILENT` is the worst: cdexp gave something else than Linux and said nothing. `LOUD`:
 cdexp said it could not, where Linux could. `NOTE`: a gap or a fact, not an error by itself.
 
 `python tests/linuxvm/mutants.py BUILD WORK` breaks the readers on purpose, one line at a time, and checks that the
-comparison sees each: run it after changing `compare.py`.
+comparison sees each: run it after changing `compare.py` (`--only TYPE ...` for some).
 
 ## How a case goes
 
@@ -71,3 +85,8 @@ options that mount it without replaying its log. Then:
 writes `tests/fixtures/kernel-NAME.img.xz` and `kernel-NAME.json.xz` (what Linux saw, with the image's SHA-256).
 `tests/test_linux_kernel.py` reads those without the VM. When a random case shows a fault, find the few operations that
 make it, add them to a recipe, and check that the comparison shows it before the reader is changed.
+
+  system with an analysis of its own needs a function in `compare.py`'s `DELETED`, as `ext_deleted` is, or rows for
+  `deleted_more.py` (F2FS, ReiserFS and JFFS2), which finds each row's file by its creation time or name;
+- `hidden`: the folders Linux keeps to itself; `raw_source()`: a copy to mount instead, where no option stops the replay;
+- an image no tool here makes: a class from `Given`, and a function in `given.py`.

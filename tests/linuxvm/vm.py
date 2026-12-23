@@ -38,7 +38,9 @@ def boot(build: Path, folder: Path, cases: list[dict], limit: int = LIMIT) -> di
             case["size"] = size_of(filesystems.FILESYSTEMS[case["fs"]], case["seed"])
         case["lun"] = lun
         with open(image, "wb") as f:
-            f.truncate(case["size"])
+            if hasattr(filesystems.FILESYSTEMS[case["fs"]], "given"):
+                f.write(filesystems.FILESYSTEMS[case["fs"]].image(case["seed"]))
+            f.truncate(max(case["size"], f.tell()))
         drives += ["-drive", f"file={image},format=raw,if=none,id=d{lun},cache=unsafe,discard=unmap",
                    "-device", f"scsi-hd,drive=d{lun},bus=scsi0.0,scsi-id=0,lun={lun}"]
     with tempfile.TemporaryDirectory(dir=folder, prefix="boot-") as tmp:
