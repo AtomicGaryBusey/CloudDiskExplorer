@@ -650,7 +650,8 @@ A ZIP is found from its end, so a file near the end of a disk with no partition 
 one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
 RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
 without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
-never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. On a disk with partitions or optical
+never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`.
+The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either. On a disk with partitions or optical
 trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a

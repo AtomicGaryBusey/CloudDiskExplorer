@@ -764,9 +764,12 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
-        from .archive.tail import tail_zip, volume_at_start
+        from .archive.tail import starts_a_zip_without_its_end, tail_zip, volume_at_start
 
         found = locate(SubFile(disk, 0, usable))
+        if found and found[0] == "zip" and starts_a_zip_without_its_end(SubFile(disk, 0, usable)) and \
+                (volume_at_start(SubFile(disk, 0, usable))[0] or table and _from_gpt(disk, table)):
+            found = None                                # a ZIP written over the start of a disk: its volumes are listed
         if found and found[0] in ("zip", "adf", "d64"):
             zipped = tail_zip(SubFile(disk, 0, usable))
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it

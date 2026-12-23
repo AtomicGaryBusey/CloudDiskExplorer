@@ -899,3 +899,43 @@ def test_damaged_records_are_looked_for_a_bounded_number_of_times(monkeypatch):
     data = _Counting(_local(b"x") + directory + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 9, 9, len(directory), 31, 0))
     fs = archive.open_archive(data, "zip")
     assert [m.stored for m in fs.members()] == ["x"] and len(asked) <= zip_reader.RECORDS_TRIED + 2
+
+
+@pytest.mark.parametrize("name,fs_type", (("linux-ext4.img.gz", "ext"), ("btrfs-plain.img.gz", "btrfs")))
+def test_a_cut_zip_over_the_start_of_a_file_system_does_not_hide_it(tmp_path, monkeypatch, name, fs_type):
+    """The first sectors of such a disk hold no part of the file system: a zip left there, or copied to the wrong
+    place, has no end record, and its headers are not what the disk holds."""
+    from pathlib import Path
+
+    from cdexp import disk as diskmod
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    zipped = _pyzip({"a.txt": _lines(40)})[:900]
+    image = tmp_path / "disk.img"
+    data = gzip.decompress((Path(__file__).parent / "fixtures" / name).read_bytes())
+    for start, wanted in ((data, fs_type), (bytes(len(data)), "archive")):
+        image.write_bytes(zipped + start[len(zipped):])
+        disk = cli.open_any(str(image))
+        try:
+            assert [v.fs_type for v in diskmod.volumes(disk)] == [wanted]
+        finally:
+            disk.close()
+
+
+def test_a_cut_zip_over_the_start_of_a_gpt_disk_does_not_hide_its_partitions(tmp_path):
+    """Sectors 0 and 1 gone, and the partitions named by the GPT copy at the end of the disk."""
+    from cdexp import disk as diskmod
+    from test_gptcheck import _gpt
+
+    gpt, zipped = _gpt(), _pyzip({"a.txt": _lines(40)})[:900]
+    image = tmp_path / "disk.img"
+    found = []
+    for start in (bytes(1024), zipped + bytes(1024 - len(zipped))):
+        image.write_bytes(start + gpt[1024:])
+        disk = cli.open_any(str(image))
+        try:
+            found.append([(v.label, v.offset, v.size) for v in diskmod.volumes(disk)])
+        finally:
+            disk.close()
+    assert found[0] == found[1] and found[1][0][1] > 0
