@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from dissect.btrfs import Btrfs
 from dissect.btrfs.exceptions import Error as _DissectBtrfsError
+from dissect.util.stream import AlignedStream
 
 from .names import escape_component
 
@@ -52,18 +53,24 @@ MAX_LINK = 4096               # a symlink target longer than this (a crafted ima
 MAX_EXTENT_BYTES = 128 * 1024
 
 
-def _decode_extent(original):
+def _decode_extent(original, whole=False):
+    """`whole`: for an extent with sectors of its own. One can decode to fewer bytes than its sectors hold, where the
+    file ended inside the last: Linux reads zeros after them. dissect.btrfs gave the next extent's data there."""
     def decode(buf: bytes, compression: int, encryption: int, sector_size: int) -> bytes:
         from dissect.btrfs.c_btrfs import c_btrfs
 
-        if encryption or compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD,
-                                             c_btrfs.BTRFS_COMPRESS_LZO):
+        if encryption:          # said before anything is decoded
+            raise NotImplementedError("Btrfs extent encryption is not supported")
+        if compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD,
+                               c_btrfs.BTRFS_COMPRESS_LZO):
             return original(buf, compression, encryption, sector_size)
         if compression == c_btrfs.BTRFS_COMPRESS_LZO:
             out = _lzo_extent(buf, sector_size)
         elif compression == c_btrfs.BTRFS_COMPRESS_ZLIB:
             engine = zlib.decompressobj()
             out = engine.decompress(buf, MAX_EXTENT_BYTES + 1)
+            if whole and len(out) <= MAX_EXTENT_BYTES and not engine.eof:
+                raise ValueError(f"a compressed extent cut short: its zlib data ends after {len(out)} bytes")
         else:
             from . import zstdframe
 
@@ -71,7 +78,7 @@ def _decode_extent(original):
         if len(out) > MAX_EXTENT_BYTES:
             raise ValueError(f"a compressed extent decodes to more than {MAX_EXTENT_BYTES} bytes, more than Btrfs "
                              f"stores in one: a damaged or crafted extent")
-        return out
+        return out.ljust(MAX_EXTENT_BYTES, b"\0") if whole else out
 
     decode.cdexp = True
     return decode
@@ -82,24 +89,27 @@ def _lzo_extent(buf: bytes, sector_size: int) -> bytes:
     then segments of a 4-byte length and their data, none crossing a sector's last 4 bytes; decoded segment by
     segment, no further than MAX_EXTENT_BYTES in all."""
     from dissect.btrfs.stream import _lzo_worst_compress
-    from dissect.util.compression import lzo
+
+    from . import lzodata
 
     if not 512 <= sector_size <= 65536:
         raise ValueError(f"a sector of {sector_size} bytes")
     data = io.BytesIO(buf)
-    data.read(4)                            # the total compressed size
+    total = int.from_bytes(data.read(4), "little")      # the compressed size, these 4 bytes in it
     limit = _lzo_worst_compress(sector_size)
     out = bytearray()
     while True:
         length = int.from_bytes(data.read(4), "little")
         if length == 0:
+            if data.tell() < total:
+                raise ValueError(f"a compressed extent cut short: its LZO data ends after {len(out)} bytes")
             break
         # The kernel compresses one sector into each segment, never longer than LZO's worst case for it. Refused
         # before decoding: dissect.util's native decoder does not stop at its buffer length (a 300-byte segment
         # asked for 100 bytes gave 4,096), so a long crafted segment could decode to far more.
         if length > limit:
             raise ValueError(f"an LZO segment of {length} bytes, longer than one sector compresses to ({limit})")
-        piece = lzo.decompress(data.read(length), False, limit)
+        piece = lzodata.decompress(data.read(length), limit)
         if len(piece) > sector_size:
             raise ValueError(f"an LZO segment decodes to {len(piece)} bytes, more than a sector ({sector_size})")
         out += piece
@@ -116,7 +126,7 @@ def _install_decoder() -> None:
 
     for module in (_stream_module, _btrfs_module):
         if not getattr(module.decode_extent, "cdexp", False):
-            module.decode_extent = _decode_extent(module.decode_extent)
+            module.decode_extent = _decode_extent(module.decode_extent, whole=module is _stream_module)
 
 
 _install_decoder()
@@ -137,8 +147,68 @@ def _walk_key(node) -> tuple:
     return getattr(getattr(node, "subvolume", None), "objectid", None), getattr(node, "inum", None)
 
 
+def _open_inode(fs, inode):
+    """dissect.btrfs's stream, but for a file whose first extent is inline and does not reach its end: dissect gives
+    the inline bytes alone, though the file was made longer after them. Linux reads zeros there, or the extents that
+    follow."""
+    from dissect.btrfs.c_btrfs import c_btrfs
+    from dissect.btrfs.stream import Extent, ExtentStream
+
+    stream = inode.open()
+    size = inode.size or 0
+    if not size or isinstance(stream, ExtentStream):
+        return stream
+    head = stream.read(MAX_EXTENT_BYTES)
+    if len(head) >= size:
+        stream.seek(0)
+        return stream
+    extents, at = [], 0
+    header = len(c_btrfs.btrfs_file_extent_item_inline)
+    for item, data in inode.subvolume.tree.cursor().iter(inode.inum, c_btrfs.BTRFS_EXTENT_DATA_KEY, 0,
+                                                         ignore_offset=True):
+        if c_btrfs.btrfs_file_extent_item_inline(data).type != c_btrfs.BTRFS_FILE_EXTENT_REG:
+            if item.key.offset == 0:        # what it holds, by its own count: less is damage, and stays short
+                ram = c_btrfs.btrfs_file_extent_item_inline(data).ram_bytes
+                if len(head) < min(ram, size) or len(data) <= header:
+                    stream.seek(0)
+                    return stream
+            continue                        # preallocated and not written: zeros
+        extent = c_btrfs.btrfs_file_extent_item_reg(data)
+        if item.key.offset < at:
+            raise ValueError(f"file extents that overlap at {item.key.offset}")
+        if item.key.offset > at:
+            extents.append(Extent(0, 0, 0, 0, 0, item.key.offset - at))
+        extents.append(Extent(extent.compression, extent.encryption, extent.disk_bytenr, extent.disk_num_bytes,
+                              extent.offset, extent.num_bytes))
+        at = item.key.offset + extent.num_bytes
+    if at < size:
+        extents.append(Extent(0, 0, 0, 0, 0, size - at))
+    return _InlineHead(head, ExtentStream(fs._logical_fh, extents, size, fs.sector_size), size)
+
+
+class _InlineHead(AlignedStream):
+    """A file's inline bytes, then what its other extents hold."""
+
+    def __init__(self, head: bytes, rest, size: int):
+        self._head, self._rest = head, rest
+        super().__init__(size)
+
+    def _read(self, offset: int, length: int) -> bytes:
+        self._rest.seek(offset)
+        data = self._rest.read(length)
+        head = self._head[offset:offset + length]
+        return head + data[len(head):]
+
+
 class BtrfsError(Exception):
     pass
+
+
+@dataclass
+class _NoSubvolume:
+    """What a folder's entry leads to when its subvolume does not open."""
+    oid: int
+    why: str
 
 
 @dataclass
@@ -172,7 +242,9 @@ def is_btrfs(fh: BinaryIO) -> bool:
 def _time(node, name: str) -> int | None:
     """dissect.btrfs's exact `<name>_ns`; its datetime goes through a float (dissect.util's from_unix_ns),
     which drops the nanoseconds and can lose a microsecond: 2024-05-06T07:08:09.123456789 came out .123457024."""
-    return getattr(node, f"{name}_ns")
+    value = getattr(node, f"{name}_ns")
+    # the seconds are signed on disk (__le64 of a time64_t), and dissect reads them as unsigned: 1969 was 2^64 s late
+    return value - (1 << 64) * 1_000_000_000 if value >= (1 << 63) * 1_000_000_000 else value
 
 
 class BtrfsFS:
@@ -359,14 +431,29 @@ class BtrfsFS:
         to it. False once MAX_ENTRIES is passed."""
         while stack:
             parent_path, node, depth, deleted = stack.pop()
+            children: list = []
             try:
-                children = list(node.iterdir())
-            except _READ_ERRORS as exc:
+                children.extend(self._children(node))
+            except _READ_ERRORS as exc:         # those before the damage are listed
                 self.unreadable[parent_path or "/"] = str(exc)
-                self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
-                continue
+                self.problems.append(f"{parent_path or '/'}: not listed{' whole' if children else ''} ({exc})")
             for name, child in children:
                 if name in (".", ".."):
+                    continue
+                if isinstance(child, _NoSubvolume):
+                    # Linux shows an empty folder for a subvolume that is gone (a snapshot keeps the entries of those
+                    # nested in its source). One that should be there and does not open is said.
+                    text = escape_component(name)
+                    path = f"{parent_path}/{text}"
+                    if self._holds(node, name, child.oid):
+                        self.unreadable[path] = child.why
+                        self.problems.append(f"{path}: subvolume {child.oid} not listed ({child.why})")
+                    self._ref += 1
+                    out.append(entry := Entry(path, text, "dir", 0, self._ref, deleted=deleted))
+                    self._by_ref[self._ref] = entry
+                    if self._ref > MAX_ENTRIES:
+                        self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+                        return False
                     continue
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
@@ -375,6 +462,12 @@ class BtrfsFS:
                 deleted_here = deleted if own == _walk_key(node)[0] else own in self.deleted_subvolumes
                 self._ref += 1
                 ref = self._ref
+                if own != _walk_key(node)[0] and not self._holds(node, name, own):
+                    # its times and owner are the subvolume's, not this empty folder's: Linux makes those up
+                    out.append(entry := Entry(path, text, "dir", 0, ref, deleted=deleted))
+                    self._by_ref[ref] = entry
+                    self._inodes[ref] = child
+                    continue
                 try:
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_time(child, "otime"), mtime=_time(child, "mtime"),
@@ -407,6 +500,47 @@ class BtrfsFS:
                         stack.append((path, child, depth + 1, deleted_here))
         return True
 
+    def _children(self, node):
+        """A folder's entries (name, inode), as INode.iterdir gives them, but for a subvolume that does not open: a
+        _NoSubvolume, where dissect.btrfs raised and the folder's other entries were lost with it."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        subvolume = getattr(node, "subvolume", None)
+        if subvolume is None or not node.is_dir():
+            yield from node.iterdir()
+            return
+        for _, data in subvolume.tree.cursor().iter(node.inum, c_btrfs.BTRFS_DIR_INDEX_KEY, 2, ignore_offset=True):
+            item = c_btrfs.btrfs_dir_item(data)
+            name, oid = item.name.decode(errors="surrogateescape"), item.location.objectid
+            if item.location.type == c_btrfs.BTRFS_INODE_ITEM_KEY:
+                yield name, subvolume.inode(oid, item.type, node)
+            elif item.location.type == c_btrfs.BTRFS_ROOT_ITEM_KEY:
+                try:
+                    child = self.fs.open_subvolume(oid, node).root
+                except _READ_ERRORS as exc:
+                    child = _NoSubvolume(oid, str(exc))
+                yield name, child
+            else:
+                raise NotImplementedError(f"an entry of an unknown type ({item.location.type}): {name!r}")
+
+    def _holds(self, node, name: str, oid: int) -> bool:
+        """Whether subvolume `oid` is in the folder `node` under `name`, by the root tree's ROOT_REF, as Linux asks
+        (fixup_tree_root_location). A snapshot copies the folder entries of the subvolumes nested in its source but
+        not the subvolumes: Linux shows an empty folder there, and the subvolume only where it really is."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        if getattr(self.fs, "_root_tree", None) is None:
+            return True
+        try:
+            _, data = self.fs._root_tree.find(_walk_key(node)[0], c_btrfs.BTRFS_ROOT_REF_KEY, oid)
+            ref = c_btrfs.btrfs_root_ref(bytes(data))
+        except KeyError:
+            return False
+        except _READ_ERRORS as exc:
+            self.problems.append(f"subvolume {oid}: its place was not checked ({exc})")
+            return True
+        return ref.dirid == node.inum and bytes(ref.name) == name.encode("utf-8", "surrogateescape")
+
     def entry(self, ref: int) -> Entry:
         if self._entries is None:
             self.entries()
@@ -426,7 +560,7 @@ class BtrfsFS:
         if inode is None:
             raise BtrfsError(f"no entry {entry.ref} in the Btrfs tree")
         try:
-            stream = inode.open()
+            stream = _open_inode(self.fs, inode)
         except _READ_ERRORS as exc:
             raise BtrfsError(str(exc)) from exc
         entry.runs = self._runs(stream)

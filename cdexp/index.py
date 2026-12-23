@@ -42,12 +42,15 @@ CREATE TABLE IF NOT EXISTS entries (
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
     ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
     fn_ctime INTEGER, fn_atime INTEGER,                              -- NTFS $FILE_NAME times
-    added INTEGER                -- APFS: when the name was put in its directory (date_added), ns since epoch
+    added INTEGER,               -- APFS: when the name was put in its directory (date_added), ns since epoch
+    exact TEXT                   -- JSON {column: "decimal"}: times and refs past 64 bits, exactly (rounded above)
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
 CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS entries_ref ON entries(ref);
+-- the few rows with values past 64 bits: whether an index has any (row_factory), and lookup_ref past 2^63
+CREATE INDEX IF NOT EXISTS entries_exact ON entries(id) WHERE exact IS NOT NULL;
 -- find's `name LIKE` (case-insensitive, as LIKE is): an exact name or a prefix from the index, not a scan of every
 -- entry; on the Windows 10 image's 268,816 entries an exact name took 353 ms, now under 1 ms (2026-12-19). Built once
 -- when an index made before it is opened (0.2 s there)
@@ -59,7 +62,7 @@ CREATE INDEX IF NOT EXISTS entries_name_nocase ON entries(name COLLATE NOCASE);
 
 ORPHAN_DIR = "/$Orphan"
 LOG_ONLY_DIR = "/$LogOnly"   # ReFS: names only in the metadata log, not yet in the checkpoint the tree is read from
-SCHEMA_VERSION = "21"  # 21: damaged NTFS MFT records counted, and what a record held before its damage kept (black-box finding 6); 20: a non-resident NTFS attribute header cut off by its record's end is no longer read as zeros (ntfsfix); 19: FAT 8.3 names lower only A-Z for the DIR_NTRes bits, as Windows does (fatfix); 18: ReFS names only in the metadata log, under /$LogOnly; 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "22"  # 22: times and refs past 64 bits kept exactly (`exact`); 21: damaged NTFS MFT records counted, and what a record held before its damage kept (black-box finding 6); 20: a non-resident NTFS attribute header cut off by its record's end is no longer read as zeros (ntfsfix); 19: FAT 8.3 names lower only A-Z for the DIR_NTRes bits, as Windows does (fatfix); 18: ReFS names only in the metadata log, under /$LogOnly; 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 # Shadow copies (LABEL@vssN) read by this version of vssfix. 2: libvshadow's zero-fill rule, block lists with gaps,
 # and forwarded blocks filed as libvshadow files them (CFReDS's NPS 2011 Drug Traffic image, 2026-10-21).
 VSS_READER = "2"
@@ -74,20 +77,33 @@ EXFAT_READER = "3"
 FAT_READER = "4"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
-UDF_READER = "2"                        # 2: such a name's note (`recovery_note`), pointing to udf-history
+# 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
+# file entry is damaged, and identifiers marked as a parent are listed (they were left out unsaid, or ended the listing)
+UDF_READER = "3"
 # JFFS2 volumes indexed by this version of jffs2.py. 1: deleted files whose inode nodes are left are listed with their
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
-JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes
+# 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
+# inodes were said to have no name left)
+JFFS2_READER = "4"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
-# deleted, QNX4's entries not in use) listed, with their notes.
-QNX_READER = "1"
+# deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
+# are listed (they were left out).
+QNX_READER = "2"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
-# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
-UNIX_READER = "2"
+# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
+# Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
+UNIX_READER = "3"
 UNIX_WALKED = ("ext", "xfs")
+# Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
+# before 1970, and what followed it
+BTRFS_READER = "1"
+# ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
+# its note (they were left out)
+FOLDER_READER = "1"
+FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
-RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)
+RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ)   # readers whose entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
@@ -121,8 +137,56 @@ _INT64 = (-(1 << 63), (1 << 63) - 1)
 
 def _fit_int64(value):
     if isinstance(value, int) and not _INT64[0] <= value <= _INT64[1]:
-        return str(value)
+        return float(value)         # rounded, so that sorting and ranges work; the exact value goes in `exact`
     return value
+
+
+_COLUMNS = ("path", "parent_path", "name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime",
+            "fn_btime", "fn_mtime", "link", "streams", "attributes", "reparse_tag", "ntfs", "fn_ctime", "fn_atime",
+            "added")
+_EXACT_AT = frozenset(i for i in range(len(_COLUMNS)) if 7 <= i <= 12 or i >= 18 or i == 5)
+
+
+def _exact_of(row: tuple) -> str | None:
+    """The `exact` column of a row to insert: its times and ref past SQLite's 64-bit INTEGER, as decimal text."""
+    exact = {_COLUMNS[i]: str(v) for i, v in enumerate(row)
+             if i in _EXACT_AT and isinstance(v, int) and not _INT64[0] <= v <= _INT64[1]}
+    return json.dumps(exact) if exact else None
+
+
+_WHERE_EXACT: dict = {}     # id(cursor.description) -> (that description, the `exact` column's position or None)
+
+
+def exact_row(cursor, values):
+    """The row factory of an index: sqlite3.Row, with a time or ref past 64 bits given back exactly from `exact`
+    (SQLite keeps it as a float, rounded: 9999-12-31T23:59:59 was read as 23:59:58.999986176, and two refs past
+    2^63 could read as one). A query that does not select `exact` gets the rounded values."""
+    description = cursor.description
+    known = _WHERE_EXACT.get(id(description))
+    if known is None or known[0] is not description:
+        names = [d[0] for d in description]
+        known = (description, names.index("exact") if "exact" in names else None,
+                 {n: i for i, n in enumerate(names)})
+        if len(_WHERE_EXACT) > 256:
+            _WHERE_EXACT.clear()
+        _WHERE_EXACT[id(description)] = known
+    at = known[1]
+    if at is not None and values[at] is not None:
+        values = list(values)
+        for column, text in json.loads(values[at]).items():
+            where = known[2].get(column)
+            if where is not None:
+                values[where] = int(text)
+    return sqlite3.Row(cursor, tuple(values))
+
+
+def row_factory(db) -> object:
+    """exact_row where the index holds a value past 64 bits, else sqlite3.Row (in C: no cost to other volumes)."""
+    try:
+        found = db.execute("SELECT 1 FROM entries WHERE exact IS NOT NULL LIMIT 1").fetchone()
+    except sqlite3.OperationalError:                # an index of an earlier schema, about to be rebuilt
+        found = None
+    return exact_row if found else sqlite3.Row
 
 
 def _join(parent: str, name: str) -> str:
@@ -190,7 +254,7 @@ class Index:
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
                                     "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader', 'unix_reader')"))
+                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'folder_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -203,8 +267,12 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") == "btrfs" and meta.get("btrfs_reader") != BTRFS_READER:
+            return False   # times before 1970 read 2^64 s late: built again (Btrfs volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
+            return False   # names beside a damaged one not listed: built again (these volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -297,7 +365,8 @@ class Index:
         # past SQLite's 64-bit integers no entry has the ref: not found, never an OverflowError (the engineering
         # review's D-802: @N with N past 2^63-1)
         if not -(1 << 63) <= ref < (1 << 63):
-            return None
+            return self.db.execute("SELECT * FROM entries WHERE exact IS NOT NULL AND json_extract(exact, '$.ref') = ? "
+                                   "ORDER BY deleted LIMIT 1", (str(ref),)).fetchone()
         return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
 
     def children(self, path: str, include_deleted: bool = True, limit: int | None = None, offset: int = 0):
@@ -370,22 +439,25 @@ class Index:
         # _build_optical: the engineering review's D-1004, 2026-12-15). Escaped here, where every build's rows pass,
         # as _walk already did for its own.
         # Times are ns since 1970 in SQLite's signed 64-bit INTEGER, which covers 1678-2262 only.
-        # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
-        # are stored exactly as decimal TEXT; readers accept both.
-        # A ref (an identifier: a crafted ReFS object ID packs past 2^63) is kept exactly as decimal TEXT, as a time
-        # is; a size that large is no file's and readers compare sizes as numbers, so it is stored as the largest
+        # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so an out-of-range value is stored
+        # rounded (a float: decimal text was turned into one by the column's INTEGER affinity anyway) and exactly in
+        # `exact`, which exact_row gives back.
+        # A ref (an identifier: a crafted ReFS object ID packs past 2^63) is kept so too, as a time is; a size that large is no file's and readers compare sizes as numbers, so it is stored as the largest
         # INTEGER, which every size cap refuses (NULL passed `(size or 0) > cap`: our commit security review of
         # 35f2091a), counted and said when the build ends. Either aborted the whole build (the engineering review's
         # D-502).
-        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 or i == 5
+        rows = raw = [(*row, *([None] * (21 - len(row)))) for row in rows]
+        rows = [tuple(_fit_int64(v) if i in _EXACT_AT
                       else self._size_in_range(v) if i == 4
                       else escape_lone_surrogates(v) if i in _NAME_COLUMNS and isinstance(v, str) else v
                       for i, v in enumerate(row)) for row in rows]
+        # a value past 64 bits is a float now, and no other column holds one: the check is in C for every row
+        rows = [(*fitted, _exact_of(row) if float in map(type, fitted) else None) for row, fitted in zip(raw, rows)]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime, added)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(*row, *([None] * (21 - len(row)))) for row in rows],
+            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime, added, exact)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
         )
 
     def _size_in_range(self, size):
@@ -406,6 +478,8 @@ class Index:
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
+        info["btrfs_reader"] = BTRFS_READER
+        info["folder_reader"] = FOLDER_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 
@@ -413,12 +487,12 @@ class Index:
         info["tool_libraries"] = json.dumps(build.libraries())
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
-        self.db.row_factory = sqlite3.Row
+        self.db.row_factory = row_factory(self.db)
 
 
 def open_index(path: Path) -> Index:
     index = Index(path)
-    index.db.row_factory = sqlite3.Row
+    index.db.row_factory = row_factory(index.db)
     return index
 
 
@@ -1420,8 +1494,9 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         # (deleted ones are not readable)
         streams = {st.name: st.size for st in getattr(e, "streams", ()) if not st.deleted}
         deleted = bool(getattr(e, "deleted", False))
-        # a deleted entry's note (JFFS2: what it was read from), in the extra column as `recovery_note`
-        note = getattr(e, "note", None) if deleted and volume.fs_type in RECOVERY_NOTE_FS else None
+        # an entry's note (a deleted one: what it was read from; a live one: what is damaged or odd in it), in the
+        # extra column as `recovery_note`
+        note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
         extra = {"recovery_note": note} if note else {}
         history = getattr(e, "attribute_history", None)    # JFFS2: extended attributes since removed or replaced
         if history:
@@ -1548,7 +1623,8 @@ def _fat_offset(fs, runs, position: int) -> int | None:
 
 
 def _unix_of(node) -> tuple[int, int, int] | None:
-    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None."""
+    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None. Raises
+    the reader's error for an inode that cannot be read."""
     raw = getattr(node, "inode", None)
     try:
         if hasattr(raw, "i_mode"):
@@ -1564,6 +1640,7 @@ def _unix_of(node) -> tuple[int, int, int] | None:
 def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
+    inodes_unread, first_unread = 0, None
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
@@ -1575,11 +1652,15 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         children = unreadable.list(path, lambda: list(_children(node)))
         if children is None:
             continue
+        if damage := getattr(node, "cdexp_damage", None):       # ext: some of its blocks could not be read (extfix)
+            unreadable.record(path, ValueError("; ".join(damage[:3]) + (f"; {len(damage) - 3} more"
+                                                                         if len(damage) > 3 else "")), "in part: ")
         for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
-            if any("\udc80" <= c <= "\udcff" for c in name) and isinstance(getattr(child, "inum", None), int):
-                name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+            by_inode = isinstance(getattr(child, "inum", None), int)
+            if by_inode:
+                name = _bytes_shown(name)
             # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
             name = clean(escape_lone_surrogates(name))
             child_path, parent_path = clean.place(path, name)
@@ -1587,11 +1668,20 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             link = None
             if kind == "symlink":
                 try:
-                    link = child.link
+                    link = _bytes_shown(child.link) if by_inode else child.link    # as the name it leads to is
                 except Exception:
                     pass
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
-            unix = unix_of(child) if unix_of else None
+            unix = None
+            if unix_of:
+                try:
+                    unix = retry_remote(lambda: unix_of(child), lambda exc, wait: log(
+                        f"  reading {child_path}'s inode failed on a remote read ({exc}); trying again in {wait} s"))
+                except Exception as exc:        # one file's inode, never a reason to lose the volume's other files
+                    if _remote_failure(exc):
+                        raise
+                    first_unread = first_unread or f"{child_path}: {exc}"
+                    inodes_unread += 1
             rows.append((
                 child_path, parent_path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
@@ -1625,7 +1715,18 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+    if inodes_unread:
+        log(f"warning: the inodes of {inodes_unread} entries could not be read (damage, or changes that are only in the "
+            f"file system's log): they are listed by name, with no size, times or contents (e.g. {first_unread})")
+    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops,
+                                                "unreadable_inodes": inodes_unread}))
+
+
+def _bytes_shown(text: str) -> str:
+    """Bytes that are not UTF-8 (surrogate escapes) as \\xNN."""
+    if not any("\udc80" <= c <= "\udcff" for c in text):
+        return text
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def _is_fat(node) -> bool:

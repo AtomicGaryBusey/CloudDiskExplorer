@@ -219,6 +219,10 @@ A folder is loaded 10,000 entries at a time. When it holds more, a banner says s
 the next 10,000. Sorting and the name filter apply to the entries loaded so far; search the volume to find a
 name among the rest.
 
+With a keyboard, the arrow keys move through the tree and expand and collapse it, and **Enter** does what a click on
+the item does: a disk's overview or a volume's folder opens in a tab, and a locked volume asks to be unlocked.
+**Shift+F10** opens the item's menu.
+
 | Action | Mouse | Keyboard |
 |---|---|---|
 | Select | Click | Up, Down, Page Up, Page Down, Home, End |
@@ -648,7 +652,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Search index… | `search-index`: paths, `--store`, `--grep`, `--text` | CSV, JSON |
 | Windows artifacts ▸ Mail stores… | `mail`: paths, `--bodies` | CSV, JSON |
 | Linux ▸ Login records…, Text logs… | `logins`: paths; `text-logs`: paths, `--grep`, `--after`, `--before` | CSV, JSON |
-| (API only: no menu entry yet) | [`systemd-journal`](cli.md#systemd-journal), its options as there | CSV, JSON |
+| Linux ▸ systemd journal… | [`systemd-journal`](cli.md#systemd-journal): paths, `--unit`, `--grep`, `--after`, `--before`, `--limit`, `--fields` | CSV, JSON |
 | Linux ▸ XFS deleted files… (XFS) | `xfs-deleted` (reading for type and SHA-256, or `--no-hash`) | CSV, JSON |
 | Linux ▸ Deleted inodes…, ext journal… (ext) | `ext-deleted` (reading for type and SHA-256, or `--no-hash`), `ext-journal` | CSV, JSON |
 | Any volume ▸ Document metadata… | `doc-meta`: paths, `--by-content`, `--recovered` | CSV, JSON |

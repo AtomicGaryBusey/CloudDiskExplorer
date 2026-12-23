@@ -55,8 +55,6 @@ In the GUI, the main window works with the keyboard, but for the limitations bel
 - **Zoom and narrow windows:** under 1000 CSS pixels wide the GUI shows one pane at a time, with buttons to move
   between them, so that at 400% zoom of a 1280-pixel window only the file list and tables scroll sideways. In a short
   window the page scrolls down, and only a few rows of the file list show at a time.
-- **The Explorer tree with a keyboard:** Enter on a disk or a volume opens it in the tree but not in a tab. Use its
-  menu (Shift+F10): **Open overview** on a disk, **Open in new tab** on a volume.
 - **Dragging:** widening a column by pointer needs a drag. The keyboard can do it instead.
 - **The page's title** stays "Cloud Disk Explorer" whatever is open. This is on purpose: browsers keep titles in their
   history, and the names of disks and folders can be evidence.

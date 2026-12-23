@@ -37,7 +37,8 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
-from .names import escape_component
+from . import bounded
+from .names import entry_name, escape_component
 
 MAGIC = 0xF2F52010
 SB_AT = (0x400, 0x1400)
@@ -63,6 +64,7 @@ DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
 NOKEY_BYTES = 149                           # fscrypt_nokey_name: the encrypted name's bytes kept whole, up to this
 MAX_NODES = 5_000_000
 MAX_ENTRIES = 10_000_000
+MAX_RUNS = 8_000_000                        # runs kept for a listing, near 1 GB of them: files in pieces of 32 KiB on 256 GB
 MAX_FILE_BLOCKS = 1 << 32                   # 16 TiB of 4 KiB blocks (F2FS's own limit is near 4 TiB)
 
 
@@ -87,6 +89,7 @@ class Entry:
     uid: int | None = None
     gid: int | None = None
     links: int | None = None
+    note: str | None = None        # what is damaged or odd in it
 
 
 def _crc(data: bytes) -> int:
@@ -142,7 +145,8 @@ class F2fsFS:
         self.block_size = BLOCK
         self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         self.blocks_per_seg = 1 << sb["log_blocks_per_seg"]
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
+        self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
@@ -442,19 +446,26 @@ class F2fsFS:
     @staticmethod
     def _dentries(area: bytes, slots: int, bitmap_at: int, entries_at: int, names_at: int):
         i = 0
+        broken = False
         while i < slots:
             if not area[bitmap_at + (i >> 3)] & (1 << (i & 7)):     # the dentry bitmap is little-endian bits
-                i += 1
+                i, broken = i + 1, False
                 continue
             hash_, ino, length, kind = struct.unpack_from("<IIHB", area, entries_at + DENTRY_SIZE * i)
             if length == 0 or i + -(-length // SLOT_LEN) > slots:
-                i += 1
+                # in use, and its name's length is not one a name there can have: listed without its name. The slots
+                # after it that say so too are the rest of its name
+                if not broken and ino:
+                    yield b"", ino, kind, hash_
+                i, broken = i + 1, True
                 continue
+            broken = False
             yield area[names_at + SLOT_LEN * i:names_at + SLOT_LEN * i + length], ino, kind, hash_
             i += -(-length // SLOT_LEN)
 
-    def children(self, nid: int) -> list[tuple[bytes, int, int, int]]:
-        """(name, inode, type, dentry hash) of each entry in a folder."""
+    def children(self, nid: int, path: str | None = None) -> list[tuple[bytes, int, int, int]]:
+        """(name, inode, type, dentry hash) of each entry in a folder. With its `path`, for the listing: a block that
+        other folders name over and over is read only so many times (bounded.Blocks)."""
         ino = self.inode(nid)
         out = []
         if ino["inline"] & INLINE_DENTRY:
@@ -467,6 +478,10 @@ class F2fsFS:
             return out
         for _, length, at, _ in self._pieces(nid, ino["size"]):
             for block_at in range(at, at + length, BLOCK) if at is not None else ():
+                if path is not None and not self._blocks.take(block_at // BLOCK, path):
+                    if self._blocks.spent:
+                        raise F2fsError("it is made of blocks named over a million times: not gone through")
+                    continue
                 self.fh.seek(block_at)
                 area = self.fh.read(BLOCK)
                 if len(area) == BLOCK:
@@ -484,12 +499,25 @@ class F2fsFS:
             raise F2fsError(f"the root folder (inode {root}) not read: {exc}") from None
         self.root_entry.mtime, self.root_entry.ctime = info["mtime"], info["ctime"]
         self.root_entry.atime, self.root_entry.attributes = info["atime"], info["mode"]
-        stack, walked = [("/", root)], {root}
-        encrypted = 0
+        paths = bounded.Paths()
+        self._list(out, paths, [("/", root, root)])
+        for said in self._blocks.notes() + paths.notes():
+            self.problems.always(said)
+        self._entries = out
+        return out
+
+    def _list(self, out: list[Entry], paths: bounded.Paths, stack: list) -> None:
+        walked: dict[int, str] = {}
+        shared: dict = {}                    # what the names of one inode share: its runs and link, built once
+        room, unmapped, encrypted = MAX_RUNS, 0, 0
         while stack:
-            path, nid = stack.pop()
+            path, nid, above = stack.pop()
+            if nid in walked:
+                self.problems.append(f"{path}: the same folder as {walked[nid]}: its names are listed there only")
+                continue
+            walked[nid] = path
             try:
-                found = self.children(nid)
+                found = self.children(nid, path)
             except F2fsError as exc:
                 self.unreadable[path] = str(exc)
                 self.problems.append(f"{path}: not read ({exc})")
@@ -498,18 +526,27 @@ class F2fsFS:
                 sealed = self.inode(nid)["encrypted"]       # its entries' names are encrypted
             except F2fsError:
                 sealed = False
+            named: set[str] = set()
             for name, child, _kind, hash_ in found:
-                if name in (b".", b".."):
+                if name == b"." and child == nid or name == b".." and child == above:
                     continue
-                if sealed:
+                if sealed and name:
                     name = nokey_name(name, hash_).encode()
                 if len(out) >= MAX_ENTRIES:
-                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
-                    self._entries = out
-                    return out
-                text = escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
-                                        .decode("utf-8", "backslashreplace"))
+                    self.problems.always(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                    stack.clear()
+                    break
+                text, odd = entry_name(name.decode("utf-8", "backslashreplace"))
+                notes = [odd] if name else ["its name's length is damaged: the name is not known"]
+                if text in named and name:
+                    notes.append("another entry of this folder has the same name")
+                named.add(text)
                 child_path = f"/{text}" if path == "/" else f"{path}/{text}"
+                if not paths.take(child_path):
+                    continue
+                note = "; ".join(filter(None, notes)) or None
+                if note:
+                    self.problems.append(f"{child_path}: {note}")
                 try:
                     info = self.inode(child)
                 except F2fsError as exc:
@@ -518,36 +555,44 @@ class F2fsFS:
                 mode = info["mode"] if info else None
                 kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
                         if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
-                entry = Entry(child_path, text, kind, 0 if kind == "dir" or not info else info["size"], child)
+                entry = Entry(child_path, text, kind, 0 if kind == "dir" or not info else info["size"], child, note=note)
                 if info:
                     encrypted += info["encrypted"]
                     entry.mtime, entry.ctime, entry.atime, entry.btime = (info["mtime"], info["ctime"],
                                                                           info["atime"], info["btime"])
                     entry.attributes, entry.uid, entry.gid, entry.links = (mode, info["uid"], info["gid"],
                                                                            info["links"])
-                    try:
-                        if kind in ("file", "symlink"):
-                            entry.runs = self._runs(child, entry.size)
-                        if kind == "symlink" and info["encrypted"]:
-                            # fscrypt_symlink_data: the encrypted target's length, then the target
-                            stored = self._read(child, entry.size, 4096)
-                            length = struct.unpack_from("<H", stored)[0] if len(stored) >= 2 else 0
-                            entry.link = nokey_name(stored[2:2 + length], 0)
-                        elif kind == "symlink":
-                            entry.link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
-                    except F2fsError as exc:
-                        self.problems.append(f"{child_path}: its data not mapped ({exc})")
+                    if kind in ("file", "symlink"):
+                        if child not in shared:
+                            runs, link = [], None
+                            try:
+                                runs = self._runs(child, entry.size)
+                                if len(runs) > room:
+                                    runs, unmapped = [], unmapped + 1
+                                room -= len(runs)
+                                if kind == "symlink" and info["encrypted"]:
+                                    # fscrypt_symlink_data: the encrypted target's length, then the target
+                                    stored = self._read(child, entry.size, 4096)
+                                    length = struct.unpack_from("<H", stored)[0] if len(stored) >= 2 else 0
+                                    link = nokey_name(stored[2:2 + length], 0)
+                                elif kind == "symlink":
+                                    link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                            except F2fsError as exc:
+                                self.problems.append(f"{child_path}: its data not mapped ({exc})")
+                            shared[child] = runs, link
+                        entry.runs, entry.link = shared[child]
                 out.append(entry)
                 self._by_ref[entry.ref] = entry
-                if kind == "dir" and child not in walked:
-                    walked.add(child)
-                    stack.append((child_path, child))
+                if kind == "dir":
+                    # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
+                    stack.insert(0 if note else len(stack), (child_path, child, nid))
+        if unmapped:
+            self.problems.always(f"{unmapped} file(s) are listed without the place of their data: the volume's files are "
+                                 f"in more than {MAX_RUNS} pieces. Their contents are read when opened")
         if encrypted:
-            self.problems.append(f"{encrypted} inode(s) are fscrypt-encrypted: names in encrypted folders and "
+            self.problems.always(f"{encrypted} inode(s) are fscrypt-encrypted: names in encrypted folders and "
                                  f"symlink targets are shown as Linux shows them without the key (no-key names); "
                                  f"contents are listed as stored, encrypted")
-        self._entries = out
-        return out
 
     def entry(self, ref: int) -> Entry:
         self.entries()

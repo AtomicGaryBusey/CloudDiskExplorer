@@ -14,7 +14,7 @@ import json
 import re
 import struct
 import time
-from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, clock_unknown, clock_windows, evtx_pairs, measured_note)
+from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, evtx_pairs)
 
 
 def _dhcp_adapter(adapters: list, ns: int) -> str:
@@ -885,6 +885,13 @@ def run_browser_history(session, opts, log) -> Result:
                 deleted += 1
                 continue
             found.setdefault(row["path"], row)
+    named = [p.strip("/").casefold() for p in opts.path or ()]
+    tors, more_tors, tor_error = [], False, None
+    try:
+        tors, more_tors = browsers.tor_browsers(index, None if not named else lambda path: any(
+            not n or (path.strip("/").casefold() + "/").startswith(n + "/") for n in named))
+    except Exception as exc:            # what they say is an extra: the histories are read whatever it does
+        tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(str(exc))[:200]}"
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
 
@@ -932,6 +939,9 @@ def run_browser_history(session, opts, log) -> Result:
     once = bool(getattr(opts, "search_once", False))
     # each IE visit once: the copies marked same_as left out, counted (the MCP server's round r1216: no switch for it)
     visits_once = bool(getattr(opts, "visits_once", False))
+    # visits to advertising and measuring hosts left out when asked, each domain's counted; never a search or a download
+    no_ad_hosts = bool(getattr(opts, "no_ad_hosts", False))
+    ad_hosts: Counter = Counter()
     merged = {"searches": 0, "kept": 0, "copies": 0, "copies_out": 0}
     # one row for each search made, unless every URL's is asked for (or search_once's one per terms)
     by_search = not once and not getattr(opts, "search_urls", False)
@@ -1150,6 +1160,11 @@ def run_browser_history(session, opts, log) -> Result:
                 if visits_once and same_as:
                     merged["copies_out"] += 1
                     continue
+                if no_ad_hosts and e.kind in ("visit", "host"):
+                    ad = browsers.ad_domain(browsers.host_of(e.url))
+                    if ad:
+                        ad_hosts[ad] += 1
+                        continue
                 if id(e) in folded:
                     continue
                 if by_search and e.kind == "search" and kind == "index.dat":
@@ -1200,6 +1215,14 @@ def run_browser_history(session, opts, log) -> Result:
                 f"those visits, and last_time is its last visit. --search-urls (search_urls) lists every URL's row"
                 + (f"; {search_rows['past']} row(s) past the first {websearch.MAX_SEARCHES_HELD} held at once are listed "
                    f"one by one" if search_rows["past"] else ""))
+        if no_ad_hosts:
+            result.summary["ad_hosts_left_out"] = dict(ad_hosts.most_common())
+            result.notes.append(
+                f"no_ad_hosts: {sum(ad_hosts.values())} visit(s) to advertising and measuring hosts left out"
+                + (" (" + ", ".join(f"{n} {d}" for d, n in ad_hosts.most_common()) + ")" if ad_hosts else "")
+                + f": hosts under {len(browsers.AD_DOMAINS)} domains cdexp lists, so others are still here; searches "
+                  f"and downloads are always given. A visit to one can still matter: a click on an advertisement goes "
+                  f"through one, and says when a page was open")
         if once:
             result.summary["searches_merged"] = merged["searches"] - merged["kept"] + merged["copies"]
             result.notes.append(f"search_once: {merged['searches']} search row(s) read as {merged['kept']}, one per "
@@ -1229,6 +1252,13 @@ def run_browser_history(session, opts, log) -> Result:
                                 f"names that file or container. Keep the rows with no same_as to count each visit once"
                                 + (f"; visits_once: {merged['copies_out']} of them left out" if visits_once else
                                    " (visits_once leaves them out)"))
+        if tor_error:
+            result.notes.append(tor_error)
+        if tors:
+            result.summary["tor_browsers"] = tors
+            result.notes.extend(cli._printable(browsers.tor_said(t)) for t in tors)
+            if more_tors:
+                result.notes.append(f"more than {browsers.MAX_TOR} Tor Browser folders: the rest not looked at")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
         if other_index:
@@ -1242,29 +1272,23 @@ def run_browser_history(session, opts, log) -> Result:
     if getattr(opts, "clock_corrected", False):
         # the times a browser wrote while Windows' clock was wrong, as timeline --clock-corrected does them; the
         # recorded time stays in its column, the corrected one beside it (the MCP server's eval round r1204)
-        if session.volume.fs_type != "ntfs":
-            raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-        estimates: list = []
         clock_notes: list = []
-        windows = clock_windows(session, log, estimates, notes=clock_notes)
-        unknown = clock_unknown(windows)
-        measured = _ops.measured_session(session, log)
+        clock = _ops.clock_known(session, log, notes=clock_notes)
         columns = BROWSER_COLUMNS + _ops.CORRECTED_COLUMNS
         tally = collections.Counter()
 
         def source():
             for r in rows():
-                fixed, note, offered = _ops.clock_checked(r, ("time", "end_time", "last_time"), windows, unknown,
-                                                          measured, estimates, tally)
+                fixed, note, offered = _ops.clock_checked(r, ("time", "end_time", "last_time"), clock, tally)
                 r["time_corrected"], r["clock_note"], r["time_estimated"] = _microseconds(fixed), note, offered
                 yield r
             result.summary["clock_corrected"] = dict(tally)
             result.notes.extend(clock_notes)
             result.notes.append(
-                f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
+                f"--clock-corrected: {len(clock.windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
                 f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran "
                 f"the same stretch twice, {tally['not known']} outside every such stretch said to be on a clock not "
-                f"known; time keeps what the browser recorded, time_corrected the corrected time "
+                f"known{_ops.outside_said(tally)}; time keeps what the browser recorded, time_corrected the corrected time "
                 f"and clock_note each correction. A time the browser took from elsewhere (a visit synced from "
                 f"another device) is corrected too: read it against the profile's sync state")
 

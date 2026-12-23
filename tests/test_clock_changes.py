@@ -956,8 +956,8 @@ def test_one_row_per_session_with_its_offset_or_the_others_as_an_estimate(monkey
         return event(n, "Microsoft-Windows-Kernel-General", 1, new, {"OldTime": old, "NewTime": new})
     logs = {"/Windows/System32/winevt/Logs/System.evtx": [
         event(1, "EventLog", 6005, at(2, 19)), set_back(2, 2, 20, 10_798),
-        event(3, "EventLog", 6005, at(9, 19)), set_back(4, 9, 20, 10_800),
-        event(5, "EventLog", 6005, at(5, 23))]}
+        event(3, "EventLog", 6005, at(5, 23)),
+        event(4, "EventLog", 6005, at(9, 19)), set_back(5, 9, 20, 10_800)]}
     logs["/Windows/System32/winevt/Logs/System.evtx"].sort(key=lambda r: r.record)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
@@ -1074,7 +1074,8 @@ def test_a_time_in_a_session_with_an_estimate_gets_it_offered():
     "not known", while clock-changes' summary.sessions estimated them from the other sessions. The estimate is offered,
     labelled as one, never applied; a corrected session, one with no estimate, and a time outside every session get
     none."""
-    sessions = [{"boot": "2021-04-29T10:00:00Z", "until": "2021-04-29T20:00:00Z", "corrections": [{"seconds": 7198}],
+    sessions = [{"boot": "2021-04-29T10:00:00Z", "until": "2021-04-29T20:00:00Z", "corrections": [
+                    {"seconds": 7198, "at": "2021-04-29T10:00:00Z", "clock_was": "fast", "by": "a change"}],
                  "estimate": "about 1 s fast"},          # measured: its correction rules, an estimate never shown
                 {"boot": "2021-04-30T01:00:00Z", "until": "2021-04-30T05:00:00Z", "corrections": [],
                  "estimate": "about 7198 s fast, as 3 of the 4 corrected sessions were at their boot: an estimate"},
@@ -1093,7 +1094,9 @@ def test_a_time_in_a_session_with_an_estimate_gets_it_offered():
 
     sessions[1]["estimate_seconds"], sessions[0]["estimate_seconds"] = 7198, 1
     offered = lambda time, measured=None: ops.clock_checked(        # noqa: E731
-        {"time": time}, ("time",), [], "not known here", measured, sessions, Counter())
+        {"time": time}, ("time",), types.SimpleNamespace(
+            windows=[], unknown="not known here", measured=measured, estimates=ops.Estimates(sessions), slow=[],
+            after=ops.SetClocks([])), Counter())
     assert offered("2021-04-30T01:12:04.5Z")[0] is None
     assert offered("2021-04-30T01:12:04.5Z")[2] == "2021-04-29T23:12:06Z"
     for time in ("2021-04-29T12:00:00Z", "2021-04-30T06:00:00Z", "2021-04-28T06:00:00Z", None, "(out of range)"):
@@ -1552,7 +1555,8 @@ def test_timeline_counts_each_inferred_stretch_apart(monkeypatch):
     windows = [{"since": start + k * 86400 * second, "old": start + (k * 86400 + 3600) * second, "error": 3600 * second,
                 "record": None, "again": None, "log": "System.evtx", "inferred": True, "doubt": k == 1,
                 "both": (start + k * 86400 * second, start + (k * 86400 + 3600) * second)} for k in (0, 1)]
-    monkeypatch.setattr("cdexp.analyses.casework.clock_windows", lambda session, log, notes=None: windows)
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    monkeypatch.setattr(ops, "clock_windows", lambda session, log, found, changes=None, notes=None: windows)
     inside = start + 60 * second
     row = {"path": "/a", "deleted": 0, "kind": "file", "ref": 5, "size": 1, "atime": inside, "mtime": inside,
            "ctime": inside, "btime": inside + 86400 * second, "fn_atime": None, "fn_mtime": None, "fn_ctime": None,
@@ -1621,3 +1625,258 @@ def test_clock_changes_gives_the_guest_clock_with_the_times_it_stands_for(monkey
         raise SystemExit("gone")
     monkeypatch.setattr(cli, "outer_modified", failing)
     assert run("e", records) == (None, ["guest clock: not read: gone"])
+
+
+def _stepped(monkeypatch, folder, more=()):
+    """A log in the order a machine writes it: booted 2 h fast and set right, restarted (nothing to correct), booted 2 h
+    fast and set right; then `more`. All times 2012-07; its Security log has a start and no change."""
+    kernel, plain = "Microsoft-Windows-Kernel-General", "Service Control Manager"
+    folder.mkdir()
+    records = [("EventLog", 6005, _july(2, 19)), (kernel, 12, _july(2, 18, 59)), (plain, 7036, _july(2, 19, 1)),
+               (kernel, 1, _july(2, 17, 2), {"OldTime": _july(2, 19, 2), "NewTime": _july(2, 17, 2)}),
+               (plain, 7036, _july(2, 18)),
+               ("EventLog", 6005, _july(2, 18, 10)), (kernel, 12, _july(2, 18, 10)), (plain, 7036, _july(2, 18, 40)),
+               ("EventLog", 6005, _july(4, 19)), (kernel, 12, _july(4, 19)),
+               (kernel, 1, _july(4, 17, 2), {"OldTime": _july(4, 19, 2), "NewTime": _july(4, 17, 2)}),
+               (plain, 7036, _july(4, 20)), *more]
+    audit = [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4608, _july(2, 19))]
+    return _clock_session(monkeypatch, folder, {
+        "System": [_clock_record(n, *record) for n, record in enumerate(records, 1)], "Security": audit})
+
+
+def _july(day, hour, minute=0):
+    return datetime.datetime(2012, 7, day, hour, minute, tzinfo=UTC)
+
+
+def _checked(session, *times):
+    result = ops.run_clock_changes(session, types.SimpleNamespace(check_times=list(times)), lambda m: None)
+    list(result.rows)
+    return result.summary["checked_times"], result
+
+
+def test_an_estimate_that_would_run_time_backwards_is_not_offered(monkeypatch, tmp_path):
+    """Found 2026-12-23 on the Windows 10 image: each of its four sessions with no correction logged was "estimated
+    7198 s fast", by the sessions a correction set right, though each booted seconds after a clock already set right:
+    two hours less put its boot before the shutdown it followed. Such a session gets the bound the log does give."""
+    session = _stepped(monkeypatch, tmp_path / "a")
+    (inside,), result = _checked(session, "2012-07-02T18:30:00Z")
+    restarted = next(s for s in result.summary["sessions"] if s["boot"].startswith("2012-07-02T18:10"))
+    assert "estimate" not in restarted and "estimate_seconds" not in restarted
+    assert restarted["most_fast_seconds"] == 600 and restarted["set_clock_read"].startswith("2012-07-02T18:00:00")
+    assert restarted["verdict"] == "unknown: no correction logged, at most 600 s fast by the clock set before it"
+    assert inside["verdict"] == "not_known" and inside["estimated"] is None
+    assert "at most 600 s fast: the session from its boot at 2012-07-02T18:10:00" in inside["note"]
+    # one booted days later can be off as the others were: estimated still, and to within what
+    later = _stepped(monkeypatch, tmp_path / "b", [("EventLog", 6005, _july(6, 19)),
+                                                   ("Service Control Manager", 7036, _july(6, 21))])
+    (after, ), result = _checked(later, "2012-07-06T20:00:00Z")
+    assert after["verdict"] == "estimated" and after["estimated"] == "2012-07-06T18:00:00Z" and after["corrected"] is None
+    last = result.summary["sessions"][-1]
+    assert last["estimate_seconds"] == 7200 and last["estimate_within_seconds"] == 1
+    assert "(to within 1 s)" in last["estimate"]
+    assert any(n.startswith("checked: ") and "2012-07-06T18:00:00Z by an estimate" in n for n in result.notes)
+    # the boot itself before what a set clock had read: slow, whatever the others were
+    back = _stepped(monkeypatch, tmp_path / "c", [("EventLog", 6005, _july(3, 12))])
+    result = ops.run_clock_changes(back, None, lambda m: None)
+    list(result.rows)
+    row = next(s for s in result.summary["sessions"] if s["boot"].startswith("2012-07-03"))
+    assert row["most_fast_seconds"] == -32 * 3600 and f"at least {32 * 3600} s slow" in row["verdict"]
+
+
+def test_a_time_after_its_sessions_correction_is_said_so(monkeypatch, tmp_path):
+    """The MCP server's evaluation rounds: the session table said "then corrected" and a check of a time after the
+    correction said "not_known", in one output. The two now agree, and where they cannot the check says why."""
+    session = _stepped(monkeypatch, tmp_path / "a")
+    asked = ["2012-07-02T17:30:00Z", "2012-07-02T19:01:00Z", "2012-07-04T19:30:00Z", "2012-07-05T12:00:00Z",
+             "2012-07-09T00:00:00Z", "2012-07-03T12:00:00Z"]
+    checked, _ = _checked(session, *asked)
+    assert [c["verdict"] for c in checked] == ["after_correction", "corrected", "after_correction", "after_correction",
+                                               "not_known", "not_known"]
+    assert "(record 4) set back 7200 s to 2012-07-02T17:02" in checked[0]["note"]
+    assert "to its last record, 2012-07-02T18:00:00.0000000Z, then the next boot" in checked[0]["note"]
+    assert "the log's end" in checked[2]["note"]
+    assert all(c["corrected"] is None for c in checked if c["verdict"] != "corrected")
+    # a row's note is the check's
+    session.source = "/plain.E01"
+    done = types.SimpleNamespace(summary={}, notes=[])
+    rows = list(ops.clock_corrected(session, [{"t": t, "u": t} for t in asked], ("t", "u"), done, lambda m: None, "x"))
+    assert all(c["note"] in r["clock_note"] for c, r in zip(checked, rows))
+    assert done.summary["clock_corrected"]["after a correction"] == 3 and "3 written after" in done.notes[-1]
+    assert "u" not in rows[0]["clock_note"].split(":")[0] and "; u" not in rows[0]["clock_note"]
+    # a clock set forward: before it, the table reads it slow from the boot, which nothing shows; after it, set
+    kernel = "Microsoft-Windows-Kernel-General"
+    forward = _stepped(monkeypatch, tmp_path / "b", [
+        ("EventLog", 6005, _july(6, 10)),
+        (kernel, 1, _july(6, 13), {"OldTime": _july(6, 12), "NewTime": _july(6, 13)}),
+        ("Service Control Manager", 7036, _july(6, 15))])
+    checked, _ = _checked(forward, "2012-07-06T11:00:00Z", "2012-07-06T12:30:00Z", "2012-07-06T14:00:00Z")
+    assert [c["verdict"] for c in checked] == ["not_known", "not_known", "after_correction"]
+    assert "2012-07-06T12:00:00.0000000Z, if it had been slow since that boot" in checked[0]["note"]
+    assert "not a time the logs show that session's clock reading" in checked[1]["note"]
+    # moved again with no boot between: which of the two was right is not known
+    twice = _stepped(monkeypatch, tmp_path / "c", [
+        (kernel, 1, _july(4, 23), {"OldTime": _july(4, 21), "NewTime": _july(4, 23)})])
+    (between, end), _ = _checked(twice, "2012-07-04T20:30:00Z", "2012-07-04T23:30:00Z")
+    assert between["verdict"] == "not_known" and "then moved +7200 s with no boot between" in between["note"]
+    assert end["verdict"] == "after_correction"
+
+
+def test_a_time_two_sessions_ran_is_ambiguous_not_estimated(monkeypatch, tmp_path):
+    """A session with no correction that a set clock's stretch overlaps by time: neither the estimate nor "no
+    correction applies" is given for a time both ran."""
+    kernel, plain = "Microsoft-Windows-Kernel-General", "Service Control Manager"
+    records = [("EventLog", 6005, _july(2, 17)), (plain, 7036, _july(2, 18, 30)),       # fast, no correction logged
+               ("EventLog", 6005, _july(2, 19)),
+               (kernel, 1, _july(2, 17, 2), {"OldTime": _july(2, 19, 2), "NewTime": _july(2, 17, 2)}),
+               (plain, 7036, _july(2, 18, 50)),
+               ("EventLog", 6005, _july(4, 19)),
+               (kernel, 1, _july(4, 17, 2), {"OldTime": _july(4, 19, 2), "NewTime": _july(4, 17, 2)})]
+    session = _clock_session(monkeypatch, tmp_path, {
+        "System": [_clock_record(n, *r) for n, r in enumerate(records, 1)],
+        "Security": [_clock_record(1, "Microsoft-Windows-Security-Auditing", 4608, _july(2, 17))]})
+    (both, ended), _ = _checked(session, "2012-07-02T18:00:00Z", "2012-07-02T18:40:00Z")
+    assert both["verdict"] == "ambiguous" and both["estimated"] is None and "about 7200 s fast" in both["note"]
+    assert ended["verdict"] == "after_correction"               # the first session's last record was before it
+
+
+def test_a_start_event_after_a_change_is_the_same_boot():
+    """Kernel-General 12 and EventLog 6005 are one boot's, though a change between them moves the clock."""
+    change = {"large": True}
+    records = [(1, 100 * 10**9), (2, 7200 * 10**9), (3, 7210 * 10**9), (4, 9000 * 10**9), (5, 9500 * 10**9)]
+    numbers = [n for n, _ in records]
+    sets = [(2, 105 * 10**9, 7200 * 10**9, change)]
+    starts = [(1, 100 * 10**9, "system start"), (3, 7210 * 10**9, "event log started")]
+    (one,), said = ops_runs(records, numbers, starts, sets)
+    assert one["from"] == 7200 * 10**9 and one["until"] == 9500 * 10**9 and one["ended"] == "log end"
+    assert said[100 * 10**9][0] is None
+    # the same kind of start again is another boot, however soon: it follows what the set clock had reached
+    soon = 7250 * 10**9
+    (one,), said = ops_runs([(1, 100 * 10**9), (2, 7200 * 10**9), (3, soon)], [1, 2, 3],
+                            [(1, 100 * 10**9, "system start"), (3, soon, "system start")], sets)
+    assert one["ended"] == "boot" and one["until"] == soon and said[soon][0] == 7200 * 10**9
+    # a clock set back again says the one before it was wrong: only the later one is what a boot must follow
+    back = [*sets, (3, 9000 * 10**9, 5000 * 10**9, change)]
+    (_, one), said = ops_runs([(1, 100 * 10**9), (2, 7200 * 10**9), (3, 5000 * 10**9), (4, 5100 * 10**9)], [1, 2, 3, 4],
+                              [(1, 100 * 10**9, "system start"), (4, 5100 * 10**9, "system start")], back)
+    assert one["from"] == 5000 * 10**9 and said[5100 * 10**9][0] == 5000 * 10**9
+
+
+def ops_runs(*args):
+    from cdexp.analyses import winruns
+
+    return winruns._clock_runs(*args)
+
+
+def test_the_timeline_names_an_estimated_time_as_one(monkeypatch, tmp_path):
+    """A time in a session only estimated had nothing in its name, beside corrected ones: read as one that needed no
+    correction. It keeps the recorded time and says the estimate."""
+    session = _stepped(monkeypatch, tmp_path / "a", [("EventLog", 6005, _july(6, 19)),
+                                                     ("Service Control Manager", 7036, _july(6, 21))])
+    ns = {k: int(at.timestamp()) * 10**9 for k, at in
+          (("est", _july(6, 20)), ("fast", _july(2, 19, 1)), ("after", _july(2, 17, 30)), ("old", _july(1, 1)))}
+    row = {"path": "/a", "deleted": 0, "kind": "file", "ref": 5, "size": 1, "atime": ns["est"], "mtime": ns["fast"],
+           "ctime": ns["after"], "btime": ns["old"], "fn_atime": None, "fn_mtime": None, "fn_ctime": None, "fn_btime": None}
+    real = session.index
+    session.index = types.SimpleNamespace(timeline=lambda include_deleted: iter([row]), lookup=real.lookup, db=real.db)
+    result = ops.run_timeline(session, types.SimpleNamespace(clock_corrected=True, no_deleted=False))
+    (named,) = list(result.rows)
+    assert named["name"] == "/a (clock-corrected: atime not corrected, estimated 2012-07-06T18:00:00Z, mtime -7200 s)"
+    assert named["atime"] == ns["est"] // 10**9 and named["mtime"] == ns["fast"] // 10**9 - 7200
+    (note,) = [n for n in result.notes if n.startswith("--clock-corrected")]
+    assert "1 time(s) in a session whose correction is only estimated or measured" in note
+    assert "1 on a clock not known, left as written and not marked" in note
+
+
+def test_the_registrys_analyses_take_clock_corrected(monkeypatch):
+    """The MCP server's evaluation rounds: a registry time had no corrected time beside it, and was compared with event
+    times that had. Each analysis of them takes the option, its own columns unchanged and the clock's at the end."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    monkeypatch.setattr(ops, "_artifact_files", lambda *a: ({}, []))
+    for kind in analysis.CLOCKED:
+        assert analysis.Analyses._options(kind, {"clock_corrected": True}).clock_corrected is True
+        assert analysis.Analyses._options(kind, {}).clock_corrected is False
+        with pytest.raises(ApiError, match="true or false"):
+            analysis.Analyses._options(kind, {"clock_corrected": "yes"})
+        args = cli.build_parser().parse_args([kind, "d", "--clock-corrected"])
+        assert args.clock_corrected is True and cli.build_parser().parse_args([kind, "d"]).clock_corrected is False
+
+    def source(result):
+        yield {"a": "2024-03-01T12:00:00Z", "b": None}
+        result.summary["rows"] = 1
+        result.notes.append("read")
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    made = lambda: ops._simple_result("x", ["a", "b"], source)          # noqa: E731
+    plain = made()
+    assert ops.with_clock(session, types.SimpleNamespace(), print, plain, ("a",), "it") is plain
+    asked = types.SimpleNamespace(clock_corrected=True)
+    result = ops.with_clock(session, asked, lambda m: None, made(), ("a", "b"), "it", "said")
+    text = "".join(result.render("csv"))
+    assert text.splitlines()[0] == "a,b,time_corrected,clock_note,time_estimated" and "2024-03-01T11:00:00" in text
+    assert [c for c, _ in result.columns][-3:] == ops.CORRECTED_COLUMNS
+    assert result.summary["rows"] == 1 and result.summary["clock_corrected"] == {"corrected": 1}
+    assert result.notes[0] == "read" and result.notes[-1] == "--clock-corrected: said"
+    session.volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        ops.with_clock(session, asked, print, made(), ("a",), "it")
+
+
+def test_a_findings_times_are_judged_each_once(monkeypatch):
+    """usb, accounts, network and system give findings, not rows: their times, wherever they are, as a list."""
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    clock = ops.clock_known(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs")))
+    noon = cli._when("2024-03-01T12:00:00Z")
+    finding = {"written": noon, "devices": [{"last_arrival": noon, "serial": noon, "key_written": None}], "size": 10**18,
+               "users": [{"account_expires": noon + 1, "last_logon": noon + 86400 * 10**9, "password_last_set": 10**21}]}
+    first, later, far = ops.clock_finding(clock, finding)
+    assert first["fields"] == ["devices[0].last_arrival", "written"] and first["verdict"] == "corrected"
+    assert first["corrected"].startswith("2024-03-01T11:00:00") and first["estimated"] is None
+    assert later["verdict"] == "not_known" and later["fields"] == ["users[0].last_logon"]
+    assert far["verdict"] == "not_checked" and far["note"] == ops.UNREAD_TIME
+    lines = cli.clock_lines([first, later, far])
+    assert "corrected 2024-03-01T11:00:00" in lines[1] and "[clock note 1]" in lines[1]
+    assert lines[-3].startswith("clock note 1: ")
+    assert cli.clock_lines([]) == []
+
+
+def test_a_volumes_clock_is_read_once_and_a_log_not_read_is_tried_again(monkeypatch):
+    """What the registry routes judge by: the logs read on the first call, kept until the index is rebuilt, and not
+    kept from a read that failed."""
+    from cdexp.gui import analysis, state
+
+    calls, notes, closed = [], [], []
+
+    class Session:
+        def __init__(self, of):
+            self.volume = types.SimpleNamespace(fs_type="ntfs")
+            self._index = types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(1)))
+    monkeypatch.setattr(analysis, "GuiSession", Session)
+
+    def changes(session, opts, log):
+        calls.append(1)
+        return types.SimpleNamespace(rows=[], summary={}, notes=list(notes))
+    monkeypatch.setattr(ops, "run_clock_changes", changes)
+    volume = state.VolumeState(types.SimpleNamespace(source="/a", disk=None, name="d"), "1")
+    volume.index = types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: None))
+    notes.append("/Windows/System32/winevt/Logs/System.evtx: not read: the source is gone")
+    volume.clock(), volume.clock()
+    assert len(calls) == len(closed) == 2
+    notes.clear()
+    kept, _ = volume.clock()
+    assert volume.clock()[0] is kept and len(calls) == 3
+    volume.reset_index()
+    volume.index = types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: None))
+    assert volume.clock()[0] is not kept and len(calls) == 4
+
+    def refuse(session, opts, log):
+        raise SystemExit("a FAT volume")
+    monkeypatch.setattr(ops, "run_clock_changes", refuse)
+    volume._clock = None
+    with pytest.raises(state.ApiError, match="a FAT volume"):
+        volume.clock()

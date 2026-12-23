@@ -112,6 +112,17 @@ class _Zlib:
         return clone
 
 
+def _reason(exc: Exception) -> str:
+    """Why data was not decompressed. Two of the zstd library's reasons are not damage, and are not called so."""
+    text = str(exc)
+    if "Dictionary mismatch" in text:
+        return "the Zstandard data was compressed with a dictionary, which the archive does not hold (zstd -D)"
+    if "requires too much memory" in text:
+        return ("the Zstandard data needs a window of over 128 MiB of memory, more than cdexp gives it (zstd --long=28 "
+                "or more; `zstd -d --long=31` decompresses it)")
+    return f"corrupt compressed data: {text}"
+
+
 class _Std:
     """bz2 and lzma decompressor objects (they buffer input themselves; they cannot be copied), and Python 3.14's
     Zstandard one, whose ZstdError derives from Exception alone (`errors`: it escaped as itself, not ArchiveError,
@@ -126,7 +137,7 @@ class _Std:
         try:
             return self.obj.decompress(data, limit)
         except self.errors as exc:
-            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+            raise ArchiveError(_reason(exc)) from None
 
     @property
     def eof(self):
@@ -280,7 +291,7 @@ class _Zstd:
                 piece, self.pending = self.pending[:4096], self.pending[4096:]
                 self.buffer += self.obj.decompress(piece)
         except Exception as exc:   # zstandard.ZstdError
-            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+            raise ArchiveError(_reason(exc)) from None
         out, self.buffer = self.buffer[:limit], self.buffer[limit:]
         return out
 
@@ -468,6 +479,17 @@ class Decompressed(io.RawIOBase):
             self._points.append((state.out, state.inp, dec.copy()))
         return out
 
+    def _past_zeros(self, at: int) -> int:
+        """The offset of the first byte from `at` on that is not zero, or the end."""
+        while at < self.end:
+            self.fh.seek(at)
+            piece = self.fh.read(min(CHUNK, self.end - at))
+            kept = len(piece.lstrip(b"\0"))
+            at += len(piece) - kept
+            if kept or not piece:
+                break
+        return at
+
     def _next_member(self, state: _State) -> None:
         """After the end of one stream: the next concatenated one, or the end."""
         rest = state.dec.unused_data
@@ -487,12 +509,12 @@ class Decompressed(io.RawIOBase):
                             self._size = state.out
                         return
             if self.multi == "xz":   # stream padding: zero bytes, a multiple of four
-                skip = len(head) - len(head.lstrip(b"\0"))
-                if skip and skip == len(head):
-                    skip = 0
-                if skip % 4 == 0 and head[skip:].startswith(NEXT_MEMBER["xz"]):
-                    state.inp += skip
-                    head = head[skip:]
+                after = self._past_zeros(state.inp) if head[:1] == b"\0" else state.inp
+                if after > state.inp and (after - state.inp) % 4 == 0:
+                    self.fh.seek(after)
+                    following = self.fh.read(16) if after < self.end else b""
+                    if not following or following.startswith(NEXT_MEMBER["xz"]):
+                        state.inp, head = after, following
             if head.startswith(NEXT_MEMBER[self.multi]):
                 state.dec = self.factory()
                 self._starts.add(state.inp)
@@ -581,6 +603,8 @@ class IndexedGzip(io.RawIOBase):
 
     def listed(self) -> None:
         """The tar listing is done: complete the index (the little after the tar's end) and save it."""
+        if not self._points():
+            self._size = None       # known from a read that reached the end, which makes no seek points in a small file
         self.size
         self._save()
 

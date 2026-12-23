@@ -629,7 +629,9 @@ class LdmDisk(io.RawIOBase):
         return None
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
-        return 0
+        from .blob import not_mapped
+
+        return not_mapped()
 
     def describe(self) -> str:
         note = ""

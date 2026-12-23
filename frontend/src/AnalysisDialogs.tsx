@@ -87,6 +87,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   logins: "Login records",
   pcap: "Packet captures",
   "text-logs": "Text logs",
+  "systemd-journal": "systemd journal",
   zipscan: "ZIP records",
   "search-index": "Search index",
   srum: "SRUM",
@@ -193,6 +194,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs (and mIRC's), each line's time in UTC" },
+  { group: "Linux", kind: "systemd-journal", label: "systemd journal…", icon: <History16Regular />, hint: "cdexp systemd-journal: systemd's journal files, one row per entry with its time in UTC, boot, unit, sender and message" },
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Windows artifacts", kind: "launched", label: "Programs run…", icon: <History16Regular />, hint: "cdexp launched: every program Windows recorded as run, one row each: Prefetch's run counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) and jump lists, joined by file name" },
   { group: "Any volume", kind: "zfs-history", label: "ZFS pool history…", icon: <History16Regular />, hint: "cdexp zfs-history: a ZFS pool's history, as zpool history -il shows it: every zpool and zfs command run on it with its time, host and uid, and ZFS's own events (a ZFS dataset's volume)" },
@@ -281,6 +283,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
   pcap: "Empty: every .pcap, .pcapng, .cap and .dmp capture on the volume.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders, and every mIRC/logs folder.",
+  "systemd-journal": "Empty: /var/log/journal and /run/log/journal (.journal and .journal~).",
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
   srum: "Empty: /Windows/System32/sru/SRUDB.dat.",
   explorer: "Empty: every user's NTUSER.DAT.",
@@ -400,6 +403,7 @@ export function AnalysisDialog({
   const [journalVolume, setJournalVolume] = useState("");
   const [f2fsEarlier, setF2fsEarlier] = useState(false);
   const [grep, setGrep] = useState("");
+  const [limit, setLimit] = useState("");
   const [ulProcess, setUlProcess] = useState("");
   const [ulSubsystem, setUlSubsystem] = useState("");
   const [fsePath, setFsePath] = useState("");
@@ -484,6 +488,7 @@ export function AnalysisDialog({
     setHashing(true);
     setF2fsEarlier(false);
     setGrep("");
+    setLimit("");
     setUlProcess("");
     setUlSubsystem("");
     setFsePath("");
@@ -779,6 +784,13 @@ export function AnalysisDialog({
       case "text-logs":
         return { ...withPaths(), ...(address.trim() ? { address: address.trim() } : {}),
                  ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+      case "systemd-journal": {
+        const most = limit.trim();
+        if (most && !/^0*[1-9]\d*$/.test(most)) return "The limit is a whole number of entries, 1 or more.";
+        return { ...withPaths(), ...(lines(names).length ? { unit: lines(names) } : {}),
+                 ...(grep.trim() ? { grep: grep.trim() } : {}), ...times(), ...(most ? { limit: Number(most) } : {}),
+                 ...(loadedFiles ? { fields: true } : {}) };
+      }
       case "unified-log":
         return { ...times(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { fast: true } : {}),
                  ...(ulProcess.trim() ? { process: ulProcess.trim() } : {}),
@@ -1121,7 +1133,7 @@ export function AnalysisDialog({
                 </Field>
               )}
               {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "ext-deleted" ||
-                kind === "unified-log") && (
+                kind === "systemd-journal" || kind === "unified-log") && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <Field label="After (--after)" hint="ISO 8601; UTC unless it says otherwise" style={{ flex: 1 }}>
                     <Input className="mono" value={after} placeholder="2015-03-24T00:00:00Z" onChange={(_, d) => setAfter(d.value)} />
@@ -1281,6 +1293,21 @@ export function AnalysisDialog({
                     <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
                   </Field>
                   <Checkbox checked={wholeText} onChange={(_, d) => setWholeText(!!d.checked)} label="Each item's whole indexed text (--text)" />
+                </>
+              )}
+              {kind === "systemd-journal" && (
+                <>
+                  <Field label="Units (--unit)" hint="One per line: entries from or about these units; * and ? as wildcards; a name with no type is a .service">
+                    <Textarea className="mono" value={names} onChange={(_, d) => setNames(d.value)} rows={1} resize="vertical" />
+                  </Field>
+                  <Field label="Messages matching (--grep)" hint="A regular expression, any case">
+                    <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Field label="Stop after (--limit)" hint="A number of entries. Empty: every entry.">
+                    <Input className="mono" value={limit} inputMode="numeric" onChange={(_, d) => setLimit(d.value)} />
+                  </Field>
+                  <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                            label="Every field of each entry too, as JSON (--fields)" />
                 </>
               )}
               {kind === "unified-log" && (

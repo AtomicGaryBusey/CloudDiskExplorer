@@ -75,15 +75,15 @@ KINDS = {
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
-                               "search_urls": False, "visits_once": False, "clock_corrected": False, "format": "csv",
-                               "output": None}),
+                               "search_urls": False, "visits_once": False, "no_ad_hosts": False, "clock_corrected": False,
+                               "format": "csv", "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "clock_corrected": False, "format": "csv", "output": None}),
-    "jumplists": (None, {"path": None, "format": "csv", "output": None}),
+    "jumplists": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
     "ps-history": (None, {"path": None, "format": "csv", "output": None}),
-    "shellbags": (None, {"path": None, "format": "csv", "output": None}),
+    "shellbags": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
-    "explorer": (None, {"path": None, "format": "csv", "output": None}),
+    "explorer": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
     "sticky-notes": (None, {"path": None, "format": "csv", "output": None}),
     "google-drive": (None, {"path": None, "format": "csv", "output": None}),
     "packages": (None, {"format": "csv", "output": None}),
@@ -92,7 +92,7 @@ KINDS = {
     "zfs-history": (("zfs",), {"format": "csv", "output": None}),
     "clock-changes": (None, {"check_times": None, "format": "csv", "output": None}),
     "burns": (("ntfs",), {"format": "csv", "output": None}),
-    "launched": (None, {"format": "csv", "output": None}),
+    "launched": (None, {"clock_corrected": False, "format": "csv", "output": None}),
     "forte-agent": (None, {"format": "csv", "output": None}),
     "hashset": (None, {"path": None, "sets": None, "set_files": None, "show": "matches", "deleted": False,
                        "max_size": None, "format": "csv", "output": None}),
@@ -110,9 +110,9 @@ KINDS = {
                         "run_counts": False,
                         "clock_corrected": False, "format": "csv",
                         "output": None}),
-    "execution": (None, {"sources": None, "format": "csv", "output": None}),
+    "execution": (None, {"sources": None, "clock_corrected": False, "format": "csv", "output": None}),
     "srum": (None, {"path": None, "tables": None, "format": "csv", "output": None}),
-    "tasks": (None, {"format": "csv", "output": None}),
+    "tasks": (None, {"clock_corrected": False, "format": "csv", "output": None}),
     "tcc": (None, {"format": "csv", "output": None}),
     "biome": (None, {"streams": None, "format": "csv", "output": None}),
     "quarantine": (None, {"all": False, "format": "csv", "output": None}),
@@ -140,7 +140,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "hash_max_size": None, "folder_depth": 3, "into_images": False, "older_first": False,
+                    "hash_max_size": None, "hash_estimate": False, "folder_depth": 3, "into_images": False, "older_first": False,
                     "atime": False, "label_a": None,
                     "label_b": None, "json": False}),
 }
@@ -174,6 +174,10 @@ def _carve(session, opts, log, job=None):
             opts.anchor.close()
 
 
+# analyses whose times are the registry's or a jump list's: --clock-corrected is a plain switch (ops.with_clock)
+CLOCKED = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
+
+
 class GuiSession(cli.Session):
     """A cli.Session over the GUI's shared disk: the same code paths, its own volume and index."""
 
@@ -196,6 +200,16 @@ class GuiSession(cli.Session):
 
     def note(self, message: str) -> None:
         self.notes.append(message)
+
+    def zone(self):
+        """As cli.Session.zone, after the zone the examiner set for this session only (save false), which the browsing
+        routes use: an analysis' local times went without it."""
+        if self._zone is ...:
+            library = getattr(self._state.disk_state, "library", None)
+            found = library.session_zone(self.disk_name, self._state.label) if library is not None else None
+            if found is not None:
+                self._zone = found
+        return super().zone()
 
     @property
     def index(self):
@@ -637,7 +651,7 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("search_once", "search_urls", "visits_once", "clock_corrected"):
+            for key in ("search_once", "search_urls", "visits_once", "no_ad_hosts", "clock_corrected"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
             if body.get("search_once") and body.get("search_urls"):
@@ -645,7 +659,8 @@ class Analyses:
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True,
                         search_urls=body.get("search_urls") is True,
-                        visits_once=body.get("visits_once") is True, clock_corrected=body.get("clock_corrected") is True)
+                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True,
+                        clock_corrected=body.get("clock_corrected") is True)
         elif kind in ("lnk", "jumplists", "ps-history", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
@@ -964,9 +979,16 @@ class Analyses:
             if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
                 raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
             opts["hash_max_size"] = cap
+            if not isinstance(body.get("hash_estimate", False), bool):      # refused, not run as a whole hashed diff
+                raise ApiError(400, "hash_estimate must be true or false", "bad_request")
+            opts["hash_estimate"] = body.get("hash_estimate", False)
             opts["into_images"] = body.get("into_images") is True
             opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
+        if kind in CLOCKED:
+            if not isinstance(body.get("clock_corrected", False), bool):
+                raise ApiError(400, "clock_corrected must be true or false", "bad_request")
+            opts["clock_corrected"] = body.get("clock_corrected") is True
         return argparse.Namespace(**opts)
 
     def _indexed_volumes(self, disk_state) -> list:
