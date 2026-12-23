@@ -38,6 +38,9 @@ MAX_TABLES = 64                 # tables a schema gives that are carved for (the
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
 MAX_HEADER_TRIES = 4_000_000    # tables tried on freeblock headers, per database (DECODE_COST for a full decode)
 DECODE_COST = 16
+MAX_UNREAD_NAMES = 50            # tables not read, named in a note
+WITHOUT_ROWID = ("a WITHOUT ROWID table, whose rows SQLite keeps in an index: open a copy of the database with SQLite "
+                 "for them")
 MAX_SCHEMA_BYTES = 32 << 20     # bytes searched for the schema (sqlite_master records, CREATE TABLE text)
 MAX_SQL = 8192                  # characters of a CREATE TABLE statement parsed
 MAX_TREE_STEPS = 1_000_000      # child pointers followed walking the b-trees
@@ -486,6 +489,26 @@ def _plausible(values: dict, table: Table) -> bool:
     return not texts or any(isinstance(v, str) and v.strip() for v in texts)
 
 
+def _whole_record(page: bytes, at: int, payload: int, end: int) -> bool:
+    """Whether a cell's payload at `at` is a record whose header's types add up to the payload's length. Such a cell
+    of a table not known here (sqlite_master's own, or one not read) was carved for deleted rows, and a piece of a
+    CREATE TABLE statement was given as a deleted row of a table with one text column (2026-12-23)."""
+    try:
+        size, cursor = varint(page, at)
+        stop, total = at + size, size
+        if size < 2 or stop > end:
+            return False
+        while cursor < stop:
+            serial, cursor = varint(page, cursor)
+            length = _size(serial)
+            if length is None:
+                return False
+            total += length
+    except IndexError:
+        return False
+    return cursor == stop and total == payload
+
+
 def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
                  tries: list | None = None):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
@@ -518,6 +541,9 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 yield values, table, rowid, True, pointer, notes
                 found += 1
                 break
+        else:                       # of no table given, but whole and in use: nothing deleted is inside it
+            if _whole_record(page, at, payload, min(len(page), at + local)):
+                live_spans.append((pointer, cell_end))
     pointers_end = base + 8 + 2 * cells
     at = pointers_end
     if budget is not None:                      # [bytes left]: the free space carved, across all pages
@@ -647,6 +673,12 @@ def database_pages(data: bytes):
         yield number, data[(number - 1) * size:number * size]
 
 
+def _without_rowid(sql: str) -> bool:
+    """Whether a CREATE TABLE statement ends in WITHOUT ROWID."""
+    shape = _sql_shape((sql or "")[:MAX_SQL])[1]
+    return bool(re.search(r"(?i)\bWITHOUT\s+ROWID\b", shape[shape.rfind(")") + 1:]))
+
+
 def _create_texts(page: bytes, budget: list):
     """CREATE TABLE statements anywhere in a page's bytes, to its balanced closing parenthesis: the schema of a table
     whose sqlite_master record lost its header (a deleted record's first bytes, written over). The search goes on
@@ -672,8 +704,10 @@ def _create_texts_utf8(page: bytes, budget: list):
             elif char == 0x29:
                 depth -= 1
                 if depth == 0:
+                    # WITHOUT ROWID after it kept: cut off, such a table read as one this reader reads
+                    option = re.match(rb"(?i)[\s,]{0,8}(?:STRICT[\s,]{1,8})?WITHOUT\s{1,8}ROWID", page[at + 1:at + 64])
                     try:
-                        yield page[start:at + 1].decode("utf-8")
+                        yield page[start:at + 1 + (option.end() if option else 0)].decode("utf-8")
                     except UnicodeDecodeError:
                         pass
                     break
@@ -749,6 +783,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     # The schema: every sqlite_master record in every page and frame, live or carved, the newest first. Page 1 is
     # its root; a schema too large for one page continues on other leaf pages.
     tables: dict[str, Table] = {}
+    unread: dict[str, str] = {}             # a table with rows here that this reader does not read -> why
     schema_budget = [MAX_SCHEMA_BYTES]
     for i in range(len(versions) - 1, -1, -1):
         number, page = versions[i][1], versions[i][2]
@@ -760,11 +795,22 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 parsed = parse_create(values.get("sql") or "")
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
+                elif parsed is None and len(unread) < MAX_UNREAD_NAMES:
+                    unread.setdefault(values["name"], WITHOUT_ROWID if _without_rowid(values["sql"]) else
+                                      "its CREATE TABLE is in a form this reader does not parse")
+            elif values.get("type") == "table" and len(unread) < MAX_UNREAD_NAMES and re.match(
+                    r"(?i)\s*CREATE\s+VIRTUAL\s+TABLE\b", str(values.get("sql") or "")[:200]) and values.get("name"):
+                unread.setdefault(values["name"], "a virtual table: what it keeps here is in the tables named after it")
     for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
         for text in _create_texts(versions[i][2], schema_budget):
             parsed = parse_create(text)
             if parsed and parsed.name not in tables and not parsed.name.startswith("sqlite_"):
                 tables[parsed.name] = parsed
+    for reason in dict.fromkeys(unread.values()):       # one whose text was read after all is in `tables`
+        names = [n for n, why in unread.items() if why == reason and (n not in tables or why == WITHOUT_ROWID)]
+        if names:
+            notes.append(f"{name}: not read (that no row of it is here does not mean it is empty): "
+                         + ", ".join(repr(n[:80]) for n in names) + f": {reason}")
     # Which pages are live: the leaves reached from page 1 (sqlite_master) and each table's root page, in the newest
     # copy of every page. A newest page no b-tree reaches (on the freelist, or a dropped table's) holds deleted rows.
     current = {versions[i][1]: versions[i][2] for i in newest.values()}

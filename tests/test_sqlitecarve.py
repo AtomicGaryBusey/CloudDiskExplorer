@@ -531,3 +531,84 @@ def test_a_freed_row_partly_written_over_is_not_said_to_go_on_elsewhere(tmp_path
     assert row.values["note"].startswith("the long note of person 2") and row.values["name"] is None
     assert "note cut where its freed space ends" in said and "name not read: written over since" in said
     assert "overflow" not in said and "page's end" not in said
+
+
+def test_a_table_not_read_is_named_not_listed_as_read(tmp_path):
+    """The MCP server's round r1225: 0 rows and no reason. A WITHOUT ROWID table was listed among the tables read, as a
+    search of the page found its CREATE TABLE with the ending cut off, and none of its rows was given or missed."""
+    import sqlite3
+
+    for encoding in ("UTF-8", "UTF-16le"):
+        path = tmp_path / f"{encoding}.db"
+        con = sqlite3.connect(path)
+        con.execute(f"PRAGMA encoding = '{encoding}'")
+        con.execute("CREATE TABLE kept (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID")
+        con.execute("INSERT INTO kept VALUES ('one', 'two')")
+        con.execute("CREATE TABLE plain (note TEXT DEFAULT 'x) WITHOUT ROWID')")
+        con.execute("INSERT INTO plain VALUES ('three')")
+        con.commit()
+        con.close()
+        notes: list = []
+        tables, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+        assert [t.name for t in tables] == ["plain"] and [r.table for r in records] == ["plain"], (encoding, notes)
+        said = [n for n in notes if "not read" in n]
+        assert len(said) == 1 and "'kept': a WITHOUT ROWID table" in said[0], notes
+
+
+def test_no_rows_say_why(tmp_path, monkeypatch):
+    """--table ignores case, as SQLite's names do; a name the database lacks, a table with no record and a filter that
+    left everything out are each said."""
+    import sqlite3
+    import types
+
+    from cdexp import files, ops
+    from cdexp.index import Index
+
+    con = sqlite3.connect(tmp_path / "s.db")
+    con.execute("CREATE TABLE Urls (url TEXT)")
+    con.execute("CREATE TABLE vacant (url TEXT, x INT)")
+    con.execute("INSERT INTO Urls VALUES ('http://a.example/')")
+    con.commit()
+    con.close()
+    data = (tmp_path / "s.db").read_bytes()
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/s.db", "/", "s.db", "file", len(data), 2, 0)])
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([data]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+
+    def run(table=None, state=None):
+        result = ops.run_sqlite(session, types.SimpleNamespace(path=["/s.db"], table=table, state=state), lambda m: None)
+        return len(list(result.rows)), " / ".join(result.notes)
+    count, said = run()
+    assert count == 1 and "no record, live or deleted, found of 'vacant'" in said and "asked for" not in said
+    count, said = run(["URLS"])
+    assert count == 1 and "no table read" not in said and "no record, live" not in said
+    count, said = run(["visits"])
+    assert count == 0 and "no table read here is named 'visits'" in said
+    assert "1 record(s) read, none of them of the table asked for" in said
+    count, said = run(None, ["deleted"])
+    assert count == 0 and "1 record(s) read, none of them of the state asked for" in said
+
+
+def test_a_cell_in_use_is_not_carved_for_deleted_rows(tmp_path):
+    """A schema record in use was carved: a piece of another table's CREATE TABLE text came back as a deleted row of a
+    table with one text column. A damaged cell is still carved."""
+    import sqlite3
+
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE kept (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID")
+    con.execute("CREATE TABLE plain (note TEXT)")
+    con.execute("INSERT INTO plain VALUES ('three')")
+    con.commit()
+    con.close()
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+    assert [(r.state, r.values) for r in records] == [("live", {"note": "three"})]
+    # the check itself: a whole record, one whose length does not add up, one whose header runs past the cell
+    whole = bytes((2, 19)) + b"one"
+    assert sqlitecarve._whole_record(whole, 0, 5, 5)
+    assert not sqlitecarve._whole_record(whole, 0, 6, 5) and not sqlitecarve._whole_record(whole, 0, 5, 1)
+    assert not sqlitecarve._whole_record(b"", 0, 5, 5) and not sqlitecarve._whole_record(bytes((0, 19)), 0, 5, 5)

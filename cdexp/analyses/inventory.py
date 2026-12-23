@@ -37,7 +37,8 @@ def run_sqlite(session, opts, log) -> Result:
     from .. import sqlitecarve
 
     index = session.index
-    wanted_tables = set(getattr(opts, "table", None) or [])
+    # SQLite's own names ignore case: --table Urls found nothing in a database whose table is urls
+    wanted_tables = {t.lower() for t in getattr(opts, "table", None) or []}
     states = set(getattr(opts, "state", None) or [])
     files_found = []
     for path in opts.path:
@@ -56,10 +57,13 @@ def run_sqlite(session, opts, log) -> Result:
             data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
             wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
             tables, records = sqlitecarve.read(data, wal_data, entry["name"], notes)
+            given, held = 0, set()
             for r in records:
-                if (wanted_tables and r.table not in wanted_tables) or (states and r.state not in states):
+                held.add(r.table)
+                if (wanted_tables and r.table.lower() not in wanted_tables) or (states and r.state not in states):
                     continue
                 listed += 1
+                given += 1
                 yield {"file": entry["path"], "table": r.table, "rowid": r.rowid, "state": r.state, "where": r.where,
                        "values": json.dumps({k: (v.hex() if isinstance(v, bytes) else v) for k, v in r.values.items()},
                                             ensure_ascii=False, default=str),
@@ -68,6 +72,18 @@ def run_sqlite(session, opts, log) -> Result:
                                 + (", ".join(t.name for t in tables) or "none found")
                                 + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}read" if wal is not None else
                                    "; no -wal"))
+            # why a file gave few rows or none (the MCP server's round r1225: 0 rows and no reason)
+            absent = sorted(wanted_tables - {t.name.lower() for t in tables})
+            if absent:
+                notes.append("no table read here is named " + ", ".join(repr(n[:80]) for n in absent[:20]))
+            bare = [t.name for t in tables if t.name not in held and (not wanted_tables or t.name.lower() in wanted_tables)]
+            if bare:
+                notes.append("no record, live or deleted, found of " + ", ".join(repr(n[:80]) for n in bare[:20])
+                             + (f" and {len(bare) - 20} more" if len(bare) > 20 else ""))
+            if records and not given:
+                notes.append(f"{len(records)} record(s) read, none of them of the "
+                             + " and ".join(w for w, on in (("table", wanted_tables), ("state", states)) if on)
+                             + " asked for")
             result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
         result.summary.update(records=listed)
         result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "

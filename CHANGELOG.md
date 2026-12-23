@@ -5,6 +5,16 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### sqlite: tables not read are said, and no schema text among the deleted rows (r1225, 2026-12-23)
+
+- **Fixed:** a `WITHOUT ROWID` table was listed among the tables read, with none of its rows and no word of it. It is
+  named as not read now, as are virtual tables and ones whose `CREATE TABLE` is not parsed.
+- **Fixed:** a piece of a `CREATE TABLE` statement could come back as a deleted row of a table with a text column. A
+  whole record in use is no longer searched for deleted ones: on 25 databases of two real images, 6 of 2,813 rows went,
+  each such a piece, and no other row changed. `google-drive` uses the same reader.
+- **Added:** notes say why there are no rows: no such table, a table with no record, or records left out by a filter.
+  `--table` ignores case.
+
 ### browser-history: web sites told from files, mail and program pages (r1225, 2026-12-23)
 
 - **Added:** `url_kind` on each row (web, ftp, file, file share, mail, program, host record, other), counted in
