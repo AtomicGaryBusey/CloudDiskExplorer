@@ -924,8 +924,9 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
             prefetched_to = window_end
         data = fh.read(READ if stop is None else min(READ, stop - offset))
         if not data:
-            cut = getattr(fh, "cut", None) if stop is None or offset < need else None
-            if cut:                     # (a range that ends in what is there is whole)
+            cut = getattr(fh, "cut", None)
+            if cut:         # past what is there, also where that is all the size recorded (a cut .gz tells no other);
+                #             a range that ends in what is there is whole, and does not come here
                 raise CutShort(f"cut short after {offset - start} bytes of the range: {cut}")
             if offset < need:
                 raise ShortRead(f"short read: only {offset - start} of {need - start} bytes could be read (the "

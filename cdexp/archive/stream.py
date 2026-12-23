@@ -498,7 +498,7 @@ class Decompressed(io.RawIOBase):
         return out
 
     def _cut_here(self, state: _State) -> None:
-        state.done = self.cut = True
+        state.done, self.cut = True, self.cut or True      # (a zip member's says how much is there: kept)
         if self._size is None:
             self._size = state.out
 
