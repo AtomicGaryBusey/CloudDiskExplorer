@@ -279,8 +279,8 @@ one.
 
 | Label | Meaning |
 |---|---|
-| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. |
-| `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
+| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
@@ -292,6 +292,20 @@ one.
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
 | `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
+
+### Odd partition tables
+
+Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
+A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
+list comes after the others: the partitions of a second extended partition. Where the table could not be
+followed whole (an extended partition past the disk's end),
+volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
+
+The description says what is odd about one:
+
+| It says | What it means |
+|---|---|
+| `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,

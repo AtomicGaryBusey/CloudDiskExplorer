@@ -38,6 +38,7 @@ class Volume:
     placed_at: int | None = None     # the partition's own offset, once unlocking has moved `offset` past a header
     holds: list = field(default_factory=list, repr=False)   # an APFS container's or ZFS pool's own volumes, by label
     trouble: str | None = None       # why a container's or pool's volumes are not listed
+    aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
 
     @property
     def is_contiguous(self) -> bool:
@@ -836,15 +837,28 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
                              SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip"))
-    for i, part in enumerate(partitions):
+    from . import partsaid
+
+    # What the table names and is not listed yet, after the volumes that are: a number is what an index hangs on
+    listed = len(partitions)
+    first = 0 if listed else sum(v.label.isdigit() for v in result)
+    rest = partsaid.complete(disk, partitions, copies, sector, usable, first)
+    if not listed and result:
+        whole = result[0]
+        whole.description += "".join(f" ({n})" for n in rest.notes)
+        whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
+                       and not partsaid.known_at(disk, 0, usable))
+    for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
-        note = "; ".join(n for n in (gpt_note, getattr(disk, "cdexp_partition_note", None)) if n)
+        note = "; ".join(n for n in (gpt_note, getattr(disk, "cdexp_partition_note", None), *rest.notes) if n)
         if note and i == 0:   # how the table was read, said once
             desc += f" ({note})"
-        if problem:
+        if part.note:
+            desc += f" ({part.note})"
+        if problem and i < listed:
             desc += f" (from the MBR's own entries; the partition table is not fully readable: {problem})"
-        vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size))
+        vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size), aside=part.aside)
         result.append(vol)
         try:
             for label, offset, size, fh, note in _lvm_volumes(vol.fh, part.offset):

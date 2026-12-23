@@ -8,8 +8,6 @@ change in cdexp that ends a difference does not fail here:
 
 - entry-type-zero: an MBR entry of type 0 with a size is listed by sfdisk, not by cdexp
 - extra-record-entry: sfdisk lists one data entry per extended boot record, cdexp every one
-- link-outside: a table whose extended partition or link points past the image's end
-- record-unsigned: an extended boot record with no 55 AA at its end
 """
 
 from __future__ import annotations
@@ -112,10 +110,10 @@ def _mbr(rng) -> tuple[dict, set, dict]:
                 entries[0], entries[1] = entries[1], entries[0]            # the link in the first slot
             signature = rng.random() >= 0.05
             if not signature:
-                known.add("record-unsigned")
+                known.add("record-unsigned")            # said by both, and its entries listed
             chunks[here] = _record(entries, signature)
         if rng.random() < 0.05:
-            known.add("link-outside")
+            known.add("link-outside")                   # what can be read is listed by both
             slot = next(i for i, e in enumerate(slots) if e and e[1] in EXTENDED)
             slots[slot] = (0, slots[slot][1], SECTORS + rng.randrange(1, 5000), 100)
     if not any(e for e in slots if e and e[1]):
@@ -135,11 +133,10 @@ def test_mbr_tables_against_sfdisk(tmp_path):
             (p["start"] * SECTOR, p["size"] * SECTOR) for p in _sfdisk(path)
             if int(p["type"], 16) not in EXTENDED and p["size"])
         ours = collections.Counter((v.offset, v.size) for v in _cdexp(path) if ":" not in v.label)
-        if ours == collections.Counter({(0, SECTORS * SECTOR): 1}):
-            ours = collections.Counter()                                   # the whole disk: no partition listed
-        if known & {"link-outside", "record-unsigned"}:
-            continue
+        del ours[(0, SECTORS * SECTOR)]                                    # the whole disk is no partition
         missing, extra = theirs - ours, ours - theirs
+        if not +ours and all(offset >= SECTORS * SECTOR for offset, _ in missing):
+            missing = {}                                # no entry starts on the disk: named, taken for boot code
         assert set(missing) <= about["zero"], (seed, known, sorted(missing), sorted(extra))
         assert set(extra) <= about["extra"], (seed, known, sorted(missing), sorted(extra))
 
