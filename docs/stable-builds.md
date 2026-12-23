@@ -168,11 +168,13 @@ checks live; no result was wrong) and was dropped. Commit `ff8e8eb41415a353b9c74
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 5,026 passed, 0 failed, 0 errors, 48 skipped (the same as `stable-20261222c`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222c`'s | 666 of 666 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 50 min |
 | Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 5,016 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261222c`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222c`'s | 666 of 666 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 80 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 5` | 5,023 passed, 0 failed, 0 errors, 51 skipped (the same as `stable-20261222c`'s run, by reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222c`'s | 666 of 666 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 191 passed each; both installs passed | 34 min |
+| Windows 11 ARM64 (the RTX Spark laptop) | 2 | `tools/ci.py run`, with Postgres | 5,019 passed, 0 failed, 0 errors, 47 skipped (the same as `stable-20261222c`'s run, by file and reason), 0 ResourceWarnings | 15 reports, the same as `stable-20261222c`'s | 666 of 666 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 190 passed each; both installs passed | 93 min |
 
 **The page cache's own checks**, beside the suite: 160 processes on one cache at once on Linux ARM64 (at `ea38e1d4`)
 and 40 rounds on Windows x64 (at `d2a3813c`) left no page wrong; damaged caches made by older builds were repaired on
 macOS (219 of 219 pages, each compared with the source) and on Windows x64. On Windows ARM64, the Windows-sensitive set
-and the changed tests passed at this commit (1,680 passed, 29 skipped, 0 failed). Tier 2 is still to come on both.
+and the changed tests passed at this commit (1,680 passed, 29 skipped, 0 failed) before its whole run.
 
 **Its pair** is the MCP server's `a009571`, whose tier 1 passed against this build on macOS (8,165 passed, 39 skipped, 0
 failed) and the Azure VM's Windows x64 (8,117 passed, 87 skipped, 0
@@ -188,6 +190,11 @@ starts from the new build.
 verified with the release key, `server_info` at both commits, not dirty, `doctor` 23 ok, 2 missing (aws, OpenZFS, as
 before) and 0 warnings, an export verified (the same `/etc/passwd` hash as earlier deploys), no process of the older
 build left. Rollback there: `stable-20261222c` with `mcp-stable-20261222d`, which lack the page cache fixes.
+
+**Deployed** on Windows 11 ARM64 (the RTX Spark laptop) with its pair under the standing delegation (2026-12-22), after
+both tier 2 runs passed (the MCP server's: 8,120 passed, 84 skipped, 0 failed): both tags verified, `server_info` at both
+commits, not dirty, `doctor` 20 ok, 2 missing (aws, OpenZFS) and 0 warnings, an export verified, no server of the older
+build left. Rollback there: the same older pair, to be kept off remote disks.
 
 ### stable-20261222c: 07931d30 (named 2026-12-22, tag object `13c97ab9`)
 
