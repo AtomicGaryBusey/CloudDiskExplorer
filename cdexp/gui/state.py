@@ -588,6 +588,9 @@ class VolumeState:
         self.index: SharedIndex | None = None
         self.index_job: str | None = None  # id of a running index build
         self._zone = ...                   # the zone of record, once resolved (zoneofrecord)
+        self._zone_seen = None             # what it was resolved from: see _zone_sources
+        self._clock = None                 # (ops.clock_known, its notes), once asked for
+        self._clock_lock = threading.Lock()
 
     @property
     def index_path(self) -> Path:
@@ -729,6 +732,36 @@ class VolumeState:
                 self.index.db.close()
                 self.index = None
         self._zone = ...
+        self._clock = None
+
+    def clock(self):
+        """(ops.clock_known, its notes): what the event logs say of this Windows' clock, for the routes that judge
+        registry times by it. The first call reads both logs, as clock-changes does; kept until the index is rebuilt.
+        Read through its own volume and index connection, so call it with no lock held: nothing waits but another call
+        for the same."""
+        from .. import ops
+        from .analysis import GuiSession
+
+        with self._clock_lock:
+            known = self._clock
+            if known is None:
+                with self.index_lock:
+                    index = self.require_index()
+                session = GuiSession(self)
+                notes: list = []
+                try:
+                    changes = ops.run_clock_changes(session, None, lambda message: None)
+                    known = (ops.clock_known(session, changes=changes, notes=notes), notes)
+                except SystemExit as exc:
+                    raise ApiError(400, scrub(str(exc)), "bad_request") from None
+                finally:
+                    if session._index is not None:
+                        session._index.db.close()
+                # a log that could not be read this time (an outage) is tried again; an index rebuilt meanwhile has
+                # its own logs
+                if self.index is index and not any(": not read: " in note for note in changes.notes):
+                    self._clock = known
+            return known
 
     def _system_finding(self):
         """This volume's own system zone finding (cached in its index), or None; under its locks."""
@@ -742,8 +775,10 @@ class VolumeState:
 
     def zone(self):
         """The zone of record (zoneofrecord): the examiner's, this volume's system's, or that of another volume of the
-        same disk already indexed. Resolved once; reset when the examiner sets one or the index is rebuilt."""
-        if self._zone is not ...:
+        same disk already indexed. Kept until the examiner sets one, here or with `cdexp zone` in another process, this
+        index is rebuilt, or, where this volume has none of its own, another volume's index is made."""
+        seen = self._zone_sources()
+        if self._zone is not ... and seen == self._zone_seen:
             return self._zone
         from .. import zoneofrecord
 
@@ -779,8 +814,27 @@ class VolumeState:
                     found = zoneofrecord.from_finding(finding, f"the system on volume {label} of this disk: "
                                                                f"{finding.get('artifact')}")
                     break
-        self._zone = found
+        self._zone, self._zone_seen = found, seen
         return found
+
+    def _zone_sources(self) -> tuple:
+        """What a zone of record depends on that changes with no word to this process or this volume: the examiner's
+        file and which volumes of the disk are indexed. Cheap (a stat, and the cached layout with a look at each
+        index), as every request asks; a "none" kept without it stayed for as long as the server ran."""
+        from .. import zoneofrecord
+
+        try:
+            at = (cli.CONFIG / zoneofrecord.ZONES_FILE).stat()
+            file = (at.st_mtime_ns, at.st_size)
+        except OSError:
+            file = None
+        try:
+            layout = self.disk_state.layout(nowait=True)
+        except Exception:
+            layout = None
+        if layout is None:          # being read: nothing new is known of the others
+            return file, self._zone_seen[1] if self._zone_seen else ()
+        return file, tuple(v["label"] for v in layout["volumes"] if v.get("indexed"))
 
     def close(self):
         self.reset_index()

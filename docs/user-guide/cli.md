@@ -1823,8 +1823,10 @@ zone was in force. Record 521 is: it is the earliest zone, not a brief change on
 The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.
 
 ```
-cdexp accounts [-v LABEL] [--json] DISK
+cdexp accounts [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 Hives are found as for [`timezone`](#timezone) (`.../System32/config/SAM` at any depth, Windows' own location
 first), and their transaction logs are replayed the same way. For each account:
@@ -1913,8 +1915,10 @@ The computer's name, network adapters and remembered networks of each Windows in
 root's host name, configured interfaces and DHCP leases.
 
 ```
-cdexp network [-v LABEL] [--json] DISK
+cdexp network [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 Each FileZilla profile on the volume (a folder named `FileZilla`: Windows' `AppData/Roaming/FileZilla`, Linux and
 macOS's `.config/filezilla`) is a finding of its own, `system` `file-transfer`: its `user`, the `servers` it connected
@@ -2029,8 +2033,14 @@ keys by their own names) and `keys_not_read`.
 The USB storage devices each Windows installation on a volume saw.
 
 ```
-cdexp usb [-v LABEL] [--json] DISK
+cdexp usb [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` (NTFS) lists every time in the finding at its end, each once: whether Windows wrote it on a wrong clock,
+the corrected or the estimated time where there is one, and the fields that hold it. In `--json` that is `clock_times`
+(`fields`, `time`, `verdict`, `corrected`, `estimated`, `note`; the verdicts are [`clock-changes`](#clock-changes)'), and
+the times themselves stay as recorded. A hive made elsewhere (a copied profile) keeps another computer's times. It reads
+`clock-changes` first.
 
 From the SYSTEM hive (the control set `Select\Current` names): each device under `Enum\USBSTOR` with its vendor,
 product, revision and serial (an instance whose second character is `&` has a serial Windows made: the device has
@@ -2038,7 +2048,8 @@ none), its friendly name, its USB vendor and product IDs (`Enum\USB\VID_xxxx&PID
 times under `Properties\{83da6326-97a6-4088-9453-a1923f573b29}`: installed (0064), first installed (0065), and on
 Windows 8 and later last arrival (0066) and last removal (0067). `MountedDevices`, each value decoded: a device path,
 an MBR disk signature with the partition's byte offset, or a GPT partition GUID. From SOFTWARE, the volume labels and
-serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes (and shares) their Explorer mounted
+serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT (with several Windows installations on the volume,
+each finding has the users of its own, and a note where whose a profile is cannot be told), the volumes (and shares) their Explorer mounted
 (`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
 `Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time; where
 there is none, Windows XP's `Windows/setupapi.log` (below).
@@ -2098,8 +2109,10 @@ The product, version, registered owner, install date, last shutdown and installe
 installation on a volume.
 
 ```
-cdexp system [-v LABEL] [--json] [--against LABEL] DISK
+cdexp system [-v LABEL] [--clock-corrected] [--json] [--against LABEL] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 `--against LABEL` compares the installed programs with another volume of the same disk, a shadow copy such as
 `1@vss1` or the volume of an earlier image: the programs added, removed and changed between them, matched by their
@@ -2194,10 +2207,11 @@ flagged as unverified (see [Transaction logs](#transaction-logs)); nothing is wr
 
 `--clock-corrected` (NTFS) says beside each key's time whether Windows wrote it on a wrong clock, by the rules `evtx
 --clock-corrected` follows: `(corrected TIME: ...)` where a logged change set the clock right, else `(clock note N)`,
-the notes listed below. In `--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
+the notes listed below; a session with only an estimate gives `(estimated TIME, not corrected: clock note N)`. In
+`--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
 subkey, and `clock_corrected`, the counts. It reads `clock-changes` first, which takes up to some minutes. A hive made
 elsewhere (Windows' installation image, a copied profile) keeps the key times another computer wrote. The API's registry
-route does not have it: `clock-changes`' `check_times` judges the times given to it.
+route takes it as `clock_corrected=1`.
 
 `HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
 backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key
@@ -2564,8 +2578,11 @@ Scheduled tasks: every task's XML file (`/Windows/System32/Tasks`) and the Task 
 (`TaskCache` in each SOFTWARE hive), side by side, with where they disagree.
 
 ```
-cdexp tasks [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp tasks [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_run`, `tree_written` and `stored`. `registration_date` and the triggers' times are the task's own text. It reads `clock-changes` first.
 
 One row per task the files or the registry know: `path`, what its file says (`author`, `registration_date`, `user`,
 `run_level`, `enabled`, `hidden_setting`, `triggers` by kind, `actions`: each program with its arguments, or a COM
@@ -3322,17 +3339,18 @@ cdexp clock-changes [-v VOLUME] [--check-time TIME]... [--format csv|json] [-o F
 `--check-time` (repeatable, at most 200) says of a time from anywhere (a registry key's, a file's, a mail's) whether this
 Windows wrote it on a wrong clock, by the rules `--clock-corrected` follows. The time is ISO 8601, read as UTC unless it
 gives an offset. The answers are the first messages, and `summary.checked_times` (each `time` as given, `utc`, `verdict`,
-`corrected`, `note`). The verdicts:
+`corrected`, `estimated`, `note`). The verdicts:
 
 | Verdict | Meaning |
 |---|---|
 | `corrected` | on a clock a logged change set right; `corrected` is the time without that error |
+| `after_correction` | after a logged change set the clock, before the next boot or change: no correction applies, if that change set it right |
 | `ambiguous` | the clock ran that stretch twice, so the time may be right or wrong; not corrected |
 | `inferred` | in a stretch only the logs' record order shows, with no change logged; not corrected |
 | `slow` | on a clock a logged change set forward; not corrected, as an earlier session can have written the same time |
-| `measured` | in an inner image's last session: the offset at its shutdown, offered in `note` |
-| `estimated` | in a session with no correction logged: the other sessions' offset, offered in `note` |
-| `not_known` | nothing covers the time, and the clock was off elsewhere, or a log is not there or was not read whole |
+| `measured` | in an inner image's last session: the offset at its shutdown; `estimated` is the time by it, never `corrected` |
+| `estimated` | in a session with no correction logged: the other sessions' offset, to within the seconds `note` says; `estimated` is the time by it, never `corrected` |
+| `not_known` | nothing covers the time, and the clock was off elsewhere, or a log is not there or was not read whole; `note` gives what is known: the most the clock can have been fast, or why a time is not judged as the session table reads (a clock set forward may have stopped before that, rather than been slow since the boot) |
 | `not_checked` | the check itself failed, for the reason in `note`; the rows are given all the same |
 | `no_wrong_clock_shown` | the logs show no wrong clock at all, which does not prove it was right |
 
@@ -3385,10 +3403,16 @@ machine, so compare them.
 events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
-of that offset, labelled as not measured there, and `estimate_seconds` (positive: the clock was fast). Each session has one `verdict` in a few words, and the first note gives
+of that offset, labelled as not measured there, `estimate_seconds` (positive: the clock was fast) and
+`estimate_within_seconds`, how far those sessions differ from it (at least 1). No estimate is given where it would put the
+boot before a time that a clock already set by a logged change had reached, by the log's record order: the session then has
+that time as `set_clock_read`, and `most_fast_seconds`, the most its clock can have been fast (negative: the least it was
+slow). On the Windows 10 image all four sessions with no correction logged are such, each booted 53 to 1,700 s after a set
+clock, where the others' 7,198 s had been given before. Each session has one `verdict` in a few words, and the first note gives
 them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
 within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
-corrected`, `estimated about N s fast|slow (no correction logged)`, or `unknown: no correction logged`. On the Windows
+corrected`, `estimated about N s fast|slow (no correction logged)`, `unknown: no correction logged, at most N s fast by the clock set
+before it`, or `unknown: no correction logged`. On the Windows
 10 image the 04-29 19:58 session reads `set forward 18002 s at boot`.
 
 `summary.last_session` is the last boot by the log's own record order (`boot`), not by its time, which a clock running
@@ -3739,8 +3763,11 @@ List what Explorer remembers a user did: searches, typed paths, programs run, do
 Open and Save dialogs, and how Windows burns discs.
 
 ```
-cdexp explorer [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp explorer [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `key_written` and `opened`. It reads `clock-changes` first.
 
 With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
 folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
@@ -4301,10 +4328,10 @@ correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser
 same stretch twice, nothing is corrected and the note says so, as `timeline --clock-corrected` does. A visit synced
 from another device is corrected as well, so read the profile's sync state for it. `summary.clock_corrected` counts
 both. A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
-`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
-the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
+`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one, with how many seconds it holds to,
+and offered, never applied. A time after its session's correction, and one no correction is known for, say so there too.
 `time_estimated` is `time` less that estimate, or less the offset measured for the last session of a virtual disk's
-guest: a field to sort and filter by, in whole seconds, as an estimate holds to about a minute. It is empty where
+guest: a field to sort and filter by, in whole seconds, as an estimate holds to some seconds at best (`clock_note` says how many). It is empty where
 `time_corrected` or no estimate applies, and it is not a corrected time: say it is estimated where you report it.
 `evtx`, `prefetch`, `lnk` and `journal` have the same three columns, `reg --json` has `written_estimated`.
 
@@ -4627,8 +4654,11 @@ Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial 
 List the entries of jump lists (Windows 7 and later): what each application's taskbar menu remembers.
 
 ```
-cdexp jumplists [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp jumplists [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_access`. The `target_*` times are the target's, which another computer can have written: they are left, with no note. It reads `clock-changes` first.
 
 Each PATH is an `.automaticDestinations-ms` or `.customDestinations-ms` file, or a folder for every one under it. With
 no PATH it reads every one in `Users\*\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations` and
@@ -4710,8 +4740,11 @@ List the folders Explorer kept view settings for: shellbags, which remain after 
 gone.
 
 ```
-cdexp shellbags [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp shellbags [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `key_written` and `folder_written`. The `item_*` times are the folder's own: they are left, with no note. It reads `clock-changes` first.
 
 Each PATH is an `NTUSER.DAT` or `UsrClass.dat`, or a folder for every one under it. With no PATH it reads every user's:
 `Users\*\NTUSER.DAT`, `Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat`, and XP's `Documents and Settings\*\NTUSER.DAT`
@@ -4920,8 +4953,8 @@ cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--files-matching GLOB ...
 on a wrong clock that a large clock change later set right, with its correction), as `timeline --clock-corrected`
 does; `last_run` and `run_times` keep what the file recorded. It reads `clock-changes` first. Not with `--list`.
 A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
-`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
-the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
+`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one, with how many seconds it holds to,
+and offered, never applied. A time after its session's correction, and one no correction is known for, say so there too.
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
 default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
@@ -4971,8 +5004,11 @@ to eight), the Tor Browser installer among them, and files of more than 64 KiB d
 List the program execution evidence in the registry: UserAssist, the Shimcache, Amcache, and BAM/DAM.
 
 ```
-cdexp execution [-v LABEL] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
+cdexp execution [-v LABEL] [--clock-corrected] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `time`. A Shimcache time is the file's last modified time, which a file copied here can have from another computer. It reads `clock-changes` first.
 
 `--source` can be given more than once; the default is all four. Hives are read with their transaction logs
 replayed. One row per entry: `source`, `path`, `time` and `time_is` (what the time is), `run_count`, `focus_count`
@@ -5018,8 +5054,11 @@ seen on a machine here (none is Modern Standby); it is read the same way.
 ### launched
 
 ```
-cdexp launched [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp launched [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_run`, `bam_last` and `prefetch_first`. The times in `per_path` and `note` are as recorded. It reads `clock-changes` first.
 
 Every program Windows recorded as run, one row each, put together from `prefetch --list --run-counts`, `execution`
 (UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at
@@ -6739,11 +6778,13 @@ mactime -b web01.body -d -z UTC > web01-timeline.csv
 
 `--clock-corrected` (NTFS) corrects the times Windows wrote on a fast clock that a large clock change later set back:
 those from `clock-changes`' `wrong_since` to the change's old time, less the jump. The entry's name says which times
-and by how much (`/a.txt (clock-corrected estimate: crtime -10800 s)`). Every file-system time in the stretch is
+and by how much (`/a.txt (clock-corrected: crtime -10800 s)`). Every file-system time in the stretch is
 shifted, including a time that came from another machine (an archive extracted, or a copy that keeps its times),
 which was never written on the wrong clock: check such files before relying on their corrected times. Where the log shows the clock ran that stretch again after the
 change (`logged_again`), a time there may have been written either before or after it: it is left as written, and
-the name gives the corrected time as the alternative. A note lists each stretch and its counts. It rests on the
+the name gives the corrected time as the alternative. A time in a session whose offset is only estimated or measured
+is left as written too, and the name gives the time that offset would make it (`atime not corrected, estimated TIME`). A
+time on a clock a change set forward, or on a clock not known, is left as written and counted in the note. A note lists each stretch and its counts. It rests on the
 inference that each change set the clock right; the bodyfile's times are otherwise as recorded.
 ### diff
 

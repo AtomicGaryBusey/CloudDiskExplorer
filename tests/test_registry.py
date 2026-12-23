@@ -251,6 +251,20 @@ def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
     key = app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": '["Select"]'})
     assert key["segments"] == ["Select"] and {v["name"] for v in key["values"]} >= {"Current"}
     assert app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "key": "select"})["notes"] == []
+    # clock_corrected=1: the key's times against the clock changes the volume's logs hold, beside those as recorded
+    from cdexp import cli, ops
+
+    change = {"large": True, "wrong_since": "2004-08-19T17:00:00Z", "old_time": "2004-08-19T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda *a: SimpleNamespace(rows=[change], summary={}))
+    known = ops.clock_known(SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs")))
+    state.clock = lambda: (known, ["a note"])
+    query = {"hive": "/Windows/System32/config/SYSTEM", "key": "ControlSet001/Control/TimeZoneInformation"}
+    plain, key = app.registry_key("d", "0", query), app.registry_key("d", "0", {**query, "clock_corrected": "1"})
+    assert key["written"] == plain["written"] and "written_corrected" not in plain and "clock_notes" not in plain
+    assert key["written_corrected"] == key["written"] - 3600 * 10**9 == cli._when("2004-08-19T16:20:02.7494704Z")
+    assert key["written_estimated"] is None and key["clock_notes"] == ["a note", ops.REGISTRY_ELSEWHERE]
+    assert "written_corrected" not in app.registry_key("d", "0", query)         # the parsed hive kept is not marked
     with pytest.raises(gui_server.ApiError) as bad:
         app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": "Select"})
     assert bad.value.code == "bad_request"

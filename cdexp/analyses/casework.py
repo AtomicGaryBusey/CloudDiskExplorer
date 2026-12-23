@@ -11,7 +11,7 @@ import argparse
 import collections
 import json
 import time
-from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_windows, diff_order, seconds_with_fraction, select_collect)
+from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
 MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
 MAX_ACCESSED_SAID = 5       # and of them, those its note names
@@ -782,17 +782,25 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
     zone = session.zone() if fs_type in ("fat", "exfat") else None
     wall_seen = [0]
     fractions = bool(getattr(opts, "fractions", False))
-    windows = None
+    windows = clock = None
     clock_notes: list = []
-    corrected, ambiguous = collections.Counter(), collections.Counter()
+    corrected, ambiguous, outside = collections.Counter(), collections.Counter(), collections.Counter()
     if getattr(opts, "clock_corrected", False):
-        windows = clock_windows(session, log, notes=clock_notes)
+        clock = _ops.clock_known(session, log, notes=clock_notes)
+        windows = clock.windows
 
     def correct(ns, said: list, key: str):
         """The time, less its clock's error where it falls in a wrong clock's stretch (noted in `said`)."""
-        if not windows or ns is None:
+        if clock is None or ns is None:
             return ns
-        for w in windows:
+        # judged as every --clock-corrected row and check_times are: a time an estimate alone covers was passed by
+        # with nothing in its name, beside corrected ones (the MCP server's evaluation rounds)
+        verdict, _fixed, offered, _why = clock_judged(clock, ns)
+        if verdict in ("estimated", "measured"):
+            outside[verdict] += 1
+            said.append(f"{key} not corrected, {verdict} {_ops._offered_text(offered) or 'only'}")
+            return ns
+        for w in windows if verdict not in (None, "after_correction") else ():
             if w["since"] <= ns <= w["old"]:
                 if w["both"][0] <= ns <= w["both"][1]:
                     ambiguous[w["since"], w["old"], w["error"]] += 1
@@ -804,6 +812,11 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                 corrected[w["since"], w["old"], w["error"]] += 1
                 said.append(f"{key} {-w['error'] / 1e9:+.0f} s")
                 return ns - w["error"]
+        if verdict in ("slow", "ambiguous"):
+            outside[verdict] += 1
+            said.append(f"{key} not corrected, may be on a wrong clock (clock-changes --check-time says how)")
+        elif verdict == "not_known":
+            outside[verdict] += 1
         return ns
 
     def seconds(ns, wall=False):
@@ -822,7 +835,7 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
     def times(row, keys, wall):
         said: list = []
         out = {out: seconds(correct(row[key], said, out), key in wall) for out, key in keys}
-        return out, (f" (clock-corrected estimate: {', '.join(said)})" if said else "")
+        return out, (f" (clock-corrected: {', '.join(said)})" if said else "")
 
     def rows():
         for row in session.index.timeline(include_deleted=not opts.no_deleted):
@@ -860,7 +873,14 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                                          f"large clock change set the clock right, and the clock had been wrong since "
                                          f"the boot or change before it (clock-changes' wrong_since); a corrected "
                                          f"entry's name says which times and by how much: {shown}"
-                                         if windows else "no large clock change with a known start: nothing corrected"))
+                                         if windows else "no large clock change with a known start: nothing corrected")
+                + (f"; {n} time(s) in a session whose correction is only estimated or measured, left as written, their "
+                   f"names giving the estimate, which holds to some seconds at best: do not compare one with a corrected "
+                   f"time as if both were known" if (n := outside["estimated"] + outside["measured"]) else "")
+                + (f"; {n} that may be on a wrong clock, left as written, said in their names"
+                   if (n := outside["slow"] + outside["ambiguous"]) else "")
+                + (f"; {n} on a clock not known, left as written and not marked in their names"
+                   if (n := outside["not_known"]) else ""))
             result.notes.extend(clock_notes)
         if wall_seen[0]:
             result.notes.append(

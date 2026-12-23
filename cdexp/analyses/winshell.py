@@ -358,7 +358,9 @@ def run_jumplists(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("jumplists", JUMPLIST_COLUMNS, rows)
+    return _ops.with_clock(session, opts, log, _simple_result("jumplists", JUMPLIST_COLUMNS, rows), ("last_access",),
+                           "the jump list", "target_* times are left as the entry's shortcut holds them, with no note: "
+                                            "they are the target's, which another computer can have written")
 
 
 def run_shellbags(session, opts, log) -> Result:
@@ -422,4 +424,7 @@ def run_shellbags(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
+    return _ops.with_clock(session, opts, log, _simple_result("shellbags", SHELLBAG_COLUMNS, rows),
+                           ("key_written", "folder_written"), "the hive", _ops.REGISTRY_ELSEWHERE,
+                           "item_* times are left as the shell item holds them, with no note: they are the folder's, "
+                           "which another computer can have written")

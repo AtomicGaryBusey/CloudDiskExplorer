@@ -13,7 +13,7 @@ import json
 import re
 import struct
 import time
-from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, clock_unknown, clock_windows, evtx_pairs, measured_note)
+from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, evtx_pairs)
 
 
 def _dhcp_adapter(adapters: list, ns: int) -> str:
@@ -1185,29 +1185,23 @@ def run_browser_history(session, opts, log) -> Result:
     if getattr(opts, "clock_corrected", False):
         # the times a browser wrote while Windows' clock was wrong, as timeline --clock-corrected does them; the
         # recorded time stays in its column, the corrected one beside it (the MCP server's eval round r1204)
-        if session.volume.fs_type != "ntfs":
-            raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-        estimates: list = []
         clock_notes: list = []
-        windows = clock_windows(session, log, estimates, notes=clock_notes)
-        unknown = clock_unknown(windows)
-        measured = _ops.measured_session(session, log)
+        clock = _ops.clock_known(session, log, notes=clock_notes)
         columns = BROWSER_COLUMNS + _ops.CORRECTED_COLUMNS
         tally = collections.Counter()
 
         def source():
             for r in rows():
-                fixed, note, offered = _ops.clock_checked(r, ("time", "end_time", "last_time"), windows, unknown,
-                                                          measured, estimates, tally)
+                fixed, note, offered = _ops.clock_checked(r, ("time", "end_time", "last_time"), clock, tally)
                 r["time_corrected"], r["clock_note"], r["time_estimated"] = _microseconds(fixed), note, offered
                 yield r
             result.summary["clock_corrected"] = dict(tally)
             result.notes.extend(clock_notes)
             result.notes.append(
-                f"--clock-corrected: {len(windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
+                f"--clock-corrected: {len(clock.windows)} stretch(es) Windows wrote on a wrong clock (clock-changes); "
                 f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran "
                 f"the same stretch twice, {tally['not known']} outside every such stretch said to be on a clock not "
-                f"known; time keeps what the browser recorded, time_corrected the corrected time "
+                f"known{_ops.outside_said(tally)}; time keeps what the browser recorded, time_corrected the corrected time "
                 f"and clock_note each correction. A time the browser took from elsewhere (a visit synced from "
                 f"another device) is corrected too: read it against the profile's sync state")
 

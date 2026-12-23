@@ -887,8 +887,30 @@ def setupapi_note(windows: str, log_row, xp_row) -> str:
     return f"no setupapi.dev.log found at {windows}/inf/setupapi.dev.log, nor Windows XP's {windows}/setupapi.log"
 
 
+def _users_of(windows: str, installations: list[str], users: list) -> tuple[list, str | None]:
+    """Of `users` (name, hive, path), those of the installation whose Windows folder is `windows`, and what is not
+    certain: a profile is the installation's whose own folder (the one that holds its Windows folder) is the nearest
+    above it. One no installation's folder is above is given with each, said."""
+    def root(folder):
+        return folder.rsplit("/", 1)[0].casefold() + "/"
+    roots = [root(folder) for folder in installations]
+    mine, kept, unplaced = root(windows), [], 0
+    for name, hive, path in users:
+        above = [r for r in roots if path.casefold().startswith(r)]
+        if not above or max(above, key=len) == mine:
+            kept.append((name, hive))
+            unplaced += not above
+    notes = []
+    if roots.count(mine) > 1:
+        notes.append("more than one Windows folder is in this installation's folder: the users listed can be the other's")
+    if unplaced:
+        notes.append(f"{unplaced} user hive(s) outside every installation's folder are listed with each installation: "
+                     f"whose they are is not known")
+    return kept, "; ".join(notes) or None
+
+
 def find_usb(volume, disk, index) -> list[dict]:
-    """The USB storage devices from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, every user's
+    """The USB storage devices from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, its users'
     NTUSER.DAT and the installation's setupapi.dev.log, or Windows XP's setupapi.log (usb.py)."""
     from . import execution, usb
 
@@ -898,13 +920,16 @@ def find_usb(volume, disk, index) -> list[dict]:
         parts = row["path"].rsplit("/", 2)
         try:
             users.append((parts[-2] if len(parts) == 3 else row["path"], timezone.load_hive(volume, disk, index,
-                                                                                              row)[0]))
+                                                                                              row)[0], row["path"]))
         except Exception:
             continue
     found = []
     rows, more = _each_installation(index, "system")
+    installations = [row["path"].rsplit("/", 3)[0] for row, _ in rows]      # .../System32/config/SYSTEM: the Windows folder
     for row, where in rows:
         finding = {"artifact": row["path"], "location": where, "software": None, "setupapi": None}
+        its_users, unsure = _users_of(row["path"].rsplit("/", 3)[0], installations, users) if len(rows) > 1 else (
+            [(name, hive) for name, hive, _ in users], None)
         try:
             system, replayed, logs = timezone.load_hive(volume, disk, index, row)
             software = None
@@ -936,8 +961,10 @@ def find_usb(volume, disk, index) -> list[dict]:
             if text is None:
                 finding["setupapi_note"] = setupapi_note(windows, log_row, xp_row)
             finding.update(logs=logs, replay=timezone.replay_json(replayed),
-                           **usb.summary(system, software, users, text, log_name))
-            registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in users))
+                           **usb.summary(system, software, its_users, text, log_name))
+            registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in its_users))
+            if unsure:
+                finding["notes"].append(unsure)
             if more_users:
                 finding["notes"].append("more NTUSER.DAT files than are read: some users' mount points are missing")
         except Exception as exc:
