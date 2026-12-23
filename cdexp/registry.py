@@ -27,7 +27,7 @@ import struct
 from dataclasses import dataclass, field
 
 from .bounded import Capped
-from .names import escape_lone_surrogates
+from .names import decode_utf16, escape_lone_surrogates
 
 BASE_BLOCK = 4096
 LOG_HEADER = 512                     # a log file starts with a copy of the base block's first 512 bytes
@@ -53,6 +53,11 @@ class Replay:
     sequence: tuple[int, int] = (0, 0)       # the hive's sequence numbers after replay
     notes: list[str] = field(default_factory=list)
     out_of_sequence: bool = False            # entries applied that did not follow the hive's sequence (on request)
+    warnings: list[str] = field(default_factory=list)    # the notes on what is lost or taken on trust: also in `notes`
+
+    def warn(self, text: str) -> None:
+        self.notes.append(text)
+        self.warnings.append(text)
 
 
 def _rotl(x: int, n: int) -> int:
@@ -98,6 +103,32 @@ def _sequences(block: bytes) -> tuple[int, int]:
     return struct.unpack_from("<II", block, 4)
 
 
+def _base_from_logs(logs: list[bytes]) -> bytes | None:
+    """The log whose copy of the base block stands in for a hive's own: of those whose copy checks and belongs to the
+    log's first entry, the one its entries and the other logs' lead furthest from, the oldest if several do. Windows
+    11 recovers so whichever file holds the older entries, and from the newer log where entries between are missing."""
+    starts, sequences = {}, set()
+    for log in logs:
+        at, first = LOG_HEADER, None
+        while at + HVLE_HEADER <= len(log) and log[at:at + 4] == b"HvLE":
+            size, _flags, sequence = struct.unpack_from("<III", log, at + 4)
+            if size < HVLE_HEADER or size % 512:
+                break
+            first = sequence if first is None else first
+            sequences.add(sequence)
+            at += size
+        if first is not None and _base_block_ok(log) and _sequences(log)[1] == first:
+            starts.setdefault(first, log)
+
+    def end(sequence: int) -> int:
+        while sequence in sequences:
+            sequence += 1
+        return sequence
+
+    best = max(starts, key=lambda first: (end(first), -first), default=None)
+    return None if best is None else starts[best]
+
+
 def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> tuple[bytes | bytearray, Replay]:
     """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
     empty ones are ignored), and what was done. `out_of_sequence`: new-format entries that do not follow the hive's
@@ -105,8 +136,7 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
     logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
     rebuilt = None
     if BASE_BLOCK < len(primary) <= MAX_HIVE and primary[:4] != b"regf" and primary[BASE_BLOCK:BASE_BLOCK + 4] == b"hbin":
-        rebuilt = next((log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE" and _base_block_ok(log)
-                        and _sequences(log)[1] == struct.unpack_from("<I", log, LOG_HEADER + 12)[0]), None)
+        rebuilt = _base_from_logs(logs)
     if rebuilt is not None:
         primary = rebuilt[:LOG_HEADER].ljust(BASE_BLOCK, b"\0") + primary[BASE_BLOCK:]
     if len(primary) < BASE_BLOCK or len(primary) > MAX_HIVE or primary[:4] != b"regf":
@@ -115,8 +145,15 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
     report = Replay(dirty=seq1 != seq2, sequence=(seq1, seq2))
     if rebuilt is not None:
         report.dirty = True
-        report.notes.append("the hive's base block is damaged: the copy in its transaction log is used in its place, "
-                            "as Windows does")
+        named = decode_utf16(rebuilt[48:112]).split("\0")[0]
+        report.warn(f"the hive's base block is damaged: the copy in its transaction log is used in its place, as "
+                    f"Windows does (sequence number {seq2}, for a hive named {named!r}); the hive itself no longer "
+                    f"says whether that log is its own")
+        older = [first for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE" and len(log) >= LOG_HEADER + 16
+                 and (first := struct.unpack_from("<I", log, LOG_HEADER + 12)[0]) < seq2]
+        if older:
+            report.warn(f"the logs also hold entries from {min(older)} on that do not lead up to {seq2}: not applied, so "
+                        f"their changes are missing here if the hive file never got them")
     base_ok = _base_block_ok(primary)
     if not base_ok:
         report.notes.append("the hive's base block checksum does not match")
@@ -139,8 +176,8 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
         report.format = "old"
         report.notes.append("the hive's last write finished; its log was not needed")
     if report.dirty and not report.applied:
-        report.notes.append(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), and no log "
-                            f"applied here completes it: its newest changes are missing, and it can be inconsistent")
+        report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), and no log "
+                    f"applied here completes it: its newest changes are missing, and it can be inconsistent")
     return data, report
 
 
@@ -264,7 +301,8 @@ def open_hive(primary: bytes, logs: list[bytes] = (), out_of_sequence: bool = Fa
     from . import hivecells
 
     data, report = replay(primary, list(logs), out_of_sequence)
-    report.notes.extend(hivecells.bin_problems(data))
+    for text in hivecells.bin_problems(data):
+        report.warn(text)
     try:
         return hivecells.Hive(data), report
     except Exception as exc:

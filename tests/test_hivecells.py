@@ -304,12 +304,13 @@ def test_a_listing_that_stops_at_its_limit_says_so():
     assert registry.key_json(hive, "", limit=5)["notes"] == []
 
 
-def _logged(sequence: int, primary: bytes) -> bytes:
-    """A log whose one entry makes Beta's value "the data of BETA". As Windows' do, it starts with the hive's
+def _logged(sequence: int, primary: bytes, old: bytes = b"Beta", new: bytes = b"BETA") -> bytes:
+    """A log whose one entry makes Beta's value "the data of BETA" (or `old`'s that of `new`). As Windows' do, it starts with the hive's
     base block."""
-    page = next(p for p in range(len(primary) // 512) if "the data of Beta".encode(U16) in
+    old, new = ("the data of " + old.decode()).encode(U16), ("the data of " + new.decode()).encode(U16)
+    page = next(p for p in range(len(primary) // 512) if old in
                 primary[4096 + 512 * p:4096 + 512 * (p + 1)])
-    data = primary[4096 + 512 * page:4096 + 512 * (page + 1)].replace("Beta".encode(U16), "BETA".encode(U16))
+    data = primary[4096 + 512 * page:4096 + 512 * (page + 1)].replace(old, new)
     log = hw.new_log(sequence, [[(512 * page, data)]], len(primary) - 4096)
     root, = struct.unpack_from("<I", primary, 36)
     return hw.base_block(sequence, sequence, root, len(primary) - 4096)[:512] + log[512:]
@@ -425,3 +426,55 @@ def test_a_reader_of_a_keys_own_values_leaves_its_notes_too():
     notes = registry.lookup_notes(hive)
     assert len(notes) == 2 and "'\\\\DosDevices\\\\C:': its data is in a cell marked free" in notes[0]
     assert "'\\\\DosDevices\\\\D:' cannot be read (a REG_DWORD of 2 bytes, not 4: 01 02)" in notes[1]
+
+
+def test_the_older_of_two_logs_gives_the_base_block_whichever_file_holds_it():
+    """Windows 11 applies both logs' entries to a hive with no base block, the older first. cdexp took the first file's
+    copy, so where .LOG1 held the newer entries the older ones were left out with nothing said."""
+    primary = _family()
+    older, newer = _logged(1, primary), _logged(2, primary, b"Gamma", b"GAMMA")
+    for logs in ([older, newer], [newer, older]):
+        hive, report = registry.open_hive(bytes(4096) + primary[4096:], logs)
+        assert report.applied == 2 and report.sequence == (2, 2) and _beta(hive) == "the data of BETA"
+        assert registry.value(registry.open_path(hive, "Gamma"), "v") == "the data of GAMMA"
+    apart = _logged(5, primary, b"Gamma", b"GAMMA")           # entries between are missing: Windows starts at the newer
+    for logs in ([older, apart], [apart, older]):
+        hive, report = registry.open_hive(bytes(4096) + primary[4096:], logs)
+        assert report.applied == 1 and report.sequence == (5, 5) and _beta(hive) == "the data of Beta"
+        assert any("entries from 1 on that do not lead up to 5" in n for n in report.warnings)
+
+
+def test_what_a_whole_hive_has_lost_reaches_every_analysis(monkeypatch):
+    """The notes on the replay stayed with it, and most analyses give only the hive's own: a hive read with a log's base
+    block, cut short or left dirty was shown there with nothing said."""
+    from cdexp import timezone
+
+    primary = _family()
+    log = bytearray(_logged(1, primary))
+    log[48:68] = "ntuser.dat".encode(U16)
+    log[508:512] = bytes(4)
+    struct.pack_into("<I", log, 508, _xor(log[:508]))
+    files = {"/SYSTEM": bytes(4096) + primary[4096:], "/SYSTEM.LOG1": bytes(log)}
+    monkeypatch.setattr(timezone, "_read", lambda volume, disk, row, limit: files[row["path"]])
+
+    class Index:
+        def lookup_all(self, path, case_insensitive=False):
+            return [{"path": path, "kind": "file", "deleted": 0, "size": len(files[path]), "ref": 7}] if path in files else []
+
+    row, = Index().lookup_all("/SYSTEM")
+    hive, replayed, _ = timezone.load_hive(None, None, Index(), row)
+    note, = registry.lookup_notes(hive)
+    assert note.startswith("hive /SYSTEM: the hive's base block is damaged") and "a hive named 'ntuser.dat'" in note
+    assert note.removeprefix("hive /SYSTEM: ") in replayed.notes
+    files["/SYSTEM"], files["/SYSTEM.LOG1"] = primary, b""
+    assert not registry.lookup_notes(timezone.load_hive(None, None, Index(), row)[0])
+    files["/SYSTEM"] = primary[:-512]
+    hive, _, _ = timezone.load_hive(None, None, Index(), row)
+    assert any("cut short" in n for n in registry.lookup_notes(hive))
+
+
+def _xor(block: bytes) -> int:
+    out = 0
+    for (word,) in struct.iter_unpack("<I", bytes(block)):
+        out ^= word
+    return out
