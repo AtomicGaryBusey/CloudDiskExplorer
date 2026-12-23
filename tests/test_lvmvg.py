@@ -98,3 +98,34 @@ def test_closing_a_logical_volume_closes_its_member_disks():
     disk._kept = members
     disk.close()
     assert all(member.closed for member in members)
+
+
+def test_a_volume_group_inside_luks_is_opened_with_the_saved_key(env):
+    """What the installers of Debian, Ubuntu and Fedora make of an encrypted disk. The LUKS header is the one of the
+    fixture luks2-small (aes-cbc-plain64be, 192 bits), its data here a physical volume of lvm-small-thin."""
+    from Crypto.Cipher import AES
+    from dissect.fve.luks import LUKS
+    from test_volume_layers import LINUX, digest, linux, members
+
+    from cdexp import luksfix
+
+    luksfix.patch()
+    with open(members(env, "luks2-small")[0], "rb") as f:
+        head = f.read(917504)
+        luks = LUKS(f)
+        luks.unlock_with_passphrase("correct horse 1")
+        key = luks._active_volume_key
+    plain = Path(members(env, "lvm-small-thin")[0]).read_bytes()[1 << 20:]
+    disk = env / "locked.img"
+    disk.write_bytes(head + b"".join(AES.new(key, AES.MODE_CBC, iv=n.to_bytes(16, "big")).encrypt(
+        plain[n * 512:n * 512 + 512]) for n in range(len(plain) // 512)))
+
+    names = [volume["name"] for volume in LINUX["lvm-small-thin"]["volumes"]]
+    with pytest.raises(SystemExit, match="is LUKS: no key is saved"):
+        cli.open_any(f"vg:{disk}#{names[0]}")
+    cli.save_key(str(disk), "0", {"passphrase": "correct horse 1"})
+    for n, name in enumerate(names):
+        assert digest(cli.open_any(f"vg:{disk}#{name}")) == linux("lvm-small-thin", n)
+    cli.save_key(str(disk), "0", {"passphrase": "wrong"})
+    with pytest.raises(SystemExit, match="could not unlock"):
+        cli.open_any(f"vg:{disk}#{names[0]}")

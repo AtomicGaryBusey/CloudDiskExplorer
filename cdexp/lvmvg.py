@@ -7,7 +7,8 @@ disks/partitions that hold them, like MD RAID and Storage Spaces:
 
 One logical volume is returned. ``#vg/lv`` (or ``#lv`` when the VG is unambiguous) picks it; with a single obvious
 user volume and no selector, that one is chosen. Two different groups can have one name (two installations, a clone
-made anew): ``#VGID/lv`` tells them apart.
+made anew): ``#VGID/lv`` tells them apart. A physical volume inside a LUKS volume is found when the volume's key was
+saved (`cdexp unlock`).
 """
 
 from __future__ import annotations
@@ -90,9 +91,24 @@ def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
         raise
 
 
-def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
-    from .disk import volumes
+def _unlocked(vol, name: str):
+    """The plaintext of a LUKS volume of the disk `name`, with the key saved for it (`cdexp unlock`)."""
+    from .cli import load_keys
+    from .disk import UnlockError, unlock
 
+    key = load_keys(name).get(vol.label)
+    if key is None:
+        raise UnlockError(f"no key is saved for it (cdexp unlock {name} -v {vol.label}); a physical volume can be "
+                          "inside")
+    vol.encryption = "luks"
+    unlock(vol, key)
+    return vol.fh
+
+
+def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
+    from .disk import UnlockError, detect_encryption, volumes
+
+    locked: list[str] = []                  # LUKS volumes no physical volume was read from, and why
     body, _, selector = spec[len("vg:"):].partition("#")
     want_vg, slash, want_lv = selector.partition("/")
     if not slash:   # "#lv" with no VG part
@@ -105,14 +121,19 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         first_disk = first_disk or disk
         kept.append(disk)
         for vol in volumes(disk, detect=False):
-            if vol.label.startswith("lvm:"):
+            if vol.label.startswith("lvm:") or ":lvm:" in vol.label:
                 continue                    # a volume of a group is no disk of one
             try:
                 pvs.append(Pv(vol.fh, len(kept)))
             except LvmError:
-                continue
+                if detect_encryption(vol.fh) != "luks":
+                    continue
+                try:                        # LVM inside LUKS, as installers make it
+                    pvs.append(Pv(_unlocked(vol, name), len(kept)))
+                except (LvmError, UnlockError) as exc:
+                    locked.append(f"volume {vol.label} of {name} is LUKS: {exc}")
     if not pvs:
-        raise LvmError("no LVM physical volume found in the given disks")
+        raise LvmError("; ".join(["no LVM physical volume found in the given disks", *locked]))
     groups, alone = groups_of(pvs)
     if not groups:
         raise LvmError("; ".join(f"disk {pv.given}: " + ("; ".join(pv.problems) or "a physical volume with no metadata "
@@ -154,7 +175,7 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         stream, said = vg.open(chosen)
     except LvmError as exc:
         hint = "; name every disk holding the volume group's PVs" if "Physical volume not found" in str(exc) else ""
-        raise LvmError(f"{vg.name}/{chosen}: {exc}{hint}") from exc
+        raise LvmError("; ".join([f"{vg.name}/{chosen}: {exc}{hint}", *locked])) from exc
     disk = LvmDisk(vg, stream, f"{vg.name}/{chosen}")
     disk.said = vg.said + said
     disk._kept = kept

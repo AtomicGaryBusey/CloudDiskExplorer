@@ -439,6 +439,9 @@ newest metadata on any of them counts, as in Linux: a disk that was away while t
 Two different groups can have the same name (two installations, a system made anew on another disk): then the name is
 refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`.
 
+LVM inside LUKS, which the installers of Debian, Ubuntu and Fedora make of an encrypted disk, is opened the same way once
+the LUKS volume's key is saved: `cdexp unlock DISK -v 2 ...`, then `vg:DISK#VG/LV`. `info` does not list these volumes.
+
 #### Volume Shadow Copies
 
 `info` lists the shadow copies of each NTFS volume it can read (an encrypted volume needs a saved
