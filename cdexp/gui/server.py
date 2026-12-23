@@ -59,7 +59,9 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
+FEATURES = ["ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+            "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
+            "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
             "qnx-deleted-names", "gcp-readers-lock", "check-image-sample", "cloud-key-notes", "usb-xp-setupapi", "mail-mime-parts", "diff-categories-windows", "deleted-clusters-in-use", "browser-url-kind", "clock-time-estimated", "clock-corrected-journal-lnk", "journal-path-before-delete", "journal-path-now", "journal-wipe-renames", "text-logs-address", "system-uninstall-command", "browser-url-accounts", "text-logs-chat-nicks", "ext-deleted-again", "clock-changes-guest-clock", "clock-changes-check-times", "journal-under-follows", "evtx-linked-logon", "system-against", "export-output-identity", "registry-java-prefs", "reuse-unversioned-setting", "case-notes", "case-written-by", "diff-older-first-likely", "diff-atime", "diff-accessed-named", "text-logs-group", "text-logs-no-kernel", "job-progress-phase", "partition-table", "evtx-event-pairs", "doc-meta-preview", "text-logs-collapse", "text-logs-collapse-repeated", "clock-corrected-evtx-prefetch", "prefetch-list-run-counts", "ext-deleted-names", "journal-lifecycle-reason", "journal-names-outside-bin", "guest-clock", "launched", "forte-agent", "find-filters", "timezone", "registry", "registry-segments", "registry-case-duplicates", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
@@ -1903,11 +1905,23 @@ class App:
             with fs_locked(other), other.index_lock:
                 theirs = winsys.find_system(other.open_volume(), other.disk_state.disk, other.require_index())
             cli.programs_against(found, theirs, against)
+        if self._clock_asked(query):
+            from .. import ops
+
+            clock, notes = state.clock()        # with every lock let go
+            for finding in found:
+                finding["clock_times"] = ops.clock_finding(clock, finding)
+                finding["clock_notes"] = [scrub(note) for note in [*notes, ops.REGISTRY_ELSEWHERE]]
         for finding in found:
             for field in ("error", "software_error", "system_error"):
                 if finding.get(field):
                     finding[field] = scrub(finding[field])
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
+
+    @staticmethod
+    def _clock_asked(query) -> bool:
+        """clock_corrected on a GET route."""
+        return str((query or {}).get("clock_corrected", "")).lower() in ("1", "true", "yes")
 
     def registry_key(self, name, label, query) -> dict:
         """`cdexp reg`: a key of a hive file on this volume, with the hive's transaction logs replayed."""
@@ -1964,6 +1978,12 @@ class App:
             key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
         except KeyError:
             raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
+        if self._clock_asked(query):
+            from .. import ops
+
+            clock, notes = state.clock()
+            ops.clock_key(clock, key)
+            key["clock_notes"] = [scrub(note) for note in [*notes, ops.REGISTRY_ELSEWHERE]]
         key["hive"] = row["path"]
         key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
                          "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes}

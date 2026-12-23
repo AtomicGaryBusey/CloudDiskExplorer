@@ -20,8 +20,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-from .udf import (CHAR_DELETED, CHAR_DIR, CHAR_PARENT, FILE_DIR, FILE_FILE, FILE_SYMLINK, TAG_EFE, TAG_FE, TAG_FID, UdfError, _dstring_name,
-                  _tag, _timestamp, _unique_id)
+from .udf import (CHAR_DELETED, CHAR_DIR, CHAR_PARENT, FILE_DIR, FILE_FILE, FILE_SYMLINK, TAG_EFE, TAG_FE,
+                  Search, UdfError, _dstring_name, _tag, _timestamp, _unique_id, identifiers)
 
 SCAN_BATCH = 2048      # blocks read at a time (one progress line, one chance to cancel)
 LISTED = {FILE_DIR, FILE_FILE, FILE_SYMLINK}     # file types listed; the VAT (248) and stream directories are not
@@ -81,17 +81,8 @@ class Found:
 
 def _fids(data: bytes):
     """(name, characteristics, ICB (length, block, partition), unique ID) of a directory's identifiers."""
-    pos = 0
-    while pos + 38 <= len(data):
-        if _tag(data[pos:pos + 16]) != TAG_FID:
-            break
-        characteristics, l_fi = data[pos + 18], data[pos + 19]
-        icb = struct.unpack_from("<IIH", data, pos + 20)
-        unique, = struct.unpack_from("<I", data, pos + 32)
-        l_iu, = struct.unpack_from("<H", data, pos + 36)
-        name = _dstring_name(data[pos + 38 + l_iu:pos + 38 + l_iu + l_fi])
-        yield name, characteristics, icb, unique
-        pos += (38 + l_iu + l_fi + 3) & ~3
+    for _at, characteristics, icb, unique, name, _doubt in identifiers(data, Search(len(data) + 4096)):
+        yield _dstring_name(name), characteristics, icb, unique
 
 
 def _times(fe: bytes) -> dict:

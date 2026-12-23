@@ -364,7 +364,9 @@ class HddBundleDisk(io.RawIOBase):
         return out
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
-        return 0
+        from .blob import not_mapped
+
+        return not_mapped()
 
     def close(self):
         for fh in getattr(self, "_handles", []):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import errno
 import hashlib
 import json
 import logging
@@ -3082,8 +3083,8 @@ def cmd_stat(args):
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
-    if row["deleted"] and _ntfs_extra(row).get("recovery_note"):     # JFFS2: what a deleted entry was read from
-        fields.append(("recovered", _ntfs_extra(row)["recovery_note"]))
+    if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
+        fields.append(("recovered" if row["deleted"] else "note", _ntfs_extra(row)["recovery_note"]))
     for earlier in _ntfs_extra(row).get("attribute_history") or ():  # JFFS2: attributes since removed or replaced
         fields.append(("earlier attribute", f"{_printable(earlier['name'] or '?')}="
                                             f"{_printable(earlier['value'] if earlier['value'] is not None else '?')} "
@@ -4125,6 +4126,17 @@ def file_transfer_lines(finding: dict) -> list[str]:
         lines.append(f"  last tab {_printable(tab['host'] or '?')}" + (" (connected)" if tab["connected"] else "")
                      + (f"  remote {_printable(tab['remote_path'])}" if tab.get("remote_path") else "")
                      + (f"  local {_printable(tab['local_path'])}" if tab.get("local_path") else ""))
+    queue = finding.get("queue")
+    if queue:
+        lines.append(f"  queue ({_printable(queue['path'].rsplit('/', 1)[-1])}): {_printable(queue['said'])}")
+        for t in queue["transfers"]:
+            names = " -> ".join(_printable(n) for n in (t["source_file"], t["target_file"]) if n)
+            lines.append(f"    {names or '?'}  server {_printable(t['host'] or '?')}"
+                         + (f"  remote {_printable(t['remote_path'] or t['remote_path_raw'])}" if t["remote_path_raw"] else "")
+                         + (f"  local {_printable(t['local_path'])}" if t["local_path"] else "")
+                         + (f"  {t['size']} bytes" if isinstance(t["size"], int) and t["size"] >= 0 else "")
+                         + (f"  {t['errors']} error(s)" if t["errors"] else ""))
+        lines += [f"  note: {_printable(n)}" for n in queue["notes"]]
     lines += [f"  note: {_printable(n)}" for n in finding.get("notes") or []]
     return lines
 
@@ -4284,11 +4296,33 @@ MAC_USB = ("macOS keeps no registry of the USB devices it saw, as Windows does: 
            "are where a device's arrival is recorded")
 
 
+def clock_lines(times: list) -> list[str]:
+    """--clock-corrected's times of a finding, in words: each with its fields, and each reason once."""
+    lines, reasons = [], {}
+    for t in times:
+        given = (f"corrected {t['corrected']}" if t["corrected"] else
+                 f"estimated {t['estimated']}, not corrected" if t["estimated"] else t["verdict"].replace("_", " "))
+        number = reasons.setdefault(t["note"], len(reasons) + 1)
+        lines.append(f"{t['time']}  {given}  [clock note {number}]  {', '.join(t['fields'][:4])}"
+                     + (f" and {len(t['fields']) - 4} more" if len(t["fields"]) > 4 else ""))
+    return (["times against the clock changes this Windows logged:"] if lines else []) + lines \
+        + [f"clock note {number}: {note}" for note, number in reasons.items()]
+
+
 def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, annotate=None):
     session = Session(args)
     found = find(session.volume, session.disk, session.index)
     if annotate is not None:
         annotate(session, found)
+    if getattr(args, "clock_corrected", False):          # refuses a volume that is not NTFS itself
+        from . import ops
+
+        notes: list = []
+        clock = ops.clock_known(session, log, notes=notes)
+        for finding in found:
+            finding["clock_times"] = ops.clock_finding(clock, finding)
+        for note in [*notes, f"--clock-corrected: {ops.REGISTRY_ELSEWHERE}"]:
+            log(f"note: {_printable(note)}")
     if mac_hint and not found:
         from . import macsys
 
@@ -4305,6 +4339,8 @@ def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, an
         print(f"volume {session.volume.label} ({session.volume.fs_type})")
         for line in lines(finding):
             print(f"  {_printable(line)}")   # every line carries hive strings: escaped here once, whatever a field missed
+        for line in clock_lines(finding.get("clock_times") or []):
+            print(f"  {_printable(line)}")
     session.close()
 
 
@@ -4418,6 +4454,10 @@ def cmd_system(args):
                    annotate=anchor_guest_clock)
 
 
+def _and_more(count: int | None) -> str:
+    return f" and {count} more" if count else ""
+
+
 def usb_lines(finding: dict) -> list[str]:
     """A `usb` finding as text lines."""
     lines = _hive_header(finding)
@@ -4426,7 +4466,8 @@ def usb_lines(finding: dict) -> list[str]:
     lines.append(f"devices:         {len(finding['devices'])} (Enum\\USBSTOR, control set {finding['control_set']})")
     for d in finding["devices"]:
         name = " ".join(_printable(p) for p in (d["vendor"], d["product"], d["revision"]) if p) or _printable(d["class"])
-        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else ""
+        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else f", USB one of {', '.join(d['usb_candidates'])}" \
+            f"{_and_more(d.get('usb_candidates_more'))}" if d.get("usb_candidates") else ""
         serial = _printable(d["serial"]) + ("" if d["serial_from_device"] else " (made by Windows: the device has none)")
         lines.append(f"  {name}  serial {serial}{ids}")
         if d["friendly_name"]:
@@ -4443,19 +4484,30 @@ def usb_lines(finding: dict) -> list[str]:
             lines.append(f"    setupapi:        {d['setupapi_unfinished_local']} (local time, an install of it in "
                          f"setupapi.log not shown to have finished: {d['setupapi_unfinished']})")
         lines.append(f"    key:             {_printable(d['key'])} (written {_time(d['key_written'])})")
+    def which(record):
+        """What to say of a record whose serial number does not tell which listed device it means."""
+        keys = record.get("device_candidates") or ()
+        return f"  [{len(keys) + (record.get('device_candidates_more') or 0)} listed device(s) have this serial: which it was is not known]" \
+            if record.get("device_serial") and keys else ""
+
     for m in finding["mounted"]:
         what = {"mbr": lambda: f"MBR disk signature {m['disk_signature']}, partition at byte {m['partition_offset']}",
                 "gpt": lambda: f"GPT partition {m['partition_guid']}",
                 "device": lambda: _printable(m["device"]),
                 "unknown": lambda: "not decoded"}[m["kind"]]()
         lines.append(f"mounted:         {_printable(m['name'])} = {what}")
+        if m.get("tied_by"):
+            tied = m.get("device_serial") or ("one of " if len(m.get("candidates") or ()) > 1 else "") + ", ".join(
+                m.get("candidates") or ()) + _and_more(m.get("candidates_more")) or ("this disk" if m.get("this_disk_volume") is not None else "-")
+            lines.append(f"  device:        {_printable(tied)} ({_printable(m['tied_by'])}){which(m)}")
     for v in finding["volume_names"]:
         lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
                      f"(EMDMgmt, written {_time(v['written'])})")
         if v.get("device_serial"):
-            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])})")
+            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])}){which(v)}")
         elif v.get("candidates"):
-            lines.append(f"  device:        one of {', '.join(_printable(c) for c in v['candidates'])}")
+            lines.append(f"  device:        {'one of' if len(v['candidates']) > 1 else 'perhaps'} {', '.join(_printable(c) for c in v['candidates'])}"
+                         + _and_more(v.get("candidates_more")))
         if not v.get("device_serial") and v.get("unpaired"):
             lines.append(f"  not paired:    {_printable(v['unpaired'])}")
         if not v.get("device_serial") and v.get("would_decide"):
@@ -4469,7 +4521,7 @@ def usb_lines(finding: dict) -> list[str]:
     for p in finding.get("portable_devices", []):
         ids = f", USB {p['vid']}:{p['pid']}" if p.get("vid") else ""
         lines.append(f"portable device: {_printable(p['friendly_name'] or '-')}  ({p['kind']}, serial "
-                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])})")
+                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])}){which(p)}")
         if p.get("device_description"):
             lines.append(f"  name:          {_printable(p['device_description'])}")
         for field, label in (("first_installed", "first installed"), ("last_arrival", "last arrival"),
@@ -4480,7 +4532,10 @@ def usb_lines(finding: dict) -> list[str]:
         target = p["volume_guid"] or p["share"] or p["key"].rsplit("\\", 1)[-1]
         letter = f" ({_printable(p['drive_letter'])})" if p["drive_letter"] else ""
         lines.append(f"mounted by:      {_printable(p['user'])}: {_printable(target)}{letter}, key written "
-                     f"{_time(p['written'])}")
+                     f"{_time(p['written'])}" + (f", device {_printable(p['device_serial'])}" if p.get("device_serial")
+                                                 else ""))
+        if p.get("volume_guid_is"):
+            lines.append(f"  the GUID is:   {_printable(p['volume_guid_is'])}")
     if finding.get("setupapi"):
         lines.append(f"setupapi:        {_printable(finding['setupapi'])}")
     if finding.get("software_error"):
@@ -5118,9 +5173,12 @@ def cmd_reg(args):
         """What --clock-corrected says of a key, in short: its corrected time, or the number of its note below."""
         if not item.get("clock_note"):
             return ""
+        number = clock_notes.setdefault(item["clock_note"], len(clock_notes) + 1) if item["written_corrected"] is None else 0
+        if item["written_estimated"]:
+            return f"  (estimated {item['written_estimated']}, not corrected: clock note {number})"
         if item["written_corrected"] is not None:
             return f"  (corrected {_time_full(item['written_corrected'])}: {item['clock_note'].removeprefix('written ')})"
-        return f"  (clock note {clock_notes.setdefault(item['clock_note'], len(clock_notes) + 1)})"
+        return f"  (clock note {number})"
 
     if getattr(args, "clock_corrected", False):          # refuses a volume that is not NTFS itself
         _reg_clock(session, key)
@@ -5147,26 +5205,15 @@ def cmd_reg(args):
 
 
 def _reg_clock(session, key: dict) -> None:
-    """reg --clock-corrected: the key and its subkeys get written_corrected (ns, as written) and clock_note."""
-    from types import SimpleNamespace
-
+    """reg --clock-corrected: the key and its subkeys get written_corrected (ns, as written) and clock_note
+    (ops.clock_key)."""
     from . import ops
 
-    told = SimpleNamespace(summary={}, notes=[])
-    items = [key, *key["subkeys"]]
-    rows = [{"written": _time_full(item["written"]) if item["written"] is not None else None} for item in items]
-    # listed first: the summary is written when the last row has been asked for
-    for item, row in zip(items, list(ops.clock_corrected(session, rows, ("written",), told, log, "the hive"))):
-        # evidence can hold any time: one corrected to outside the years Python reads never ends the command (the
-        # commit security review of f3a56e49)
-        item["written_corrected"], item["clock_note"] = ops.row_time(row["time_corrected"]), row["clock_note"]
-        if row["time_corrected"] and item["written_corrected"] is None:
-            item["clock_note"] += "; the corrected time is outside the years that can be read"
-        item["written_estimated"] = row["time_estimated"]
-    key["clock_corrected"] = told.summary["clock_corrected"]
-    for note in [*told.notes, "--clock-corrected: a hive made elsewhere (Windows' installation image, a profile copied "
-                              "here) keeps the key times another computer wrote, which this correction does not fit"]:
-        log(f"note: {note}")
+    notes: list = []
+    ops.clock_key(ops.clock_known(session, log, notes=notes), key)
+    for note in [*notes, f"--clock-corrected: {ops.said_of(key['clock_corrected'])}",
+                 f"--clock-corrected: {ops.REGISTRY_ELSEWHERE}"]:
+        log(f"note: {_printable(note)}")
 
 
 def cmd_cat(args):
@@ -5243,6 +5290,8 @@ def cmd_cat(args):
                                  raw=args.raw, before_recall=args.before_recall, start=start, length=length):
             out.write(data)
     except Exception as exc:
+        if isinstance(exc, OSError) and _reader_gone(exc):
+            raise BrokenPipeError from None     # Windows' form of it: ended quietly by main, with no note
         note = None if isinstance(exc, BrokenPipeError) else reused_note(session, entry)
         if note:
             raise SystemExit(f"cdexp cat: error: {type(exc).__name__}: {exc}; {note}") from None
@@ -7555,6 +7604,13 @@ def _all_parsers(parser) -> list:
     return found
 
 
+CLOCK_COLUMNS_HELP = ("NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set right, the "
+                      "corrected time (time_corrected) and by how much (clock_note), or an estimate, marked as one "
+                      "(time_estimated), as evtx --clock-corrected does")
+CLOCK_TIMES_HELP = ("NTFS: also judge each time against the clock changes this Windows logged (clock_times): corrected, "
+                    "estimated, or not known and why, as clock-changes --check-time does")
+
+
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     parser = _Parser(
         prog=prog,
@@ -7769,10 +7825,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "logon times and counts, flags; and Linux accounts from /etc/passwd, "
                                                "shadow, group and sudoers: uid, groups, shell, sudo rules, the "
                                                "password's algorithm and ageing (never password hashes)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
                                              "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("mail", cmd_mail, "mail stores: Outlook's .pst and .ost (libpff, in a separate process), "
@@ -7795,11 +7853,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("usb", cmd_usb, "USB storage devices: vendor, product, serial, USB IDs and install times "
                                      "(USBSTOR), drive letters and volumes (MountedDevices), volume labels and "
                                      "serials (EMDMgmt), which users mounted them (MountPoints2), setupapi.dev.log")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("system", cmd_system, "Windows product, version, build, service pack, registered owner, install "
                                            "date, last shutdown and installed programs, from the SOFTWARE and SYSTEM "
                                            "hives")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
     p.add_argument("--against", metavar="LABEL", help="also compare the installed programs with another volume of "
                                                      "this disk, such as a shadow copy (1@vss1): added, removed, changed")
@@ -7915,6 +7975,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "(reads those files on both sides)")
     p.add_argument("--hash-max-size", type=int, metavar="BYTES",
                    help="with --hash, do not read files larger than this; their hash column says so")
+    p.add_argument("--hash-estimate", action="store_true",
+                   help="read no file's contents and compare nothing: print how many files and bytes --hash would read "
+                        "under each maximum size, on each side and (with --into-images) inside each image, and for a "
+                        "remote source how many bytes would be fetched")
     p.add_argument("--atime", action="store_true",
                    help="list a file whose only change is its accessed time as modified (counted in the summary's "
                         "accessed_only either way: reading a file sets it, so they are many)")
@@ -8059,6 +8123,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8206,6 +8271,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("launched", cmd_launched, "every program Windows recorded as run, one row each: Prefetch's run "
                                                "counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) "
                                                "and jump lists, joined by file name")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8429,6 +8495,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("tasks", cmd_tasks, "scheduled tasks: each task's XML file and the Task Scheduler's registry copy, "
                                          "with last run and result, and where they disagree (hidden tasks, removed "
                                          "ones, files changed after registration)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8548,6 +8615,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--visits-once", action="store_true",
                    help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
                         "keep of a visit listed first (same_as) are left out, and counted in a note")
+    p.add_argument("--no-ad-hosts", action="store_true",
+                   help="leave out visits to a short list of advertising and visit-measuring hosts (doubleclick.net and "
+                        "the like), counted by domain in a note; searches and downloads are always given")
     p.add_argument("--clock-corrected", action="store_true",
                    help="NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set "
                         "right, the corrected time (time_corrected) and by how much (clock_note), as timeline "
@@ -8574,6 +8644,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "last access, pinned, access count) and its shortcut's target")
     p.add_argument("path", nargs="*", metavar="PATH", help="a jump list file, or a folder for every one under it "
                                                            "(default every user's Recent folder)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8591,6 +8662,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "in the shell item")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT or UsrClass.dat, or a folder for every one "
                                                            "under it (default every user's)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8670,6 +8742,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--source", dest="sources", action="append",
                    choices=["userassist", "shimcache", "amcache", "bam", "recentfilecache"],
                    help="only this source (repeatable; default all five)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -9029,6 +9102,59 @@ def _utf8_redirected_output():
             pass   # not a TextIOWrapper (a test's capture, an embedding host's stream): leave it
 
 
+def _reader_gone(exc: OSError) -> bool:
+    """On Windows a write to a pipe whose reader has quit (`| more`, `| Select-Object -First 3`, `| head`) is not a
+    BrokenPipeError: the C runtime gives EINVAL, which other faults give too. Only when stdout is a pipe that refuses
+    even an empty write (ERROR_BROKEN_PIPE, ERROR_NO_DATA) is it that; stdout is then pointed at NUL, so what is
+    still buffered does not fail again as Python exits. A failed write names no file and carries the C runtime's own
+    words: an open that failed (`-o`), or an EINVAL cdexp raised itself, is never taken for it."""
+    if (sys.platform != "win32" or exc.errno != errno.EINVAL or exc.filename is not None
+            or exc.strerror != os.strerror(errno.EINVAL)):
+        return False
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel32.WriteFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p]
+    try:
+        fd = sys.stdout.fileno()
+        handle = msvcrt.get_osfhandle(fd)
+    except (AttributeError, OSError, ValueError):
+        return False
+    written = wintypes.DWORD()
+    if (kernel32.GetFileType(handle) != 3           # FILE_TYPE_PIPE
+            or kernel32.WriteFile(handle, b"", 0, ctypes.byref(written), None)
+            or ctypes.get_last_error() not in (109, 232)):
+        return False
+    _stdout_to_null()
+    return True
+
+
+def _stdout_to_null() -> None:
+    """Point stdout at the null device, for what is still buffered for a reader that has gone."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, sys.stdout.fileno())
+    os.close(null)
+
+
+def _flush_stdout() -> None:
+    """Write out what is buffered while a failure can still be said and recorded. Left to Python's exit, a reader that
+    had gone made status 120 and "Exception ignored", and a full disk under `> file` came after the examination record
+    had said 0. A reader that has gone is no error here, and the command's own status stands."""
+    if sys.stdout is None or sys.stdout.closed:
+        return
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _stdout_to_null()
+    except OSError as exc:
+        if not _reader_gone(exc):
+            raise
+
+
 def _warn_not_pinned(prog: str) -> None:
     """A source with no strong version marker: said last, where it is seen, whatever the command printed."""
     from .blob import not_pinned_lines
@@ -9122,12 +9248,18 @@ def main(argv=None, prog: str = "cdexp"):
         returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
-        status = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
+        returned = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
+        _flush_stdout()         # before the status is set: output that cannot be written is not a command's success
+        status = returned
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
     except BrokenPipeError:
         status = 0
+        try:
+            _flush_stdout()     # what print() had buffered would fail again as Python exits
+        except OSError:
+            pass                # not stdout's pipe that broke, and stdout fails in another way: as before
         sys.exit(0)
     except SystemExit as exc:
         status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
@@ -9138,6 +9270,9 @@ def main(argv=None, prog: str = "cdexp"):
             raise SystemExit(_printable(scrub(exc.code))) from None
         raise
     except Exception as exc:
+        if isinstance(exc, OSError) and _reader_gone(exc):
+            status = 0
+            sys.exit(0)
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
         if os.environ.get("CDEXP_DEBUG"):
             import traceback

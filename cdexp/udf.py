@@ -29,7 +29,8 @@ from array import array
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from .names import escape_component, escape_lone_surrogates
+from . import bounded
+from .names import entry_name, escape_lone_surrogates
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD, TAG_LVID = 2, 5, 6, 8, 9
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_SBD, TAG_EFE = 256, 257, 258, 261, 264, 266
@@ -55,6 +56,9 @@ SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xF
 SYSTEM_AREA = 32768           # the first 16 sectors of 2 KiB: not used by UDF (ECMA-167 2/8.3.1)
 NEARBY_SECTORS = 16           # how far `owner` looks each way for a descriptor beside an unowned sector
 MAX_INTEGRITY = 1024          # logical volume integrity descriptors followed to the last one
+MAX_ENTRIES = 4_000_000       # entries listed: a file has a block of its own for its file entry, so a disc of 100 GB
+                              # whose files average 25 KB
+MAX_SEARCH = 256 << 20        # bytes looked at for the next identifier after damaged ones, over the volume
 MAX_BITMAP = 64 << 20         # a space bitmap larger than this is not read (a partition of 512 Gi blocks)
 
 
@@ -71,6 +75,7 @@ class Stream:
     embedded: bytes | None = None
     deleted: bool = False                      # its identifier is marked deleted: listed, not readable
     fe_offset: int | None = None               # byte offset of its own file entry
+    unread: str | None = None                  # why its contents cannot be read (its file entry is damaged)
 
 
 @dataclass
@@ -95,7 +100,9 @@ class Entry:
     dir_runs: list = field(default_factory=list)   # a directory's data (its file identifiers), as `runs`
     structures: list = field(default_factory=list)  # (what, byte offset, length): its stream directory and extended
                                                     # attribute file, where they were read
-    note: str | None = None                   # a deleted name listed alone: why, and where its times may be
+    note: str | None = None                   # a deleted name listed alone: why, and where its times may be; what is
+                                              # damaged or odd in a live one
+    unread: str | None = None                 # why its contents cannot be read (its file entry is damaged)
 
 
 def _ns(dt):
@@ -149,7 +156,7 @@ def _slice_runs(runs, start: int, length: int) -> list:
 def _note(problems: list, text: str) -> None:
     """Keep the first problems found in a walk (index.py logs them), and a note that there were more."""
     if len(problems) < MAX_PROBLEMS:
-        problems.append(text)
+        problems.append(bounded.short(text))
     elif len(problems) == MAX_PROBLEMS:
         problems.append("more problems not listed")
 
@@ -176,6 +183,84 @@ def _tag(raw: bytes) -> int | None:
     return struct.unpack_from("<H", raw, 0)[0]
 
 
+class Search:
+    """How much more may be looked at to find the next identifier after a damaged one, over a volume (MAX_SEARCH)."""
+
+    def __init__(self, room: int | None = None):
+        self.room = MAX_SEARCH if room is None else room
+
+    def next(self, data: bytes, start: int, stop: int) -> int | None:
+        """Where the next whole identifier in data[start:stop] starts, on a 4-byte boundary as each does."""
+        at = data.find(b"\x01\x01", start, stop + 1)       # its tag: 257, little-endian
+        while 0 <= at < stop and self.room > 0:
+            self.room -= 16
+            if at % 4 == 0 and _tag(data[at:at + 16]) == TAG_FID:
+                found = _measured(data, at)
+                if found is not None:
+                    self.room -= found[0] - at
+                    if found[1] is not False or _follows(data, found[0]):
+                        return at
+            at = data.find(b"\x01\x01", at + 1, stop + 1)
+        return None
+
+
+def _measured(data: bytes, at: int, use: int | None = None) -> tuple[int, bool | None, bytes] | None:
+    """(where the identifier at `at` ends, whether its CRC holds, its name) by the lengths it gives, or with `use`
+    bytes of implementation use whatever it says; the CRC is None when it has none. None: it does not fit."""
+    if at + 38 > len(data):
+        return None
+    use = struct.unpack_from("<H", data, at + 36)[0] if use is None else use
+    name_at = at + 38 + use
+    if name_at + data[at + 19] > len(data):
+        return None
+    end = at + ((38 + use + data[at + 19] + 3) & ~3)
+    crc, covered = struct.unpack_from("<HH", data, at + 8)
+    holds = None if not covered else (16 + covered <= end - at
+                                      and binascii.crc_hqx(data[at + 16:at + 16 + covered], 0) == crc)
+    return end, holds, data[name_at:name_at + data[at + 19]]
+
+
+def _follows(data: bytes, end: int) -> bool:
+    """Whether another identifier, or the end of the directory, is where one ends."""
+    return end >= len(data) or _tag(data[end:end + 16]) == TAG_FID
+
+
+def identifiers(data: bytes, search: Search, lost: list | None = None):
+    """(position, characteristics, ICB, unique ID, name's bytes, what is doubtful of it or None) of each file identifier
+    descriptor of a directory's data. One damaged identifier costs only itself: it is given when its CRC or the
+    identifier after it says that its lengths are right, and the listing goes on at the next one either way. (It ended
+    at the first bad tag, so one byte changed in a directory hid every name after it, unsaid.) `lost` collects the
+    (position, length) of what holds no identifier."""
+    at = 0
+    while at + 38 <= len(data):
+        found, doubt = _measured(data, at), None
+        if _tag(data[at:at + 16]) == TAG_FID:
+            if found is None or found[1] is False:
+                # some byte of it was changed, its lengths perhaps: they must not step over the names after it
+                plain = _measured(data, at, 0)
+                if (found is None or not _follows(data, found[0])) and plain is not None and _follows(data, plain[0]):
+                    found = plain
+                if found is not None:
+                    doubt = "a byte of its identifier was changed (its CRC does not hold)"
+                    inside = search.next(data, at + 4, found[0])
+                    found = (found[0] if inside is None else inside, *found[1:])
+        elif found is not None:
+            if found[2][:1] in (b"\x08", b"\x10", b"\xfe", b"\xff") and (found[1] or _follows(data, found[0])):
+                doubt = "its identifier's tag is damaged"
+            else:
+                found = None
+        if found is None:
+            following = search.next(data, at + 4, len(data))
+            end = len(data) if following is None else following
+            if lost is not None:
+                lost.append((at, end - at))
+            at = end
+            continue
+        yield (at, data[at + 18], struct.unpack_from("<IIH", data, at + 20), struct.unpack_from("<I", data, at + 32)[0],
+               found[2], doubt)
+        at = found[0]
+
+
 class UdfFS:
     def __init__(self, fh, also_trees: list[str] | None = None):
         self.fh = fh
@@ -195,6 +280,15 @@ class UdfFS:
         # to the first entry that names it only (_structures), so entries sharing a large one cannot multiply it
         self._places: dict[int, list[tuple[str, int, int]]] = {}
         self._placed: set[int] = set()
+        self.unreadable: dict[str, str] = {}     # folders whose names were not read, or not all of them: why
+        fh.seek(0, io.SEEK_END)
+        self._end = fh.tell()
+        self._search = Search()
+        self._blocks = bounded.Blocks()          # the directories' blocks (a disc gives each to one directory)
+        self._paths = bounded.Paths()
+        self._passed = 0                         # bytes of the directory being read that were not read again
+        self._room = MAX_ENTRIES
+        self._left_out = 0                       # names past MAX_ENTRIES
         self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
 
     # -- low level ------------------------------------------------------------------------------
@@ -744,13 +838,20 @@ class UdfFS:
             # in its stream directory, as for any directory).
             # with the times its own file entry holds, as any folder's (the MCP server's round r1217: stat / gave
             # all nulls on a UDF disc)
-            self.root_entry = Entry("/", "", "dir", 0, streams=self._streams(fe, "/", False),
+            self.root_entry = Entry("/", "", "dir", 0, streams=self._tried(self._streams, fe, "/", False),
                                     dir_runs=self._data(fe, ref)[0], **_fe_times(fe))
             self.root_entry.fe_offset = self._address(self.root[2], self.root[1])
             self.root_entry.structures = self._structures(fe)
-            self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1])}, 0)
+            self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1]): "/"}, 0)
             if self._shared_stream_dirs > 5:
                 _note(self.problems, f"{self._shared_stream_dirs} entries name a stream directory another names too")
+            # what was left out, after the notes that may have filled their list (_note)
+            self.problems += self._blocks.notes() + self._paths.notes()
+            if self._left_out:
+                self.problems.append(f"more than {MAX_ENTRIES} entries: at least {self._left_out} more are not listed")
+            if self._search.room <= 0:
+                self.problems.append(f"over {MAX_SEARCH} bytes searched for the identifiers after damaged ones: the "
+                                     f"rest of those folders' data was not searched")
             for i, e in enumerate(out):
                 e.ref = i + 1
             self._entries = out
@@ -782,26 +883,124 @@ class UdfFS:
                 break
         return b"".join(parts)
 
-    def _walk(self, fe: bytes, ref: int, path: str, out: list, seen: set, depth: int) -> None:
-        if depth > MAX_DEPTH:
-            return
-        runs, embedded = self._data(fe, ref)
-        data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"directory {path}")
-        pos = 0
-        while pos + 38 <= len(data):
-            if _tag(data[pos:pos + 16]) != TAG_FID:
-                break
-            characteristics, l_fi = data[pos + 18], data[pos + 19]
-            icb = struct.unpack_from("<IIH", data, pos + 20)
-            fid_unique, = struct.unpack_from("<I", data, pos + 32)   # the ICB's implementation use (UDF 2.3.4.3)
-            l_iu, = struct.unpack_from("<H", data, pos + 36)
-            name_raw = data[pos + 38 + l_iu:pos + 38 + l_iu + l_fi]
-            pos += (38 + l_iu + l_fi + 3) & ~3
-            if characteristics & CHAR_PARENT:
+    def _directory_data(self, runs, embedded, path: str, what: str) -> list[tuple[int, bytes, int]]:
+        """A directory's data as (position in it, bytes, how many of them are recorded): one piece, or one for each
+        part between what cannot be read (an extent not recorded, or past the end of the image; a block other
+        directories name over and over). The names in each part are listed; the caller says what is missing."""
+        if embedded is not None:
+            return [(0, embedded, len(embedded))]
+        out, parts, first, at, total = [], [], 0, 0, 0
+
+        def cut(zeros: int = 0) -> None:
+            nonlocal parts
+            if parts:
+                data = b"".join(parts)
+                out.append((first, data + bytes(zeros), len(data)))
+            parts = []
+
+        for start, length in runs:
+            if start is None:
+                cut(min(length, FID_MAX))    # zeros to the end of an identifier that started before them
+                at += length
                 continue
-            name = escape_component(_dstring_name(name_raw))  # '/' in a name must not make a path
+            if total + length > MAX_DIRECTORY:
+                raise UdfError(f"{what} is larger than {MAX_DIRECTORY} bytes")
+            total += length
+            here, whole = 0, length             # blocks past the end of the image are not there to go through
+            length = max(0, min(length, self._end - start))
+            while here < length:                # the blocks up to the next that is not read
+                end = here
+                while end < length and self._blocks.take((start + end) // self.block, path):
+                    end += self.block
+                if self._blocks.spent:
+                    raise UdfError(f"{what} is made of blocks named over a million times: not gone through")
+                end = min(end, length)
+                if end > here:
+                    try:
+                        data = self._read(start + here, end - here)
+                    except UdfError:
+                        cut()
+                    else:
+                        if not parts:
+                            first = at + here
+                        parts.append(data)
+                if end < length:                # named by other folders over and over: not read again here
+                    cut()
+                    self._passed += min(self.block, length - end)
+                    end += self.block
+                here = end
+            if length < whole:
+                cut()
+            at += whole
+        cut()
+        return out
+
+    def _identified(self, runs, embedded, path: str, what: str):
+        """(position, characteristics, ICB, unique ID, name's bytes, doubt) of each identifier of a directory, and a
+        note of how much of its data holds none."""
+        size = len(embedded) if embedded is not None else sum(length for _, length in runs)
+        missing, first, self._passed = size, None, 0
+        parts = self._directory_data(runs, embedded, path, what)
+        passed = self._passed                       # before a directory in this one is read
+        for base, data, recorded in parts:
+            lost: list = []
+            for at, *rest in identifiers(data, self._search, lost):
+                if at >= recorded:
+                    break
+                yield base + at, *rest
+            missing -= recorded
+            for at, length in lost:
+                if at < recorded:
+                    missing += min(length, recorded - at)
+                    first = base + at if first is None else first
+        if passed:
+            self.unreadable.setdefault(path, f"{passed} of the {size} bytes of {what} are blocks that other folders "
+                                             f"name over and over: not read again here")
+        missing -= passed
+        if missing > 0:
+            where = f", from byte {first} of it on" if first is not None else ""
+            said = (f"{missing} of the {size} bytes of {what} hold no identifier that can be read{where}: names there "
+                    f"are lost, and those before and after are listed")
+            _note(self.problems, said)
+            self.unreadable.setdefault(path, said)
+
+    def _tried(self, read, fe: bytes, path: str, deleted: bool) -> list[Stream]:
+        """An entry's streams by `read` (_streams or _resource_fork), or none, with a note, where they are damaged:
+        they cost the entry its streams, not the volume its listing."""
+        try:
+            return read(fe, path, deleted)
+        except UdfError as exc:
+            kind = "resource fork" if read == self._resource_fork else "named streams"
+            _note(self.problems, f"{path}: its {kind} not read ({exc})")
+            return []
+
+    def _walk(self, fe: bytes, ref: int, path: str, out: list, seen: dict, depth: int) -> None:
+        runs, embedded = self._data(fe, ref)
+        named: set[str] = set()                     # the folder's live names
+        for at, characteristics, icb, fid_unique, name_raw, doubt in self._identified(runs, embedded, path,
+                                                                                      f"directory {path}"):
+            doubts = [doubt] if doubt else []
+            if characteristics & CHAR_PARENT:
+                if not name_raw and not at:
+                    continue                        # the folder's own parent, the first identifier of each
+                doubts.append("its identifier is marked as the folder's parent, which is the first and has no name")
+            name, odd = entry_name(_dstring_name(name_raw))    # '/' in a name must not make a path
+            if odd:
+                doubts.append(odd)
             deleted = bool(characteristics & CHAR_DELETED)
+            if not deleted:
+                if name in named:
+                    doubts.append("another entry of this folder has the same name")
+                named.add(name)
             child = f"/{name}" if path == "/" else f"{path}/{name}"
+            if self._room <= 0:
+                self._left_out += 1
+                continue
+            if not self._paths.take(child):
+                continue
+            self._room -= 1
+            if doubts:
+                _note(self.problems, f"{child}: {'; '.join(doubts)}")
             try:
                 if deleted and not icb[0] & 0x3FFFFFFF:
                     # Windows zeroes a deleted identifier's address: (0, 0, 0) is partition block 0, another entry
@@ -811,24 +1010,33 @@ class UdfFS:
                 if deleted and _unique_id(child_fe) & 0xFFFFFFFF != fid_unique:
                     raise UdfError("deleted, its file entry reused by another file")
             except UdfError as exc:
+                entry = Entry(child, name, "dir" if characteristics & CHAR_DIR else "file", 0,
+                              attributes=characteristics, deleted=deleted)
+                out.append(entry)
                 if deleted:  # its file entry is gone or reused: list the name alone, saying where more may be
                     # (the MCP server's round r1217: on DL rm#3, a folder renamed then deleted was listed under both
                     # names with no times and nothing to link them; the disc's earlier directory versions have both)
-                    out.append(Entry(child, name, "dir" if characteristics & CHAR_DIR else "file", 0,
-                                     attributes=characteristics, deleted=True,
-                                     note=f"{exc}: listed by name alone, its times and contents not here; udf-history "
-                                          f"reads the disc's earlier directory versions for its times, when it was "
-                                          f"removed (removed), its other names (a renamed folder's, so a folder "
-                                          f"renamed then deleted is listed here once per name) and its contents"))
+                    entry.note = "; ".join([
+                        f"{exc}: listed by name alone, its times and contents not here; udf-history "
+                        f"reads the disc's earlier directory versions for its times, when it was "
+                        f"removed (removed), its other names (a renamed folder's, so a folder "
+                        f"renamed then deleted is listed here once per name) and its contents", *doubts])
                     continue
-                raise
+                entry.unread = f"its file entry is not readable ({exc})"
+                entry.note = "; ".join([f"{entry.unread}: listed by name alone, its size, times and contents are not "
+                                        f"known", *doubts])
+                _note(self.problems, f"{child}: {entry.unread}: listed by name alone")
+                if entry.kind == "dir":
+                    self.unreadable[child] = entry.unread
+                continue
             file_type = child_fe[27]
             info_len, = struct.unpack_from("<Q", child_fe, 56)
             times = _fe_times(child_fe)
             fe_offset = self._address(icb[2], icb[1])
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
                 out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted,
-                                 fe_offset=fe_offset, unique_id=_unique_id(child_fe), **times))
+                                 fe_offset=fe_offset, unique_id=_unique_id(child_fe), note="; ".join(doubts) or None,
+                                 **times))
                 out[-1].streams = self._all_streams(child_fe, child, deleted)
                 out[-1].structures = self._structures(child_fe)
                 try:
@@ -837,10 +1045,22 @@ class UdfFS:
                     pass
                 # The resolved byte offset, not (block, partition map): several maps (or VAT entries) can
                 # name the same block, which would otherwise walk one directory again at every depth.
-                key = fe_offset
-                if not deleted and key not in seen:
-                    seen.add(key)
-                    self._walk(child_fe, child_ref, child, out, seen, depth + 1)
+                if deleted:
+                    continue
+                if fe_offset in seen:
+                    _note(self.problems, f"{child}: the same folder as {seen[fe_offset]}: its names are listed there "
+                                         f"only")
+                elif depth >= MAX_DEPTH:
+                    # not marked as seen: another entry may name it at a place that is listed
+                    self.unreadable[child] = f"folders nested deeper than {MAX_DEPTH}: its names are not listed"
+                    _note(self.problems, f"{child}: {self.unreadable[child]}")
+                else:
+                    seen[fe_offset] = child
+                    try:
+                        self._walk(child_fe, child_ref, child, out, seen, depth + 1)
+                    except UdfError as exc:
+                        self.unreadable[child] = str(exc)
+                        _note(self.problems, f"{child}: its names are not listed ({exc})")
                 continue
             entry = Entry(child, name, "symlink" if file_type == FILE_SYMLINK else "file", info_len,
                           attributes=characteristics, deleted=deleted, fe_offset=fe_offset,
@@ -849,11 +1069,14 @@ class UdfFS:
             entry.structures = self._structures(child_fe)
             try:
                 entry.runs, entry.embedded = self._data(child_fe, child_ref)
-            except UdfError:
+                if file_type == FILE_SYMLINK:
+                    entry.link = self._symlink(self._read_recorded(entry.runs, entry.embedded, None, "link"))
+            except UdfError as exc:
                 if not deleted:
-                    raise
-            if file_type == FILE_SYMLINK:
-                entry.link = self._symlink(self._read_recorded(entry.runs, entry.embedded, None, "link"))
+                    entry.unread = f"its contents are not readable ({exc})"
+                    doubts.append(entry.unread)
+                    _note(self.problems, f"{child}: {entry.unread}")
+            entry.note = "; ".join(doubts) or None
             out.append(entry)
 
     def _streams(self, fe: bytes, path: str, deleted: bool) -> list[Stream]:
@@ -881,7 +1104,8 @@ class UdfFS:
                 if sfe[27] != FILE_STREAM_DIR:
                     raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
                 runs, embedded = self._data(sfe, sref)
-                data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"stream directory of {path}")
+                # the whole list before any stream is opened: one that cannot be read claims no place (below)
+                identified = list(self._identified(runs, embedded, path, f"stream directory of {path}"))
                 self._places[key] = [("(stream directory)", key, self.block),
                                      *(("(stream directory)", o, n) for o, n in runs if o is not None)]
             except UdfError as exc:
@@ -891,29 +1115,34 @@ class UdfFS:
             if deleted:
                 return []
             raise
-        out, pos = [], 0
-        while pos + 38 <= len(data):
-            if _tag(data[pos:pos + 16]) != TAG_FID:
-                break
-            characteristics, l_fi = data[pos + 18], data[pos + 19]
-            sicb = struct.unpack_from("<IIH", data, pos + 20)
-            l_iu, = struct.unpack_from("<H", data, pos + 36)
-            name = escape_lone_surrogates(_dstring_name(data[pos + 38 + l_iu:pos + 38 + l_iu + l_fi]))
-            pos += (38 + l_iu + l_fi + 3) & ~3
-            if characteristics & CHAR_PARENT:
+        out: list[Stream] = []
+        named: set[str] = set()
+        for at, characteristics, sicb, _unique, name_raw, doubt in identified:
+            if characteristics & CHAR_PARENT and not name_raw and not at:
                 continue
+            name = escape_lone_surrogates(_dstring_name(name_raw)) or "\\(empty)"
             if len(out) == MAX_STREAMS:
                 _note(self.problems, f"{path}: more than {MAX_STREAMS} named streams; the rest are not listed")
                 break
             gone = bool(characteristics & CHAR_DELETED)
+            if characteristics & CHAR_PARENT:
+                doubt = "its identifier is marked as the directory's parent"
+            if doubt:
+                _note(self.problems, f"{path}, stream {name}: {doubt}")
+            if not gone:
+                if name in named:
+                    _note(self.problems, f"{path}: two streams are named {name}: only the first is read by that name")
+                named.add(name)
             try:
                 stream_fe, stream_ref = self._file_entry(sicb)
                 stream_runs, stream_embedded = self._data(stream_fe, stream_ref)
-            except UdfError:
+            except UdfError as exc:
                 if gone or deleted:
                     out.append(Stream(name, 0, deleted=True))
                     continue
-                raise
+                out.append(Stream(name, 0, unread=f"its file entry is not readable ({exc})"))
+                _note(self.problems, f"{path}, stream {name}: {out[-1].unread}: listed by name alone")
+                continue
             size, = struct.unpack_from("<Q", stream_fe, 56)
             out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone,
                               fe_offset=self._address(sicb[2], sicb[1])))
@@ -923,8 +1152,8 @@ class UdfFS:
     def _all_streams(self, fe: bytes, path: str, deleted: bool) -> list[Stream]:
         """Named streams and a resource fork. The named streams' list is returned as is when there is no fork: one
         shared by several files (see _streams) stays shared."""
-        streams = self._streams(fe, path, deleted)
-        fork = self._resource_fork(fe, path, deleted)
+        streams = self._tried(self._streams, fe, path, deleted)
+        fork = self._tried(self._resource_fork, fe, path, deleted)
         return streams + fork if fork else streams
 
     def _resource_fork(self, fe: bytes, path: str, deleted: bool) -> list[Stream]:
@@ -1015,6 +1244,8 @@ class UdfFS:
         found = next((s for s in entry.streams if s.name == name and not s.deleted), None)
         if found is None:
             raise UdfError(f"no stream named {name!r}")
+        if found.unread:
+            raise UdfError(f"stream {name}: {found.unread}")
         if found.embedded is not None:
             return io.BytesIO(found.embedded[:found.size])
         from .optical import RunStream
@@ -1046,6 +1277,8 @@ class UdfFS:
         return entries[ref - 1]
 
     def open(self, entry: Entry):
+        if entry.unread:                            # never as an empty file: its contents are not known
+            raise UdfError(f"{entry.path}: {entry.unread}")
         if entry.embedded is not None:
             return io.BytesIO(entry.embedded[: entry.size])
         from .optical import RunStream

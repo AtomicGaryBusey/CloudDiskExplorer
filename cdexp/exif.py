@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import seeking
+from .browsers import index_ns, iso_ns
 
 MAX_EXIF_READ = 16 << 20       # bytes of one file ExifRead may read: EXIF sits near the start (a JPEG's APP1 is < 64 KiB)
 MAX_EXIF_TEXT = 256            # characters kept of a make, model, software or datum string
@@ -124,6 +125,37 @@ class Photo:
                                          ("DateTimeDigitized", self.datetime_digitized),
                                          ("DateTime", self.datetime))
                 if value is not None and not re.search(r"[+-]\d{2}:\d{2}$", value)]
+
+
+COPY_SECONDS = 3                # a camera ends writing a file this soon after the time it puts in it
+MAX_CLOCK_GAP = 14 * 3600 + COPY_SECONDS        # the furthest a zone's clock is from UTC
+
+
+def kept_time(photo: Photo, created_ns: int | None, modified_ns: int | None) -> dict | None:
+    """Whether a photo or video is a copy that kept its source's modification time: {"modified", "odd_second",
+    "clock_gap" (seconds, the file's modification time less the camera's), "says"}, or None. Only for NTFS times.
+
+    Seen on a Windows 10 image, where 15 files came from a phone over MTP: created on the volume hours after they were
+    taken, each modified at a whole second, that in which the camera wrote it, on the camera's local clock, though NTFS
+    keeps UTC to 100 ns. So all three are asked for: created later, a whole second, and the camera's own time a
+    multiple of 15 minutes away (a zone's offset), to within COPY_SECONDS."""
+    created_ns, modified_ns = index_ns(created_ns), index_ns(modified_ns)
+    if created_ns is None or modified_ns is None or modified_ns % 10**9 or created_ns <= modified_ns:
+        return None
+    seconds = modified_ns // 10**9
+    base = _seconds_between(photo.datetime_original, (iso_ns(modified_ns) or "")[:19])
+    if base is None:
+        return None
+    for gap in (base, base - int(photo.duration or 0)):      # a video is written when it ends
+        quarter = round(gap / 900) * 900
+        if abs(gap - quarter) <= COPY_SECONDS and abs(gap) <= MAX_CLOCK_GAP:
+            utc = photo.media == "video" and (photo.datetime_original or "").endswith("+00:00")
+            hours = f"{'+' if quarter > 0 else '-'}{abs(quarter) // 3600:02}:{abs(quarter) % 3600 // 60:02}"
+            clock = "the camera's own time" + (", as UTC" if utc else "") + (f", {hours} from it" if quarter else "")
+            return {"modified": seconds, "odd_second": bool(seconds % 2), "clock_gap": quarter,
+                    "says": f"a copy: created on this volume later than it was modified, and modified at {clock}, to the "
+                            f"second, which its source gave"}
+    return None
 
 
 def _seconds_between(first: str | None, second: str | None) -> int | None:

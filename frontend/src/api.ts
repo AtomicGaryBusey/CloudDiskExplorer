@@ -54,6 +54,8 @@ export interface Entry {
   recovery_note?: string;
   /** A member of an archive that is cut short inside it: how much of the file is there. */
   cut_short?: string;
+  /** A live entry's own note: a name "." or "..", a second entry of one name, a folder that could not be reached. */
+  entry_note?: string;
   attribute_history?: { name: string | null; value: string | null; state: string }[];
   /** FAT: a deleted entry's recovery and how far to trust it: its 8.3 name ("?" for a lost first character), where
    * its name came from, the long-name checksum result, the first cluster (null when FAT32 cleared its high 16 bits and
@@ -256,6 +258,7 @@ export type AnalysisKind =
   | "logins"
   | "pcap"
   | "text-logs"
+  | "systemd-journal"
   | "zipscan"
   | "search-index"
   | "srum"

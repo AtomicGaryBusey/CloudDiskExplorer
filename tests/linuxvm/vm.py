@@ -47,7 +47,7 @@ def boot(build: Path, folder: Path, cases: list[dict], limit: int = LIMIT) -> di
         tmp = Path(tmp)
         (tmp / "job.json").write_text(json.dumps({"cases": cases}))
         with tarfile.open(tmp / "job.tar", "w") as tar:
-            for path in (HERE / "guest.py", HERE / "filesystems.py", tmp / "job.json"):
+            for path in (HERE / "guest.py", HERE / "filesystems.py", HERE / "recipes.py", tmp / "job.json"):
                 tar.add(path, arcname=path.name)
         out = tmp / "out.raw"
         with open(out, "wb") as f:

@@ -154,7 +154,9 @@ class MdDisk(io.RawIOBase):
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """None: the array's ranges are not mapped to its members' (the RAID geometry), so a planner's batch is read
         as the walk reads it."""
-        return 0
+        from .blob import not_mapped
+
+        return not_mapped()
 
     def describe(self) -> str:
         kind = _LEVEL_NAMES.get(self.level, f"level {self.level}")
