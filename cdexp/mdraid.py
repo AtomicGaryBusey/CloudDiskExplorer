@@ -298,23 +298,52 @@ def _rebuilt_from_q(self, missing: int, other: int, at: int, length: int) -> byt
     return dx if order[missing] == x else _xor(pxy, dx)
 
 
+def _raid10_copies(self, chunk: int):
+    """Where the copies of the array's chunk number `chunk` are, as (member, chunk on the member), near copies first:
+    raid10.c's __raid10_find_phys. A near copy after the last member is on member 0, a row down. Far copies are
+    `stride` chunks on (one chunk in the offset layout), on members rotated within their far set."""
+    vd, n = self.virtual_disk, self.raid_disks
+    row, member = divmod(chunk * self.near_copies, n)
+    stride = 1
+    if self.far_offset:
+        row *= self.far_copies
+    elif self.far_copies > 1:           # calc_sectors: the chunks each member uses, over the far copies
+        stride = -(-(vd.size // vd.stripe_size) * self.near_copies * self.far_copies // n) // self.far_copies
+    copies = []
+    for _ in range(max(1, self.near_copies)):
+        copies.append((0, member, row))
+        place, down = member, row
+        for far in range(1, self.far_copies):
+            group = self.far_set_size
+            last = (n // group - 1) * group
+            base = place // group * group
+            place += self.near_copies
+            if n % group and place > last:
+                place = last + (place - last) % (group + n % group)
+            else:
+                place = place % group + base
+            down += stride
+            copies.append((far, place, down))
+        member += 1
+        if member >= n:
+            member, row = 0, row + 1
+    return [(place, down) for _, place, down in sorted(copies, key=lambda c: c[0])]
+
+
 def _raid10_read(self, offset: int, length: int) -> bytes:
     result = []
     stripe_size = self.virtual_disk.stripe_size
     while length:
-        stripe_number, offset_in_stripe = divmod(offset, stripe_size)
-        stripe, dev = divmod(stripe_number * self.near_copies, self.raid_disks)
-        if self.far_offset:
-            stripe *= self.far_copies
-        # a member not present: its near copy on the next member in the same row, when there is one; else said (a
-        # degraded array raised KeyError here: the engineering review's D-522)
-        copy = next((dev + c for c in range(max(1, self.near_copies))
-                     if dev + c < self.raid_disks and dev + c in self.disk_map), None)
-        if copy is None:
-            raise MdError(f"RAID10: member {dev} is missing, with no near copy of its data present")
-        device_start, device = self.disk_map[copy]
-        read_length = min(length, stripe_size - offset_in_stripe)
-        device.fh.seek(device.offset + device_start + stripe * stripe_size + offset_in_stripe)
+        chunk, within = divmod(offset, stripe_size)
+        copies = _raid10_copies(self, chunk)
+        # a member not present: any other copy, near or far; else said (a degraded array raised KeyError here: the
+        # engineering review's D-522)
+        found = next(((place, row) for place, row in copies if place in self.disk_map), None)
+        if found is None:
+            raise MdError(f"RAID10: member {copies[0][0]} is missing, with no copy of its data present")
+        start, device = self.disk_map[found[0]]
+        read_length = min(length, stripe_size - within)
+        device.fh.seek(device.offset + start + found[1] * stripe_size + within)
         piece = device.fh.read(read_length)
         result.append(piece)
         if len(piece) < read_length:

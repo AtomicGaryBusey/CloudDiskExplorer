@@ -141,3 +141,13 @@ def test_a_raid6_of_any_layout_is_rebuilt_as_linux_rebuilds_it(env, layout):
     for k in (0, 1, 2):
         for gone in itertools.combinations(range(5), k):
             assert opened("md:" + "+".join(p for n, p in enumerate(paths) if n not in gone))[0] == linux(case), gone
+
+
+@pytest.mark.parametrize("layout, copies", [("n2", 2), ("f2", 2), ("o2", 2), ("f3", 3)])
+def test_a_raid10_reads_any_copy_that_is_left(env, layout, copies):
+    """5 members, near, far and offset copies: with all but one copy's worth of members missing, every byte is there."""
+    case = f"md-small-raid10-{layout}"
+    paths = members(env, case)
+    for k in range(copies):
+        for gone in itertools.combinations(range(5), k):
+            assert opened("md:" + "+".join(p for n, p in enumerate(paths) if n not in gone))[0] == linux(case), gone
