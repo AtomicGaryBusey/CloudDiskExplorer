@@ -1007,6 +1007,12 @@ def test_a_posix_delete_says_where_the_file_was_and_a_record_where_its_file_is(m
     assert last["40-1"]["path_now"] is None
     # its delete is a record of the folder it was in
     assert {r["file"] for r in run(under=d)[0] if "FILE_DELETE" in r["reasons"]} >= {"40-1", "41-1", "43-1", "50-1"}
+    # and an exclude of that folder leaves its delete out too: 981 of 994 rows were of the folder left out
+    kept, result = run(exclude=[f"{d}/*"])
+    assert {r["file"] for r in kept if "FILE_DELETE" in r["reasons"]} == {"42-1", "45-1", "46-1"}
+    left_out = len([r for r in rows if (r["path_before_delete"] or "").startswith(d + "/")])
+    assert left_out and any(n.startswith(f"{left_out} record(s) with a path in /$Extend/$Deleted left out") for n in result.notes)
+    assert not any("left out, as the path" in n for n in run(exclude=["/nowhere/*"])[1].notes)
     lives = {r["file"]: r for r in run(lifecycles=True)[0]}
     assert lives["40-1"]["path_before_delete"] == f"{d}/a.txt" and lives["60-1"]["path_now"] == f"{d}/new.txt"
     assert lives["41-1"]["deleted_as"].startswith("download placeholder")

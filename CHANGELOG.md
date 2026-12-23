@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### journal: `--exclude` finds a deleted file's folder (2026-12-23)
+
+- **Fixed:** `--exclude` leaves out the records of a file Windows 10 or later deleted from the excluded folder (their
+  path is in `/$Extend/$Deleted`, the folder in `path_before_delete`), as `--under` finds them there; a note counts
+  them. Leaving out `*/AppData/*` listed 981 such rows of 994. Found by the MCP server's replay of past cases.
+
 ### Deleted files: clusters in use again, said beside the bytes (2026-12-23)
 
 - **Added:** a download (and the viewer's) of a deleted file carries `X-Cdexp-Recovery`: how many clusters it was read

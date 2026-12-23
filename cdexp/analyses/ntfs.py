@@ -108,6 +108,7 @@ def run_journal(session, opts, log) -> Result:
         result.notes.append("only CLOSE records: one row per change, its reasons all those of the change "
                             "(RENAME_NEW_NAME rows still name the old path in renamed_from); a change still open "
                             "when the disk was copied has no CLOSE record and is not listed")
+    excluded_deletes = [0]         # records left out for where their file was before its delete
     posix = [0, 0]                 # rows listed whose path is in $Extend\$Deleted, and those traced back
 
     @functools.lru_cache(maxsize=100_000)
@@ -237,6 +238,9 @@ def run_journal(session, opts, log) -> Result:
                     continue
                 if any(rx.fullmatch(record.path or "") for rx in excludes):
                     continue
+                if before and any(rx.fullmatch(before) for rx in excludes):     # as --under finds it there
+                    excluded_deletes[0] += 1
+                    continue
                 record.rules = [rule.id for rule in rules if rule.match(record)]
                 if rules and not record.rules:
                     continue
@@ -306,6 +310,9 @@ def run_journal(session, opts, log) -> Result:
                 + (": no file was made in it, renamed into or out of it, or deleted from it while the journal kept "
                    "the records it has now, as far as these filters show" if by_ref["folder"] and not
                    by_ref["children"] else ""))
+        if excluded_deletes[0]:
+            result.notes.append(f"{excluded_deletes[0]} record(s) with a path in /$Extend/$Deleted left out, as the path "
+                                f"their file had before its delete matches an exclude pattern")
         if posix[0]:
             # the MCP server's round r1225: such rows named no file an examiner would know
             result.summary["deleted_folder_rows"] = {"rows": posix[0], "path_before_delete": posix[1]}
