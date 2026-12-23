@@ -272,6 +272,14 @@ def _qnx6_bitmap(fs: QNX6) -> bytes:
     return RunlistStream(fs.fh, _qnx6_runs(fs, size, sb.Bitmap.ptr, sb.Bitmap.levels), size, fs.block_size).read()
 
 
+def _covered(runs: list, base: int, size: int, block_size: int, bitmap: bytes) -> bool:
+    """Whether the bitmap tells about every block of a file of `size` bytes: runs that hold all of it, each block
+    with its bit. Without that, its blocks are not said to be free."""
+    total = sum(count for _start, count in runs)
+    return 0 < total and total >= -(-size // block_size) and all(
+        start >= base and start - base + count <= len(bitmap) * 8 for start, count in runs)
+
+
 def _bits_set(bitmap: bytes, start: int, count: int) -> int:
     """How many of bits start .. start + count - 1 are set (least significant bit first); bits past the end are 0."""
     end = min(start + count, len(bitmap) * 8)
@@ -661,7 +669,9 @@ class QnxFS:
                 self.problems.append(f"deleted files' blocks past {MAX_MAPPED_BLOCKS} in all not checked against the "
                                      "bitmap")
             return "; its blocks were not checked against the bitmap (the limit for all deleted files was reached)"
-        used = sum(_bits_set(bitmap, start - base, count) for start, count in runs if start >= base)
+        if not _covered(runs, base, node.size, self.fs.block_size, bitmap):
+            return "; whether its blocks are in use again is not known (the block bitmap does not cover them)"
+        used = sum(_bits_set(bitmap, start - base, count) for start, count in runs)
         if not used:
             return f"; its {total} block(s) are free in the current snapshot"
         return (f"; {used} of its {total} block(s) are in use in the current snapshot: they may hold other data now")
@@ -704,8 +714,7 @@ class QnxFS:
         total = sum(count for _start, count in runs)
         if self._bitmap is None:
             self._bitmap = _qnx6_bitmap(self.fs)
-        if not 0 < total <= MAX_CLUSTERS_CHECKED or total < -(-node.size // self.fs.block_size) or any(
-                start < base or start - base + count > len(self._bitmap) * 8 for start, count in runs):
+        if total > MAX_CLUSTERS_CHECKED or not _covered(runs, base, node.size, self.fs.block_size, self._bitmap):
             return "unknown"
         return total, sum(_bits_set(self._bitmap, start - base, count) for start, count in runs)
 

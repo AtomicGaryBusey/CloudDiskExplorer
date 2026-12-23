@@ -453,6 +453,17 @@ def test_a_crafted_bitmap_size_is_read_only_as_far_as_the_blocks_need(name):
     assert len(_qnx6_bitmap(fs.fs)) == -(-fs.fs.num_blocks // 8)
 
 
+def test_a_deleted_files_note_says_free_only_where_the_bitmap_covers_its_blocks():
+    """A superblock giving a bitmap of no bytes: the note said the blocks were free. It says it is not known."""
+    data = bytearray(_image("qnx6-le"))
+    for copy in _superblocks(data, "<"):
+        struct.pack_into("<Q", data, copy + 72 + 80, 0)                  # the Bitmap root node's size
+    for copy, serial in zip(_superblocks(data, "<"), (3, 2)):            # everything deleted since the snapshot
+        _set_serial(data, copy, serial, "<")
+    e = next(e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.deleted and e.path == "/file.txt")
+    assert "not known (the block bitmap does not cover them)" in e.note and "are free" not in e.note
+
+
 def test_deleted_entries_count_toward_the_entry_limit(monkeypatch):
     import cdexp.qnxfs as Q
 
