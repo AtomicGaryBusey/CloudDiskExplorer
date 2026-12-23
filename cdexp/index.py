@@ -1542,7 +1542,8 @@ def _fat_offset(fs, runs, position: int) -> int | None:
 
 
 def _unix_of(node) -> tuple[int, int, int] | None:
-    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None."""
+    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None. Raises
+    the reader's error for an inode that cannot be read."""
     raw = getattr(node, "inode", None)
     try:
         if hasattr(raw, "i_mode"):
@@ -1558,6 +1559,7 @@ def _unix_of(node) -> tuple[int, int, int] | None:
 def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
+    inodes_unread, first_unread = 0, None
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
@@ -1589,7 +1591,16 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                 except Exception:
                     pass
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
-            unix = unix_of(child) if unix_of else None
+            unix = None
+            if unix_of:
+                try:
+                    unix = retry_remote(lambda: unix_of(child), lambda exc, wait: log(
+                        f"  reading {child_path}'s inode failed on a remote read ({exc}); trying again in {wait} s"))
+                except Exception as exc:        # one file's inode, never a reason to lose the volume's other files
+                    if _remote_failure(exc):
+                        raise
+                    first_unread = first_unread or f"{child_path}: {exc}"
+                    inodes_unread += 1
             rows.append((
                 child_path, parent_path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
@@ -1623,7 +1634,11 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+    if inodes_unread:
+        log(f"warning: the inodes of {inodes_unread} entries could not be read (damage, or changes that are only in the "
+            f"file system's log): they are listed by name, with no size, times or contents (e.g. {first_unread})")
+    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops,
+                                                "unreadable_inodes": inodes_unread}))
 
 
 def _bytes_shown(text: str) -> str:

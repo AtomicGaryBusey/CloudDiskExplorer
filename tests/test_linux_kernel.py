@@ -439,3 +439,32 @@ def test_ext4_bigalloc_sizes_that_do_not_agree_are_refused(blocks, clusters):
     struct.pack_into("<II", data, 1024 + 0x18, blocks, clusters)
     with pytest.raises(NotImplementedError):
         ExtFS(io.BytesIO(data))
+
+
+def test_xfs_inode_that_cannot_be_read_does_not_lose_the_volume(tmp_path, monkeypatch):
+    """After a crash an XFS folder can name an inode whose first write is still in the log. Linux (norecovery) lists
+    the others; no index was made at all."""
+    from types import SimpleNamespace
+
+    from cdexp import cli
+
+    said = []
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "log", said.append)
+    image = tmp_path / "x.img"
+
+    def listed(data):
+        image.write_bytes(data)
+        index = cli.Session(SimpleNamespace(disk=str(image), volume="0", rebuild=True)).index
+        return {row[0]: row[1:] for row in index.db.execute("SELECT path, kind, ref, size, mtime FROM entries")}
+
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-xfs-v5.img.xz").read_bytes()))
+    whole = listed(data)
+    path, number = next((p, r[1]) for p, r in sorted(whole.items()) if r[0] == "file")
+    at = next(i for i in range(0, len(data), 512) if data[i:i + 2] == b"IN" and
+              int.from_bytes(data[i + 152:i + 160], "big") == number)
+    data[at:at + 2] = b"\0\0"
+    found = listed(data)
+    assert set(found) == set(whole) and found[path] == ("file", number, None, None)
+    assert any("the inodes of 1 entries could not be read" in line and path in line for line in said)
