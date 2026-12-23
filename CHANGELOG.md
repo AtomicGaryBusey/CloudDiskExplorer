@@ -5,6 +5,19 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Archives and Linux images against the tools that make them (2026-12-23)
+
+- **Fixed, can hide evidence:** a tar's listing goes on after a damaged header, and lists members stored after the
+  archive's end mark, each with a caution. Members of GNU tar's own types, and hard links that hold their file's
+  contents, are read.
+- **Added:** `check-archive` names zip members that the central directory does not list (some tools show them, others do
+  not), and bytes after the end of a zip, 7z or compressed tar.
+- **Fixed:** a hard link in an archive stands for the member an extraction would link it to. Zip times after January 2038,
+  Zip64 archives written to a pipe, UTF-8 comments and gzip names, and padded xz files are read correctly.
+- **Fixed:** data that needs a dictionary, a very large window or a password is refused with that reason, not called damaged.
+- **Fixed:** SquashFS images with 4 KiB blocks open with LZ4 and Zstandard, and a damaged inode no longer stops the disk
+  from opening. Damaged LZO data in a Btrfs or SquashFS volume is an error of that file, and the other files still read.
+
 ### Times far in the past or future (2026-12-23)
 
 - **Fixed, can affect results:** a time before 1677 or after 2262 is read back exactly. NTFS can hold 1601 to 30828, and
