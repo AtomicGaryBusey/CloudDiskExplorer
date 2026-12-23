@@ -1106,6 +1106,11 @@ body {
     outline: 2px solid CanvasText;
     outline-offset: -2px;
   }
+  /* CanvasText hardly shows on Highlight: only HighlightText is sure to */
+  .grid-row.selected.focused {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
   .grid:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;

@@ -1124,6 +1124,13 @@ class Sweep:
             away()
             n, w, _ = changed(rows.nth(2), away, rows.nth(2).hover)
             self.record("accessibility", f"{theme} shows the row under the pointer", n >= w, f"{n} pixels of {w:.0f} wide")
+            shown.locator(".grid-row").nth(1).click()
+            shown.locator(".grid-row").nth(2).click(modifiers=["Shift"])
+            away()
+            n, w, _ = without(shown.locator(".grid-row.selected.focused"), "e => e.classList.remove('focused')",
+                              "e => e.classList.add('focused')")
+            self.record("accessibility", f"{theme} shows the current row among selected ones", n >= 2 * w,
+                        f"{n} pixels of {w:.0f} wide")
             self.shot(page, f"accessibility-contrast-{scheme}")
 
         def half_done(route):                       # a running job, 40% done: none here runs long enough to look at
