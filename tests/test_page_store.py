@@ -154,6 +154,37 @@ def test_a_page_that_ends_in_ctrl_z_keeps_its_end(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("cut", [True, False])
+def test_a_page_already_short_when_its_cache_is_adopted_is_read_again(served, monkeypatch, cut):
+    """The commit security review of 7b561cf3: the page at the file's end had lost its last byte and no later page was
+    written yet, so it did not end in a zero byte; the next write after it put one there."""
+    url, data, cache = served
+    with RemoteDisk(url, cache_dir=cache) as disk:
+        folder = disk.cache_path
+    (folder / "pages-65536.map").unlink()
+    (folder / "pages-65536.bitmap").write_bytes(b"\x03")
+    (folder / "chunks.bin").write_bytes(data[:2 * P - 1])
+    monkeypatch.setattr(blob, "ENDS_CUT", cut)
+    with RemoteDisk(url, cache_dir=cache) as disk:
+        disk.seek(5 * P)
+        assert disk.read(P) == data[5 * P:6 * P]
+        disk.seek(0)
+        assert disk.read(2 * P) == data[:2 * P]
+
+
+def test_an_adoption_that_did_not_finish_is_made_again(tmp_path):
+    """The same review: a process killed between making the map and going through the older cache left a map that
+    counted as gone through. Its last byte says so now, written last."""
+    (tmp_path / "pages-65536.bitmap").write_bytes(b"\x03")
+    (tmp_path / "chunks.bin").write_bytes(b"A" * P + b"B" * (P - 1))
+    (tmp_path / "pages-65536.map").write_bytes(b"\x02" + bytes(16))      # 64 pages: 8 + 8 bytes and the last
+    for _ in range(2):
+        store = PageStore(tmp_path, 64 * P, P)
+        assert store.has(0) and not store.has(1)
+        store.close()
+    assert (tmp_path / "pages-65536.map").read_bytes() == b"\x01" + bytes(15) + b"\x01"
+
+
+@pytest.mark.parametrize("cut", [True, False])
 def test_an_older_windows_caches_pages_that_may_have_lost_their_end_are_read_again(served, monkeypatch, cut):
     url, data, cache = served
     with RemoteDisk(url, cache_dir=cache) as disk:

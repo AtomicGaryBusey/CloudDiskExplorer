@@ -582,7 +582,7 @@ class PageStore:
         self.page = page
         self.zero = bytes(page)
         self.count = (size + page - 1) // page
-        self.half = max(1, (self.count + 7) // 8)       # the map: a bit per page held, then a bit per page of zeros
+        self.half = max(1, (self.count + 7) // 8)       # the map: a bit per page held, a bit per page of zeros, a 1
         self.data_path = directory / "chunks.bin"
         self.map_path = directory / f"pages-{page}.map"
         self.lock = threading.Lock()
@@ -599,14 +599,12 @@ class PageStore:
             if not proclock.hold(self.guard, STORE_WAIT):
                 raise OSError(f"the page cache {directory.name} is held by another cdexp process that does not let it go")
             try:
-                have = self.guard.seek(0, 2)
-                if have < 2 * self.half:
-                    self.guard.truncate(2 * self.half)
-                self.map = mmap.mmap(self.guard.fileno(), 2 * self.half)
-                if not have:
-                    self._import_older(directory)
-                    if ENDS_CUT:
-                        self._drop_cut_ends()
+                if self.guard.seek(0, 2) < 2 * self.half + 1:
+                    self.guard.truncate(2 * self.half + 1)
+                self.map = mmap.mmap(self.guard.fileno(), 2 * self.half + 1)
+                if self.map[-1] != 1:       # new, or its first process ended before an older cache was gone through
+                    self.map[:self.half] = bytes(self._older(directory))
+                    self.map[-1] = 1        # last: the map is one to believe from here on
             finally:
                 proclock.release(self.guard)
         except BaseException:
@@ -614,38 +612,41 @@ class PageStore:
             self.data.close()
             raise
 
-    def _import_older(self, directory: Path) -> None:
-        """Adopt the pages of an older cache: a bitmap each process rewrote whole (to 0.1.1), or v0.1's of 1 MiB
-        chunks over the same data file. Which of its pages are zeros was not kept, so those are read again (get)."""
+    def _older(self, directory: Path) -> bytearray:
+        """The pages an older cache in the folder holds, as the map's first half: a bitmap each process rewrote whole
+        (to 0.1.1), or v0.1's of 1 MiB chunks over the same data file. Which of them are zeros was not kept, so those
+        are read again (get)."""
+        held = bytearray(self.half)
         older = directory / f"pages-{self.page}.bitmap"
-        if older.exists():
-            held = older.read_bytes()[:self.half]
-            self.map[:len(held)] = held
-            return
         legacy = directory / "chunks.bitmap"
         meta = directory / "source.json"
-        if not legacy.exists() or not meta.exists():
-            return
-        chunk = json.loads(meta.read_text(encoding="utf-8")).get("chunk")
-        if not chunk or chunk % self.page:
-            return
-        ratio = chunk // self.page
-        old = legacy.read_bytes()
-        for idx in range(len(old) * 8):
-            if old[idx >> 3] & (1 << (idx & 7)):
-                for page in range(idx * ratio, min((idx + 1) * ratio, self.count)):
-                    self.map[page >> 3] |= 1 << (page & 7)
+        if older.exists():
+            old = older.read_bytes()[:self.half]
+            held[:len(old)] = old
+        elif legacy.exists() and meta.exists():
+            chunk = json.loads(meta.read_text(encoding="utf-8")).get("chunk")
+            if chunk and not chunk % self.page:
+                ratio = chunk // self.page
+                old = legacy.read_bytes()
+                for idx in range(len(old) * 8):
+                    if old[idx >> 3] & (1 << (idx & 7)):
+                        for page in range(idx * ratio, min((idx + 1) * ratio, self.count)):
+                            held[page >> 3] |= 1 << (page & 7)
+        return self._whole(held)
 
-    def _drop_cut_ends(self) -> None:
-        """Drop the adopted pages that end in a zero byte: any of them may have ended in 0x1A (ENDS_CUT), and is read
-        from the source again. Its other bytes are right, so nothing else tells it from a whole one."""
+    def _whole(self, held: bytearray) -> bytearray:
+        """`held` without the pages that may have lost their end. One that runs past the end of the data file did: a
+        later write would fill it up with zeros. And where ends were cut (ENDS_CUT), one that ends in a zero byte may
+        have ended in 0x1A; its other bytes are right, so nothing else tells it from a whole one."""
         for at in range(self.half):
-            if self.map[at]:
-                for page in range(at * 8, at * 8 + 8):
-                    if self.has(page):
-                        self.data.seek((page + 1) * self.page - 1)
-                        if self.data.read(1) == b"\0":
-                            self._mark(page, 0, False)
+            if held[at]:
+                for bit in range(8):
+                    if held[at] & (1 << bit):
+                        self.data.seek((at * 8 + bit + 1) * self.page - 1)
+                        last = self.data.read(1)
+                        if not last or ENDS_CUT and last == b"\0":
+                            held[at] &= ~(1 << bit)
+        return held
 
     def has(self, page: int) -> bool:
         return bool(self.map[page >> 3] & (1 << (page & 7)))

@@ -85,6 +85,7 @@ def test_legacy_chunk_cache_is_adopted(tmp_path, range_server):
     directory.mkdir()
     (directory / "source.json").write_text(json.dumps({"chunk": 1024 * 1024}), encoding="utf-8")
     (directory / "chunks.bitmap").write_bytes(bytes([0b0101]))  # chunks 0 and 2 present
+    (directory / "chunks.bin").write_bytes(b"A" * (3 * 1024 * 1024))
     store = PageStore(directory, 4 * 1024 * 1024, 64 * 1024)
     assert all(store.has(p) for p in range(0, 16)) and not store.has(16) and store.has(32) and not store.has(48)
     store.close()
