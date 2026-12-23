@@ -143,6 +143,39 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261222d: ff8e8eb4 (named 2026-12-22)
+
+The twenty-third named build, the fourth of its day, named on my own judgment under the owner's standing word of
+2026-12-19: every build since 2026-10-30 can blank pages in the page cache of a remote disk. 24 commits after
+`stable-20261222c`:
+
+- **Fixed, can affect results:** two cdexp processes reading one remote disk, or one reading a remote disk and an image
+  inside it, could blank each other's cached pages, which then read as zeros (macOS easily; Linux and Windows rarely);
+  on Windows, one process alone could, since 2026-10-12, when the cache ended in a byte 0x1A. Older caches are gone
+  through when first opened, and the pages in doubt are read again. **Restart every running cdexp and MCP server**: one
+  still on an older build can blank pages again.
+- **Fixed:** `launched` finds an Uninstall entry by its uninstaller's folder, and a drive letter that only folds to an
+  ASCII one no longer ends its run.
+- **Added:** `text-logs --address`; the nicks an mIRC user spoke as; the accounts that URLs name in `browser-history`;
+  the paths deleted more than once in `ext-deleted`; the GUI's Clock changes form checks given times.
+
+`5e6647b0`, the first candidate, failed one test on macOS (`tests/test_platform_layer.py`, a rule of where platform
+checks live; no result was wrong) and was dropped. Commit `ff8e8eb41415a353b9c74f4bc98d7b082d236907`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 5,026 passed, 0 failed, 0 errors, 48 skipped (the same as `stable-20261222c`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222c`'s | 666 of 666 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 191 passed each; locked and unpinned installs passed | 50 min |
+| Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 5,016 passed, 0 failed, 0 errors, 58 skipped (the same as `stable-20261222c`'s run, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222c`'s | 666 of 666 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 189 passed each; both installs passed | 80 min |
+
+**The page cache's own checks**, beside the suite: 160 processes on one cache at once on Linux ARM64 (at `ea38e1d4`)
+and 40 rounds on Windows x64 (at `d2a3813c`) left no page wrong; damaged caches made by older builds were repaired on
+macOS (219 of 219 pages, each compared with the source) and on Windows x64. On Windows ARM64, the Windows-sensitive set
+and the changed tests passed at this commit (1,680 passed, 29 skipped, 0 failed). Tier 2 is still to come on both.
+
+**Its pair** is the MCP server's `a009571`, whose tier 1 passed against this build on macOS (8,165 passed, 39 skipped, 0
+failed) and the Azure VM's Windows x64 (8,117 passed, 87 skipped, 0
+failed).
+
 ### stable-20261222c: 07931d30 (named 2026-12-22, tag object `13c97ab9`)
 
 The twenty-second named build, the third of its day, named on my own judgment under the owner's standing word of
