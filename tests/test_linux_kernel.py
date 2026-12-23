@@ -179,3 +179,8 @@ def test_xfs_extents_text_read_back():
 def test_btrfs_times_before_1970(differences):
     """The seconds were read as unsigned: 2^64 s too late."""
     assert [d for d in of(differences("btrfs"), "mtime", "atime", "ctime", "btime") if d[1].startswith("/times")] == []
+
+
+def test_btrfs_file_made_longer_after_inline_data(differences):
+    """Its 4,096 inline bytes were all that was read of 12,288: Linux reads zeros after them."""
+    assert of(differences("btrfs"), "contents not read", "contents") == []

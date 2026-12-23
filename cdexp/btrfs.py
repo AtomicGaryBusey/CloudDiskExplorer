@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from dissect.btrfs import Btrfs
 from dissect.btrfs.exceptions import Error as _DissectBtrfsError
+from dissect.util.stream import AlignedStream
 
 from .names import escape_component
 
@@ -135,6 +136,59 @@ _READ_ERRORS = (_DissectBtrfsError, NotImplementedError, OSError, ValueError, st
 def _walk_key(node) -> tuple:
     """A directory as the walk knows it: its subvolume's object ID and its inode number."""
     return getattr(getattr(node, "subvolume", None), "objectid", None), getattr(node, "inum", None)
+
+
+def _open_inode(fs, inode):
+    """dissect.btrfs's stream, but for a file whose first extent is inline and does not reach its end: dissect gives
+    the inline bytes alone, though the file was made longer after them. Linux reads zeros there, or the extents that
+    follow."""
+    from dissect.btrfs.c_btrfs import c_btrfs
+    from dissect.btrfs.stream import Extent, ExtentStream
+
+    stream = inode.open()
+    size = inode.size or 0
+    if not size or isinstance(stream, ExtentStream):
+        return stream
+    head = stream.read(MAX_EXTENT_BYTES)
+    if len(head) >= size:
+        stream.seek(0)
+        return stream
+    extents, at = [], 0
+    header = len(c_btrfs.btrfs_file_extent_item_inline)
+    for item, data in inode.subvolume.tree.cursor().iter(inode.inum, c_btrfs.BTRFS_EXTENT_DATA_KEY, 0,
+                                                         ignore_offset=True):
+        if c_btrfs.btrfs_file_extent_item_inline(data).type != c_btrfs.BTRFS_FILE_EXTENT_REG:
+            if item.key.offset == 0:        # what it holds, by its own count: less is damage, and stays short
+                ram = c_btrfs.btrfs_file_extent_item_inline(data).ram_bytes
+                if len(head) < min(ram, size) or len(data) <= header:
+                    stream.seek(0)
+                    return stream
+            continue                        # preallocated and not written: zeros
+        extent = c_btrfs.btrfs_file_extent_item_reg(data)
+        if item.key.offset < at:
+            raise ValueError(f"file extents that overlap at {item.key.offset}")
+        if item.key.offset > at:
+            extents.append(Extent(0, 0, 0, 0, 0, item.key.offset - at))
+        extents.append(Extent(extent.compression, extent.encryption, extent.disk_bytenr, extent.disk_num_bytes,
+                              extent.offset, extent.num_bytes))
+        at = item.key.offset + extent.num_bytes
+    if at < size:
+        extents.append(Extent(0, 0, 0, 0, 0, size - at))
+    return _InlineHead(head, ExtentStream(fs._logical_fh, extents, size, fs.sector_size), size)
+
+
+class _InlineHead(AlignedStream):
+    """A file's inline bytes, then what its other extents hold."""
+
+    def __init__(self, head: bytes, rest, size: int):
+        self._head, self._rest = head, rest
+        super().__init__(size)
+
+    def _read(self, offset: int, length: int) -> bytes:
+        self._rest.seek(offset)
+        data = self._rest.read(length)
+        head = self._head[offset:offset + length]
+        return head + data[len(head):]
 
 
 class BtrfsError(Exception):
@@ -428,7 +482,7 @@ class BtrfsFS:
         if inode is None:
             raise BtrfsError(f"no entry {entry.ref} in the Btrfs tree")
         try:
-            stream = inode.open()
+            stream = _open_inode(self.fs, inode)
         except _READ_ERRORS as exc:
             raise BtrfsError(str(exc)) from exc
         entry.runs = self._runs(stream)
