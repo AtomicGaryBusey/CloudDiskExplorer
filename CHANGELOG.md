@@ -63,6 +63,14 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### Reused MFT records, and numbers past 64 bits (2026-12-23)
+
+- **Fixed, can affect results:** `logfile` no longer gives a row from before an MFT record's reuse the folder that has the
+  record now. Its path begins with `@RECORD`, as the earlier folder is not known.
+- **Fixed, can affect results:** `check-times` compares times outside 1677 to 2262 as recorded. A file dated 9999-12-31 was said
+  to have been changed outside NTFS.
+- **Fixed:** a ReFS folder ID past 2^63 (a crafted one) no longer ends `mlog`, and `journal` gives the paths below it.
+
 ### The Explorer tree and the systemd journal in the browser (2026-12-23)
 
 - **Added:** Compare shows what hashing would read before it is run, and takes a largest file size. Check image can check a
