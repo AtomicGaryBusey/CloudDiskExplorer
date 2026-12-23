@@ -24,6 +24,8 @@ directory walker counts as an unreadable directory and `cat`/`cp` report as an e
 from __future__ import annotations
 
 import io
+import stat
+import struct
 
 _patched = False
 
@@ -73,13 +75,75 @@ def group_desc_offset(fs, group: int) -> int:
     return block * bs + (group % per) * size
 
 
+def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0):
+    """(inode number, name, file type) of the entries of one directory block, checked as Linux checks them
+    (ext4_check_dir_entry). What stops the reading is added to `damage`."""
+    at, end = 0, len(block)
+    if not end and number:
+        return                              # an inline folder with no second part
+    while at < end:
+        if end - at < 8:
+            damage.append(f"block {number}: {end - at} bytes left over at {at}")
+            return
+        inum, length, name_len, kind = struct.unpack_from("<IHBB", block, at)
+        if not named:                       # no filetype feature: two bytes of name length
+            name_len, kind = name_len | kind << 8, 0
+        if end >= 65536 and length in (0, 65535):
+            length = 65536
+        if length < 12 or length % 4 or at + length > end or 8 + name_len > length or inum > inodes:
+            damage.append(f"block {number}: a damaged entry at {at} (inode {inum}, length {length}, name of "
+                          f"{name_len} bytes)")
+            return
+        if inum and name_len:
+            yield inum, block[at + 8:at + 8 + name_len], kind
+        at += length
+
+
+def _blocks(node, damage: list):
+    """(number, bytes) of a folder's blocks, holes left out. Never more of them than the volume has."""
+    fs, number, left = node.extfs, 0, node.extfs.block_count
+    total = (node.size + fs.block_size - 1) // fs.block_size
+    for start, count in node.dataruns():
+        count = min(count, total - number)
+        if start is not None:
+            for i in range(count):
+                if left <= 0:
+                    damage.append(f"block {number + i}: more blocks than the volume has")
+                    return
+                left -= 1
+                fs.fh.seek((start + i) * fs.block_size)
+                yield number + i, fs.fh.read(fs.block_size)
+        number += count
+
+
+def inline_parts(node) -> tuple[bytes, bytes]:
+    """An inline file's or folder's data: what i_block holds, and the system.data attribute's value after it. Raises
+    dissect.extfs's Error where the size says that there is a second part and the inode has none."""
+    from dissect.extfs.exceptions import Error
+
+    from .extdeleted import MAX_INLINE, _inode_xattr_at, decode_inode
+
+    fs = node.extfs
+    group, index = divmod(node.inum - 1, fs.sb.s_inodes_per_group)
+    desc = fs._read_group_desc(group)
+    table = desc.bg_inode_table_lo | getattr(desc, "bg_inode_table_hi", 0) << 32
+    fs.fh.seek(table * fs.block_size + index * fs.sb.s_inode_size)
+    inode = decode_inode(fs.fh.read(fs.sb.s_inode_size), fs.sb.s_inode_size)
+    if inode is None:
+        raise Error(f"{node!r}: cut off")
+    at, length = _inode_xattr_at(inode["extra"], 7, b"data")
+    if at == 0 and inode["size"] > 60:
+        raise Error(f"{node!r}: inline data of {inode['size']} bytes, but the inode holds only the first 60")
+    return inode["i_block"], inode["extra"][at:at + min(length, MAX_INLINE)] if at else b""
+
+
 def patch() -> None:
     global _patched
     if _patched:
         return
     from dissect.extfs import extfs
-    from dissect.extfs.c_ext import c_ext
-    from dissect.extfs.exceptions import Error
+    from dissect.extfs.c_ext import FILETYPES, c_ext
+    from dissect.extfs.exceptions import Error, NotADirectoryError
 
     def _read_group_desc(self, group_num: int):
         """dissect.extfs's, with the descriptor found where meta_bg puts it (group_desc_offset)."""
@@ -207,6 +271,25 @@ def patch() -> None:
             return None                     # no birth time: Linux gives none
         return _ns(self, "i_crtime", "i_crtime_extra", 0x98)
 
+    def iterdir(self):
+        """The folder's entries as Linux lists them. dissect.extfs's stopped before an entry in the last 12 bytes,
+        left out the volume's last inode, and at an entry of length 0 dropped the rest of the folder. Here a damaged
+        entry costs the rest of its own block, as in Linux, and `cdexp_damage` says so for the index."""
+        if self.filetype != stat.S_IFDIR:
+            raise NotADirectoryError(f"{self!r} is not a directory")
+        fs, damage = self.extfs, []
+        self.cdexp_damage = damage
+        named = fs._dirtype is c_ext.ext2_dir_entry_2
+        if self.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            first, rest = inline_parts(self)            # the parent's inode number, then entries
+            blocks = enumerate((first[4:min(self.size, 60)], rest[:max(0, self.size - 60)]))
+        else:
+            blocks = _blocks(self, damage)
+        for number, block in blocks:
+            for inum, name, kind in dir_entries(block, fs.sb.s_inodes_count, named, damage, number):
+                yield fs.get_inode(inum, name.decode(errors="surrogateescape"), FILETYPES.get(kind))
+
+    extfs.INode.iterdir = iterdir
     extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))
     extfs.INode.mtime_ns = property(lambda self: _ns(self, "i_mtime", "i_mtime_extra", 0x8C))
     extfs.INode.ctime_ns = property(lambda self: _ns(self, "i_ctime", "i_ctime_extra", 0x88))

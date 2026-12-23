@@ -5,6 +5,7 @@ name, time, link target, size and SHA-256. The same comparison as tests/linuxvm 
 import hashlib
 import json
 import lzma
+import struct
 import sys
 from pathlib import Path
 
@@ -35,6 +36,17 @@ def differences(tmp_path, monkeypatch):
         sys.modules.pop(module, None)
 
 
+def ext_folder(block, **options):
+    from cdexp.extfix import dir_entries
+
+    damage = []
+    return list(dir_entries(block, options.pop("inodes", 100), options.pop("named", True), damage)), damage
+
+
+def entry(inode, length, name, kind=1):
+    return struct.pack("<IHBB", inode, length, len(name), kind) + name.ljust(length - 8, b"\0")
+
+
 def of(found, *words):
     return [d for d in found if any(d[0].endswith(w) for w in words)]
 
@@ -54,3 +66,46 @@ def test_xfs_times_before_1970_and_no_birth_time_in_version_4(differences, name)
 def test_link_target_not_utf_8_is_written_as_names_are(differences, name):
     """A name's byte E9 is shown as \\xe9; a link's target had \\uDCE9, so it did not match the name it leads to."""
     assert of(differences(name), "link target") == []
+
+
+@pytest.mark.parametrize("name", ["ext4", "ext4-last-inode"])
+def test_ext_folders_are_listed_whole(differences, name):
+    """Left out: the entry in a folder's last 12 bytes, the volume's last inode, and what an inline folder holds."""
+    assert of(differences(name), "listed", "not in Linux") == []
+
+
+def test_a_damaged_ext_folder_entry_costs_its_block_and_is_said():
+    good = entry(12, 12, b"a") + entry(100, 12, b"last")
+    assert ext_folder(good) == ([(12, b"a", 1), (100, b"last", 1)], [])
+    assert ext_folder(good, inodes=99)[0] == [(12, b"a", 1)] and ext_folder(good, inodes=99)[1]
+    for bad in (struct.pack("<IHBB", 5, 0, 1, 1) + b"x\0\0\0", struct.pack("<IHBB", 5, 13, 1, 1) + b"x" * 12,
+                struct.pack("<IHBB", 5, 400, 1, 1) + b"x\0\0\0", struct.pack("<IHBB", 5, 12, 200, 1) + b"x\0\0\0", b"\0" * 5):
+        found, damage = ext_folder(good + bad)
+        assert len(found) == 2 and len(damage) == 1, bad
+    # no filetype feature: the byte after the name's length is its high byte
+    assert ext_folder(struct.pack("<IHH", 12, 268, 256) + b"n" * 260, named=False)[0] == [(12, b"n" * 256, 0)]
+    assert ext_folder(entry(0, 1024, b"")) == ([], [])
+
+
+def test_an_ext_folder_with_a_wiped_block_is_said_to_be_read_in_part(tmp_path, monkeypatch):
+    """At an entry of length 0 the rest of the folder was dropped with no word."""
+    from cdexp import cli
+
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-ext4.img.xz").read_bytes()))
+    at = -1
+    while (at := data.find(b"abcdefgh", at + 1)) > 0:       # /full's first name, there and in the journal
+        data[at - 8:at] = struct.pack("<IHBB", 13, 0, 8, 1)
+    image = tmp_path / "wiped.img"
+    image.write_bytes(data)
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.syspath_prepend(str(FIXTURES.parent / "linuxvm"))
+    import compare
+
+    session, logged = compare.open_session(str(image))
+    try:
+        assert any("/full" in line and "in part" in line and "length 0" in line for line in logged), logged
+        assert "/full" in json.loads(session.index.meta()["unreadable_paths"])
+    finally:
+        session.close()
+        sys.modules.pop("compare", None)

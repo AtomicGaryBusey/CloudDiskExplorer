@@ -1563,6 +1563,9 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         children = unreadable.list(path, lambda: list(_children(node)))
         if children is None:
             continue
+        if damage := getattr(node, "cdexp_damage", None):       # ext: some of its blocks could not be read (extfix)
+            unreadable.record(path, ValueError("; ".join(damage[:3]) + (f"; {len(damage) - 3} more"
+                                                                         if len(damage) > 3 else "")), "in part: ")
         for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
