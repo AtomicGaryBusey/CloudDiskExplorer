@@ -883,6 +883,37 @@ def test_a_host_record_is_kind_host_and_still_listed():
     assert browsers.host_of("https://user@Example.com:8080/a") == "example.com"
 
 
+@pytest.mark.parametrize("url, kind, host", [
+    ("http://Site.example/a", "web", "site.example"), ("HTTPS://site.example/", "web", "site.example"),
+    ("ftp://ftp.example/a", "ftp", "ftp.example"), ("file:///C:/a.txt", "file", None),
+    ("file://C:/a.txt", "file", None), ("file:///C|/a.txt", "file", None), ("file://localhost/C:/a", "file", None),
+    ("file:C:/a.txt", "file", None), ("file:///home/x/a.txt", "file", None),
+    ("file://192.0.2.7/Temp/x.bmp", "file share", "192.0.2.7"), ("file://NAS/s/x.doc", "file share", "nas"),
+    ("file://///NAS/s/x.doc", "file share", "nas"), ("file:\\\\NAS\\s\\x.doc", "file share", "nas"),
+    ("outlook:0000ABCD", "mail", None), ("res://C:\\WINDOWS\\System32\\shdoclc.dll/dnserror.htm", "program", None),
+    ("about:blank", "program", None), ("mk:@MSITStore:C:\\a.chm::/x.htm", "program", None),
+    (":Host: My Computer", "file", "My Computer"), (":Host: Computer", "file", "computer"),
+    (":Host: www.site.example", "host record", "www.site.example"), ("steam://run/1", "other", "run"),
+    ("no scheme", "other", None), (None, None, None), ("", None, None)])
+def test_what_a_history_url_points_at(url, kind, host):
+    """The MCP server's round r1225: file: and outlook: rows were listed among the web sites. url_kind tells them
+    apart; a file opened from another computer names it in host, and a browser's own page (res://C:...) names none:
+    it gave the drive letter, "c"."""
+    assert (browsers.url_kind(url), browsers.host_of(url)) == (kind, host)
+
+
+def test_the_kinds_of_the_urls_are_counted(tmp_path, monkeypatch):
+    """url_kind is on each row, counted in the summary, and a note names what is not a web site."""
+    session = _session(tmp_path, monkeypatch, {"/Users/a/AppData/Local/Google/Chrome/User Data/Default/History": b"x"})
+    events = [browsers.Event("visit", 10**18, url=u) for u in
+              ("http://a.example/", "http://b.example/", "file:///C:/x", "file://nas/s/y")]
+    monkeypatch.setattr(browsers, "read", lambda *a, **k: ("History", events))
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert [r["url_kind"] for r in result.rows] == ["web", "web", "file", "file share"]
+    assert result.summary["url_kinds"] == {"web": 2, "file": 1, "file share": 1}
+    assert any(n.startswith("not web sites, by url_kind: 1 file, 1 file share.") for n in result.notes)
+
+
 def test_a_visit_outside_the_years_that_can_be_read_is_listed_with_clock_corrected(tmp_path, monkeypatch):
     """The commit security review of a6da1186: a visit time past the year 9999 in a Chromium history ended the whole
     analysis with --clock-corrected; and without it, the time was printed with its end cut off."""

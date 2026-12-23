@@ -247,7 +247,7 @@ IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's f
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
                    "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time",
-                   "url_accounts"]
+                   "url_accounts", "url_kind"]
 MAX_ACCOUNTS_COUNTED = 1000          # accounts URLs name, in the summary
 
 

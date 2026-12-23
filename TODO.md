@@ -334,7 +334,9 @@ text) had these already. Left:
 - [x] Linux: (done 2026-12-23: `generation`) ext-deleted by generation, not only by inode; (done 2026-12-23) persistence's web scripts by newest change.
 - [x] The NTFS journal: (done 2026-12-22: `path_now`, `path_before_delete`) a file's current path; the path before a
   POSIX delete; (done 2026-12-22: a note) why prefetch_first can be later than last_run.
-- [ ] Browser and shell lists: one row for each search by default; file: and outlook: hosts apart from web sites.
+- [x] Browser and shell lists: one row for each search by default (not done: a search made again would be hidden from an
+  examiner who did not ask; `--search-once` does it); (done 2026-12-23: `url_kind`) file: and outlook: hosts apart from
+  web sites.
 - [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
   MIME parts removed or never had any.
 - [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each

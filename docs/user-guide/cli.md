@@ -4145,7 +4145,7 @@ guest: a field to sort and filter by, in whole seconds, as an estimate holds to 
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
-its port; empty for `file:` URLs; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
+its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
 browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
 in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
 `from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
@@ -4158,6 +4158,12 @@ listed from each (its time to within a second: XP writes each copy's time apart,
 URL's own user name (`(user)=NAME`; its password is not given there). `summary.url_accounts` lists each once per host, with its rows and
 first and last time. It is what a page's address says, not proof that anyone signed in. On the Hacking Case it gives
 `.id=mrevil2000`, from a Yahoo sign-up page's check of whether that ID was free. A URL inside a parameter is not read.
+
+`url_kind` says what the URL points at, to tell web sites from the rest: `web` (http, https), `ftp`, `file` (a file on
+this computer), `file share` (one on another computer, which `host` names: `file://SERVER/SHARE/...`), `mail`
+(Outlook's items), `program` (a browser's own page, script or help file: `about:`, `res:`, `mk:`), `host record`
+(Internet Explorer's `:Host: NAME`: a site, or a computer whose files were opened) and `other`. `summary.url_kinds`
+counts them, and a note names those that are not web sites.
 
 - **visit**: Chromium's `visits` with the URL's row in `urls`; `transition` is the core type and its qualifiers
   (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is

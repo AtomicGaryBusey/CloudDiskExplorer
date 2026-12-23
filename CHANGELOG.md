@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### browser-history: web sites told from files, mail and program pages (r1225, 2026-12-23)
+
+- **Added:** `url_kind` on each row (web, ftp, file, file share, mail, program, host record, other), counted in
+  `summary.url_kinds` and a note. `host` names the computer of a Firefox share URL too (`file://///SERVER/...`).
+  Feature `browser-url-kind`.
+- **Fixed:** `host` of a browser's own page, `res://C:\WINDOWS\...`, was the drive's letter, `c`; it is empty.
+
 ### --clock-corrected: the estimated time as a field (r1225, 2026-12-23)
 
 - **Added:** `time_estimated` beside `time_corrected` and `clock_note` (browser-history, evtx, prefetch, lnk, journal;

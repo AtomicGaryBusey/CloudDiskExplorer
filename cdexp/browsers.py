@@ -397,10 +397,54 @@ def host_of(url: str | None) -> str | None:
         return (name.lower() if name and " " not in name else name) or None
     from urllib.parse import urlsplit
 
+    scheme, _, rest = url[:8192].partition(":")
+    if scheme.lower() == "file":
+        return _share_of(rest)
+    if scheme.lower() in PROGRAM_SCHEMES:       # res://C:\WINDOWS\...: a file of the program's, whose drive read as "c"
+        return None
     try:
         return urlsplit(url[:8192]).hostname or None
     except ValueError:
         return None
+
+
+# a browser's own pages, scripts and help files: no site and no document of the user's
+PROGRAM_SCHEMES = frozenset("about res mk its ms-its javascript vbscript chrome edge brave opera vivaldi resource "
+                            "chrome-extension chrome-search devtools moz-extension safari-resource view-source data "
+                            "blob".split())
+LOCAL_HOST_RECORDS = frozenset(("my computer", "computer"))     # what IE's host records call local files (XP; 7)
+
+
+def _share_of(rest: str) -> str | None:
+    """The computer a file: URL names (`rest` follows "file:"): file://SERVER/SHARE/... (Internet Explorer) or
+    file://///SERVER/SHARE/... (Firefox); None for this computer's own files (file:///C:/..., file://C:/...)."""
+    rest = rest.replace("\\", "/")
+    slashes = len(rest) - len(rest.lstrip("/"))
+    name = rest.lstrip("/").split("/", 1)[0].rsplit("@", 1)[-1].lower()
+    # two slashes: the host; four or more: an empty host, then a UNC path. One or three: a path here.
+    if slashes < 2 or slashes == 3 or not name or name in ("localhost", ".", "127.0.0.1") or re.match(r"[a-z](?:[:|]|%7c|$)", name):
+        return None
+    return name[:255]
+
+
+def url_kind(url: str | None) -> str | None:
+    """What a history URL points at, so that web sites can be told from the rest (the MCP server's round r1225: file:
+    and outlook: rows listed among the sites): web, ftp, file (this computer's), file share (another computer's),
+    mail (Outlook's), program (a browser's own page, script or help file), host record (a name alone: a site, or a
+    computer whose files were opened), other."""
+    if not url:
+        return None
+    if url.startswith(":Host: "):
+        return "file" if url[len(":Host: "):].strip().lower() in LOCAL_HOST_RECORDS else "host record"
+    scheme, colon, rest = url[:8192].partition(":")
+    scheme = scheme.strip().lower()
+    if not colon:
+        return "other"
+    if scheme == "file":
+        return "file share" if _share_of(rest) else "file"
+    return ("web" if scheme in ("http", "https") else "ftp" if scheme in ("ftp", "ftps") else
+            "mail" if scheme in ("outlook", "mailto", "mid", "cid") else
+            "program" if scheme in PROGRAM_SCHEMES else "other")
 
 
 # URL parameters that name an account, compared in lower case without a leading dot or its - and _ (Yahoo's .id is

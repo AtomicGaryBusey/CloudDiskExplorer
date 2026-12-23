@@ -935,6 +935,7 @@ def run_browser_history(session, opts, log) -> Result:
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
 
+    url_kinds: collections.Counter = collections.Counter()
     accounts: dict = {}      # (host, parameter, value in lower case) -> [as first seen, rows, first ns, last ns]
     past_accounts = [0]
 
@@ -1094,6 +1095,9 @@ def run_browser_history(session, opts, log) -> Result:
                 named = browsers.url_accounts(e.url)
                 if named and not same_as and e.kind != "search":        # a search's URL is its visit's, counted there
                     count_accounts(named, e)
+                points_at = browsers.url_kind(e.url)
+                if points_at:
+                    url_kinds[points_at] += 1
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": _microseconds(e.time_ns),
@@ -1107,12 +1111,23 @@ def run_browser_history(session, opts, log) -> Result:
                        "times_seen": e.times_seen,
                        "last_time": _microseconds(e.last_ns),
                        "url_accounts": " | ".join(
-                           f"{name}={value}".replace("|", "%7C") for name, value in named) or None}   # one is never two
+                           f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
+                       "url_kind": points_at}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
+        if url_kinds:
+            result.summary["url_kinds"] = dict(url_kinds.most_common())
+            aside = {k: n for k, n in url_kinds.items() if k not in ("web", "ftp")}
+            if aside:
+                result.notes.append("not web sites, by url_kind: "
+                                    + ", ".join(f"{n} {k}" for k, n in sorted(aside.items(), key=lambda x: (-x[1], x[0])))
+                                    + ". file is a file on this computer, file share one opened from the computer "
+                                      "`host` names, mail an Outlook item, program a browser's own page or help file, "
+                                      "host record a name alone (Internet Explorer's: a site, or a computer whose files "
+                                      "were opened)")
         if accounts:
             def when(ns):
                 return _microseconds(ns)
