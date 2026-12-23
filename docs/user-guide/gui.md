@@ -78,6 +78,12 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 The panes can be resized by dragging the splitters. The theme follows your operating system's light
 or dark setting.
 
+**In a narrow window** (under 1000 CSS pixels wide: a small window, or zoom of about 150% and more on a
+small screen) one pane shows at a time. A row of buttons under the title bar moves between **Explorer** (or
+the cloud view that is open), **Files**, **Properties** and **Activities**, and the focus goes with it.
+Opening a disk, a volume or a job's results shows Files; the chevron beside a disk only opens it in the
+tree. The page scrolls down, and only the file list and tables scroll sideways.
+
 ### Explorer tree
 
 ![The Explorer tree, from tenant to folder](../screenshots/29-explorer-tree.png)
