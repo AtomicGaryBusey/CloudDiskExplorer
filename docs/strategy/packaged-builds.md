@@ -3,8 +3,9 @@
 A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are listed at the end.
 
 **Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
-arm64), and the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64). Not
-built yet: the Windows packages. The macOS signing and notarization is written and has not been run. No package is published.
+arm64), the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64), and the
+code for the Windows package (`tools/package.py windows --out DIR`; "The Windows package", below), which waits for its
+Python to be pinned: so far it has been built only with a stand-in, on ARM64, and not installed. The macOS signing and notarization is written and has not been run. No package is published.
  It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
 from the sources listed; check them again before buying.
 
@@ -56,7 +57,8 @@ signing can run from each Windows machine with its own credentials.
 
 **Set up since 2026-12-22**, by the owner, with a Public Trust certificate profile. The Windows ARM64 session signed
 one small x64 test program, with the owner's approval: `signtool verify /pa /all /tw` passes, Windows calls the
-signature valid, and it carries a timestamp. For the signing step to come in `tools/package.py`:
+signature valid, and it carries a timestamp. For the signing step in `tools/package.py`, which is written, has not
+been run, and is off unless the owner gives its options:
 
 - The certificates last three days, so every signature needs a timestamp (`/tr http://timestamp.acs.microsoft.com
   /td SHA256`), and a check must not pin a certificate's hash.
@@ -170,12 +172,51 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 - **Not for musl** (Alpine): the interpreter is built for glibc.
 - **Its signature** is the release's: `SHA256SUMS` lists it, and the release key signs that list.
 
+## The Windows package
+
+`tools/package.py windows --out DIR`, on Windows and for the processor its own Python is built for, makes
+`CloudDiskExplorer-VERSION-windows-ARCH-unsigned.msi`.
+
+**Why an MSI and not an MSIX** (compared 2026-12-23):
+
+| | MSI | MSIX |
+|---|---|---|
+| Unsigned, for testing | installs | only with a special publisher name and an administrator's PowerShell |
+| Needed to build | nothing but Windows (msi.dll, makecab.exe): `tools/msi.py`; WiX would do it too, and is one more tool to pin | makeappx, from the Windows SDK |
+| Administrator | none for one user | none, once its signature is trusted |
+| cdexp's configuration and cache | the user's own folders, shared with any other cdexp | writes to AppData can be redirected to the package's private copy, which goes with the package when it is removed: saved disks and keys with it |
+| PATH | the package's folder, added and taken out by Windows Installer | an "app execution alias" for each command |
+| Upgrade | a new version replaces the old one in one transaction | the same, and only from the same publisher name |
+| A certificate that changes every three days | no matter: a package is not tied to the certificate of the one before | no matter while the certificate's subject stays the same: it must equal the publisher name in the package, and a change makes it another program |
+
+- **What it installs:** `%LOCALAPPDATA%\Programs\CloudDiskExplorer` (the Python, the libraries, cdexp, two launchers),
+  and its `bin` folder at the end of that user's PATH, for new terminal windows. For one user, with no administrator.
+  It runs no script or program, and adds no service, shortcut or registry value besides Windows Installer's own
+  records. The folder is its user's to change, unlike the macOS package's, which is root's.
+- **Upgrades:** a new version removes the old one first and puts it back if it fails. An older version is refused
+  over a newer one: remove that first. Windows Installer compares three numbers only, so 0.1.1.dev0 and 0.1.1 replace each other. It is told
+  never to stop a running cdexp; one that runs during an upgrade means a restart before the new files are in place.
+- **Its commands are programs, not batch files:** cmd.exe expands a `%NAME%` inside a batch file's arguments, and so
+  would change an evidence path that holds one. They are the launchers uv makes for any installed command, pointed at
+  the package's Python by its place beside them.
+- **What it runs with:** a `python313._pth` file, Python's own list of the only folders it loads from. The user's
+  Python variables, packages, registry entries and current folder add nothing, in the processes cdexp starts too.
+- **What the tool checks:** what it checks on macOS and Linux, and that every library a running cdexp has loaded is
+  the package's or Windows', that every program is built for the package's processor, and that the finished package
+  unpacks to the folder it was made from.
+- **The same bytes each time:** the same wheel, interpreter, lock, uv and Windows make the same `.msi`.
+- **Not done yet:** the pins (python.org's embeddable package for ARM64, python-build-standalone for x64), an
+  install, a build on x64, the signing, and SmartScreen on a downloaded file.
+
+To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
+and cache stay in their own folders.
+
 ## Order and effort
 
 1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
 2. The macOS package: signing exists; the work is the build step and notarization. The first, since the Mac is
    where it can be built and checked end to end.
-3. The Windows packages. Signing is set up (above); the package itself and its signing step are not built.
+3. The Windows packages. Built in part (above): next are the pins, an install, and x64.
 4. The Linux archive.
 5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
 

@@ -1,0 +1,371 @@
+"""The Windows package (tools/package.py windows, tools/msi.py; docs/strategy/packaged-builds.md): one user's folder and
+PATH and nothing else, the same bytes from the same folder, no trace of the computer it was built on, and signing that
+is off. The whole build, with the black-box tests run against its result, is the tool's own check. No test installs anything."""
+
+import importlib.util
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="uses Windows' own installer library and tools")
+
+
+def _tool(name):
+    spec = importlib.util.spec_from_file_location(f"{name}_tool", ROOT / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module         # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def package():
+    return _tool("package")
+
+
+@pytest.fixture(scope="module")
+def msi():
+    return _tool("msi")
+
+
+def _pe(machine=0xAA64, signature=0, magic=0x20B) -> bytes:
+    head = bytearray(b"MZ" + bytes(62))
+    struct.pack_into("<I", head, 60, 64)
+    optional = bytearray(240)
+    struct.pack_into("<H", optional, 0, magic)
+    struct.pack_into("<II", optional, 144 if magic == 0x20B else 128, signature and 4096, signature)
+    return bytes(head) + b"PE\0\0" + struct.pack("<HHIIIHH", machine, 0, 0, 0, 0, 240, 0) + bytes(optional)
+
+
+def test_the_libraries_are_windows_builds_for_the_packages_processor(package):
+    assert package.built_for("windows-arm64") == ["--python-platform", "aarch64-pc-windows-msvc"]
+    assert package.built_for("windows-x64") == ["--python-platform", "x86_64-pc-windows-msvc"]
+
+
+@pytest.mark.parametrize("layout", ["embeddable", "standalone"])
+def test_the_windows_folder_is_assembled_from_locked_wheels_and_loads_only_itself(package, tmp_path, monkeypatch, layout):
+    """The whole assembly, for both interpreters' layouts, the interpreter a stand-in and the programs it runs recorded."""
+    import io
+    import tarfile
+
+    names = ["python.exe", "pythonw.exe", "python3.dll", "python313.dll"]
+    if layout == "embeddable":
+        made = tmp_path / "python.zip"
+        with zipfile.ZipFile(made, "w") as z:
+            for name in [*names, "python313.zip", "_ssl.pyd"]:
+                z.writestr(name, "x")
+            z.writestr("vcruntime140.dll", _pe())
+            z.writestr("vcruntime140_1.dll", _pe(0x8664))           # as python.org's ARM64 Python has it: left out
+            z.writestr("python313._pth", "python313.zip\n.\n")
+    else:
+        made = tmp_path / "python.tar.gz"
+        with tarfile.open(made, "w:gz") as tar:
+            for name in [*names, "Lib/os.py", "Lib/tkinter/__init__.py", "Lib/ensurepip/__init__.py", "DLLs/_ssl.pyd",
+                         "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "Lib/site-packages/pip/__init__.py", "include/Python.h"]:
+                info = tarfile.TarInfo("python/" + name)
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"\n"))
+    monkeypatch.setattr(package, "interpreter", lambda target: made)
+    calls, launchers = [], []
+
+    def run(*args, **kwargs):
+        calls.append([str(a) for a in args])
+        if calls[-1][-1].endswith("cdexp.whl"):
+            site = Path(calls[-1][calls[-1].index("--target") + 1])
+            (site / "bin").mkdir(parents=True)
+            for name in ("cdexp.exe", "CloudDiskExplorer.exe", "idna.exe"):
+                (site / "bin" / name).write_bytes(b"MZ")
+            (site / "cdexp").mkdir()
+            (site / "cdexp" / "cli.py").write_text("\n", encoding="utf-8")
+        return ""
+
+    monkeypatch.setattr(package, "run", run)
+    monkeypatch.setattr(package, "set_launcher", lambda exe, python, main: launchers.append((exe.name, python, main)))
+    home = tmp_path / "home"
+    package.assemble_windows(home, "windows-arm64", tmp_path / "cdexp.whl")
+    locked = next(a for a in calls if "-r" in a)
+    assert locked[locked.index("--python-platform") + 1] == "aarch64-pc-windows-msvc"
+    assert "--require-hashes" in locked and locked[locked.index("--only-binary") + 1] == ":all:"
+    assert "--offline" in next(a for a in calls if a[-1].endswith("cdexp.whl"))
+    assert [(n, p) for n, p, _ in launchers] == [("cdexp.exe", r"..\python\python.exe"), ("CloudDiskExplorer.exe", r"..\python\python.exe")]
+    assert "import main\n" in launchers[0][2] and "import launcher\n" in launchers[1][2]
+    left = {p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()}
+    rest = {"python/python313.zip", "python/_ssl.pyd", "python/vcruntime140.dll"} if layout == "embeddable" else {"python/Lib/os.py", "python/DLLs/_ssl.pyd"}
+    assert left == {"LICENSE", "bin/cdexp.exe", "bin/CloudDiskExplorer.exe", "python/python.exe", "python/python3.dll",
+                    "python/python313.dll", "python/python313._pth", "python/Lib/site-packages/cdexp/cli.py"} | rest
+    listed = (home / "python" / "python313._pth").read_text(encoding="utf-8").split("\n")
+    assert listed == (["python313.zip", ".", "Lib", r"Lib\site-packages", ""] if layout == "embeddable" and os.name == "nt" else
+                      ["python313.zip", ".", "Lib", ""] if layout == "embeddable" else
+                      [".", "DLLs", "Lib", r"Lib\site-packages", ""] if os.name == "nt" else [".", "DLLs", "Lib", ""])
+
+
+def test_a_program_for_another_processor_stops_the_build(package, tmp_path, monkeypatch):
+    made = tmp_path / "python.zip"
+    with zipfile.ZipFile(made, "w") as z:
+        z.writestr("python313.dll", _pe(0x8664))
+    monkeypatch.setattr(package, "interpreter", lambda target: made)
+    monkeypatch.setattr(package, "WINDOWS_LAUNCHERS", {})
+    monkeypatch.setattr(package, "run", lambda *a, **k: "")
+    with pytest.raises(SystemExit, match="not built for windows-arm64:\\n +python.python313.dll"):
+        package.assemble_windows(tmp_path / "home", "windows-arm64", tmp_path / "cdexp.whl")
+
+
+def test_what_the_installer_noted_of_the_build_is_taken_out(package, tmp_path):
+    info = tmp_path / "cdexp-1.dist-info"
+    info.mkdir()
+    (tmp_path / "cdexp.py").write_text("x", encoding="utf-8")
+    (info / "direct_url.json").write_text('{"url": "file:///C:/Users/someone/cdexp.whl"}', encoding="utf-8")
+    (info / "uv_cache.json").write_text("{}", encoding="utf-8")
+    (info / "RECORD").write_text('cdexp.py,sha256=a,1\nbin/cdexp.exe,sha256=changes,2\ncdexp-1.dist-info/direct_url.json,sha256=b,3\n'
+                                 '"no, such.py",,\ncdexp-1.dist-info/RECORD,,\n', encoding="utf-8")
+    package.forget_the_build(tmp_path)
+    assert sorted(p.name for p in info.iterdir()) == ["RECORD"]
+    assert (info / "RECORD").read_bytes() == b"cdexp.py,sha256=a,1\ncdexp-1.dist-info/RECORD,,\n"
+
+
+def test_the_version_windows_compares(package):
+    assert [package.installer_version(v) for v in ("0.1.1.dev0", "0.1.1", "1.2", "12.3.4rc1", "1.2.3.4")] == [
+        "0.1.1", "0.1.1", "1.2.0", "12.3.4", "1.2.3"]
+    with pytest.raises(SystemExit, match="no version above"):
+        package.installer_version("2026.12.1")
+
+
+def test_programs_are_known_by_what_they_are(package, tmp_path):
+    for name, data in {"a.pyd": _pe(), "b.exe": _pe(0x8664, 4096), "c.dll": _pe(0x14C, 0, 0x10B), "d.dll": _pe(0x14C, 8, 0x10B),
+                       "text.exe": b"MZ is how this text starts, and it is longer than sixty-four bytes in all.",
+                       "short": b"MZ", "empty.dll": b""}.items():
+        (tmp_path / name).write_bytes(data)
+    found = package.pe_files(tmp_path)
+    assert [p.name for p in found] == ["a.pyd", "b.exe", "c.dll", "d.dll"]
+    assert [package.pe_signed(p) for p in found] == [False, True, False, True]
+    assert [package.pe_machine(p) for p in found] == [0xAA64, 0x8664, 0x14C, 0x14C]
+    (tmp_path / "cut.dll").write_bytes(_pe()[:70])          # cut short after its first bytes: read, and not signed
+    assert package.pe_signed(tmp_path / "cut.dll") is False
+
+
+@windows_only
+def test_this_computers_paths_are_found_however_they_are_written(package, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(package.Path, "home", classmethod(lambda cls: cls(r"C:\Users\someone")))
+    for name, data in {"json": rb'"C:\\Users\\Someone\\x"', "url": b"file:///c:/users/someone/x", "plain.pyc": rb"\0C:\Users\someone\x",
+                       "wide.exe": r"C:\Users\someone\x".encode("utf-16-le"), "root": str(ROOT).encode(),
+                       "fine": rb"C:\Users\someone-else\x C:\Users\runneradmin\.cargo\x"}.items():
+        (home / name).write_bytes(data)
+    assert sorted(line.split(":")[0] for line in package.problems(home)) == ["json", "plain.pyc", "root", "url", "wide.exe"]
+    monkeypatch.setattr(package.Path, "home", classmethod(lambda cls: cls(r"C:\Users\runneradmin")))       # GitHub's
+    assert [line.split(":")[0] for line in package.problems(home)] == ["root"]
+    (home / "root").unlink()
+    monkeypatch.setattr(package, "LONGEST_INSIDE", 8)
+    (home / "a-longer-name").write_bytes(b"")
+    assert [line.split(":")[0] for line in package.problems(home)] == ["a-longer-name", "plain.pyc"]
+
+
+@pytest.fixture(scope="module")
+def uv_launcher(tmp_path_factory):
+    """One of uv's launchers, as it makes them for an installed command."""
+    if not shutil.which("uv"):
+        pytest.skip("needs uv")
+    folder = tmp_path_factory.mktemp("launcher")
+    wheel = folder / "said-1-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("said.py", "")
+        z.writestr("said-1.dist-info/METADATA", "Metadata-Version: 2.1\nName: said\nVersion: 1\n")
+        z.writestr("said-1.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        z.writestr("said-1.dist-info/entry_points.txt", "[console_scripts]\nsaid = said:main\n")
+        z.writestr("said-1.dist-info/RECORD", "")
+    subprocess.run(["uv", "pip", "install", "--quiet", "--offline", "--no-config", "--python", sys.executable, "--target",
+                    str(folder / "site"), "--no-deps", str(wheel)], check=True)
+    return folder / "site" / "bin" / "said.exe"
+
+
+@windows_only
+def test_the_launcher_runs_the_python_named_from_its_folder_and_changes_no_argument(package, uv_launcher, tmp_path):
+    """From another folder, its own path holding a space: every argument arrives as given (a batch file would have
+    expanded %PATH%, and cut at &), the exit code comes back, and the launcher holds no path of this computer."""
+    exe = tmp_path / "a folder" / "said.exe"
+    exe.parent.mkdir()
+    shutil.copyfile(uv_launcher, exe)
+    try:
+        python = os.path.relpath(Path(sys.base_prefix) / "python.exe", exe.parent)
+    except ValueError:
+        pytest.skip("this Python and the temporary folder are on two drives")
+    package.set_launcher(exe, python, "import json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n")
+    args = ["%PATH%", "a b", 'say "hi"', "x&y^z|", "C:\\end\\", "", "\u00e9\u4e2d"]
+    done = subprocess.run([str(exe), *args], cwd=tmp_path.anchor, capture_output=True, text=True)
+    assert (json.loads(done.stdout), done.returncode) == (args, 7), done.stderr
+    data = exe.read_bytes()
+    assert str(Path(sys.executable)).encode() not in data and str(Path(sys.executable).parent).encode() not in data
+    again = tmp_path / "again.exe"
+    shutil.copyfile(uv_launcher, again)
+    package.set_launcher(again, python, "import json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n")
+    assert again.read_bytes() == data
+
+
+@windows_only
+def test_a_program_that_is_not_uvs_launcher_is_refused(package, tmp_path):
+    exe = tmp_path / "other.exe"
+    shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "where.exe", exe)
+    before = exe.read_bytes()
+    with pytest.raises(SystemExit, match="not of the form this knows"):
+        package.set_launcher(exe, "python.exe", "pass")
+    assert exe.read_bytes() == before
+
+
+def _home(folder: Path) -> Path:
+    (folder / "bin").mkdir(parents=True)
+    (folder / "bin" / "cdexp.exe").write_bytes(_pe())
+    (folder / "python" / "Lib" / "only folders" / "deep").mkdir(parents=True)
+    (folder / "python" / "Lib" / "only folders" / "deep" / "A long name.with dots.py").write_bytes(b"x" * 100_000)
+    (folder / "python" / "empty").write_bytes(b"")
+    shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "where.exe", folder / "python" / "versioned.exe")
+    (folder / "LICENSE").write_text("AGPL", encoding="utf-8")
+    return folder
+
+
+def _package(msi, **changes):
+    values = {"name": "Cloud Disk Explorer", "version": "1.2.3", "shown": "1.2.3.dev0", "arch": "arm64",
+              "upgrade_code": "{4E305456-4764-484F-AFA2-F8C50A1DC7CF}", "on_path": "bin"}
+    return msi.Package(**values | changes)
+
+
+@windows_only
+def test_a_package_holds_its_folder_and_is_the_same_each_time(package, msi, tmp_path):
+    one = msi.write(_home(tmp_path / "1"), _package(msi), tmp_path / "1.msi", tmp_path / "w1")
+    other = _home(tmp_path / "2")
+    os.utime(other / "LICENSE", (1_600_000_000, 1_600_000_000))
+    two = msi.write(other, _package(msi), tmp_path / "2.msi", tmp_path / "w2")
+    assert one.read_bytes() == two.read_bytes()
+    properties = msi.unpacked(one, tmp_path / "out", tmp_path / "x")
+    assert package.tree_digest(tmp_path / "out") == package.tree_digest(tmp_path / "1")
+    assert (properties["ProductName"], properties["ProductVersion"]) == ("Cloud Disk Explorer 1.2.3.dev0", "1.2.3")
+    # another content is another product: Windows refuses a changed package that has an installed one's code
+    (other / "LICENSE").write_text("AGPL 3", encoding="utf-8")
+    three = msi.write(other, _package(msi), tmp_path / "3.msi", tmp_path / "w3")
+    with msi.Database(one) as a, msi.Database(three) as b:
+        codes = [dict(db.rows("SELECT `Property`, `Value` FROM `Property`"))["ProductCode"] for db in (a, b)]
+        assert codes[0] != codes[1] and a.summary()[9] != b.summary()[9]
+        assert re.fullmatch(r"\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}", codes[0])
+
+
+@windows_only
+def test_a_package_changes_one_users_folder_and_path_and_nothing_else(msi, tmp_path):
+    made = msi.write(_home(tmp_path / "home"), _package(msi), tmp_path / "p.msi", tmp_path / "w")
+    with msi.Database(made) as db:
+        summary, properties = db.summary(), dict(db.rows("SELECT `Property`, `Value` FROM `Property`"))
+        assert summary[7] == "Arm64;1033" and summary[14] == 500
+        assert int(summary[15]) & 8                                 # no administrator is asked for
+        assert "ALLUSERS" not in properties and properties["REINSTALLMODE"] == "amus" and properties["MSIRMSHUTDOWN"] == "2"
+        assert db.rows("SELECT `Condition` FROM `LaunchCondition`") == [("NOT ALLUSERS",)]
+        folders = {key: (parent, name) for key, parent, name in db.rows("SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`")}
+        assert folders["ProgramsFolder"] == ("LocalAppDataFolder", "Programs")
+        assert [name for parent, name in folders.values() if parent == "ProgramsFolder"] == ["D0000000|CloudDiskExplorer"]
+        # its only action of its own is the message that refuses an older version; no registry rows, services or shortcuts
+        assert db.rows("SELECT `Action`, `Type` FROM `CustomAction`") == [("RefuseOlder", "19")]
+        assert {name for name, in db.rows("SELECT `Name` FROM `_Tables`")} == set(msi.TABLES)
+        (name, value), = db.rows("SELECT `Name`, `Value` FROM `Environment`")
+        assert name == "=-PATH" and re.fullmatch(r"\[~\];\[(d\d+)\]", value)
+        assert folders[value[5:-1]][1].endswith("|bin")
+        # every folder is named for removal, those that hold only folders too
+        removed = {key for key, in db.rows("SELECT `DirProperty` FROM `RemoveFile`")}
+        assert removed == set(folders) - {"TARGETDIR", "LocalAppDataFolder"}
+        code = properties["UpgradeCode"]
+        assert sorted(db.rows("SELECT `UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty` FROM `Upgrade`")) == [
+            (code, "0.0.0", "1.2.3", "768", "OLDERFOUND"), (code, "1.2.3", "", "2", "NEWERFOUND")]
+        order = {a: int(n) for a, n in db.rows("SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`")}
+        assert order["InstallInitialize"] < order["RemoveExistingProducts"] < order["ProcessComponents"]     # undone if it fails
+        versions = {f.split("|")[1]: v for f, v in db.rows("SELECT `FileName`, `Version` FROM `File`")}
+        assert re.fullmatch(r"\d+(\.\d+){3}", versions["versioned.exe"]) and versions["LICENSE"] == ""
+        assert len(db.rows("SELECT `File_` FROM `MsiFileHash`")) == len(versions) - 1
+
+
+@windows_only
+def test_what_a_package_cannot_hold_or_read_is_said(msi, tmp_path):
+    home = _home(tmp_path / "home")
+    with pytest.raises(SystemExit, match="an empty one"):
+        msi.write(home, _package(msi, on_path="nowhere"), tmp_path / "p.msi", tmp_path / "w")
+    (home / "caf\u00e9.txt").write_bytes(b"")
+    with pytest.raises(SystemExit, match="a name this package cannot hold"):
+        msi.write(home, _package(msi), tmp_path / "p.msi", tmp_path / "w")
+    for data in (b"", b"not a package", bytes.fromhex("d0cf11e0a1b11ae1") + b"\xff" * 600):
+        (tmp_path / "bad.msi").write_bytes(data)
+        with pytest.raises(msi.InstallerError):
+            msi.Database(tmp_path / "bad.msi")
+    (tmp_path / "bad.msi").write_bytes(b"x" * 600)
+    with pytest.raises(SystemExit, match="not the compound file"):
+        msi._fix_times(tmp_path / "bad.msi")
+
+
+def _account(tmp_path, **named):
+    for name in ("signtool.exe", "Azure.CodeSigning.Dlib.dll"):
+        (tmp_path / name).write_bytes(b"")
+    (tmp_path / "account.json").write_text(json.dumps(
+        {"Endpoint": "https://example.invalid", "CodeSigningAccountName": "acc", "CertificateProfileName": "prof"} | named), encoding="utf-8")
+    return tmp_path / "signtool.exe", tmp_path / "Azure.CodeSigning.Dlib.dll", tmp_path / "account.json"
+
+
+def test_signing_is_off_unless_all_of_it_is_given(package, monkeypatch, tmp_path, capsys):
+    asked = []
+    monkeypatch.setattr(package, "windows", lambda *a: asked.append(a))
+    monkeypatch.setattr(package.sys, "argv", ["package.py", "windows", "--out", "o"])
+    assert package.main() == 0 and asked == [(Path("o"), None, False, None, None)]
+    tool, dlib, account = _account(tmp_path)
+    for some in (["--signtool", str(tool)], ["--release", "r"], ["--signtool", str(tool), "--sign-dlib", str(dlib), "--sign-account", str(account)],
+                 ["--release", "r", "--sign", "A", "--sign-installer", "B", "--notary-profile", "p"]):
+        monkeypatch.setattr(package.sys, "argv", ["package.py", "windows", "--out", "o", *some])
+        with pytest.raises(SystemExit):
+            package.main()
+    assert len(asked) == 1
+    monkeypatch.setattr(package.sys, "argv", ["package.py", "windows", "--out", "o", "--release", "r", "--signtool", str(tool),
+                                              "--sign-dlib", str(dlib), "--sign-account", str(account)])
+    package.main()
+    assert isinstance(asked[1][3], package.WindowsSigning) and asked[1][4] == Path("r")
+
+
+def test_the_windows_signing_step_asks_first_and_timestamps_what_has_no_signature(package, monkeypatch, tmp_path):
+    """The step as it would run: SignTool is never run by a test."""
+    ran = []
+    monkeypatch.setattr(package, "run", lambda *a, **k: ran.append([str(x) for x in a]) or "")
+    tool, dlib, account = _account(tmp_path)
+    with pytest.raises(SystemExit, match="does not give CodeSigningAccountName"):
+        package.WindowsSigning(*_account(tmp_path, CodeSigningAccountName=""))
+    with pytest.raises(SystemExit, match="no such file"):
+        package.WindowsSigning(tmp_path / "none", dlib, account)
+    signing = package.WindowsSigning(*_account(tmp_path))
+    signing.source = "commit c"
+    monkeypatch.setattr("builtins.input", lambda *a: "1.2.3")
+    with pytest.raises(SystemExit, match="there is none here"):     # a test has no terminal, nor has an agent's shell
+        signing.confirm("1.2.3")
+    assert ran == []
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "ours.exe").write_bytes(_pe())
+    (home / "pythons.dll").write_bytes(_pe(signature=4096))
+    (home / "text.py").write_bytes(b"x")
+    signing.programs(home)
+    sign, verify = ran
+    assert sign[:2] == [str(tool.resolve()), "sign"] and sign[-1] == str(home / "ours.exe") and str(home / "pythons.dll") not in sign
+    assert sign[sign.index("/tr") + 1] == "http://timestamp.acs.microsoft.com" and sign[sign.index("/td") + 1] == "SHA256"
+    assert verify[1:] == ["verify", "/pa", "/all", "/tw", str(home / "ours.exe")]
+
+
+@windows_only
+def test_only_a_signed_release_is_signed(package, tmp_path):
+    for wrong in ({"wheel": tmp_path, "allow_dirty": False, "released": tmp_path}, {"wheel": None, "allow_dirty": True, "released": tmp_path},
+                  {"wheel": None, "allow_dirty": False}):
+        with pytest.raises(SystemExit, match="only a signed release"):
+            package.windows(tmp_path, signing=object(), **wrong)
+
+
+def test_the_documents_give_the_folder_the_windows_package_installs():
+    for name in ("docs/strategy/packaged-builds.md", "docs/detecting-cdexp.md"):
+        assert r"`%LOCALAPPDATA%\Programs\CloudDiskExplorer`" in (ROOT / name).read_text(encoding="utf-8"), name
