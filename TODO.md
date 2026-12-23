@@ -622,7 +622,7 @@ Checked against the code on 2026-12-21: most were fixed in later rounds and neve
   guards fail it, and how close is it on the slowest machine? Replace with counts (reads, lines looked at) where it
   can be done.
 - [ ] Left from the audit: the `[apple]`, `[zstd]`, `[gzip]` and `[yara]` wheels per platform are "check per
-  release" by hand (could be read from the locks' markers and PyPI per platform); README's timings and the reproduce
+  release" by hand (what the locks tell is a test since 2026-12-23; which wheels exist, only PyPI says); README's timings and the reproduce
   table are one-off measurements (dated in docs/benchmarks.md); the doc examples are parsed, not run.
 - [ ] The GitHub workflow (manual only) has not run since 2026-10-13; its matrix now matches pyproject. Running it
   once costs Actions minutes: the owner's call.
