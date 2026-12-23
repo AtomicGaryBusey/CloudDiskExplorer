@@ -356,6 +356,9 @@ def test_a_shortcut_cut_anywhere_says_so():
     (_tracker() + bytes(4) + b"MZ overlay", "10 byte(s) after its end mark"), (_tracker() + bytes(64), None),
     (b"\x02\0\0\0" + _tracker() + bytes(4), "after its end mark"),
     (struct.pack("<II", 12, 0x1234) + bytes(8), "of no known kind (0x00001234)"),
+    (struct.pack("<II", 12, 0xA0000042) + bytes(8), "of no known kind (0xA0000042)"),
+    (struct.pack("<II", 0x5C, 0xA0000003) + bytes(0x58), "tracker (machine_id, droid_mac) block at offset 76 is too"),
+    (struct.pack("<II", 0x310, 0xA0000001) + bytes(0x30C), "environment variable block at offset 76 is too short"),
     (struct.pack("<II", 8, 0xA0000009) * 70 + _tracker() + bytes(4), "more than 64 extra data blocks")])
 def test_extra_data_that_is_not_read_is_said(extra, said):
     problems = shortcuts.parse_lnk(_lnk_with(b"", 0x80, extra)).problems

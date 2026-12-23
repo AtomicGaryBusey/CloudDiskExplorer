@@ -332,16 +332,19 @@ def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> Non
             link.problems.append(f"an extra data block at offset {at} runs past the end of the file")
             return
         signature = struct.unpack_from("<I", data, at + 4)[0]
-        if signature == TRACKER_SIGNATURE and size >= 0x60:
+        if size < {TRACKER_SIGNATURE: 0x60, ENVIRONMENT_SIGNATURE: 0x314}.get(signature, 0):
+            what = "tracker (machine_id, droid_mac)" if signature == TRACKER_SIGNATURE else "environment variable"
+            link.problems.append(f"its {what} block at offset {at} is too short ({size} bytes); not read")
+        elif signature == TRACKER_SIGNATURE:
             block = data[at + 8:at + size]
             link.machine_id = _ansi(block[8:24]) or None
             volume, file = uuid.UUID(bytes_le=block[24:40]), uuid.UUID(bytes_le=block[40:56])
             link.droid_volume, link.droid_file = str(volume), str(file)
             link.droid_mac = droid_mac(file)
-        elif signature == ENVIRONMENT_SIGNATURE and size >= 0x314:
+        elif signature == ENVIRONMENT_SIGNATURE:
             block = data[at + 8:at + size]                      # 260 ANSI characters, then 260 in UTF-16
             link.environment_path = _wide(block[260:780]) or _ansi(bytes(block[:260])) or None
-        elif signature >> 8 != 0xA00000:                        # MS-SHLLINK's are 0xA0000001 to 0xA000000C
+        elif not 0xA0000001 <= signature <= 0xA000000C:         # MS-SHLLINK's
             link.problems.append(f"an extra data block at offset {at} of no known kind (0x{signature:08X})")
         at += size
     link.problems.append(f"more than {MAX_EXTRA_BLOCKS} extra data blocks; the rest were not read")
