@@ -5305,7 +5305,7 @@ which have no row (an archive's description counts every member).
 
 | Format | Checked against | When it cannot be checked |
 |---|---|---|
-| zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members; members on other parts of a split set |
+| zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members with no password given, or in a method cdexp does not decompress under encryption; members on other parts of a split set |
 | cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it); a member whose blocks only some carry a checksum is `unchecked`, with how many were checked |
 | gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | an xz stream made with `--check=none`, or a Zstandard frame without a content checksum: `unchecked` (it decompresses, but cannot be verified) |
 | tar | nothing: tar keeps a checksum of each header (checked when listing), none of the data | every member: `unchecked` |

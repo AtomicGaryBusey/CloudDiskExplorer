@@ -20,7 +20,7 @@ import time
 import zlib
 from typing import Iterator
 
-from . import ArchiveError, ArchiveFS
+from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS
 
 CHUNK = 1 << 20
 
@@ -148,7 +148,7 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             with fs.open(member) as stream:      # a RAR member's temporary file: closed once checked
                 crc, total = _crc_of(stream, member.size)
         except ArchiveError as exc:
-            if "wrong password" in str(exc):
+            if "wrong password" in str(exc) or UNDER_ENCRYPTION in str(exc):     # nothing found wrong with the data
                 yield {**row, "status": "unchecked", "detail": str(exc)}
             else:
                 hint = " (a wrong password, or damaged data)" if member.info.get("encrypted") else ""
