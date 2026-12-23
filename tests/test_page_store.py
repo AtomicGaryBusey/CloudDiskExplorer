@@ -120,9 +120,10 @@ def test_a_page_an_older_cache_blanked_is_read_again(served):
             assert (disk.stats.requests > before) is asked
 
 
-def test_a_bitmap_cut_short_by_two_writers_is_adopted_as_far_as_it_goes(tmp_path):
+def test_a_bitmap_cut_short_by_two_writers_is_adopted_as_far_as_it_goes(tmp_path, monkeypatch):
     """Two processes of an older build wrote one temporary file: the bitmap could end early (an IndexError on Linux
     ARM64, the ZGX engineer's stress run of 2026-12-22). The pages past its end are not held."""
+    monkeypatch.setattr(blob, "ENDS_CUT", False)        # Windows drops the page of zeros at once: its end is a zero
     (tmp_path / "pages-65536.bitmap").write_bytes(b"\x03")
     (tmp_path / "chunks.bin").write_bytes(b"A" * P + bytes(P))
     store = PageStore(tmp_path, 64 * P, P)
