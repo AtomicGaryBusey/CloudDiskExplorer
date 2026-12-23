@@ -52,8 +52,19 @@ options, as of 2026-12-04:
 | An EV certificate | about $349 a year and up, often with a token | It no longer skips SmartScreen's reputation check (Microsoft's 2024 change, per [shattered.io](https://shattered.io/code-signing-certificate-azure-artifact-signing-vs-ssl-com-digicert-sectigo-2026/)); vendor pages still claim it does, so this is disputed |
 
 **Recommendation:** Azure Artifact Signing. It's the cheapest, needs no token, the owner already works in Azure, and
-signing can run from each Windows machine with its own credentials. The owner must check eligibility on Microsoft's
-page and pass its identity check, and that is the owner's to do.
+signing can run from each Windows machine with its own credentials.
+
+**Set up since 2026-12-22**, by the owner, with a Public Trust certificate profile. The Windows ARM64 session signed
+one small x64 test program, with the owner's approval: `signtool verify /pa /all /tw` passes, Windows calls the
+signature valid, and it carries a timestamp. For the signing step to come in `tools/package.py`:
+
+- The certificates last three days, so every signature needs a timestamp (`/tr http://timestamp.acs.microsoft.com
+  /td SHA256`), and a check must not pin a certificate's hash.
+- The tools are SignTool (x64, 10.0.26100.0) and Microsoft's Artifact Signing Client Tools (1.0.0). Its plugin is x64
+  only; it ran under emulation on ARM64, with the x64 .NET 9 runtime.
+- Signing uses the owner's own Azure sign-in (`az login`). As on macOS, an agent signs only while the owner is present
+  and has said so for that run.
+- Not tried yet: signing an MSI or MSIX, signing ARM64 programs, and SmartScreen on a downloaded file.
 
 ## Attestation on GitHub
 
@@ -164,13 +175,13 @@ unpacked.
 1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
 2. The macOS package: signing exists; the work is the build step and notarization. The first, since the Mac is
    where it can be built and checked end to end.
-3. The Windows packages, after the Windows signing decision.
+3. The Windows packages. Signing is set up (above); the package itself and its signing step are not built.
 4. The Linux archive.
 5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
 
 ## The owner's decisions (2026-12-04)
 
-- **Windows signing:** Azure Artifact Signing. The owner checks eligibility and passes its identity check.
+- **Windows signing:** Azure Artifact Signing. Set up since 2026-12-22 (see "Windows signing").
 - **Attestation:** route 1 now, verified tags with the release key; real attestations are revisited if the repository
   becomes public. The owner adds `release/release-key.pub` to their GitHub account as a *signing* key (Settings >
   SSH and GPG keys > New SSH key > Key type "Signing Key"; fingerprint
