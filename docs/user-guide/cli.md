@@ -3788,9 +3788,14 @@ An entry with none of these has its bounds alone. On four Windows XP, 7 and 10 i
 estimate; where a list and a shortcut both date an entry, they agree within 11 milliseconds. A clock that was wrong
 moves them all (`clock-changes`).
 
+An order is a few bytes, easily emptied or damaged while the values it orders stay. So a value that no order names is
+listed too, with no `position` and with why in `note`; for `RecentDocs` it has only `used_not_after`, its key's last
+write. A key that has both `MRUListEx` and `MRUList`, which Windows does not write together, is read by the first of them
+that names a value it holds (`RunMRU` by `MRUList` first, as Windows writes it), and a note says which.
+
 A slot that a list names more than once, which Windows does not write, is given once, and a note says how many times it
-was named. At most 32 MiB of value data is read from one hive's lists, and a name longer than 32,767 characters is cut;
-a note says when either limit was reached.
+was named. At most 32 MiB of values is held from one hive's lists: one that declares more than is left is not read, and
+a note names it. A name longer than 32,767 characters is cut, and an order is read to 10,000 slots; notes say so.
 
 On the Data
 Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`

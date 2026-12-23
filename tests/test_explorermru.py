@@ -318,8 +318,9 @@ def test_values_that_share_a_cell_are_charged_each_time(monkeypatch):
     finally:
         tracemalloc.stop()
     assert 40 < len(rows) < 80 and peak < 4 << 20                    # 800 rows and 13 MB without the budget
-    assert any("not read" in n and "its values hold more than" in n for n in notes)
-    assert any("36 key(s) not read" in n for n in notes)
+    said = notes + registry.lookup_notes(hive)
+    assert sum("320040 bytes as declared, more than the" in n for n in said) > 10
+    assert len(said) < 60 and len(set(said)) == len(said)
 
 
 def test_a_name_longer_than_windows_writes_is_cut_and_said(monkeypatch):
@@ -332,4 +333,89 @@ def test_a_name_longer_than_windows_writes_is_cut_and_said(monkeypatch):
     assert long["note"].startswith("8000 characters long") and short["note"] is None
     assert notes == ["1 name(s) or path(s) longer than 300 characters are cut"]
     # an odd-placed pair of zero bytes is not the end of a UTF-16 name
-    assert explorermru._Reader(hive, []).text(b"a\0\0\x01b\0\0\0c")[:2] == ("a\u0100b", b"c")
+    assert explorermru._Reader(hive).text(b"a\0\0\x01b\0\0\0c")[:2] == ("a\u0100b", b"c")
+
+
+def _word(text: str) -> bytes:
+    return text.encode("utf-16-le") + b"\0\0"
+
+
+def _searches(monkeypatch, *values) -> tuple[list, list]:
+    root = hw.Key("NTUSER")
+    key = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("WordWheelQuery")
+    for name, kind, data in values:
+        key.value(name, kind, data)
+    hive, _ = registry.open_hive(hw.hive(root))
+    notes: list = []
+    rows = [(r["position"], r["text"], r["note"]) for r in explorermru.entries(hive, None, notes)]
+    return rows, notes + registry.lookup_notes(hive)
+
+
+def test_an_order_that_names_nothing_hides_no_value(monkeypatch):
+    """The commit security review of 9f5fff57: an MRUListEx with no usable slot stood in for a good MRUList, and the
+    list came out empty. An order is a few bytes to empty; the values are the evidence."""
+    a, b = ("a", hw.REG_BINARY, _word("first")), ("b", hw.REG_BINARY, _word("second"))
+    letters = ("MRUList", hw.REG_SZ, "ba")
+    for empty in (_mru(), _mru(7, 8), b"\0"):
+        rows, notes = _searches(monkeypatch, a, b, letters, ("MRUListEx", hw.REG_BINARY, empty))
+        assert rows == [(0, "second", None), (1, "first", None)]
+        assert len(notes) == 1 and "has both MRUListEx and MRUList" in notes[0] and "MRUList's order is used" in notes[0]
+    # both usable: the newer form is used, and what it leaves out is still listed
+    rows, notes = _searches(monkeypatch, a, ("0", hw.REG_BINARY, _word("zero")), letters,
+                            ("MRUListEx", hw.REG_BINARY, _mru(0)))
+    assert rows == [(0, "zero", None), (None, "first", "MRUListEx does not name this value: its place in the list is not "
+                                                       "known")] and "MRUListEx's order is used" in notes[0]
+    # neither names anything, or there is none: every value, with no position
+    rows, notes = _searches(monkeypatch, a, b, ("MRUListEx", hw.REG_BINARY, _mru()))
+    assert [r[:2] for r in rows] == [(None, "first"), (None, "second")] and "names no value the key holds" in notes[0]
+    rows, notes = _searches(monkeypatch, a)
+    assert [r[:2] for r in rows] == [(None, "first")] and "nothing in the key gives the order" in rows[0][2] and not notes
+
+
+def test_an_unnamed_recent_document_has_only_an_upper_bound():
+    root = hw.Key("NTUSER")
+    docs = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RecentDocs")
+    docs.written = T0
+    docs.value("MRUListEx", hw.REG_BINARY, _mru(0)).value("0", hw.REG_BINARY, _word("a.txt")) \
+        .value("1", hw.REG_BINARY, _word("cut.txt"))
+    hive, _ = registry.open_hive(hw.hive(root))
+    first, cut = explorermru.entries(hive)
+    assert first["used_estimate"] == first["key_written"] and first["used_not_before"] is None
+    assert (cut["position"], cut["text"], cut["used_estimate"], cut["used_not_after"]) == (
+        None, "cut.txt", None, cut["key_written"])
+
+
+def test_an_order_is_read_to_a_limit_and_says_so(monkeypatch):
+    monkeypatch.setattr(explorermru, "MAX_ENTRIES", 5)
+    one = ("0", hw.REG_BINARY, _word("one"))
+    long = struct.pack("<9I", 0, *range(10, 18))
+    rows, notes = _searches(monkeypatch, one, ("MRUListEx", hw.REG_BINARY, long))
+    assert rows == [(0, "one", None)] and "36 bytes with no end in its first 5 slots" in notes[0]
+    rows, notes = _searches(monkeypatch, one, ("MRUListEx", hw.REG_BINARY, _mru(0, 1, 2, 3, 4) + bytes(400)))
+    assert rows[0][0] == 0 and not notes                         # ended in time: what follows is no part of it
+    rows, notes = _searches(monkeypatch, ("a", hw.REG_BINARY, _word("one")), ("MRUList", hw.REG_SZ, "abcdefghi"))
+    assert rows == [(0, "one", None)] and "MRUList is 9 characters" in notes[0]
+    rows, notes = _searches(monkeypatch, ("h", hw.REG_BINARY, _word("far")), ("MRUList", hw.REG_SZ, "abcdefgh"))
+    assert rows[0][:2] == (None, "far")                          # the eighth letter is past the limit: not read
+
+
+def test_run_goes_by_its_letters_when_it_has_both_orders():
+    root = hw.Key("NTUSER")
+    key = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RunMRU")
+    key.value("a", hw.REG_SZ, "cmd\\1").value("1", hw.REG_SZ, "planted\\1").value("MRUList", hw.REG_SZ, "a") \
+        .value("MRUListEx", hw.REG_BINARY, _mru(1))
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert [(r["position"], r["text"]) for r in explorermru.entries(hive)] == [(0, "cmd"), (None, "planted")]
+
+
+def test_notes_about_keys_are_kept_to_a_number(monkeypatch):
+    monkeypatch.setattr(explorermru, "MAX_NOTES", 3)
+    root = hw.Key("NTUSER")
+    docs = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RecentDocs")
+    for n in range(5):
+        docs.key("." + "x" * 400 + str(n)).value("MRUListEx", hw.REG_BINARY, _mru()) \
+            .value("0", hw.REG_BINARY, _word("a"))
+    hive, _ = registry.open_hive(hw.hive(root))
+    notes: list = []
+    assert len(list(explorermru.entries(hive, None, notes))) == 5
+    assert len(notes) == 4 and notes[3] == "2 more notes like these are not listed" and all(len(n) < 400 for n in notes)

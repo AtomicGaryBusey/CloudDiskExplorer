@@ -25,6 +25,8 @@ import collections
 import struct
 from dataclasses import dataclass, field
 
+from .bounded import Capped
+
 BASE_BLOCK = 4096
 LOG_HEADER = 512                     # a log file starts with a copy of the base block's first 512 bytes
 MAX_HIVE = 1 << 31                   # the format's own limit (offsets are 32-bit, hive bins data below 2 GiB)
@@ -422,6 +424,10 @@ def child(key, name: str, notes: list | None = None):
 
 
 MAX_VALUES = 100_000         # values of one key read by values()
+HELD_EACH = 64               # bytes of memory counted for one value or string, whatever is in it
+BIG_SEGMENT = 16344          # bytes of one segment of big data (CM_KEY_VALUE_BIG)
+MAX_QUOTED = 255             # characters of a name quoted in a note under max_bytes (a key's longest, for Windows)
+REG_MULTI_SZ = 7
 
 
 class Values(dict):
@@ -431,6 +437,7 @@ class Values(dict):
     def __init__(self):
         super().__init__()
         self._by_fold: dict = {}
+        self.held = 0                # what they hold in memory, counted only under values()' max_bytes
 
     def _key(self, name):
         return self._by_fold.get(fold(name), name) if isinstance(name, str) else name
@@ -450,10 +457,27 @@ class Values(dict):
 
 
 def held_bytes(data) -> int:
-    """About how much memory a value's data holds: bytes as they are, text as UTF-16."""
+    """About how much memory a value holds: its data (text as UTF-16), and HELD_EACH for the value itself and for each
+    string of a REG_MULTI_SZ, as a million empty or one-letter ones are not nothing."""
     if isinstance(data, (list, tuple)):
-        return sum(held_bytes(item) for item in data)
-    return 2 * len(data) if isinstance(data, str) else len(data) if isinstance(data, (bytes, bytearray)) else 8
+        return HELD_EACH + sum(held_bytes(item) for item in data)
+    return HELD_EACH + (2 * len(data) if isinstance(data, str) else len(data)
+                        if isinstance(data, (bytes, bytearray)) else 0)
+
+
+def _most_held(value) -> int:
+    """The most a value can hold, from what it declares, before its data is read: big data (over 16 KiB) is read in
+    segments, whose number is its own and can be more than the size needs; a REG_MULTI_SZ is at worst a string for
+    every 4 bytes."""
+    size = value.size
+    if value.is_big_value:
+        segments = getattr(value.hive.cell(value.cell.Data).cell, "Count", 0)
+        size = max(size, segments * BIG_SEGMENT)
+    return HELD_EACH + size + (size // 4 * HELD_EACH if value.type == REG_MULTI_SZ else 0)
+
+
+def _short_repr(name: str) -> str:
+    return repr(name) if len(name) <= MAX_QUOTED else f"{name[:MAX_QUOTED]!r}... ({len(name)} characters)"
 
 
 def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES,
@@ -461,18 +485,16 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
     """{name: data} of a key's values, as Windows reads them by name: of several whose names differ only in case
     (Windows writes none; a crafted hive can), the first in the key's value list, as Windows' search goes, with a
     note naming the others. Before, readers here took the first or the last, depending on the reader. A value that
-    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name. With `max_bytes`
-    no more values are read once their data has passed it, with a note: values can share one cell, so their sum is not
-    bounded by the hive's size."""
+    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name.
+
+    With `max_bytes` a value that could hold more than is left of it is not read, and a note says so: values can share
+    one cell, so their sum is not bounded by the hive's size. `held` of what is returned is then what they hold."""
     found, first, others = Values(), {}, {}
-    held = 0
+    quoted = repr if max_bytes is None else _short_repr
+    skipped, skipped_bytes = Capped(8), 0
     for i, value in enumerate(key.values()):
         if i >= limit:
-            _note(key, notes, f"key {key.name!r}: more than {limit} values, the rest not read")
-            break
-        if max_bytes is not None and held > max_bytes:
-            _note(key, notes, f"key {key.name!r}: its values hold more than {max_bytes} bytes, those after the first "
-                              f"{i} not read")
+            _note(key, notes, f"key {quoted(key.name)}: more than {limit} values, the rest not read")
             break
         name = value.name or ""
         folded = fold(name)
@@ -481,16 +503,27 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
             continue
         first[folded] = name
         try:
+            if max_bytes is not None:
+                most = _most_held(value) + 2 * len(name)
+                if found.held + most > max_bytes:
+                    skipped.add(_short_repr(name))
+                    skipped_bytes += value.size
+                    continue
             data = value.value
             found._put(name, data)
-            held += held_bytes(data) if max_bytes is not None else 0
+            if max_bytes is not None:
+                found.held += held_bytes(data) + 2 * len(name)
         except Exception:
             if unreadable is not None:
                 unreadable.append(name)
     for folded, names in others.items():
-        _note(key, notes, f"key {key.name!r}: {len(names) + 1} values whose names differ only in case "
-                          f"({', '.join(repr(n) for n in [first[folded], *names][:8])}); the first, "
-                          f"{first[folded]!r}, is read, as Windows reads it")
+        _note(key, notes, f"key {quoted(key.name)}: {len(names) + 1} values whose names differ only in case "
+                          f"({', '.join(quoted(n) for n in [first[folded], *names][:8])}); the first, "
+                          f"{quoted(first[folded])}, is read, as Windows reads it")
+    if skipped.items:
+        _note(key, notes, f"key {_short_repr(key.name)}: {len(skipped) + skipped.dropped} value(s) not read, "
+                          f"{skipped_bytes} bytes as declared, more than the {max_bytes - found.held} left to this "
+                          f"analysis: {skipped.said()}")
     return found
 
 
