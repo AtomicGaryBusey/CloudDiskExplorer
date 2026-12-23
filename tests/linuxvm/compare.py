@@ -558,13 +558,13 @@ def xfs_deleted(session, report, result):
             row = mine[-1]
             for said in (row["names"] or "").split(" | "):
                 if said:
-                    judge_name(report, gone, said.split(" (a freed entry of a ")[0], " (a freed entry of a " in said, path)
-            if kind == "file" and row["sha256"] and row["size"] and "not committed" not in row["state"]:
+                    judge_name(report, gone, said.split(" (a freed entry")[0], " (a freed entry" in said, path)
+            if kind == "file" and row["extents"] and row["size"] and "not committed" not in row["state"]:
                 data = _xfs_bytes(fh, block, row["extents"], row["size"])
-                if hashlib.sha256(data).hexdigest() != row["sha256"]:
+                if row["sha256"] and hashlib.sha256(data).hexdigest() != row["sha256"]:
                     report.add("SILENT xfs-log: SHA-256 is not that of the extents", path)
-                right |= judge_content(report, gone, data, True, path,
-                                       f"xfs-log {row['lsn']}: size {row['size']} {row['extents']}", state)
+                right |= judge_content(report, gone, data, bool(row["sha256"]), path, f"xfs-log {row['lsn']}: size "
+                                       f"{row['size']} {row['extents']} {row['blocks_state']}", state)
         if kind == "file" and gone["size"] and not right and state == "intact":
             report.deleted["not found though its blocks are intact"] += 1
 
