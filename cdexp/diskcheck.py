@@ -548,9 +548,10 @@ def _gutmann(unit: bytes) -> str | None:
 
 
 def _fill_unit(sector: bytes) -> bytes | None:
-    """The shortest unit (1, 2, 4, 8 or 16 bytes) a whole sector repeats, or None."""
+    """The shortest unit (1, 2, 4, 8 or 16 bytes) a whole sector repeats at least twice, or None. Twice as
+    fill_pattern asks too: an image's last sector can be a byte long, which repeats nothing."""
     for period in (1, 2, 4, 8, 16):
-        if sector == sector[:period] * (len(sector) // period):
+        if len(sector) >= 2 * period and sector == sector[:period] * (len(sector) // period):
             return sector[:period]
     return None
 

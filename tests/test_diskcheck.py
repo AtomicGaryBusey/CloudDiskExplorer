@@ -349,3 +349,27 @@ def test_placing_names_each_area():
     assert diskcheck.place(0, 512 * 1000, [fs]) is None
     tail = diskcheck.place(1000 * 512 + fs["size"] - 512, 1000 * 512 + fs["size"] + 1024, [fs])
     assert tail.endswith("; the last 1024 bytes of the region are past its end")
+
+
+def test_a_last_sector_of_one_byte_is_no_fill(env, tmp_path, capsys):
+    """An image whose size is 512*n+1: the last "sector" is one byte, which repeats nothing. It was named a fill that
+    had no pattern, and the analysis raised."""
+    from cdexp import diskcheck
+
+    disk = _copy("luks-detached.img.gz", tmp_path)
+    assert disk.stat().st_size % 512 == 0
+    with open(disk, "ab") as fh:
+        fh.write(b"\xff")
+    at = disk.stat().st_size - 1
+    regions = {r["offset"]: r for r in _report(["check-disk", str(disk)])["regions"]}
+    assert regions[at]["length"] == 1 and regions[at]["what"] == "unexplained" and regions[at]["fill_pattern"] is None
+    assert diskcheck._fill_unit(b"a") is None and diskcheck._fill_unit(b"aa") == b"a"
+    assert diskcheck._fill_unit(b"abab") == b"ab" and diskcheck._fill_unit(b"ab") is None
+    # and were the two ever to disagree again, the analysis still runs: the sectors' own tally is given
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(diskcheck, "fill_pattern", lambda head: None)
+        with open(disk, "r+b") as fh:
+            fh.seek(64 * 512)
+            fh.write(b"\xff" * 512)
+        regions = {r["offset"]: r for r in _report(["check-disk", str(disk)])["regions"]}
+    assert regions[64 * 512]["fill_pattern"]["by_sector"][0]["unit"] == "ff"

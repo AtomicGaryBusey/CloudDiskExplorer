@@ -1069,7 +1069,7 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     report = diskcheck.survey(disk)
     rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
              "first_bytes": r.head[:16].hex(), "finding": diskcheck.unexplained_kind(r.kind) and r.nonzero > 0,
-             "fill_pattern": {**diskcheck.fill_pattern(r.head), **r.fill.said()} if r.fill else None}
+             "fill_pattern": {**(diskcheck.fill_pattern(r.head) or {}), **r.fill.said()} if r.fill else None}
             for r in report["regions"]]
     for row in rows:
         where = diskcheck.place(row["offset"], row["offset"] + row["length"], report["file_systems"])
