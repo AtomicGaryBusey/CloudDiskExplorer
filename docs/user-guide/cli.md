@@ -4318,6 +4318,9 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 - a SYSTEMTIME as its own year to millisecond, with a `Z` as Windows writes it, though the type itself does not say
   UTC or local. Earlier versions took it for the examining machine's local time and moved it to UTC. Fields that are
   no date (all zeros) are given as they are; Windows shows 1601-01-01 for them.
+- a true or false value as its number, 1 or 0 (Windows writes `true` and `false`), and a float with every digit
+  that tells it from the next one (Windows rounds to 6 or 15); one that is no number as the text `nan`, `inf` or
+  `-inf`.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

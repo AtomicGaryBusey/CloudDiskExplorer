@@ -1044,3 +1044,24 @@ def test_a_systemtime_is_its_own_fields():
         {"At": "2024-07-01T13:14:15.0160000Z",
          "Two": ["1999-12-31T23:59:59.9990000Z", "0001-01-01T01:01:01.0010000Z"],
          "Zero": "0000-00-00T00:00:00.0000000Z", "Month13": "2023-13-30T25:61:61.10000000Z"}, {"After": 5}]
+
+
+def test_sids_booleans_and_floats_as_windows_reads_them():
+    """A SID's authority was its last byte alone, an array of BOOLs had four values for each, and a float that is no
+    number made `data` no JSON."""
+    def sid(authority, *parts):
+        return bytes([1, len(parts)]) + authority.to_bytes(6, "big") + struct.pack(f"<{len(parts)}I", *parts)
+
+    record = _read(_event_data(
+        ("Sid", made.SID, sid(5, 21, 1, 2, 3, 500)), ("Authority", made.SID, sid(300, 7)),
+        ("Large", made.SID, sid(0x010203040506, 1)),
+        ("Sids", made.ARRAY | made.SID, sid(5, 18) + sid(300, 1, 2)),
+        ("Yes", made.BOOL, struct.pack("<I", 1)), ("High", made.BOOL, struct.pack("<I", 256)),
+        ("Bools", made.ARRAY | made.BOOL, struct.pack("<3I", 1, 0, 1)),
+        ("Nan", made.DOUBLE, struct.pack("<d", float("nan"))), ("Inf", made.FLOAT, struct.pack("<f", float("-inf"))),
+        ("Half", made.FLOAT, struct.pack("<f", 0.5))).bytes())[0][0]
+    assert record.data == {
+        "Sid": "S-1-5-21-1-2-3-500", "Authority": "S-1-300-7", "Large": "S-1-0x10203040506-1",
+        "Sids": ["S-1-5-18", "S-1-300-1-2"], "Yes": 1, "High": 256, "Bools": [1, 0, 1], "Nan": "nan", "Inf": "-inf",
+        "Half": 0.5}
+    json.dumps(record.data, allow_nan=False)

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime
 import itertools
+import math
 import re
 import struct
 import uuid
@@ -94,6 +95,8 @@ def _value(value):
         return [_value(v) for v in value]
     if isinstance(value, dict):
         return {str(k): _value(v) for k, v in value.items()}
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)                   # nan, inf: JSON has no number for them, and `data` is JSON
     if value is None or isinstance(value, (bool, float)):
         return value
     if isinstance(value, int):
@@ -213,12 +216,30 @@ def _systemtime(stream) -> str:
     return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}.{ms:03d}0000Z"
 
 
+def _sid(stream) -> str:
+    """A SID as Windows writes it, its whole 48-bit authority (dissect.eventlog takes only the last byte of it): in
+    hex from 2^32 on."""
+    revision, count = struct.unpack("<BB", stream.read(2))
+    authority = int.from_bytes(stream.read(6), "big")
+    parts = struct.unpack(f"<{count}I", stream.read(4 * count))
+    return "-".join(["S", str(revision), str(authority) if authority < 1 << 32 else f"{authority:#x}", *map(str, parts)])
+
+
+def _boolean(stream) -> int:
+    """A BOOL is four bytes: dissect.eventlog reads one, so an array of them had four values for each."""
+    raw = stream.read(4)
+    if not raw:
+        raise EOFError("no BOOL")
+    return int.from_bytes(raw, "little")
+
+
 def _use_own_readers() -> None:
     """Put this module's readers in dissect.eventlog's table of value readers (once; cdexp is its only user here)."""
     from dissect.eventlog import bxml
 
     bxml.TYPE_READERS.update({bxml.BxmlType.FILETIME: _exact_filetime, bxml.BxmlType.GUID: _guid,
-                              bxml.BxmlType.BINARY: _binary, bxml.BxmlType.SYSTEMTIME: _systemtime})
+                              bxml.BxmlType.BINARY: _binary, bxml.BxmlType.SYSTEMTIME: _systemtime,
+                              bxml.BxmlType.SID: _sid, bxml.BxmlType.BOOL: _boolean})
 
 
 def read(data: bytes, problems: list[str]):
