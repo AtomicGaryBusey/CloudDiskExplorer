@@ -184,3 +184,10 @@ def test_btrfs_times_before_1970(differences):
 def test_btrfs_file_made_longer_after_inline_data(differences):
     """Its 4,096 inline bytes were all that was read of 12,288: Linux reads zeros after them."""
     assert of(differences("btrfs"), "contents not read", "contents") == []
+
+
+def test_btrfs_snapshot_does_not_hold_the_subvolumes_nested_in_its_source(differences):
+    """/snap is a snapshot of /outer, which holds the subvolume "nested": Linux shows an empty folder at /snap/nested.
+    The subvolume was listed there and not at /outer/nested."""
+    found = differences("btrfs")
+    assert of(found, "listed", "not in Linux", "makes up", "owner", "mode") == []

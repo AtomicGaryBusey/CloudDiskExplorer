@@ -431,6 +431,12 @@ class BtrfsFS:
                 deleted_here = deleted if own == _walk_key(node)[0] else own in self.deleted_subvolumes
                 self._ref += 1
                 ref = self._ref
+                if own != _walk_key(node)[0] and not self._holds(node, name, own):
+                    # its times and owner are the subvolume's, not this empty folder's: Linux makes those up
+                    out.append(entry := Entry(path, text, "dir", 0, ref, deleted=deleted))
+                    self._by_ref[ref] = entry
+                    self._inodes[ref] = child
+                    continue
                 try:
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_time(child, "otime"), mtime=_time(child, "mtime"),
@@ -462,6 +468,24 @@ class BtrfsFS:
                         walked.add(key)
                         stack.append((path, child, depth + 1, deleted_here))
         return True
+
+    def _holds(self, node, name: str, oid: int) -> bool:
+        """Whether subvolume `oid` is in the folder `node` under `name`, by the root tree's ROOT_REF, as Linux asks
+        (fixup_tree_root_location). A snapshot copies the folder entries of the subvolumes nested in its source but
+        not the subvolumes: Linux shows an empty folder there, and the subvolume only where it really is."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        if getattr(self.fs, "_root_tree", None) is None:
+            return True
+        try:
+            _, data = self.fs._root_tree.find(_walk_key(node)[0], c_btrfs.BTRFS_ROOT_REF_KEY, oid)
+            ref = c_btrfs.btrfs_root_ref(bytes(data))
+        except KeyError:
+            return False
+        except _READ_ERRORS as exc:
+            self.problems.append(f"subvolume {oid}: its place was not checked ({exc})")
+            return True
+        return ref.dirid == node.inum and bytes(ref.name) == name.encode("utf-8", "surrogateescape")
 
     def entry(self, ref: int) -> Entry:
         if self._entries is None:
