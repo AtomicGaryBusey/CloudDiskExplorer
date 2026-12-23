@@ -34,6 +34,31 @@ and an order.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 
+## Volume layers against Linux: what still differs (2026-12-23)
+
+From comparing with Linux 6.8 (`tests/linuxvm/volumes.py`, 408 cases). Ten comparisons still give other bytes than
+Linux, each with a warning, and nine volumes are not listed:
+
+- [ ] Warned (2): a RAID5 with a write journal in write-back mode (`md-journal-writeback`): the journal is not replayed,
+  so what was only in it is missing.
+- [ ] Warned (6): a RAID1 read from one member that is stale or half rebuilt. That member alone cannot tell; Linux's
+  current array has newer data. To say more, the other members are needed.
+- [ ] Warned (2): the same for an LVM raid1 volume, listed from the disk of its stale image (`lvm-raid1-stale-leg`,
+  `lvm-small-raid1-stale`). `vg:` with both disks reads it right.
+- [ ] Not listed (2): a group on a whole disk with no partition table (`lvm-whole-disk`). `vg:DISK#VG/LV` opens it.
+- [ ] Not listed (2): LVM directly on an md RAID5 (`stack-lvm-on-md5`): nothing opens it yet.
+- [ ] Not listed (2): LVM inside LUKS (`stack-lvm-on-luks`). `vg:DISK#VG/LV` opens it once the key is saved; `info` does
+  not say so.
+- [ ] Not listed (2): LVM on LUKS on an md RAID5 (`stack-lvm-on-luks-on-md5`): nothing opens it yet.
+- [ ] Not listed (1): an md array whose members are logical volumes (`stack-md-on-lvm`).
+
+Found on the way:
+
+- [ ] LUKS2 whose first header lost its magic is not seen as LUKS, and one whose second copy is wiped is refused though
+  the first is whole (`disk.detect_encryption`, `check_luks_header`).
+- [ ] An md member with metadata 0.90 or 1.0 on a whole disk: the array's partitions are listed as the disk's own, with
+  no word that it is a member.
+
 ## The engineering review's lows (Antigravity review of 2026-12-15; filed 2026-12-16)
 
 Every high and medium cdexp finding of that review is fixed (batches 1 to 10 in the review repo, the last at 53a04c36).

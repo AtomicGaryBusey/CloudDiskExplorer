@@ -5,6 +5,59 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### LVM and md RAID volumes that were read wrong with no warning (2026-12-23)
+
+LVM, md RAID and LUKS were compared with Linux 6.8 on some 400 sets of small disks made by Linux's own tools. Several
+kinds of volume gave wrong bytes and nothing said so. **If you reported files from one of the volumes below, read them
+again.** Most of the faults were in the library that read them, dissect.volume (3.18 was tried, no other release),
+and the RAID6 rebuild's were cdexp's own.
+
+- **Fixed, can affect results: LVM.** Wrong in every version that opens them, v0.1.0 and stable-20261223b included:
+  - a snapshot (`lvcreate -s`) gave its raw store, and an origin being merged with its snapshot gave the old data:
+    since the first version (2026-10-12);
+  - a striped volume, opened with `vg:`, had its stripes in the wrong order, and a volume whose disk had been away from
+    its group could be read by that disk's old metadata: since `vg:` was added (2026-10-29);
+  - a thin volume lost data next to blocks never written, so what followed was missing or moved, and one over an
+    external origin gave zeros for the origin's data: since thin volumes are listed (2026-10-29).
+- **Fixed, can affect results: md RAID opened with `md:`.** Wrong since `md:` was added (2026-10-29), stable-20261223b
+  included:
+  - a member that had failed or been unplugged was read as current (RAID1, 4, 5, 6 and 10), and so was one whose
+    rebuild had not ended (RAID1, 5 and 10) and a write journal (RAID5);
+  - an array imaged while a member was being added, or a RAID10's chunk size changed, was read by one layout only;
+  - RAID1, 4, 5, 6 and 10 with metadata 0.90 ended at half their size. A RAID1 with metadata 1.0, or of disks of
+    different sizes, and a RAID10 with three near copies on four or five disks, went on past their end.
+- **Fixed, can affect results: a RAID6 rebuilt from parity** (since that was added, 2026-12-03; stable-20261204 to
+  stable-20261223b). With two members missing it was wrong in the left- and right-asymmetric layouts, the three DDF
+  ones, left-symmetric-6 and right-symmetric-6; in right-asymmetric-6 with one missing too.
+- A RAID1 listed from one member (`LABEL:md`, since 2026-12-03) has the same size faults. Read from one member that is
+  not current, it gave old data with no word; it still gives it, and now says that the other members may be newer.
+- **Versions before 2026-12-03, v0.1.0 among them,** read RAID4, 5, 6 and 10 wrong altogether, as the entry of that day
+  says.
+- **What to do.** Open such a volume with this version and compare the hashes of the files you reported. Read its
+  description first: members left out, and copies that may be old, are now named. Volumes are indexed again
+  when next opened.
+- **What was not wrong.** The old version was run on the same disks and agreed with Linux on:
+  - LVM: linear volumes, in several pieces or over several disks too, old-style mirrors, and the origins of snapshots
+    that are not being merged;
+  - md RAID since 2026-12-03, with metadata 1.1 and 1.2 and all members present and current: RAID0 of equal disks,
+    RAID1, RAID4, every RAID5 and RAID6 layout, and RAID10 near, far and offset, but for the end of the RAID1 and
+    RAID10 named above. RAID4 and 5 with one member missing, and left- and right-symmetric RAID6 with two (mdadm's
+    default is left-symmetric);
+  - LUKS1 and LUKS2: every volume that opened. Those that did not were refused, not read wrong.
+  Not tried with the old version: an array or group with a disk image that is cut short.
+- **Telling from an old result.** Mostly it cannot be told: the old descriptions do not name striped or thin volumes,
+  stale members or the RAID6 layout. These do show it: a count such as "4 of 3 members present", and "rebuilt from P and
+  Q parity" (check the layout with `mdadm --examine`). A snapshot read wrong begins with `SnAp` and has no file system.
+  This version names stale and missing members when it opens a volume, but not whether an LVM volume is striped, thin or
+  a snapshot: `lvs -o +segtype` on a copy does. An export's manifest names the build that wrote it (`tool_version`).
+- **Fixed, can hide evidence:** one LVM RAID volume no longer hides its whole group. LVM RAID, snapshot, dm-cache and
+  dm-writecache volumes are read, and what is inside a RAID1 is listed from one member.
+- **Fixed:** RAID10 with a member missing in every layout, RAID0 of disks of different sizes, a second array on the same
+  disks, and metadata 1.0 on a disk of any size open. A damaged or cut-short member is named, and what is missing is an
+  error.
+- **Fixed:** LUKS volumes that refused the right passphrase open (another cipher in the key slots, 192-bit CBC keys,
+  more hashes, an unbound key slot). Of the two LUKS2 headers, the one cryptsetup would use is used.
+
 ### Archives and Linux images against the tools that make them (2026-12-23)
 
 - **Fixed, can hide evidence:** a tar's listing goes on after a damaged header, and lists members stored after the
