@@ -3705,6 +3705,7 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             if was:
                 lines.append("  in the backup:    " + _printable(", ".join(f"{k} {v}" for k, v in was.items())))
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
+        lines += _account_log_lines(user)
     lines.append(f"groups:          {len(finding['groups'])}")
     backup = finding.get("backup")
     if backup:
@@ -3715,13 +3716,47 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             lines.append(f"  removed:          {user['uid'] if user['uid'] is not None else '?'}: "
                          f"{_printable(user['name'])}, home {_printable(user['home'] or '-')}, shell "
                          f"{_printable(user['shell'] or '-')}")
+            lines += _account_log_lines(user)
         for change in backup["group_changes"]:
             what = change["change"] if change["change"] != "changed" else ", ".join(filter(None, [
                 ("joined " + ", ".join(change["joined"])) if change["joined"] else None,
                 ("left " + ", ".join(change["left"])) if change["left"] else None,
                 f"gid was {change['gid_was']}" if "gid_was" in change else None]))
             lines.append(f"  group {_printable(change['group'])}: {_printable(what)}")
-    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+            lines += _account_log_lines(change)
+    logs = finding.get("account_logs") or {}
+    for said in logs.get("files") or []:
+        lines.append(f"log:             {_printable(said['path'])}: {said['lines']} lines, {said['events']} of account "
+                     f"tools, {said['first'] or '?'} to {said['last'] or '?'}")
+    for gone in logs.get("log_only") or []:
+        lines.append(f"only in logs:    {gone['kind']} {_printable(gone['name'])} (not in passwd or group now)")
+        lines += _account_log_lines(gone)
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"] + (logs.get("notes") or [])]
+    return lines
+
+
+ACCOUNT_LOG_SHOWN = 8       # log lines shown for one account as text; --json has all that were linked
+
+
+def _account_log_lines(target: dict) -> list[str]:
+    """An account's (or group's) linked log lines as text: the first and the newest, when there are many."""
+    found = target.get("log_lines") or []
+    head = ACCOUNT_LOG_SHOWN // 2
+    left = target.get("log_lines_left_out", 0) + max(0, len(found) - ACCOUNT_LOG_SHOWN)
+    if len(found) > ACCOUNT_LOG_SHOWN:
+        found = found[:head] + found[-head:]
+    lines = []
+    for e in found:
+        said = ", ".join(f"{k} {e[k]}" for k in ("uid", "gid", "home", "shell", "by") if e.get(k) is not None)
+        if e.get("groups"):
+            said = ", ".join(filter(None, [said, "group " + ", ".join(e["groups"])]))
+        lines.append(f"  log:              {_printable(e['file'])}:{e['line']}  {e['time'] or e['time_local'] or '?'}  "
+                     f"{_printable(e['program'])}: {_printable(e['action'])}"
+                     + (f" ({_printable(said)})" if said else "") + f"  [{_printable(e['basis'])}]")
+    if left:
+        lines.append(f"  log:              {left} more line(s) between (--json lists up to 50)")
+    if target.get("log_note"):
+        lines.append(f"  log note:         {_printable(target['log_note'])}")
     return lines
 
 

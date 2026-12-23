@@ -923,6 +923,12 @@ field itself. `algorithm` is `null` when no password is set (`set: false`), `"un
 know. Dates are `YYYY-MM-DD` (UTC). `membership_incomplete` marks a rule whose User_Alias was cut at a cap (10,000 names, or a million matching steps in all; a note names it): accounts in the part cut off are not shown it. A Linux root whose files cannot be parsed is a finding with `error`. See
 [`accounts`](../user-guide/cli.md#linux-accounts) for what each field means.
 
+A Linux finding also links the lines of `auth.log` and `secure` (feature `linux-account-logs`): each user, each
+`backup.removed` account and each `backup.group_changes` entry has `log_lines` (`file`, `line`, `time`, `time_local`,
+`year_from`, `program`, `action`, `basis`, and `uid`, `gid`, `home`, `shell`, `by`, `groups` where the line names them;
+`log_lines_left_out` past 50), a user may have `log_note`, and the finding has `account_logs` (`files`, `first`,
+`last`, `log_only`, `without_creation_line`, `notes`). No line is quoted. A link, not proof.
+
 Errors: common volume errors, `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/network

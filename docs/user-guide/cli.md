@@ -1878,6 +1878,28 @@ compared), the counts `added`, `changed` and `moved`, `removed` (the accounts), 
 `change` (`added`, `removed` or `changed`), `gid`, and `members`, or `joined` and `left` (with `gid_was` where its gid
 changed).
 
+**The log lines of the changes.** Each Linux account is linked to the lines of `/var/log/auth.log` and `secure`
+(rotated copies too, gzip, bzip2 and xz among them; other compressions are named as not read) that the account tools
+wrote naming it: `useradd`, `usermod`, `userdel`, `groupadd`, `groupmod`, `groupdel`, `passwd`, `chpasswd`, `chage`,
+`gpasswd`, `chfn`, `chsh`, `newusers`, and `sudo`'s line where it ran one of them (`by` says who). Each account's
+`log_lines` gives the `file`, `line`, `time` (UTC; `time_local` and `year_from`, how the year was found, as
+[`text-logs`](#text-logs) has them), `program`, `action`, the ids, home, shell or groups the line names, and `basis`,
+why it is linked: the user name; the same uid, or another one (an earlier account of the name, or a forged line); the
+uid only, under another name; within 60 s of the last write of `passwd`, `shadow`, `group` or `gshadow`; on the day
+shadow gives for the last password change. At most 50 an account, the oldest and the newest (`log_lines_left_out`).
+The accounts `passwd-` has and `passwd` does not (`removed`) and the group changes get theirs too.
+
+`account_logs` has the `files` read (`path`, `lines`, `events`, `first`, `last`), `first` and `last` of them all,
+`log_only` (accounts and groups the tools' lines name that `passwd` and `group` do not have now: added and removed
+again, or renamed), `without_creation_line` (accounts no line creates: made at installation, before the logs begin, or
+by hand) and `notes`: how far back the logs go, and when they do not reach the change the backup shows. A `log_note`
+on an account says its password was last changed before the logs begin.
+
+**A link, not proof.** Any program can write any tag (`logger -t useradd`), lines can be removed, logs are rotated
+away, and a name or uid is used again. No line is shown as written: each entry is put together from the known fields, so
+a password or hash on a command line is never repeated. A machine that logs only to systemd's journal has no such file
+(a note says so; see [`systemd-journal`](#systemd-journal)). Feature `linux-account-logs`.
+
 **macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
 In `--json` a macOS finding has `system` `macos`, `artifact` (the local directory), `users`, `groups` and
 `deleted_records`; each user `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`,
