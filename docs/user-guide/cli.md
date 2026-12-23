@@ -1783,8 +1783,10 @@ zone was in force. Record 521 is: it is the earliest zone, not a brief change on
 The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.
 
 ```
-cdexp accounts [-v LABEL] [--json] DISK
+cdexp accounts [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 Hives are found as for [`timezone`](#timezone) (`.../System32/config/SAM` at any depth, Windows' own location
 first), and their transaction logs are replayed the same way. For each account:
@@ -1873,8 +1875,10 @@ The computer's name, network adapters and remembered networks of each Windows in
 root's host name, configured interfaces and DHCP leases.
 
 ```
-cdexp network [-v LABEL] [--json] DISK
+cdexp network [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 Each FileZilla profile on the volume (a folder named `FileZilla`: Windows' `AppData/Roaming/FileZilla`, Linux and
 macOS's `.config/filezilla`) is a finding of its own, `system` `file-transfer`: its `user`, the `servers` it connected
@@ -1989,8 +1993,14 @@ keys by their own names) and `keys_not_read`.
 The USB storage devices each Windows installation on a volume saw.
 
 ```
-cdexp usb [-v LABEL] [--json] DISK
+cdexp usb [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` (NTFS) lists every time in the finding at its end, each once: whether Windows wrote it on a wrong clock,
+the corrected or the estimated time where there is one, and the fields that hold it. In `--json` that is `clock_times`
+(`fields`, `time`, `verdict`, `corrected`, `estimated`, `note`; the verdicts are [`clock-changes`](#clock-changes)'), and
+the times themselves stay as recorded. A hive made elsewhere (a copied profile) keeps another computer's times. It reads
+`clock-changes` first.
 
 From the SYSTEM hive (the control set `Select\Current` names): each device under `Enum\USBSTOR` with its vendor,
 product, revision and serial (an instance whose second character is `&` has a serial Windows made: the device has
@@ -2058,8 +2068,10 @@ The product, version, registered owner, install date, last shutdown and installe
 installation on a volume.
 
 ```
-cdexp system [-v LABEL] [--json] [--against LABEL] DISK
+cdexp system [-v LABEL] [--clock-corrected] [--json] [--against LABEL] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 `--against LABEL` compares the installed programs with another volume of the same disk, a shadow copy such as
 `1@vss1` or the volume of an earlier image: the programs added, removed and changed between them, matched by their
@@ -2158,7 +2170,7 @@ the notes listed below; a session with only an estimate gives `(estimated TIME, 
 `--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
 subkey, and `clock_corrected`, the counts. It reads `clock-changes` first, which takes up to some minutes. A hive made
 elsewhere (Windows' installation image, a copied profile) keeps the key times another computer wrote. The API's registry
-route does not have it: `clock-changes`' `check_times` judges the times given to it.
+route takes it as `clock_corrected=1`.
 
 `HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
 backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key
@@ -2525,8 +2537,11 @@ Scheduled tasks: every task's XML file (`/Windows/System32/Tasks`) and the Task 
 (`TaskCache` in each SOFTWARE hive), side by side, with where they disagree.
 
 ```
-cdexp tasks [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp tasks [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_run`, `tree_written` and `stored`. `registration_date` and the triggers' times are the task's own text. It reads `clock-changes` first.
 
 One row per task the files or the registry know: `path`, what its file says (`author`, `registration_date`, `user`,
 `run_level`, `enabled`, `hidden_setting`, `triggers` by kind, `actions`: each program with its arguments, or a COM
@@ -3699,8 +3714,11 @@ List what Explorer remembers a user did: searches, typed paths, programs run, do
 Open and Save dialogs, and how Windows burns discs.
 
 ```
-cdexp explorer [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp explorer [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `key_written` and `opened`. It reads `clock-changes` first.
 
 With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
 folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
@@ -4532,8 +4550,11 @@ Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial 
 List the entries of jump lists (Windows 7 and later): what each application's taskbar menu remembers.
 
 ```
-cdexp jumplists [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp jumplists [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_access`. The `target_*` times are the target's, which another computer can have written: they are left, with no note. It reads `clock-changes` first.
 
 Each PATH is an `.automaticDestinations-ms` or `.customDestinations-ms` file, or a folder for every one under it. With
 no PATH it reads every one in `Users\*\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations` and
@@ -4614,8 +4635,11 @@ List the folders Explorer kept view settings for: shellbags, which remain after 
 gone.
 
 ```
-cdexp shellbags [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp shellbags [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `key_written` and `folder_written`. The `item_*` times are the folder's own: they are left, with no note. It reads `clock-changes` first.
 
 Each PATH is an `NTUSER.DAT` or `UsrClass.dat`, or a folder for every one under it. With no PATH it reads every user's:
 `Users\*\NTUSER.DAT`, `Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat`, and XP's `Documents and Settings\*\NTUSER.DAT`
@@ -4874,8 +4898,11 @@ to eight), the Tor Browser installer among them, and files of more than 64 KiB d
 List the program execution evidence in the registry: UserAssist, the Shimcache, Amcache, and BAM/DAM.
 
 ```
-cdexp execution [-v LABEL] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
+cdexp execution [-v LABEL] [--clock-corrected] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `time`. A Shimcache time is the file's last modified time, which a file copied here can have from another computer. It reads `clock-changes` first.
 
 `--source` can be given more than once; the default is all four. Hives are read with their transaction logs
 replayed. One row per entry: `source`, `path`, `time` and `time_is` (what the time is), `run_count`, `focus_count`
@@ -4921,8 +4948,11 @@ seen on a machine here (none is Modern Standby); it is read the same way.
 ### launched
 
 ```
-cdexp launched [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp launched [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_run`, `bam_last` and `prefetch_first`. The times in `per_path` and `note` are as recorded. It reads `clock-changes` first.
 
 Every program Windows recorded as run, one row each, put together from `prefetch --list --run-counts`, `execution`
 (UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at

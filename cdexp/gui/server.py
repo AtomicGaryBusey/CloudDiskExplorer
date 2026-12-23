@@ -1896,11 +1896,23 @@ class App:
             with fs_locked(other), other.index_lock:
                 theirs = winsys.find_system(other.open_volume(), other.disk_state.disk, other.require_index())
             cli.programs_against(found, theirs, against)
+        if self._clock_asked(query):
+            from .. import ops
+
+            clock, notes = state.clock()        # with every lock let go
+            for finding in found:
+                finding["clock_times"] = ops.clock_finding(clock, finding)
+                finding["clock_notes"] = [scrub(note) for note in [*notes, ops.REGISTRY_ELSEWHERE]]
         for finding in found:
             for field in ("error", "software_error", "system_error"):
                 if finding.get(field):
                     finding[field] = scrub(finding[field])
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
+
+    @staticmethod
+    def _clock_asked(query) -> bool:
+        """clock_corrected on a GET route."""
+        return str((query or {}).get("clock_corrected", "")).lower() in ("1", "true", "yes")
 
     def registry_key(self, name, label, query) -> dict:
         """`cdexp reg`: a key of a hive file on this volume, with the hive's transaction logs replayed."""
@@ -1957,6 +1969,12 @@ class App:
             key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
         except KeyError:
             raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
+        if self._clock_asked(query):
+            from .. import ops
+
+            clock, notes = state.clock()
+            ops.clock_key(clock, key)
+            key["clock_notes"] = [scrub(note) for note in [*notes, ops.REGISTRY_ELSEWHERE]]
         key["hive"] = row["path"]
         key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
                          "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes}

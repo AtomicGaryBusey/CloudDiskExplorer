@@ -126,7 +126,8 @@ def run_explorer(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("explorer", EXPLORER_COLUMNS, rows)
+    return _ops.with_clock(session, opts, log, _simple_result("explorer", EXPLORER_COLUMNS, rows),
+                           ("key_written", "opened"), "the hive", _ops.REGISTRY_ELSEWHERE)
 
 
 def run_owner(session, opts, log) -> Result:

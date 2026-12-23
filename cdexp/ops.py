@@ -1916,6 +1916,24 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         f"correction (" + ", ".join(keys) + ")")
 
 
+def with_clock(session, opts, log, result: Result, keys: tuple, what: str, *said: str) -> Result:
+    """`result` with clock_corrected's columns where `opts` asks for them (--clock-corrected), its CSV and JSON written
+    by its columns; else as it is. `said`: notes on the times that the correction does not fit."""
+    if not getattr(opts, "clock_corrected", False):
+        return result
+    if session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+    columns = [name for name, _ in result.columns] + CORRECTED_COLUMNS
+    source = result.rows
+
+    def rows(made):
+        yield from clock_corrected(session, source, keys, made, log, what)
+        made.notes.extend(f"--clock-corrected: {note}" for note in said)
+    made = _simple_result(result.analysis, columns, rows)
+    made.summary, made.notes = result.summary, result.notes         # the source's rows write to these as they are read
+    return made
+
+
 REGISTRY_ELSEWHERE = ("a hive made elsewhere (Windows' installation image, a profile copied here) keeps the times another "
                       "computer wrote, which this correction does not fit")
 
@@ -1933,6 +1951,36 @@ def clock_key(clock, key: dict) -> None:
         if fixed is not None and item["written_corrected"] is None:
             item["clock_note"] += "; the corrected time is outside the years that can be read"
     key["clock_corrected"] = dict(tally)
+
+
+# a finding's fields that hold a time this Windows' clock gave, in ns: not when an account expires, which a person set
+CLOCK_FIELD = re.compile(r"(?:^|_)(?:written|time|logon|set|installed|arrival|removal|obtained|connected)(?:$|_)")
+
+
+def clock_finding(clock, finding: dict) -> list[dict]:
+    """The times in what accounts, network, system or usb found, each once, that the clock changes say something of:
+    {time, fields (where it is), verdict, corrected, estimated, note}, as clock-changes' check_times judges it."""
+    times: dict = {}
+    waiting = [("", finding)]
+    while waiting:
+        path, value = waiting.pop()
+        items = value.items() if isinstance(value, dict) else enumerate(value)
+        for name, inner in items:
+            at = f"{path}[{name}]" if isinstance(name, int) else f"{path}.{name}" if path else str(name)
+            if isinstance(inner, (dict, list)):
+                waiting.append((at, inner))
+            elif type(inner) is int and abs(inner) > 10**17 and isinstance(name, str) and CLOCK_FIELD.search(name):
+                times.setdefault(inner, []).append(at)
+    out = []
+    for ns, fields in sorted(times.items()):
+        if row_time(_ns_text(ns)) is None:
+            verdict, fixed, offered, note = "not_checked", None, None, UNREAD_TIME
+        else:
+            verdict, fixed, offered, note = clock_judged(clock, ns)
+        if verdict:
+            out.append({"time": _ns_text(ns), "fields": sorted(fields), "verdict": verdict, "corrected": _ns_text(fixed),
+                        "estimated": _offered_text(offered), "note": note})
+    return out
 
 
 def seconds_with_fraction(ns) -> int | str:

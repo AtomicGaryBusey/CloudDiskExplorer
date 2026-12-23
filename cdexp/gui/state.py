@@ -581,6 +581,8 @@ class VolumeState:
         self.index: SharedIndex | None = None
         self.index_job: str | None = None  # id of a running index build
         self._zone = ...                   # the zone of record, once resolved (zoneofrecord)
+        self._clock = None                 # (ops.clock_known, its notes), once asked for
+        self._clock_lock = threading.Lock()
 
     @property
     def index_path(self) -> Path:
@@ -720,6 +722,36 @@ class VolumeState:
                 self.index.db.close()
                 self.index = None
         self._zone = ...
+        self._clock = None
+
+    def clock(self):
+        """(ops.clock_known, its notes): what the event logs say of this Windows' clock, for the routes that judge
+        registry times by it. The first call reads both logs, as clock-changes does; kept until the index is rebuilt.
+        Read through its own volume and index connection, so call it with no lock held: nothing waits but another call
+        for the same."""
+        from .. import ops
+        from .analysis import GuiSession
+
+        with self._clock_lock:
+            known = self._clock
+            if known is None:
+                with self.index_lock:
+                    index = self.require_index()
+                session = GuiSession(self)
+                notes: list = []
+                try:
+                    changes = ops.run_clock_changes(session, None, lambda message: None)
+                    known = (ops.clock_known(session, changes=changes, notes=notes), notes)
+                except SystemExit as exc:
+                    raise ApiError(400, scrub(str(exc)), "bad_request") from None
+                finally:
+                    if session._index is not None:
+                        session._index.db.close()
+                # a log that could not be read this time (an outage) is tried again; an index rebuilt meanwhile has
+                # its own logs
+                if self.index is index and not any(": not read: " in note for note in changes.notes):
+                    self._clock = known
+            return known
 
     def _system_finding(self):
         """This volume's own system zone finding (cached in its index), or None; under its locks."""

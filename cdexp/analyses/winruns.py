@@ -378,7 +378,8 @@ def run_launched(session, opts, log) -> Result:
     result.rows = rows()
     result.renderers = {"csv": lambda rows, _s: (_csv_line(r) for r in [LAUNCHED_COLUMNS] + [
         [x[c] if x[c] is not None else "" for c in LAUNCHED_COLUMNS] for x in rows]), "json": _jsonl}
-    return result
+    return _ops.with_clock(session, opts, log, result, ("last_run", "bam_last", "prefetch_first"), "each source",
+                           _ops.REGISTRY_ELSEWHERE, "a time in per_path or note is as recorded")
 
 
 def run_ps_history(session, opts, log) -> Result:

@@ -1785,3 +1785,98 @@ def test_the_timeline_names_an_estimated_time_as_one(monkeypatch, tmp_path):
     (note,) = [n for n in result.notes if n.startswith("--clock-corrected")]
     assert "1 time(s) in a session whose correction is only estimated or measured" in note
     assert "1 on a clock not known, left as written and not marked" in note
+
+
+def test_the_registrys_analyses_take_clock_corrected(monkeypatch):
+    """The MCP server's evaluation rounds: a registry time had no corrected time beside it, and was compared with event
+    times that had. Each analysis of them takes the option, its own columns unchanged and the clock's at the end."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    monkeypatch.setattr(ops, "_artifact_files", lambda *a: ({}, []))
+    for kind in analysis.CLOCKED:
+        assert analysis.Analyses._options(kind, {"clock_corrected": True}).clock_corrected is True
+        assert analysis.Analyses._options(kind, {}).clock_corrected is False
+        with pytest.raises(ApiError, match="true or false"):
+            analysis.Analyses._options(kind, {"clock_corrected": "yes"})
+        args = cli.build_parser().parse_args([kind, "d", "--clock-corrected"])
+        assert args.clock_corrected is True and cli.build_parser().parse_args([kind, "d"]).clock_corrected is False
+
+    def source(result):
+        yield {"a": "2024-03-01T12:00:00Z", "b": None}
+        result.summary["rows"] = 1
+        result.notes.append("read")
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
+    made = lambda: ops._simple_result("x", ["a", "b"], source)          # noqa: E731
+    plain = made()
+    assert ops.with_clock(session, types.SimpleNamespace(), print, plain, ("a",), "it") is plain
+    asked = types.SimpleNamespace(clock_corrected=True)
+    result = ops.with_clock(session, asked, lambda m: None, made(), ("a", "b"), "it", "said")
+    text = "".join(result.render("csv"))
+    assert text.splitlines()[0] == "a,b,time_corrected,clock_note,time_estimated" and "2024-03-01T11:00:00" in text
+    assert [c for c, _ in result.columns][-3:] == ops.CORRECTED_COLUMNS
+    assert result.summary["rows"] == 1 and result.summary["clock_corrected"] == {"corrected": 1}
+    assert result.notes[0] == "read" and result.notes[-1] == "--clock-corrected: said"
+    session.volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        ops.with_clock(session, asked, print, made(), ("a",), "it")
+
+
+def test_a_findings_times_are_judged_each_once(monkeypatch):
+    """usb, accounts, network and system give findings, not rows: their times, wherever they are, as a list."""
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    clock = ops.clock_known(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs")))
+    noon = cli._when("2024-03-01T12:00:00Z")
+    finding = {"written": noon, "devices": [{"last_arrival": noon, "serial": noon, "key_written": None}], "size": 10**18,
+               "users": [{"account_expires": noon + 1, "last_logon": noon + 86400 * 10**9, "password_last_set": 10**21}]}
+    first, later, far = ops.clock_finding(clock, finding)
+    assert first["fields"] == ["devices[0].last_arrival", "written"] and first["verdict"] == "corrected"
+    assert first["corrected"].startswith("2024-03-01T11:00:00") and first["estimated"] is None
+    assert later["verdict"] == "not_known" and later["fields"] == ["users[0].last_logon"]
+    assert far["verdict"] == "not_checked" and far["note"] == ops.UNREAD_TIME
+    lines = cli.clock_lines([first, later, far])
+    assert "corrected 2024-03-01T11:00:00" in lines[1] and "[clock note 1]" in lines[1]
+    assert lines[-3].startswith("clock note 1: ")
+    assert cli.clock_lines([]) == []
+
+
+def test_a_volumes_clock_is_read_once_and_a_log_not_read_is_tried_again(monkeypatch):
+    """What the registry routes judge by: the logs read on the first call, kept until the index is rebuilt, and not
+    kept from a read that failed."""
+    from cdexp.gui import analysis, state
+
+    calls, notes, closed = [], [], []
+
+    class Session:
+        def __init__(self, of):
+            self.volume = types.SimpleNamespace(fs_type="ntfs")
+            self._index = types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(1)))
+    monkeypatch.setattr(analysis, "GuiSession", Session)
+
+    def changes(session, opts, log):
+        calls.append(1)
+        return types.SimpleNamespace(rows=[], summary={}, notes=list(notes))
+    monkeypatch.setattr(ops, "run_clock_changes", changes)
+    volume = state.VolumeState(types.SimpleNamespace(source="/a", disk=None, name="d"), "1")
+    volume.index = types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: None))
+    notes.append("/Windows/System32/winevt/Logs/System.evtx: not read: the source is gone")
+    volume.clock(), volume.clock()
+    assert len(calls) == len(closed) == 2
+    notes.clear()
+    kept, _ = volume.clock()
+    assert volume.clock()[0] is kept and len(calls) == 3
+    volume.reset_index()
+    volume.index = types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: None))
+    assert volume.clock()[0] is not kept and len(calls) == 4
+
+    def refuse(session, opts, log):
+        raise SystemExit("a FAT volume")
+    monkeypatch.setattr(ops, "run_clock_changes", refuse)
+    volume._clock = None
+    with pytest.raises(state.ApiError, match="a FAT volume"):
+        volume.clock()

@@ -4234,11 +4234,33 @@ MAC_USB = ("macOS keeps no registry of the USB devices it saw, as Windows does: 
            "are where a device's arrival is recorded")
 
 
+def clock_lines(times: list) -> list[str]:
+    """--clock-corrected's times of a finding, in words: each with its fields, and each reason once."""
+    lines, reasons = [], {}
+    for t in times:
+        given = (f"corrected {t['corrected']}" if t["corrected"] else
+                 f"estimated {t['estimated']}, not corrected" if t["estimated"] else t["verdict"].replace("_", " "))
+        number = reasons.setdefault(t["note"], len(reasons) + 1)
+        lines.append(f"{t['time']}  {given}  [clock note {number}]  {', '.join(t['fields'][:4])}"
+                     + (f" and {len(t['fields']) - 4} more" if len(t["fields"]) > 4 else ""))
+    return (["times against the clock changes this Windows logged:"] if lines else []) + lines \
+        + [f"clock note {number}: {note}" for note, number in reasons.items()]
+
+
 def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, annotate=None):
     session = Session(args)
     found = find(session.volume, session.disk, session.index)
     if annotate is not None:
         annotate(session, found)
+    if getattr(args, "clock_corrected", False):          # refuses a volume that is not NTFS itself
+        from . import ops
+
+        notes: list = []
+        clock = ops.clock_known(session, log, notes=notes)
+        for finding in found:
+            finding["clock_times"] = ops.clock_finding(clock, finding)
+        for note in [*notes, f"--clock-corrected: {ops.REGISTRY_ELSEWHERE}"]:
+            log(f"note: {_printable(note)}")
     if mac_hint and not found:
         from . import macsys
 
@@ -4255,6 +4277,8 @@ def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, an
         print(f"volume {session.volume.label} ({session.volume.fs_type})")
         for line in lines(finding):
             print(f"  {_printable(line)}")   # every line carries hive strings: escaped here once, whatever a field missed
+        for line in clock_lines(finding.get("clock_times") or []):
+            print(f"  {_printable(line)}")
     session.close()
 
 
@@ -7484,6 +7508,13 @@ def _all_parsers(parser) -> list:
     return found
 
 
+CLOCK_COLUMNS_HELP = ("NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set right, the "
+                      "corrected time (time_corrected) and by how much (clock_note), or an estimate, marked as one "
+                      "(time_estimated), as evtx --clock-corrected does")
+CLOCK_TIMES_HELP = ("NTFS: also judge each time against the clock changes this Windows logged (clock_times): corrected, "
+                    "estimated, or not known and why, as clock-changes --check-time does")
+
+
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     parser = _Parser(
         prog=prog,
@@ -7698,10 +7729,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "logon times and counts, flags; and Linux accounts from /etc/passwd, "
                                                "shadow, group and sudoers: uid, groups, shell, sudo rules, the "
                                                "password's algorithm and ageing (never password hashes)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
                                              "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("mail", cmd_mail, "mail stores: Outlook's .pst and .ost (libpff, in a separate process), "
@@ -7724,11 +7757,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("usb", cmd_usb, "USB storage devices: vendor, product, serial, USB IDs and install times "
                                      "(USBSTOR), drive letters and volumes (MountedDevices), volume labels and "
                                      "serials (EMDMgmt), which users mounted them (MountPoints2), setupapi.dev.log")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("system", cmd_system, "Windows product, version, build, service pack, registered owner, install "
                                            "date, last shutdown and installed programs, from the SOFTWARE and SYSTEM "
                                            "hives")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_TIMES_HELP)
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
     p.add_argument("--against", metavar="LABEL", help="also compare the installed programs with another volume of "
                                                      "this disk, such as a shadow copy (1@vss1): added, removed, changed")
@@ -7988,6 +8023,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8135,6 +8171,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("launched", cmd_launched, "every program Windows recorded as run, one row each: Prefetch's run "
                                                "counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) "
                                                "and jump lists, joined by file name")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8358,6 +8395,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("tasks", cmd_tasks, "scheduled tasks: each task's XML file and the Task Scheduler's registry copy, "
                                          "with last run and result, and where they disagree (hidden tasks, removed "
                                          "ones, files changed after registration)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8486,6 +8524,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "last access, pinned, access count) and its shortcut's target")
     p.add_argument("path", nargs="*", metavar="PATH", help="a jump list file, or a folder for every one under it "
                                                            "(default every user's Recent folder)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8503,6 +8542,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "in the shell item")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT or UsrClass.dat, or a folder for every one "
                                                            "under it (default every user's)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8582,6 +8622,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--source", dest="sources", action="append",
                    choices=["userassist", "shimcache", "amcache", "bam", "recentfilecache"],
                    help="only this source (repeatable; default all five)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
