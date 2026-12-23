@@ -547,16 +547,16 @@ def set_examiner_zone(config, disk: str, label: str | None, zone: str | None) ->
     """Set (or with zone None, clear) the zone of `disk` (label None: all its volumes)."""
     if zone is not None:
         parse(zone, "check")
-    found = examiner_zones(config)
-    mine = found.setdefault(disk, {})
-    if zone is None:
-        mine.pop(label or "*", None)
-        if not mine:
-            found.pop(disk, None)
-    else:
-        mine[label or "*"] = zone
-    config.mkdir(parents=True, exist_ok=True)
-    (config / ZONES_FILE).write_text(json.dumps(found, indent=1, sort_keys=True), encoding="utf-8")
+    from . import private
+
+    with private.changing(config / ZONES_FILE) as found:
+        mine = found.setdefault(disk, {})
+        if zone is None:
+            mine.pop(label or "*", None)
+            if not mine:
+                found.pop(disk, None)
+        else:
+            mine[label or "*"] = zone
 
 
 def examiner_zone(config, disk: str, label: str) -> Zone | None:

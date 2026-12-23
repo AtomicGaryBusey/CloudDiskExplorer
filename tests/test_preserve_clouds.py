@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 import pytest
+import settings
 
 from cdexp import aws, cli, ebs, gcp
 import portable
@@ -97,9 +98,9 @@ def aws_env(tmp_path, monkeypatch, image):
     monkeypatch.setattr(aws, "identity", lambda profile, region=None: {"account": "111122223333",
                                                                       "arn": "arn:aws:iam::111122223333:user/examiner"})
     monkeypatch.setattr(aws, "wait_readable", lambda *a, **k: None)
-    cli._save_aws_state({"ev": {"snapshot": SOURCE, "region": "us-east-2", "profile": "case42",
+    settings.save(cli._aws_state_file(), {"ev": {"snapshot": SOURCE, "region": "us-east-2", "profile": "case42",
                                 "created_by_cdexp": False}})
-    cli._save_sources({"ev": ebs.make_source(SOURCE, "us-east-2", "case42")})
+    settings.save_sources({"ev": ebs.make_source(SOURCE, "us-east-2", "case42")})
     return fake, images, tmp_path
 
 
@@ -214,7 +215,7 @@ def gcp_env(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     fake = FakeGcloud()
     monkeypatch.setattr(gcp, "gcloud", fake)
-    cli._save_gcp_state({"ev": {"project": "case42-src", "zone": "us-central1-a", "snapshot": "evidence-snap",
+    settings.save(cli._gcp_state_file(), {"ev": {"project": "case42-src", "zone": "us-central1-a", "snapshot": "evidence-snap",
                                 "vm": "cdexp-r-vm", "disk": "cdexp-r-disk", "device": "evidence",
                                 "created_by_cdexp": False, "started": 0, "expires": 0, "spot": False}})
     return fake

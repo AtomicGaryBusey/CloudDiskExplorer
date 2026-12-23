@@ -9,9 +9,11 @@ written at all."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 _TRUSTEE = re.compile(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^)]+)\)")     # the SID of each allow entry in SDDL
@@ -295,6 +297,49 @@ def write_text(path, text: str, restricted: bool = True) -> None:
         except OSError:
             pass
         raise
+
+
+CHANGE_WAIT = 20.0      # seconds: how long a change waits for another process's, each a matter of milliseconds
+
+
+@contextmanager
+def _one_at_a_time(folder: Path):
+    """Held while a file of settings in `folder` is read, changed and saved, by one thread of one cdexp process."""
+    from . import proclock
+
+    lock = folder / ".changes.lock"
+    with os.fdopen(os.open(_long(lock) if sys.platform == "win32" else lock, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
+        try:
+            held = proclock.hold(fh, CHANGE_WAIT)
+        except OSError:
+            held = None         # a home folder on a file system without locks: saved all the same, as before
+        if held is False:
+            raise OSError(f"another cdexp process is changing the settings in {folder} and does not finish: nothing "
+                          f"was saved")
+        try:
+            yield
+        finally:
+            if held:
+                proclock.release(fh)
+
+
+@contextmanager
+def changing(path):
+    """The JSON object in the file at `path` ({} where there is none), to be changed in the `with` block and saved when
+    it ends; an error in the block saves nothing. Read, changed and saved under one lock: two cdexp processes that
+    each saved a whole list they had read before lost one's change. Keep network calls, and a second change in the
+    same folder, out of the block."""
+    path = Path(path)
+    mkdir(path.parent)
+    with _one_at_a_time(path.parent):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        except ValueError as exc:
+            raise OSError(f"{path} is damaged ({exc}): nothing was saved; repair it, or move it away") from None
+        before = json.dumps(data)
+        yield data
+        if json.dumps(data) != before:
+            write_text(path, json.dumps(data, indent=2))
 
 
 def create(path):

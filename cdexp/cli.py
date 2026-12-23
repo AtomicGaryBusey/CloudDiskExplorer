@@ -122,11 +122,6 @@ def check_disk_name(name: str) -> None:
         raise SystemExit(problem)
 
 
-def _save_sources(sources: dict) -> None:
-    private.mkdir(CONFIG)
-    private.write_text(_sources_file(), json.dumps(sources, indent=2))
-
-
 def _created_by_us(entry: dict) -> bool:
     """Whether a recorded snapshot was made by this tool (records from before the rename say azvhd)."""
     return bool(entry.get("created_by_cdexp") or entry.get("created_by_azvhd"))
@@ -150,11 +145,11 @@ def migrate_legacy_dirs() -> None:
     if CONFIG != home / ".config" / APP_DIR:
         return
     old_prefix = f"@{home / '.config' / LEGACY_DIR}{os.sep}"
-    sources = _load_sources()
     renamed = {name: f"@{CONFIG}{os.sep}{value[len(old_prefix):]}"
-               for name, value in sources.items() if isinstance(value, str) and value.startswith(old_prefix)}
+               for name, value in _load_sources().items() if isinstance(value, str) and value.startswith(old_prefix)}
     if renamed:
-        _save_sources({**sources, **renamed})
+        with private.changing(_sources_file()) as sources:
+            sources.update(renamed)
 
 
 def _keys_file(disk: str) -> Path:
@@ -220,19 +215,17 @@ def load_keys(disk: str) -> dict:
 
 def save_key(disk: str, label: str, key: dict) -> Path:
     """Save a verified key, readable only by this user (private.py). Bytes values are stored as {"base64": ...} so they round-trip."""
-    from .azure import write_secret
-
     path = _keys_file(disk)
-    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"volumes": {}}
     binding = _key_binding(disk)
-    if saved.get("binding") not in (None, binding):
-        saved = {"volumes": {}}   # keys of the evidence the name stood for before: not merged with these
-    saved["disk"] = _describe(disk)  # never a raw SAS URL
-    if binding is not None:
-        saved["binding"] = binding
-    saved["volumes"][label] = {name: {"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
-                               for name, value in key.items()}
-    write_secret(path, json.dumps(saved, indent=2))
+    with private.changing(path) as saved:
+        if saved.get("binding") not in (None, binding):
+            saved.clear()             # keys of the evidence the name stood for before: not merged with these
+        saved["disk"] = _describe(disk)  # never a raw SAS URL
+        if binding is not None:
+            saved["binding"] = binding
+        saved.setdefault("volumes", {})[label] = {
+            name: {"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
+            for name, value in key.items()}
     return path
 
 
@@ -2259,9 +2252,8 @@ def cmd_add(args):
     elif not url.startswith(("http://", "https://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
                              "parents:")):
         url = str(Path(url).expanduser().resolve())
-    sources = _load_sources()
-    sources[args.name] = url
-    _save_sources(sources)
+    with private.changing(_sources_file()) as sources:
+        sources[args.name] = url
     log(f"saved {args.name} -> {_describe(url)}")
 
 
@@ -2368,12 +2360,11 @@ def cmd_reproduce(args):
 
 def cmd_remove(args):
     """Forget a saved name (as Remove in the GUI): the saved URL goes; cached data and keys stay."""
-    sources = _load_sources()
-    if args.name not in sources:
-        raise SystemExit(f"unknown name {args.name!r}; see `cdexp sources`")
-    _refuse_cloud_name(args.name, "nothing is left to remove")
-    del sources[args.name]
-    _save_sources(sources)
+    with private.changing(_sources_file()) as sources:
+        if args.name not in sources:
+            raise SystemExit(f"unknown name {args.name!r}; see `cdexp sources`")
+        _refuse_cloud_name(args.name, "nothing is left to remove")
+        del sources[args.name]
     from . import placement
 
     placement.forget(args.name)
@@ -6355,12 +6346,6 @@ def _azure_state() -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def _save_azure_state(state: dict) -> None:
-    from .azure import write_secret
-
-    write_secret(_azure_state_file(), json.dumps(state, indent=2))
-
-
 def _parse_duration(text: str) -> int:
     units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
     try:
@@ -6387,7 +6372,7 @@ _AZURE_LOCK = __import__("threading").RLock()
 
 
 def _azure_locked(func):
-    """Serialize changes to sources.json and azure.json (the GUI runs them on several threads)."""
+    """One cloud open, renew or close at a time in this process (the GUI runs them on several threads)."""
     import functools
 
     @functools.wraps(func)
@@ -6517,17 +6502,15 @@ def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subsc
     sas_file = CONFIG / "sas" / name
     azure.write_secret(sas_file, url)
 
-    sources = _load_sources()
-    sources[name] = f"@{sas_file}"
-    _save_sources(sources)
-    state = _azure_state()
-    previous = state.get(name, {})
-    state[name] = {
-        "snapshot": snapshot_id,
-        "created_by_cdexp": created or (_created_by_us(previous) and previous.get("snapshot") == snapshot_id),
-        "expires": int(time.time()) + seconds,
-    }
-    _save_azure_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources[name] = f"@{sas_file}"
+    with private.changing(_azure_state_file()) as state:
+        previous = state.get(name, {})
+        state[name] = {
+            "snapshot": snapshot_id,
+            "created_by_cdexp": created or (_created_by_us(previous) and previous.get("snapshot") == snapshot_id),
+            "expires": int(time.time()) + seconds,
+        }
     try:  # where it lives, for the Explorer tree; never a reason to fail the open
         placement.remember_accounts(azure.accounts())
         placement.record(name, placement.describe_resource(snapshot_id))
@@ -6582,14 +6565,12 @@ def _azure_open_blob(path: str, name: str, duration: str, subscription: str | No
     url = azure.blob_read_url(subscription, account, container, blob, seconds, key)
     sas_file = CONFIG / "sas" / name
     azure.write_secret(sas_file, url)
-    sources = _load_sources()
-    sources[name] = f"@{sas_file}"
-    _save_sources(sources)
-    state = _azure_state()
-    state[name] = {"blob": {"subscription": subscription, "account": account, "container": container, "blob": blob},
-                   "signed_with": "secondary key" if key else "user delegation",
-                   "created_by_cdexp": False, "expires": int(time.time()) + seconds}
-    _save_azure_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources[name] = f"@{sas_file}"
+    with private.changing(_azure_state_file()) as state:
+        state[name] = {"blob": {"subscription": subscription, "account": account, "container": container, "blob": blob},
+                       "signed_with": "secondary key" if key else "user delegation",
+                       "created_by_cdexp": False, "expires": int(time.time()) + seconds}
     if not found:
         found = next((a for a in azure.storage_accounts(subscription) if a["name"].lower() == account.lower()), {})
     placement.remember_accounts(azure.accounts())
@@ -6608,26 +6589,27 @@ def azure_renew(name: str, duration: str, log, key: str | None = None, fetch_key
                 key_file: str | None = None) -> dict:
     from . import azure
 
-    state = _azure_state()
-    if name not in state:
+    entry = _azure_state().get(name)
+    if entry is None:
         raise SystemExit(f"{name!r} was not opened with `cdexp azure open`")
     seconds = _parse_duration(duration)
-    if "blob" in state[name]:
-        b = state[name]["blob"]
-        if state[name].get("signed_with") == "secondary key":
+    if "blob" in entry:
+        b = entry["blob"]
+        if entry.get("signed_with") == "secondary key":
             key = key or storage_key(b["subscription"], b["account"], fetch_key, key_file) \
                 or storage_key(b["subscription"], b["account"], fetch=True)
         else:
             key = storage_key(b["subscription"], b["account"], fetch_key, key_file)  # only if asked for
         url = azure.blob_read_url(b["subscription"], b["account"], b["container"], b["blob"], seconds, key)
-        state[name]["signed_with"] = "secondary key" if key else "user delegation"
+        entry["signed_with"] = "secondary key" if key else "user delegation"
     else:
-        url = azure.grant_read(state[name]["snapshot"], seconds)
+        url = azure.grant_read(entry["snapshot"], seconds)
     azure.write_secret(CONFIG / "sas" / name, url)
-    state[name]["expires"] = int(time.time()) + seconds
-    _save_azure_state(state)
+    entry["expires"] = int(time.time()) + seconds
+    with private.changing(_azure_state_file()) as state:
+        state[name] = entry         # closed by another process meanwhile: listed again, as access was just granted
     log(f"renewed {name} for {duration}")
-    return state[name]
+    return entry
 
 
 @_azure
@@ -6714,11 +6696,10 @@ def azure_close(name: str, delete_snapshot: bool, log) -> None:
         azure.delete_snapshot(entry["snapshot"])
         log("deleted snapshot")
     (CONFIG / "sas" / name).unlink(missing_ok=True)
-    sources = _load_sources()
-    sources.pop(name, None)
-    _save_sources(sources)
-    del state[name]
-    _save_azure_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources.pop(name, None)
+    with private.changing(_azure_state_file()) as state:
+        state.pop(name, None)
     from . import placement
 
     placement.forget(name)
@@ -6734,12 +6715,6 @@ def _aws_state_file() -> Path:
 def _aws_state() -> dict:
     path = _aws_state_file()
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def _save_aws_state(state: dict) -> None:
-    from .azure import write_secret
-
-    write_secret(_aws_state_file(), json.dumps(state, indent=2))
 
 
 def _aws(func):
@@ -6811,12 +6786,10 @@ def aws_open(target_name: str, name: str, snapshot: bool, region: str | None, pr
             raise SystemExit(f"{target['id']} is {target['state']}; the EBS direct APIs read completed snapshots only")
         snapshot_id = target["id"]
     aws.wait_readable(snapshot_id, region, profile, log)
-    sources = _load_sources()
-    sources[name] = ebs.make_source(snapshot_id, region, profile)
-    _save_sources(sources)
-    state = _aws_state()
-    state[name] = {"snapshot": snapshot_id, "region": region, "profile": profile, "created_by_cdexp": created}
-    _save_aws_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources[name] = ebs.make_source(snapshot_id, region, profile)
+    with private.changing(_aws_state_file()) as state:
+        state[name] = {"snapshot": snapshot_id, "region": region, "profile": profile, "created_by_cdexp": created}
     try:
         account = aws.identity(profile, region)["account"]
     except aws.AwsError:
@@ -6850,11 +6823,10 @@ def aws_close(name: str, delete_snapshot: bool, log) -> None:
             raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
         aws.delete_snapshot(entry["snapshot"], entry["region"], entry.get("profile"))
         log(f"deleted snapshot {entry['snapshot']}")
-    sources = _load_sources()
-    sources.pop(name, None)
-    _save_sources(sources)
-    del state[name]
-    _save_aws_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources.pop(name, None)
+    with private.changing(_aws_state_file()) as state:
+        state.pop(name, None)
     placement.forget(name)
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
@@ -6969,12 +6941,6 @@ def _gcp_state_file() -> Path:
 def _gcp_state() -> dict:
     path = _gcp_state_file()
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def _save_gcp_state(state: dict) -> None:
-    from .azure import write_secret
-
-    write_secret(_gcp_state_file(), json.dumps(state, indent=2))
 
 
 def _gcp(func):
@@ -7098,14 +7064,12 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
         vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
         write_secret(gcp.token_file(vm), token)
     source = gcp.make_source(project, zone, vm, device, snap_id)
-    sources = _load_sources()
-    sources[name] = source
-    _save_sources(sources)
-    state = _gcp_state()
-    state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
-                   "device": device, "created_by_cdexp": created, "started": int(time.time()),
-                   "expires": expires, "spot": spot}
-    _save_gcp_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources[name] = source
+    with private.changing(_gcp_state_file()) as state:
+        state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
+                       "device": device, "created_by_cdexp": created, "started": int(time.time()),
+                       "expires": expires, "spot": spot}
     placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
     tunnel = gcp.Tunnel(vm, zone, project, log=log)
     try:
@@ -7156,23 +7120,21 @@ def gcp_cleanup(project: str, log) -> list[str]:
     from . import gcp
 
     gone = set(gcp.delete_leftovers(project, log))
-    state = _gcp_state()
-    for name in [n for n, e in state.items() if e["project"] == project and e["disk"] in gone]:
+    for name in [n for n, e in _gcp_state().items() if e["project"] == project and e["disk"] in gone]:
         log(f"{name}: its reader and disk are gone; forgetting it")
-        _forget_gcp(name, state)
-    _save_gcp_state(state)
+        _forget_gcp(name)
     return sorted(gone)
 
 
-def _forget_gcp(name: str, state: dict) -> None:
+def _forget_gcp(name: str) -> None:
     from . import gcp, placement
 
-    entry = state.pop(name)
-    if not any(e["vm"] == entry["vm"] for e in state.values()):
-        gcp.token_file(entry["vm"]).unlink(missing_ok=True)
-    sources = _load_sources()
-    sources.pop(name, None)
-    _save_sources(sources)
+    with private.changing(_gcp_state_file()) as state:
+        entry = state.pop(name, None)
+        if entry is not None and not any(e["vm"] == entry["vm"] for e in state.values()):
+            gcp.token_file(entry["vm"]).unlink(missing_ok=True)
+    with private.changing(_sources_file()) as sources:
+        sources.pop(name, None)
     placement.forget(name)
 
 
@@ -7201,11 +7163,10 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
     if delete_snapshot:
         gcp.delete_snapshot(entry["snapshot"], entry["project"])
         log(f"deleted snapshot {entry['snapshot']}")
-    sources = _load_sources()
-    sources.pop(name, None)
-    _save_sources(sources)
-    del state[name]
-    _save_gcp_state(state)
+    with private.changing(_sources_file()) as sources:
+        sources.pop(name, None)
+    with private.changing(_gcp_state_file()) as state:
+        state.pop(name, None)
     placement.forget(name)
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 

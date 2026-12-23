@@ -4,6 +4,7 @@ import json
 import threading
 
 import pytest
+import settings
 
 from cdexp import azure, cli, placement, winpath
 from cdexp.gui.server import make_server
@@ -34,7 +35,7 @@ def env(tmp_path, monkeypatch):
 def _save(name, value):
     sources = cli._load_sources()
     sources[name] = value
-    cli._save_sources(sources)
+    settings.save_sources(sources)
 
 
 def test_placement_from_the_url_and_from_azure(env, tmp_path):
@@ -264,6 +265,6 @@ def test_a_malformed_ebs_source_is_unplaced_and_locate_is_for_azure_only(env):
     good = placement.of("good-ebs", "ebs://snap-0123456789abcdef0?region=us-east-2")
     assert good["cloud"] == "aws" and good["resource_id"] == "snap-0123456789abcdef0"
     sources = cli._load_sources()
-    cli._save_sources({**sources, "good-ebs": "ebs://snap-0123456789abcdef0?region=us-east-2"})
+    settings.save_sources({**sources, "good-ebs": "ebs://snap-0123456789abcdef0?region=us-east-2"})
     with pytest.raises(SystemExit, match="Azure disks only"):
         placement.locate("good-ebs")

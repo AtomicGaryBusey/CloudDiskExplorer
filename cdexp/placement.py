@@ -84,16 +84,19 @@ def from_gcp(project: str, zone: str | None, snapshot: str, instance: str | None
 
 
 def record(name: str, placement: dict) -> dict:
-    placements = _load("placements.json")
-    placements[name] = placement
-    _save("placements.json", placements)
+    from . import private
+
+    with private.changing(_file("placements.json")) as placements:
+        placements[name] = placement
     return placement
 
 
 def forget(name: str) -> None:
-    placements = _load("placements.json")
-    if placements.pop(name, None) is not None:
-        _save("placements.json", placements)
+    from . import private
+
+    if name in _load("placements.json"):
+        with private.changing(_file("placements.json")) as placements:
+            placements.pop(name, None)
 
 
 def of(name: str, value: str) -> dict:

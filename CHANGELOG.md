@@ -37,6 +37,18 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### Two cdexp processes changing a list of settings at once (2026-12-22)
+
+- **Fixed, can affect results:** the saved disks, their placements, the time zones an examiner set (`cdexp zone`), the
+  saved unlock keys and the lists of disks opened from Azure, AWS and Google Cloud are each one file. Two cdexp
+  processes (a terminal beside the GUI, or an MCP server's) that changed one at the same moment each saved a whole list,
+  and the first one's change was gone, without a word. For a cloud disk that meant an access grant, or a reader that
+  costs money, that `cdexp CLOUD close` no longer knew of. Changes are now made one after another, under a lock.
+  **To check:** `cdexp sources` lists the disks, and `cdexp timezone DISK` says whether the examiner's zone is in use.
+- **Fixed:** the examiner's zones were not saved in one step: a command that read the file at that moment found no zone.
+  A settings file that is damaged now stops a change with a message, instead of being replaced by a nearly empty one
+  (zones, placements).
+
 ### Two cdexp processes saving a setting at once (2026-12-22)
 
 - **Fixed:** the disk list, a saved SAS address, the open case and the time-stamp service were each written through one

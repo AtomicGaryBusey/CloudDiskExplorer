@@ -676,17 +676,17 @@ class App:
         if name in self.library.transient:   # open-inner or transient: forget it, nothing is saved
             self._close_transient(name)
             return {"removed": name}
-        sources = cli._load_sources()
-        if name not in sources:
+        from .. import placement, private
+
+        if name not in cli._load_sources():
             raise ApiError(404, f"unknown disk {name!r}", "no_disk")
         try:
             cli._refuse_cloud_name(name, "nothing is left to remove")
         except SystemExit as exc:   # its SAS file, access grant or reader token would stay behind
             raise ApiError(409, scrub(exc), "cloud_opened") from None
-        del sources[name]
-        cli._save_sources(sources)
+        with private.changing(cli._sources_file()) as sources:
+            sources.pop(name, None)
         self.library.drop(name)
-        from .. import placement
 
         placement.forget(name)
         self.library.forget(name)

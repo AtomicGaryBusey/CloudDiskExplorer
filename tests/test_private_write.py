@@ -1,13 +1,17 @@
-"""private.write_text: the disk list, a saved SAS address, the open case and the timestamp service, put in place in one
-step by each of several cdexp processes (2026-12-22: they shared one temporary name)."""
+"""private.write_text: a saved SAS address, the open case and the timestamp service, put in place in one step by each of
+several cdexp processes (2026-12-22: they shared one temporary name). private.changing: the lists of disks, placements,
+zones, keys and cloud disks, changed by one process at a time."""
 
 import json
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
-from cdexp import azure, case, cli, private, seal
+from cdexp import azure, case, cli, private, proclock, seal
 from cdexp.winpath import io_path
 
 
@@ -15,7 +19,6 @@ def _savers(tmp_path, monkeypatch):
     config = tmp_path / "config"
     monkeypatch.setattr(cli, "CONFIG", config)
     return {
-        "disks": (lambda v: cli._save_sources({"d": v}), lambda: json.loads(cli._sources_file().read_text())["d"]),
         "secret": (lambda v: azure.write_secret(config / "sas" / "d", v), lambda: (config / "sas" / "d").read_text().strip()),
         "case": (lambda v: case._save(config, {"dir": v}), lambda: case.current(config)["dir"]),
         "seal": (lambda v: seal.set_timestamp_service(config, v),
@@ -23,7 +26,7 @@ def _savers(tmp_path, monkeypatch):
     }
 
 
-@pytest.mark.parametrize("what", ["disks", "secret", "case", "seal"])
+@pytest.mark.parametrize("what", ["secret", "case", "seal"])
 def test_a_save_in_the_middle_of_another_fails_neither(what, tmp_path, monkeypatch):
     save, read = _savers(tmp_path, monkeypatch)[what]
     replace, inside = os.replace, []
@@ -67,3 +70,76 @@ def test_a_name_as_long_as_a_file_name_can_be_is_saved(tmp_path):
     private.write_text(path, "x")
     with open(io_path(path), encoding="utf-8") as f:
         assert f.read() == "x"
+
+
+WORK = """
+import sys
+from pathlib import Path
+from cdexp import cli, placement, private, zoneofrecord
+n = sys.argv[1]
+sys.stdin.readline()
+for k in range(12):
+    cli.main(["add", f"d{n}-{k}", "https://example.test/d"])
+    placement.record(f"d{n}-{k}", {"cloud": "azure"})
+    zoneofrecord.set_examiner_zone(cli.CONFIG, f"d{n}-{k}", None, "UTC")
+    cli.save_key("shared", f"{n}-{k}", {"recovery": "1"})
+    with private.changing(cli._azure_state_file()) as state:
+        state[f"d{n}-{k}"] = {"snapshot": "s"}
+"""
+
+
+def test_processes_that_change_the_settings_at_once_lose_no_change(tmp_path, monkeypatch):
+    """The disk list, the placements, the examiner's zones, the unlock keys and the cloud's list: each process read a
+    whole list, changed it and saved it, and the last to save dropped the others' changes (2026-12-22)."""
+    config = tmp_path / "config"
+    env = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parents[1]), "CDEXP_CONFIG": str(config),
+           "CDEXP_CACHE": str(tmp_path / "cache")}
+    runs = [subprocess.Popen([sys.executable, "-c", WORK, str(n)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env) for n in range(4)]
+    for run in runs:
+        run.stdin.write("go\n")
+        run.stdin.flush()
+    for run in runs:
+        _, err = run.communicate(timeout=120)
+        assert run.returncode == 0, err[-2000:]
+    names = {f"d{n}-{k}" for n in range(4) for k in range(12)}
+    monkeypatch.setattr(cli, "CONFIG", config)
+    for file in ("sources.json", "placements.json", "zones.json", "azure.json"):
+        assert set(json.loads((config / file).read_text())) == names, file
+    assert {f"d{label}" for label in cli.load_keys("shared")} == names
+
+
+def test_a_change_waits_for_the_one_before_it_and_a_failed_one_saves_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "f.json"
+    with ThreadPoolExecutor(1) as pool:
+        def second():
+            with private.changing(path) as data:
+                data["second"] = data["first"] + 1
+
+        with private.changing(path) as data:
+            later = pool.submit(second)
+            with pytest.raises(TimeoutError):
+                later.result(0.3)               # it has not read the file yet
+            data["first"] = 1
+        later.result(30)
+    with pytest.raises(KeyError), private.changing(path) as data:
+        data["third"] = data["nothing"]
+    assert json.loads(path.read_text()) == {"first": 1, "second": 2}
+    monkeypatch.setattr(private, "CHANGE_WAIT", 0.05)
+    with private.changing(path), pytest.raises(OSError, match="does not finish: nothing was saved"):
+        with private.changing(path):
+            pass
+    path.write_text('{"first": 1, "sec')
+    with pytest.raises(OSError, match="damaged .*nothing was saved"), private.changing(path):
+        pass
+    assert path.read_text() == '{"first": 1, "sec'
+
+
+def test_a_change_is_saved_where_the_file_system_has_no_locks(tmp_path, monkeypatch):
+    def none(fh, wait):
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr(proclock, "hold", none)
+    with private.changing(tmp_path / "f.json") as data:
+        data["a"] = 1
+    assert json.loads((tmp_path / "f.json").read_text()) == {"a": 1}

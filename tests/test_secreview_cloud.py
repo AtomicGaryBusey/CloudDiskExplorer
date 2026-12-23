@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import settings
 
 from cdexp import blob, cli, gcp, preserve
 from cdexp.blob import PAGE, RemoteDisk, RemoteError
@@ -468,8 +469,8 @@ def _azure_opened(name="ev"):
     sas.write_text("https://md-x.blob.storage.azure.net/abc/abcd?sv=1&sig=SECRET", encoding="utf-8")
     sources = cli._load_sources()
     sources[name] = f"@{sas}"
-    cli._save_sources(sources)
-    cli._save_azure_state({name: {"snapshot": "/subscriptions/s/resourceGroups/g/providers/Microsoft.Compute/"
+    settings.save_sources(sources)
+    settings.save(cli._azure_state_file(), {name: {"snapshot": "/subscriptions/s/resourceGroups/g/providers/Microsoft.Compute/"
                                               "snapshots/snapA", "created_by_cdexp": False, "expires": 0}})
     return sas
 
@@ -498,7 +499,7 @@ def test_azure_preserve_records_the_snapshot_only_for_its_own_source(env, monkey
     assert "snapshot" in seen["info"]
     sources = cli._load_sources()
     sources["ev"] = "https://elsewhere.example/other.vhd?sig=X"   # edited by hand or by an older version
-    cli._save_sources(sources)
+    settings.save_sources(sources)
     cli.azure_preserve("ev", "acct/evidence", log=lambda *_: None)
     assert "snapshot" not in seen["info"] and "blob" not in seen["info"]
 
@@ -993,13 +994,13 @@ def test_a_reader_that_does_not_call_the_base_constructor_keeps_its_reads():
 
 
 def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_path, monkeypatch):
-    """The engineering review's D-309 (2026-12-15): azure.write_secret and cli._save_sources opened their temporary
+    """The engineering review's D-309 (2026-12-15): azure.write_secret and the disk list's save opened their temporary
     file with O_TRUNC, following a link planted in its place: the secret (a SAS URL) or the disk list was written to
     the link's target. The temporary file is made exclusively, under a name nobody can know beforehand (2026-12-22):
     a link at the old name is not looked at, and one planted at the new name is refused, never followed."""
     import json
 
-    from cdexp import azure, cli
+    from cdexp import azure, cli, private
 
     target = tmp_path / "elsewhere.txt"
     target.write_text("not to be overwritten")
@@ -1021,5 +1022,6 @@ def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_
     sources = cli._sources_file()
     sources.parent.mkdir(parents=True, exist_ok=True)
     portable.symlink(sources.with_suffix(".tmp"), target)
-    cli._save_sources({"d": "/images/d.img"})
+    with private.changing(sources) as saved:            # as `cdexp add` saves it
+        saved["d"] = "/images/d.img"
     assert target.read_text() == "not to be overwritten" and json.loads(sources.read_text()) == {"d": "/images/d.img"}

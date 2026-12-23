@@ -316,9 +316,11 @@ text) had these already. Left:
 
 ## cdexp processes at the same time (2026-12-22)
 
-- [ ] **The disk list, a change lost:** `add`, `rename` and the like read the whole list, change it and save it, with no
-  lock between. Two at once each save a whole list, and the second drops the first's change. Hold a lock from the
-  read to the save.
+- [x] **The disk list, a change lost:** done 2026-12-22 (private.changing), with the placements, the examiner's zones,
+  the unlock keys and the lists of disks opened from a cloud.
+- [ ] **Google Cloud, one reader and two processes:** `gcp close` decides from the list whether another disk still uses
+  the reader, then stops it, which takes a while: a `gcp open` in another process that attaches a disk to the same
+  reader meanwhile loses its reader. Both would have to hold a lock for the whole command.
 - [ ] **The extent table (`cdexp owner`), built twice at once:** owner.build makes it in one file, `*.partial`, and removes
   one already there: a second process building the same volume's takes the first's away. Build under a lock; the second
   waits and uses the first's.
