@@ -6063,7 +6063,9 @@ extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for 
 in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
 file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were.
 A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
-file`, with the size the later copy of its inode gives. A recoverable file gets `data_runs` (volume byte
+file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
+soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
+`recovery` counts them. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
 `sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are

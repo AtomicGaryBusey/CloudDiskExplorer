@@ -331,3 +331,19 @@ def test_ext_deleted_earlier_files_data_by_the_copy_from_before_its_deletion(ana
     # /kept/taker.bin filled the volume after it: its blocks were taken, or its data is there
     assert lost["recovery"].startswith("overwritten: 40 of 40 blocks") or (
         lost["recovery"].startswith("recoverable") and data[at:at + length] == (b"lost " * 8000))
+
+
+def test_ext_deleted_data_that_only_the_journal_has(analysis):
+    """/journaled.txt (chattr +j) was deleted before its data left the journal: what its blocks held before, a part of
+    taker.bin, was given as its data. taker.bin's own blocks were folders', whose copies in the journal are not its data."""
+    rows, data = analysis("ext4-journaled", "ext-deleted")
+    texts = {}
+    for name in ("journaled.txt", "taker.bin"):
+        row = next(r for r in rows if r.get("likely_name") == name)
+        runs = [tuple(map(int, run.split("+"))) for run in row["data_runs"].split(";")]
+        texts[name] = b"".join(data[at:at + length] for at, length in runs)
+        assert hashlib.sha256(texts[name]).hexdigest() == row["sha256"] and row["recovery"].startswith("recoverable")
+        assert ("5 of its blocks are read from the journal" in row["recovery"]) == (name == "journaled.txt")
+    assert texts["journaled.txt"] == (b"journaled " * 500)
+    piece = (b"taker " * 2731)[:1 << 14]                # the recipe writes this again and again
+    assert texts["taker.bin"] == (piece * 200)[:len(texts["taker.bin"])]
