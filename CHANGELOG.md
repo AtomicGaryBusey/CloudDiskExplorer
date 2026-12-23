@@ -84,6 +84,8 @@ volume tried. These volumes are indexed again when next opened.
   record now. Its path begins with `@RECORD`, as the earlier folder is not known.
 - **Fixed, can affect results:** `check-times` compares times outside 1677 to 2262 as recorded. A file dated 9999-12-31 was said
   to have been changed outside NTFS.
+- **Fixed, can affect results:** on ReFS, `mlog` lists a file whose delete had to wait (open in a program, most likely) as
+  deleted. It was "name removed", after a second "create" that never happened.
 - **Fixed:** a ReFS folder ID past 2^63 (a crafted one) no longer ends `mlog`, and `journal` gives the paths below it.
 
 ### The Explorer tree and the systemd journal in the browser (2026-12-23)
