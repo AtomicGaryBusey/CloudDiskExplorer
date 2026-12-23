@@ -3,6 +3,7 @@ for hives of the same shapes on Windows 11 (docs/research-log.md 89); the hives 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import struct
@@ -546,3 +547,52 @@ def test_the_api_says_what_was_lost_beside_a_key_it_does_not_find():
                 app.registry_key("d", "0", {"hive": "/SYSTEM", **asked})
             text = str(missing.value)
             assert missing.value.code == "no_key" and (text == said if said[-1] != "(" else text.startswith(said))
+
+
+def test_the_upper_case_table_is_windows_own():
+    """The digest is of RtlUpcaseUnicodeChar's answer for each of the 65,536 units (Windows 11, build 28000)."""
+    upper = "".join(registry.fold(chr(c)) for c in range(0x10000)).encode(U16, "surrogatepass")
+    assert hashlib.sha256(upper).hexdigest() == \
+        "41c26bc7a12bdaeb26025c93118697c7e3ef81ee048b00fe5cce2a472e0e0742"
+
+
+def test_a_1_4_hive_holds_big_values_in_segments_and_a_1_3_hive_in_one_cell():
+    data = random.Random(2).randbytes(20000)
+    root = hw.Key("ROOT")
+    root.values.append(("v", 3, data))
+    raw = bytearray(hw.hive(root))
+    for minor, whole in ((4, True), (3, False)):
+        struct.pack_into("<I", raw, 24, minor)
+        value, = registry.key_json(registry.open_hive(bytes(raw))[0], "")["values"]
+        assert (value["data"] == data.hex()) is whole
+
+
+def test_a_bin_out_of_its_place_and_an_offset_between_cells_are_said():
+    raw = bytearray(_family())
+    struct.pack_into("<I", raw, 4096 + 4, 4096)                 # the bin's header says it is another's place
+    _, report = registry.open_hive(bytes(raw))
+    assert any("in no valid hive bin" in n for n in report.notes)
+    raw = bytearray(_family())
+    at = raw.index(b"li\3\0") + 4
+    beta, = struct.unpack_from("<I", raw, at + 4)
+    struct.pack_into("<I", raw, at + 4, beta + 2)
+    notes = registry.key_json(registry.open_hive(bytes(raw))[0], "")["notes"]
+    assert any(f"no cell can be at {beta + 2:#x}" in n for n in notes)
+
+
+def test_a_bad_checksum_with_matching_sequence_numbers_is_not_called_clean():
+    """Windows recovers such a hive from its logs, so it is not said that it would load it without them."""
+    primary = bytearray(_family())
+    primary[508] ^= 1
+    _, report = registry.open_hive(bytes(primary), [_logged(1, _family())])
+    assert report.applied == 1 and any("checksum does not match" in n for n in report.notes)
+    assert not any("without its logs" in n for n in report.notes)
+
+
+def test_a_value_whose_data_cell_has_no_size_is_an_error():
+    root = hw.Key("ROOT")
+    root.value("v", hw.REG_BINARY, b"\7" * 100)
+    raw = bytearray(hw.hive(root))
+    struct.pack_into("<i", raw, raw.index(b"\7" * 100) - 4, 0)
+    value, = registry.key_json(registry.open_hive(bytes(raw))[0], "")["values"]
+    assert "data" not in value and "has a bad size, 0" in value["error"]
