@@ -57,7 +57,8 @@ Tested live on 2026-10-16 in the owner's test account (us-east-2): a 1 GiB snaps
 ## Not done yet
 
 - Listing several regions at once, and AWS Organizations accounts (one profile, one region at a time).
-- Snapshots shared from another account (they list with `--owner-ids`; reading needs the KMS key
-  shared too).
+- An encrypted snapshot shared from another account has not been read live. Its key has to be shared too: a refusal
+  is recognised by the `Reason` of the EBS direct APIs' error (`ebs.key_refusal`) and names the way on, a copy under
+  another key made by a sign-in that can use the present one.
 - Marketplace AMI snapshots, which the EBS direct APIs refuse.
 - `aws preserve` to another account (see above).

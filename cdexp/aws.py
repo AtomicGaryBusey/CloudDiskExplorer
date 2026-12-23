@@ -9,7 +9,7 @@ and, for `aws preserve`, `copy_snapshot`, `tag` and `lock_governance`; snapshots
 
 from __future__ import annotations
 
-from .ebs import client as _client
+from .ebs import client as _client, key_refusal
 
 TAG_KEY, TAG_VALUE = "CreatedBy", "CloudDiskExplorer"
 PRESERVED = "CloudDiskExplorer-preserve"
@@ -92,10 +92,30 @@ def instances(region: str | None, profile: str | None) -> list[dict]:
     return found
 
 
+# what an encrypted volume or snapshot of a listing means for reading it (`aws disks` says it once, under the list)
+AT_REST = ("EBS decrypts it as it is read, if this sign-in may use its KMS key (kms:Decrypt); the listing does not say "
+           "whether it may")
+IN_GUEST = ("BitLocker or LUKS set up inside the guest is separate, and AWS does not list it: once open, `cdexp info` "
+            "shows it and `cdexp unlock` takes its key")
+SHARED_KEY = "shared by another account: sharing a snapshot does not share its key, which has to be shared too"
+
+
+def readability_warning(resource: dict) -> str | None:
+    """What has to be true before a listed volume or snapshot can be read, as azure.readability_warning says it. Only
+    what the listing proves: whether this sign-in may use the key is not in it (nor is whether AWS or the customer
+    manages the key), and finding out would take another permission (kms:DescribeKey)."""
+    if not resource.get("encrypted"):
+        return None
+    key = resource.get("kms_key")
+    return (f"encrypted at rest with {f'KMS key {key}' if key else 'a KMS key the listing does not name'}: {AT_REST}. "
+            + (f"It is {SHARED_KEY}. " if resource.get("shared") else "") + IN_GUEST)
+
+
 def volumes(region: str | None, profile: str | None) -> list[dict]:
     client = ec2(region, profile)
     return [{"kind": "volume", "id": v["VolumeId"], "name": _tags(v).get("Name"), "sizeGb": v["Size"],
              "zone": v["AvailabilityZone"], "state": v["State"], "encrypted": v.get("Encrypted", False),
+             "kms_key": v.get("KmsKeyId"),
              "instance": next((a["InstanceId"] for a in v.get("Attachments", [])), None),
              "device": next((a["Device"] for a in v.get("Attachments", [])), None)}
             for v in _pages(client, "describe_volumes", "Volumes")]
@@ -106,6 +126,7 @@ def _snapshot_row(s: dict, shared: bool) -> dict:
             "state": s["State"], "volume": s.get("VolumeId") if s.get("VolumeId") != "vol-ffffffff" else None,
             "started": s["StartTime"].isoformat() if s.get("StartTime") else None,
             "description": s.get("Description") or None, "encrypted": s.get("Encrypted", False),
+            "kms_key": s.get("KmsKeyId"),
             # a shared snapshot's tags are its owner's: cdexp's own tag there is no sign cdexp made it here
             "created_by_cdexp": not shared and _tags(s).get(TAG_KEY) == TAG_VALUE,
             "shared": shared, "owner": s.get("OwnerId")}
@@ -135,6 +156,7 @@ def resources(region: str | None, profile: str | None) -> list[dict]:
     names = {i["id"]: i["name"] for i in instances(region, profile)} if any(r["instance"] for r in found) else {}
     for r in found:
         r["instance_name"] = names.get(r["instance"]) if r["instance"] else None
+        r["warning"] = readability_warning(r)
     return found
 
 
@@ -190,6 +212,9 @@ def wait_readable(snapshot_id: str, region: str | None, profile: str | None, log
             ebs.list_snapshot_blocks(SnapshotId=snapshot_id, MaxResults=100)
             return
         except Exception as exc:
+            hint = key_refusal(exc)
+            if hint:        # its key, also when "not found": waiting would not help
+                raise AwsError(f"{snapshot_id}: {exc}. {hint}") from None
             if type(exc).__name__ != "ResourceNotFoundException" or time.monotonic() > deadline:
                 _call(lambda: (_ for _ in ()).throw(exc))
         if not told:

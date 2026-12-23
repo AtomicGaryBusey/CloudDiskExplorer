@@ -78,6 +78,12 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 The panes can be resized by dragging the splitters. The theme follows your operating system's light
 or dark setting.
 
+**In a narrow window** (under 1000 CSS pixels wide: a small window, or zoom of about 150% and more on a
+small screen) one pane shows at a time. A row of buttons under the title bar moves between **Explorer** (or
+the cloud view that is open), **Files**, **Properties** and **Activities**, and the focus goes with it.
+Opening a disk, a volume or a job's results shows Files; the chevron beside a disk only opens it in the
+tree. The page scrolls down, and only the file list and tables scroll sideways.
+
 ### Explorer tree
 
 ![The Explorer tree, from tenant to folder](../screenshots/29-explorer-tree.png)
@@ -586,7 +592,8 @@ Every chunk is checked as it is read; a damaged one is an error for the file tha
 **Check image…** (the overview's **Image check** row, and the disk's `...` menu) runs `cdexp check-image` in the background:
 it reads every chunk, checks it, and compares the media's MD5 and SHA-1 with the stored ones. Its results tab
 says `matches` or `DIFFERS` for each hash and lists damaged chunks and unread sectors. It reads the whole
-image.
+image. A sample of the chunk checksums, and its resume, are offered by the command line
+([`--sample`](cli.md#a-sample-of-the-chunks---sample)) and the API, not by this menu item.
 
 ![Check image on an EnCase image](../screenshots/53-ewf-check-image.png)
 
@@ -641,6 +648,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Search index… | `search-index`: paths, `--store`, `--grep`, `--text` | CSV, JSON |
 | Windows artifacts ▸ Mail stores… | `mail`: paths, `--bodies` | CSV, JSON |
 | Linux ▸ Login records…, Text logs… | `logins`: paths; `text-logs`: paths, `--grep`, `--after`, `--before` | CSV, JSON |
+| (API only: no menu entry yet) | [`systemd-journal`](cli.md#systemd-journal), its options as there | CSV, JSON |
 | Linux ▸ XFS deleted files… (XFS) | `xfs-deleted` (reading for type and SHA-256, or `--no-hash`) | CSV, JSON |
 | Linux ▸ Deleted inodes…, ext journal… (ext) | `ext-deleted` (reading for type and SHA-256, or `--no-hash`), `ext-journal` | CSV, JSON |
 | Any volume ▸ Document metadata… | `doc-meta`: paths, `--by-content`, `--recovered` | CSV, JSON |
@@ -715,7 +723,9 @@ stores no credentials.
   start time. When the sign-in is missing or expired, the error says to run
   `aws login --profile PROFILE` in a terminal, then refresh.
   Snapshots another account shared with this one are listed too, marked "shared by ACCOUNT"; public
-  snapshots are not.
+  snapshots are not. "encrypted" is EBS encryption at rest, with a KMS key: the snapshot reads as usual if the
+  sign-in may use the key (`kms:Decrypt`; an encrypted row says so below it). BitLocker or LUKS inside the guest is separate, is not in the list, and
+  is unlocked after opening. If EBS cannot use the key, opening fails and the error gives the next step.
 - **Open…** (`aws open`): a name. A snapshot is saved as an `ebs://` source, read block by block with
   the EBS direct APIs; snapshots that are not `completed` cannot be opened. A volume can be opened only
   by ticking **Create a snapshot first**, which writes to your AWS account (a snapshot tagged
@@ -745,7 +755,9 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
 - **Project** (`--project`): the projects gcloud can see. The view opens on the project last chosen in this
   browser, else gcloud's default, passing over a project without Compute Engine enabled (a note says which). **Disks and
   snapshots** (`gcp disks`) lists them by VM instance, with zone, size, state, a snapshot's source disk,
-  and whether a customer-managed key encrypts it.
+  and whose key encrypts it, when not Google's: "customer-managed key", "customer-supplied key", or "customer's
+  key, kind not known". A row says below it what reading such a disk takes. One
+  under a customer-supplied key (CSEK) cannot be opened: the job fails, with the reason, before anything is created.
 - **Open…** (`gcp open`): a name, and:
   - **Zone** (`--zone`): empty uses the source disk's zone;
   - **Delete the reader VM after (hours)** (`--hours`, 0.17 to 168, default 8): Google deletes the
@@ -777,6 +789,8 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
   then shows a warning listing the disks with their zone and size, and **Delete leftover disks
   (gcp cleanup --yes)**, which deletes them, forgets the names that read them, and removes the firewall
   rule when no reader is left. The snapshots stay.
+- Opening, closing and cleaning up readers take turns in a project, with `cdexp gcp` in a terminal too. An
+  activity that waits for another says so; **Delete leftover disks** waits 20 seconds, then asks you to try again.
 
 ## Cases
 

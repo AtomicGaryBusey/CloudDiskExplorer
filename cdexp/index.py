@@ -433,6 +433,19 @@ def open_index(path: Path) -> Index:
     return index
 
 
+def other_kind(meta: dict, volume) -> bool:
+    """Whether an index was built when its volume was taken for something else: an archive that is a file system now
+    (a ZIP near the end of an image hid the image's file system before 2026-12-23) or the reverse, or another file
+    system. Its place and label are the same, so only the type it recorded tells. `volume`: anything with `tree` and
+    `fs_type`; a type not known (not detected yet, or locked) is not compared."""
+    was = meta.get("fs_type")
+    if not was:
+        return False
+    if (was == "archive") != (getattr(volume, "tree", None) or "").startswith("archive:"):
+        return True
+    return bool(volume.fs_type) and was != volume.fs_type
+
+
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     try:
@@ -1322,7 +1335,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
 def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
     """ReFS: names only in the metadata log (logged after the checkpoint the tree is read from: Windows would replay
     them at its next mount), listed under LOG_ONLY_DIR at the paths the log gives, with the times and (3.14) size it
-    logs. The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
+    logs (on 3.14 the latest it logs: a file written after its creation has its new times, as Windows shows them). The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
     from .refs.minstore import RefsError
     from .refs.mlog import timeline
 
@@ -1366,7 +1379,7 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
             made.add(folder)
         if here in made:
             continue
-        times = [ns(t) for t in (e.times or (None, None, None, None))]
+        times = [ns(t) for t in (e.latest_times or e.times or (None, None, None, None))]
         rows.append((here, here.rsplit("/", 1)[0], here.rsplit("/", 1)[1], "dir" if e.is_dir else "file",
                      0 if e.is_dir else (e.size or 0), None, 0, times[0], times[1], times[2], times[3], None, None,
                      None))

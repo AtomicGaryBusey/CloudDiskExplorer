@@ -27,8 +27,10 @@ from urllib.parse import urlsplit
 from .. import cli, files
 from ..blob import RemoteDisk
 from ..ewf import EwfDisk
-from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volume_at, volumes
-from ..index import SCHEMA, Index
+from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
+                    no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
+                    volumes_for)
+from ..index import SCHEMA, Index, other_kind
 from .. import seeking
 from ..winpath import sqlite_path, sqlite_uri
 
@@ -517,9 +519,10 @@ def index_path(source: str, disk, label: str) -> Path:
     return cli.Session.index_path.fget(fake)
 
 
-def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool:
+def index_is_complete(path: Path, label: str, offset: int | None = None, listed: dict | None = None) -> bool:
     """Whether `path` holds a finished index of volume `label` (the CLI's rule, schema included), built where the
-    volume is now (an index that recorded another offset is of an earlier reading of the partition table)."""
+    volume is now (an index that recorded another offset is of an earlier reading of the partition table) and, with
+    `listed` (the volume in the layout), of what the volume is now (index.other_kind)."""
     if not path.exists():
         return False
     try:
@@ -528,6 +531,12 @@ def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool
             built_for = db.execute("SELECT value FROM meta WHERE key = 'volume'").fetchone()
             built_at = db.execute("SELECT value FROM meta WHERE key = 'volume_offset'").fetchone()
             moved = offset is not None and built_at is not None and built_at[0] != str(offset)
+            if listed is not None:
+                kind = db.execute("SELECT value FROM meta WHERE key = 'fs_type'").fetchone()
+                archive = "archive" in (listed.get("fs_type"), listed.get("encryption"))
+                if other_kind({"fs_type": kind and kind[0]}, SimpleNamespace(
+                        tree="archive:" if archive else None, fs_type=listed.get("fs_type"))):
+                    return False
             return Index.complete.fget(SimpleNamespace(db=db)) and built_for == (label,) and not moved
         finally:
             db.close()
@@ -594,10 +603,16 @@ class VolumeState:
             try:
                 self.volume = get_volume(DiskView(self.disk_state.disk), self.label,
                                          keys=self.disk_state.keys())
+            except VolumeLocked as exc:
+                raise ApiError(423, f"volume {self.label} is {exc.encryption}-encrypted; unlock it with Unlock… in the "
+                                    f"GUI or `cdexp unlock {self.disk_state.name} -v {exc.label} ...`", "locked") from None
             except (KeyError, UnlockError) as exc:
                 if "@vss" in self.label:
                     raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
-                if self.label.startswith("at:"):   # the message says why (no file system, past the end, encrypted)
+                if isinstance(exc, UnlockError):    # never the underlying error: it could quote key material
+                    raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; unlock it again",
+                                   "locked") from None
+                if self.label.startswith("at:"):   # the message says why (no such volume there, past the end)
                     raise ApiError(404, str(exc).strip(chr(39)), "no_volume") from None
                 raise ApiError(404, f"cannot open {self.label!r}: {str(exc).strip(chr(39))}", "no_volume") from None
             return self.volume
@@ -608,7 +623,10 @@ class VolumeState:
                 if vol.label == self.label:
                     from .. import cli
 
-                    saved = self.disk_state.keys().get(self.label)
+                    from ..disk import merged_data_label
+
+                    keys = self.disk_state.keys()     # (a merged Mac volume's key is its Data volume's)
+                    saved = keys.get(self.label) or keys.get(merged_data_label(self.label) or "")
                     vol.encryption, _ = encryption_of(vol, all_vols, saved)
                     if vol.encryption:
                         key = saved
@@ -647,20 +665,22 @@ class VolumeState:
         """The completed index, or None if it has not been built (call with index_lock held)."""
         if self.index is None:
             path = self.index_path
-            if index_is_complete(path, self.label, self._offset()):
+            if self._complete(path):
                 self.index = SharedIndex(path)
         return self.index
 
-    def _offset(self) -> int | None:
-        """The volume's byte offset in the current layout, or None (a shadow copy or snapshot, or no layout yet)."""
+    def _complete(self, path: Path) -> bool:
+        """index_is_complete, with what the current layout says of the volume (nothing for one it does not list, as
+        at:OFFSET, or when it cannot be read)."""
         try:
             found = next((v for v in self.disk_state._detected()["volumes"] if v["label"] == self.label), None)
         except Exception:
-            return None
-        return found["offset"] if found and isinstance(found.get("offset"), int) else None
+            found = None
+        offset = found["offset"] if found and isinstance(found.get("offset"), int) else None
+        return index_is_complete(path, self.label, offset, found)
 
     def is_indexed(self) -> bool:
-        return self.index is not None or index_is_complete(self.index_path, self.label, self._offset())
+        return self.index is not None or self._complete(self.index_path)
 
     def require_index(self) -> SharedIndex:
         index = self.get_index()
@@ -766,6 +786,7 @@ class VolumeState:
         self.reset_index()
 
 
+MAX_PLACES_KEPT = 64         # places at an offset whose volumes a disk's state keeps
 UNLOCK_FAILURES = 5          # failed unlock attempts allowed per volume ...
 UNLOCK_WINDOW = 60.0         # ... in this many seconds
 MAX_KEY_FILE = 64 * 1024     # BEK and LUKS key files, decoded
@@ -805,6 +826,7 @@ class DiskState:
         self.library = library
         self.lock = threading.Lock()
         self._layout: dict | None = None
+        self._at: dict[str, list] = {}      # the volumes at an offset asked about ({at:OFFSET[:SIZE]: rows})
         self._volumes: dict[str, VolumeState] = {}
         # Filesystems found inside encrypted volumes ({label: "luks:ext"}), for disks with no cache
         # directory (local images); remote disks also keep them in volumes.json, shared with the CLI.
@@ -859,6 +881,7 @@ class DiskState:
         """Drop the cached layout (and one volume's parsed state) so the next request re-reads them."""
         with self.lock:
             self._layout = None
+            self._at = {}
             state = self._volumes.get(label) if label is not None else None
         if state is not None:
             # Not under fs_lock: a running download keeps its own reference and finishes normally.
@@ -883,7 +906,7 @@ class DiskState:
         with self.unlock_lock:
             self._check_rate(label)
             view = DiskView(self.disk)
-            vol = next((v for v in volumes(view, detect=False) if v.label == label), None)
+            vol = next((v for v in self._volumes_for(view, label) if v.label == label), None)
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
             if (vol.tree or "").startswith(("apfs:", "zfs:")):
@@ -912,6 +935,18 @@ class DiskState:
             saved = self.store_key(label, key, save)
         self.invalidate(label)
         return {"unlocked": True, "encryption": "archive", "fs_type": "archive", "saved": saved}
+
+    @staticmethod
+    def _volumes_for(view, label: str) -> list:
+        """The volumes `label` is looked for among (disk.volumes_for): 404 with the reason for a place at an offset
+        that does not fit the disk, or holds no such volume."""
+        try:
+            found = volumes_for(view, label)
+        except KeyError as exc:
+            raise ApiError(404, exc.args[0], "no_volume") from None
+        if label.startswith("at:") and not any(v.label == label for v in found):
+            raise ApiError(404, no_volume_at(label, found), "no_volume")
+        return found
 
     def _unlock_apfs(self, vol, label: str, password: str, save: bool = True) -> dict:
         """An encrypted APFS volume's password or recovery key (call with unlock_lock held): checked, then saved."""
@@ -1029,12 +1064,9 @@ class DiskState:
             self._check_rate(label)
             view = DiskView(self.disk)
             all_vols = volumes(view, detect=False)
+            if label.startswith("at:"):     # an encrypted volume found at an offset
+                all_vols += self._volumes_for(view, label)
             vol = next((v for v in all_vols if v.label == label), None)
-            if vol is None and label.startswith("at:"):     # an encrypted volume found at an offset
-                try:
-                    vol = volume_at(view, label)
-                except KeyError as exc:
-                    raise ApiError(404, exc.args[0], "no_volume") from None
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
             vol.encryption, extra = encryption_of(vol, all_vols)
@@ -1050,12 +1082,10 @@ class DiskState:
                     raise ApiError(400, f"no LUKS header at {header}: give LABEL:/PATH of the header file on "
                                         f"another volume of this disk", "bad_header")
             if not vol.encryption:
-                # at:OFFSET said for what it is (the engineering review's D-817: an APFS or ZFS passphrase there
-                # read as "not encrypted"), as the CLI says it
-                from ..disk import AT_UNLOCK_NOTE
-
-                raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted"
-                               + (AT_UNLOCK_NOTE if label.startswith("at:") else ""), "not_encrypted")
+                # an APFS container or ZFS pool said for what it is (the engineering review's D-817: a passphrase for
+                # one of its volumes read as "not encrypted"), as the CLI says it
+                raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted" + holds_note(vol),
+                               "not_encrypted")
             got = get_key(vol.encryption)
             what = {"bitlocker": "BitLocker", "luks": "LUKS"}[vol.encryption]
             if isinstance(got, dict):
@@ -1069,8 +1099,7 @@ class DiskState:
                 # Several candidates (every ADE key in a vault): try each on a fresh volume object.
                 key = None
                 for candidate in got:
-                    trial = volume_at(view, label) if label.startswith("at:") else \
-                        next(v for v in volumes(view, detect=False) if v.label == label)
+                    trial = next(v for v in volumes_for(view, label) if v.label == label)
                     trial.encryption = vol.encryption
                     try:
                         unlock(trial, resolve_key(all_vols, {**candidate, **extra}))
@@ -1110,7 +1139,7 @@ class DiskState:
                 state = states[v["label"]]
                 offset = v.get("offset") if isinstance(v.get("offset"), int) else None
                 try:
-                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset)
+                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset, v)
                 except Exception:
                     pass                # unknown: left out, as the MCP server takes it
             return layout
@@ -1127,48 +1156,13 @@ class DiskState:
                 view = DiskView(disk)
                 footer = read_footer(view)
                 written = sum(end - start for start, end in disk.allocated) if disk.allocated is not None else None
-                vols = []
                 from .. import cli
 
-                keys = self.keys()
-                # Filesystems inside encrypted volumes, as detected by earlier unlocks ("bitlocker:ntfs").
-                known = self._known()
-                all_vols = volumes(view)
-                for vol in all_vols:
-                    if (vol.tree or "").startswith(("archive:", "apfs:", "zfs:")):
-                        state = self._archive_state if vol.tree.startswith("archive:") else \
-                            self._zfs_state if vol.tree.startswith("zfs:") else self._apfs_state
-                        encryption, locked, fs_type, description = state(vol, keys)
-                        vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
-                                     "description": description, "offset": vol.offset, "encryption": encryption,
-                                     "key_saved": vol.label in keys, "locked": locked})
-                        continue
-                    encryption = encryption_of(vol, all_vols, keys.get(vol.label))[0] if not vol.fs_type else None
-                    fs_type, description, locked = vol.fs_type, vol.description, False
-                    if fs_type == "refs":  # recognized, not browsable yet
-                        description = f"{vol.fs.describe()} · {description}"
-                    if encryption:
-                        inner = (known.get(vol.label) or "").partition(":")[2]
-                        if vol.label in keys and inner in ("", "locked"):
-                            # A key saved by `cdexp unlock` whose filesystem nobody has recorded yet.
-                            inner = self._probe(vol, encryption, resolve_key(all_vols, keys[vol.label]))
-                        if vol.label in keys and inner and inner != "locked":
-                            fs_type = None if inner == "None" else inner
-                            description = f"{_ENCRYPTION_NAMES.get(encryption, encryption)} (unlocked with saved key) · {description}"
-                        else:
-                            locked = True
-                            description = (f"{_ENCRYPTION_NAMES.get(encryption, encryption)}-encrypted, locked: unlock it here or run "
-                                           f"`cdexp unlock {self.name} -v {vol.label} ...` · {description}")
-                    vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
-                                 "description": description, "offset": vol.offset,
-                                 "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
-                                 "locked": locked})
-                vols += self._shadow_volumes(view, vols, keys)
-                vols += self._apfs_snapshots(view, vols)
+                vols = self._rows(view, volumes(view))
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
-                    "image": cli.image_format(disk),
+                    "image": cli.image_format(view),
                     "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)]
                     + [{"key": "source version", "value": line} for line in _not_pinned(self.source, disk)],
                     "written_bytes": written,
@@ -1177,6 +1171,68 @@ class DiskState:
                     "volumes": vols,
                 }
             return dict(self._layout)
+
+    def _rows(self, view, listed: list, others: list | None = None) -> list:
+        """The layout's rows of the volumes `listed`, detected: each with its encryption and whether it is locked, then
+        their shadow copies and snapshots. `others`: where a detached LUKS header may be (default: `listed`)."""
+        others = listed if others is None else others
+        vols = []
+        keys = self.keys()
+        # Filesystems inside encrypted volumes, as detected by earlier unlocks ("bitlocker:ntfs").
+        known = self._known()
+        for vol in listed:
+            if (vol.tree or "").startswith(("archive:", "apfs:", "zfs:")):
+                state = self._archive_state if vol.tree.startswith("archive:") else \
+                    self._zfs_state if vol.tree.startswith("zfs:") else self._apfs_state
+                encryption, locked, fs_type, description = state(vol, keys)
+                vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
+                             "description": description, "offset": vol.offset, "encryption": encryption,
+                             "key_saved": vol.label in keys, "locked": locked})
+                continue
+            encryption = encryption_of(vol, others, keys.get(vol.label))[0] if not vol.fs_type else None
+            fs_type, description, locked = vol.fs_type, vol.description, False
+            if fs_type == "refs":  # recognized, not browsable yet
+                description = f"{vol.fs.describe()} · {description}"
+            if encryption:
+                inner = (known.get(vol.label) or "").partition(":")[2]
+                if vol.label in keys and inner in ("", "locked"):
+                    # A key saved by `cdexp unlock` whose filesystem nobody has recorded yet.
+                    inner = self._probe(vol, encryption, resolve_key(others, keys[vol.label]))
+                if vol.label in keys and inner and inner != "locked":
+                    fs_type = None if inner == "None" else inner
+                    description = f"{_ENCRYPTION_NAMES.get(encryption, encryption)} (unlocked with saved key) · {description}"
+                else:
+                    locked = True
+                    description = (f"{_ENCRYPTION_NAMES.get(encryption, encryption)}-encrypted, locked: unlock it here or run "
+                                   f"`cdexp unlock {self.name} -v {vol.label} ...` · {description}")
+            vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
+                         "description": description, "offset": vol.offset,
+                         "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
+                         "locked": locked})
+        vols += self._shadow_volumes(view, vols, keys)
+        vols += self._apfs_snapshots(listed, vols)
+        return vols
+
+    def at_volumes(self, label: str, nowait: bool = False) -> list | None:
+        """The rows of the volumes at the offset `label` names (at:OFFSET[:SIZE] and what is in it), as the layout gives
+        the listed ones; [] when the place does not fit the disk (opening it says so). Kept until the layout is read
+        again. With `nowait`, only those already known, else None."""
+        place = at_place(label)
+        if place is None:
+            return []
+        if nowait:
+            return self._at.get(place)
+        with self.lock:
+            if place not in self._at:
+                view = DiskView(self.disk)
+                try:
+                    found = volumes_at(view, place, detect=True)
+                except KeyError:
+                    return []
+                self._at[place] = self._rows(view, found, volumes(view, detect=False) + found)
+                for oldest in list(self._at)[:-MAX_PLACES_KEPT]:        # each is a client's to name
+                    del self._at[oldest]
+            return self._at[place]
 
     def _shadow_volumes(self, view, vols: list, keys: dict) -> list:
         """Volume Shadow Copies of readable NTFS volumes, as extra volumes LABEL@vssN."""
@@ -1197,13 +1253,13 @@ class DiskState:
                 continue  # shadow copies are a bonus: never fail the layout because of them
         return extra
 
-    def _apfs_snapshots(self, view, vols: list) -> list:
+    def _apfs_snapshots(self, listed: list, vols: list) -> list:
         """APFS snapshots, as extra volumes LABEL@snapN (oldest first); locked with their volume."""
         from ..apple import apfs_snapshots
 
         extra = []
         apfs = {info["label"]: info for info in vols if info["fs_type"] == "apfs" or info.get("encryption") == "apfs"}
-        for vol in volumes(view, detect=False) if apfs else []:
+        for vol in listed:
             info = apfs.get(vol.label)
             if info is None or not (vol.tree or "").startswith("apfs:"):
                 continue

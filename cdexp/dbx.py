@@ -41,6 +41,8 @@ BLOCK = 0x200
 MAX_DBX = 512 << 20
 MAX_RECORD = 64 << 10
 MAX_RECORDS = 200_000
+MAX_BLOCKS = MAX_DBX // (16 + BLOCK) + 1     # message blocks indexed: as many whole ones as the largest file read holds
+MAX_FIELD = 16 << 10            # characters of a record's text field kept (a header line is under 1,000)
 MAX_ENTRIES = 64
 FILETIME_EPOCH = 116_444_736_000_000_000
 TEXT_FIELDS = {0x05: "original_subject", 0x07: "message_id", 0x08: "subject", 0x09: "sender", 0x0A: "answered_to",
@@ -91,12 +93,32 @@ def _record(data: bytes, at: int) -> tuple[dict, bool] | None:
     return props, freed
 
 
-def _text(data: bytes, ref) -> str | None:
-    if not isinstance(ref, tuple):
-        return None
-    _, at, end = ref
-    stop = data.find(b"\0", at, end)
-    return data[at:stop if stop >= 0 else end].decode("cp1252", "replace") or None
+class _Texts:
+    """The text fields of a file's records. Records can lie inside one another and name the same text, or places a
+    byte apart in it: each place is read once and shared, and all that is read is counted against the size of the
+    file, which fields that do not overlap (all that Outlook Express writes) cannot reach."""
+
+    def __init__(self, data: bytes):
+        self.data, self.left = data, len(data) + (1 << 20)
+        self.kept: dict = {}
+        self.cut, self.refused = 0, 0
+
+    def get(self, ref) -> str | None:
+        if not isinstance(ref, tuple):
+            return None
+        if ref in self.kept:
+            return self.kept[ref]
+        if self.left <= 0:
+            self.refused += 1
+            return None
+        _, at, end = ref
+        stop = self.data.find(b"\0", at, end)
+        stop = stop if stop >= 0 else end
+        self.cut += stop - at > MAX_FIELD
+        stop = min(stop, at + MAX_FIELD)
+        self.left -= stop - at + 100                    # 100: about what an empty one takes in memory
+        text = self.kept[ref] = self.data[at:stop].decode("cp1252", "replace") or None
+        return text
 
 
 def _time(data: bytes, ref) -> int | None:
@@ -145,24 +167,35 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     if len(data) > MAX_DBX:
         notes.append(f"{len(data)} bytes: only the first {MAX_DBX} read")
         data = data[:MAX_DBX]
-    live, freed, blocks = [], [], {}
+    live, freed, blocks, more_blocks = [], [], {}, 0
     for at in range(HEADER, len(data) - 16, 4):
         if _u32(data, at) != at:
             continue
-        if _u32(data, at + 4) == BLOCK and _u32(data, at + 8) <= BLOCK and len(blocks) < MAX_RECORDS:
-            blocks[at] = _u32(data, at + 12)        # a live message block, and the next one
+        if _u32(data, at + 4) == BLOCK and _u32(data, at + 8) <= BLOCK:
+            following_at = _u32(data, at + 12)      # a live message block, and the next one
+            if not _u32(data, at + 8) and not following_at:
+                continue                            # empty, and leads nowhere: it gives no text
+            if len(blocks) >= MAX_BLOCKS:
+                more_blocks += 1
+                continue
+            blocks[at] = following_at
             continue
         found = _record(data, at)
         if found is None:
             continue
         (freed if found[1] else live).append((at, found[0]))
         if len(live) + len(freed) >= MAX_RECORDS:
-            notes.append(f"more than {MAX_RECORDS} index records: the rest are not read")
+            notes.append(f"{MAX_RECORDS} index records read, the most of a file: nothing after byte {at} is looked at, so "
+                         f"a message text listed as one no index record points to may have its record there")
             break
-    known = {_text(data, props.get(0x07)) for _, props in live} - {None}
+    if more_blocks:
+        notes.append(f"{more_blocks} message block(s) past the first {MAX_BLOCKS} not looked at for message text that "
+                     f"no index record points to")
+    texts = _Texts(data)
+    known = {texts.get(props.get(0x07)) for _, props in live} - {None}
     gone: dict = {}
     for at, props in freed:
-        key = _text(data, props.get(0x07)) or (props.get(0x00), _text(data, props.get(0x08)))
+        key = texts.get(props.get(0x07)) or (props.get(0x00), texts.get(props.get(0x08)))
         if key in known:
             continue                        # an older copy of a record still live
         # a pointer at the text is a positive offset: a copy with 0 shadowed a later one that had the body (D-440)
@@ -175,7 +208,7 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     work = {"budget": 2 * len(data) + (1 << 20), "skipped": 0}
     for number, (at, props) in enumerate(live + deleted, 1):
         try:
-            out.append(_row(data, folder, at, props, bodies, deleted=number > len(live), work=work))
+            out.append(_row(data, folder, at, props, bodies, number > len(live), work, texts))
         except Exception as exc:
             notes.append(f"record at {at:#x}: not read ({type(exc).__name__})")
     # Message text no record points to: the first blocks of chains, not another block's next nor a record's message
@@ -192,6 +225,12 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
             row.update(orphan=True, orphan_basis="no index record points to it", note="; ".join(filter(None, [
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
             out.append(row)
+    if texts.cut:
+        notes.append(f"{texts.cut} text field(s) longer than {MAX_FIELD} characters cut there")
+    if texts.refused:
+        notes.append(f"{texts.refused} text field(s) of index records not read: records inside one another name more "
+                     f"text than the file holds, so some rows have no subject, sender or Message-ID, and a deleted "
+                     f"row may be an older copy of a live one")
     if deleted:
         notes.append(f"{len(deleted)} message(s) deleted or moved from this folder, from index records still in the "
                      f"file (marked orphan)")
@@ -204,15 +243,14 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     return out, notes
 
 
-def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: bool, work: dict | None = None) -> dict:
-    fields = {name: _text(data, props.get(ident)) for ident, name in TEXT_FIELDS.items()}
+def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: bool, work: dict,
+         texts: _Texts) -> dict:
+    fields = {name: texts.get(props.get(ident)) for ident, name in TEXT_FIELDS.items()}
     times = {name: _time(data, props.get(ident)) for ident, name in TIME_FIELDS.items()}
     size = props.get(0x11) if isinstance(props.get(0x11), int) else None
     start = props.get(0x04) if isinstance(props.get(0x04), int) else None
     notes = []
     row = None
-    if work is None:
-        work = {"budget": 2 * len(data) + (1 << 20), "skipped": 0}
     if start and work["budget"] <= 0:
         work["skipped"] += 1
     elif start:

@@ -113,7 +113,7 @@ Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes,
 | [`seal`](#seal) | Make your seal key; seal an export manifest, a custody record or the case record (ML-DSA-87 and Ed25519 signatures); verify a seal offline | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1, SHA-256 and SHA-384 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page, and the stored hashes | no |
+| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page and the stored hashes, or a sample of the chunk checksums | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
@@ -123,6 +123,7 @@ Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes,
 | [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
 | [`ext-deleted`](#ext-deleted) | ext2/3/4: deleted inodes from every inode table, with the names and earlier extents the journal still holds | yes |
 | [`ext-journal`](#ext-journal) | ext3/4: the jbd2 journal's transactions and the blocks each logged, with inode changes and directory entries | yes |
+| [`systemd-journal`](#systemd-journal) | Linux: the entries of systemd's journal files, with those no list in the file leads to | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
@@ -202,13 +203,19 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
     `auto`). See [A file inside another source](#a-file-inside-another-source).
 11. `parts:FIRST+SECOND[+...]`: a split archive or image, its parts in order, each a `DISK` argument. Rarely
     needed: a set is found from its first part (see [Split sets](#split-sets)).
+12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
+    to look at the container itself, or at a disk that only looks like one.
 
 #### VHD and VHDX
 
-A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so) is opened as the disk
-inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
+A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
+start where the end was cut off and the header and block table it leads to are whole, which `info` says) is opened as the disk inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
 written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
 the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
+
+The footer and a DMG's trailer are the last 512 bytes of their file, so a disk whose last file is a VHD or a DMG can
+end with one too. When what it places is not there and the disk starts with partitions or a volume of its own, the disk
+is read as it is, and the `image` line of `info` names the file at its end.
 
 A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only what changed; the rest comes from
 its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
@@ -272,8 +279,9 @@ one.
 
 | Label | Meaning |
 |---|---|
-| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. |
+| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. |
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
@@ -282,6 +290,7 @@ one.
 | `LABEL:md` | The Linux MD RAID1 array partition `LABEL` is a member of, read from that member alone. |
 | `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). |
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
+| `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
@@ -334,7 +343,10 @@ since changed or an attribute since removed, which JFFS2 leaves on the flash, is
 zeros); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
-keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
+keeps none; group IDs only to 8 bits; images made to be run in place, whose block pointers say where a block
+starts, are read too, except a file's stored last block of that kind when its size is a whole number of 4 KiB
+blocks, which Linux reads as zeros: `cat` says where the named bytes are. A patched kernel's block that starts
+with XZ's magic is read as XZ; its LZO and LZ4 blocks carry no mark of what they are and are refused). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
 units, industrial and medical controllers), are read too (`qnxfs.py`, with `dissect.qnxfs`'s structures): files,
 folders, times, owner, mode, symlinks and long names, QNX6 in either byte order. cdexp walks their extent chains,
 block trees and directories itself, as dissect.qnxfs 1.2 reads no QNX4 file of more than one extent and ends a QNX6
@@ -342,7 +354,12 @@ listing at a cleared slot. Deleted files: on QNX6, Power-Safe keeps the tree one
 superblock, and what that tree holds that the current one does not is listed as deleted (with its contents, read
 from that tree; `stat`'s `recovered` says how many of its blocks the current snapshot uses again, and where its inode
 is now when it was moved), as is an inode marked deleted that no name reaches, at the root as `(inode N)`; on QNX4, an
-entry not in use that still holds its name and extents. Only one snapshot back is kept, so a file made and deleted
+entry not in use that still holds its name and extents, its blocks looked up in the volume's bitmap (`/.bitmap`;
+`stat`'s `recovered` says how many are in use, or that it is not known: no bitmap, one that cannot be read, does not
+cover the blocks, or has its own blocks as free). On QNX6, a directory slot cleared but still holding a name is
+listed too, as that name alone (kind `other`, size 0, no times; `cat` refuses): which inode it named and what it held
+are not known. A long name's slot holds no name itself and is not listed, and nor is a name already listed as deleted
+with its contents. Only one snapshot back is kept, so a file made and deleted
 before the last snapshot is gone. How QNX itself clears a deleted entry or inode was not seen on a volume it wrote:
 the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
 edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (every subvolume: those a folder leads to in place, the others, such as the top level when another is
@@ -445,9 +462,19 @@ decimal without leading zeros (a partition at sector 63 is `at:32256`), so one p
 index. Every command that takes `-v` accepts it, including `@vssN` after it; the index is built on first use, as for
 any volume. Find the offset with [`read`](#read) (a boot sector, a superblock) or another tool.
 
+An APFS container or a ZFS pool at an offset holds volumes of its own, as one in a partition does:
+`cdexp info DISK -v at:OFFSET` lists them below the disk's, each with its label (`at:1048576:apfs1`,
+`at:1048576:zfs68`), its file system and whether it is locked, and that label is what `-v` takes. `at:OFFSET` alone is
+the container: a command that needs a file system names the volumes in it. One whose checksums fail or that cannot be
+listed says so, with the reason, and so does an APFS container longer than the room it has there.
+
 A label that does not fit the disk, or a place where no file system is recognized, is refused with the reason. An
-encrypted volume (BitLocker or LUKS) found this way is unlocked like a partition: `cdexp unlock DISK -v at:OFFSET`
-with its key (and the API's volume `unlock` route with `at:OFFSET` as the label); the key is saved under that label.
+encrypted volume found this way is unlocked like a partition's: `cdexp unlock DISK -v at:OFFSET` with a BitLocker or
+LUKS volume's key, and `cdexp unlock DISK -v at:OFFSET:apfsN` or `at:OFFSET:zfsID` with an APFS volume's password or
+a ZFS dataset's passphrase or key file (and the API's volume `unlock` route with the same label). The key is saved
+under that label and opens that volume only: not one at another offset, nor the same place given with a `SIZE`.
+Checked on an encrypted APFS container macOS made and two encrypted OpenZFS pools, written at offsets no partition
+table lists: every file identical, and each analysis the same as on the listed volume.
 
 #### Storage Spaces
 
@@ -626,6 +653,13 @@ A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) 
 the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
 CRC counts, since self-extractor programs often contain the signature themselves. `check-archive` reads every
 member and checks it against the archive's CRC-32s and checksums ([check-archive](#check-archive)).
+
+A ZIP is found from its end, so a file near the end of a disk with no partition table looks like a self-extracting
+one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
+RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
+without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
+never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. On a disk with partitions or optical
+trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
 solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:
@@ -907,6 +941,9 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 | `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
 | `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
 
+A local set with a part missing in the middle (`X.003` gone, `X.004` there) is read up to the gap, and `info`'s
+`image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone nothing can tell.
+
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
 are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
 volumes end to end, as libarchive reads sets) or 7-Zip. A cabinet set is found from its first cabinet by the
@@ -1059,7 +1096,8 @@ On every file system:
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
 An index is reused only if it was completed, has the current schema version (21, the `schema` that `cdexp index` prints) and was built for this
-volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. To force a rebuild, run [`cdexp index`](#index).
+volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
+another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
@@ -1353,8 +1391,11 @@ source (a SAS file, an access grant, a reader VM and its token): `azure close NA
 Show the disk layout.
 
 ```
-cdexp info DISK
+cdexp info [-v at:OFFSET[:SIZE]] DISK
 ```
+
+`-v`/`--volume` adds a place the partition table does not list, with the volumes of an APFS container or a ZFS pool
+there (repeatable; see [A file system at an offset](#a-file-system-at-an-offset)).
 
 Example output (stdout):
 
@@ -2124,7 +2165,7 @@ zone (as [timezone](#timezone) reads it), each kernel installed (`/boot/vmlinuz-
 time is the local clock without a year), and `install_clues`: the created and modified times of `/lost+found` (made
 with the file system), `/var/log/installer`, `/etc/machine-id` (the first boot) and `/root/anaconda-ks.cfg`, each a
 file's own time, which whoever controls the system can set. A journald-only system keeps its boots in
-`/var/log/journal`, not read here: a note says so. `cdexp packages` lists the packages. Feature `linux-system`.
+`/var/log/journal`: a note says so, and [`systemd-journal`](#systemd-journal) reads it. `cdexp packages` lists the packages. Feature `linux-system`.
 
 ### reg
 
@@ -2571,6 +2612,14 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
   ...); a value no decoder covers is shown as its number, not a guessed name.
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
+
+**A damaged or cut log** gives every event that can still be read, and a note says where the damage is. A log cut short
+gives the events up to the cut (an event cut in the middle says `<cut short in the file>`). Past a damaged place reading
+goes on at the next chunk, found by its tag, and the note says so. A catalog names the processes of the events after
+it: where one is damaged or lost, a process is taken from the catalog before by its unique ID, without `subsystem`,
+`category` or `euid`, which can differ between two; a process that one does not hold is left empty. The format has no
+checksum, so damage inside an event's text cannot be seen. Limits, each far above real logs and said when reached: 64 MiB
+for one chunkset (64 KiB at most in the logs measured), 2 GiB decompressed for one file (58 MiB).
 
 ### spotlight
 
@@ -3382,11 +3431,15 @@ cdexp packages [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 One row per record: `source`, `time` (UTC), `time_local`, `action`, `package`, `arch`, `version`, `old_version`,
-`status`, `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
+`status`, `installed_now` (whether dpkg's status has that package, of that architecture, installed; an "all"
+package apt logs under the system's own architecture is found too), `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
 the installer's own, empty where no command line was recorded), `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
-now`, or `listed (deinstall ok config-files)` and the like); from `/var/log/dpkg.log` and its rotated and `.gz`
-copies, each `install`, `upgrade`, `remove` and `purge`; from `/var/log/apt/history.log` and its copies, each package
-of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic`; from
+now`, a package with triggers still to run too, or `listed (deinstall ok config-files)` and the like), with the changes an interrupted dpkg left
+in `/var/lib/dpkg/updates` read over it, as dpkg does (`source` names the file, `note` what status says); from `/var/log/dpkg.log` and its rotated and `.gz`
+copies, each `install`, `upgrade`, `remove`, `purge` and `disappear` (a package dpkg dropped as another took over
+all its files), its lines not in dpkg's form counted in a note; from `/var/log/apt/history.log` and its copies, each package
+of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic` and a run apt ended with an
+`Error` noted on its rows; from
 `/var/lib/rpm/rpmdb.sqlite` (RHEL 9, Fedora 33 and later), each package's header: name, version and release,
 architecture and `INSTALLTIME`. dpkg's and apt's logs record local time: it is converted with the volume's zone, as
 `timezone` finds it. rpm's older Berkeley DB `Packages` file is not read (a note says so). On the OSDFCon 2019
@@ -3402,7 +3455,7 @@ counts them). On the webserver image the last three, 31 days after the installer
 IRC server and an IRC bot, among 2,066 rows.
 
 **Packages not installed now.** Each package dpkg's log or apt's history shows that dpkg's status does not list as
-installed gets one more row, `source` `(dpkg's status and the logs)`, `action` `state now: ...`: `removed, its
+installed gets one more row for each architecture of it, `source` `(dpkg's status and the logs)`, `action` `state now: ...`: `removed, its
 configuration files kept`, `purged`, or `not in dpkg's status (purged, or its record lost)`, with `time`, `version`
 and `note` from the logs' last record of it (`summary.not_installed_now` counts them). So a package installed and
 later removed reads as such, not as one that was never there.
@@ -3921,10 +3974,10 @@ root from 192.168.210.131, 1,298 times.
 
 | File | What it holds | Format |
 |---|---|---|
-| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | 384-byte glibc `struct utmp` records (x86_64, and 32-bit x86) |
+| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | glibc `struct utmp` records: 384 bytes (x86_64, and 32-bit x86), or 400 (64-bit ARM, RISC-V, LoongArch) |
 | `btmp` | Failed logins (`lastb`) | the same |
 | `utmp` | Who was logged in when the system stopped (on `/run`, a tmpfs, so seldom on a disk image) | the same |
-| `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records |
+| `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records, or 296 (64-bit ARM, RISC-V, LoongArch) |
 | `lastlog2.db` | The same, from util-linux 2.40 on | SQLite, read through dissect.database |
 
 One row per record: `file`, `record` (its number in the file; lastlog: the uid), `type` (`EMPTY`, `RUN_LVL`,
@@ -3936,8 +3989,56 @@ the name `/etc/passwd` gives that uid now), `uid`, `line` (the terminal: `pts/0`
 `ssh:notty`), `host`, `address` (IPv4 or IPv6, from `ut_addr_v6`), `id`, `pid`, `session`, `exit`
 (`termination/exit` status of a `DEAD_PROCESS`), `service` (lastlog2's PAM service) and `note`. All-zero slots are
 skipped and counted in the notes; a record cut short at the end of a file (a copy taken while it was written) is
-reported in the notes, never an error. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
+reported in the notes, never an error. Nothing in a file says which record size it has: the size whose records make
+sense is used, and a note says so when it is the 64-bit ARM one, or when both fit. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
 record on the same `line`.
+
+### systemd-journal
+
+List the entries of systemd's journal files, the log of most Linux systems since about 2015: one row per entry, with its
+time in UTC.
+
+```
+cdexp systemd-journal [-v LABEL] [--unit NAME ...] [--grep REGEX] [--after TIME] [--before TIME] [--limit N] [--fields]
+                      [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH: every `.journal` and `.journal~` file in `/var/log/journal` and `/run/log/journal` and the folders in
+them (one for each machine ID). A PATH is a journal file, whatever its name, or a folder for every one under it. Live
+files only: a note counts the deleted ones. `--unit` keeps the entries from a systemd unit or about it, with `*` and
+`?` as wildcards; a name with no type is a service's (`ssh` is `ssh.service`), and it can be given more than once.
+`--grep` keeps those whose message a regular expression matches (any case); `--after` (inclusive) and `--before`
+(exclusive) those of a time range, by `time`. `--limit N` stops after N entries, and a note says that more match.
+
+One row per entry:
+
+| Column | What it holds |
+|---|---|
+| `file`, `offset`, `sequence` | The journal file, the entry's place in it, and its sequence number |
+| `time` | When journald received it, by the system's clock (UTC) |
+| `monotonic`, `boot_id` | Seconds since that boot started (time asleep not counted), and which boot: a change of the clock does not move these |
+| `source_time` | The time the sender gave, where it gave one (`_SOURCE_REALTIME_TIMESTAMP`) |
+| `host`, `unit`, `user_unit`, `transport`, `command`, `pid`, `uid` | What journald itself recorded of the sender (`_HOSTNAME`, `_SYSTEMD_UNIT`, `_SYSTEMD_USER_UNIT`, `_TRANSPORT`, `_COMM`, `_PID`, `_UID`) |
+| `identifier`, `priority`, `level`, `message`, `about_unit` | What the sender wrote (`SYSLOG_IDENTIFIER`, `PRIORITY` and its name, `MESSAGE`, and the unit it is about, such as systemd's `UNIT`): any program can write any of these |
+| `listed` | False for an entry that no list in the file leads to |
+| `fields` | With `--fields`: every field of the entry, as JSON |
+| `note` | What of this entry was not read, and why |
+
+The rows are in file order: each file's entries as journald wrote them, so all of them together are not one list in time
+order. Two entries of the same time are two rows. Bytes that are not UTF-8 are shown as `\xff`.
+
+A file that was not closed properly (its state is `online`: the system stopped, or the disk was copied, while journald
+had it open; journald renames such a file to `.journal~` when it finds it) or that is cut short is read as far as it goes,
+and a note says so. After the entries a file's lists lead to, every object in it is walked for entries that no list leads to
+(`listed` false, `summary.unlisted`): one written just before the system stopped and never linked, or one whose list is
+damaged. `journalctl` does not show these, and cdexp cannot say which of the two it is. The walk stops at the first damaged
+object, which is said too.
+
+Both of the format's layouts (regular and compact), files with and without keyed hashes, and values compressed with
+zstd, xz or LZ4 are read. Of a value longer than 1 MiB, the first 1 MiB is given and the row's `note` says so. Not checked:
+the hashes of the entries' values, and the seals of a sealed journal (`journalctl --verify` checks both on an exported
+file). `summary.journal_files` gives each file's `state`, `flags`, `file_id`, `machine_id`, `sequence_id`, `entries`
+read, `header_entries` (the count in its header), `first` and `last` time, and `notes`.
 
 ### evtx
 
@@ -3991,8 +4092,8 @@ read, whatever the file header says, and each chunk's header and records are che
   event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
   `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the later records of that one chunk are then
-  lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
+- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's other records are still
+  read, except those that use a template or a name the bad record holds, which may be its damaged part), or fewer records decoded than the chunk's record headers chain through,
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
@@ -4008,7 +4109,7 @@ over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's bl
 said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads
 each 64 KiB chunk whose header passes its checksum: a signature with a broken header is counted in a note as a
 fragment. The records are rows with `file` `(free space)`, `chunk` the chunk's volume offset, and `recovered` saying
-where it was carved from; a chunk partly written over fails its records' checksum and loses its later records, and
+where it was carved from; a chunk partly written over fails its records' checksum and loses the records written over, and
 the notes say so. It reads all of the free space: on the Data Leakage PC, 3,384 MiB in 174 s from a local image,
 giving 507 records in 11 chunks (System, Security, Setup and others, 2015-03-22 to 03-25).
 
@@ -4936,10 +5037,14 @@ tool, `check-disk` or a hex view.
 cdexp owner [-v LABEL] [--disk-offset | --cluster] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
 ```
 
-A long clause that at least three rows' notes share is said once: the rows give `[N: its first words …]` in its
-place, so a row still reads on its own, keeping what is their own (a block number, the nearest descriptor), and the
-notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16 offsets gave 16 notes that repeated the same
-two sentences.
+A long clause that at least three rows' notes share is said once: the first of those rows has it whole, followed
+by its number `[N]`; the later ones say `(same as [N] above: its first words …)`, keeping what is their own (a block
+number, the nearest descriptor), and the notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16
+offsets gave 16 notes that repeated the same two sentences.
+
+When more than one live entry's data covers an offset, each still has its row, and the note names them (`shared:
+this byte is in the data of more than one live entry (...)`): names of one file (hard links), clones that share
+blocks, or cross-linked files.
 
 Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`.
 On FAT and exFAT, `--cluster` takes cluster numbers instead (as `fat-orphans` and `exfat-deleted` give them, and the
@@ -5082,7 +5187,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
-| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; QNX4; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
+| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
 
 Manifests written by earlier versions have no `notes`, `tool_version`, `sha384` or `clusters` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
@@ -5676,6 +5781,27 @@ the 261119 the first FAT marks free; 7 begin a directory, 0 of them still reacha
 none were found, not that nothing was read. When nothing is found and the root names nothing either, not even deleted entries, a note says
 recovery by directory is unlikely, with why (and how many FAT entries are overwritten), and points to `carve`;
 `summary.recovery_unlikely` is true.
+
+`end_check` says, for each file whose contents are read, whether they end at the recorded size as the file's type
+ends: a JPEG's `FF D9` marker, a PNG's `IEND` chunk, a GIF's trailer byte (one byte: weak), a PDF's `%%EOF` (only
+line ends, spaces or zeros after it), a ZIP's end record with its comment (and so the formats made of ZIP, such as
+.docx). Other types read `not checked: no end mark is checked for this type`, and a file not read `not checked:
+contents not read`. The reading is one contiguous run of clusters, an assumption: a file that does not end as its type
+should may be fragmented, partly overwritten, or have bytes its writer put after the end; one that does is not thereby
+right in the middle. `summary.files_not_ending_as_their_type` counts them. On the live files of the CFReDS Hacking
+Case and Data Leakage PC images (up to 150 of each type: JPEG, PNG, GIF, PDF, ZIP, .docx), all but 2 GIFs ended as
+their type.
+
+A free cluster can also begin with a `.` entry that names **another** cluster: the directory was written under another
+geometry (an earlier format with another cluster size or data start), or a directory's cluster was copied there. Both
+`.` and `..` must be directory entries of size 0. Such a directory fits no known FAT geometry, so it is listed apart
+(`directory` is `unplaced@BYTE`, the volume byte it is at): one row for it (`first_cluster` is the number its `.`
+entry records), then one for each entry after `.` and `..`, up to the end mark or the first slot that is no entry,
+within one of this volume's clusters. Names, sizes and times are shown; **nothing is read by the cluster numbers they
+record**, so there is no hash, `data_runs` or `data_offset`, and `stat` and `cat` by `@entry_offset` say so.
+`summary.unplaced_directories` counts them; the first 4,096 are listed and the rest counted in a note. Only the start
+of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found. No boot
+sector of an earlier file system is applied to them ([`check-disk`](#check-disk) names those).
 
 FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
 by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes
@@ -6295,7 +6421,8 @@ says why. Each region gets a name:
 
 | Name | What it is |
 |---|---|
-| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer |
+| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer. Only a GPT copy whose CRC-32s hold says how long its entries are (over the usual 16 KiB is said); a damaged one gets no more than the usual array |
+| `unexplained: data in a GPT's unused entries`, `unexplained: data after the end of a GPT header` | Bytes no GPT keeps there, whatever its checksums say: a deleted entry's remains, or data put there |
 | NTFS backup boot sector of volume N | Just past an NTFS partition (extended Azure volumes) |
 | The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
 | Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
@@ -6304,9 +6431,15 @@ says why. Each region gets a name:
 | Mirror copies differ | A Storage Spaces mirror whose copies disagree in that range (`#NAME,copy=N` reads each). This range and a stripe that does not match its parity lie inside the space, so each also gets `files`: for each indexed volume it overlaps, the files whose data is there (as `check-image` names them), or `not indexed` |
 | GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks): as many sectors as the block list in its first sector names, or a sector that contains `GRUB` |
 | Boot sector of a file system the partition table does not list | A FAT12/16/32, exFAT or NTFS boot sector (55 AA and a plausible parameter block): an earlier format of the disk, or a hidden volume. It names the `-v at:OFFSET:SIZE` label that opens it and the partitions it overlaps, and a note repeats it. For each partition it overlaps it says which came first: `earlier than partition N` when the partition starts inside one of its structures (its FATs, say) and the partition's first sector does not read as that structure, so the partition was written over it; otherwise `likely earlier`, since only the partition table speaks for the partition, and an edit of the table can change that. The JSON's `file systems not listed` rows carry it as `later`: `{"partition", "earlier": true or null, "evidence"}`. What its fields place is named after it: a FAT32's FSInfo, boot code and backup boot sectors, the FATs (FAT12/16: and the root directory), exFAT's boot and backup boot regions and FAT, NTFS's backup boot sector. A backup whose main boot sector is gone is told by its hidden-sectors field (its volume's place on the disk); one of a listed volume, past its end, means the partition is smaller than its file system. On CFReDS's Data Leakage rm#2, a FAT32 over the whole stick at 16384, under the partition made later at 64 KiB (`earlier than partition 0`: the partition starts inside its FATs): its root directory was in that partition, so little of it remains |
-| Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none |
+| Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none. It also gives every sector's: `by_sector` (each repeated unit, how many sectors, the first one's offset), `other_units_sectors` (of units past the first 16), `runs` (the first 16 runs of one unit, in order) and `runs_total`; the text output says the same in a line under the region |
 | Written, all zeros | Written but empty |
 | **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
+
+A region that lies in a FAT or exFAT file system found outside the partition table (a reformatted disk's earlier
+one) has `placed`: that file system's offset, the region's bytes within its `-v at:` volume, and the areas they are in
+(reserved sectors, FATs, root directory, clusters N to M, or past its last cluster). It is by that boot sector's
+fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or
+were written over it since.
 
 A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
 runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures
@@ -6336,10 +6469,10 @@ the media with the ones stored when the image was made. For an AFF image: every 
 SHA-1 and SHA-256 are compared with the stored ones; a page the file does not hold is a finding.
 
 ```
-cdexp check-image [--json] DISK
+cdexp check-image [--json] [--sample PERCENT [--seed N] [--resume]] DISK
 ```
 
-This reads the whole image (from a URL, every segment file is downloaded). Other
+Without `--sample`, this reads the whole image (from a URL, every segment file is downloaded). Other
 sources stop with `check-image checks EnCase (E01) images; this source is not one`. The report gives the
 image, its segment files and media, the case details, the number of chunks checked and damaged, the MD5
 and SHA-1 computed from the chunks, and for each whether it `matches`, `DIFFERS (stored ...)` or is `not
@@ -6393,6 +6526,48 @@ the image stores at least one hash to compare. Otherwise, after the report, the 
 `check-image: the image did not verify (see above)` and exit status 1. Sectors not read at acquisition are
 reported but do not fail the check: the stored hashes were computed with those zeros. `--json` prints the
 same report as one JSON object, its findings in a `findings` list.
+
+#### A sample of the chunks: `--sample`
+
+`--sample 5` checks the checksums of 5% of the chunks and reads no others. **It verifies nothing about the image as
+a whole**: no MD5, SHA-1 or other hash of the media is computed or compared, the report's first line begins `A SAMPLE,
+NOT A VERIFICATION`, says how many of how many chunks were read and how many were not, and `verified` is always
+`False`. A chunk that was not read may be damaged. A chunk's Adler-32 finds accidental damage; it is no proof against
+a deliberate change. `--sample 100` reads every chunk's checksum and still computes no hash.
+
+| Image | What can be sampled |
+|---|---|
+| E01, Ex01 | Every chunk with a checksum: all of an E01's; of an Ex01's, not those stored uncompressed without one, or filled from a pattern in the table |
+| AFF4 | Chunks with a block hash stored (hash-based imaging). The stored hashes of those hashes are not checked in a sample. Without block hashes the sample is refused |
+| AFF | Refused: cdexp checks it only whole |
+
+The chunks are spread over the image: it is cut into as many equal stretches as there are chunks to read, and SHA-256
+of the seed and the stretch's number picks one in each. The seed is random and reported; `--seed N` with the same
+share reads the same chunks again. Unread sectors and repaired tables recorded in the image are listed as in the full
+check. The command ends with exit status 1 (`the sample found damage`) when a chunk read is damaged or a table needed
+its copy; status 0 means only that the chunks read showed none.
+
+**What it saves.** Time and, on a cloud disk, download. Opening the image (segment headers and chunk tables) costs the
+same. A remote source is fetched in pages larger than a small chunk, so a sample downloads more than its share: from a
+400 MiB test image served over HTTP (an E01 of 178 MiB), `--sample 1` fetched 10 MB and `--sample 10` 66 MB.
+
+**Interrupted runs: `--resume`.** While a sample runs, its progress is kept in the cache (`check-image/` there),
+saved every 5 seconds and on Ctrl-C or a cancel. The same command with `--resume` goes on where it stopped: the same
+seed, the damage already found, and only the chunks not yet read (chunks read before are not read again, and the
+report says how many they were). It is refused when the image has changed (its size, stored hashes, chunk tables, or
+a segment file's size and time; a remote source's ETag), when another share or seed is given, and for a remote source
+without a strong ETag, where a change could not be seen. A file rewritten in place with its size and time put back is
+not noticed. Without `--resume` a new sample starts. The progress is removed when the sample is complete.
+
+The whole-image check cannot be resumed: a hash computed half way cannot be saved and continued.
+
+```
+$ cdexp check-image --sample 20 --seed 7 case.E01
+result: A SAMPLE, NOT A VERIFICATION: 9 of 45 chunk checksums read, 0 damaged; 36 not checked; no whole-image hash was computed or compared, so this image is NOT verified
+...
+whole-image hash: NOT verified (MD5): run without --sample
+verified: False
+```
 
 ### check-times
 
@@ -7121,7 +7296,14 @@ cdexp aws disks [--profile PROFILE] [--region REGION]
 # region eu-west-1
 volume   vol-0c3d5e7f9a1b2c4d6    app01-root                      30G in-use     encrypted instance=i-0f1e2d3c4b5a69788 (app01)
 snapshot snap-0a1b2c3d4e5f60718   app01-root-case42               30G completed  encrypted from=vol-0c3d5e7f9a1b2c4d6 instance=i-0f1e2d3c4b5a69788 (app01)
+# encrypted: at rest, with a KMS key. EBS decrypts it as it is read, if this sign-in may use its KMS key (kms:Decrypt); the listing does not say whether it may.
+# BitLocker or LUKS set up inside the guest is separate, and AWS does not list it: once open, `cdexp info` shows it and `cdexp unlock` takes its key.
 ```
+
+`encrypted` is EBS encryption at rest, with a KMS key. The two lines under the list are printed when anything in it
+is encrypted. An encrypted snapshot that another account shared also has a `!` line: its key has to be shared
+too. `aws open` names the key (its ARN) before it reads anything. Nothing here asks KMS, so no extra permission is
+needed, and whether the key is AWS's or a customer's is not said.
 
 ### aws open
 
@@ -7149,6 +7331,14 @@ tree. Writes to AWS: the snapshot (only with `--snapshot`).
 
 The caller needs `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock` (plus EC2 describe rights to
 list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted snapshots).
+
+When EBS says it could not use the snapshot's KMS key, `aws open` (or the first command that reads the snapshot, if
+EBS lists its blocks and refuses only their contents) stops and gives the two ways on:
+
+- the key's owner lets this sign-in decrypt with it (`kms:Decrypt`), and the key is enabled;
+- a sign-in that can use the present key opens the snapshot, copies it under a key you can use with
+  [`aws preserve NAME --kms-key KEY`](#aws-preserve), and shares the copy if it is in another account. Making the copy
+  needs the present key too, so a sign-in the key refuses cannot make it.
 
 ### aws preserve
 
@@ -7248,6 +7438,19 @@ cdexp gcp disks [--project PROJECT]
 
 `--project` defaults to gcloud's (`gcloud config set project ID`).
 
+A disk or snapshot encrypted with a customer's own key has a line under it, starting with `!`, that says what reading
+it takes:
+
+- **customer-supplied (CSEK)**: Google keeps only the key's SHA-256, and `gcp open` cannot give it the key, so it
+  cannot be opened;
+- **customer-managed (CMEK)**: the Cloud KMS key's name. It opens only if the key is enabled and Compute Engine's
+  service agent (or the service account set for the key) may decrypt with it, which the listing does not say;
+- a customer's key of a kind Google's answer does not name, or a snapshot that names no key although its source disk
+  had one: whether it opens is not known.
+
+No line means Google's own keys, which it undoes as the disk is read. BitLocker or LUKS inside the guest is separate
+and not listed: once open, `cdexp info` shows it and `cdexp unlock` takes its key.
+
 ### gcp open
 
 Google Cloud has no API that reads snapshot data. `gcp open` therefore creates a **reader VM**: an
@@ -7272,6 +7475,12 @@ cdexp gcp open --name NAME [--snapshot] [--project PROJECT] [--zone ZONE] [--hou
 | `--spot` | Use a Spot VM: 60-91% cheaper, but Google may reclaim (delete) it at any time |
 | `--new-reader` | Start a new reader even if one this machine started is running in the zone |
 
+A disk or snapshot encrypted with a customer-supplied key (CSEK) is refused before anything is created: Google
+does not keep the key, and there is no option to give it. Someone who has the key can make a disk from it, and a
+snapshot of that disk under Google's keys or a Cloud KMS key, to open instead. With a Cloud KMS key (CMEK) the command
+warns, names the key and goes on; if Compute Engine's service agent may not decrypt with it, Google refuses to make the
+disk. Opening under a CMEK has not been tested.
+
 A new reader serves in about a minute. If a reader this machine started is already running in the zone
 (same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
 instead (about 30 seconds). The reader's token is kept in `$CDEXP_CONFIG/gcp/VM.token` (mode 0600) and
@@ -7281,6 +7490,14 @@ else that listens on the tunnel's local port can learn the token or pass off its
 Readers started by earlier versions of Cloud Disk Explorer took the token as a `?token=` query and do not
 answer this way: `gcp close` them and `gcp open` again. The local cache follows the snapshot, so opening it again
 through another reader reuses it.
+
+**Several at once.** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, whether they run in
+terminals or in the GUI: a reader is never deleted while another command attaches a disk to it. One that has to
+wait says so every 10 seconds, and gives up after 30 minutes with no reader changed; Ctrl-C ends the wait. If the
+other command is killed, the wait ends by itself. Taking the snapshot (`--snapshot`) and waiting for a reader to
+boot are not part of a turn, and other projects do not wait. This works between commands that share one
+`$CDEXP_CONFIG` on one computer: two computers that open and close readers in the same project at the same
+moment do not see each other.
 
 **Costs.** The VM and its disk cost money while they run. `gcp close` deletes them. As a backstop,
 Google deletes the reader VM at its time limit (`--hours`), even if Cloud Disk Explorer is not running;
@@ -7379,6 +7596,9 @@ cdexp gcp close [--delete-snapshot] NAME
 `--delete-snapshot` is allowed only for a snapshot Cloud Disk Explorer took; its label is checked before
 deleting. Anything not labelled `created-by=clouddiskexplorer` is never deleted. The firewall rule goes
 with the last reader. The local cache and index are kept.
+
+If `gcp close` fails or is stopped while it deletes the reader, run it again. Until then `gcp open` starts a new
+reader rather than share one that may be about to go.
 
 ### gcp cleanup
 
@@ -7606,7 +7826,7 @@ has none: use `--output` for a file you will cite.
 | Status | When |
 |---|---|
 | `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`). |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify. |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify (with `--sample`: when the sample finds damage). |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
 
@@ -7673,8 +7893,9 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
 | `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_cdexp": bool, "expires": UNIX_TIME}}` |
 | `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
-| `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}` |
+| `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}`; `"closing": true` from when `gcp close` begins to delete the reader |
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
+| `gcp/project-ID.lock` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | Empty: the lock by which these take turns in a project. Stays; it holds nothing up when no command runs |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
 | `seal-key.json` | 0600 | `seal key` | Your seal key pair (ML-DSA-87 and Ed25519), encrypted under your passphrase (scrypt, AES-256-GCM); its public keys in clear. Never replaced |
 | `seal-settings.json` | 0600 | `seal tsa` | The RFC 3161 timestamp service `seal file --timestamp` asks; none unless you name one |

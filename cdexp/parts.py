@@ -214,6 +214,25 @@ def discover(source: str, cache_dir: Path | None = None) -> list[str] | None:
     return found if len(found) > 1 else None
 
 
+def missing(source: str, found: list[str] | None) -> str | None:
+    """What a local set lacks: it is read to its first missing part, and when a later one is there the rest of the disk
+    is somewhere, so a short disk must not pass for the whole. Not asked of a remote set (a request for each name)."""
+    if source.startswith(("http://", "https://")) or (names := candidates(source)) is None:
+        return None
+    if names[-1].lower().endswith(".zip"):      # its last part has a name of its own: not read at all without the rest
+        return None
+    count = len(found) if found else 1
+    try:
+        beside = set(os.listdir(os.path.dirname(source) or "."))
+    except OSError:
+        return None
+    later = [n for n in names[count + 1:] if n in beside]
+    if not later:
+        return None
+    return (f"INCOMPLETE: part {names[count]} is missing and {later[0]} is here, so only the {count} part"
+            f"{'s' if count > 1 else ''} before it {'are' if count > 1 else 'is'} read")
+
+
 def _local_identity(name: str, disk) -> str:
     """A local part as the cache knows it: its absolute path, size, modification time and inode, so another case's
     parts with the same names and sizes (or parts replaced in place) don't reuse this set's index."""

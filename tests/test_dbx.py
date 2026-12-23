@@ -172,3 +172,50 @@ def test_a_small_freed_object_is_not_text_and_a_zero_pointer_does_not_shadow_the
         (gone_blocks, _blocks(gone_blocks, GONE, freed=True))])
     (row,) = [r for r in dbx.read(data, "x", bodies=True)[0] if r["subject"] == "old news"]
     assert "but here" in (row["body"] or "")
+
+
+def test_message_text_after_many_empty_blocks_is_still_found(monkeypatch):
+    """After 200,000 blocks no more were looked at for text no record points to, and nothing said so: 3 MB of empty
+    blocks hid a deleted message. Empty ones that lead nowhere no longer count, and what is past the limit is said."""
+    monkeypatch.setattr(dbx, "MAX_BLOCKS", 5)
+    at = 0x4000
+    empty = b"".join(struct.pack("<IIII", a, dbx.BLOCK, 0, 0) for a in range(0x3000, 0x3000 + 16 * 20, 16))
+    text = _blocks(at, TEXT)                                                              # 2 blocks
+    rows, notes = dbx.read(_file([(0x3000, empty), (at, text)]), "Inbox")
+    assert [r["subject"] for r in rows] == ["plans"] and not any("not looked at" in n for n in notes)
+    leading = b"".join(struct.pack("<IIII", a, dbx.BLOCK, 0, 0x3000) for a in range(0x3000, 0x3000 + 16 * 20, 16))
+    rows, notes = dbx.read(_file([(0x3000, leading), (at, text)]), "Inbox")
+    assert any(n.startswith("18 message block(s) past the first 5 not looked at") for n in notes)
+    monkeypatch.undo()
+    assert dbx.MAX_BLOCKS * (16 + dbx.BLOCK) >= dbx.MAX_DBX               # every whole block of the largest file
+
+
+def _nested(count, spread):
+    """`count` records one after another, each running on over all of them to one 12,000-character text its subject
+    and sender name, `spread` bytes further into it for each record."""
+    size, base = 12 + 4 * 3, 0x3000
+    text = base + count * size
+    out = b""
+    for i in range(count):
+        at = base + i * size
+        start = text + i * spread - (at + size)
+        out += struct.pack("<IIHBB", at, text + 12000 - at - 12, 0, 3, 0) + struct.pack(
+            "<III", 0x80 | i << 8, 0x08 | start << 8, 0x09 | start << 8)
+    return _file([(base, out + b"A" * 12000)])
+
+
+def test_records_inside_one_another_share_or_are_charged_for_their_text():
+    """Each record had its own copy of a text that many name: an 840 KB file took 1.4 GB."""
+    rows, notes = dbx.read(_nested(500, 0), "x")
+    assert len(rows) == 500 and all(r["subject"] == "A" * 12000 for r in rows) and notes == []
+    assert len({id(r["subject"]) for r in rows}) == 1
+    data = _nested(500, 1)
+    rows, notes = dbx.read(data, "x")                                    # each a byte further: none can be shared
+    assert len(rows) == 500 and sum(len(r["subject"] or "") for r in rows) < len(data) + (1 << 20) + 12000
+    assert any("not read: records inside one another" in n for n in notes)
+
+
+def test_a_field_past_its_limit_is_cut_and_said():
+    data = _file([(0x2600, _record(0x2600, 1, [(0x08, b"s" * (dbx.MAX_FIELD + 5) + b"\0")]))])
+    rows, notes = dbx.read(data, "x")
+    assert rows[0]["subject"] == "s" * dbx.MAX_FIELD and any("1 text field(s) longer than" in n for n in notes)

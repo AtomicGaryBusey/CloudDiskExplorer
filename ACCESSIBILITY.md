@@ -26,6 +26,11 @@ The GUI was first audited on 22 December 2026, in Chromium on macOS:
 - a window at half its size, as at 200% zoom, a window 320 pixels wide, wider text spacing, and a contrast theme
   (forced colours).
 
+On 23 December 2026 the narrow layout (one pane at a time) was checked in Chromium at 320 and 640 pixels wide, in
+both themes, with the keyboard and by looking at the screens. The file list's date, size and kind columns were made
+wide enough to show their values whole under the wider text spacing of WCAG 1.4.12; a long name or path is still cut
+short, with the whole of it in the Properties pane.
+
 The audit was done by an AI coding agent with these tools. **Nobody has tested the GUI with a screen reader yet**, and no
 person who relies on assistive technology has reviewed it. Firefox, Safari and Windows' own contrast themes have not been
 checked for accessibility either. The documentation website has not been audited.
@@ -47,10 +52,11 @@ In the GUI, the main window works with the keyboard, but for the limitations bel
 ## Known limitations
 
 - **Screen readers:** not tested, as said above. Expect rough edges, and please report them.
-- **Zoom:** at 200% the whole window scrolls in both directions, and only a few rows of the file list show at a time.
-  Moving the pane dividers, or closing Properties and Activities, gives the list more room. At 400% it is hard to use.
-- **Wider text spacing** cuts the end off some dates in the file list. Widen the column (Shift+Right on its heading), or
-  read the whole value in the Properties pane.
+- **Zoom and narrow windows:** under 1000 CSS pixels wide the GUI shows one pane at a time, with buttons to move
+  between them, so that at 400% zoom of a 1280-pixel window only the file list and tables scroll sideways. In a short
+  window the page scrolls down, and only a few rows of the file list show at a time.
+- **The Explorer tree with a keyboard:** Enter on a disk or a volume opens it in the tree but not in a tab. Use its
+  menu (Shift+F10): **Open overview** on a disk, **Open in new tab** on a volume.
 - **Dragging:** widening a column by pointer needs a drag. The keyboard can do it instead.
 - **The page's title** stays "Cloud Disk Explorer" whatever is open. This is on purpose: browsers keep titles in their
   history, and the names of disks and folders can be evidence.

@@ -90,8 +90,10 @@ def patch() -> None:
         # ZFS's last two labels. Set from the entry itself (not one sector added), it stays right if dissect.volume
         # takes the open fix-up (fox-it/dissect.volume#79, not ours).
         for part in found:
+            # A hybrid MBR's own partitions come in the same list, their entries an MBR's, with no last LBA: asking for
+            # one raised, and the disk was read as its MBR alone, every GPT partition missing (a Mac with Boot Camp)
             entry = getattr(part, "raw", None)
-            if entry is not None and entry.last_lba >= entry.first_lba:
+            if hasattr(entry, "last_lba") and entry.last_lba >= entry.first_lba:
                 part.size = (entry.last_lba - entry.first_lba + 1) * self.sector_size
             yield part
 

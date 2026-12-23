@@ -327,11 +327,19 @@ class QcowDisk(io.RawIOBase):
 
     # -- clusters ----------------------------------------------------------------------------------------------
 
+    def _aligned(self, offset: int, what: str) -> None:
+        """qcow2 places every table and stored cluster at a whole number of clusters, and QEMU refuses one that is not
+        as corrupt. Read as it is, an L1 entry with one flipped bit gave a table's worth of the disk as zeros. Not
+        checked in version 1, which does not ask it."""
+        if self.version > 1 and offset % self.cluster:
+            raise QcowReadError(f"{what} at byte {offset} of the image, not at a whole cluster: the image is damaged")
+
     def _l2(self, offset: int) -> tuple:
         table = self._tables.get(offset)
         if table is not None:
             self._tables.move_to_end(offset)
             return table
+        self._aligned(offset, "an L2 table")
         if offset + 8 * self.l2_entries > self.file_size:
             raise QcowReadError(f"an L2 table at {offset} runs past the image")
         table = struct.unpack(f">{self.l2_entries}Q", self._read(offset, 8 * self.l2_entries))
@@ -401,6 +409,7 @@ class QcowDisk(io.RawIOBase):
             elif entry & ZERO_FLAG and self.version == 3:
                 yield offset, n, "zero"
             elif entry & L1_MASK:
+                self._aligned(entry & L1_MASK, f"cluster {number}")
                 at = (entry & L1_MASK) + inside
                 if at + n > self.file_size:
                     raise QcowReadError(f"cluster {number} lies past the end of the image")

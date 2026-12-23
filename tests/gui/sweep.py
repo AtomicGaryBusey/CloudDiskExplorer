@@ -87,7 +87,10 @@ class Sweep:
         self.shots.mkdir(parents=True, exist_ok=True)
         # this checkout's cdexp, never another one an editable install points at (2026-12-21: the console script
         # loaded the main checkout's, so a worktree's GUI change was swept against the main checkout's old bundle)
+        nobody = work / "no-cloud-account"      # the GUI asks az, aws and gcloud who is signed in: never this machine's
         self.env = {**os.environ, "CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache"),
+                    "AZURE_CONFIG_DIR": str(nobody / "az"), "CLOUDSDK_CONFIG": str(nobody / "gcloud"),
+                    "AWS_CONFIG_FILE": str(nobody / "aws"), "AWS_SHARED_CREDENTIALS_FILE": str(nobody / "aws-keys"),
                     "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")]))}
         self.results: list[dict] = []
         self.gui = None
@@ -1002,6 +1005,88 @@ class Sweep:
         self.record("accessibility", "at 200% zoom the file list is there and can be scrolled to",
                     box["width"] >= 150 and box["height"] >= 100 and box["y"] < self.height // 2, str(box))
         self.shot(page, "accessibility-zoom")
+
+    def step_text_spacing(self, page):
+        """Wider text spacing (WCAG 1.4.12) cuts off no heading and no value of the file list but a name or a path."""
+        cut = """g => { const wide = e => { const r = document.createRange(); r.selectNodeContents(e);
+              const s = getComputedStyle(e);
+              return r.getBoundingClientRect().width - (e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)); };
+            const heads = [...g.querySelectorAll(".grid-hcell")];
+            return heads.flatMap((h, i) => i === 0 ? [] : [h, ...[...g.querySelectorAll(".grid-row")].map(r => r.children[i])]
+                .filter(e => wide(e) > 0.5).map(e => h.textContent + ": " + e.textContent)).slice(0, 6); }"""
+        spacing = ("* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }"
+                   " p { margin-bottom: 2em !important; }")
+        # UTC with symbolic links, deleted entries in the writer's local time, and both clocks in one column
+        for disk in ("xfs-log", "fat-win", "exfat"):
+            self.open_volume(page, disk)
+            style = page.add_style_tag(content=spacing)
+            page.wait_for_timeout(300)
+            grid = page.locator("[role=tabpanel]:not([hidden]) [role=grid]")
+            found = grid.evaluate(cut)
+            grid.evaluate("g => { g.scrollLeft = 340; }")       # past the names, to look at the dates
+            self.record("text_spacing", f"{disk}: dates, sizes and kinds are whole under wider spacing", not found, str(found))
+            self.shot(page, f"text-spacing-{disk}")
+            style.evaluate("e => e.remove()")
+
+    def step_reflow(self, page):
+        """One pane at a time in a narrow window (WCAG 1.4.10): 320 pixels wide, as a 1280-pixel window zoomed to 400%.
+        Only the file list and tables may scroll sideways."""
+        page.set_viewport_size({"width": 320, "height": 640})
+        page.wait_for_timeout(400)
+        panes = page.get_by_role("navigation", name="Panes")
+        # what is shown of each pane, and every control that reaches past the window outside a list or a table
+        seen = """() => ({shown: [".sidebar", ".editor", ".properties", ".activities"]
+                          .filter(q => [...document.querySelectorAll(q)].some(e => e.getClientRects().length)),
+            current: [...document.querySelectorAll(".panebar [aria-current]")].map(b => b.textContent),
+            wide: document.documentElement.scrollWidth, inner: innerWidth,
+            cut: [...document.querySelectorAll("button, input, [role=tab], [role=combobox], h2, dd, .prop .value")]
+                .filter(e => !e.closest(".grid, table"))
+                .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1); })
+                .map(e => (e.getAttribute("aria-label") || e.textContent).slice(0, 30)),
+            focus: (e => e.getClientRects().length && e !== document.body
+                ? e.closest(".sidebar, .editor, .properties, .activities, .panebar")?.className.split(" ")[0] : null)
+                (document.activeElement)})"""
+
+        def pane(what: str, shown: str, current: str, shot: str):
+            page.wait_for_timeout(500)
+            now = page.evaluate(seen)
+            self.record("reflow", f"{what}: one pane, and the focus in it",
+                        now["shown"] == [shown] and now["current"] == [current] and now["focus"] == shown[1:], str(now))
+            self.record("reflow", f"{what}: nothing outside a list or a table is off the side",
+                        now["wide"] <= now["inner"] and not now["cut"], f"{now['wide']} {now['cut']}")
+            self.shot(page, f"reflow-{shot}")
+
+        page.get_by_role("treeitem", name="meta", exact=True).first.locator(".fui-TreeItemLayout__expandIcon").first.click()
+        page.wait_for_timeout(800)
+        self.record("reflow", "a disk's chevron opens it in the tree, which stays shown",
+                    page.evaluate(seen)["shown"] == [".sidebar"])
+        page.get_by_role("treeitem", name="meta", exact=True).first.click(position={"x": 90, "y": 10})
+        pane("a disk picked in the tree", ".editor", "Files", "disk")
+        page.get_by_role("button", name="Open", exact=True).first.click()
+        pane("a volume opened", ".editor", "Files", "folder")
+        page.get_by_text("invoice.pdf", exact=True).first.click()
+        for name, shown in (("Properties", ".properties"), ("Activities", ".activities"), ("Explorer", ".sidebar"),
+                            ("Files", ".editor")):
+            panes.get_by_role("button", name=name).click()
+            pane(f"the {name} button", shown, name, name.lower())
+        grid = page.locator("[role=tabpanel]:not([hidden]) [role=grid]")
+        self.record("reflow", "the file list takes the focus, and keeps its current row",
+                    grid.evaluate("g => g === document.activeElement && !!g.querySelector('.focused.selected')"))
+        page.keyboard.press("Shift+F10")
+        page.wait_for_timeout(400)
+        page.get_by_role("menuitem", name="Properties").click()
+        pane("Properties from the file's menu", ".properties", "Properties", "menu-properties")
+        page.get_by_role("button", name="Close properties").click()
+        pane("Properties closed", ".editor", "Files", "closed-properties")
+        page.set_viewport_size({"width": self.width, "height": self.height})
+        page.wait_for_timeout(500)
+        wide = page.evaluate(seen)
+        self.record("reflow", "widened again, the panes are side by side",
+                    not page.get_by_role("navigation", name="Panes").count() and len(wide["shown"]) == 4, str(wide))
+        divider = page.get_by_role("separator", name="Explorer width")
+        divider.focus()
+        page.set_viewport_size({"width": 640, "height": 400})
+        pane("narrowed with the focus on a divider", ".editor", "Files", "640")
 
     def step_fat_check(self, page):
         """Check volume on a FAT volume Windows made: the dialog says what it checks, and the volume is clean."""
@@ -2084,6 +2169,30 @@ class Sweep:
                               ("**/api/gcp/resources?*", {"project": "test-project", "resources": gcp}),
                               ("**/api/gcp/leftovers?*", [])):
             page.route(pattern, answer(body))
+        # what a listing says about a key: the kind named, and the warning shown in its row and described on Open
+        aws[0].update(encrypted=True, warning="encrypted at rest with KMS key test-key: EBS decrypts it as it is read")
+        gcp[0].update(encrypted=True, customer_key="supplied", warning="encrypted with a customer-supplied key (CSEK)")
+        gcp[1].update(encrypted=True, customer_key="managed", warning="encrypted with the customer's Cloud KMS key k")
+        gcp[2].update(encrypted=True, customer_key="unknown", warning=None)
+        for panel, rows in (("AWS", aws[:1]), ("Google Cloud", gcp)):
+            page.get_by_role("button", name=panel, exact=True).first.click()
+            nav = page.get_by_role("navigation", name=panel, exact=True)
+            nav.get_by_role("searchbox").wait_for(timeout=20000)
+            for r in rows:
+                row = nav.locator(".azure-row").filter(has=page.get_by_text(re.compile(rf"^{r['name']}(\s|$)")))
+                meta = row.locator(".meta").inner_text()
+                if panel == "Google Cloud":
+                    kind = {"managed": "customer-managed key", "supplied": "customer-supplied key",
+                            "unknown": "customer's key, kind not known"}[r["customer_key"]]
+                    self.record("cloud_search", f"{panel}: {r['name']}'s key is named {kind!r}", kind in meta, meta)
+                said = row.get_by_role("button", name="Open…").evaluate(
+                    "b => (b.getAttribute('aria-describedby') && document.getElementById(b.getAttribute('aria-describedby'))"
+                    "?.textContent) || ''")
+                want = f"⚠ {r['warning']}" if r["warning"] else ""
+                shown = row.locator(".warn").all_inner_texts()
+                self.record("cloud_search", f"{panel}: {r['name']}'s warning is in its row and described on Open",
+                            said == want and shown == ([want] if want else []), f"{said!r} {shown}")
+            self.shot(page, f"cloud-keys-{panel.lower().replace(' ', '-')}")
         for panel, typed, left, total in (("AWS", "SERVER", ["web-server-backup (snap-0aaa1111)"], 3),
                                           ("AWS", "0bbb", ["db-data (vol-0bbb2222)"], 3),
                                           ("Azure", "FINANCE", ["Finance-OS-disk", "finance-snap-0412"], 3),
@@ -2111,7 +2220,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
@@ -2167,7 +2276,8 @@ class Sweep:
                     w, h = int(width * scale), int(height * scale)
                     cells = "".join(f'<div style="float:left;width:{w}px"><p style="height:30px;margin:0;font:14px/30px '
                                     f'sans-serif;color:red">{escape(f.name)}</p><img src="{f.as_uri()}" '
-                                    f'style="display:block;width:{w}px;height:{h}px"></div>' for f in four)
+                                    f'style="display:block;width:{w}px;height:{h}px;object-fit:contain;'
+                                    f'object-position:top left"></div>' for f in four)
                     layout.write_text(f'<!doctype html><meta charset="utf-8"><body style="margin:0">{cells}',
                                       encoding="utf-8")
                     page.set_viewport_size({"width": across * w, "height": down * (h + 30)})

@@ -5,6 +5,129 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted FAT folders and fills outside the partitions (2026-12-23)
+
+- **Added:** `fat-orphans` lists folders left by an earlier format whose geometry is not known (`unplaced@BYTE`), with
+  their names, sizes and times; nothing is read by the cluster numbers they hold. Feature `fat-orphans-unplaced`.
+- **Added:** `fat-orphans` says whether a recovered JPEG, PNG, GIF, PDF or ZIP ends as its type does (`end_check`).
+  Feature `fat-orphans-end-check`.
+- **Added:** `check-disk` counts a fill's patterns sector by sector and gives their runs, and says where a region lies
+  in a FAT or exFAT file system that the partition table does not list (`placed`). Feature `check-disk-placed`.
+- **Changed:** `owner` gives a note shared by several rows whole in the first of them, and says when a byte is in the
+  data of more than one live file.
+
+### Damaged disk images, partition tables and logs (2026-12-23)
+
+Disk images were compared with qemu, hdiutil and mmls, and parsers were given crafted files.
+
+- **Fixed, can hide evidence:** a disk with a hybrid MBR lists its GPT partitions again. A GPT whose first copy is
+  damaged or wiped is read from its backup, and `info` says so; one entry at an impossible place no longer stops the
+  disk from being listed. Feature `gpt-backup`.
+- **Fixed, can affect results:** damaged VHD, VHDX, qcow2, VDI and DMG images give an error where parts of the disk
+  read as zeros or as older data. A dynamic VHD cut at its end still opens, and a split set with a middle part missing
+  says so.
+- **Added:** `check-disk` reports data in unused GPT entries and after the GPT header, and entries of a damaged copy
+  that differ. `raw:PATH` opens a local image file's own bytes. Feature `raw-source`.
+- **Fixed, can hide evidence:** a cut or damaged macOS unified log gives every event that can still be read (it could
+  give none), and says where the damage is. An event log record that cannot be decoded no longer takes the rest of its
+  64 KiB chunk with it, only the records that need its template or names.
+- **Fixed:** deleted text in an Outlook Express `.dbx` is found however many blocks come before it. Crafted `.dbx`,
+  `.pst`, unified log and XFS log files no longer take minutes, hours or gigabytes of memory.
+
+### A ZIP near the end of a disk no longer hides its file system (2026-12-23)
+
+- **Fixed, can hide evidence:** when a disk or volume image without a partition table (a USB stick's, a single
+  volume's) had a ZIP or an Office document in its last 64 KiB, every earlier build showed only that archive and not
+  the file system. Both are listed now: the volume as it is, and the ZIP as `0:zip`. **Open such images again if one
+  showed only "zip archive".** An index built from the ZIP is not reused. Feature `zip-beside-volume`.
+- **Fixed:** a disk whose last file is a DMG or a VHD opens as the disk it is: it was refused, or read at the VHD's size.
+  Amiga and Commodore disk images with a ZIP near their end open as what they are.
+- **Changed:** a damaged NTFS, FAT, ext, XFS or HFS+ volume beside such a ZIP is named, though it cannot be read.
+
+### systemd's journal (2026-12-23)
+
+- **Added:** `cdexp systemd-journal` lists the entries of `/var/log/journal` and `/run/log/journal`: UTC time, monotonic
+  time and boot, host, unit, sender, priority and message, by unit, text and time range. Files not closed properly or
+  cut short are read as far as they go, and entries no list in the file leads to are marked (`listed` false). Compared
+  with `journalctl` on 100 files (3.9 million entries, 97 million fields): all the same. Feature `systemd-journal`.
+- **Changed:** `system`'s note on a journald-only Linux root names `systemd-journal`.
+
+### The GUI in narrow windows (2026-12-23)
+
+- **Changed:** in a window under 1000 CSS pixels wide, one pane shows at a time, so 400% zoom is usable (WCAG 2.2,
+  1.4.10). Feature `narrow-panes`.
+- **Fixed:** dates, kinds and the Deleted flag are no longer cut off under wider text spacing (WCAG 2.2, 1.4.12).
+- **Added:** the Google Cloud view names whose key encrypts a disk, and it and the AWS view show what reading an
+  encrypted disk or snapshot takes. Feature `gui-cloud-key-warnings`.
+
+### NTFS and ReFS, checked against Windows itself (2026-12-23)
+
+Eight images Windows 11 made (NTFS on VHD and VHDX, a differencing disk, a ReFS Dev Drive), compared with Windows' own
+view of each: every stream of every live NTFS file has the same content, and every USN record Windows lists is in
+`journal`. Two faults found:
+
+- **Fixed, can affect results:** ReFS files created after the last checkpoint (listed under `/$LogOnly`) have the size
+  and the latest times the volume's log gives. A file whose data is not kept in its record showed 0 bytes, and times
+  could be those of its creation.
+- **Fixed, can affect results:** `logfile` keeps a folder's long name in the paths below it on volumes with 8.3 names:
+  it showed `/COMPRE~1/...` for `/compressed/...`. The row that adds the 8.3 name still shows it.
+
+### APFS and ZFS at an offset, encrypted ones too (2026-12-23)
+
+- **Added:** an APFS container or a ZFS pool the partition table does not list opens with its volumes:
+  `at:OFFSET[:SIZE]:apfsN` and `at:OFFSET[:SIZE]:zfsID` (`@snapN` and `@txgN` too), unlocked as a listed one's are.
+  `cdexp info DISK -v at:OFFSET` lists them, and so does the API's volume `metadata` (`volumes`). Feature
+  `volume-at-containers`.
+- **Changed:** an APFS container whose volumes cannot be listed (a failed checksum), or that is longer than its
+  partition, says so.
+- **Fixed, API:** a locked volume at an offset answers 423 `locked` (was 404 `no_volume`); a listed ZFS dataset's
+  `LABEL@txgN` opens (was 404); a merged Mac volume (`apfsN+apfsM`) is unlocked by its own label.
+
+### logins and packages, checked against Linux's own tools (2026-12-23)
+
+- **Fixed, can affect results:** `logins`, `system` and `text-logs` read the login records of 64-bit ARM Linux (400-byte
+  `utmp`, 296-byte `lastlog`). Every earlier build misread them without a warning: on one real `wtmp` of 703 records,
+  607 came out empty. **Read `wtmp`, `btmp` and `lastlog` of ARM64 systems again.** RISC-V and LoongArch are taken to
+  use the same records; that has not been checked. Feature `logins-arm64`.
+- **Fixed, can affect results:** `packages` keeps each architecture's own state (removing `libc6:i386` made
+  `libc6:amd64` read as not installed) and counts packages with pending triggers as installed. A form feed inside a
+  field of dpkg's status can no longer forge another field. Feature `packages-per-arch`.
+- **Added:** `packages` reads what an interrupted dpkg left in `/var/lib/dpkg/updates` (feature
+  `packages-dpkg-updates`), lists packages that disappeared, notes apt runs that ended with an error, reads apt history
+  lines up to 4 MiB, and counts lines it cannot read.
+
+### Google Cloud: commands take turns (2026-12-23)
+
+- **Fixed:** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, in terminals and the GUI, so a
+  reader, its disk or the firewall rule is no longer deleted under another command that is opening a disk. A second
+  command says that it is waiting. Two computers in one project are not covered. Tested with a stand-in for Google
+  Cloud. Feature `gcp-readers-lock`.
+- **Fixed:** a reader whose `gcp close` was cut short is not shared by the next `gcp open`.
+
+### QNX and CramFS: deleted names, and more images read (2026-12-23)
+
+- **Fixed, can affect results:** a deleted QNX6 file's note said that its blocks are free when the bitmap did not cover
+  them; it now says that this is not known.
+- **Added:** a deleted QNX4 file says how many of its blocks are in use again, from `/.bitmap`. A name left in a cleared
+  QNX6 directory slot is listed as deleted, by name alone (feature `qnx-deleted-names`).
+- **Added:** CramFS images with direct block pointers, and blocks that are XZ streams, are read. Tried only on images the
+  tests make.
+
+### check-image: a sample, and resuming it (2026-12-23)
+
+- **Added:** `check-image --sample PERCENT [--seed N]` checks the chunk checksums of a chosen share of an E01, Ex01 or
+  block-hashed AFF4 image. It is a sample, never a verification: no whole-image hash is computed and `verified` is
+  false. `--resume` continues an interrupted sample, and refuses a changed image. The GUI's API takes `sample`, `seed`
+  and `resume`. Feature `check-image-sample`.
+
+### AWS and Google Cloud: what an encrypted disk needs to be read (2026-12-23)
+
+- **Added:** `aws disks` and `gcp disks` say what an encrypted disk or snapshot needs before it can be read. `aws open`
+  names a snapshot's KMS key and, when the key is refused, the way on. `gcp open` refuses a disk or snapshot under a
+  customer-supplied key before creating anything, and warns for a Cloud KMS key. Tested on made-up answers only, not on
+  a live cloud. Feature `cloud-key-notes`.
+- **Fixed:** `aws open` no longer waits five minutes for a key that is not found.
+
 ### usb: Windows XP's `setupapi.log` (2026-12-23)
 
 - **Added:** where there is no `setupapi.dev.log`, `usb` reads Windows XP's `setupapi.log`:

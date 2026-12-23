@@ -706,3 +706,128 @@ def test_cp_says_a_named_entrys_notes_once(env, windows, tmp_path, capsysbinary)
     err = capsysbinary.readouterr().err.decode()
     assert err.count("not in the index") == 1, err
     assert (tmp_path / "out").is_dir()
+
+
+def _slot(name: bytes, cluster: int, attributes: int = 0x10, size: int = 0) -> bytes:
+    raw = bytearray(32)
+    raw[0:11], raw[11] = name, attributes
+    struct.pack_into("<H", raw, 14, 0x6000)                             # 12:00:00
+    struct.pack_into("<HHHH", raw, 16, 0x5A21, 0x5A21, cluster >> 16, 0x6000)
+    struct.pack_into("<HHI", raw, 24, 0x5A21, cluster & 0xFFFF, size)
+    return bytes(raw)
+
+
+def test_a_directory_of_another_geometry_is_listed_and_nothing_read_by_it(env, windows, tmp_path, capsysbinary):
+    """The MCP server's round r1225 (rm#2): a free cluster began with "." naming cluster 11492 while lying at the
+    current format's cluster 45007, and fat-orphans passed it over. It is a directory of an earlier geometry: listed
+    by name and time, with nothing read by the cluster numbers it records."""
+    import argparse
+    import shutil
+
+    image = tmp_path / "foreign.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    assert getattr(fs.fat, "bits_per_entry", 0) < 28
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 30]
+    foreign, data_cluster, odd = free[0], free[1], free[2]
+    at, data_at = fatdeleted.cluster_offset(fs, foreign), fatdeleted.cluster_offset(fs, data_cluster)
+    size = fs.cluster_size
+    session.close()
+    # an 8.3 file whose recorded cluster is a free one here, holding bytes that are not its own
+    directory = (_slot(b".          ", 11492) + _slot(b"..         ", 7)
+                 + _slot(b"\xe5ECRET  TXT", data_cluster, 0x20, 100) + _slot(b"OLD     DIR", 11500) + bytes(32))
+    with open(image, "r+b") as f:
+        f.seek(base + at)
+        f.write(directory.ljust(size, b"\0"))
+        f.seek(base + data_at)
+        f.write(b"NOT ITS CONTENTS " * 10)
+        f.seek(base + fatdeleted.cluster_offset(fs, odd))          # "." and ".." alone in name: not a directory
+        f.write(_slot(b".          ", 99) + _slot(b"..         ", 0, size=5))
+
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    out = capsysbinary.readouterr()
+    rows = [json.loads(line) for line in out.out.decode().splitlines()]
+    listed = [r for r in rows if r["directory"].startswith("unplaced@")]
+    assert [r["directory"] for r in listed] == [f"unplaced@{at}"] * 3          # the odd cluster is not one
+    folder, secret, old = listed
+    assert folder["first_cluster"] == 11492 and folder["data_offset"] == at and folder["size"] is None
+    assert "fits no known FAT geometry" in folder["contents"] and "cluster 11492" in folder["contents"]
+    assert folder["created"].startswith("2025-01-01T12:00:00")
+    assert secret["name"] == "?ECRET.TXT" and secret["size"] == 100 and secret["first_cluster"] == data_cluster
+    assert secret["sha256"] is None and secret["data_runs"] is None and secret["data_offset"] is None
+    assert "cannot be told" in secret["contents"] and old["kind"] == "dir"
+    err = out.err.decode()
+    assert "1 more free cluster(s) begin with directory entries" in err and "no known FAT geometry" in err
+
+    # the same through the entry's offset: decoded, and its contents refused rather than read as this volume's
+    entry_at = str(secret["entry_offset"])
+    cli.main(["stat", str(image), f"@{entry_at}"])
+    said = capsysbinary.readouterr().out.decode()
+    assert "not this volume's" in said and "fits no known geometry" in said
+    with pytest.raises(SystemExit):
+        cli.main(["cat", str(image), f"@{entry_at}"])
+    refused = capsysbinary.readouterr()
+    assert b"NOT ITS" not in refused.out and b"fits no known geometry" in refused.err
+
+
+def test_a_directory_of_another_geometry_is_capped_and_fat16s_high_word_ignored(env, windows, tmp_path,
+                                                                                capsysbinary, monkeypatch):
+    import argparse
+    import shutil
+
+    image = tmp_path / "many.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 30][:4]
+    places = [fatdeleted.cluster_offset(fs, c) for c in free]
+    session.close()
+    with open(image, "r+b") as f:
+        for at in places[:3]:
+            f.seek(base + at)
+            f.write((_slot(b".          ", 9999) + _slot(b"..         ", 0)).ljust(512, b"\0"))
+        # this volume's own orphan, with something in FAT16's reserved high word: its low word names it
+        f.seek(base + places[3])
+        f.write((_slot(b".          ", free[3] | 0x10000) + _slot(b"..         ", 0)).ljust(512, b"\0"))
+    monkeypatch.setattr(fatdeleted, "MAX_UNPLACED", 2)
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    out = capsysbinary.readouterr()
+    rows = [json.loads(line) for line in out.out.decode().splitlines()]
+    assert len([r for r in rows if r["directory"].startswith("unplaced@")]) == 2
+    assert any(r["directory"] == f"orphan@{free[3]}" for r in rows)
+    err = out.err.decode()
+    assert "3 more free cluster(s)" in err and "the first 2 are listed, 1 are not" in err
+
+
+def test_each_recovered_files_end_is_checked_against_its_type(env, windows, tmp_path, capsysbinary):
+    """The MCP server's round r1225: a recovered file is read as one run of its recorded size, an assumption; whether
+    that run ends as the file's type ends says something of it."""
+    import argparse
+    import shutil
+
+    image = tmp_path / "ends.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 30][:4]
+    places = [fatdeleted.cluster_offset(fs, c) for c in free]
+    session.close()
+    good = b"\xff\xd8\xff\xe0" + b"x" * 90 + b"\xff\xd9"
+    cut = b"\xff\xd8\xff\xe0" + b"x" * 92
+    entries = (_slot(b".          ", free[0]) + _slot(b"..         ", 0)
+               + _slot(b"\xe5OOD    JPG", free[1], 0x20, len(good)) + _slot(b"\xe5UT     JPG", free[2], 0x20, len(cut))
+               + _slot(b"\xe5OTES   TXT", free[3], 0x20, 5))
+    with open(image, "r+b") as f:
+        for at, data in zip(places, (entries, good, cut, b"notes")):
+            f.seek(base + at)
+            f.write(data.ljust(512, b"\0"))
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    out = capsysbinary.readouterr()
+    ends = {r["name"]: r["end_check"] for r in map(json.loads, out.out.decode().splitlines())
+            if r["directory"] == f"orphan@{free[0]}" and r["name"]}
+    assert ends == {"?OOD.JPG": "ends as a JPEG should: its FF D9 end marker is at its end",
+                    "?UT.JPG": "does not end as a JPEG should: no FF D9 end marker at its end, nor anywhere in its "
+                               "last 96 bytes",
+                    "?OTES.TXT": "not checked: no end mark is checked for this type"}, ends
+    assert "end_check: whether a readable file's bytes" in out.err.decode()

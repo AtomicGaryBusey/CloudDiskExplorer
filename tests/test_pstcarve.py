@@ -525,3 +525,50 @@ def test_carved_messages_with_odd_senders_or_no_times_are_neither_lost_nor_merge
     assert [m["offset"] for m in pstcarve.unaccounted([a], live)] == [100]
     timed = {"subject": "Hi", "created": 5, "submitted": None, "offset": 300}
     assert pstcarve.unaccounted([timed], [{"subject": "Hi", "created": 5, "submitted": None}]) == []
+
+
+def _shared_value_store(messages, properties, last):
+    """`messages` messages whose `properties` properties all name one value of 4 blocks and then the block `last`."""
+    base = {0x001A: (pstcarve.PT_STRING, "IPM.Note"), 0x0039: (pstcarve.PT_TIME, FT)}
+    base.update({0x7000 + i: (pstcarve.PT_INT32, 0x847F) for i in range(properties)})
+    blocks = [(0x10000 + 4 * k, bytes(4000)) for k in range(4)]
+    names = [0x10000 + 4 * k for k in range(4)] + [last]
+    blocks.append((0x20002, bytes([1, 1]) + struct.pack("<HI", 5, 16001) + struct.pack("<5Q", *names)))
+    for i in range(messages):
+        raw = property_block({**base, 0x0037: (pstcarve.PT_STRING, f"m{i}")})
+        blocks.append((0x30000 + 4 * i, raw.replace(struct.pack("<HI", pstcarve.PT_INT32, 0x847F),
+                                                    struct.pack("<HI", pstcarve.PT_BINARY, 0x847F))))
+    blocks.append((0x20006, sl_block([(0x847F, 0x20002)])))
+    entries = [(0x2015E4 + 32 * i, 0x30000 + 4 * i, 0x20006, 0x21C2) for i in range(messages)]
+    return pst23(blocks, [node_page_23(entries)])
+
+
+def test_a_value_with_a_missing_block_is_not_read_again_for_each_property(monkeypatch):
+    """A value whose last block is gone was read whole, and dropped, for each property naming it, and never counted:
+    15 messages of 200 properties took 23 s, and more made it run without end."""
+    calls = []
+    real = pstcarve.Store.block
+    monkeypatch.setattr(pstcarve.Store, "block", lambda self, bid: calls.append(bid) or real(self, bid))
+    notes = []
+    found = pstcarve.read(_shared_value_store(3, 40, 0xDEAD0), notes)
+    assert len(found) == 3 and not any("not read: past" in n for n in notes)
+    assert calls.count(0x20002) == 1 and not calls.count(0x10000)
+    # and one whose last block is there but cannot be read: tried once, and counted
+    monkeypatch.setattr(pstcarve.Store, "block", lambda self, bid: None if bid == 0x1000C else
+                        calls.append(bid) or real(self, bid))
+    calls.clear()
+    stores = []
+    init = pstcarve.Store.__init__
+    monkeypatch.setattr(pstcarve.Store, "__init__", lambda self, *a: stores.append(self) or init(self, *a))
+    assert len(pstcarve.read(_shared_value_store(3, 40, 0x10000), [])) == 3
+    assert calls.count(0x10000) == 1 and stores[0].values >= 12000
+
+
+def test_a_spent_budget_of_values_is_said(monkeypatch):
+    """A message whose body was not read for the budget said "not recovered", as an overwritten one does."""
+    notes = []
+    pstcarve.read(_shared_value_store(2, 40, 0x10000), notes)
+    assert not any("may be in the file" in n for n in notes)
+    monkeypatch.setattr(pstcarve, "MAX_TOTAL_VALUES", 50_000)
+    pstcarve.read(_shared_value_store(2, 40, 0x10000), notes)
+    assert any("not read: past the most read of a store" in n and "may be in the file" in n for n in notes)

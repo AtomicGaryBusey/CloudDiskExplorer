@@ -214,15 +214,181 @@ def test_a_listing_past_its_row_cap_still_gives_its_summary(tmp_path, monkeypatc
     assert any("more than 3 rows" in n for n in result.notes)
 
 
-def test_an_apt_history_line_past_the_cap_is_said_not_skipped():
+def test_an_apt_history_line_past_the_cap_is_said_not_skipped(monkeypatch):
     """The engineering review's D-433 (2026-12-15), a third part: apt_history skipped a line over MAX_APT_FIELD without
     a word, the packages it named missing from the listing. It is a row of its own now, saying so."""
     from cdexp import packages
 
     long_list = ", ".join(f"pkg{n}:amd64 (1.0)" for n in range(5000))
+    monkeypatch.setattr(packages, "MAX_APT_FIELD", 64 << 10)
     text = f"Start-Date: 2026-01-02  03:04:05\nCommandline: apt install many\nInstall: {long_list}\n"
     assert len(long_list) > packages.MAX_APT_FIELD
     rows = list(packages.apt_history(text, None, set()))
     said = [r for r in rows if r["action"] == "not read"]
     assert len(said) == 1 and "Install:" in said[0]["note"] and "not listed" in said[0]["note"], rows[:2]
     assert said[0]["commandline"] == "apt install many"
+
+
+def test_a_dpkg_stanza_is_read_as_dpkg_reads_it():
+    """Each shape as dpkg-query 1.22.6 reads it (tests/test_linux_tools.py compares them): cdexp asked for ": ", split
+    at every line end Python knows, and joined stanzas parted by CR LF, so packages were missing or had a forged
+    Status."""
+    hostile = "Package: a\nMaintainer: x{}Status: deinstall ok config-files\nStatus: install ok installed\nVersion: 1\n"
+    for end in ("\f", "\v", "\x1c", "\x85", "\u2028", "\r"):
+        assert list(packages.dpkg_status(hostile.format(end))) == [("a", None, "1", "install ok installed")], repr(end)
+    text = ("package:lower\nSTATUS:install   ok installed\narchitecture:all\nversion:\t3 \nDescription: d\n \n more\n"
+            "Homepage: h\n\n\n\nPackage: b\r\nStatus: hold ok installed\r\n\r\nPackage: c\nno colon\nVersion: 2")
+    assert list(packages.dpkg_status(text)) == [("lower", "all", "3", "install ok installed"),
+                                                ("b", None, None, "hold ok installed"), ("c", None, "2", None)]
+    assert list(packages.dpkg_status("")) == list(packages.dpkg_status("\n\n: x\n\0\nPackage:\n")) == []
+
+
+def test_a_package_with_triggers_to_run_is_installed(tmp_path, monkeypatch):
+    """dpkg's triggers-pending and triggers-awaited packages are unpacked and configured (`dpkg -l`: it, iW). They
+    were "listed", with installed_now false, and a "state now" row said they are not installed."""
+    status = "".join(f"Package: {name}\nStatus: install ok {state}\nArchitecture: all\nVersion: 2\n\n" for name, state in (
+        ("a", "installed"), ("nginx", "triggers-pending"), ("c", "triggers-awaited"), ("d", "half-configured")))
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": status.encode(), "/etc/timezone": b"UTC\n", "/var/log/dpkg.log": "".join(
+            f"2026-01-02 03:04:05 install {n}:all <none> 2\n" for n in ("a", "nginx", "c", "d")).encode()})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["package"], r["action"], r["installed_now"]) for r in rows if r["status"]] == [
+        ("a", "installed now", True), ("nginx", "installed now", True), ("c", "installed now", True),
+        ("d", "listed (install ok half-configured)", False), ("d", "state now: install ok half-configured", False)]
+    assert result.summary["not_installed_now"] == 1
+    assert any("left part-installed" in n for n in result.notes)
+    # the web server's package too, for `webapps`
+    from cdexp import webapps
+    found, _notes = webapps.find(session.volume, None, session.index)
+    assert [(r["application"], r["version"]) for r in found] == [("nginx", "2")]
+
+
+def test_each_architecture_of_a_package_has_its_own_state(tmp_path, monkeypatch):
+    """Multi-Arch packages have one stanza per architecture: the last one's Status was taken for all of them, so with
+    libc6:i386 removed, libc6:amd64 read as not installed now (or the removed one as installed)."""
+    def stanza(name, arch, status):
+        return f"Package: {name}\nStatus: {status}\nArchitecture: {arch}\nVersion: 2\n\n"
+
+    status = (stanza("libc6", "amd64", "install ok installed") + stanza("libc6", "i386", "deinstall ok config-files")
+              + stanza("nginx", "amd64", "install ok installed") + stanza("nginx", "i386", "deinstall ok config-files")
+              + stanza("data", "all", "install ok installed"))
+    log = "".join(f"2026-01-02 03:04:{n:02} {line}\n" for n, line in enumerate((
+        "install libc6:amd64 <none> 2", "install libc6:i386 <none> 2", "install data:all <none> 2",
+        "install gone:all <none> 2", "install zlib:amd64 <none> 2", "install zlib:i386 <none> 2",
+        "remove zlib:i386 2 <none>", "install libc6 <none> 1")))
+    apt = "Start-Date: 2026-01-02  03:04:01\nInstall: data:amd64 (2), gone:amd64 (2)\n"
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": status.encode(), "/etc/timezone": b"UTC\n", "/var/log/dpkg.log": log.encode(),
+        "/var/log/apt/history.log": apt.encode()})
+    rows = list(ops.run_packages(session, types.SimpleNamespace(), lambda m: None).rows)
+    now = {(r["package"], r["arch"], r["installed_now"]) for r in rows if r["source"].startswith("/var/log")}
+    assert now == {("libc6", "amd64", True), ("libc6", "i386", False), ("libc6", None, True), ("data", "all", True),
+                   ("data", "amd64", True), ("gone", "all", False), ("gone", "amd64", False), ("zlib", "amd64", False),
+                   ("zlib", "i386", False)}
+    state = [(r["package"], r["arch"], r["note"].split(" (")[0]) for r in rows if r["action"].startswith("state now")]
+    assert state == [("gone", "all", "the logs' last record of it: install"),
+                     ("libc6", "i386", "the logs' last record of it: install"),
+                     ("zlib", "amd64", "the logs' last record of it: install"),
+                     ("zlib", "i386", "the logs' last record of it: remove")]
+    from cdexp import webapps
+    found, _notes = webapps.find(session.volume, None, session.index)
+    assert [r["application"] for r in found] == ["nginx"]
+
+
+def _stanza(name, status="install ok installed", arch="amd64", version="1", more=""):
+    return f"Package: {name}\nStatus: {status}\nArchitecture: {arch}\nVersion: {version}\n{more}\n"
+
+
+def test_what_an_interrupted_dpkg_left_in_its_journal(tmp_path, monkeypatch):
+    """/var/lib/dpkg/updates holds each change until dpkg merges them into status: status alone gave the state before
+    the interrupted run. dpkg-query 1.22.6 reads these files as asserted here."""
+    same = "Multi-Arch: same\n"
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": (_stanza("nginx") + _stanza("m", more=same) + _stanza("cross")
+                                 + _stanza("still")).encode(),
+        "/var/lib/dpkg/updates/0000": _stanza("nginx", "install ok half-installed", version="2").encode(),
+        "/var/lib/dpkg/updates/0001": _stanza("nginx", "deinstall ok config-files", version="2").encode(),
+        "/var/lib/dpkg/updates/0002": _stanza("m", arch="i386", more=same).encode(),
+        "/var/lib/dpkg/updates/0003": _stanza("cross", arch="i386", version="3").encode(),
+        "/var/lib/dpkg/updates/0004": _stanza("apache2").encode(),
+        "/var/lib/dpkg/updates/tmp.i": _stanza("unfinished").encode()})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["package"], r["arch"], r["version"], r["status"], r["source"].rpartition("/")[2]) for r in rows] == [
+        ("nginx", "amd64", "2", "deinstall ok config-files", "0001"), ("m", "amd64", "1", "install ok installed", "status"),
+        ("m", "i386", "1", "install ok installed", "0002"), ("cross", "i386", "3", "install ok installed", "0003"),
+        ("still", "amd64", "1", "install ok installed", "status"),
+        ("apache2", "amd64", "1", "install ok installed", "0004")]
+    assert rows[0]["installed_now"] is False and rows[0]["note"].endswith(
+        "which says install ok installed, version 1"), rows[0]["note"]
+    assert rows[-1]["note"].endswith("which says nothing of it") and rows[1]["note"] is None
+    assert any("5 change(s) an interrupted dpkg left" in n for n in result.notes)
+    from cdexp import webapps
+    found, _notes = webapps.find(session.volume, None, session.index)
+    assert [r["application"] for r in found] == ["apache2"]
+
+
+def test_hostile_journal_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(packages, "MAX_UPDATE", 100)
+    monkeypatch.setattr(packages, "MAX_UPDATES", 3)
+    contents = {"/var/lib/dpkg/status": _stanza("a").encode(), "/var/lib/dpkg/updates/0000": b"\xff\0" * 20,
+                "/var/lib/dpkg/updates/0001": b"P" * 101, "/var/lib/dpkg/updates/0002": b"Package: b\nStatus",
+                "/var/lib/dpkg/updates/0003": _stanza("c").encode()}
+    result = ops.run_packages(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(), lambda m: None)
+    assert [(r["package"], r["action"]) for r in result.rows] == [("a", "installed now"), ("b", "listed (None)")]
+    assert any("0001: not read: 101 bytes" in n for n in result.notes)
+    assert any("4 files; the first 3 read" in n for n in result.notes)
+
+
+def test_the_journal_files_are_bounded_together(tmp_path, monkeypatch):
+    size = len(_stanza("b"))
+    monkeypatch.setattr(packages, "MAX_UPDATES_BYTES", 2 * size)
+    contents = {"/var/lib/dpkg/status": _stanza("a").encode(),
+                **{f"/var/lib/dpkg/updates/000{n}": _stanza(p).encode() for n, p in enumerate("bcd")}}
+    result = ops.run_packages(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(), lambda m: None)
+    assert [r["package"] for r in result.rows] == ["a", "b", "c"]
+    assert any(f"more than {2 * size} bytes in all: /var/lib/dpkg/updates/0002 and later" in n for n in result.notes)
+
+
+def test_dpkgs_log_its_disappearances_and_what_is_not_read(tmp_path, monkeypatch):
+    """The lines dpkg 1.22.6 wrote as a package took over all of another's files. "disappear" is how that other one
+    left the system: it was not listed. A line cut short or damaged was skipped without a word."""
+    log = (b"2026-12-23 12:44:51 startup archives install\n2026-12-23 12:44:51 install eater:all <none> 5\n"
+           b"2026-12-23 12:44:52 disappear a:all 1 <none>\n2026-12-23 12:44:52 status not-installed a:all <none>\n"
+           b"2026-12-23 12:44:53 remove b:all\n2026-12-23 12:44:53 install c:all <none> " + b"9" * 5000 + b"\n"
+           b"2026-12-23 12:4\n\n2026-12-23 12:44:54 install d:all <none> 1\x0c2026-12-23 12:44:55 install e:all <none> 1\n")
+    session = _session(tmp_path, monkeypatch, {"/var/log/dpkg.log": log, "/etc/timezone": b"UTC\n"})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = [(r["action"], r["package"], r["old_version"], r["version"], r["time"]) for r in result.rows]
+    assert rows == [("install", "eater", None, "5", "2026-12-23T12:44:51Z"),
+                    ("disappear", "a", "1", None, "2026-12-23T12:44:52Z")]
+    assert "/var/log/dpkg.log: 4 line(s) not in dpkg's form, not read (the first is line 5)" in result.notes
+    assert result.summary["problems"] == 1
+
+
+def test_apts_failed_cut_short_and_disappeared_runs():
+    """An apt run that ended with an Error listed its packages as any other; a run a crash cut short, with no empty
+    line after it, gave the next one its Requested-By; a name not in apt's form was skipped without a word."""
+    text = ("\nStart-Date: 2026-01-02  03:04:05\nCommandline: apt install a\x0cInstall: forged:all (1)\n"
+            "Requested-By: alice (1000)\nInstall: a:all (1), b:amd64 (2, automatic)\n"
+            "Error: Sub-process /usr/bin/dpkg returned an error code (1)\nEnd-Date: 2026-01-02  03:04:06\n"
+            "\nStart-Date: 2026-01-02  04:00:00\nRequested-By: bob (1001)\nInstall: c:all (1), d:al\n"
+            "Start-Date: 2026-01-02  05:00:00\nDisappeared: e, f:all (3), g h\nUpgrade: i:all (1, 2)\n")
+    rows = list(packages.apt_history(text, None, set(), told := []))
+    failed = "apt ended this run with an error: Sub-process /usr/bin/dpkg returned an error code (1)"
+    assert [(r["action"], r["package"], r["old_version"], r["version"], r["requested_by"], r["note"]) for r in rows] == [
+        ("install", "a", None, "1", "alice (1000)", failed),
+        ("install", "b", None, "2", "alice (1000)", "installed as a dependency (automatic); " + failed),
+        ("install", "c", None, "1", "bob (1001)", None), ("disappeared", "e", None, None, None, None),
+        ("disappeared", "f", None, "3", None, None), ("upgrade", "i", "1", "2", None, None)]
+    assert told == ["2 package name(s) not in apt's form, not read"]
+    assert rows[-1]["time_local"] == "2026-01-02T05:00:00"
+
+
+def test_a_release_upgrades_long_list_is_read():
+    """A real apt history had a line of 85,221 characters: over the 65,536 read, so none of its packages was listed."""
+    names = ", ".join(f"package-{n}:amd64 (1.2.3-4ubuntu{n}, 1.2.4-1ubuntu{n})" for n in range(5000))
+    rows = list(packages.apt_history(f"Start-Date: 2026-01-02  03:04:05\nUpgrade: {names}\n", None, set(), told := []))
+    assert len(names) > 200_000 and len(rows) == 5000 and told == []
+    assert (rows[-1]["package"], rows[-1]["version"]) == ("package-4999", "1.2.4-1ubuntu4999")

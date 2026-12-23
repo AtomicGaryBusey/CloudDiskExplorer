@@ -239,11 +239,18 @@ export function AwsPanel({
                         size="small"
                         icon={<Open16Regular />}
                         disabled={r.kind === "snapshot" && r.state !== "completed"}
+                        aria-describedby={r.warning ? `aws-warn-${r.id}` : undefined}
                         onClick={() => setDialog({ kind: "open", resource: r })}
                       >
                         Open…
                       </Button>
                     </span>
+                    {r.warning && (
+                      <span className="warn" id={`aws-warn-${r.id}`}>
+                        <span aria-hidden="true">⚠ </span>
+                        {r.warning}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

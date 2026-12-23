@@ -42,6 +42,23 @@ def make_source(snapshot: str, region: str | None, profile: str | None) -> str:
     return f"{SCHEME}{snapshot}" + (f"?{query}" if query else "")
 
 
+# the `Reason` EBS gives (its API model's own values) when what refused is the snapshot's key, not EBS itself
+_KEY_REASONS = ("DEPENDENCY_ACCESS_DENIED", "DEPENDENCY_RESOURCE_NOT_FOUND", "INVALID_CUSTOMER_KEY")
+
+
+def key_refusal(exc: BaseException) -> str | None:
+    """What to do next, when an EBS direct API error says the snapshot's KMS key could not be used; None for any other
+    error (one with no Reason included: a sign-in without ebs:ListSnapshotBlocks looks like that)."""
+    response = getattr(exc, "response", None)
+    reason = response.get("Reason") if isinstance(response, dict) else None
+    if reason not in _KEY_REASONS:
+        return None
+    return (f"EBS could not use the snapshot's KMS key ({reason}). The key has to be enabled, and its owner has to let "
+            f"this sign-in decrypt with it (kms:Decrypt). Or read a copy under a key you can use: a sign-in that can use "
+            f"the present key opens the snapshot with `cdexp aws open`, then runs `cdexp aws preserve NAME --kms-key "
+            f"KEY`, and shares the copy if it is in another account. Copying needs the present key too")
+
+
 def client(service: str, region: str | None, profile: str | None):
     try:
         import boto3
@@ -120,7 +137,9 @@ class EbsSnapshotDisk(RemoteDisk):
             return getattr(self.client, operation)(SnapshotId=self.snapshot, **kwargs)
         except Exception as exc:
             status = type(exc).__name__
-            raise RemoteError(f"EBS {operation} on {self.snapshot} failed: {exc}") from None
+            hint = key_refusal(exc)
+            raise RemoteError(f"EBS {operation} on {self.snapshot} failed: {exc}"
+                              + (f". {hint}" if hint else "")) from None
         finally:
             entry = {"t": time.time(), "method": operation, "status": status,
                      "seconds": round(time.perf_counter() - start, 4)}

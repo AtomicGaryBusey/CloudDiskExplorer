@@ -100,6 +100,38 @@ def run_fat_orphans(session, opts, log) -> Result:
             return known[cluster]
         return f"orphan@{cluster}" if cluster in orphans else f"cluster {cluster} (no directory found there)"
 
+    def unplaced_rows():
+        """The free clusters that hold a directory whose "." names another cluster: the directory and its entries,
+        listed by name and time, with nothing read by the cluster numbers they record."""
+        no_read = "not read: fits no known FAT geometry, so where its clusters are cannot be told"
+        for cluster, named, parent in stats.get("unplaced") or ():
+            start = fatdeleted.cluster_offset(fs, cluster)
+            here = f"/(unplaced directory at byte {start}: name lost)"
+            fs.fh.seek(start)
+            dot = fatdeleted.Deleted(fs, fs.fh.read(32), {"first_char": ".", "long_name": None,
+                                                          "long_name_status": "none", "first_char_status": "kept"},
+                                     start, False)
+            entries = fatdeleted.unplaced_entries(fs, cluster)
+            yield {**dict.fromkeys(ORPHAN_COLUMNS), "directory": f"unplaced@{start}",
+                   "parent": f"cluster {parent} of its own geometry", "name": "", "path": here, "kind": "dir",
+                   "first_cluster": named, "data_offset": start,
+                   "contents": f"fits no known FAT geometry: its \".\" entry names cluster {named}, and it lies at "
+                               f"this volume's cluster {cluster}; {len(entries)} entr"
+                               f"{'y' if len(entries) == 1 else 'ies'} listed from it, none of whose contents can be "
+                               f"placed",
+                   "name_from": "unrecoverable: no parent of it can be told; times from its own \".\" entry",
+                   "created": cli._time_local(_time(dot, "ctime")), "modified": cli._time_local(_time(dot, "mtime")),
+                   "accessed": cli._time_local(_time(dot, "atime")), "entry_offset": start}
+            for entry, offset in entries:
+                yield {**dict.fromkeys(ORPHAN_COLUMNS), "directory": f"unplaced@{start}",
+                       "parent": f"cluster {parent} of its own geometry", "name": entry.name,
+                       "path": f"{here}/{entry.name}", "kind": "dir" if entry.is_directory() else "file",
+                       "size": entry.size, "first_cluster": entry.candidates[0], "contents": no_read,
+                       "name_from": entry.recovery()["name_from"],
+                       "created": cli._time_local(_time(entry, "ctime")),
+                       "modified": cli._time_local(_time(entry, "mtime")),
+                       "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
+
     def rows():
         to_hash = None
         if hashing:         # what the files found hold, where their contents are readable: the bytes hashed below
@@ -107,7 +139,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                           if entry.cluster and entry.recovery()["contents"] == fatdeleted.READABLE)
         tick = _reading_progress(log, sum(len(entries) for _, _, entries in found), "entries of the directories found",
                                  to_hash)
-        done = 0
+        done, ends_wrong = 0, [0]
         tick(0, force=True)
         sizes = {c: len(entries) for c, _, entries in found}
 
@@ -135,6 +167,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 dot = dot_entry(cluster)
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "path": here,
                        "kind": "dir", "size": None, "file_type": None, "type_mismatch": None, "sha256": None,
+                       "end_check": None,
                        "data_runs": None, "unread_bytes": None, "first_cluster": cluster,
                        "data_offset": fatdeleted.cluster_offset(fs, cluster),
                        # pointing to its rows, as an entry's row does, with its folders counted (the MCP server's
@@ -156,9 +189,12 @@ def run_fat_orphans(session, opts, log) -> Result:
                 start = fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None
                 runs = [(start, entry.size)] if recovery["contents"] == fatdeleted.READABLE and start else []
                 kind, digest = {"file_type": None, "type_mismatch": None}, None
+                ends = None if entry.is_directory() else "not checked: contents not read"
                 if runs:   # read where the entry says, as one contiguous run (an assumption: see contents)
                     read, pieces = filetype.runs_reader(fs.fh, runs, entry.size)
                     kind = filetype.describe(entry.name, read, entry.size)
+                    ends = filetype.end_check(read, entry.size)
+                    ends_wrong[0] += ends.startswith("does not end")
                     if hashing:
                         sha = hashlib.sha256()
                         for data in pieces():
@@ -168,6 +204,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": entry.name,
                        "path": f"{here}/{entry.name}",
                        "kind": "dir" if entry.is_directory() else "file", "size": entry.size, **kind, "sha256": digest,
+                       "end_check": ends,
                        "data_runs": ";".join(f"{o}+{n}" for o, n in runs) or None,
                        "unread_bytes": unread_in_runs(session, runs) if runs else None,
                        "first_cluster": entry.cluster if entry.cluster is not None else
@@ -183,6 +220,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "created": cli._time_local(_time(entry, "ctime")),
                        "modified": cli._time_local(_time(entry, "mtime")),
                        "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
+        yield from unplaced_rows()
+        unplaced = stats.get("unplaced") or []
         fsinfo = fatdeleted.fsinfo_free(fs)
         # A quick format writes new FATs and a new, empty root over the old data area: the old directories stay in
         # free clusters, and the root names nothing, not even deleted entries. Deleting the files instead leaves
@@ -207,7 +246,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 f"entries: what a quick format leaves (new FATs and an empty root over the old data). Deleting the "
                 f"files would have left their entries in the root, marked deleted. Consistent with the volume "
                 f"reformatted, not proof (a root and FATs rewritten some other way would look alike)")
-        if not found and live <= 2 and not deleted_names:
+        if not found and not unplaced and live <= 2 and not deleted_names:
             # Nothing left to recover from by directory: the root names nothing, not even deleted entries, and no
             # free cluster begins a directory (the MCP server's eval round r1205 asked for this said, not inferred
             # from an empty result)
@@ -234,6 +273,21 @@ def run_fat_orphans(session, opts, log) -> Result:
                               directories_reachable=len(scanned) - len(found), fsinfo_free_clusters=fsinfo,
                               impossible_fat_entries=stats.get("impossible"),
                               fat_copies_differ=stats.get("copies_differ"))
+        if unplaced:
+            listed = len(unplaced)
+            more = unplaced.dropped
+            result.summary.update(unplaced_directories=listed + more)
+            result.notes.append(
+                f"{listed + more} more free cluster(s) begin with directory entries (\".\" and \"..\") whose \".\" "
+                f"names another cluster: directory-shaped, but of no known FAT geometry"
+                + (f"; the first {listed} are listed, {more} are not" if more else "")
+                + ". Their rows (unplaced@BYTE) give names, sizes and times; nothing is read by the cluster numbers "
+                  "they record. A format with another cluster size or data start leaves such directories, and so does "
+                  "a directory's cluster copied elsewhere; check-disk names boot sectors of earlier file systems, "
+                  "none of which was applied here. Only each cluster's start was looked at, so one that begins inside "
+                  "a cluster of this volume is not found")
+        else:
+            result.summary.update(unplaced_directories=0)
         impossible = stats.get("impossible") or 0
         result.notes.append(f"searched {stats.get('checked', 0)} clusters (the first 64 bytes of each): the "
                             f"{stats.get('free', 0)} the first FAT marks free"
@@ -276,6 +330,11 @@ def run_fat_orphans(session, opts, log) -> Result:
                             f"so; `parent` (from its \"..\" entry) is where it was, `directory` (orphan@CLUSTER) "
                             f"only a label")
         result.notes.append("times are the writer's local time, as FAT records them (no zone)")
+        result.summary["files_not_ending_as_their_type"] = ends_wrong[0]
+        result.notes.append("end_check: whether a readable file's bytes, taken as one contiguous run of its recorded "
+                            "size, end as their type does (JPEG, PNG, GIF, PDF, ZIP and the formats made of one). One "
+                            "that does not may be fragmented, so wrong from some point on, or partly overwritten, or "
+                            "have bytes its writer put after the end; one that does is not thereby whole in the middle")
         result.notes.append("a readable file's sha256 is in its row (unless hashing is off); its data_runs are volume "
                             f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
 
