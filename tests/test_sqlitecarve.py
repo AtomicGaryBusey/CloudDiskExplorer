@@ -1298,3 +1298,19 @@ def test_pages_no_schema_reaches_do_not_choose_the_encoding(tmp_path):
     assert len(list(sqlitecarve._schema_rows({9: page}, 9, [1000], [1 << 20]))) == 20
     data = path.read_bytes() + page
     assert sqlitecarve._schema_fits(data, None, "utf-16-le") == 1 and sqlitecarve._schema_fits(data, None, "utf-8") == 0
+
+
+def test_tables_not_looked_for_in_free_space_are_named(tmp_path):
+    """The commit security review of d111d0c9: name and columns are the evidence's too, so what they leave out is said."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT)")
+    con.commit()
+    con.close()
+    data = path.read_bytes()
+    said = "deleted rows of sqlite_sequence, by name and columns SQLite's own, are looked for on pages in use"
+    root = data.find(b"tablesqlite_sequencesqlite_sequence") + len(b"tablesqlite_sequencesqlite_sequence")
+    for held in (data, data[:root] + b"\x7f" + data[root + 1:]):           # in use, and reached by no table
+        notes: list = []
+        sqlitecarve.read(held, None, "a.db", notes)
+        assert sum(said in n for n in notes) == 1, notes

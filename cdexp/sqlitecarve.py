@@ -1085,6 +1085,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     # its root; a schema too large for one page continues on other leaf pages.
     tables: dict[str, Table] = {}
     unread: dict[str, str] = {}             # a table with rows here that this reader does not read -> why
+    own_pages: set[str] = set()             # tables taken for SQLite's own (INTERNAL's names at most): not carved for
     schema_budget = [MAX_SCHEMA_BYTES]
     parsing, live_parsing, known = [MAX_SCHEMA_BYTES], [MAX_SCHEMA_BYTES], {}
 
@@ -1114,6 +1115,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                     and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
                 parsed = parse(values.get("sql") or "", parsing)
                 if parsed and _sqlites_own(parsed):
+                    own_pages.add(parsed.name)
                     continue
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
@@ -1126,6 +1128,8 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
         for text in _create_texts(versions[i][2], schema_budget):
             parsed = parse(text, parsing)
+            if parsed and _sqlites_own(parsed):
+                own_pages.add(parsed.name)
             if parsed and parsed.name not in tables and not _sqlites_own(parsed):
                 tables[parsed.name] = parsed
     # Which pages are live: the leaves reached from page 1 (sqlite_master) and each table's root page, in the newest
@@ -1172,6 +1176,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                     own = named_as(own, name_of)
                 if own is not None and _sqlites_own(own):
                     internal[own.name] = own
+                    own_pages.add(own.name)
                 elif own is not None:
                     tables[own.name] = own              # as it is now, not as an earlier or carved schema had it
                 leaves = _leaves(current, [values["rootpage"]], walked, steps)
@@ -1196,6 +1201,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if schema_budget[0] <= 0 or steps[0] <= 0 or parsing[0] <= 0 or live_schema[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
+    if own_pages:
+        notes.append(f"{name}: deleted rows of {', '.join(sorted(own_pages))}, by name and columns SQLite's own, are looked "
+                     f"for on pages in use of the table only")
     if differing:
         notes.append(f"{name}: a table's name differs from its statement's, which SQLite does not write: "
                      f"{differing.said('; ')}")
