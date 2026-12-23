@@ -628,3 +628,22 @@ def test_f2fs_times_before_1970_and_in_its_first_second(differences):
     """Seconds were read as unsigned (a time before 1970 came out in the year 584 billion), and 0 seconds with some
     nanoseconds as no time."""
     assert of(differences("f2fs"), "mtime", "atime", "ctime", "btime", "no mtime", "no atime") == []
+
+
+def test_f2fs_with_a_large_nat_bitmap_opens(differences):
+    """mkfs.f2fs -i: the checkpoint's checksum is before the bitmap and covers it too. Such a volume was not opened."""
+    assert differences("f2fs-large-nat") == []
+
+
+def test_f2fs_checkpoint_checksum_covers_the_bytes_after_it():
+    from cdexp.f2fs import _checkpoint_sound
+
+    _, fs = f2fs("f2fs-large-nat")
+    raw = bytearray(fs.block(fs.cp["start"]))
+    at, = struct.unpack_from("<I", raw, 164)
+    assert at == 192 and _checkpoint_sound(raw)
+    for byte in (0, 100, 193, 300, 4095):
+        assert not _checkpoint_sound(raw[:byte] + bytes([raw[byte] ^ 1]) + raw[byte + 1:]), byte
+    for bad in (0, 191, 4093, 0xFFFFFFFF):
+        struct.pack_into("<I", raw, 164, bad)
+        assert not _checkpoint_sound(raw)

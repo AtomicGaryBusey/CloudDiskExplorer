@@ -96,9 +96,19 @@ class Entry:
     note: str | None = None        # what is damaged or odd in it
 
 
-def _crc(data: bytes) -> int:
-    """f2fs_crc32: CRC-32 (little-endian) seeded with the magic, without the final inversion."""
-    return ~zlib.crc32(data, ~MAGIC & 0xFFFFFFFF) & 0xFFFFFFFF
+def _crc(data: bytes, before: int = MAGIC) -> int:
+    """f2fs_crc32: CRC-32 (little-endian) seeded with the magic (or the CRC of what came `before`), without the final
+    inversion."""
+    return ~zlib.crc32(data, ~before & 0xFFFFFFFF) & 0xFFFFFFFF
+
+
+def _checkpoint_sound(raw: bytes) -> bool:
+    """Whether a checkpoint block's checksum holds. Where it is not the block's last four bytes (a large NAT bitmap
+    follows it), it is of the bytes before and after itself."""
+    at, = struct.unpack_from("<I", raw, 164)
+    if not 192 <= at <= BLOCK - 4:
+        return False
+    return struct.unpack_from("<I", raw, at)[0] == _crc(raw[at + 4:], _crc(raw[:at]))
 
 
 def superblock(fh) -> dict | None:
@@ -190,8 +200,7 @@ class F2fsFS:
             raw = self.block(start)
         except F2fsError:
             return None
-        cksum_at = struct.unpack_from("<I", raw, 164)[0]
-        if not 192 <= cksum_at <= BLOCK - 4 or _crc(raw[:cksum_at]) != struct.unpack_from("<I", raw, cksum_at)[0]:
+        if not _checkpoint_sound(raw):
             return None
         version, = struct.unpack_from("<Q", raw, 0)
         flags, total, start_sum = struct.unpack_from("<3I", raw, 132)
