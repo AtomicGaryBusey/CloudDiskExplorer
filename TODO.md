@@ -1950,10 +1950,6 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     as LABEL:ldmN.) (Done the same day: which side of a mirror is read is said, and #VOLUME:N reads side N.) (And check-disk compares a
     mirror's sides block by block, as for Storage Spaces.) Still open: Windows 7 and later databases
     (no image here; Windows 11 client builds make none).)
-  - **Windows LDM / dynamic disks** — NOT a wiring job: `dissect.volume.ldm` (3.18 and upstream `main`) is a WIP
-    stub — cstruct struct definitions only, no reader/assembler, nothing consumes them. Means writing the whole LDM
-    parser (private region → VMDB database → disk-group/component/volume/partition → spanned/striped/mirror/RAID-5
-    streams). Legacy (superseded by Storage Spaces). No fixtures ship; need a Windows VM to make dynamic disks.
   - **LVM thin pools — done 2026-10-29** (`cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py`): the thin
     volumes are read — dissect's `ThinSegment.open` already maps them through the pool, so the earlier pool-skip fix
     had already made them readable; this pass verified a thin volume's data reads. It was not the `open_pool()`
@@ -1993,7 +1989,6 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
     write-back cache formats, and two missing members of dual parity / LRC (Reed-Solomon over GF(16), every pair of
     real 7- and 11-column Server 2025 spaces). Telling stale-parity rows apart: done 2026-11-09 (the parity
     journal, research log 95).
-  - **DDF on-disk RAID metadata** — `dissect.volume.ddf`, niche.
 
 ### Medium-future
 
