@@ -11,12 +11,18 @@
   disk through one cache at the same time could blank each other's cached pages: a page then read as zeros, still
   counted as held, in later runs too. On macOS since 2026-10-30, easily: a write gave back the gap behind it, by one
   process's own list of pages. On Linux, in a narrow race seen in a stress test (about 1 process in 70 left a page or
-  two so). Windows runs the code that raced on Linux and is taken as affected, not tested. Local images were not
+  two so). On Windows 40 stress rounds showed
+  none of it, but it runs the code that raced on Linux. Local images were not
   affected, nor was a disk only one process read at a time.
   Pages are now written under a lock and one map is shared, and a cached page of zeros is believed only if it was
   stored as zeros: older caches are adopted, and theirs are read again, which repairs a blanked page.
   **What to do:** restart every running cdexp (GUI, MCP server) after updating. An index or a result made while two
   processes read the disk may rest on blanked pages: index the volume again and repeat the analysis.
+- **Fixed, Windows, can affect results, one process too:** the cache file was opened as text, so Windows took a last
+  byte of 0x1A off it at each open. When the last page of the cache ended in that byte and a later run cached a page
+  further on, the page kept zeros for its last bytes (one per open), and was given out so. Since 2026-10-12, remote disks only. Pages
+  of an older cache on Windows that end in a zero byte are read again. An index or a result made from an older cache on
+  Windows may rest on such a page: index the volume again and repeat the analysis where it matters.
 - **Fixed, all platforms:** two processes that opened a disk at the same instant could fail on one temporary file's
   name. While looking for an E01's next segment, that read as "segment 9 is missing"; a failure of this computer's
   cache (a full disk, too) is now said to be one.

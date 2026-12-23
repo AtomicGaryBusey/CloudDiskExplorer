@@ -25,6 +25,7 @@ import hashlib
 import io
 import re
 import json
+import sys
 import mmap
 import os
 import threading
@@ -557,6 +558,17 @@ def strict_source() -> bool:
     return os.environ.get("CDEXP_STRICT_SOURCE", "") == "1"
 
 
+# Windows opened the page file as text until 2026-12-22, and so took a last byte of 0x1A (Ctrl-Z) off it at each open:
+# the pages after it, once written, left zeros there (found by the Windows x64 engineer)
+ENDS_CUT = sys.platform == "win32"
+
+
+def _open_shared(path: Path):
+    """`path` open for reading and writing, made if it is not there. As bytes: without O_BINARY, Windows' C runtime
+    takes a last byte of 0x1A off a file opened so."""
+    return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600), "r+b", buffering=0)
+
+
 class PageStore:
     """Persistent page cache: a sparse data file (laid out like the disk) plus a map of the pages it holds.
 
@@ -574,14 +586,12 @@ class PageStore:
         self.data_path = directory / "chunks.bin"
         self.map_path = directory / f"pages-{page}.map"
         self.lock = threading.Lock()
-        fd = os.open(self.data_path, os.O_RDWR | os.O_CREAT, 0o600)
-        self.data = os.fdopen(fd, "r+b", buffering=0)
+        self.data = _open_shared(self.data_path)
         # pages are written at their disk offsets: without this, NTFS allocates the whole remote disk (a 1 TiB disk's
         # backup GPT, read by `info`, would allocate 1 TiB)
         sparse.mark_sparse(self.data)
         try:
-            fd = os.open(self.map_path, os.O_RDWR | os.O_CREAT, 0o600)
-            self.guard = os.fdopen(fd, "r+b", buffering=0)      # the lock is held on this file, past its content
+            self.guard = _open_shared(self.map_path)            # the lock is held on this file, past its content
         except BaseException:
             self.data.close()
             raise
@@ -595,6 +605,8 @@ class PageStore:
                 self.map = mmap.mmap(self.guard.fileno(), 2 * self.half)
                 if not have:
                     self._import_older(directory)
+                    if ENDS_CUT:
+                        self._drop_cut_ends()
             finally:
                 proclock.release(self.guard)
         except BaseException:
@@ -623,6 +635,17 @@ class PageStore:
             if old[idx >> 3] & (1 << (idx & 7)):
                 for page in range(idx * ratio, min((idx + 1) * ratio, self.count)):
                     self.map[page >> 3] |= 1 << (page & 7)
+
+    def _drop_cut_ends(self) -> None:
+        """Drop the adopted pages that end in a zero byte: any of them may have ended in 0x1A (ENDS_CUT), and is read
+        from the source again. Its other bytes are right, so nothing else tells it from a whole one."""
+        for at in range(self.half):
+            if self.map[at]:
+                for page in range(at * 8, at * 8 + 8):
+                    if self.has(page):
+                        self.data.seek((page + 1) * self.page - 1)
+                        if self.data.read(1) == b"\0":
+                            self._mark(page, 0, False)
 
     def has(self, page: int) -> bool:
         return bool(self.map[page >> 3] & (1 << (page & 7)))

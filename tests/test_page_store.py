@@ -132,6 +132,41 @@ def test_a_bitmap_cut_short_by_two_writers_is_adopted_as_far_as_it_goes(tmp_path
         store.close()
 
 
+def test_a_page_that_ends_in_ctrl_z_keeps_its_end(tmp_path, monkeypatch):
+    """Windows takes a last byte of 0x1A off a file opened for reading and writing as text, once an open: the page at
+    the file's end lost up to three bytes in a stress run, zeros once a later page was written (the Windows x64
+    engineer, 2026-12-22). Checked by the bytes, and by the flag, which other systems do not have."""
+    flags = []
+    opened = os.open
+    monkeypatch.setattr(os, "O_BINARY", getattr(os, "O_BINARY", 1 << 30), raising=False)
+    monkeypatch.setattr(os, "open", lambda path, flag, *args, **kw: flags.append(flag) or opened(
+        path, flag if sys.platform == "win32" else flag & ~os.O_BINARY, *args, **kw))
+    for _ in range(3):
+        store = PageStore(tmp_path, 64 * P, P)
+        if not store.has(5):
+            store.put_run(5, b"\x1a" * P)
+        store.close()
+    store = PageStore(tmp_path, 64 * P, P)
+    store.put_run(9, b"Z" * P)
+    assert store.get(5, P) == b"\x1a" * P
+    store.close()
+    assert len(flags) == 8 and all(flag & os.O_BINARY for flag in flags)
+
+
+@pytest.mark.parametrize("cut", [True, False])
+def test_an_older_windows_caches_pages_that_may_have_lost_their_end_are_read_again(served, monkeypatch, cut):
+    url, data, cache = served
+    with RemoteDisk(url, cache_dir=cache) as disk:
+        folder = disk.cache_path
+    (folder / "pages-65536.map").unlink()
+    (folder / "pages-65536.bitmap").write_bytes(b"\x07")
+    (folder / "chunks.bin").write_bytes(data[:P] + data[P:2 * P - 2] + b"\0\0" + data[2 * P:3 * P])
+    monkeypatch.setattr(blob, "ENDS_CUT", cut)
+    with RemoteDisk(url, cache_dir=cache) as disk:
+        assert [disk.store.has(k) for k in range(4)] == [True, not cut, True, False]
+        assert (disk.read(3 * P) == data[:3 * P]) is cut        # elsewhere no page lost its end so: all are kept
+
+
 def test_a_cache_another_process_does_not_let_go_is_read_around(served, monkeypatch):
     url, data, cache = served
     with RemoteDisk(url, cache_dir=cache) as disk:
