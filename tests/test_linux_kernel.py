@@ -468,3 +468,11 @@ def test_xfs_inode_that_cannot_be_read_does_not_lose_the_volume(tmp_path, monkey
     found = listed(data)
     assert set(found) == set(whole) and found[path] == ("file", number, None, None)
     assert any("the inodes of 1 entries could not be read" in line and path in line for line in said)
+
+
+def test_xfs_deleted_name_in_a_merged_free_region_keeps_its_inode(analysis):
+    """The mark (FFFF) and length of a free region merged since into the one before it were read as the high half of
+    the inode number: "second" was a name of inode 18446474933878920260."""
+    rows, _ = analysis("xfs-grown", "xfs-deleted")
+    second = [r for r in rows if "/d/second" in (r.get("names") or "").split(" | ")]
+    assert len(second) == 1 and second[0]["extents"] and second[0]["inode"] < 1 << 32

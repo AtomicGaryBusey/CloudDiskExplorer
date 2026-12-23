@@ -286,6 +286,8 @@ def _remnant(block: bytes, q: int, region: int, geo: Geometry) -> dict | None:
     if b"\0" in name or b"/" in name:
         return None
     low = struct.unpack_from(">I", block, q + 4)[0]
-    whole = None if q == region else struct.unpack_from(">Q", block, q)[0]
+    # The first 4 bytes are a free region's mark and length where one began here, also one merged since into the region
+    # before it: then only the low 32 bits are left
+    whole = None if q == region or block[q:q + 2] == b"\xff\xff" else struct.unpack_from(">Q", block, q)[0]
     return {"offset": q, "inode": whole, "inode_low32": low, "name": name,
             "ftype": block[q + 9 + namelen] if geo.ftype else None, "size": size}
