@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .blob import RemoteError
 from .blob import LocalDisk, RemoteDisk
+from .unread import Lost, Soft, hard, lost_of, place, soft
 
 VHD_FOOTER = 512
 VHD_TYPES = {2: "fixed", 3: "dynamic", 4: "differencing"}
@@ -84,7 +85,11 @@ class SubFile(io.RawIOBase):
         if self.offset + self._pos > MAX_SEEK:      # past any file's end: nothing, as a read past the end gives
             return b""
         self.parent.seek(self.offset + self._pos)
-        data = self.parent.read(n)
+        try:
+            data = self.parent.read(n)
+        except OSError as exc:
+            place(exc, self.offset + self._pos, n)      # where, for whoever says what could not be read
+            raise
         self._pos += len(data)
         return data
 
@@ -120,6 +125,7 @@ def open_source(source: str, cache_dir: Path | None = None, **kwargs):
 def read_footer(disk) -> VhdFooter | None:
     if disk.size < VHD_FOOTER or getattr(disk, "cdexp_no_footer", False):
         return None
+    disk = soft(disk)                   # an end that cannot be read is no footer's, and not said to have none
     disk.seek(disk.size - VHD_FOOTER)
     footer = disk.read(VHD_FOOTER)
     if footer[:8] != b"conectix":
@@ -132,11 +138,38 @@ def read_footer(disk) -> VhdFooter | None:
     return VhdFooter(disk_type, int.from_bytes(footer[48:56], "big"))
 
 
+STARTS_WITHIN = 0x10000 + 4096      # where the file systems known here keep what they are recognised by
+
+
 def detect_filesystem(fh, tree: str | None = None):
     """Return (fs_type, fs) for the first parser that accepts the volume, or (None, None).
 
     `tree` selects one directory tree of an optical image (see optical.py), or names an archive format
-    ("archive:zip", ...; see archive/)."""
+    ("archive:zip", ...; see archive/). Where nothing is found and part of what was asked could not be read, what the
+    volume holds is not known: `fh.cdexp_unreadable` says so, and `fh.cdexp_unknown` is True."""
+    fh = hard(fh)
+    seen = soft(fh)
+    try:
+        kind, fs = _detect(fh, seen, tree)
+    except OSError as exc:
+        if not seen.note(exc):
+            raise                       # the source did not answer, or a fault of another kind
+        kind = fs = None
+    if kind is None and seen.lost and not getattr(fh, "cdexp_unreadable", None) \
+            and not getattr(fh, "cdexp_encrypted", None):
+        from .archive.tail import _signature
+
+        named = _signature(seen) if tree is None else "not opened"
+        fh.cdexp_unknown = named is None
+        fh.cdexp_unreadable = (f"{named}: {seen.lost.said()} could not be read" if named else
+                               f"what it holds is not known: {seen.lost.said()} could not be read"
+                               if seen.missed(0, STARTS_WITHIN) else
+                               f"no file system found in what could be read; {seen.lost.said()} could not")
+    return kind, fs
+
+
+def _detect(fh, seen: Soft, tree: str | None):
+    """detect_filesystem's answer: `seen` is `fh` for what only asks what is there, `fh` for what then opens it."""
     if tree is not None and tree.startswith("archive:"):
         from .archive import ArchiveError, open_archive
 
@@ -212,15 +245,16 @@ def detect_filesystem(fh, tree: str | None = None):
         return "ntfs", fs
     except RemoteError:
         raise             # the source did not answer: not "not this file system"
-    except Exception:
-        pass
+    except Exception as exc:
+        seen.note(exc)
     for name, parser in (("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", ExFAT)):
         try:
             fh.seek(0)
             return name, parser(fh)
         except RemoteError:
             raise             # the source did not answer: not "not this file system"
-        except Exception:
+        except Exception as exc:
+            seen.note(exc)
             continue
     from .floppy import bpbless_fat
 
@@ -232,8 +266,8 @@ def detect_filesystem(fh, tree: str | None = None):
             return "fat", fs
     except RemoteError:
         raise             # the source did not answer: not "not this file system"
-    except Exception:
-        pass
+    except Exception as exc:
+        seen.note(exc)
     from .floppy import atari_fat
 
     try:   # an Atari ST disk: FAT12 with a 68000 boot sector
@@ -244,19 +278,19 @@ def detect_filesystem(fh, tree: str | None = None):
             return "fat", fs
     except RemoteError:
         raise             # the source did not answer: not "not this file system"
-    except Exception:
-        pass
+    except Exception as exc:
+        seen.note(exc)
     from .apple import AppleError, HfsFS, is_hfs
 
     try:
-        if is_hfs(fh):
+        if is_hfs(seen):
             return "hfs", HfsFS(fh)
     except AppleError as exc:
         fh.cdexp_unreadable = str(exc)
     except RemoteError:
         raise
-    except OSError:
-        pass
+    except OSError as exc:
+        seen.note(exc)
     from .udf import UdfError, UdfFS
 
     try:   # UDF on a hard disk partition, as Windows formats it (`format /FS:UDF`; 512-byte blocks)
@@ -266,8 +300,8 @@ def detect_filesystem(fh, tree: str | None = None):
             fh.cdexp_unreadable = str(exc)
     except RemoteError:
         raise
-    except OSError:
-        pass
+    except OSError as exc:
+        seen.note(exc)
     from .refs import open_refs
 
     refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read
@@ -275,7 +309,7 @@ def detect_filesystem(fh, tree: str | None = None):
         return "refs", refs
     from .reiserfs import ReiserError, ReiserFS, superblock
 
-    found = superblock(fh)
+    found = superblock(seen)
     if found is not None:
         try:
             return "reiserfs", ReiserFS(fh)
@@ -285,7 +319,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .erofs import ErofsError, ErofsFS, is_erofs
 
-    if is_erofs(fh):
+    if is_erofs(seen):
         try:
             return "erofs", ErofsFS(fh)
         except (ErofsError, OSError, ValueError, struct.error) as exc:
@@ -293,7 +327,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .f2fs import F2fsError, F2fsFS, is_f2fs
 
-    if is_f2fs(fh):
+    if is_f2fs(seen):
         try:
             return "f2fs", F2fsFS(fh)
         except (F2fsError, OSError, ValueError, struct.error) as exc:
@@ -301,7 +335,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .squashfs import SquashfsError, SquashFsFS, is_squashfs
 
-    if is_squashfs(fh):
+    if is_squashfs(seen):
         try:
             return "squashfs", SquashFsFS(fh)
         except (SquashfsError, OSError, ValueError, struct.error) as exc:
@@ -309,7 +343,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .cramfs import CramFS, CramfsError, is_cramfs
 
-    if is_cramfs(fh):
+    if is_cramfs(seen):
         try:
             return "cramfs", CramFS(fh)
         except (CramfsError, OSError, ValueError, struct.error) as exc:
@@ -317,7 +351,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .jffs2 import JFFS2, Jffs2Error, is_jffs2
 
-    if is_jffs2(fh):
+    if is_jffs2(seen):
         try:
             return "jffs2", JFFS2(fh)
         except (Jffs2Error, OSError, ValueError, struct.error) as exc:
@@ -325,7 +359,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .btrfs import BtrfsError, BtrfsFS, is_btrfs
 
-    if is_btrfs(fh):
+    if is_btrfs(seen):
         try:
             return "btrfs", BtrfsFS(fh)
         except (BtrfsError, OSError, ValueError, struct.error) as exc:
@@ -333,7 +367,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .vmfs import VmfsError, VmfsFS, is_vmfs
 
-    if is_vmfs(fh):
+    if is_vmfs(seen):
         try:
             return "vmfs", VmfsFS(fh)
         except (VmfsError, OSError, ValueError, struct.error) as exc:
@@ -341,7 +375,7 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .ufs import UfsError, UfsFS, is_ffs
 
-    if is_ffs(fh):
+    if is_ffs(seen):
         try:
             return "ufs", UfsFS(fh)
         except (UfsError, OSError, ValueError, struct.error) as exc:
@@ -349,13 +383,13 @@ def detect_filesystem(fh, tree: str | None = None):
             return None, None
     from .qnxfs import QnxError, QnxFS, is_qnxfs
 
-    if is_qnxfs(fh):
+    if is_qnxfs(seen):
         try:
             return "qnx", QnxFS(fh)
         except (QnxError, OSError, ValueError, struct.error) as exc:
             fh.cdexp_unreadable = f"QNX4 or QNX6, recognised by its root entry or superblock but not read: {exc}"
             return None, None
-    known = recognize_unread(fh)
+    known = recognize_unread(seen)
     if known:
         fh.cdexp_unreadable = known
     return None, None
@@ -517,6 +551,8 @@ def _mbr_fallback(disk, sector: int, exc: Exception) -> tuple[list, str | None]:
     try:
         disk.seek(0)
         mbr = disk.read(512)
+    except RemoteError:
+        raise
     except Exception:
         return [], noted
     if len(mbr) < 512 or mbr[510:512] != b"\x55\xaa" or any(m in mbr[3:11] for m in _VBR_MARKS):
@@ -553,6 +589,8 @@ def _mbr_fallback(disk, sector: int, exc: Exception) -> tuple[list, str | None]:
             try:
                 disk.seek(ebr * sector)
                 raw = disk.read(512)
+            except RemoteError:
+                raise
             except Exception:
                 break
             logical = entries(raw) if raw[510:512] == b"\x55\xaa" else None
@@ -585,6 +623,8 @@ def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
     try:
         disk.seek(0)
         head = disk.read(512)
+    except RemoteError:
+        raise
     except Exception:
         return None
     if len(head) < 512 or head[510:512] != b"\x55\xaa" or not any(m in head[3:11] for m in _VBR_MARKS):
@@ -608,6 +648,8 @@ def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
             try:
                 disk.seek(start * sector)
                 boot_sector = disk.read(512)
+            except RemoteError:
+                raise
             except Exception:
                 good = False
                 break
@@ -665,10 +707,11 @@ def _whole_disk_use(found: list) -> str | None:
     if len(found) > 1 or whole.description != "whole disk":
         return "a pool, a container or an array's member"
     kind = detect_filesystem(whole.fh)[0] or detect_encryption(whole.fh) or describe_swap(whole.fh)
-    if kind or getattr(whole.fh, "cdexp_unreadable", None):
+    if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):
         return f"{kind or 'a file system'} on the whole disk"
-    whole.fh.seek(0)
-    head = whole.fh.read(4 * 512)
+    fh = soft(whole.fh)
+    fh.seek(0)
+    head = fh.read(4 * 512)
     return "an LVM physical volume" if any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512)) else None
 
 
@@ -693,7 +736,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         if detect:
             vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
         return [vol]
-    footer = read_footer(disk)
+    seen = Soft(disk, Lost())       # for what only asks what is there: a damaged part costs what lies in it
+    footer = read_footer(seen)
     usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
 
     from . import gptcheck, partfix
@@ -708,23 +752,27 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     except AttributeError:
         pass
     try:
-        sector = sector_size(disk)
+        sector = sector_size(seen)
         # dissect checks neither CRC of a GPT and never reads its second copy (gptcheck.py)
         sizes = (sector,) if getattr(disk, "logical_sector", None) else (512, 4096)
-        copies = gptcheck.check(disk, sizes, usable)
+        copies = gptcheck.check(seen, sizes, usable)
         if copies.sector0 == "protective" and copies.backup is not None:
-            partitions = _from_gpt(disk, copies.backup)
+            partitions = _from_gpt(seen, copies.backup)
             gpt_note = gptcheck.said(copies)
         else:
             disk.seek(0)  # dissect reads from the current position
-            partitions = Disk(disk, sector_size=sector).partitions
+            partitions = _from_gpt(seen, copies.primary) if gptcheck.cut(copies) else \
+                Disk(disk, sector_size=sector).partitions
             if copies.sector0 == "protective" and copies.primary is not None and copies.primary.problems:
                 gpt_note = f"the primary GPT is damaged ({copies.reason}) and no backup GPT passes its checks: " \
                            "read as it is written"
+    except RemoteError:
+        raise                       # the source did not answer: not a table that cannot be read
     except Exception as exc:
+        seen.note(exc)
         # A table dissect can't read whole (a BSD slice with no disklabel, a stray 0xEE entry, a looping EBR, a
         # GPT with an impossible entry array) must not hide the partitions the MBR does list, nor pass silently.
-        behind = _mbr_behind_a_boot_header(disk)
+        behind = _mbr_behind_a_boot_header(seen)
         if behind:
             partitions, sector = behind
             try:
@@ -733,14 +781,15 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             except AttributeError:
                 pass
         else:
-            partitions, problem = _mbr_fallback(disk, sector, exc)
+            partitions, problem = _mbr_fallback(seen, sector, exc)
 
     # An optical image (ISO 9660, UDF): one volume per directory tree, over the whole image. A hybrid ISO
     # (most Linux install media) also has an MBR/GPT whose partitions are listed as well.
     from .optical import TREE_NAMES, trees as optical_trees
 
+    front = Soft(SubFile(disk, 0, usable), seen.lost)
     try:
-        found_trees = optical_trees(SubFile(disk, 0, usable)) if usable >= 64 * 2048 else []
+        found_trees = optical_trees(front) if usable >= 64 * 2048 else []
     except Exception:
         found_trees = []
     base = "0" if not partitions else "iso"
@@ -756,7 +805,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
         from .archive.retro import rdb_partitions
 
-        for n, part in enumerate(rdb_partitions(SubFile(disk, 0, usable))):
+        for n, part in enumerate(rdb_partitions(front)):
             dostype = part["dostype"][:3].decode("latin-1", "replace") + f"\\{part['dostype'][3]}"
             vol = Volume(str(n), part["offset"], part["size"], f"Amiga partition {part['name']} ({dostype})",
                          SubFile(disk, part["offset"], part["size"]))
@@ -768,13 +817,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         from .archive import FORMAT_NAMES, locate
         from .archive.tail import tail_zip, volume_at_start
 
-        found = locate(SubFile(disk, 0, usable))
+        found = locate(front)
         if found and found[0] in ("zip", "adf", "d64"):
-            zipped = tail_zip(SubFile(disk, 0, usable))
+            zipped = tail_zip(front)
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
-                holds, unread = volume_at_start(SubFile(disk, 0, usable))
+                holds, unread = volume_at_start(front)
                 found, zipped = (None, zipped) if holds else (found, None)
-                if not holds and table and _from_gpt(disk, table):
+                if not holds and table and _from_gpt(seen, table):
                     found = None                        # a file of a partition that a GPT copy still places (below)
         if found:
             archive, at = found
@@ -791,8 +840,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         from .rawcd import CookedStream, SessionView, detect as detect_raw, nrg_tracks
 
         try:  # a Nero image says where its data track is; other raw images are recognized by their sync
-            nrg = [t for t in (nrg_tracks(SubFile(disk, 0, disk.size)) or []) if t.mode != "audio"]
-            raw_track = nrg[0] if nrg else detect_raw(SubFile(disk, 0, usable))
+            nrg = [t for t in (nrg_tracks(Soft(SubFile(disk, 0, disk.size), seen.lost)) or []) if t.mode != "audio"]
+            raw_track = nrg[0] if nrg else detect_raw(front)
         except Exception:
             raw_track = None
         def cooked_track():   # a track in a later session: the disc's address space, which its file system counts in
@@ -819,11 +868,12 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 # Sector 0 holds no partition table, but a whole GPT is on the disk: its first sectors were wiped or
                 # damaged, or the disk was partitioned once and is used whole now.
                 read = gptcheck.said(copies) if copies.backup else f"read from a GPT at byte {table.offset}"
-                use, listed = unread or _whole_disk_use(result), _from_gpt(disk, table)
+                use, listed = unread or _whole_disk_use(result), _from_gpt(seen, table)
                 if use is None and listed:
                     result.clear()
                     partitions = listed
-                    gpt_note = f"sector 0 holds no partition table: {read}"
+                    gpt_note = ("sector 0 could not be read" if seen.missed(0, 512) else
+                                "sector 0 holds no partition table") + f": {read}"
                 elif listed:
                     result[0].description += (f" (a GPT lists {len(listed)} partitions, and this is {use}: most likely "
                                               f"an earlier partitioning; {read}; at:OFFSET opens one, the first starts "
@@ -843,13 +893,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     # What the table names and is not listed yet, after the volumes that are: a number is what an index hangs on
     listed = len(partitions)
     first = 0 if listed else sum(v.label.isdigit() for v in result)
-    rest = partsaid.complete(disk, partitions, copies, sector, usable, first)
+    rest = partsaid.complete(seen, partitions, copies, sector, usable, first)
     if not listed and result:
         whole = result[0]
-        label = disklabel.in_sector_0(disk, usable) if whole.description.startswith("whole disk") else None
+        label = disklabel.in_sector_0(seen, usable) if whole.description.startswith("whole disk") else None
         whole.description += "".join(f" ({n})" for n in (*rest.notes, label) if n)
         whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
-                       and not partsaid.known_at(disk, 0, usable))
+                       and not partsaid.known_at(seen, 0, usable))
     for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
@@ -876,8 +926,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 lvm = Volume(label, offset, size, description, fh)
                 lvm.lvm_partition = i
                 result.append(lvm)
-        except Exception:
-            pass
+        except Exception as exc:
+            soft(vol.fh).note(exc)
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
         result.extend(_zfs_volumes(vol))
@@ -887,7 +937,18 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if detect:
         for vol in result:
             _detect_listed(vol)
+    for vol in result:
+        _say_lost(vol, lost_of(vol.fh))
+    if result:
+        _say_lost(result[0], seen.lost, "the disk")
     return result
+
+
+def _say_lost(vol: Volume, lost: Lost | None, what: str = "it") -> None:
+    """Say on a listed volume what could not be read while it, or the disk, was asked what it holds, unless said."""
+    said = lost.said(vol.description) if lost else ""
+    if said:
+        vol.description += f" (not all of {what} could be read: {said}; what is there of its volumes is not known)"
 
 
 def _detect_listed(vol: Volume) -> None:
@@ -924,8 +985,11 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
 
     try:
         found = lone_volumes(whole)
-    except Exception:
+    except Exception as exc:
+        soft(part.fh).note(exc)
         return []                           # its database not read: the partition is listed as it is
+    finally:
+        lost_of(part.fh, make=True).join(lost_of(whole))
     if found is None:
         return []                           # a 0x42 partition with no private header: not a dynamic disk
     out = []
@@ -950,7 +1014,8 @@ def _md_volumes(member: "Volume", fresh) -> list:
         if not is_md(member.fh):
             return []
         view = raid1_view(fresh)
-    except Exception:
+    except Exception as exc:
+        soft(member.fh).note(exc)
         return []
     finally:
         member.fh.seek(0)
@@ -1007,6 +1072,8 @@ def _apfs_volumes(container: "Volume") -> list:
         if is_container:
             container.trouble = f"APFS container, its volumes not listed: {exc or type(exc).__name__}"
             container.description += f" ({container.trouble})"
+        else:
+            soft(container.fh).note(exc)
         return []
     finally:
         container.fh.seek(0)
@@ -1107,6 +1174,7 @@ def describe_swap(fh) -> str | None:
     header gives them, and a hibernation image named), or None."""
     import uuid
 
+    fh = soft(fh)
     for page in SWAP_PAGE_SIZES:
         fh.seek(page - 10)
         tail = fh.read(10)
@@ -1136,6 +1204,7 @@ def describe_swap(fh) -> str | None:
 
 
 def detect_encryption(fh) -> str | None:
+    fh = soft(fh)
     fh.seek(0)
     head = fh.read(16)
     fh.seek(0)
@@ -1453,6 +1522,8 @@ def volumes_at(disk, label: str, detect: bool = False) -> list[Volume]:
     if detect:
         for vol in found:
             _detect_listed(vol)
+    for vol in found:
+        _say_lost(vol, lost_of(vol.fh))
     return found
 
 
@@ -1586,7 +1657,9 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 # a transient failure from NIST's server read as "no volume with a recognized filesystem")
                 raise KeyError(f"no volume could be recognized: {failed} read(s) from the disk's source failed while "
                                f"its volumes were probed, so this says nothing of what they hold; run it again")
-            raise KeyError("no volume with a recognized filesystem")
+            unsure = [f"; volume {v.label}: {v.fh.cdexp_unreadable}" for v in vols
+                      if lost_of(v.fh) and getattr(v.fh, "cdexp_unreadable", None)]
+            raise KeyError("no volume with a recognized filesystem" + "".join(unsure[:MAX_HOLDS_SAID]))
         label = max(candidates, key=lambda v: v.size).label
 
     for vol in vols:

@@ -24,10 +24,23 @@ class MdError(Exception):
     pass
 
 
+def _patch(mdmod) -> None:
+    """A member's superblock is in one of four places: one that cannot be read says nothing of the others."""
+    from .unread import soft
+
+    original = mdmod.find_super_block
+    if not getattr(original, "cdexp", False):
+        def find_super_block(fh):
+            return original(soft(fh))
+        find_super_block.cdexp = True
+        mdmod.find_super_block = find_super_block
+
+
 def is_md(fh: BinaryIO) -> bool:
     """True if the volume carries an MD RAID member superblock (0.90 or 1.x)."""
     from dissect.volume.md import md as mdmod
 
+    _patch(mdmod)
     try:
         fh.seek(0)
         return mdmod.find_super_block(fh)[0] is not None
@@ -41,6 +54,9 @@ DDF_MAGIC = b"\xde\x11\xde\x11"
 def is_ddf(fh: BinaryIO) -> bool:
     """True if the volume's last sector holds a SNIA DDF anchor header (the on-disk RAID format of hardware
     controllers, and of mdadm --metadata=ddf)."""
+    from .unread import soft
+
+    fh = soft(fh)
     try:
         size = fh.seek(0, io.SEEK_END)
         if size < 512:

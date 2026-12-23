@@ -144,6 +144,9 @@ class Member:
 
 
 def is_member(fh) -> bool:
+    from .unread import soft
+
+    fh = soft(fh)
     fh.seek(0)
     return fh.read(8) == b"SPACEDB "
 

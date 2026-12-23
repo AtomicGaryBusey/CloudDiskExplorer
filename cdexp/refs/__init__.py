@@ -73,7 +73,9 @@ def require_log(fs) -> None:
 def open_refs(fh):
     """A browsable RefsFS, or (if its metadata cannot be read) the boot record's facts with the reason; None if
     the volume is not ReFS."""
-    found = recognize(fh)
+    from ..unread import soft
+
+    found = recognize(soft(fh))
     if found is None:
         return None
     if found.major not in (1, 3):

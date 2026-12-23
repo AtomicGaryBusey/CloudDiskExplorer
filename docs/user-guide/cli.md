@@ -317,6 +317,22 @@ The description says what is odd about one:
 | `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
 | `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
+### Parts of the image that cannot be read
+
+A damaged part of an image (a changed entry in a qcow2, VHDX or VDI block table, a DMG chunk that does not decompress, a
+bad sector of a local drive) costs only what lies in it: the other volumes are listed and read. What could not be read
+is said where it matters, with its place on the disk and the reason, and is never read as zeros:
+
+| It says | What it means |
+|---|---|
+| `not all of the disk could be read: N bytes at byte X (REASON); what is there of its volumes is not known` | On the first volume of the list. A backup partition table, a VHD footer or the like may be there and is not in the list |
+| `not all of it could be read: ...` | The same of one volume, whose file system was found all the same: a RAID, LVM or ZFS label there would not be seen |
+| `what it holds is not known: ...` | The volume's first sectors could not be read. That is not "no file system" |
+| `no file system found in what could be read; ... could not` | The start was read and shows nothing known; the part named could not be asked |
+
+A source that does not answer (a network fault, an expired link) is not damage: the command stops with that error, or
+tries again, as elsewhere.
+
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
 `auto` picks the largest one and the command stops with a message that tells you to unlock it. A
