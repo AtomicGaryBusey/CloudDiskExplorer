@@ -533,7 +533,7 @@ class UdfFS:
     def in_use_again(self, entry: Entry) -> tuple[int, int] | str | None:
         """files.deleted_clusters for a deleted file: (its blocks, how many the space bitmap has in use now), None
         for contents in its file entry, or "unknown": no bitmap to tell by (a write-once disc keeps none), a volume
-        not closed, or packets moved by a sparing table."""
+        not closed, or a packet of it moved by a sparing table."""
         from .files import MAX_CLUSTERS_CHECKED
 
         if entry.embedded is not None:
@@ -552,8 +552,10 @@ class UdfFS:
             else:
                 return "unknown"
             bitmap, sparing = self._bitmap(number), self._sparing.get(number)
-            if isinstance(bitmap, str) or block + count > len(bitmap) * 8 or sparing and sparing[1]:
+            if isinstance(bitmap, str) or block + count > len(bitmap) * 8:
                 return "unknown"
+            if sparing and any(to < sector + count and sector < to + sparing[0] for to in sparing[1].values()):
+                return "unknown"                # read from where a packet was moved: its bit is at its old place
             bits = int.from_bytes(bitmap[block // 8:(block + count - 1) // 8 + 1], "little") >> block % 8
             used += count - (bits & (1 << count) - 1).bit_count()       # a set bit is a free block
         return total, used

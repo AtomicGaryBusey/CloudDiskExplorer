@@ -115,6 +115,12 @@ def test_a_deleted_files_blocks_in_use_again_are_counted(tmp_path):
         gone[bits + block // 8] |= 1 << block % 8
     _, entry, answer = said(gone)
     assert entry.deleted and answer == (len(blocks), 3)
+    # a packet moved to where some of it is read from: its bit is elsewhere. One moved to another place: no matter
+    fs, entry, _ = said(gone)
+    first = entry.runs[0][0] // 2048
+    for to, expected in ((first - 31, "unknown"), (first - 32, answer), (first + len(blocks) + 64, answer)):
+        fs._sparing = {0: (32, {9984: to}, [9984])}
+        assert fs.in_use_again(entry) == expected, to - first
     # left open as it was last written: the bitmap may be older than the files
     start, size = fs._integrity_at
     last = max(n for n in range(start, start + size // 2048) if struct.unpack_from("<H", gone, n * 2048)[0] == 9)
