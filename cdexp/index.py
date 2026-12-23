@@ -86,9 +86,13 @@ JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps,
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
-# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
-UNIX_READER = "2"
+# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
+# Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
+UNIX_READER = "3"
 UNIX_WALKED = ("ext", "xfs")
+# Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
+# before 1970, and what followed it
+BTRFS_READER = "1"
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
@@ -254,6 +258,8 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") == "btrfs" and meta.get("btrfs_reader") != BTRFS_READER:
+            return False   # times before 1970 read 2^64 s late: built again (Btrfs volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
@@ -461,6 +467,7 @@ class Index:
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
+        info["btrfs_reader"] = BTRFS_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 
@@ -1603,7 +1610,8 @@ def _fat_offset(fs, runs, position: int) -> int | None:
 
 
 def _unix_of(node) -> tuple[int, int, int] | None:
-    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None."""
+    """An ext or XFS inode's (mode, uid, gid), the ids with their high 16 bits (ext's i_uid_high), or None. Raises
+    the reader's error for an inode that cannot be read."""
     raw = getattr(node, "inode", None)
     try:
         if hasattr(raw, "i_mode"):
@@ -1619,6 +1627,7 @@ def _unix_of(node) -> tuple[int, int, int] | None:
 def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
+    inodes_unread, first_unread = 0, None
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
@@ -1630,11 +1639,15 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         children = unreadable.list(path, lambda: list(_children(node)))
         if children is None:
             continue
+        if damage := getattr(node, "cdexp_damage", None):       # ext: some of its blocks could not be read (extfix)
+            unreadable.record(path, ValueError("; ".join(damage[:3]) + (f"; {len(damage) - 3} more"
+                                                                         if len(damage) > 3 else "")), "in part: ")
         for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
-            if any("\udc80" <= c <= "\udcff" for c in name) and isinstance(getattr(child, "inum", None), int):
-                name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+            by_inode = isinstance(getattr(child, "inum", None), int)
+            if by_inode:
+                name = _bytes_shown(name)
             # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
             name = clean(escape_lone_surrogates(name))
             child_path, parent_path = clean.place(path, name)
@@ -1642,11 +1655,20 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             link = None
             if kind == "symlink":
                 try:
-                    link = child.link
+                    link = _bytes_shown(child.link) if by_inode else child.link    # as the name it leads to is
                 except Exception:
                     pass
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
-            unix = unix_of(child) if unix_of else None
+            unix = None
+            if unix_of:
+                try:
+                    unix = retry_remote(lambda: unix_of(child), lambda exc, wait: log(
+                        f"  reading {child_path}'s inode failed on a remote read ({exc}); trying again in {wait} s"))
+                except Exception as exc:        # one file's inode, never a reason to lose the volume's other files
+                    if _remote_failure(exc):
+                        raise
+                    first_unread = first_unread or f"{child_path}: {exc}"
+                    inodes_unread += 1
             rows.append((
                 child_path, parent_path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
@@ -1680,7 +1702,18 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+    if inodes_unread:
+        log(f"warning: the inodes of {inodes_unread} entries could not be read (damage, or changes that are only in the "
+            f"file system's log): they are listed by name, with no size, times or contents (e.g. {first_unread})")
+    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops,
+                                                "unreadable_inodes": inodes_unread}))
+
+
+def _bytes_shown(text: str) -> str:
+    """Bytes that are not UTF-8 (surrogate escapes) as \\xNN."""
+    if not any("\udc80" <= c <= "\udcff" for c in text):
+        return text
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def _is_fat(node) -> bool:

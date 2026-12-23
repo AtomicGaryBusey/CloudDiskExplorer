@@ -6047,7 +6047,8 @@ XFS records no deletion time, and this is the last change it recorded, near the 
 the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
 `export_range`), and `blocks_state`, from the free space B+tree: `free` (not reused since, or reused and freed
-again), `partly free` or `reused`. For a free one, `file_type` and `blocks_sha256` (of its whole blocks; the
+again), `free, but reused before` (the log shows another file on them since: they are free now, and may hold its
+data), `partly free` or `reused`. For a `free` one, `file_type` and `blocks_sha256` (of its whole blocks; the
 file's own hash needs its size) are read from its data, unless `--no-hash`.
 
 `names` comes from the entries XFS leaves in block, leaf and node directories: a freed entry keeps its name and the
@@ -6062,7 +6063,14 @@ every deleted file that outlived a remount was found, with the extents `xfs_bmap
 data's SHA-256 as before; the names deleted from block and leaf directories came back with their inode numbers; a
 file made and deleted within one mount left nothing.
 
-Columns not named above: `note`.
+The list left in the inode is the one last written in place. It can be older than the file's last changes, or
+an earlier file's that had the inode number, when the file was made and deleted between two writes of its inode. So
+each is checked against the log (`xfs-log`), and `note` says when the file's last size there is more than the extents
+reach. Where the log still holds a later list for the same file, `extents` is that
+one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. `note`
+also says when several names were left for the inode number, as some may be of earlier files. In 60 random file systems
+made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files called `free` had another file's data
+before this check; after it, none without a note.
 
 ### xfs-log
 
@@ -6160,6 +6168,10 @@ that inode number.
 `--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
 checked by its UUID, as for [`ext-journal`](#ext-journal).
 
+Linux sets a deleted file's modification time as it frees its blocks, so what the inode holds is mostly the deletion's.
+`modified` is then the file's own, from the journal's last copy of the inode before it, or empty where the journal has
+none; `modified_from` says which, and is empty where `modified` is the inode's. `changed` is always the inode's.
+
 `ext-deleted` reads every block group's inode table (skipping groups whose inodes were never used, and the never-used
 tail of each table where the volume records it) and lists each inode with a mode and either a deletion time
 (`i_dtime`) or no links. Each row has the inode number, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, the
@@ -6212,7 +6224,13 @@ many in `/tmp/update-extraction-2fab6b0a/...`, unpacked and removed); a part it 
 latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
-in use now, `partly reallocated` or `reallocated` otherwise. A recoverable file gets `data_runs` (volume byte
+in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
+file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were.
+A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
+file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
+soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
+`recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros`: an SSD gives zeros
+for blocks that were discarded (`fstrim`, or the `discard` mount option), whatever they held. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
 `sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are

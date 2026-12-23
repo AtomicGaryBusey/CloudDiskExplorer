@@ -1053,12 +1053,14 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
-                       "names_now", "earlier_files_count", "orphan_next_inode", "held_now_by", "generation"]
+                       "names_now", "earlier_files_count", "orphan_next_inode", "held_now_by", "generation",
+                       "modified_from"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries", "entries_changed", "changes_json", "entries_json"]
+MAX_BLOCK_CLAIMS = 2_000_000     # block ranges the journal gives to files, kept to tell which were used again
 MAX_NAMES_PER_INODE = 16
 MAX_COPIES_PER_INODE = 256
 MAX_BITMAP_CHECKS = 1 << 20

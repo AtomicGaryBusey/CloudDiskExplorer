@@ -243,6 +243,10 @@ class Journal:
 
 # -- what the logged blocks were -------------------------------------------------------------------------------------
 
+OTHER = "other (data, indirect block or unrecognised)"
+FILE_BLOCKS = {"directory", "extent tree block", "xattr block", OTHER}      # what a block given to a file can be
+
+
 def logged_blocks(journal: Journal, layout, transactions: list[Transaction], log=None):
     """For every block a transaction logged: (transaction, tag, what the block is, its group, and the decoded copy):
     for an inode-table block, [(inode number, decoded inode)] for its slots that hold one; for a directory block, its
@@ -278,7 +282,7 @@ def logged_blocks(journal: Journal, layout, transactions: list[Transaction], log
                 elif data[:4] == struct.pack("<I", extdeleted.XATTR_MAGIC):
                     kind = "xattr block"
                 else:
-                    kind = "other (data, indirect block or unrecognised)"
+                    kind = OTHER
             yield tx, tag, kind, group, decoded
 
 
