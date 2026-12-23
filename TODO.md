@@ -364,7 +364,7 @@ text) had these already. Left:
   the tree (`ext-deleted` has `held_now_by`). `unknown` left: QNX4.
 - [x] USB: categories for Internet Explorer's cache and Windows' own upkeep: done 2026-12-23 (not noise).
 - [x] Mail: whether a sent message had MIME parts removed or never had any: done 2026-12-23 (`mime_parts`).
-- [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
+- [x] (done 2026-12-23, `fat-orphans` only: `udf-history` has no end check) FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
   recovered file.
 - [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; still open: the GUI's menu item
   has no such controls).
@@ -388,8 +388,8 @@ text) had these already. Left:
 - [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; (answered 2026-12-22: `writer_offsets` and `writers` are it) a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
   $R folder; (done 2026-12-22) a sent mail's attachments not stored,
   detached or not parsed.
-- [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
-  file went with its folder; owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
+- [x] FAT/UDF: (done 2026-12-23) check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
+  file went with its folder; (done 2026-12-23) owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail (per_path has it since r1218) and (done 2026-12-22: by the uninstaller's folder) uninstall_entry; (done 2026-12-21) mail news and mail counted

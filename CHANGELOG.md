@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted FAT folders and fills outside the partitions (2026-12-23)
+
+- **Added:** `fat-orphans` lists folders left by an earlier format whose geometry is not known (`unplaced@BYTE`), with
+  their names, sizes and times; nothing is read by the cluster numbers they hold. Feature `fat-orphans-unplaced`.
+- **Added:** `fat-orphans` says whether a recovered JPEG, PNG, GIF, PDF or ZIP ends as its type does (`end_check`).
+  Feature `fat-orphans-end-check`.
+- **Added:** `check-disk` counts a fill's patterns sector by sector and gives their runs, and says where a region lies
+  in a FAT or exFAT file system that the partition table does not list (`placed`). Feature `check-disk-placed`.
+- **Changed:** `owner` gives a note shared by several rows whole in the first of them, and says when a byte is in the
+  data of more than one live file.
+
 ### Damaged disk images, partition tables and logs (2026-12-23)
 
 Disk images were compared with qemu, hdiutil and mmls, and parsers were given crafted files.
