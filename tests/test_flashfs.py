@@ -148,6 +148,94 @@ def test_a_block_that_inflates_past_4_kib_is_refused():
 
 # JFFS2, node by node
 
+def _cramfs_of(order, blocks, size=None, flags=0x801):
+    """A CramFS made here from the structures of include/uapi/linux/cramfs_fs.h (mkfs.cramfs writes no direct block
+    pointers): a root folder holding one file, "f". `blocks` is (how, bytes) per block: "zlib" and "stored" follow
+    the block before them, "direct" and "direct-stored" are placed at the next multiple of 4 and pointed at, "hole"
+    is empty. Returns (image, the file's inode offset, its pointer table's offset)."""
+    def inode(mode, size, name_len, offset):
+        if order == "<":
+            return struct.pack("<III", mode, size, name_len // 4 | (offset // 4) << 6)
+        return struct.pack(">III", mode << 16, size << 8, (name_len // 4) << 26 | offset // 4)
+
+    table, data = 92, bytearray(92 + 4 * len(blocks))
+    pointers = []
+    for how, body in blocks:
+        raw = body if how in ("stored", "direct-stored") else zlib.compress(body) if how != "hole" else b""
+        if how.startswith("direct"):
+            data += bytes(-len(data) % 4 + 8)                      # a gap: only the pointer says where it is
+            pointers.append(0x40000000 | len(data) // 4 | (0x80000000 if how == "direct-stored" else 0))
+            data += (struct.pack(order + "H", len(raw)) if how == "direct" else b"") + raw
+        else:
+            data += raw
+            pointers.append(len(data) | (0x80000000 if how == "stored" else 0))
+    size = sum(len(body) for _how, body in blocks) if size is None else size
+    struct.pack_into(f"{order}{len(pointers)}I", data, table, *pointers)
+    data[0:16] = struct.pack(order + "IIII", C.MAGIC, len(data), flags, 0)
+    data[16:32] = b"Compressed ROMFS"
+    data[32:48] = struct.pack(order + "IIII", 0, 0, 1, 2)
+    data[64:76] = inode(0o40755, 16, 0, 76)
+    data[76:92] = inode(0o100644, size, 4, table) + b"f\0\0\0"
+    struct.pack_into(order + "I", data, 32, zlib.crc32(bytes(data)))
+    return data, 76, table
+
+
+def _noise(seed: int, n: int = 4096) -> bytes:
+    return hashlib.shake_256(bytes([seed])).digest(n)
+
+
+def _file_of(image) -> bytes:
+    fs = C.CramFS(io.BytesIO(bytes(image)))
+    f, = fs.entries()
+    return fs.open(f).read()
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_cramfs_direct_block_pointers_are_followed(order):
+    """Blocks in every order of the two kinds: a block after a direct one starts where the direct one ended."""
+    blocks = [("zlib", _noise(0)), ("direct", b"a" * 4096), ("zlib", b"b" * 4096), ("direct-stored", _noise(3)),
+              ("zlib", b"c" * 4096), ("hole", bytes(4096)), ("direct", _noise(6)), ("stored", _noise(7)),
+              ("direct-stored", _noise(8, 100))]
+    image, _inode_at, _table = _cramfs_of(order, blocks, size=8 * 4096 + 100)
+    assert C.CramFS(io.BytesIO(bytes(image))).checksum() == "good"
+    assert _file_of(image) == b"".join(body for _how, body in blocks)
+
+
+def test_cramfs_direct_pointers_without_the_flag_are_not_followed():
+    image, _inode_at, _table = _cramfs_of("<", [("direct", b"a" * 100)], flags=1)
+    with pytest.raises(C.CramfsError, match="lies outside the image"):
+        _file_of(image)
+
+
+def test_cramfs_a_direct_stored_last_block_of_a_whole_number_of_blocks_is_said():
+    image, _inode_at, table = _cramfs_of("<", [("zlib", b"a" * 4096), ("direct-stored", _noise(1))])
+    where = (struct.unpack_from("<I", image, table + 4)[0] & 0x3FFFFFFF) * 4
+    assert image[where:where + 4096] == _noise(1)
+    with pytest.raises(C.CramfsError, match=f"Linux reads that block as zeros, though 4096 bytes are named at {where}"):
+        _file_of(image)
+
+
+@pytest.mark.parametrize("pointer, length, why", [
+    (0x40000000, None, "direct, at 0"),                              # into the superblock
+    (0x40000000 | 0x3FFFFFFF, None, "direct, at 4294967292"),       # past the image
+    (0xC0000000 | 0x100000, None, "direct, at 4194304"),
+    (None, 0xFFFF, "lies outside the image"),                        # the length word runs past the image
+    (None, 9000, "lies outside the image"),
+    (None, 3, "does not inflate"),
+])
+def test_cramfs_crafted_direct_pointers_are_refused(pointer, length, why):
+    image, _inode_at, table = _cramfs_of("<", [("direct", b"a" * 4096), ("zlib", b"b" * 10)])
+    where = (struct.unpack_from("<I", image, table)[0] & 0x3FFFFFFF) * 4
+    if pointer is not None:
+        struct.pack_into("<I", image, table, pointer)
+    else:
+        image += bytes(10000 if length == 9000 else 0)
+        struct.pack_into("<I", image, 4, len(image))
+        struct.pack_into("<H", image, where, length)
+    with pytest.raises(C.CramfsError, match=why):
+        _file_of(image)
+
+
 def _node(order, nodetype, body):
     head = struct.pack(order + "HHI", J.MAGIC, nodetype, 12 + len(body))
     raw = head + struct.pack(order + "I", J.crc(head)) + body
