@@ -328,7 +328,7 @@ def test_reiserfs_dot_and_repeated_names_are_listed_and_an_export_stays_in_its_f
 
 
 def test_a_reiserfs_folder_under_two_names_is_walked_once_at_its_own():
-    fs = _root(lambda body: None, [(b".", 1, 2), (b"..", 2, 3), (b"a.txt", 2, 4), (b"docs", 2, 3), (b"link", 2, 6)])
+    fs = _root(lambda body: None, [(b".", 1, 2), (b"a.txt", 2, 4), (b"docs", 2, 3), (b"link", 2, 6), (b"..", 2, 3)])
     paths = [e.path for e in fs.entries()]
     assert "/docs/big.bin" in paths and "/\\x2E\\x2E/big.bin" not in paths
     assert any(p.startswith("/\\x2E\\x2E: the same folder as /docs") for p in fs.problems)
