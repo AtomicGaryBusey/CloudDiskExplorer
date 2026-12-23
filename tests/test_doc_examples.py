@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import gzip
 import importlib.util
 import io
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import fixturecopy
@@ -224,9 +226,18 @@ def desk(tmp_path_factory):
     def unpack(source, name):
         fixturecopy.unpack(FIXTURES / source, desk / name)
 
+    # the two that are gigabytes of mostly zeros, each in a thread of its own beside the rest (zlib and lzma release
+    # the lock): 6 s less
+    threads = ThreadPoolExecutor(2)
+
+    def history():
+        with gzip.open(FIXTURES / "history.vhd.gz") as src, open(desk / "history.vhd", "wb") as dst:
+            fixturecopy.copyfileobj(src, dst, piece=1 << 16)      # larger pieces, seconds less
+
+    big = threads.submit(history)
+    # Two of the four members: every slab of the mirror spaces has a copy on them, and no example opens the other two
+    spaces = threads.submit(_tar, "spaces-mirror.tar.xz", work, only=("m1.vhdx", "m2.vhdx"))
     # NTFS, FAT, ext, LUKS
-    with gzip.open(FIXTURES / "history.vhd.gz") as src, open(desk / "history.vhd", "wb") as dst:
-        fixturecopy.copyfileobj(src, dst, piece=1 << 16)     # 800 MB of mostly zeros: larger pieces, seconds less
     unpack("ntfs-meta.img.gz", "meta.img")
     unpack("ntfs-traps.img.gz", "traps.img")
     unpack("fat32-names.img.gz", "usb.img")
@@ -254,8 +265,7 @@ def desk(tmp_path_factory):
     put(_member(_tar("apfs-snapshots.tar.xz", work), "*.dmg"), "snaps.dmg")
     put(_tar("mac-xattrs.tar.xz", work) / "hfs.dmg", "xattrs.dmg")
     # Storage Spaces
-    # Two of the four members: every slab of the mirror spaces has a copy on them, and no example opens the other two
-    pool = _tar("spaces-mirror.tar.xz", work, only=("m1.vhdx", "m2.vhdx"))
+    pool = spaces.result()
     for i in (1, 2):
         put(pool / f"m{i}.vhdx", f"data{i}.vhdx")
     # virtual disks
@@ -327,6 +337,8 @@ def desk(tmp_path_factory):
                                                    encoding="utf-8")
     for name in ("web01.sas", "disk.sas"):
         (desk / name).write_text("history.vhd\n", encoding="utf-8")
+    big.result()
+    threads.shutdown()
     for name in ("data1", "data2"):
         (desk / f"{name}.sas").write_text(f"{name}.vhdx\n", encoding="utf-8")
     (desk / "images").mkdir()
@@ -457,6 +469,11 @@ class _Out(io.TextIOWrapper):
         return self.buffer.getvalue().decode("utf-8", "replace")
 
 
+def names_in(argv: list[str]) -> set[str]:
+    """The saved disks a command line names: a word, or a part of one (inner:NAME#..., spaces:NAME+NAME#...)."""
+    return {part for word in argv for part in re.split(r"[:#=,+]", word) if part in SAVED}
+
+
 def run(argv: list[str], stdin: str | None) -> tuple[object, str, str]:
     """(exit status, stdout, stderr) of cli.main."""
     out, err = _Out(), _Out()
@@ -489,21 +506,26 @@ def test_the_examples_run(doc, desk, offline, tmp_path, monkeypatch):
     monkeypatch.chdir(here)
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(here / "home"))
-    for name, image in SAVED.items():
-        run(["add", name, image], None)
+    # one parser for every command here: building it anew for each took a fifth of this test's time
+    monkeypatch.setattr(cli, "build_parser", functools.cache(cli.build_parser))
+    lines = []
+    for line, command in EXAMPLES[doc]:
+        if not reason_to_skip(command):
+            full = raw_line(doc, line)
+            argv, stdin, stdout, append = split(full[full.index("cdexp"):] if "| cdexp" in full else full)
+            lines.append((line, command, full, adapt(command, argv), stdin, stdout, append))
+    # only the disks this document's examples name: saving all of them for every document took 30 s
+    for name in sorted(set().union(*(names_in(argv) for _, _, _, argv, *_ in lines))):
+        status, _, err = run(["add", name, SAVED[name]], None)
+        assert not status, f"saving {name}: {err}"
     wrong, outputs = [], {}
     home = os.path.dirname(str(cli.CONFIG))
     _allowed[:] = [os.path.normcase(os.path.abspath(p)) + os.sep for p in (str(tmp_path), home)]
     try:
-        for line, command in EXAMPLES[doc]:
-            if reason_to_skip(command):
-                continue
-            full = raw_line(doc, line)
-            argv, stdin, stdout, append = split(full[full.index("cdexp"):] if "| cdexp" in full else full)
+        for line, command, full, argv, stdin, stdout, append in lines:
             if "| cdexp" in full:           # the pipe into cdexp: a local image's path for the access URL
                 stdin = here / "piped"
                 stdin.write_text("history.vhd\n", encoding="utf-8")
-            argv = adapt(command, argv)
             if argv[:1] == ["yara"] and importlib.util.find_spec("yara_x") is None:
                 continue        # the yara extra is not installed: that example alone is left out
             for first in BEFORE.get(command, []):
