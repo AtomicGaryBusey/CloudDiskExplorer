@@ -681,3 +681,9 @@ def test_candidates_are_a_few_and_a_count():
     text = "\n".join(cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
                                                                                "applied": 0, "notes": []}, **found}))
     assert ":0001 and 22 more" in text
+
+
+def test_a_setupapi_time_is_no_event_a_mount_is_tied_by():
+    """Its clock is the machine's own with no zone: read as UTC, it could tie a disk to the wrong device."""
+    local = _device("A", setupapi_first_install_local="1970-01-01 00:16:40", setupapi_unfinished_local="1970-01-01 00:16:40")
+    assert _tie([_mbr("1", 1, guid="{a}")], [local, _device("B")], [("{a}", 1000 * S)]) == [(None, [])]

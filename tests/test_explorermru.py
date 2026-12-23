@@ -419,3 +419,33 @@ def test_notes_about_keys_are_kept_to_a_number(monkeypatch):
     notes: list = []
     assert len(list(explorermru.entries(hive, None, notes))) == 5
     assert len(notes) == 4 and notes[3] == "2 more notes like these are not listed" and all(len(n) < 400 for n in notes)
+
+
+def test_what_shell_items_lost_is_said_and_bounded(monkeypatch):
+    """A note says each thing a list lost: what its items could not be read for, a few and a count, and what was not read."""
+    reader = explorermru._Reader(None)
+    item = bytearray(file_item("SECRET~1", "Secret Plans"))
+    struct.pack_into("<H", item, struct.unpack_from("<H", item, len(item) - 2)[0], 24)
+    text, note = reader.items(root_item() + bytes(item) * 20 + b"\0\0")
+    assert text.count("SECRET~1") == 20 and note.count("extension block") == 4 and note.endswith(" and 16 more")
+    whole = root_item() + bytes(file_item("a.txt", "a.txt")) * 3 + b"\0\0"
+    text, note = reader.items(whole, len(root_item()) + 4)
+    assert note.startswith(f"{len(whole)} bytes of shell items, only the first {len(root_item()) + 4} read; ")
+    with monkeypatch.context() as patch:
+        patch.setattr(explorermru, "MAX_NAME", 5)                  # both cut and not read to its end: both are said
+        assert "cut to 5; " in (note := reader.items(whole, len(whole) - 2)[1]) and "only the first" in note
+    left = reader.left
+    reader.items(root_item() + bytes(item) + b"\0\0")
+    assert left - reader.left > 200                                # the note is charged too
+    monkeypatch.setattr(explorermru.shellitems, "path_of", lambda items: 1 // 0)
+    assert reader.items(whole) == (None, "its shell items could not be read (ZeroDivisionError)")
+
+
+def test_half_a_surrogate_pair_in_a_name_is_escaped():
+    reader = explorermru._Reader(None)
+    half = "a".encode("utf-16-le") + b"\x3d\xd8" + "b.txt".encode("utf-16-le") + b"\0\0"
+    assert reader.text(half)[0] == "a\\uD83Db.txt"
+    assert reader.text(half[:-3])[0] == "a\\uD83Db.tx"                # an odd last byte is no character
+    # in LastVisitedMRU, which must be told from shell items, it is not taken for a folder's name
+    assert explorermru._folder(reader, "LastVisitedMRU", half)[0] != "a\\uD83Db.txt"
+    assert explorermru._folder(reader, "LastVisitedMRU", "C:\\x".encode("utf-16-le") + b"\0\0") == ("C:\\x", None)

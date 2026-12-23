@@ -2061,7 +2061,8 @@ Each `MountedDevices` value is tied to its device too, and `tied_by` says how, s
    `this_disk_volume` names the volume, so no USB device is looked for. An EMDMgmt volume with the serial of one of the
    disk's own volumes is said to be that, as ReadyBoost lists fixed volumes too.
 3. Not proven: a volume paired with a device was mounted from it, or a user's MountPoints2 key for it was written within
-   5 seconds of an event of exactly one device (its install, its last arrival, or the last write of its USBSTOR key).
+   5 seconds of an event of exactly one device (its install, its last arrival, or the last write of its USBSTOR key; not the SetupAPI logs'
+   times, which are local with no zone).
    Every value with one MBR disk signature is the same disk, so what ties one ties them all. Several devices are
    listed as `candidates`.
 4. Elimination, not proven: one disk and one device are left. The device is in `candidates`, never in

@@ -378,6 +378,7 @@ def tie_mounted(mounted: list[dict], names: list[dict], devices: list[dict], poi
     one of its values ties them all; a GPT value names only its own partition."""
     window = PAIR_SECONDS * 1_000_000_000
     look = Named(devices)
+    # not the SetupAPI logs' times: they are the machine's local clock with no zone, and these are UTC
     serial_of = {d["key"]: d["serial"] for d in devices}
 
     def disk_of(m):
@@ -402,7 +403,8 @@ def tie_mounted(mounted: list[dict], names: list[dict], devices: list[dict], poi
             named = prefixes.get(parts[2].upper(), ()) if len(parts) > 2 else ()
             if len(named) == 1:
                 key, = named
-                m.update(device_serial=serial_of[key], device_key=key, tied_by="recorded: the value holds the device's ParentIdPrefix")
+                m.update(device_serial=serial_of[key], device_key=key,
+                         tied_by="recorded: the value holds the device's ParentIdPrefix")
         elif disk_of(m) and not m["tied_by"]:
             disks.setdefault(disk_of(m), []).append(m)
     # The events of each device a mount can follow: its key's last write (at a later connection too), and its times
@@ -546,7 +548,8 @@ def volume_names(software) -> list[dict]:
                 label = head
         usbstor, device_serial = _usbstor(sub.name)
         found.append({"key": f"Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt\\{sub.name}", "label": label or None,
-                      "volume_serial": serial, "device_serial": device_serial, "usbstor": usbstor, "written": registry.key_written_ns(sub)})
+                      "volume_serial": serial, "device_serial": device_serial, "usbstor": usbstor,
+                      "written": registry.key_written_ns(sub)})
     return found
 
 
