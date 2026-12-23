@@ -5236,6 +5236,8 @@ def cmd_cat(args):
                                  raw=args.raw, before_recall=args.before_recall, start=start, length=length):
             out.write(data)
     except Exception as exc:
+        if isinstance(exc, OSError) and _reader_gone(exc):
+            raise BrokenPipeError from None     # Windows' form of it: ended quietly by main, with no note
         note = None if isinstance(exc, BrokenPipeError) else reused_note(session, entry)
         if note:
             raise SystemExit(f"cdexp cat: error: {type(exc).__name__}: {exc}; {note}") from None
@@ -9022,8 +9024,10 @@ def _reader_gone(exc: OSError) -> bool:
     """On Windows a write to a pipe whose reader has quit (`| more`, `| Select-Object -First 3`, `| head`) is not a
     BrokenPipeError: the C runtime gives EINVAL, which other faults give too. Only when stdout is a pipe that refuses
     even an empty write (ERROR_BROKEN_PIPE, ERROR_NO_DATA) is it that; stdout is then pointed at NUL, so what is
-    still buffered does not fail again as Python exits."""
-    if sys.platform != "win32" or exc.errno != errno.EINVAL:
+    still buffered does not fail again as Python exits. A failed write names no file and carries the C runtime's own
+    words: an open that failed (`-o`), or an EINVAL cdexp raised itself, is never taken for it."""
+    if (sys.platform != "win32" or exc.errno != errno.EINVAL or exc.filename is not None
+            or exc.strerror != os.strerror(errno.EINVAL)):
         return False
     import ctypes
     import msvcrt
@@ -9043,10 +9047,30 @@ def _reader_gone(exc: OSError) -> bool:
             or kernel32.WriteFile(handle, b"", 0, ctypes.byref(written), None)
             or ctypes.get_last_error() not in (109, 232)):
         return False
-    null = os.open(os.devnull, os.O_WRONLY)
-    os.dup2(null, fd)
-    os.close(null)
+    _stdout_to_null()
     return True
+
+
+def _stdout_to_null() -> None:
+    """Point stdout at the null device, for what is still buffered for a reader that has gone."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, sys.stdout.fileno())
+    os.close(null)
+
+
+def _flush_stdout() -> None:
+    """Write out what is buffered while a failure can still be said and recorded. Left to Python's exit, a reader that
+    had gone made status 120 and "Exception ignored", and a full disk under `> file` came after the examination record
+    had said 0. A reader that has gone is no error here, and the command's own status stands."""
+    if sys.stdout is None or sys.stdout.closed:
+        return
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _stdout_to_null()
+    except OSError as exc:
+        if not _reader_gone(exc):
+            raise
 
 
 def _warn_not_pinned(prog: str) -> None:
@@ -9142,12 +9166,18 @@ def main(argv=None, prog: str = "cdexp"):
         returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
-        status = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
+        returned = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
+        _flush_stdout()         # before the status is set: output that cannot be written is not a command's success
+        status = returned
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
     except BrokenPipeError:
         status = 0
+        try:
+            _flush_stdout()     # what print() had buffered would fail again as Python exits
+        except OSError:
+            pass                # not stdout's pipe that broke, and stdout fails in another way: as before
         sys.exit(0)
     except SystemExit as exc:
         status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
