@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python ${{ matrix.python }} .venv
-      - run: uv pip install --python .venv --only-binary :all: --require-hashes -r requirements.lock -r requirements-test.lock
+      - run: 'uv pip install --python .venv --only-binary :all: --require-hashes -r requirements.lock -r requirements-test.lock'
       - run: uv pip install --python .venv --no-deps -e .
       - name: Tests (no Azure access needed; FAT-image tests need macOS hdiutil and are skipped elsewhere)
         run: uv run --python .venv -- python -m pytest -q

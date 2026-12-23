@@ -383,3 +383,15 @@ def test_a_run_makes_its_runs_folder_private_before_anything_else(tmp_path, monk
     with pytest.raises(SystemExit, match="refused"):
         ci.run(tmp_path / "runs", set(), 1)
     assert seen == [tmp_path / "runs"] and not (tmp_path / "runs").exists()
+
+
+def test_no_workflow_line_is_one_github_cannot_read():
+    """`run: pip install --only-binary :all: -r x` is not YAML (a colon and a space in a plain value): ci.yml could not
+    be read, and GitHub recorded a failed run at every push, until 2026-12-22."""
+    import re
+
+    folder = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    found = [f"{path.name}:{n}" for path in sorted(folder.glob("*.yml"))
+             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if (value := re.match(r"\s*(?:- )?[\w-]+: (?!['\"|>#])(.*)", line)) and ": " in value.group(1).split(" #")[0]]
+    assert found == []
