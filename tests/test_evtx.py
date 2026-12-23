@@ -1258,6 +1258,47 @@ def test_a_text_with_an_entity_in_it_is_one_value():
     assert problems == [] and records[0].data == {"a": "x & y\u263a"}
 
 
+def _content(*content, attribute=None):
+    """The data of an event with <X k=attribute><Data Name="a">content</Data><After>1</After></X>, and the notes."""
+    log = made.Log()
+    log.add([("UserData", [], [("X", [("k", attribute)] if attribute is not None else [],
+                                [made.data("a", *content), ("After", [], ["1"])])])], [made.u32(5)])
+    records, problems = _read(log.bytes())
+    return [r.data for r in records], problems
+
+
+def test_text_with_values_cdata_and_instructions_in_it_is_read():
+    """Windows reads each of these; a text that a value follows, CDATA, a processing instruction or an attribute of
+    more than one part lost the record."""
+    five = made.sub(4, made.UINT32)
+    for content, given in (([("more", "x "), five, " y"], {"a": "x ", "a_1": 5, "a_2": " y"}),
+                           (["p", ("cdata", "<x>&"), "q"], {"a": "p<x>&q"}),
+                           ([("pi", "tgt", "body"), "2"], {"X_Data_?tgt": "body", "a": "2"})):
+        assert _content(*content) == ([{**given, "X_After": "1"}], [])
+    for attribute, given in ((["x ", ("entity", "amp"), "y"], {"X_k": "x &y"}), ([], {"X_k": ""}),
+                             ([("more", "x "), five], {"X_k": "x ", "X_k_1": 5})):
+        assert _content("2", attribute=attribute) == ([{"a": "2", "X_After": "1", **given}], [])
+
+
+@pytest.mark.parametrize("token", [0, 2, 3, 15], ids=["end", "close", "close empty", "fragment"])
+def test_a_token_out_of_its_place_is_not_a_value(token):
+    """The number of a closing token inside an element was given as one of the event's values ("a": 2)."""
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", "\u0101")])], [])
+    at = log.chunks[0].index(b"\x05\x01\x01\x00\x01\x01\x04")
+    log.chunks[0][at:at + 6] = bytes([token]) * 6
+    records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0]
+
+
+def test_xml_in_an_attribute_is_not_a_value():
+    """It was written as Python shows it, for some with an address in memory, which differs from run to run."""
+    log = made.Log()
+    log.add([("EventData", [("k", made.sub(4, made.BINXML))], [])], [(made.BINXML, [("X", [], ["q"])])])
+    records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0]
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
 def test_windows_reads_the_same_values(tmp_path):
     """One record for each kind of value, as text the way Windows writes it."""

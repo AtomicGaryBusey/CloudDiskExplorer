@@ -59,6 +59,14 @@ class _Element:
             self.out += struct.pack("<BBH", 0x05, STRING, len(raw) // 2) + raw
         elif item[0] == "sub":
             self.out += struct.pack("<BHB", 0x0E, item[1], item[2])
+        elif item[0] in ("more", "cdata"):      # a text that more content follows, and a CDATA section
+            raw = item[1].encode("utf-16-le")
+            self.out += (b"\x45\x01" if item[0] == "more" else b"\x07") + struct.pack("<H", len(raw) // 2) + raw
+        elif item[0] == "pi":
+            self.out += b"\x0a"
+            self.name(item[1])
+            raw = item[2].encode("utf-16-le")
+            self.out += struct.pack("<BH", 0x0B, len(raw) // 2) + raw
         elif item[0] == "entity":
             self.out += b"\x09"
             self.name(item[1])
@@ -69,7 +77,7 @@ class _Element:
 
     def element(self, name: str, attributes, children) -> None:
         # an element whose one content is a value is left out when that is null, and repeated for an array's items
-        depends = children[0][1] if len(children) == 1 and children[0][0] == "sub" else 0xFFFF
+        depends = children[0][1] if len(children) == 1 and children[0][:1] == ("sub",) else 0xFFFF
         self.out += struct.pack("<B", 0x41 if attributes else 0x01)
         if not self.plain:
             self.out += struct.pack("<H", depends)
@@ -82,7 +90,8 @@ class _Element:
             for n, (key, value) in enumerate(attributes):
                 self.out += b"\x46" if n < len(attributes) - 1 else b"\x06"
                 self.name(key)
-                self.content(value)
+                for part in value if isinstance(value, list) else [value]:
+                    self.content(part)
             struct.pack_into("<I", self.out, attributes_at, len(self.out) - attributes_at - 4)
         if children:
             self.out += b"\x02"

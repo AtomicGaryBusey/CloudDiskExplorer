@@ -496,16 +496,31 @@ def _collect(node, values: list, path: list, out: _Names) -> None:
         for text, group in itertools.groupby(node.children, lambda child: isinstance(child, str)):
             for child in ["".join(group)] if text else group:       # a text with an entity in it is in pieces
                 _collect(child, values, [*path, node], out)
-        for key, value in node.attributes.items():
+        for key, parts in node.attributes.items():
             if (node.name, key) != ("Data", "Name"):
-                out.nodes += 1
-                out.put(f"{node.name}_{key}", _given_value(value, values))
+                for value in _attribute(parts, values):
+                    out.nodes += 1
+                    out.put(f"{node.name}_{key}", value)
     elif not path:
         out.put("Event", node)              # text straight under the root element
     else:
         tag = path[-1]
-        name = _given_value(tag.attributes.get("Name"), values) if tag.name == "Data" else None
-        out.put(str(name) if name is not None else "_".join(t.name for t in path[1:]) or tag.name, node)
+        parts = [v for v in _attribute(tag.attributes["Name"], values) if v is not None] \
+            if tag.name == "Data" and "Name" in tag.attributes else []
+        out.put("".join(str(_value(v)) for v in parts) if parts else
+                "_".join(t.name for t in path[1:]) or tag.name, node)
+
+
+def _attribute(parts: list, values: list) -> list:
+    """The values an attribute is made of, nearly always one: its literal text, or a value; "" for none."""
+    from . import binxml
+
+    out = []
+    for text, group in itertools.groupby(parts, lambda part: isinstance(part, str)):
+        out += ["".join(group)] if text else [_given_value(part, values) for part in group]
+    if any(isinstance(value, (binxml.Fragment, binxml.Instance)) for value in out):
+        raise ValueError("XML in an attribute")
+    return out or [""]
 
 
 def _given_value(node, values: list):
@@ -533,9 +548,9 @@ def _fields(event) -> tuple[_Names, _Names]:
             name = getattr(part.element if isinstance(part, binxml.Instance) else part, "name", None)
             if name == "System" and not seen:
                 seen = True
-                _collect(part, values, [], system)
+                _collect(part, values if part is child else [], [], system)
             else:           # RenderingInfo's Message, Level and so on are the writer's words: named as such
-                _collect(part, values, [root] if name == "RenderingInfo" else [], data)
+                _collect(part, values if part is child else [], [root] if name == "RenderingInfo" else [], data)
     return system, data
 
 

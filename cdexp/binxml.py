@@ -24,6 +24,7 @@ ARRAY = 0x80
 EVENT_XML = 0x23
 MAX_NODES = 50_000              # elements and values read of one record, each use of a template counted ...
 MAX_CHUNK_NODES = 1_000_000     # ... and of one 64 KiB chunk: templates in templates can multiply without end
+CDATA, PI_TARGET, PI_DATA = 0x07, 0x0A, 0x0B       # tokens dissect.eventlog does not know
 ENTITIES = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
 
 
@@ -43,6 +44,15 @@ class Instance:
 
     def __init__(self, element, values: list) -> None:
         self.element, self.values = element, values
+
+
+class _Attribute:
+    """An attribute's name, as read_token gives it: its value follows."""
+
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        self.name = name
 
 
 class Fragment(list):
@@ -85,12 +95,70 @@ class Reader(bxml.Bxml):
             if token == BxmlToken.BXML_END:
                 break
             if token != BxmlToken.BXML_FRAGMENT_HEADER:
-                out.append(token)
+                out.append(_content(token))
         if self.bxml_stream.tell() > end:
             raise ValueError("binary XML past the end of its record or value")
         return out
 
     # -- what dissect.eventlog's reader of elements calls -------------------------------------------------------------
+
+    def read_token(self, template=None):
+        stream = self.bxml_stream
+        first = stream.read(1)
+        if not first:
+            raise EOFError("binary XML past the end of the chunk")
+        kind = first[0] & 0x1F
+        if kind == CDATA:
+            return self._text()
+        if kind == PI_TARGET:                   # <?name text?>, as an element named "?name"
+            tag = BxmlTag("?" + self.read_name_from_stream())
+            if (stream.read(1) or b"\0")[0] & 0x1F != PI_DATA:
+                raise ValueError("a processing instruction without its text")
+            tag.children.append(self._text())
+            return tag
+        stream.seek(-1, io.SEEK_CUR)
+        return super().read_token(template)
+
+    def _text(self) -> str:
+        length, = struct.unpack("<H", self.bxml_stream.read(2))
+        raw = self.bxml_stream.read(2 * length)
+        if len(raw) != 2 * length:
+            raise EOFError("a text past the end of the chunk")
+        return text_of(raw)
+
+    def read_value(self, flag_more: bool, template) -> str:
+        """A literal text. What follows one marked `flag_more` (a value, an entity) is the element's next child:
+        dissect.eventlog added it to the text, which a value cannot be."""
+        kind = self.bxml_stream.read(1)
+        if kind != b"\x01":
+            raise ValueError("a literal text of another type")
+        return self._text()
+
+    def read_attribute(self, template) -> _Attribute:
+        return _Attribute(self.read_name_from_stream())
+
+    def _read_tag_and_attributes(self, flag_more: bool, template) -> BxmlTag:
+        """An element's name and attributes; each attribute's value is the list of what it is made of."""
+        stream, parts = self.bxml_stream, None
+        tag = BxmlTag(self.read_name_from_stream())
+        if flag_more:
+            size, = struct.unpack("<I", stream.read(4))
+            end = stream.tell() + size
+            while stream.tell() < end:
+                token = self.read_token(template)
+                if isinstance(token, _Attribute):
+                    if token.name in tag.attributes:
+                        raise ValueError("an attribute given twice")
+                    parts = tag.attributes[token.name] = []
+                elif parts is None or not isinstance(token, (str, Value)):
+                    raise ValueError("not an attribute's value")
+                else:
+                    parts.append(token)
+        return tag
+
+    def _read_children(self, template):
+        while (token := self.read_token(template)) != BxmlToken.BXML_END_ELEMENT:
+            yield _content(token)
 
     def read_name_from_stream(self) -> str:
         stream = self.bxml_stream
@@ -131,8 +199,8 @@ class Reader(bxml.Bxml):
         # a template read for one record is read again for a checked one, whose names must be checked too
         held = self.checked_templates if self.checked else self.templates
         if offset not in held:
-            elements = [t for t in self._template() if isinstance(t, BxmlTag)]
-            if len(elements) != 1:
+            elements = self._template()
+            if len(elements) != 1 or not isinstance(elements[0], BxmlTag):
                 raise ValueError("not one element in a template")
             held[offset] = elements[0]
         stream.seek(here + 24 + size if offset == here else here)
@@ -145,7 +213,8 @@ class Reader(bxml.Bxml):
     def _template(self) -> list:
         out = []
         while (token := self.read_token(True)) != BxmlToken.BXML_END:       # (True: an element in a template)
-            out.append(token)
+            if token != BxmlToken.BXML_FRAGMENT_HEADER:
+                out.append(_content(token))
         return out
 
     # -- values -------------------------------------------------------------------------------------------------------
@@ -190,6 +259,14 @@ class Reader(bxml.Bxml):
         while stream.tell() < len(raw):
             out.append(read(stream))
         return out
+
+
+def _content(token):
+    """`token`, where it can stand in an element. Any other there (a closing token out of its place) is damage: its
+    number was otherwise given as one of the event's values."""
+    if not isinstance(token, (str, Value, Instance, BxmlTag)):
+        raise ValueError("not an element's content")
+    return token
 
 
 def _hash(raw: bytes) -> int:

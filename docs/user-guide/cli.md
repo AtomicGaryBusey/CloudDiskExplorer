@@ -4340,6 +4340,9 @@ is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A va
 - a FILETIME past the year 9999 (the largest one is often written for "never") as `past the year 9999: FILETIME N`;
   Windows shows a year such as 0828 for it. Half a surrogate pair in a text, which is no character, as `\uD800`
   (Windows: `_`), and control characters as they are (Windows: `_`), as is text after a NUL, which Windows leaves out.
+- an element or attribute whose own text stands beside a value (`x %1`) as its parts, each under the name (`a`,
+  `a_1`), in the order they are stored; Windows writes them as one text, not always in that order. A processing
+  instruction (`<?name text?>`) goes by its path and `?name`.
 - a value that cannot be read as its type (too few bytes, a type not known) as `<not read: type 0x08, bytes 0102>`,
   counted in a note. An event whose template names a value the record does not have is not read, and said so.
 
