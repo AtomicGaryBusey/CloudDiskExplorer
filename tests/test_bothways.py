@@ -118,6 +118,21 @@ def test_partitions_counted_in_4096_byte_sectors_are_pointed_to():
     assert "counted in 4096-byte sectors, a known file system does: try at:262144" in vols[0][3]
 
 
+@pytest.mark.parametrize("sector", [512, 4096])
+def test_an_ipods_table_is_read_as_before(sector):
+    """An iPod classic formatted by Windows (NPS 2008 iPod0): a boot-sector header that sets no FAT size, and entries
+    that each start at a real boot sector, there in 4096-byte sectors. The partitions are the list, from 0: the whole
+    disk is not a volume beside them."""
+    head = bytearray(_named(b"MSDOS5.0", (0x0B, 63, 500)))
+    struct.pack_into("<HBH", head, 11, 512, 8, 32)
+    image = _image({0: bytes(head), 63 * sector // 512: _fat16()[0]})
+    (vol,) = disk.volumes(image, detect=False)
+    assert (vol.label, vol.offset, vol.size) == ("0", 63 * sector, 500 * sector)
+    assert f"sector 0 is a partition table that also carries a boot-sector header; {sector}-byte sectors" \
+        in vol.description
+    assert "both ways" not in vol.description
+
+
 # --- a file system on the whole disk, and a table too
 
 def test_a_file_system_and_partitions_are_both_listed():
