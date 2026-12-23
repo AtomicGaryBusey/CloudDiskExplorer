@@ -668,4 +668,6 @@ def test_kana_and_spaces_between_chinese_words_do_not_make_8_bit_text(text):
     for kind, tail, strings in ((1, "\0", text), (1, "", text), (7, "\0\0", [text]), (7, "", [text])):
         value = _value(kind, (text + tail).encode(U16))
         assert value["data"] == strings and "stored as 8-bit" not in value.get("note", "")
+    value = _value(7, "用abcdefgh\0".encode(U16)[:-1])                     # a list cut in its last NUL
+    assert value["data"] == ["用abcdefgh"]
     assert _value(1, b"tcp/10.0.0.100:8080,udp/53\0\0")["data"] == "tcp/10.0.0.100:8080,udp/53"       # some "0" does no harm
