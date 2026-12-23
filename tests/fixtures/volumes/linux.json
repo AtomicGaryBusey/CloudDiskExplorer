@@ -347,6 +347,33 @@
    }
   ]
  },
+ "md-small-raid1-inside": {
+  "disks": [
+   6291456,
+   6291456
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "0acbaacf294f1041d01512b2203b8dc2e58f6e09c84445d163fab832a4aeaca5",
+    "size": 5242880,
+    "uuid": "afb02399:c7723255:50841351:17650c87"
+   },
+   {
+    "layer": "md-part",
+    "name": "arr/0",
+    "sha256": "16af6b77eb14234fa2088b3be74e31453c90fa4643027d618dd1785c31dd1e5c",
+    "size": 1048576
+   },
+   {
+    "layer": "md-part",
+    "name": "arr/lvm:vg0/one",
+    "sha256": "8a9437f7cc5857cd51a4bacf363b8c29ef4f0ca572d67c9e599f9d56c9c381d0",
+    "size": 1048576
+   }
+  ]
+ },
  "md-small-raid10-f2": {
   "disks": [
    4194304,

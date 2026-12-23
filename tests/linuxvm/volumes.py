@@ -233,9 +233,11 @@ def compare_md(report: Report, case: dict, paths: list[str]) -> None:
             if ":md" in vol.label:
                 size = vol.size
                 inner = vol.label.split(":md:")[1:]
-                match = [v for v in case["volumes"] if v["size"] == size and v["name"].startswith("arr/" + inner[0]
-                         if inner else "") and (len(arrays) == 1 or f"{v['name']}'" in vol.description
-                                                or v.get("uuid", "-") in vol.description)] or arrays[:1]
+                match = [v for v in case["volumes"] if v["name"] == f"arr/{inner[0]}"] if inner else \
+                    [v for v in arrays if v["size"] == size and (len(arrays) == 1 or f"{v['name']}'" in vol.description
+                                                                 or v.get("uuid", "-") in vol.description)] or arrays[:1]
+                if not match:
+                    continue                    # the VM did not say what it holds
                 report.compare(f"d{n} lists {vol.label}", vol.fh, size, folder / match[0]["file"], vol.description)
         for v in case["volumes"]:
             if v["layer"] == "md-part":
@@ -265,7 +267,7 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
                 vol.description += " unlocked"
             listed.append((n, vol))
     for v in lvs:
-        found = [(n, vol) for n, vol in listed if vol.label.split("@p")[0] == "lvm:" + v["name"]
+        found = [(n, vol) for n, vol in listed if vol.label.split("@p")[0].endswith("lvm:" + v["name"])
                  and v.get("disk", n) == n]
         if not found:
             report.checked += 1

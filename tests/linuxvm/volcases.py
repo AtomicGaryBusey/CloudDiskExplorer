@@ -380,6 +380,21 @@ def _(g):
     g.volume("arr/1", dev + "p2", layer="md-part")
 
 
+@case("md-small-raid1-inside")
+def _(g):
+    """For the fixtures: a file system's partition and an LVM one inside a mirror of whole disks."""
+    dev = g.md(g.disks(6, 6), 1)
+    g.settle(dev)
+    partition(g, dev, [(1, 1, LINUX), (2, 2.5, LVM)])
+    g.fill(dev + "p1", "Q")
+    pvs(g, [dev + "p2"], extent="128k", pvmore="--metadatasize 60k --dataalignment 64k")
+    g.sh("lvcreate -qq -y -Wn -Zn -L 1m -n one vg0")
+    g.fill("/dev/vg0/one", "O")
+    g.volume("arr", dev, layer="md")
+    g.volume("arr/0", dev + "p1", layer="md-part")
+    g.volume("arr/lvm:vg0/one", "/dev/vg0/one", layer="md-part")
+
+
 # ---------------------------------------------------------------- LVM
 
 def pvs(g, disks, vg="vg0", extent="1m", more="", pvmore=""):

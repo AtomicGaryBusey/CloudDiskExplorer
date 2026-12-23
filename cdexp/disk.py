@@ -849,6 +849,23 @@ def _md_volumes(member: "Volume", fresh) -> list:
     label = f"{member.label}:md"
     out = [Volume(label, None, size, f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads "
                                      f"it){''.join(f'; {what}' for what in said)}", stream)]
+    whole = SubFile(stream, 0, size)
+    whole.cdexp_in_array = True
+    try:
+        for vol in volumes(whole, detect=False):
+            if vol.offset == 0 and vol.size == size:
+                continue                    # the array as a whole, which is listed above
+            vol.label, vol.offset = f"{label}:{vol.label}", None
+            vol.description += f" (inside the array {label})"
+            out.append(vol)
+        known = {vol.label for vol in out}
+        for inner, _, lv_size, fh, note in _lvm_volumes(whole, 0):      # a PV without a partition table
+            if f"{label}:{inner}" in known:
+                continue
+            out.append(Volume(f"{label}:{inner}", None, lv_size, f"LVM logical volume (inside the array {label}"
+                              f"{'; ' + note if note else ''})", fh or SubFile(whole, 0, 0)))
+    except Exception as exc:
+        out[0].description += f" (what is inside it not listed: {exc})"
     return out
 
 

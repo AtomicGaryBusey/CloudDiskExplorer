@@ -254,6 +254,41 @@ def test_a_raid6_of_too_few_members_is_refused(env, disks, matches):
         cli.open_any("md:" + "+".join(paths))
 
 
+def test_what_is_inside_a_mirror_is_listed(env):
+    """A mirror of whole disks holds the partition table (installers do this); its member listed the array as one
+    volume, and neither the partitions nor the LVM volumes in it."""
+    for n, path in enumerate(members(env, "md-small-raid1-inside")):
+        disk = cli.open_any(path)
+        try:
+            found = {v.label: v for v in volumes(disk)}
+            assert list(found) == ["0", "0:md", "0:md:0", "0:md:1", "0:md:lvm:vg0/one"]
+            for k, label in enumerate(("0:md", "0:md:0", "0:md:lvm:vg0/one")):
+                assert digest(found[label].fh) == linux("md-small-raid1-inside", k)
+                assert found[label].size == linux("md-small-raid1-inside", k)[0]
+                assert "superblock was last written 2026-12-" in found["0:md"].description
+            assert "inside the array 0:md" in found["0:md:lvm:vg0/one"].description
+        finally:
+            disk.close()
+        assert opened(f"vg:{path}#vg0/one")[0] == linux("md-small-raid1-inside", 2)
+
+
+def test_a_physical_volume_on_the_mirror_itself_and_an_array_in_an_array(env):
+    """Without a partition table; then the array's data made to begin with a superblock of its own, which would be
+    listed inside itself without end."""
+    path, _ = members(env, "md-small-raid1-inside")
+    with open(path, "r+b") as f:
+        data = f.read()
+        start = 512 * struct.unpack_from("<Q", data, 4096 + 128)[0]     # mdp_superblock_1.data_offset
+        f.seek(start)
+        f.write(data[start + (2 << 20):start + (4 << 20)] + bytes(1 << 20))
+    labels = [v.label for v in volumes(cli.open_any(path))]
+    assert labels == ["0", "0:md", "0:md:lvm:vg0/one"]
+    with open(path, "r+b") as f:
+        f.seek(start)
+        f.write(data[:64 << 10] + bytes(4 << 20))
+    assert [v.label for v in volumes(cli.open_any(path))] == ["0", "0:md"]
+
+
 def test_a_mirror_member_alone_says_it_may_be_the_older_one(env):
     """A disk that dropped out of a mirror calls itself current: alone, nothing on it tells."""
     old, new = members(env, "md-stale-raid1-first-1.2")
