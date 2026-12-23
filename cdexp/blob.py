@@ -1185,7 +1185,7 @@ class RemoteDisk(io.RawIOBase):
         end = min((first + count) * self.page, self.size)
         data = self._request("GET", (start, end - 1)).content
         if len(data) != end - start:
-            raise OSError(f"short read at {start}: {len(data)} of {end - start} bytes")
+            raise RemoteError(f"short read at {start}: {len(data)} of {end - start} bytes")
         if self.store:
             self.store.put_run(first, data)
         for i in range(count):
@@ -1199,7 +1199,7 @@ class RemoteDisk(io.RawIOBase):
             length = min(n, most)
             data = self._request("GET", (offset, offset + length - 1)).content
             if len(data) != length:
-                raise OSError(f"short read at {offset}: {len(data)} of {length} bytes")
+                raise RemoteError(f"short read at {offset}: {len(data)} of {length} bytes")
             out += data
             offset += length
             n -= length
@@ -1295,7 +1295,7 @@ class RemoteDisk(io.RawIOBase):
                     break
                 wanted.append(nxt)
             self._ensure(wanted)
-        raise OSError(f"page {page} could not be read")
+        raise RemoteError(f"page {page} could not be read")
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """Fetch every page overlapping the given (offset, length) ranges, using parallel requests.

@@ -14,6 +14,8 @@ import io
 import struct
 from typing import TYPE_CHECKING
 
+from .unread import answered
+
 if TYPE_CHECKING:
     from typing import BinaryIO
 
@@ -357,6 +359,7 @@ def array_size(vd) -> int:
     return vd.size                                  # linear and RAID0 (dissect sums the members), RAID1
 
 
+@answered()
 def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
     """Open ``md:NAME1+NAME2[+...][#set]``: member disks by saved name, URL or path; ``#set`` picks one array when
     the members hold more than one."""

@@ -29,6 +29,8 @@ import struct
 import uuid
 from dataclasses import dataclass, field
 
+from .unread import answered
+
 SECTOR = 512
 MBR_PRIVHEAD_SECTOR = 6
 LDM_METADATA_GUID = uuid.UUID("5808c8aa-7e8f-42e0-85d2-e1e90434cfb3")
@@ -661,6 +663,7 @@ def needed_disks(db: Database, volume: Volume) -> set[str]:
     return {db.disks.get(p.disk, (f"object {p.disk}", ""))[0] for _, parts in db.layout(volume) for p in parts}
 
 
+@answered()
 def open_volume(spec: str, resolve, open_disk, cache_dir=None) -> LdmDisk:
     """Open ``ldm:DISK1+DISK2[+...][#VOLUME]``: member disks by saved name, URL or path; ``#VOLUME`` names the
     volume (Volume1, as the database names it) when the disks hold more than one."""
@@ -734,6 +737,7 @@ def _open_volume(spec: str, resolve, open_disk, cache_dir, kept: list) -> LdmDis
     return disk
 
 
+@answered()
 def describe_member(fh) -> str | None:
     """For a listing: what a dynamic disk's database says of it and its group's volumes; None when it is not a
     dynamic disk. A database that cannot be read (damaged, or crafted to stop a listing) is said, never raised: the

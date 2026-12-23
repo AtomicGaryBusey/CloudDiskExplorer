@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .blob import RemoteError
 from .blob import LocalDisk, RemoteDisk
-from .unread import Lost, Soft, hard, lost_of, place, soft
+from .unread import Lost, Soft, answered, hard, lost_of, met, place, soft, unanswered
 
 VHD_FOOTER = 512
 VHD_TYPES = {2: "fixed", 3: "dynamic", 4: "differencing"}
@@ -89,6 +89,7 @@ class SubFile(io.RawIOBase):
             data = self.parent.read(n)
         except OSError as exc:
             place(exc, self.offset + self._pos, n)      # where, for whoever says what could not be read
+            met(exc)
             raise
         self._pos += len(data)
         return data
@@ -149,9 +150,15 @@ def detect_filesystem(fh, tree: str | None = None):
     volume holds is not known: `fh.cdexp_unreadable` says so, and `fh.cdexp_unknown` is True."""
     fh = hard(fh)
     seen = soft(fh)
+    before = {name: getattr(fh, name, None) for name in ("cdexp_unreadable", "cdexp_note", "cdexp_encrypted")}
     try:
-        kind, fs = _detect(fh, seen, tree)
+        with answered():
+            kind, fs = _detect(fh, seen, tree)
     except OSError as exc:
+        if unanswered(exc) is not None:         # nothing is known of the volume, and nothing is said of it
+            for name, value in before.items():
+                if getattr(fh, name, None) != value:
+                    setattr(fh, name, value)
         if not seen.note(exc):
             raise                       # the source did not answer, or a fault of another kind
         kind = fs = None
@@ -168,6 +175,16 @@ def detect_filesystem(fh, tree: str | None = None):
     return kind, fs
 
 
+def _not_read(fh, what: str, exc: Exception) -> tuple[None, None]:
+    """detect_filesystem's answer for a volume that could not be opened, said on `fh` with the reason. A source that did
+    not answer is raised: it is no reason to call the volume unreadable."""
+    gone = unanswered(exc)
+    if gone is not None:
+        raise gone
+    fh.cdexp_unreadable = f"{what}: {exc}" if what else str(exc)
+    return None, None
+
+
 def _detect(fh, seen: Soft, tree: str | None):
     """detect_filesystem's answer: `seen` is `fh` for what only asks what is there, `fh` for what then opens it."""
     if tree is not None and tree.startswith("archive:"):
@@ -176,8 +193,7 @@ def _detect(fh, seen: Soft, tree: str | None):
         try:
             return "archive", open_archive(fh, tree[8:])
         except (ArchiveError, OSError) as exc:
-            fh.cdexp_unreadable = str(exc)
-            return None, None
+            return _not_read(fh, "", exc)
     if tree is not None and tree.startswith("apfsmac:"):   # the Mac as it boots: system volume + Data at its firmlinks
         from .apple import AppleError, ApfsLocked, MergedMacFS
 
@@ -188,8 +204,7 @@ def _detect(fh, seen: Soft, tree: str | None):
             fh.cdexp_encrypted = "apfs"   # its Data volume's password opens it (apply_saved_password)
             return None, None
         except (AppleError, ValueError, IndexError) as exc:
-            fh.cdexp_unreadable = str(exc)
-            return None, None
+            return _not_read(fh, "", exc)
     if tree is not None and tree.startswith("zfs:"):   # one dataset or snapshot of a pool (zfs/volume.py)
         from .zfs.volume import ZfsError, ZfsFS, ZfsLocked
 
@@ -199,8 +214,7 @@ def _detect(fh, seen: Soft, tree: str | None):
             fh.cdexp_encrypted = "zfs"   # native encryption: its passphrase opens it (apply_saved_password)
             return None, None
         except (ZfsError, OSError) as exc:
-            fh.cdexp_unreadable = str(exc)
-            return None, None
+            return _not_read(fh, "", exc)
     if tree is not None and tree.startswith("apfs:"):
         from .apple import AppleError, ApfsFS, ApfsLocked
 
@@ -210,8 +224,7 @@ def _detect(fh, seen: Soft, tree: str | None):
             fh.cdexp_encrypted = "apfs"   # opened with its password by apply_saved_password
             return None, None
         except (AppleError, ValueError, IndexError) as exc:
-            fh.cdexp_unreadable = str(exc)
-            return None, None
+            return _not_read(fh, "", exc)
     if tree is not None:
         from .optical import OpticalError, OpticalFS, trees
         from .udf import UdfError, UdfFS
@@ -221,8 +234,7 @@ def _detect(fh, seen: Soft, tree: str | None):
                 return "udf", UdfFS(fh, also_trees=trees(fh))
             return "iso9660", OpticalFS(fh, tree)
         except (OpticalError, UdfError) as exc:
-            fh.cdexp_unreadable = str(exc)  # shown with the volume, so the reason is not lost
-            return None, None
+            return _not_read(fh, "", exc)       # shown with the volume, so the reason is not lost
     from . import extfix, fatfix, ntfsfix, xfsfix
 
     ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
@@ -286,7 +298,7 @@ def _detect(fh, seen: Soft, tree: str | None):
         if is_hfs(seen):
             return "hfs", HfsFS(fh)
     except AppleError as exc:
-        fh.cdexp_unreadable = str(exc)
+        _not_read(fh, "", exc)
     except RemoteError:
         raise
     except OSError as exc:
@@ -296,8 +308,8 @@ def _detect(fh, seen: Soft, tree: str | None):
     try:   # UDF on a hard disk partition, as Windows formats it (`format /FS:UDF`; 512-byte blocks)
         return "udf", UdfFS(fh)
     except UdfError as exc:
-        if not str(exc).startswith("no UDF anchor"):
-            fh.cdexp_unreadable = str(exc)
+        if unanswered(exc) or not str(exc).startswith("no UDF anchor"):
+            _not_read(fh, "", exc)
     except RemoteError:
         raise
     except OSError as exc:
@@ -315,80 +327,70 @@ def _detect(fh, seen: Soft, tree: str | None):
             return "reiserfs", ReiserFS(fh)
         except (ReiserError, OSError, ValueError, struct.error) as exc:
             where = " (its original layout, the superblock at 8 KiB)" if found["offset"] == 0x2000 else ""
-            fh.cdexp_unreadable = f"ReiserFS {found['version']}{where}, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, f"ReiserFS {found['version']}{where}, recognised by its superblock but not read", exc)
     from .erofs import ErofsError, ErofsFS, is_erofs
 
     if is_erofs(seen):
         try:
             return "erofs", ErofsFS(fh)
         except (ErofsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"EROFS, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "EROFS, recognised by its superblock but not read", exc)
     from .f2fs import F2fsError, F2fsFS, is_f2fs
 
     if is_f2fs(seen):
         try:
             return "f2fs", F2fsFS(fh)
         except (F2fsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"F2FS, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "F2FS, recognised by its superblock but not read", exc)
     from .squashfs import SquashfsError, SquashFsFS, is_squashfs
 
     if is_squashfs(seen):
         try:
             return "squashfs", SquashFsFS(fh)
         except (SquashfsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"SquashFS, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "SquashFS, recognised by its superblock but not read", exc)
     from .cramfs import CramFS, CramfsError, is_cramfs
 
     if is_cramfs(seen):
         try:
             return "cramfs", CramFS(fh)
         except (CramfsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"CramFS, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "CramFS, recognised by its superblock but not read", exc)
     from .jffs2 import JFFS2, Jffs2Error, is_jffs2
 
     if is_jffs2(seen):
         try:
             return "jffs2", JFFS2(fh)
         except (Jffs2Error, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"JFFS2, recognised by its first node but not read: {exc}"
-            return None, None
+            return _not_read(fh, "JFFS2, recognised by its first node but not read", exc)
     from .btrfs import BtrfsError, BtrfsFS, is_btrfs
 
     if is_btrfs(seen):
         try:
             return "btrfs", BtrfsFS(fh)
         except (BtrfsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"Btrfs, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "Btrfs, recognised by its superblock but not read", exc)
     from .vmfs import VmfsError, VmfsFS, is_vmfs
 
     if is_vmfs(seen):
         try:
             return "vmfs", VmfsFS(fh)
         except (VmfsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"VMFS, recognised by its VMware LVM header but not read: {exc}"
-            return None, None
+            return _not_read(fh, "VMFS, recognised by its VMware LVM header but not read", exc)
     from .ufs import UfsError, UfsFS, is_ffs
 
     if is_ffs(seen):
         try:
             return "ufs", UfsFS(fh)
         except (UfsError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"UFS/FFS, recognised by its superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "UFS/FFS, recognised by its superblock but not read", exc)
     from .qnxfs import QnxError, QnxFS, is_qnxfs
 
     if is_qnxfs(seen):
         try:
             return "qnx", QnxFS(fh)
         except (QnxError, OSError, ValueError, struct.error) as exc:
-            fh.cdexp_unreadable = f"QNX4 or QNX6, recognised by its root entry or superblock but not read: {exc}"
-            return None, None
+            return _not_read(fh, "QNX4 or QNX6, recognised by its root entry or superblock but not read", exc)
     known = recognize_unread(seen)
     if known:
         fh.cdexp_unreadable = known
@@ -519,6 +521,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
         yield f"lvm:{vg.name}/{name}", offset, size, fh, note
 
 
+@answered()
 def sector_size(disk) -> int:
     """The disk's logical sector size: what a VHDX says, else 4096 if the GPT header is at byte 4096 (a 4Kn disk
     image), else 512."""
@@ -612,6 +615,7 @@ def _mbr_fallback(disk, sector: int, exc: Exception) -> tuple[list, str | None]:
 _FS_MARKS = (b"FAT", b"NTFS", b"EXFAT", b"MSDOS", b"MSWIN")
 
 
+@answered()
 def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
     """(partitions, sector size) when sector 0 is a partition table that also carries a boot-sector header, which
     dissect takes for a file system: a FAT-looking OEM name and BIOS parameter block, but neither FAT size set, so
@@ -724,6 +728,7 @@ def _type_text(kind) -> str:
     return str(kind)
 
 
+@answered()
 def volumes(disk, detect: bool = True) -> list[Volume]:
     """List partitions (and LVM logical volumes inside them). A bare filesystem is volume "0"."""
     from dissect.volume.disk import Disk
@@ -760,9 +765,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             partitions = _from_gpt(seen, copies.backup)
             gpt_note = gptcheck.said(copies)
         else:
-            disk.seek(0)  # dissect reads from the current position
-            partitions = _from_gpt(seen, copies.primary) if gptcheck.cut(copies) else \
-                Disk(disk, sector_size=sector).partitions
+            with answered():            # an EBR read in vain is a line in dissect's own list of errors
+                partitions = _from_gpt(seen, copies.primary) if gptcheck.cut(copies) else \
+                    Disk(SubFile(disk, 0, disk.size), sector_size=sector).partitions
             if copies.sector0 == "protective" and copies.primary is not None and copies.primary.problems:
                 gpt_note = f"the primary GPT is damaged ({copies.reason}) and no backup GPT passes its checks: " \
                            "read as it is written"
@@ -789,8 +794,10 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     front = Soft(SubFile(disk, 0, usable), seen.lost)
     try:
-        found_trees = optical_trees(front) if usable >= 64 * 2048 else []
-    except Exception:
+        with answered():
+            found_trees = optical_trees(front) if usable >= 64 * 2048 else []
+    except Exception as exc:
+        seen.note(exc)
         found_trees = []
     base = "0" if not partitions else "iso"
     for n, tree in enumerate(found_trees):
@@ -842,8 +849,10 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         try:  # a Nero image says where its data track is; other raw images are recognized by their sync
             nrg = [t for t in (nrg_tracks(Soft(SubFile(disk, 0, disk.size), seen.lost)) or []) if t.mode != "audio"]
             raw_track = nrg[0] if nrg else detect_raw(front)
-        except Exception:
+        except Exception as exc:
+            seen.note(exc)
             raw_track = None
+
         def cooked_track():   # a track in a later session: the disc's address space, which its file system counts in
             stream = CookedStream(SubFile(disk, 0, usable), raw_track)
             return SessionView(stream, raw_track.lba) if raw_track.lba > 0 else stream
@@ -972,6 +981,7 @@ def _detect_listed(vol: Volume) -> None:
 LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR's dynamic disk; GPT's LDM data
 
 
+@answered()
 def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
     """The volumes of a dynamic disk (an MBR partition of type 0x42, or GPT's LDM data partition) that can be read
     from this disk alone, each its own volume ("LABEL:ldmN", N its place among the group's volumes by name), read
@@ -1004,6 +1014,7 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
     return out
 
 
+@answered()
 def _md_volumes(member: "Volume", fresh) -> list:
     """The RAID1 array a volume is a member of, read from it alone ("LABEL:md"), through a handle of its own
     (`fresh`), so reading the array never moves the member's. Other RAID levels need their other members: the member
@@ -1026,6 +1037,7 @@ def _md_volumes(member: "Volume", fresh) -> list:
                    f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads it)", stream)]
 
 
+@answered()
 def _zfs_volumes(container: "Volume") -> list:
     """The datasets and snapshots of a ZFS pool on a partition (or a whole disk), each its own Volume
     ("LABEL:zfsOBJ", OBJ the dataset's object number, zdb's ID). One that is not readable yet (native encryption) is
@@ -1057,6 +1069,7 @@ def _zfs_volumes(container: "Volume") -> list:
     return out
 
 
+@answered()
 def _apfs_volumes(container: "Volume") -> list:
     """The volumes inside an APFS container partition, each its own Volume ("LABEL:apfsN")."""
     from .apple import apfs_declared_size, apfs_volumes, is_apfs_container
@@ -1398,6 +1411,9 @@ def unlock(vol: Volume, key: dict) -> None:
     except UnlockError:
         raise
     except Exception as exc:
+        gone = unanswered(exc)
+        if gone is not None:
+            raise gone                  # the source did not answer: it says nothing of the key
         raise UnlockError(f"could not unlock volume {vol.label}: {exc}") from exc
     vol.unlocked = True
 
@@ -1444,6 +1460,7 @@ def resolve_key(vols: list[Volume], key: dict) -> dict:
     return key
 
 
+@answered()
 def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = None) -> tuple[str | None, dict]:
     """(encryption type, extra key fields) for a volume, including LUKS with a detached header.
 
@@ -1461,6 +1478,7 @@ def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = 
     return None, {}
 
 
+@answered()
 def shadow_copies(fh) -> list:
     """Volume Shadow Copies on an NTFS volume stream: [(index, creation time ns, store)], oldest first."""
     from dissect.volume import vss
@@ -1514,6 +1532,7 @@ def volume_at(disk, label: str) -> Volume:
                   SubFile(disk, offset, size))
 
 
+@answered()
 def volumes_at(disk, label: str, detect: bool = False) -> list[Volume]:
     """The volume at the offset `label` names, then those of the APFS container or ZFS pool it is, listed and labelled
     as a partition's are (at:OFFSET:apfsN, at:OFFSET:zfsID). KeyError when the place does not fit the disk."""

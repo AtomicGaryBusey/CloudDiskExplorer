@@ -2,6 +2,7 @@
 read, the part is named with the reason, and nothing takes its place. The images are made here: a real FAT12 floppy
 (tests/fixtures/floppy-1440.img.gz) as the partition of a 4 MiB disk, in each container with one table entry changed."""
 
+import errno
 import gzip
 import io
 import lzma
@@ -271,6 +272,108 @@ def test_a_place_that_cannot_be_read_is_no_answer_about_the_others(name):
     make, at, (label, kind), said = ONE_OF_SEVERAL[name]
     volume = next(v for v in disk.volumes(Damaged(make(), at, at + 512)) if v.label == label)
     assert volume.fs_type == kind and said in volume.description, volume.description
+
+
+# -- a source that does not answer --------------------------------------------------------------------------------
+
+class Unanswered(io.BytesIO):
+    """A disk whose read number `fail` gets no answer, as a link that ran out does; every other is answered."""
+    allocated = cache_path = None
+
+    def __init__(self, data, fail=None, error=None):
+        super().__init__(data)
+        self.size, self.fail, self.reads = len(data), fail, 0
+        self.error = error or RemoteError("timed out")
+
+    def read(self, n=-1):
+        self.reads += 1
+        if self.reads == self.fail:
+            raise self.error
+        return super().read(n)
+
+
+def _fixture(name: str) -> bytes:
+    data = (FIXTURES / name).read_bytes()
+    return lzma.decompress(data) if name.endswith(".xz") else gzip.decompress(data)
+
+
+OPENED = {"reiserfs": "reiserfs-3.6.img.gz", "erofs": "erofs-lz4hc.img.gz", "f2fs": "f2fs-default.img.gz",
+          "squashfs": "squashfs-zstd.img.gz", "cramfs": "cramfs.img.xz", "jffs2": "jffs2-deleted.img.xz",
+          "btrfs": "btrfs-plain.img.gz", "vmfs": "vmfs6.bin.gz", "ufs": "ufs2.img.gz", "qnx": "qnx6-le.bin.gz",
+          "udf": "optical-udf.img.gz", "refs": "refs-2022.vhd.xz", "xfs": "prealloc-xfs.img.gz",
+          "ext": "linux-ext4.img.gz", "ntfs": "ntfs-meta.img.gz", "lvm": "lvm.bin.gz", "md": "md/fs-raid1-0.img.gz"}
+
+
+def _said(vols) -> list:
+    return [(*_row(v), v.description) for v in vols]
+
+
+@pytest.mark.parametrize("name", OPENED)
+def test_a_read_that_gets_no_answer_leaves_the_listing_whichever_it_is(name):
+    """EROFS's own superblock read, say, asked for once in vain: "recognised by its superblock but not read: no EROFS
+    superblock", of a sound volume. Python chains what is being handled to every later error too, so the second try is
+    made in the handler of the first as well as after it."""
+    data = _fixture(OPENED[name])
+    sound = Unanswered(data)
+    want = _said(disk.volumes(sound))
+    assert sound.reads > 20 or name == "lvm"
+    for fail in sorted({1 + n * (sound.reads - 1) // 23 for n in range(24)}):
+        source = Unanswered(data, fail)
+        try:
+            pytest.fail(f"read {fail} of {sound.reads}: {_said(disk.volumes(source))}")
+        except RemoteError:
+            assert _said(disk.volumes(source)) == want, fail
+        assert _said(disk.volumes(source)) == want
+
+
+@pytest.mark.parametrize("name", [name for name in OPENED if name not in ("lvm", "md", "refs")])
+def test_nothing_is_said_of_a_volume_whose_source_did_not_answer(name):
+    data = _fixture(OPENED[name])
+    sound = Unanswered(data)
+    want = disk.detect_filesystem(disk.SubFile(sound, 0, len(data)))[0]
+    assert want == name
+    for fail in range(max(1, sound.reads - 12), sound.reads + 1):       # those that open it, after it was recognised
+        volume = disk.SubFile(Unanswered(data, fail), 0, len(data))
+        with pytest.raises(RemoteError):
+            disk.detect_filesystem(volume)
+        assert not getattr(volume, "cdexp_unreadable", None) and not getattr(volume, "cdexp_note", None)
+        assert disk.detect_filesystem(volume)[0] == want and not getattr(volume, "cdexp_unreadable", None)
+
+
+@pytest.mark.parametrize("spec, files", [("vg", ["lvm-mirror-1.bin.gz", "lvm-mirror-2.bin.gz"]),
+                                         ("md", ["md/fs-raid1-0.img.gz", "md/fs-raid1-1.img.gz"])])
+def test_a_set_is_not_said_to_lack_a_member_that_did_not_answer(spec, files):
+    from cdexp import lvmvg, mdraid
+
+    data = {name: _fixture(name) for name in files}
+    open_set = {"vg": lvmvg.open_vg, "md": mdraid.open_array}[spec]
+
+    def attempt(fail):
+        opened = {name: Unanswered(data[name], fail if name == files[1] else None) for name in files}
+        try:
+            open_set(f"{spec}:{'+'.join(files)}", str, lambda name, cache_dir=None: opened[name])
+        except RemoteError:
+            raise
+        except Exception as exc:                # a set that asks which volume to open has read its members
+            assert "choose" in str(exc) or "#" in str(exc), exc
+        return opened[files[1]].reads
+
+    for fail in range(1, attempt(None) + 1):
+        with pytest.raises(RemoteError):
+            attempt(fail)
+
+
+def test_what_counts_as_no_answer():
+    from cdexp.parts import ProbeFailed
+
+    for gone in (RemoteError("x"), ProbeFailed("x"), TimeoutError(), ConnectionResetError(),
+                 OSError(errno.ESTALE, "Stale file handle"), OSError(errno.ENODEV, "No such device")):
+        assert unread.unanswered(gone) is gone and unread.damage(gone) is None
+        with pytest.raises(type(gone)):
+            Soft(Damaged(bytes(512))).note(gone)
+    for other in (qcow.QcowReadError("bad"), OSError(errno.EIO, "Input/output error"), ValueError("x"),
+                  FileNotFoundError(errno.ENOENT, "no such tool")):
+        assert unread.unanswered(other) is None
 
 
 # -- the view detectors read through -------------------------------------------------------------------------------
