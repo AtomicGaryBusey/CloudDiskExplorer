@@ -647,3 +647,34 @@ def test_f2fs_checkpoint_checksum_covers_the_bytes_after_it():
     for bad in (0, 191, 4093, 0xFFFFFFFF):
         struct.pack_into("<I", raw, 164, bad)
         assert not _checkpoint_sound(raw)
+
+
+def test_f2fs_files_synced_after_the_checkpoint_are_said_and_not_called_deleted(differences, analysis):
+    """Linux puts them in place when it mounts the volume. Nothing said so, and f2fs-deleted called a new one deleted."""
+    assert differences("f2fs-synced") == []
+    _, fs = f2fs("f2fs-synced")
+    assert sorted(name for name, _ in fs.synced_after.values()) == ["after", "changed"]
+    said, = [p for p in fs.problems if "synced after the last checkpoint" in p]
+    assert "2 file(s)" in said and "after" in said and "changed" in said
+    rows = {r["name"]: r for r in analysis("f2fs-synced", "f2fs-deleted")[0]}
+    assert {n: r["state"] for n, r in rows.items()} == dict.fromkeys(
+        ("after", "changed"), "not deleted: synced after the last checkpoint")
+    assert rows["after"]["sha256"] == hashlib.sha256(line("after", 5000)).hexdigest()
+    assert rows["changed"]["sha256"] == hashlib.sha256(b"two and more").hexdigest()
+
+
+def test_f2fs_log_after_the_checkpoint_is_followed_only_while_it_is_the_checkpoints():
+    """From block to block, each of the checkpoint's version and CRC, and no block twice."""
+    from cdexp.f2fs import F2fsFS
+
+    data, fs = f2fs("f2fs-synced")
+    after = next(f for f in fs.history() if f["name"] == "after")["block"] * 4096
+    for at, form, value in ((after + 4084, "<I", 99), (after + 4088, "<I", 99), (after + 4080, "<I", 0)):
+        changed = bytearray(data)       # another version, another CRC, no fsync
+        struct.pack_into(form, changed, at, value)
+        names = [name for name, _ in F2fsFS(io.BytesIO(changed)).synced_after.values()]
+        assert "after" not in names, at
+    for onward in (after // 4096, 0, 0xFFFFFFFF):           # itself, a block of no log, one outside the volume
+        changed = bytearray(data)
+        struct.pack_into("<I", changed, after + 4092, onward)
+        assert "after" in [name for name, _ in F2fsFS(io.BytesIO(changed)).synced_after.values()]

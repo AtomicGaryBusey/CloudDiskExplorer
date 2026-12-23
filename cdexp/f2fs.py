@@ -26,6 +26,9 @@ the no-key name, base64url (no padding) of the dentry's hash, a zero minor hash 
 name's first 149 bytes and a SHA-256 of the rest when it is longer (fs/crypto/fname.c's fscrypt_nokey_name, as
 reference only); an encrypted symlink's target the same way, with no hash. Contents are not decrypted (no key is
 asked for): they are listed as stored, with a note. Older copies of node blocks left in the log are read by f2fs-deleted.
+
+What an fsync wrote after the last checkpoint is not in the tables: Linux finds it in the warm node log, from where the
+checkpoint left it on, when it mounts the volume. It is not put in place here, but said, and f2fs-deleted lists it.
 """
 
 from __future__ import annotations
@@ -59,7 +62,8 @@ MAX_LOG_CLUSTER = 8                         # Linux's MAX_COMPRESS_LOG_SIZE: 256
 INLINE_XATTR, INLINE_DATA, INLINE_DENTRY, EXTRA_ATTR = 0x01, 0x02, 0x04, 0x20
 FEATURE_ENCRYPT, FEATURE_EXTRA_ATTR, FEATURE_FLEXIBLE_INLINE_XATTR = 0x1, 0x8, 0x40
 FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
-CP_COMPACT_SUM, CP_LARGE_NAT_BITMAP = 0x4, 0x400
+CP_COMPACT_SUM, CP_CRC_RECOVERY, CP_LARGE_NAT_BITMAP = 0x4, 0x40, 0x400
+FSYNC_NODE = 0x2                            # a node footer's flag: written by an fsync
 SUM_SIZE, SUM_FOOTER, SUM_JOURNAL = 7, 5, 507      # a segment summary's entry, its footer and its journal
 MAX_LOG_WAY = 1024                          # segments the log is followed through from one copy of an inode
 SUM_KEPT = 64                               # segment summaries kept in memory
@@ -170,6 +174,13 @@ class F2fsFS:
         self._summaries: dict[int, bytes] = {}
         self._checkpoint()
         self.root_entry = Entry("/", "", "dir", 0, sb["root_ino"])
+        self.synced_after = self._synced_after()
+        if self.synced_after:
+            names = [name or f"inode {ino}" for ino, (name, _) in self.synced_after.items()]
+            self.problems.append(
+                f"{len(names)} file(s) were synced after the last checkpoint, in the log only: Linux puts them in place "
+                f"when it mounts the volume. Listed here as the checkpoint has them, or not at all; f2fs-deleted gives "
+                f"them from the log ({', '.join(names[:5])}{', ...' if len(names) > 5 else ''})")
         features = sb["feature"]
         for bit, what in ((FEATURE_ENCRYPT, "encryption (fscrypt: encrypted folders' names are shown as Linux "
                                             "shows them without the key; contents are listed as stored)"),
@@ -219,7 +230,8 @@ class F2fsFS:
             nat_bitmap = raw[192:192 + nat_bytes]
         else:
             nat_bitmap = raw[192 + sit_bytes:192 + sit_bytes + nat_bytes]
-        return {"start": start, "version": version, "flags": flags, "start_sum": start_sum,
+        crc, = struct.unpack_from("<I", raw, struct.unpack_from("<I", raw, 164)[0])
+        return {"start": start, "version": version, "crc": crc if flags & CP_CRC_RECOVERY else 0, "flags": flags, "start_sum": start_sum,
                 "nat_bitmap": nat_bitmap}
 
     def _checkpoint(self):
@@ -262,6 +274,32 @@ class F2fsFS:
                 self.current_summaries[segment] = bytes(out)
         except F2fsError as exc:
             self.problems.append(f"the checkpoint's segment summaries not read ({exc})")
+
+    def _synced_after(self) -> dict[int, tuple[str, int | None]]:
+        """{inode number: (its name or "", its generation)} of the files an fsync wrote after the checkpoint: Linux
+        follows the warm node log from where the checkpoint left it, block to block, and puts them in place when it
+        mounts the volume."""
+        start, = struct.unpack_from("<I", self.block(self.cp["start"]), 40)
+        at = self.sb["main_blkaddr"] + start * self.blocks_per_seg + self.current_segments.get(start, 0)
+        inodes: dict[int, tuple[str, int | None]] = {}
+        synced: list[int] = []
+        seen: set[int] = set()
+        while at not in seen and len(seen) < MAX_NODES:
+            seen.add(at)
+            try:
+                raw = self.block(at)
+            except F2fsError:
+                break
+            nid, ino, flag, version, crc, at = struct.unpack_from("<6I", raw, BLOCK - 24)
+            if version != self.cp["version"] & 0xFFFFFFFF or crc != (self.cp["crc"] or self.cp["version"] >> 32):
+                break
+            if nid == ino:
+                length = min(struct.unpack_from("<I", raw, 88)[0], 255)
+                inodes[ino] = (escape_component(raw[92:92 + length].decode("utf-8", "backslashreplace")),
+                               struct.unpack_from("<I", raw, 68)[0])
+            if flag & FSYNC_NODE:
+                synced.append(ino)
+        return {ino: inodes.get(ino, ("", None)) for ino in synced}
 
     def block_owner(self, number: int) -> tuple[int, int] | str | None:
         """What a main-area block was last written as, by its segment's summary: (node ID, index of the address in that
@@ -751,7 +789,7 @@ class F2fsFS:
                     state = "deleted: its node ID is free"
                 elif generation is not None and generation != ino_info["generation"]:
                     state = "deleted: its node ID is another file's now"
-                elif not earlier:
+                elif not earlier and self.synced_after.get(nid, ("", None))[1] != ino_info["generation"]:
                     continue
                 else:
                     state = "earlier version of a live file"
@@ -767,6 +805,9 @@ class F2fsFS:
         for key, held in alike.items():
             address = self._last_written(held, best[key]["cp_version"], onward)
             best[key].update(block=address, inode=self.parse_inode(key[0], self.block(address)))
+        for (nid, generation), found in best.items():
+            if self.synced_after.get(nid, ("", None))[1] == generation:
+                found["state"] = "not deleted: synced after the last checkpoint"
         out = []
         for key, found in best.items():
             ino_info = found["inode"]

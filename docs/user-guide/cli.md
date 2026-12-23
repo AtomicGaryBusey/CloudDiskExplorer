@@ -5889,7 +5889,10 @@ F2FS writes every change of a node to a new block and leaves the old one until i
 file's inode is often still there, with its own name (`i_name`) and its folder's inode number. This reads the segment
 summary area and every node segment, and lists each file whose inode copy is no longer the live one: `deleted: its
 node ID is free`, or `deleted: its node ID is another file's now` (a different generation number); with
-`--earlier`, earlier versions of live files too. One row per file, from its newest copy (`copies` counts them).
+`--earlier`, earlier versions of live files too. One row per file, from its newest copy (`copies` counts them). A file
+an fsync wrote after the last checkpoint, on a volume that was not unmounted, is in the log only until Linux mounts the
+volume: it is listed too, as `not deleted: synced after the last checkpoint`, and indexing the volume says how many
+there are (the index has them as the checkpoint does, or not at all).
 
 | Column | Meaning |
 |---|---|

@@ -822,6 +822,8 @@ def run_recipe(case):
     time.clock_settime(time.CLOCK_REALTIME, 1_790_000_000)
     if fs.module:
         run("modprobe", fs.module)
+    ending = "cut" if "cut" in more else "unmounted"
+    options = ",".join(["noatime", *(m for m in more if m != "cut")])
     source, folder, kind = disk, fs.from_directory, fs.kernel_type
     if folder:                          # the steps run on ext4 in memory, then its image is made
         source, kind = "/tmp/staging.img", "ext4"
@@ -832,8 +834,8 @@ def run_recipe(case):
         run(*command, disk, env=getattr(fs, "environment", None))
         source = fs.device(disk, run)
     out = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"], "mkfs": [" ".join(command)],
-           "ending": "unmounted", "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
-    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], ",".join(["noatime", *more]))
+           "ending": ending, "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
+    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], options)
     if folder:
         options += ",loop"
 
@@ -844,8 +846,13 @@ def run_recipe(case):
     steps(os.fsdecode(MNT), remount)
     if folder:
         run(*command, disk, os.fsdecode(MNT))
-    umount(MNT)
-    views(fs, disk if folder else source, None, out)
+    if ending == "cut":
+        copy = cut(disk, case["size"], lambda: umount(MNT))
+        views(fs, source, copy, out)
+        os.unlink(copy)
+    else:
+        umount(MNT)
+        views(fs, disk if folder else source, None, out)
     fs.release(disk, run)
     return out
 

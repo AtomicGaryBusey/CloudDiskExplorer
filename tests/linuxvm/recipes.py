@@ -1,6 +1,6 @@
 """Small file systems made step by step, each for faults found with the random ones: `fixtures.py` makes
 tests/fixtures/kernel-*.img.xz from them, for tests that need no VM. A recipe is (file system, MB, mkfs command, steps,
-mount options if any); the steps get the mounted root and `remount()`."""
+mount options if any, "cut" if the disk is taken while mounted); the steps get the mounted root and `remount()`."""
 
 from __future__ import annotations
 
@@ -305,6 +305,16 @@ def f2fs(root, remount):
     os.utime(root + "/half", ns=(S // 2, S // 2))
 
 
+def f2fs_synced(root, remount):
+    write(root + "/before", b"before")
+    write(root + "/changed", b"one")
+    os.sync()                               # the checkpoint
+    write(root + "/changed", b"two and more")
+    write(root + "/after", text("after", 5000))
+    fd = os.open(root + "/not synced", os.O_CREAT | os.O_WRONLY)
+    os.close(fd)
+
+
 def reiserfs(root, remount):
     links(root, 60, 700)
 
@@ -368,6 +378,7 @@ RECIPES = {
     "f2fs-compressed": ("f2fs", 64, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,compression"], f2fs_compressed,
                         "compress_algorithm=lz4,compress_log_size=2,compress_extension=*"),
     "f2fs": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs),
+    "f2fs-synced": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_synced, "cut"),
     "f2fs-large-nat": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-i"], lambda root, remount: write(root + "/a", b"hi")),
     "reiserfs": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs),
     "erofs": ("erofs", 1, ["mkfs.erofs", "--quiet", "-E", "force-inode-extended"], erofs),
