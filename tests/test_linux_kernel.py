@@ -42,3 +42,9 @@ def of(found, *words):
 def test_ext_times_before_1970_and_past_2038(differences):
     """Seconds were read as unsigned: 2^32 s too late before 1970 and in the later epochs."""
     assert of(differences("ext4"), "mtime", "atime", "ctime", "btime") == []
+
+
+@pytest.mark.parametrize("name", ["xfs-v4", "xfs-v5"])
+def test_xfs_times_before_1970_and_no_birth_time_in_version_4(differences, name):
+    """Seconds were read as unsigned, and a version 4 inode's data fork as a birth time."""
+    assert of(differences(name), "mtime", "atime", "ctime", "btime", "btime only in cdexp") == []
