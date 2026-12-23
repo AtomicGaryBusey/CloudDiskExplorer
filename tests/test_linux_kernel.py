@@ -68,6 +68,11 @@ def test_link_target_not_utf_8_is_written_as_names_are(differences, name):
     assert of(differences(name), "link target") == []
 
 
+def test_ext4_inline_file_is_read_whole(differences):
+    """Only the 60 bytes in i_block were read: a file of 61 to about 150 bytes came out short."""
+    assert of(differences("ext4"), "contents not read", "contents") == []
+
+
 @pytest.mark.parametrize("name", ["ext4", "ext4-last-inode"])
 def test_ext_folders_are_listed_whole(differences, name):
     """Left out: the entry in a folder's last 12 bytes, the volume's last inode, and what an inline folder holds."""

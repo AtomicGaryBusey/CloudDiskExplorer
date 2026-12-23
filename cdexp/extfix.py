@@ -271,6 +271,20 @@ def patch() -> None:
             return None                     # no birth time: Linux gives none
         return _ns(self, "i_crtime", "i_crtime_extra", 0x98)
 
+    original_open = extfs.INode.open
+
+    def open_(self):
+        """dissect.extfs's, but an inline file whole: it reads only the 60 bytes in i_block, not what follows them in
+        the inode's system.data attribute."""
+        if not self.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            return original_open(self)
+        data = b"".join(inline_parts(self))
+        if len(data) < self.size <= self.extfs.block_size:      # made longer in place: Linux reads zeros after them
+            data = data.ljust(self.size, b"\0")
+        stream = io.BytesIO(data[: self.size])
+        stream.size = self.size
+        return stream
+
     def iterdir(self):
         """The folder's entries as Linux lists them. dissect.extfs's stopped before an entry in the last 12 bytes,
         left out the volume's last inode, and at an entry of length 0 dropped the rest of the folder. Here a damaged
@@ -290,6 +304,7 @@ def patch() -> None:
                 yield fs.get_inode(inum, name.decode(errors="surrogateescape"), FILETYPES.get(kind))
 
     extfs.INode.iterdir = iterdir
+    extfs.INode.open = open_
     extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))
     extfs.INode.mtime_ns = property(lambda self: _ns(self, "i_mtime", "i_mtime_extra", 0x8C))
     extfs.INode.ctime_ns = property(lambda self: _ns(self, "i_ctime", "i_ctime_extra", 0x88))
