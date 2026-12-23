@@ -575,6 +575,11 @@ def test_the_nicks_that_are_likely_the_mirc_users_say_why():
     crowd = {f"/P/mIRC/logs/#{n}.log": {**{f"u{i}": 9 for i in range(40)}, "mrevil": 1} for n in "ab"}
     kept, more = textlogs.nicks_in_logs(ident, "/P/mIRC", crowd, False)
     assert kept[0]["nick"] == "mrevil" and len(kept) == 10 and more == 31
+    crowd["/P/mIRC/logs/mrevil.x.log"] = {"mrevil": 1}              # a log named for it moves it past none less likely
+    kept, more = textlogs.nicks_in_logs(ident, "/P/mIRC", crowd, False)
+    assert kept[0]["nick"] == "mrevil" and "a log is named for it" in kept[0]["why"] and more == 31
+    crowd["/P/mIRC/logs/u7.x.log"] = {"u7": 500}                    # among equals, it comes after the rest
+    assert "u7" not in [n["nick"] for n in textlogs.nicks_in_logs(ident, "/P/mIRC", crowd, False)[0]]
 
 
 def test_an_unread_mirc_ini_is_still_another_mircs(tmp_path, monkeypatch):

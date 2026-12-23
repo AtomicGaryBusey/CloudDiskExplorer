@@ -95,13 +95,14 @@ def nicks_in_logs(ident: dict, folder: str, by_log: dict, alone: bool, most: int
             why.append(f"speaks in {logs} logs (an inference: two people can share channels)")
         if why and party:
             why.append("a log is named for it, as a query's is for its other party: it may be theirs")
-            rank += 3 if rank else 0
         if why and elsewhere:
             why.append(f"{elsewhere} of its logs not under this mirc.ini's folder, taken as its own as the volume has no other")
         if why:
-            found.append((rank, {"nick": nick, "lines": lines, "logs": logs, "why": "; ".join(why)}))
-    found.sort(key=lambda n: (n[0], -n[1]["lines"], n[1]["nick"]))
-    return [n for _, n in found[:most]], len(found[most:])
+            found.append((rank, party, {"nick": nick, "lines": lines, "logs": logs, "why": "; ".join(why)}))
+    # a file's name orders only nicks equally likely, so none it names is pushed past `most` by less likely ones (the
+    # commit security review of 01ee9e8c)
+    found.sort(key=lambda n: (n[0], n[1], -n[2]["lines"], n[2]["nick"]))
+    return [n for _, _, n in found[:most]], len(found[most:])
 
 
 def mirc_ini(text: str) -> dict:
