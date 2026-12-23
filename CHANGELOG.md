@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### diff: categories for what Windows writes itself (2026-12-23)
+
+- **Added:** `category` can be `Windows upkeep`, `event logs`, `registry`, `browser history` or `NTFS metadata` (feature
+  `diff-categories-windows`). None is noise: `--noise exclude` keeps them. On a Windows 7 virtual machine compared with its shadow
+  copy, 177 of 1,500 rows have no category now, of 604 before. Asked by the MCP server.
+- **Changed:** Windows XP's Internet Explorer cache is noise and `browser cache`, as later Windows' is.
+
 ### Deleted files on UDF, QNX6 and JFFS2: blocks in use again (2026-12-23)
 
 - **Added:** how many of a deleted file's blocks are in use again (`X-Cdexp-Recovery`, `clusters` and `clusters_in_use`,

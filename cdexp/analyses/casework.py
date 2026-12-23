@@ -634,7 +634,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.notes.append("category names what kind of file a row is, to filter by: " + ", ".join(
             f"{n} {name}" for name, n in category_counts.most_common()) + " (summary.categories). A category is not "
             "noise: cookies name the sites visited and stay in every view, while caches and the certificate cache are "
-            "also marked noise")
+            "also marked noise; Windows upkeep is what Windows writes as it runs, told by the files' names and places")
     if inside:
         result.summary["inside_images"] = inside
         for image, said in inside.items():

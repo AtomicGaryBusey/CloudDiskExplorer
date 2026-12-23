@@ -974,6 +974,8 @@ def test_a_change_in_fseventsd_says_a_mac_mounted_the_volume(tmp_path):
     ("/Users/u/AppData/Local/Microsoft/Windows/Temporary Internet Files/Content.IE5/X/a.gif", "browser cache", True),
     ("/Users/u/AppData/Local/Microsoft/Windows/INetCache/Content.Outlook/QX1/invoice.pdf", "Office copies", False),
     ("/.Spotlight-V100/store.db", "search index", True),
+    ("/Documents and Settings/u/Local Settings/Temporary Internet Files/Content.IE5/X/a.gif", "browser cache", True),
+    ("/Documents and Settings/u/Local Settings/Temporary Internet Files/a.gif", "browser cache", False),
     ("/Users/u/Documents/plan.docx", None, False)])
 def test_rows_name_their_category_and_cookies_are_not_noise(path, category, noise):
     """The MCP server's round r1218 (the USB case's VM diff): noise "exclude" still left about 60 IE cookie rows,
@@ -983,6 +985,40 @@ def test_rows_name_their_category_and_cookies_are_not_noise(path, category, nois
 
     assert ops._diff_category(path) == category
     assert bool(ops.DIFF_NOISE.search(path)) is noise
+
+
+GUID = "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}"
+
+
+@pytest.mark.parametrize("path, category", [
+    (f"/Windows/System32/catroot/{GUID}/Microsoft-Windows-ICM-Package~31bf3856ad364e35~amd64~~6.1.7601.17514.cat", "Windows upkeep"),
+    (f"/Windows/System32/catroot2/{GUID}/catdb", "Windows upkeep"),
+    ("/WINDOWS/SoftwareDistribution/DataStore/Logs/edb00012.log", "Windows upkeep"),
+    ("/Windows/System32/LogFiles/WMI/RtBackup/EtwRTUBPM.etl", "Windows upkeep"),
+    ("/Windows/Prefetch/ReadyBoot/Trace3.fx", "Windows upkeep"),
+    ("/ProgramData/Microsoft/RAC/StateData/RacDatabase.sdf", "Windows upkeep"),
+    ("/System Volume Information/SPP/metadata-2", "Windows upkeep"),
+    ("/Windows/System32/winevt/Logs/Security.evtx", "event logs"), ("/WINDOWS/system32/config/SecEvent.Evt", "event logs"),
+    ("/Windows/System32/config/SYSTEM.LOG1", "registry"), ("/Users/u/ntuser.dat", "registry"),
+    ("/Users/u/NTUSER.DAT{016888bd-6c6f-11de-8d1d-001e0bcde3ec}.TM.blf", "registry"),
+    ("/Users/u/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat", "browser history"),
+    ("/Users/u/AppData/Local/Microsoft/Windows/History/Low/History.IE5/MSHist012012062920120630/index.dat", "browser history"),
+    ("/$MFT", "NTFS metadata"), ("/$Extend/$RmMetadata/$TxfLog/$TxfLog.blf", "NTFS metadata"),
+    # a file someone put in such a folder is not Windows' own by being there
+    (f"/Windows/System32/catroot/{GUID}/tool.exe", None), ("/Windows/System32/catroot/x.cat", None),
+    ("/Windows/SoftwareDistribution/DataStore/stolen.zip", None), ("/Windows/System32/winevt/Logs/a.ps1", None),
+    ("/Windows/System32/LogFiles/WMI/RtBackup/x.dll", None), ("/$Extend/hidden.txt", None),
+    ("/System Volume Information/SPP/secret.docx", None), ("/Users/u/Windows/System32/config/SYSTEM", None),
+    # looks like upkeep and is evidence
+    ("/Windows/System32/wbem/Repository/OBJECTS.DATA", None), ("/System Volume Information/Syscache.hve", None),
+    ("/Windows/Prefetch/SC.EXE-945D79AE.pf", None), ("/Windows/System32/Tasks/Updater", None),
+    ("/$Extend/$Deleted/00010000000000AB12", None)])
+def test_what_windows_writes_as_it_runs_has_a_category_and_is_no_noise(path, category):
+    """The MCP server's round r1225: 295 of a VM's 604 rows with no category were its signature catalogs."""
+    from cdexp import ops
+
+    assert ops._diff_category(path) == category
+    assert not ops.DIFF_NOISE.search(path)
 
 
 def test_the_summary_counts_rows_by_category(tmp_path):

@@ -1202,11 +1202,14 @@ DIFF_NOISE = __import__("re").compile(
     r"|/AppData/Local/(?:Microsoft/Windows/(?:INetCache/(?:Low/)?IE|Temporary Internet Files/(?:Low/)?Content\.IE5)"
     r"|Google/Chrome/User Data/[^/]+/(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
     r"|/AppData/Local/Packages/[^/]+/AC/INetCache/(?!(?:Low/)?Content\.)"
+    r"|/Local Settings/Temporary Internet Files/Content\.IE5/"         # Windows XP's
     # Windows' certificate revocation downloads (the MCP server's round r1218: about 60 rows on the USB case's VM)
     r"|/AppData/LocalLow/Microsoft/CryptnetUrlCache/")
 
 # What kind of file a diff row is, to filter by (the MCP server's round r1218: noise "exclude" left about 60 IE cookie
 # rows, paged through by hand). A category is not noise: cookies name the sites visited, and stay in every view
+_GUID = r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}"
+_HIVE_TAIL = rf"(?:\.LOG[12]?|{_GUID}\.TM(?:\.blf|Container\d+\.regtrans-ms))?"
 DIFF_CATEGORIES = (
     ("cookies", __import__("re").compile(
         r"(?i)/AppData/(?:Roaming/Microsoft/Windows/Cookies|Local/Microsoft/Windows/INetCookies)/"
@@ -1220,12 +1223,39 @@ DIFF_CATEGORIES = (
     ("browser cache", __import__("re").compile(
         r"(?i)/AppData/Local/(?:Microsoft/Windows/(?:INetCache|Temporary Internet Files)"
         r"|Google/Chrome/User Data/[^/]+/(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
-        r"|/AppData/Local/Packages/[^/]+/AC/INetCache/")),
+        r"|/AppData/Local/Packages/[^/]+/AC/INetCache/|/Local Settings/Temporary Internet Files/")),
     ("search index", __import__("re").compile(r"(?i)/ProgramData/Microsoft/Search/Data/|(?:^|/)\.Spotlight-V100(?:/|$)")),
     ("macOS metadata", __import__("re").compile(
         r"(?i)(?:^|/)(?:\.fseventsd|\.TemporaryItems|\.DocumentRevisions-V100)(?:/|$)|(?:^|/)\._[^/]*$"
         r"|(?:^|/)\.DS_Store$")),
     ("swap", __import__("re").compile(r"(?i)^/(?:pagefile|hiberfil|swapfile)\.sys$")),
+    # What Windows writes as it runs (asked by the MCP server's round r1225: 295 of a VM's 604 other rows were its
+    # signature catalogs). Never noise: evidence, or a place to hide a file. So each is told by its file's own form,
+    # not its folder, and what looks like upkeep and is evidence has none: the WMI repository, Syscache.hve, prefetch
+    # and SuperFetch files, scheduled tasks
+    ("browser history", __import__("re").compile(
+        r"(?i)/(?:AppData/Local/Microsoft/Windows|Local Settings)/History/(?:Low/)?History\.IE5/(?:MSHist\d+/)?index\.dat$"
+        r"|/AppData/Local/Microsoft/Windows/WebCache/(?:WebCacheV\d+\.(?:dat|tmp|jfm)|V[0-9A-F]+\.(?:log|chk|jrs))$"
+        r"|/Google/Chrome/User Data/[^/]+/History(?:-journal)?$"
+        r"|/Mozilla/Firefox/Profiles/[^/]+/places\.sqlite(?:-wal|-shm)?$")),
+    ("event logs", __import__("re").compile(
+        r"(?i)^/(?:Windows|WINNT)/System32/(?:winevt/Logs/[^/]+\.evtx|config/[^/]+\.evt)$")),
+    ("registry", __import__("re").compile(
+        r"(?i)^/(?:Windows|WINNT)/System32/config/(?:SYSTEM|SOFTWARE|SAM|SECURITY|DEFAULT|COMPONENTS|BCD-Template|DRIVERS)"
+        rf"{_HIVE_TAIL}$|/(?:ntuser|UsrClass)\.dat{_HIVE_TAIL}$")),
+    ("NTFS metadata", __import__("re").compile(
+        r"(?i)^/\$(?:MFT|MFTMirr|LogFile|Volume|AttrDef|Bitmap|Boot|BadClus|Secure|UpCase)$"
+        r"|^/\$Extend/\$(?:ObjId|Quota|Reparse|UsnJrnl|RmMetadata/\$(?:Repair|Txf|TxfLog(?:/\$TxfLog(?:\.blf|Container\d+))?))$")),
+    ("Windows upkeep", __import__("re").compile(
+        rf"(?i)^/(?:Windows|WINNT)/(?:System32/(?:CatRoot/{_GUID}/[^/]+\.cat"
+        rf"|catroot2/(?:edb[^/]*\.(?:log|chk|jrs)|dberr\.txt|{_GUID}/catdb)"
+        r"|LogFiles/(?:Scm/[0-9a-f]{8}-[0-9a-f-]{27}|WMI/RtBackup/EtwRT[^/]*\.etl)"
+        r"|7B296FB0-376B-497e-B012-9C450E1B7327-5P-[01]\.C7483456-A289-439d-8115-601632D005A0)"
+        r"|SoftwareDistribution/DataStore/(?:DataStore\.(?:edb|jfm)|Logs/edb[^/]*\.(?:log|chk|jrs))"
+        r"|Prefetch/ReadyBoot/Trace\d+\.fx"
+        r"|ServiceProfiles/LocalService/AppData/Local/(?:FontCache[^/]*|lastalive\d)\.dat)$"
+        r"|^/ProgramData/Microsoft/RAC/(?:PublishedData|StateData)/Rac\w+\.(?:sdf|dat)$"
+        rf"|^/System Volume Information/SPP/(?:metadata-\d+|snapshot-\d+|SppCbsHiveStore|SppGroupCache(?:/{_GUID}_\w+)?)$")),
 )
 
 

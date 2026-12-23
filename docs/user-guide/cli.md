@@ -6522,7 +6522,7 @@ without an `ls` of its own. FAT's times are its writer's local clock, with no zo
 Every row says whether it is `noise`: a change the system makes on its own, which rarely matters in a diff:
 macOS's `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` trees, AppleDouble `._`
 files and `.DS_Store`; Windows Search's index data (`ProgramData/Microsoft/Search/Data`), browser caches
-(Internet Explorer's own: `INetCache/IE` and `Temporary Internet Files/Content.IE5`, and their `Low` copies, and an
+(Internet Explorer's own: `INetCache/IE` and `Temporary Internet Files/Content.IE5`, Windows XP's too, their `Low` copies, and an
 app container's INetCache; Chrome's caches, Firefox's cache2), Windows' certificate revocation cache
 (`AppData/LocalLow/Microsoft/CryptnetUrlCache`) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The
 Trash and the Recycle Bin, Prefetch and event logs are not noise: they are often evidence. Nor are INetCache's other
@@ -6533,8 +6533,12 @@ it alone (`counts` then counts the rows listed). Text output marks it `[noise]`.
 
 Every row also names its `category`, to filter by: `cookies` (Internet Explorer's `Cookies` and `INetCookies`,
 Chrome's and Firefox's cookie stores), `certificate cache`, `Office copies` (INetCache's `Content.Outlook`, `.Word`,
-`.MSO`), `browser cache`, `search index`, `macOS metadata` or `swap`, else none. A category is not noise: cookies name
-the sites visited and stay in every view. The summary's `categories` counts the rows of each, and a note lists them.
+`.MSO`), `browser cache`, `search index`, `macOS metadata`, `swap`, `browser history`, `event logs`, `registry` (hives
+and their logs), `NTFS metadata` or `Windows upkeep` (what Windows writes as it runs: signature catalogs, the update
+database, reliability data, restore points' own files), else none. A category is not noise: cookies name
+the sites visited and stay in every view, as the last five do. `Windows upkeep` goes by a file's name and place, which
+anyone can give a file; the WMI repository, `Syscache.hve`, Prefetch files and scheduled tasks are not in it, as they are
+evidence. On the USB case's VM, 177 of 1,500 rows have no category (604 before the last five). The summary's `categories` counts the rows of each, and a note lists them.
 On the USB case's VM, about 60 of 387 rows left by `--noise exclude` were cookie files.
 
 A note gives the changes by folder: the ten folders with the most, each with its total, a count per kind of change
