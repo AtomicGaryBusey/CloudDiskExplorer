@@ -14,6 +14,8 @@ import io
 import struct
 from typing import TYPE_CHECKING
 
+from dissect.util.stream import AlignedStream, RangeStream
+
 if TYPE_CHECKING:
     from typing import BinaryIO
 
@@ -353,6 +355,54 @@ def _raid10_read(self, offset: int, length: int) -> bytes:
     return b"".join(result)
 
 
+def _raid0_zones(sizes: dict, chunk: int) -> list[tuple[int, int, list[int]]]:
+    """(end in the array, start on each member, members) of a RAID0's zones: raid0.c's create_strip_zones. Members of
+    different sizes are striped together as far as the smallest goes, then the others as far as the next, and so on."""
+    sizes = {n: size // chunk * chunk for n, size in sorted(sizes.items())}
+    zones, end, start = [], 0, 0
+    for stop in sorted(set(sizes.values())):
+        inside = [n for n, size in sizes.items() if size >= stop]
+        if stop > start:
+            end += (stop - start) * len(inside)
+            zones.append((end, start, inside))
+            start = stop
+    return zones
+
+
+class Raid0Stream(AlignedStream):
+    """A RAID0 as raid0.c reads it. dissect.volume compares rounded sizes with unrounded ones when it counts the
+    zones of members of different sizes, so such an array did not open, and it does not know Linux's two layouts."""
+
+    ORIGINAL, ALTERNATE = 1, 2          # raid0.h; which member a chunk past the first zone starts from
+
+    def __init__(self, vd, layout: int):
+        if len(vd.disk_map) != vd.num_disks:
+            raise MdError(f"Missing disks in the RAID0: {len(vd.disk_map)} of {vd.num_disks} given")
+        self.vd, self.layout = vd, layout
+        self.zones = _raid0_zones({n: pd.size for n, (_, pd) in vd.disk_map.items()}, vd.stripe_size)
+        super().__init__(min(vd.size, self.zones[-1][0] if self.zones else 0))
+
+    def _read(self, offset: int, length: int) -> bytes:
+        out, chunk = [], self.vd.stripe_size
+        length = min(length, self.size - offset)
+        while length > 0:
+            i = next(i for i, zone in enumerate(self.zones) if offset < zone[0])
+            _, start, inside = self.zones[i]
+            in_zone = offset - (self.zones[i - 1][0] if i else 0)
+            picked = (offset if self.layout == self.ORIGINAL else in_zone) // chunk % len(inside)
+            within = offset % chunk
+            pd = self.vd.disk_map[inside[picked]][1]
+            wanted = min(length, chunk - within)
+            pd.fh.seek(pd.offset + start + in_zone // (chunk * len(inside)) * chunk + within)
+            piece = pd.fh.read(wanted)
+            out.append(piece)
+            if len(piece) < wanted:
+                break
+            offset += wanted
+            length -= wanted
+        return b"".join(out)
+
+
 MD_MAGIC, MAX_ROLES = 0xA92B4EFC, 1920          # md_p.h; a 1.x superblock is at most 4 KiB, md.c: 1920 roles
 
 
@@ -477,11 +527,21 @@ def assemble(disks: list):
                      {role: (0, pd) for role, pd in members.items()})
     if vd.level in (0, 4, 5, 6, 10) and (vd.stripe_size <= 0 or vd.stripe_size % 512):
         raise MdError(f"the superblock gives a chunk of {vd.stripe_size} bytes")
-    if vd.level in (-1, 0):
-        vd.size = sum(pd.size // (pd.chunk_size or 1) * (pd.chunk_size or 1) for pd in members.values())
+    if vd.level == 0:                   # whole chunks, then raid0_size's mask, which a 12 KiB chunk feels
+        vd.size = sum(pd.size // vd.stripe_size * vd.stripe_size & ~(vd.stripe_size - 1) for pd in members.values())
+    elif vd.level == -1:                # linear.c: each member's whole chunks, one after another
+        for pd in members.values():
+            pd.size -= pd.size % (newest.chunk_size or 512)
+        vd.size = sum(pd.size for pd in members.values())
     else:                               # what each member gives: sectors in metadata 1.x, KiB in 0.90
         vd.size = newest.sb.size * (512 if newest.sb.major_version == 1 else 1024)
         vd.size = array_size(vd)
+    if vd.level == 0 and vd.layout not in (1, 2):
+        zones = _raid0_zones({n: pd.size for n, pd in members.items()}, vd.stripe_size)
+        if len(zones) > 1 and len(zones[1][2]) > 1:
+            said.append("its members differ in size and its superblock does not say which of Linux's two RAID0 "
+                        "layouts it has: read as kernels from 3.14 on write it; what lies past the first "
+                        f"{zones[0][0]} bytes may be out of order")
     if newest.sb.major_version == 1 and newest.sb.feature_map & _JOURNAL:
         said.append("the array has a write journal, which is not replayed: writes only it holds are missing here")
     return vd, said
@@ -491,10 +551,10 @@ def open_stream(vd):
     """The array's bytes. dissect.volume gives a RAID1 as its first member's whole data area, which can be larger
     than the array (metadata 1.0 and 1.1, unequal disks): what lies past the array's end is not the array's."""
     if vd.level == 1:
-        from dissect.util.stream import RangeStream
-
         start, member = next(iter(vd.disk_map.values()))
         return RangeStream(member.fh, member.offset + start, vd.size)
+    if vd.level == 0:
+        return Raid0Stream(vd, vd.layout)
     return vd.open()
 
 

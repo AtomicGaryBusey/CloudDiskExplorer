@@ -151,3 +151,41 @@ def test_a_raid10_reads_any_copy_that_is_left(env, layout, copies):
     for k in range(copies):
         for gone in itertools.combinations(range(5), k):
             assert opened("md:" + "+".join(p for n, p in enumerate(paths) if n not in gone))[0] == linux(case), gone
+
+
+@pytest.mark.parametrize("layout", ["original", "alternate"])
+def test_a_raid0_of_unequal_disks_reads_in_either_layout(env, layout):
+    """Members of 3.1, 3.4, 3.4 and 4.2 MiB: three zones. Kernels before 3.14 and after place the chunks past the
+    first zone differently, and the superblock says which."""
+    case = f"md-small-raid0-{layout}"
+    paths = members(env, case)
+    got, said = opened("md:" + "+".join(paths))
+    assert got == linux(case) and "layout" not in said
+    for path in paths:                          # a superblock from before the layout was recorded
+        with open(path, "r+b") as f:
+            f.seek(4096 + 76)
+            f.write(bytes(4))
+    assert "does not say which" in opened("md:" + "+".join(paths))[1]
+
+
+def test_a_linear_array_joins_the_members_whole_chunks():
+    """Linux 6.8 has no linear arrays any more, so this is md's old linear.c as read, not compared: each member's
+    size rounded down to a whole chunk."""
+    from cdexp.mdraid import assemble, open_stream
+    from dissect.volume.md.md import MDPhysicalDisk
+
+    disks = []
+    for n in range(2):
+        image = bytearray(1 << 20)
+        struct.pack_into("<3I", image, 4096, 0xA92B4EFC, 1, 0)
+        image[4096 + 16:4096 + 32] = b"u" * 16
+        struct.pack_into("<iIQII", image, 4096 + 72, -1, 0, 0, 128, 2)          # linear, 64 KiB, 2 members
+        struct.pack_into("<QQ", image, 4096 + 128, 64, 300)                     # 300 sectors: 2 chunks and a rest
+        struct.pack_into("<I", image, 4096 + 160, n)
+        struct.pack_into("<Q", image, 4096 + 200, 5)
+        struct.pack_into("<I", image, 4096 + 220, 2)
+        struct.pack_into("<2H", image, 4096 + 256, 0, 1)
+        image[64 * 512:64 * 512 + 300 * 512] = bytes([65 + n]) * (256 * 512) + b"!" * (44 * 512)
+        disks.append(MDPhysicalDisk(io.BytesIO(image)))
+    vd, said = assemble(disks)
+    assert open_stream(vd).read() == b"A" * (256 * 512) + b"B" * (256 * 512) and not said

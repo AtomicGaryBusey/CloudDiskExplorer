@@ -75,6 +75,38 @@
    }
   ]
  },
+ "md-small-raid0-alternate": {
+  "disks": [
+   3250585,
+   3565158,
+   3565158,
+   4404019
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "6548deee352252aa231c66861f87b469ec13db0890475c755264d264916f197d",
+    "size": 10551296
+   }
+  ]
+ },
+ "md-small-raid0-original": {
+  "disks": [
+   3250585,
+   3565158,
+   3565158,
+   4404019
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "9931d904a68bc97d7e88d9d15dec196de4ba1dbfe6638e4988036e7f9f778fd6",
+    "size": 10551296
+   }
+  ]
+ },
  "md-small-raid10-f2": {
   "disks": [
    4194304,
