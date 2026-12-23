@@ -246,7 +246,7 @@ def test_a_declared_part_names_only_what_reads_as_it(env, tmp_path, monkeypatch)
     assert len(report["file systems not listed"]) == 1
 
 
-def test_fill_patterns_are_named(env, tmp_path):
+def test_fill_patterns_are_named(env, tmp_path, capsys):
     """Sectors of one short pattern repeated are named a fill: rm#2's 1 MiB of alternating cc 33 and c3 sectors is one
     region (MCP round 12), FF bytes erased flash or a wipe. They stay findings: a pattern can still carry data."""
     disk = _copy("luks-detached.img.gz", tmp_path)       # its first partition starts at 1 MiB
@@ -268,9 +268,84 @@ def test_fill_patterns_are_named(env, tmp_path):
     # the first sector's pattern named, and set beside the one list of overwrite passes cdexp checks; a match is
     # the same bytes, never an attribution (the MCP server's round r1221: "likely a wipe tool's", not named)
     by = {r["offset"]: r for r in report["regions"]}
-    assert by[64 * 512]["fill_pattern"] == {
-        "unit": "cc 33", "same_bytes_as": None,
-        "note": "matches no single-byte pass of Gutmann's method, the one list cdexp checks: not attributed"}
+    first = by[64 * 512]["fill_pattern"]
+    assert (first["unit"], first["same_bytes_as"]) == ("cc 33", None)
+    assert first["note"] == "matches no single-byte pass of Gutmann's method, the one list cdexp checks: not attributed"
+    # and every sector's: the run filled in turn holds c3 too, which the first sector does not show (r1224)
+    assert [(u["unit"], u["sectors"], u["first_offset"]) for u in first["by_sector"]] == [
+        ("cc 33", 4, 64 * 512), ("c3", 4, 65 * 512)]
+    assert first["by_sector"][1]["same_bytes_as"] is None and first["runs_total"] == 8
+    assert first["runs"][:2] == [{"offset": 64 * 512, "sectors": 1, "unit": "cc 33"},
+                                 {"offset": 65 * 512, "sectors": 1, "unit": "c3"}]
     assert by[200 * 512]["fill_pattern"]["same_bytes_as"] == "Gutmann's method, pass 25 (0xFF)"
     assert "does not say which tool wrote it" in by[200 * 512]["fill_pattern"]["note"]
     assert by[300 * 512]["fill_pattern"] is None
+    capsys.readouterr()
+    cli.main(["check-disk", str(disk)])
+    assert f"fill by sector: cc 33 in 4 sector(s) from {64 * 512}, c3 in 4 sector(s) from {65 * 512}; 8 run(s)" \
+        in capsys.readouterr().out
+
+
+def test_fill_tallies_stay_bounded_and_add_up():
+    """A disk decides how many patterns and runs a fill region has: what is not listed is still counted."""
+    from cdexp import diskcheck
+
+    def of(start, units):
+        tally = diskcheck.FillTally()
+        for k, unit in enumerate(units):
+            tally.add((start + k) * 512, 1, unit)
+        return tally
+    units = [bytes([n]) for n in range(40)]
+    whole, first, second = of(0, units + units), of(0, units + units[:5]), of(45, units[5:])
+    first.join(second)
+    for tally in (whole, first):
+        said = tally.said()
+        assert sum(u["sectors"] for u in said["by_sector"]) + said["other_units_sectors"] == 80
+        assert len(said["by_sector"]) == diskcheck.MAX_FILL_UNITS and said["runs_total"] == 80
+        assert len(said["runs"]) == diskcheck.MAX_FILL_RUNS
+    assert first.said()["by_sector"] == whole.said()["by_sector"]
+    joined = of(0, [b"a"] * 3)
+    joined.join(of(3, [b"a"] * 2))
+    assert joined.said()["runs"] == [{"offset": 0, "sectors": 5, "unit": "61"}] and joined.total_runs == 1
+
+
+def test_a_region_is_placed_in_the_unlisted_fat32(env, tmp_path, capsys):
+    """The MCP server's round r1224: on a reformatted disk (rm#2), a region outside the partitions lies in the earlier
+    FAT32 whose boot sector check-disk found: said, by that boot sector's fields."""
+    disk = _copy("luks-detached.img.gz", tmp_path)
+    boot = bytearray(_fat32_boot(32))
+    struct.pack_into("<I", boot, 36, 8)                  # FATs of 8 sectors: data from sector 38, clusters of 32
+    data = 16384 + 38 * 512
+    with open(disk, "r+b") as fh:
+        fh.seek(16384)
+        fh.write(boot)
+        fh.seek(data + 3 * 32 * 512)                      # cluster 5
+        fh.write(b"\xcc\x33" * 256)
+    report = _report(["check-disk", str(disk)])
+    regions = {r["offset"]: r for r in report["regions"]}
+    at = data + 3 * 32 * 512
+    lo = at - 16384
+    assert regions[at]["placed"] == (f"the unlisted FAT32 file system at 16384, its bytes {lo} to {lo + 511} "
+                                     f"(-v at:16384:4004495360): its cluster 5")
+    assert regions[16384]["placed"].endswith("its reserved sectors")
+    assert "placed" not in regions[0]                     # the MBR, before it
+    capsys.readouterr()
+    cli.main(["check-disk", str(disk)])
+    said = capsys.readouterr()
+    assert "its cluster 5" in said.out and "it assumes the sector describes" in said.err
+
+
+def test_placing_names_each_area():
+    from cdexp import diskcheck
+
+    fs = {"fs": "FAT16", "offset": 1000 * 512, "size": 100_000 * 512, "volume": "at:512000:51200000",
+          "later": [{"partition": "0", "earlier": True}],
+          "layout": {"cluster_size": 2048, "fats": (512, 4096), "data": 8192, "clusters": 100}}
+    end = 8192 + 100 * 2048
+    said = diskcheck.place(1000 * 512, 1000 * 512 + end + 4096, [fs])
+    assert said.startswith("the earlier FAT16 file system at 512000, its bytes 0 to ")
+    assert said.endswith("its reserved sectors, its FATs, its root directory, its clusters 2 to 101, the space past "
+                         "its last cluster")
+    assert diskcheck.place(0, 512 * 1000, [fs]) is None
+    tail = diskcheck.place(1000 * 512 + fs["size"] - 512, 1000 * 512 + fs["size"] + 1024, [fs])
+    assert tail.endswith("; the last 1024 bytes of the region are past its end")
