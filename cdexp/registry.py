@@ -352,14 +352,16 @@ _UPCASE_RUNS = (
     "2c66:2c66:1:-2a28 2c68:2c6c:2:-1 2c73:2c73:1:-1 2c76:2c76:1:-1 2c81:2ce3:2:-1 2d00:2d25:1:-1c60 a641:a65f:2:-1 "
     "a663:a66d:2:-1 a681:a697:2:-1 a723:a72f:2:-1 a733:a76f:2:-1 a77a:a77c:2:-1 a77f:a787:2:-1 a78c:a78c:1:-1 "
     "ff41:ff5a:1:-20")
-_UPCASE = {c: c + int(delta, 16) for first, last, step, delta in (run.split(":") for run in _UPCASE_RUNS.split())
-           for c in range(int(first, 16), int(last, 16) + 1, int(step))}
+_UPCASE = list(range(0x10000))      # a list: str.translate takes ten times as long over a dict that lacks most characters
+for _first, _last, _step, _delta in (_run.split(":") for _run in _UPCASE_RUNS.split()):
+    for _c in range(int(_first, 16), int(_last, 16) + 1, int(_step)):
+        _UPCASE[_c] = _c + int(_delta, 16)
 
 
 def fold(name: str) -> str:
     """A key or value name as Windows compares them: each UTF-16 unit upper-cased on its own by Windows' own table (no
     "ß" to "SS", and nothing past U+FFFF)."""
-    return name.translate(_UPCASE)
+    return name.upper() if name.isascii() else name.translate(_UPCASE)        # ASCII is the same in either
 
 
 def _names(key) -> tuple[dict, dict, bool]:
