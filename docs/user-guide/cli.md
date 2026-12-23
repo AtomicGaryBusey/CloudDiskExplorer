@@ -3513,7 +3513,7 @@ The rows of a `WITHOUT ROWID` table are read from its index: those in use, and o
 perhaps another table's. They have no `rowid`. Its deleted rows are looked for in the free space of its own pages, and
 on pages no table or index has now (after `DROP TABLE`, or a `DELETE` of every row), where a row is told by its columns
 alone and may be an index's entry, which its note says. The note also says whether SQLite lists the page as free: on one
-it does not, the row may be a part of a long value in use. A partly overwritten row that agrees with a listed one in its
+it does not, the row may be a part of a long value in use (and on a free one, of a value deleted since). A partly overwritten row that agrees with a listed one in its
 whole key and all that is left of it is a copy, counted in a note and not listed. SQLite writes over the types of the first value or two of a row deleted
 by itself: it is then read by the size of its freed space, and its note says so. A value that can be read in more than
 one way is null, and the note gives what it may be (`a and then b are together 'left3right3'`). Such a row's values are

@@ -1548,6 +1548,15 @@ def test_a_row_inside_a_long_value_is_not_said_to_be_on_a_free_page(tmp_path):
     by = {r.values.get("k"): "; ".join(r.notes) for r in records if r.table in ("t", "gone")}
     assert "perhaps part of a long value in use" in by["forged"] and "SQLite has as free" not in by["forged"], (by, notes)
     assert "on a page SQLite has as free" in by["real"]
+    # deleted, the long value's pages are free ones too: no less doubt
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("DELETE FROM messages")
+    con.commit()
+    con.close()
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+    said = ["; ".join(r.notes) for r in records if r.values.get("k") == "forged"]
+    assert len(said) == 1 and "as free, perhaps part of a long value deleted since" in said[0]
 
 
 def test_a_partly_overwritten_row_is_a_copy_only_when_all_that_is_left_agrees():
@@ -1556,10 +1565,27 @@ def test_a_partly_overwritten_row_is_a_copy_only_when_all_that_is_left_agrees():
     table = sqlitecarve.parse_create("CREATE TABLE t (chat TEXT, id INTEGER, body TEXT, PRIMARY KEY (chat, id)) WITHOUT ROWID", True)
     assert table.key == 2
     now = {"chat": "c", "id": 1, "body": "nothing happened"}
-    def same(whole, **values):
-        return sqlitecarve._same_as_known(dict(now, **values), whole, table, now)
+    def same(whole, types=(15, 9, 13 + 2 * 16), **values):
+        return sqlitecarve._same_as_known(dict(now, **values), whole, list(types), table, now)
     assert same(["chat", "id"], body="nothing ha") and same(["chat", "id"], body="nothing\ufffd") and same(["chat"], id=None, body=None)
     assert not same(["chat", "id"], body="meet me at") and not same(["chat", "id"], id=2, body="nothing ha")
+    # of the next review: a value nothing is left of still has its type here, and a text's tells its length
+    assert not same(["chat", "id"], types=(15, 9, 13 + 2 * 17), body="nothing ha")
+    assert not same(["chat"], types=(15, 8, 13 + 2 * 16), id=0, body=None)
+    for value, serial in ((None, 0), (0, 8), (1, 9), (1, 1), (127, 1), (128, 2), (-129, 2), (1 << 40, 5), (1 << 50, 6), (1.5, 7),
+                          (b"ab", 16), ("ab", 17), ("\u00e9", 17)):
+        assert sqlitecarve._type_is(serial, value) and not sqlitecarve._type_is(serial + 18, value), (value, serial)
+
+
+def test_a_long_list_of_free_pages_does_not_stop_the_search():
+    """The commit security review of a9d66cf7: the list shared its budget with the walk of the indexes in use."""
+    first, trunk = bytearray(4096), bytearray(4096)
+    struct.pack_into(">I", first, 32, 2)
+    struct.pack_into(">II", trunk, 0, 2, 1022)                  # names itself as the next, and pages there are not
+    struct.pack_into(">1022I", trunk, 8, *range(3, 1025))
+    steps = [5000]
+    assert sqlitecarve._free_pages({1: bytes(first), 2: bytes(trunk), 3: bytes(4096)}, steps) == {2, 3}
+    assert steps == [5000 - 1023]
 
 
 def test_without_rowid_tables_past_the_cap_are_told_of(tmp_path, monkeypatch):

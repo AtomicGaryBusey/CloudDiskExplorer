@@ -1001,22 +1001,35 @@ def _serials_of(size: int, kind: str, width: int) -> list:
     return [s for s in found if _allowed(kind, s) and (s < 128) == (width == 1) and s < 1 << 14]
 
 
-def _whole_columns(page: bytes, at: int, table: Table, end: int) -> list:
-    """The columns of the record at `at` whose values end before `end`, in the order they are stored."""
-    cursor, body, whole = at + 1, at + page[at], []
+def _whole_columns(page: bytes, at: int, table: Table, end: int) -> tuple[list, list]:
+    """The columns of the record at `at` whose values end before `end`, in the order they are stored, and every
+    column's serial type."""
+    cursor, body, whole, serials = at + 1, at + page[at], [], []
     for name in table.columns:
         serial, cursor = varint(page, cursor)
+        serials.append(serial)
         body += _size(serial) or 0
-        if body > end:
-            break
-        whole.append(name)
-    return whole
+        if body <= end:
+            whole.append(name)
+    return whole, serials
 
 
-def _same_as_known(values: dict, whole: list, table: Table, known: dict) -> bool:
+def _type_is(serial: int, value) -> bool:
+    """Whether SQLite would write `value` with this serial type: a number by its size, a text or blob by its length."""
+    if value is None or isinstance(value, float):
+        return serial == (0 if value is None else 7)
+    if isinstance(value, int):
+        size = next((n for n in (1, 2, 3, 4, 6) if -(1 << 8 * n - 1) <= value < 1 << 8 * n - 1), 8)
+        return serial == 8 + value if value in (0, 1) and serial >= 8 else 1 <= serial <= 6 and _size(serial) == size
+    text = isinstance(value, str)
+    return serial == 12 + text + 2 * len(value.encode(TEXT_ENCODING.get(), "replace") if text else value)
+
+
+def _same_as_known(values: dict, whole: list, serials: list, table: Table, known: dict) -> bool:
     """Whether a row whose end is written over agrees with a known one in all that is left of it: the columns still
-    whole, and the beginning of the one that is cut."""
-    if any(repr(known.get(c)) != repr(values[c]) for c in whole):
+    whole, the beginning of the one that is cut, and the type of every one, which tells a text's length."""
+    if any(repr(known.get(c)) != repr(values[c]) for c in whole) \
+            or not all(_type_is(serial, known.get(c)) for c, serial in zip(table.columns[len(whole):], serials[len(whole):])):
         return False
     cut = table.columns[len(whole)] if len(whole) < len(table.columns) else None
     left, full = values.get(cut), known.get(cut)
@@ -1095,14 +1108,15 @@ def _free_pages(pages: dict, steps: list) -> set:
     leaves)."""
     free: set = set()
     number = struct.unpack_from(">I", pages[1], 32)[0] if len(pages.get(1, b"")) >= 36 else 0
-    while number and number not in free and number in pages and steps[0] > 0:
+    trunks: set = set()
+    while number and number not in trunks and number in pages and steps[0] > 0:
         page = pages[number]
-        free.add(number)
+        trunks.add(number)
         number, count = struct.unpack_from(">II", page, 0)
         count = min(count, len(page) // 4 - 2)
         steps[0] -= 1 + count
-        free.update(struct.unpack_from(f">{count}I", page, 8))
-    return free
+        free.update(n for n in struct.unpack_from(f">{count}I", page, 8) if n in pages)
+    return free | trunks
 
 
 def index_deleted(page: bytes, tables: list[Table], loose: str | None, budget: list, tries: list, partly: list,
@@ -1113,7 +1127,7 @@ def index_deleted(page: bytes, tables: list[Table], loose: str | None, budget: l
     index's entries look the same, which is said.
     `partly` gets (offset, table, the rows it may be) of each deleted cell whose first types are written over: a table's
     own pages only, as nothing else says whose it was. `cuts` gets (offset, table, values, notes, the columns not
-    written over) of each one whose end is: often a copy of a row still in use, left where it lay before."""
+    written over, the types) of each one whose end is: often a copy of a row still in use, left where it lay before."""
     if len(page) < 12 or budget[0] <= 0:
         return
     budget[0] -= len(page)
@@ -1164,7 +1178,7 @@ def index_deleted(page: bytes, tables: list[Table], loose: str | None, budget: l
             if found and stop < cell[0] + cell[1]:
                 tries[0] -= 4 * len(found[1].columns)
                 if tries[0] > 0:
-                    cuts.append((at, found[1], found[0], found[2], _whole_columns(page, cell[0], found[1], stop)))
+                    cuts.append((at, found[1], found[0], found[2], *_whole_columns(page, cell[0], found[1], stop)))
                 at = max(at + 1, stop)
                 continue
             if found:
@@ -1542,7 +1556,10 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if keyed:
         for root in index_roots:
             _index_pages(current, root, indexes, index_steps)
-    free_pages = _free_pages(current, index_steps) if keyed else set()
+    free_steps = [MAX_TREE_STEPS]           # its own: a long list of free pages is no reason not to look for rows
+    free_pages = _free_pages(current, free_steps) if keyed else set()
+    if free_steps[0] <= 0:
+        notes.append(f"{name}: SQLite's list of free pages is too long: not read whole")
     loose = bool(keyed) and 1 in current and min(index_steps[0], steps[0], live_schema[0], live_parsing[0]) > 0
     if keyed and not loose:
         notes.append(f"{name}: which pages are in use is not known here: deleted rows of WITHOUT ROWID tables are looked for "
@@ -1616,7 +1633,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             short = []
             cut_short.append((where, short))
             found = itertools.chain(found, index_deleted(
-                page, keyed, "on a page SQLite has as free" if number in free_pages else
+                page, keyed, "in an earlier copy of a page no table or index here has now, perhaps part of a long value"
+                if newest[number] != i else "on a page SQLite has as free, perhaps part of a long value deleted since"
+                if number in free_pages else
                 "on a page no table or index here has, nor SQLite's list of free pages: perhaps part of a long value in use",
                 index_budget, index_tries, [], short))
         for values, table, rowid, live, offset, cut in found:
@@ -1663,7 +1682,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         for record in records:
             if record.table in firsts and firsts[record.table] in record.values:
                 known.setdefault((record.table, repr(record.values[firsts[record.table]])), []).append(record.values)
-        for where, offset, table, values, cut, whole in ((where, *one) for where, short in cut_short for one in short):
+        for where, offset, table, values, cut, whole, serials in ((where, *one) for where, short in cut_short for one in short):
             if not whole:
                 pieces += 1                 # its key is cut: a piece of a row, and which one is not known
                 continue
@@ -1671,7 +1690,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             index_tries[0] -= len(like) * len(whole)
             if index_tries[0] <= 0:
                 break
-            if any(_same_as_known(values, whole, table, one) for one in like):
+            if any(_same_as_known(values, whole, serials, table, one) for one in like):
                 if len(whole) >= table.key:
                     copies += 1
                     continue
