@@ -11,7 +11,8 @@ dependencies = [
     "dissect.cstruct>=4,<5",
     "dissect.extfs>=3",
     "dissect.fat>=3",
-    "dissect.fve>=4",
+    # cdexp/luksfix.py and fastcrypto.py change its internals, which were compared with Linux on this release
+    "dissect.fve>=4.6",
     "cryptography>=42",
     "dissect.ntfs>=3",
     "dissect.regf>=3",
