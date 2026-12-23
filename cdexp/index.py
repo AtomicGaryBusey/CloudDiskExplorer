@@ -180,6 +180,17 @@ def exact_row(cursor, values):
     return sqlite3.Row(cursor, tuple(values))
 
 
+def ref_paths(db, where: str) -> dict[int, str]:
+    """{ref: path} of the entries `where` (an SQL condition) selects, each ref exact: `SELECT ref` alone gives a ref
+    past 2^63 (a crafted ReFS object ID) as the column's rounded float."""
+    out = {}
+    for ref, path, exact in db.execute(f"SELECT ref, path, exact FROM entries WHERE {where}"):
+        if isinstance(ref, float) and exact is not None:
+            ref = int(json.loads(exact).get("ref", ref))
+        out[ref] = path
+    return out
+
+
 def row_factory(db) -> object:
     """exact_row where the index holds a value past 64 bits, else sqlite3.Row (in C: no cost to other volumes)."""
     try:
