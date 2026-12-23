@@ -1114,8 +1114,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             if values.get("type") == "table" and values.get("name") and values["name"] not in tables \
                     and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
                 parsed = parse(values.get("sql") or "", parsing)
-                if parsed and _sqlites_own(parsed):
-                    own_pages.add(parsed.name)
+                if parsed and _sqlites_own(parsed):         # named by the search of the texts, below
                     continue
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
