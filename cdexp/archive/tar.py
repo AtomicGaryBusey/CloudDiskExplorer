@@ -506,6 +506,9 @@ class TarFS(ArchiveFS):
         return [] if self.wrapper else super().volume_runs(member)
 
 
+GZIP_HEADER_READ = 80 << 10     # an extra field is up to 64 KiB, and the name and comment come after it
+
+
 class SingleFS(ArchiveFS):
     """A .gz, .bz2 or .xz file holding one file (not a tar): one member, named from the gzip header or the source."""
 
@@ -527,9 +530,17 @@ class SingleFS(ArchiveFS):
                 hint = "contents"
             self.name = hint
 
+    @staticmethod
+    def _text(raw: bytes) -> str:
+        """The format says ISO 8859-1, but gzip stores a name's bytes as the system has them: UTF-8 when they are."""
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw.decode("latin-1")
+
     def _gzip_header(self) -> None:
         self.fh.seek(0)
-        head = self.fh.read(1024)
+        head = self.fh.read(GZIP_HEADER_READ)
         flags = head[3]
         mtime = int.from_bytes(head[4:8], "little")
         self.header_mtime = mtime * 1_000_000_000 if mtime else None
@@ -539,12 +550,12 @@ class SingleFS(ArchiveFS):
         if flags & 8:   # FNAME, ISO 8859-1
             end = head.find(b"\0", at)
             if end > at:
-                self.name = head[at:end].decode("latin-1").replace("/", "_")
+                self.name = self._text(head[at:end]).replace("/", "_")
                 at = end + 1
         if flags & 16:  # FCOMMENT
             end = head.find(b"\0", at)
             if end > at:
-                self.comment = head[at:end].decode("latin-1")
+                self.comment = self._text(head[at:end])
 
     def summary(self) -> str:
         return f"{self.kind}-compressed file"

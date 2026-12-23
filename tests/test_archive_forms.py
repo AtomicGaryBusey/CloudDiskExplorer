@@ -5,6 +5,7 @@ no tool is needed."""
 
 from __future__ import annotations
 
+import gzip
 import io
 import lzma
 
@@ -252,3 +253,21 @@ def test_xz_streams_with_padding_of_any_length_between_them():
         member, = fs.entries()
         assert _read(fs, member) == b"first " * 50 and fs.problems == [
             f"{zeros + len(two)} bytes after the compressed data"]
+
+
+def test_gzip_names_in_utf8_and_after_a_long_extra_field():
+    """gzip stores a file's name as its bytes, UTF-8 on Linux and macOS: it was read as ISO 8859-1 whatever it was.
+    A name after an extra field of 1 KiB or more was not seen."""
+    body = gzip.compress(b"text", mtime=0)[10:]
+
+    def named(name: bytes, extra: bytes = b"") -> archive.Member:
+        flags = 8 | 4 * bool(extra)
+        field = len(extra).to_bytes(2, "little") + extra if extra else b""
+        fs = _open(b"\x1f\x8b\x08" + bytes([flags]) + bytes(6) + field + name + b"\0" + body)
+        member, = fs.entries()
+        assert _read(fs, member) == b"text"
+        return member
+
+    assert named("r\u00e9sum\u00e9 \u65e5.txt".encode()).name == "r\u00e9sum\u00e9 \u65e5.txt"
+    assert named(b"r\xe9sum\xe9.txt").name == "r\u00e9sum\u00e9.txt"
+    assert named(b"after.txt", bytes(65535)).name == "after.txt"
