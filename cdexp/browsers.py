@@ -417,14 +417,20 @@ LOCAL_HOST_RECORDS = frozenset(("my computer", "computer"))     # what IE's host
 
 def _share_of(rest: str) -> str | None:
     """The computer a file: URL names (`rest` follows "file:"): file://SERVER/SHARE/... (Internet Explorer) or
-    file://///SERVER/SHARE/... (Firefox); None for this computer's own files (file:///C:/..., file://C:/...)."""
+    file://///SERVER/SHARE/... (Firefox); None for this computer's own files (file:///C:/..., file://C:/...). Windows
+    writes a WebDAV server as SERVER@SSL, SERVER@PORT or SERVER@SSL@PORT: the name is what comes before them. Any
+    other @ is kept, as it is no user name here, and never makes a name this computer's (the commit security review
+    of 7620a9b7)."""
+    from urllib.parse import unquote
+
     rest = rest.replace("\\", "/")
     slashes = len(rest) - len(rest.lstrip("/"))
-    name = rest.lstrip("/").split("/", 1)[0].rsplit("@", 1)[-1].lower()
+    name = unquote(rest.lstrip("/").split("/", 1)[0]).lower()
     # two slashes: the host; four or more: an empty host, then a UNC path. One or three: a path here.
-    if slashes < 2 or slashes == 3 or not name or name in ("localhost", ".", "127.0.0.1") or re.match(r"[a-z](?:[:|]|%7c|$)", name):
+    if slashes < 2 or slashes == 3 or not name or re.match(r"[a-z][:|](?!\d+$)", name):       # C: or C|, not a port
         return None
-    return name[:255]
+    name = re.sub(r"(?:(?:@ssl)?@\d{1,5}|@ssl|:\d{1,5})$", "", name) or name
+    return None if name in ("localhost", ".", "127.0.0.1") else name[:255]
 
 
 def url_kind(url: str | None) -> str | None:
