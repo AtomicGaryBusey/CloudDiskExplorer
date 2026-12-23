@@ -161,6 +161,10 @@ class _Info(tarfile.TarInfo):
                     setattr(self, key, self.fields[key])
             else:
                 kept[key] = value
+        # a sparse member's size is the file's, not that of the data stored for it, whichever record comes last
+        for key in ("GNU.sparse.size", "GNU.sparse.realsize"):
+            if key in kept:
+                kept[key] = kept.pop(key)
         super()._apply_pax_info(kept, encoding, errors)
 
 
@@ -247,6 +251,16 @@ class TarFS(ArchiveFS):
             m.info["comment"] = f"flags {attrs}"
         return m
 
+    def _next(self) -> tarfile.TarInfo | None:
+        """tarfile's next member, with the stream left where the member after it starts."""
+        info = self.tar.next()
+        if info is not None and info.sparse and "size" in info.pax_headers:
+            # A pax "size" (GNU tar writes one past 8 GiB) is that of the data stored; tarfile moved on by the size of
+            # the whole file, holes and all.
+            stored = sum(length for _, length in info.sparse)
+            self.tar.offset = info.offset_data + -(-stored // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+        return info
+
     def _scan(self) -> list[Member]:
         out = []
         tar = self.tar
@@ -257,7 +271,7 @@ class TarFS(ArchiveFS):
         while True:
             before = tar.offset
             try:
-                info = tar.next()
+                info = self._next()
             except (tarfile.TarError, ArchiveError, EOFError) as exc:
                 self.problems.append(f"listing stopped at tar offset {tar.offset}: {exc}")
                 break
@@ -308,7 +322,7 @@ class TarFS(ArchiveFS):
             tar.fileobj.seek(ref)
             tar.offset = ref
             tar.firstmember = None
-            info = tar.next()
+            info = self._next()
         except (tarfile.TarError, ArchiveError, EOFError):
             return None
         finally:
