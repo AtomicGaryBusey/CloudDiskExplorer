@@ -62,6 +62,38 @@ MAX_MIRC_INI = 1 << 20          # bytes of a mirc.ini read
 MAX_MIRC_VALUE = 500
 
 
+def nicks_in_logs(ident: dict, folder: str, by_log: dict, alone: bool, most: int = 10) -> list[dict]:
+    """The nicks speaking in an mIRC's logs that are likely its user's: {"nick", "lines", "logs", "why"}, most lines
+    first. mIRC never writes which nick is its user's, so each says why it is taken for one: it is mirc.ini's nick or
+    alternate, one of those begins with it or it with one (five characters or more: mrevil and mrevilrulez), or it
+    speaks in more than one log. `folder` is mirc.ini's: only the logs under it are its own, or where it is the
+    volume's only mirc.ini (`alone`), all. The other party of a query is in its log's own name, and is none."""
+    counted: dict = {}
+    for path, speakers in by_log.items():
+        if not alone and not path.lower().startswith(folder.rstrip("/").lower() + "/"):
+            continue
+        party = path.rsplit("/", 1)[-1].lower()
+        for nick, lines in speakers.items():
+            if party.startswith(nick.lower() + "."):
+                continue
+            got = counted.setdefault(nick.lower(), [nick, 0, 0])
+            got[1] += lines
+            got[2] += 1
+    said = [(ident.get(key), what) for key, what in (("nick", "nick"), ("alternate_nick", "alternate nick"))]
+    found = []
+    for plain, (nick, lines, logs) in counted.items():
+        why = [f"mirc.ini's {what}" for name, what in said if name and name.lower() == plain]
+        if not why:
+            why = [f"alike mirc.ini's {what} {name} (one begins with the other: an inference)" for name, what in said
+                   if name and min(len(name), len(plain)) >= 5 and
+                   (name.lower().startswith(plain) or plain.startswith(name.lower()))]
+        if logs > 1:
+            why.append(f"speaks in {logs} logs (an inference: two people can share channels)")
+        if why:
+            found.append({"nick": nick, "lines": lines, "logs": logs, "why": "; ".join(why)})
+    return sorted(found, key=lambda n: (not n["why"].startswith("mirc.ini's"), -n["lines"], n["nick"]))[:most]
+
+
 def mirc_ini(text: str) -> dict:
     """The identity mIRC was set up with, from its mirc.ini: [mirc]'s full name (user), email, nick and alternate nick
     (anick), its server (host: "description SERVER:name:port GROUP:network"), [ident]'s userid, and [dirs]'s logdir;

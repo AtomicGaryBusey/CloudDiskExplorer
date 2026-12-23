@@ -344,6 +344,9 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
             "nick": "Mr", "alternate_nick": "mrevilrulez", "full_name": "Mini Me", "email": "none@of.ya",
             "server": "losangeles.ca.us.undernet.org:6660", "network": "Undernet", "ident_userid": "evil",
             "log_folder": "logs\\"}
+        assert ident["nicks_in_logs"] == [{"nick": "mrevilrulez", "lines": 1, "logs": 1, "why": "mirc.ini's alternate nick"}]
+        assert any("likely its user's in its logs: mrevilrulez (1 line(s); mirc.ini's alternate nick)" in n
+                   for n in result.notes)
         assert any(n.startswith("mIRC set up in /Program Files/mIRC/mirc.ini: nick Mr, alternate mrevilrulez, full "
                                 "name Mini Me, email none@of.ya, server losangeles.ca.us.undernet.org:6660 (Undernet)")
                    for n in result.notes)
@@ -545,6 +548,22 @@ def test_the_nicks_seen_speaking_are_given_by_log_and_across_logs(tmp_path, monk
         f"{folder}/#LuxShell.UnderNet.log": ["mrevilrulez (1)", "Joke4u (1)"]}
     assert result.summary["mirc_nicks_across_logs"] == ["mrevilrulez (2 logs)"]
     assert any("speaking in more than one log: mrevilrulez (2 logs)" in n for n in result.notes)
+
+
+def test_the_nicks_that_are_likely_the_mirc_users_say_why():
+    """The MCP server's round r1224: mirc.ini's nick was Mr while mrevilrulez and mrevil speak, and chat_identities
+    listed neither."""
+    ident = {"nick": "Mr", "alternate_nick": "mrevilrulez"}
+    logs = {"/P/mIRC/logs/#a.Under.log": {"mrevilrulez": 2, "bob": 30, "Mrs": 1}, "/P/mIRC/logs/#b.Under.log": {"MrEvilRulez": 1},
+            "/P/mIRC/logs/#c.EFnet.log": {"mrevil": 1}, "/P/mIRC/logs/m5tar.Under.log": {"m5tar": 9},
+            "/P/mIRC/logs/#d.Under.log": {"m5tar": 1}, "/Other/mIRC/logs/#a.log": {"mrevilrulez": 50, "bob": 1}}
+    found = textlogs.nicks_in_logs(ident, "/P/mIRC", logs, False)
+    assert [(n["nick"], n["lines"], n["logs"]) for n in found] == [("mrevilrulez", 3, 2), ("mrevil", 1, 1)]
+    assert found[0]["why"].startswith("mirc.ini's alternate nick; speaks in 2 logs (an inference")
+    assert found[1]["why"] == "alike mirc.ini's alternate nick mrevilrulez (one begins with the other: an inference)"
+    alone = textlogs.nicks_in_logs(ident, "/P/mIRC", logs, True)        # the only mirc.ini: every log is its own
+    assert [(n["nick"], n["logs"]) for n in alone] == [("mrevilrulez", 3), ("bob", 2), ("mrevil", 1)]
+    assert textlogs.nicks_in_logs({}, "/P", {}, True) == []
 
 
 def test_group_folds_alike_lines_wherever_they_are_in_a_file(tmp_path, monkeypatch):

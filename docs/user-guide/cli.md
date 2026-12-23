@@ -3789,7 +3789,11 @@ When mIRC's logs are read, each `mirc.ini` on the volume gives the identity mIRC
 `summary.chat_identities` (each with `client` `mIRC` and its `file`) and a note: `nick`, `alternate_nick`, `full_name` and `email` from its `[mirc]` section, the
 server (`server`, `network`, and `server_line` as written) from its `host` line, `ident_userid` from `[ident]` and
 `log_folder` from `[dirs]`. On the Hacking Case: nick `Mr`, alternate `mrevilrulez`, full name `Mini Me`, email
-`none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-chat-identities`.
+`none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-chat-identities`. Its
+`nicks_in_logs` lists the nicks speaking in its logs that are likely the user's (`nick`, `lines`, `logs`, `why`): the
+one or the alternate set, one that begins as they do, or one speaking in more than one log. mIRC never writes which nick
+is its user's, so `why` says what each rests on. There: `mrevilrulez` (the alternate, in 3 logs) and `mrevil` (alike).
+Feature `text-logs-chat-nicks`.
 Each mIRC session is summed up in `summary.mirc_sessions`: its `file`, `start` and `close` (UTC, as the lines'
 times) and `start_line`, `ident` (the channel or query), `lines` and their `first` and `last` times, `speakers`
 and `top_speakers` (up to 10, `nick (lines)`), from every line whatever the filters show (at most 2,000

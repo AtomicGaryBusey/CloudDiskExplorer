@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### text-logs: the nicks an mIRC user spoke as (2026-12-22)
+
+- **Added:** `summary.chat_identities` gives `nicks_in_logs` (feature `text-logs-chat-nicks`): the nicks in an mIRC's logs that
+  are likely its user's, each with its lines, its logs and why, beside the nick mirc.ini sets.
+
 ### browser-history: the accounts URLs name (2026-12-22)
 
 - **Added:** a `url_accounts` column and summary (feature `browser-url-accounts`): login names and email addresses in a

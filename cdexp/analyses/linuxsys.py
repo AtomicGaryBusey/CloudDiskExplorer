@@ -789,8 +789,9 @@ def run_text_logs(session, opts, log) -> Result:
                 f"no pid, a printk stamp); {counts.get('kernel_tagged_kept', 0)} tagged kernel without that shape kept "
                 f"and flagged. The tag and the stamp are text any program can write: a line forged in the kernel's "
                 f"exact shape is left out too, so run without --no-kernel for the whole log")
+        by_log: dict = {}
         if sessions:
-            by_log: dict = {}           # file -> every nick seen speaking in it, with its lines
+            by_log = {}                 # file -> every nick seen speaking in it, with its lines
             for s in sessions:
                 speakers = s.pop("_speakers")
                 s["speakers"] = len(speakers)
@@ -851,13 +852,20 @@ def run_text_logs(session, opts, log) -> Result:
                     identities.append({"client": "mIRC", "file": row["path"], **ident})
             result.summary["chat_identities"] = identities
             for ident in identities:
+                # the nicks its logs show, beside the one it is set to (the MCP server's round r1224: "Mr" set, while
+                # mrevilrulez and mrevil speak, was read from another part of the summary)
+                ident["nicks_in_logs"] = textlogs.nicks_in_logs(ident, ident["file"].rsplit("/", 1)[0], by_log,
+                                                                len(identities) == 1, MIRC_TOP_SPEAKERS)
                 result.notes.append(
                     f"mIRC set up in {cli._printable(ident['file'])}: nick {cli._printable(ident.get('nick') or '-')}"
                     f", alternate {cli._printable(ident.get('alternate_nick') or '-')}, full name "
                     f"{cli._printable(ident.get('full_name') or '-')}, email {cli._printable(ident.get('email') or '-')}"
                     f", server {cli._printable(ident.get('server') or ident.get('server_line') or '-')}"
                     + (f" ({cli._printable(ident['network'])})" if ident.get("network") else "")
-                    + " (summary.chat_identities; the logs' own lines say which nick each session used)")
+                    + "; likely its user's in its logs: " + (", ".join(
+                        f"{cli._printable(n['nick'])} ({n['lines']} line(s); {cli._printable(n['why'])})"
+                        for n in ident["nicks_in_logs"]) or "none seen speaking")
+                    + " (summary.chat_identities; mIRC's logs never say which nick is its user's)")
         if mirc_capped[0]:
             result.notes.append(f"mIRC logs: the first {_ops.MAX_MIRC_LOGS} found were read and the rest were not: give a "
                                 f"mIRC/logs folder as PATH to read its logs")
