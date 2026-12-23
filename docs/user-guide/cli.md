@@ -5037,9 +5037,10 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
-| `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack). Last, so older manifests keep their columns |
+| `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
+| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). `unknown` where that cannot be told: file systems other than NTFS, FAT and exFAT, and files kept elsewhere (deduplicated). Empty for a live file, and for a deleted one kept in its MFT record. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs |
 
-Manifests written by earlier versions have no `notes`, `tool_version` or `sha384` column; Cloud Disk Explorer
+Manifests written by earlier versions have no `notes`, `tool_version`, `sha384` or `clusters` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
 older build began records no SHA-384: export into a new folder for it). `case report` re-hashes each copy by SHA-256,
 and by SHA-384 too in a manifest that has the column: there a copied row's blank SHA-384 counts as a difference (an

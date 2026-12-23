@@ -1,7 +1,7 @@
 {
  "carve.COLUMNS": ["file", "type", "size", "sha256", "md5", "sha1", "disk_runs", "volume_runs", "thumbnail", "output"],
  "cryptoinv.COLUMNS": ["source", "kind", "algorithm", "size", "class", "detail", "note"],
- "files.MANIFEST_COLUMNS": ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version", "sha384"],
+ "files.MANIFEST_COLUMNS": ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version", "sha384", "clusters", "clusters_in_use"],
  "files.ROW_COLUMNS": ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"],
  "ops.ARCHIVE_COLUMNS": [["status", "status"], ["archive", "archive"], ["path", "path"], ["method", "compression"], ["size", "size"], ["modified", "modified"], ["time_basis", "time basis"], ["stored_crc", "stored CRC-32"], ["read_crc", "read CRC-32"], ["detail", "detail"]],
  "ops.BIOME_COLUMNS": ["stream", "owner", "time", "end", "app", "event", "detail", "state", "written", "crc_ok", "record", "segment", "tombstone", "fields"],

@@ -596,10 +596,11 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
     contents kept in no cluster (resident in the MFT record, or empty). The bytes of a deleted file read by its path
     or @N came with nothing beside them to say so (asked by the MCP server's session, 2026-12-23). A doubt is
     "unknown", never None: None reads as the file's own contents."""
-    if not entry["deleted"] or (entry["kind"] != "file" and variant != "dir-data") or variant == "record-slack":
+    other = variant not in ("", "slack", "raw") or stream in EXTRA_TARGETS      # not the file's own data stream
+    if not entry["deleted"] or (entry["kind"] != "file" and not other) or variant == "record-slack":
         return None
     try:
-        if variant not in ("", "slack", "raw"):
+        if other:
             return RECOVERY_UNKNOWN
         if volume.fs_type == "ntfs":
             return _ntfs_deleted_clusters(volume.fs, entry, stream)
@@ -1451,11 +1452,12 @@ HELD_OUTPUT = "output is relative to the output folder held open"
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
-                    "tool_version", "sha384"]
+                    "tool_version", "sha384", "clusters", "clusters_in_use"]
 # The columns a caller's row gives, in order (write_row fills tool_version itself, and sha384 from its keyword): new
 # columns go last, so a manifest an older build began keeps its own header and every row in it the same width.
 # SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): never in place of it.
-ROW_COLUMNS = MANIFEST_COLUMNS[:-2]
+# clusters and clusters_in_use: of a deleted file (deleted_clusters, 2026-12-23), from write_row's `recovery`.
+ROW_COLUMNS = MANIFEST_COLUMNS[:MANIFEST_COLUMNS.index("tool_version")]
 
 
 def open_manifest(path, anchor=None, sources=None):
@@ -1505,12 +1507,20 @@ def open_manifest(path, anchor=None, sources=None):
 
     key = str(Path(shown).resolve())
 
-    def write_row(row, sha384=None):
+    def write_row(row, sha384=None, recovery=None):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:len(ROW_COLUMNS)]
         values += [""] * (len(ROW_COLUMNS) - len(values))
         cells = dict(zip(ROW_COLUMNS, values), tool_version=build.version(),   # the build that wrote each row
                      sha384=sha384 or "")
+        if recovery is not None:                # a deleted file's copy, which may hold a later file's bytes
+            count, used = (recovery, recovery) if isinstance(recovery, str) else recovery
+            cells.update(clusters=count, clusters_in_use=used)
+            said = ("deleted: whether its clusters are in use again is not known, so the copy may hold a later file's "
+                    "bytes" if isinstance(recovery, str) else
+                    f"deleted: {used} of its {count} cluster(s) are in use again, so the copy most likely holds a "
+                    f"later file's bytes" if used else "")
+            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), said]))
         if "notes" in columns:
             from .blob import not_pinned_lines
 

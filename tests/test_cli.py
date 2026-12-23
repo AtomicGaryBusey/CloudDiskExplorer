@@ -387,7 +387,7 @@ def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_
         header = next(csv.reader(f))
         f.seek(0)
         rows = list(csv.DictReader(f))
-    assert header == files.MANIFEST_COLUMNS and header[-2:] == ["tool_version", "sha384"]
+    assert header == files.MANIFEST_COLUMNS and header[-4:] == ["tool_version", "sha384", "clusters", "clusters_in_use"]
     for row in rows:
         with open(row["output"], "rb") as f:
             data = f.read()
@@ -412,11 +412,11 @@ def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_
     old = env / "old"
     old.mkdir()
     # bytes, not text: write_text turns \n into \r\n on Windows, and "\r\n" so into \r\r\n, an empty row (RTX, 2026-12-11)
-    (old / "cdexp-manifest.csv").write_bytes((",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n").encode())
+    (old / "cdexp-manifest.csv").write_bytes((",".join(files.MANIFEST_COLUMNS[:18]) + "\r\n").encode())
     run(capsys, "cp", "t", "/", "-r", "-o", str(old))
     with open(old / "cdexp-manifest.csv", encoding="utf-8") as f:
         widths = {len(r) for r in csv.reader(f)}
-    assert widths == {len(files.MANIFEST_COLUMNS) - 1}                   # its own columns, no sha384, no ragged row
+    assert widths == {18}                   # its own columns, no sha384, no ragged row
 
 
 def _left_over(argv_before, extras):

@@ -184,6 +184,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                                                size=size_of(entry) if stream and stream not in
                                                files.EXTRA_TARGETS else None,
                                                ads=stream)
+                        recovery = files.deleted_clusters(volume, entry, stream)
             except BaseException as exc:
                 # A copy cut short (a read error, a cancel) must not stay behind looking like the file.
                 if created is not None and anchor is not None:
@@ -212,7 +213,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
                              entry["ref"], command,
                              "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))],
-                      sha384=result.get("sha384"))
+                      sha384=result.get("sha384"), recovery=recovery)
             if stream:
                 manifest.flush()
                 continue

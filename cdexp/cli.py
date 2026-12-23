@@ -5416,7 +5416,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          result["sha256"], entry["deleted"], *times,
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
                          note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))],
-                  sha384=result.get("sha384"))
+                  sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream))
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
         try:

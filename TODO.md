@@ -341,7 +341,8 @@ text) had these already. Left:
 - [ ] sqlite: read `WITHOUT ROWID` tables (index b-trees, pages 0x02 and 0x0A; the key's columns come first).
 - [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23
   (`X-Cdexp-Recovery`).
-- [ ] The same in `cdexp cat`, `cp`'s manifest and the GUI's viewer, and for ext, XFS and other file systems (`unknown`
+- [x] The same in the export manifest: done 2026-12-23.
+- [ ] The same in `cdexp cat` and the GUI's viewer, and for ext, XFS and other file systems (`unknown`
   now).
 - [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
   MIME parts removed or never had any.

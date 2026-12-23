@@ -342,3 +342,54 @@ def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_
     assert gone and gone[0]["clusters"] == gone[0]["clusters_in_use"] > 0
     assert "most likely not the file's hash" in gone[0]["note"]
     assert all(r["clusters"] is None for r in rows if not r["deleted"])
+
+
+def test_a_deleted_files_manifest_row_says_its_clusters_are_in_use_again(image, tmp_path, server):  # noqa: F811
+    """The copy most relied on later: its row in cdexp-manifest.csv says so, from cp and from the GUI's export. A
+    manifest an older build began has no such columns, and its notes say it."""
+    import csv
+
+    from cdexp import files
+    from test_gui import vol_url
+
+    def delete(raw):
+        struct.pack_into("<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1)
+
+    def rows(folder):
+        with open(folder / "cdexp-manifest.csv", encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+    cli.main(["cp", str(image), f"@{FILE}", "-o", str(tmp_path / "live")])
+    live, = rows(tmp_path / "live")
+    assert live["clusters"] == live["clusters_in_use"] == "" and "deleted" not in live["notes"]
+    patch_record(image, FILE, delete)
+    gone = tmp_path / "gone"
+    cli.main(["cp", str(image), f"@{FILE}", "--deleted", "-o", str(gone)])
+    row, = rows(gone)
+    assert int(row["clusters"]) == int(row["clusters_in_use"]) > 0 and "a later file's bytes" in row["notes"]
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "cdexp-manifest.csv").write_bytes((",".join(files.MANIFEST_COLUMNS[:19]) + "\r\n").encode())
+    cli.main(["cp", str(image), f"@{FILE}", "--deleted", "-o", str(old)])
+    row, = rows(old)
+    assert "clusters" not in row and None not in row and "a later file's bytes" in row["notes"]
+    handle, write_row = files.open_manifest(tmp_path / "m.csv")
+    with handle:
+        write_row(["s"], recovery="unknown")
+        write_row(["s"], recovery=(3, 0))
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m.csv").rename(tmp_path / "m" / "cdexp-manifest.csv")
+    unknown, free = rows(tmp_path / "m")
+    assert (unknown["clusters"], unknown["clusters_in_use"]) == ("unknown", "unknown") and "not known" in unknown["notes"]
+    assert (free["clusters"], free["clusters_in_use"]) == ("3", "0") and "later file" not in free["notes"]
+
+    server.json("POST", "/api/disks", {"name": "x", "url": str(image)}, expect=201)
+
+    server.request("POST", vol_url("x", "0", "index"), {})       # cp indexed it already: no job to wait for
+    path = server.json("GET", vol_url("x", "0", "entry", path=f"@{FILE}"))["path"]
+    out = tmp_path / "gui"
+    done = server.json("POST", vol_url("x", "0", "export"),
+                       {"paths": [{"path": path, "ref": FILE}], "output": str(out)},
+                       expect=202)["job"]
+    assert server.wait_job(done["id"])["status"] == "done"
+    row, = rows(out)
+    assert int(row["clusters"]) == int(row["clusters_in_use"]) > 0
