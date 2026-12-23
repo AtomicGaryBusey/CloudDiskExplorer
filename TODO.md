@@ -323,6 +323,21 @@ text) had these already. Left:
   one already there: a second process building the same volume's takes the first's away. Build under a lock; the second
   waits and uses the first's.
 
+## The MCP server's round r1225 (2026-12-22: 25.5 of 26, 0 invented)
+
+- [x] A hashed diff ended with an error: fixed, see CHANGELOG 2026-12-22.
+- [ ] Clock: an estimated corrected time for each row of browser-history and timeline; clock correction for lnk, registry
+  and journal times.
+- [ ] Linux: ext-deleted by generation, not only by inode; persistence's web scripts by newest change.
+- [ ] The NTFS journal: a file's current path; the path before a POSIX delete; why prefetch_first can be later than
+  last_run.
+- [ ] Browser and shell lists: one row for each search by default; file: and outlook: hosts apart from web sites.
+- [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
+  MIME parts removed or never had any.
+- [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
+  recovered file.
+- [ ] check-image: sampled, or resumable.
+
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
 - [ ] clock-changes: (done 2026-12-22: `--check-time`, with a field in the GUI's form) which given times a wrong clock

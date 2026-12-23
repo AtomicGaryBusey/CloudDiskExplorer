@@ -516,8 +516,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 # was, often still readable (the MCP server's round r1218: two moved PDFs said only "not on side A",
                 # so "the same before and after the move" had to be shown another way). Its clusters may have been
                 # reused since, so a difference says that, not that the file changed
-                old = digest(b, gone[1])
-                if old is None and same_clusters(b, gone[1], arrived[1]):
+                old_entry = digest(b, gone[1])
+                if old_entry is None and same_clusters(b, gone[1], arrived[1]):
                     # its clusters are in use again, held by the moved file: the two entries name one first cluster
                     # and size, as a move leaves them (the MCP server's round r1221: "unreadable", though the old
                     # entry's clusters were the new file's). Said as what the entries name: directory entries are
@@ -526,11 +526,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     hashed[id(arrived[1])] = ("not on side A: made after A; its old deleted entry in B names the same "
                                               "first cluster and size as the moved file, as a move leaves it (from the "
                                               "directory entries; contents not compared)")
-                elif old is None:
+                elif old_entry is None:
                     hashed[id(arrived[1])] = "not on side A: made after A; its old deleted entry in B unreadable"
                 elif second is None:
                     hashed[id(arrived[1])] = "not on side A: made after A; unreadable on side B"
-                elif old == second:
+                elif old_entry == second:
                     hashed[id(arrived[1])] = "not on side A: made after A; the same as its old deleted entry in B"
                 else:
                     hashed[id(arrived[1])] = ("not on side A: made after A; differs from its old deleted entry in B, "
@@ -623,12 +623,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                      "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"],
                      "categories": dict(category_counts.most_common())})
     if accessed_only[0] and not list_atime:
-        named = "; ".join(f"{cli._printable(f['path'])} ({f['accessed_a']} -> {f['accessed']})"
+        said = "; ".join(f"{cli._printable(f['path'])} ({f['accessed_a']} -> {f['accessed']})"
                           for f in accessed_files[:MAX_ACCESSED_SAID])
         more = accessed_only[0] - MAX_ACCESSED_SAID
         result.notes.append(f"{accessed_only[0]} file(s) changed only their accessed time (summary accessed_only): not "
                             f"listed, as reading a file sets it; --atime (API atime: true) lists them as modified. "
-                            f"{named}" + (f"; and {more} more (the first {MAX_ACCESSED_NAMED} by path are in "
+                            f"{said}" + (f"; and {more} more (the first {MAX_ACCESSED_NAMED} by path are in "
                                           f"summary.accessed_only_files)" if more > 0 else ""))
     if category_counts:
         result.notes.append("category names what kind of file a row is, to filter by: " + ", ".join(
@@ -702,8 +702,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     if unread:
         result.summary["not_compared"] = not_compared
         result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
-        named = "; ".join(f"{cli._printable(p)} (not read in {' and '.join(sides)})" for p, sides in sorted(unread.items())[:10])
-        result.notes.append(f"warning: {len(unread)} directories could not be read when an index was built ({named}"
+        gaps = "; ".join(f"{cli._printable(p)} (not read in {' and '.join(sides)})" for p, sides in sorted(unread.items())[:10])
+        result.notes.append(f"warning: {len(unread)} directories could not be read when an index was built ({gaps}"
                             f"{'; ...' if len(unread) > 10 else ''}): the {not_compared} entries under them are not "
                             f"compared, as one side does not list them; index that volume again to try them again")
     # Where each side was compared from, and whether diff chose it (a Time Machine side's backup folder, with no

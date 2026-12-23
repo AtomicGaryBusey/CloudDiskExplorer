@@ -1100,3 +1100,34 @@ def test_a_moved_files_old_entry_on_its_own_clusters_is_the_move(tmp_path, monke
         _, rows, _ = _diff(_session(a, "exfat", "a"), side_b, deleted=True, hash=True)
         moved = next(r for r in rows if r["path"] == "/NGDC things/s1.pdf")
         assert said in moved["hash"], moved["hash"]
+
+
+def test_a_moved_files_unread_old_entry_and_an_accessed_file_do_not_end_the_diff(tmp_path, monkeypatch):
+    """The MCP server's round r1225: a hashed diff ended with "'NoneType' object is not iterable". The digest of a
+    moved file's old entry (None: unreadable) had taken the name of side A's listing, and the note naming the files
+    only accessed that of --under's path: with both, the check for a path not found went through None."""
+    a = _index(tmp_path / "a", [("/read.doc", "file", 3, 1, SEC, SEC, 0), ("/gone/x.txt", "file", 1, 9, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/read.doc", "file", 3, 1, SEC, SEC, 0),
+                                ("/sub/new/made.pdf", "file", 5, 4, 7 * SEC, 6 * SEC, 1),
+                                ("/sub/made.pdf", "file", 5, 3, 7 * SEC, 6 * SEC, 0)])
+    for index, atime in ((a, SEC), (b, 5 * SEC)):
+        index.db.execute("UPDATE entries SET atime = ? WHERE path = '/read.doc'", (atime,))
+    readable = [False]
+
+    def stream(volume, disk, row):
+        if row["deleted"] and not readable[0]:
+            raise OSError("unreadable")
+        return iter([b"bytes"])
+    monkeypatch.setattr(files, "stream", stream)
+    sides = _session(a, "exfat", "a"), _session(b, "exfat", "b")
+    _, rows, result = _diff(*sides, deleted=True, hash=True)
+    assert next(r for r in rows if r["path"] == "/sub/made.pdf")["hash"].endswith("old deleted entry in B unreadable")
+    assert result.summary["accessed_only"] == 1 and not any("nothing at or inside" in n for n in result.notes)
+    # nor is a path that is there said to be missing: --under a file only accessed, and a folder only side A has
+    _, _, result = _diff(*sides, deleted=True, hash=True, under="/read.doc")
+    assert result.summary["accessed_only"] == 1 and not any("nothing at or inside" in n for n in result.notes)
+    for readable[0] in (False, True):               # --under a folder with the move in it: the first name alone
+        for root in ("/sub", "/gone"):
+            _, _, result = _diff(*sides, deleted=True, hash=True, under=root)
+            assert not any("nothing at or inside" in n for n in result.notes), root
+    assert any("nothing at or inside" in n for n in _diff(*sides, under="/nowhere")[2].notes)

@@ -29,6 +29,14 @@
   name. While looking for an E01's next segment, that read as "segment 9 is missing"; a failure of this computer's
   cache (a full disk, too) is now said to be one.
 
+### diff: a hashed diff that ended with an error (2026-12-22)
+
+- **Fixed:** `diff --deleted --hash` ended with "'NoneType' object is not iterable" where a file made after A and moved
+  before B had an unreadable old entry, if another file had only its accessed time changed or `--under` was given. No
+  rows were given.
+- **Fixed:** `diff --under PATH` could say "nothing at or inside that path on either side" of a path that is there, when a
+  file under it had only its accessed time changed. The rows were right; the note was not.
+
 ### Two cdexp processes saving a setting at once (2026-12-22)
 
 - **Fixed:** the disk list, a saved SAS address, the open case and the time-stamp service were each written through one
