@@ -649,3 +649,91 @@ def test_the_whole_image_check_is_bounded_and_fails_closed(monkeypatch):
     assert J.whole_across_oob(image, 2048, 64)[1] is False
     fs = J.JFFS2(io.BytesIO(image))
     assert fs.nand is None and any("too many nodes to check" in p for p in fs.problems)
+
+
+def _by_path(fs) -> dict:
+    return {e.path: e for e in fs.entries()}
+
+
+def test_names_whose_folder_nothing_reaches_are_listed_and_not_called_deleted_or_nameless():
+    """Folder 9's own entry and nodes are gone (garbage collection, or damage): its names are still on the flash. The
+    file was given at the root as an inode that "no directory entry left names"."""
+    o = "<"
+    fs = _fs(o, _dirent(o, 1, 1, 2, b"kept"), _inode(o, 2, 1, 2, 0, b"ok"),
+             _dirent(o, 9, 1, 5, b"ledger.xls"), _inode(o, 5, 1, 6, 0, b"secret"),
+             _dirent(o, 9, 2, 6, b"nameonly.txt"),
+             _dirent(o, 9, 3, 7, b"gone.doc"), _dirent(o, 9, 4, 0, b"gone.doc"),
+             _dirent(o, 9, 5, 10, b"sub", dtype=4), _dirent(o, 10, 1, 11, b"deep"), _inode(o, 11, 1, 1, 0, b"d"))
+    got = _by_path(fs)
+    assert set(got) == {"/kept", "/(inode 9)", "/(inode 9)/ledger.xls", "/(inode 9)/nameonly.txt",
+                        "/(inode 9)/gone.doc", "/(inode 9)/sub", "/(inode 9)/sub/deep"}
+    assert {p for p, e in got.items() if e.deleted} == {"/(inode 9)/gone.doc"}      # the one with a deleting entry
+    assert fs.open(got["/(inode 9)/ledger.xls"]).read() == b"secret"
+    assert "whether it was deleted is not known" in got["/(inode 9)/ledger.xls"].note
+    assert got["/(inode 9)"].kind == got["/(inode 9)/sub"].kind == "dir"
+    assert not any("no directory entry left names it" in (e.note or "") for e in fs.entries())
+    assert any("1 folder(s) that no listed folder names hold names" in p for p in fs.problems)
+    refs = [e.ref for e in fs.entries()]
+    assert len(refs) == len(set(refs)) and all(fs.entry(r).ref == r for r in refs)
+
+
+def test_a_file_a_deleted_folder_still_names_keeps_its_name():
+    """The folder's name was deleted, and no deletion of the file's own name is on the flash."""
+    o = "<"
+    fs = _fs(o, _dirent(o, 1, 1, 3, b"dir", dtype=4), _inode(o, 3, 1, 0, 0, b"", mode=0o40755),
+             _dirent(o, 3, 2, 4, b"inner"), _inode(o, 4, 1, 5, 0, b"inner"), _dirent(o, 1, 3, 0, b"dir", dtype=4))
+    got = _by_path(fs)
+    assert set(got) == {"/dir", "/dir/inner"} and got["/dir/inner"].deleted
+    assert "in a deleted folder, with no entry left that deletes this name" in got["/dir/inner"].note
+
+
+def test_folders_that_only_name_each_other_are_listed_once():
+    o = "<"
+    fs = _fs(o, _dirent(o, 8, 1, 9, b"a", dtype=4), _dirent(o, 9, 1, 8, b"b", dtype=4))
+    assert sorted(_by_path(fs)) == ["/(inode 8)", "/(inode 8)/a", "/(inode 8)/a/b"]
+
+
+def test_jffs2_dot_names_are_listed_and_flagged():
+    o = "<"
+    nodes = [_dirent(o, 1, 1, 5, b".."), _inode(o, 5, 1, 6, 0, b"secret"), _dirent(o, 1, 1, 6, b"."),
+             _inode(o, 6, 1, 6, 0, b"hidden")]
+    fs = _fs(o, *nodes)
+    got = _by_path(fs)
+    assert set(got) == {"/\\x2E\\x2E", "/\\x2E"} and all(e.note and not e.deleted for e in got.values())
+    assert len(fs.problems) == 2
+
+
+def test_the_names_of_one_inode_share_its_attributes(monkeypatch):
+    """1,500 names of an inode with 1,500 attributes, 230 KB of flash, made 2.2 million of them in memory."""
+    o, n = "<", 40
+    nodes = [_xattr(o, i + 1, 1, 1, b"a%d" % i, b"v") for i in range(n)] + [_xref(o, 5, i + 1, 2) for i in range(n)]
+    nodes += [_inode(o, 5, 1, 0, 0, b"")] + [_dirent(o, 1, 1, 5, b"n%02d" % i) for i in range(n)]
+    entries = _fs(o, *nodes).entries()
+    assert len(entries) == n and all(len(e.streams) == n for e in entries)
+    assert len({id(e.streams) for e in entries}) == 1
+    monkeypatch.setattr(J, "MAX_ATTRIBUTE_BYTES", 10 * n * 70)
+    fs = _fs(o, *nodes)
+    listed = [len(e.streams) for e in fs.entries()]
+    assert len(listed) == n and 0 < listed.count(n) < n and set(listed) == {0, n}
+    assert f"{listed.count(0)} entries are listed without their extended attributes" in fs.problems[-1]
+
+
+def test_a_files_sizes_are_applied_without_building_each(monkeypatch):
+    """Nodes that raise a file to 256 MiB and cut it to 0 again, over and over, wrote those zeros at each."""
+    o, size = "<", J.MAX_FILE // 4
+    nodes = [_inode(o, 5, 2 * i + k + 1, size if k == 0 else 0, 0, b"", mode=0o120777) for i in range(60) for k in (0, 1)]
+    fs = _fs(o, _dirent(o, 1, 1, 5, b"link", 10), *nodes, _inode(o, 5, 999, 3, 0, b"abc", mode=0o120777))
+    import tracemalloc
+
+    tracemalloc.start()
+    [link] = fs.entries()
+    assert link.link == "abc" and tracemalloc.get_traced_memory()[1] < 16 << 20
+    tracemalloc.stop()
+    # what a cut leaves, a later node that makes the file longer does not bring back
+    fs = _fs(o, _dirent(o, 1, 1, 5, b"f"), _inode(o, 5, 1, 8, 0, b"abcdefgh"), _inode(o, 5, 2, 3, 3, b""),
+             _inode(o, 5, 3, 6, 5, b"Z"))
+    assert fs.open(_by_path(fs)["/f"]).read() == b"abc\0\0Z"
+    monkeypatch.setattr(J, "MAX_WORK", 10)
+    with pytest.raises(J.Jffs2Error, match="rewritten ones counted"):
+        fs = _fs(o, _dirent(o, 1, 1, 5, b"f"), _inode(o, 5, 1, 8, 0, b"abcdefgh"), _inode(o, 5, 2, 8, 0, b"abcdefgh"))
+        fs.open(_by_path(fs)["/f"]).read()
