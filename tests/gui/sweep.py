@@ -161,6 +161,7 @@ class Sweep:
             maker.add([("MESSAGE", text), ("_SYSTEMD_UNIT", unit)], 1_790_000_000_000_000 + n * 1_000_000, 5_000 + n)
         with zipfile.ZipFile(img / "journal.zip", "w") as z:
             z.writestr("var/log/journal/0123/system.journal", maker.bytes())
+        shutil.copy(FIXTURES / "ewf" / "encase6-best.E01", img)
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -190,7 +191,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -1939,6 +1940,36 @@ class Sweep:
         self.record("systemd_journal", "the job's rows are the entries asked for",
                     page.get_by_text("Accepted publickey").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
 
+    def step_check_sample(self, page):
+        """Check image: a sample of the chunks, with its seed, offered beside the whole check."""
+        self.open_disk(page, "e01")
+        page.get_by_role("button", name="Check image…").click()      # the overview's, there at every width
+        dialog = page.get_by_role("dialog")
+        box = dialog.get_by_role("checkbox", name=re.compile(r"\(--sample\)"))
+        self.record("check_sample", "Check image offers a sample of the chunks", box.count() == 1)
+        if not box.count():
+            return
+        box.focus()
+        page.keyboard.press("Space")
+        percent = dialog.get_by_role("textbox", name="Percent of the chunks (--sample)")
+        percent.fill("200")
+        dialog.get_by_role("button", name="Run").click()
+        page.wait_for_timeout(300)
+        self.record("check_sample", "a share above 100 is said in the dialog",
+                    dialog.get_by_text("a percentage above 0, up to 100").count() == 1)
+        percent.fill("50")
+        dialog.get_by_role("textbox", name="Seed (--seed)").fill("7")
+        self.shot(page, "check-sample-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/check-image")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        self.record("check_sample", "the sample and its seed go to the job",
+                    sent.value.post_data_json == {"sample": "50", "seed": "7"}, sent.value.post_data or "")
+        self.wait_jobs("analysis")
+        page.wait_for_timeout(2000)
+        self.shot(page, "check-sample-results")
+        self.record("check_sample", "the results say a sample is not a verification",
+                    page.get_by_text(re.compile("A SAMPLE, NOT A VERIFICATION")).count() > 0)
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2337,7 +2368,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

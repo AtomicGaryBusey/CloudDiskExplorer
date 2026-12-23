@@ -596,8 +596,10 @@ Every chunk is checked as it is read; a damaged one is an error for the file tha
 **Check image…** (the overview's **Image check** row, and the disk's `...` menu) runs `cdexp check-image` in the background:
 it reads every chunk, checks it, and compares the media's MD5 and SHA-1 with the stored ones. Its results tab
 says `matches` or `DIFFERS` for each hash and lists damaged chunks and unread sectors. It reads the whole
-image. A sample of the chunk checksums, and its resume, are offered by the command line
-([`--sample`](cli.md#a-sample-of-the-chunks---sample)) and the API, not by this menu item.
+image, unless **Check a sample of the chunks only** is ticked
+([`--sample`](cli.md#a-sample-of-the-chunks---sample)): then only that share of the chunks has its checksum checked,
+no hash is computed, and the results begin **A SAMPLE, NOT A VERIFICATION**. The seed (`--seed`) picks which chunks,
+and **Go on with an interrupted sample** is `--resume`.
 
 ![Check image on an EnCase image](../screenshots/53-ewf-check-image.png)
 
@@ -630,7 +632,7 @@ cancelled). The volume must be indexed.
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
-| Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image | `check-image` | text, JSON |
+| Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image, or with **--sample** a share of its chunks, which verifies nothing | `check-image`: `--sample`, `--seed`, `--resume` | text, JSON |
 | Windows artifacts ▸ Event logs… | `evtx`: paths, `--id`, `--provider`, `--after`, `--before`, `--sort time` | CSV, JSON |
 | Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
 | Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
