@@ -4896,6 +4896,15 @@ encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as wri
 UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
 starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
 
+**What each offset is counted from.** `offset_base` says it for `offset`, `data_offset` and `central_offset`: `file`
+(with a PATH: the file's first byte, not the `--offset` the scan began at) or `disk` (the disk's first byte, with
+`--disk-offset` or with `--offset` and no PATH). A scan of the volume's bytes (`--offset`, no PATH) gives the same
+places from the volume's start too, in `volume_offset`, `volume_data_offset` and `volume_central_offset` (empty
+otherwise). A position a note names (a data descriptor's) is counted as the row's offsets are; `cd_offset` in an end
+record's note and a central entry's local header offset are from the archive's start, and say so. The summary has
+`offsets_from` and, when the scan was cut, `next_offset_from`; for a volume scan `next_offset` is the disk's (give it to
+`--disk-offset`) and `next_volume_offset` is the one `--offset` takes (feature `zipscan-offset-base`).
+
 An end record's `implausible` says why it is not confirmed to be one: a Zip64 locator of disk N of 0 disks, or of a
 disk past the count, or one whose Zip64 EOCD offset would put the archive's start before byte 0 of the file or disk;
 or an EOCD whose central directory would, with no central directory entry found where it says its directory is.

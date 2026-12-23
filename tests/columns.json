@@ -73,5 +73,5 @@
  "ops.XFS_LOG_COLUMNS": ["lsn", "state", "transaction", "item", "inode", "kind", "mode", "size", "links", "generation", "modified", "accessed", "changed", "created", "extents", "link", "block", "directory", "entries", "entries_json", "names", "inode_now", "blocks_state", "sha256", "extents_from", "attributes", "attributes_json", "attributes_from"],
  "ops.YARA_COLUMNS": ["path", "rule", "namespace", "tags", "meta", "count", "matches", "matches_json", "size", "deleted", "sha256", "ref", "note"],
  "ops.ZFS_HISTORY_COLUMNS": ["time", "txg", "kind", "command", "event", "detail", "dataset", "dataset_id", "hostname", "uid", "zone"],
- "zipscan.COLUMNS": ["offset", "record", "name", "method", "flags", "encrypted", "crc", "compressed_size", "uncompressed_size", "dos_time", "mtime", "atime", "ctime", "data_offset", "central_offset", "external_attributes", "comment", "mismatch", "implausible", "note"]
+ "zipscan.COLUMNS": ["offset", "record", "name", "method", "flags", "encrypted", "crc", "compressed_size", "uncompressed_size", "dos_time", "mtime", "atime", "ctime", "data_offset", "central_offset", "external_attributes", "comment", "mismatch", "implausible", "note", "offset_base", "volume_offset", "volume_data_offset", "volume_central_offset"]
 }
