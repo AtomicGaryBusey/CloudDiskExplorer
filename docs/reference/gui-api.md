@@ -1118,6 +1118,13 @@ links, dtime), its inode read for each (feature `ext-deleted-entries`); null on 
 `types=1` adds `file_type` and `type_mismatch` to each file found; `type_mismatch=1` keeps only files whose contents do
 not fit their extension (it reads the first bytes of every file the other filters leave, up to 200,000 of them).
 
+`type=` (feature `find-type`) keeps only files whose contents are of the types named (commas between several), as
+[`find --type`](../user-guide/cli.md#find-by-type) does: a word (`image`, `zip-based`, `document`, `jpeg`, ...) or a type
+as cdexp names it; `pattern` may then be left out. It reads the start of each file the other filters leave, at most
+100,000, and `X-Cdexp-Note` says how many were read, matched, could not be read, were empty or were not reached;
+`X-Cdexp-Truncated` is `1` when some were not reached or the list is full. Each row has `file_type` and
+`type_mismatch`. Alternate data streams are left out. `400 bad_request` for an unknown type.
+
 Errors: common volume errors, `409 not_indexed`, `400 bad_pattern` (empty), `400 bad_request` (an unknown `with`
 filter or `kind`, or a `deleted` value other than `0`, `1` or `only`).
 

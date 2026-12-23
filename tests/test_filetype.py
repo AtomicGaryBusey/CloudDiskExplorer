@@ -2,10 +2,12 @@
 API's types and type_mismatch, and the fat-orphans and udf-history columns)."""
 
 import io
+import json
 import struct
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
 
@@ -194,3 +196,86 @@ def test_end_checks_by_type():
     assert _ends(archive + b"slack") == "does not end as a ZIP should: 5 bytes follow its end record and comment"
     assert _ends(b"plain words") == "not checked: no end mark is checked for this type"
     assert filetype.end_check(lambda o, n: jpeg[o:o + n], len(jpeg) + 100) == "not checked: its end could not be read"
+
+
+# -- find --type ----------------------------------------------------------------------------------------------------
+
+JPEG = b"\xff\xd8\xff\xe0" + bytes(60)
+TYPED = {"/holiday.txt": JPEG, "/a.jpg": JPEG, "/fake.jpg": b"only words\n", "/noise.bin": bytes(range(256)),
+         "/empty.jpg": b"", "/gone.jpg": JPEG, "/report.dat": None, "/plain.zip": None, "/app.bin": None}
+
+
+def _typed(tmp_path, monkeypatch):
+    contents = dict(TYPED, **{"/report.dat": _zip(["[Content_Types].xml", "word/document.xml"]),
+                              "/plain.zip": _zip(["readme"]), "/app.bin": _zip(["AndroidManifest.xml"])})
+    index = _index(tmp_path, contents)
+    opened = []
+
+    def open_entry(volume, entry, *a, **k):
+        opened.append(entry["path"])
+        if entry["path"] == "/gone.jpg":
+            raise OSError("its clusters are in use again")
+        return io.BytesIO(contents[entry["path"]]), [], 1
+
+    monkeypatch.setattr(files, "open_entry", open_entry)
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs", label="0"), index=index,
+                              case_insensitive=True, close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args, **_: session)
+    return opened
+
+
+def test_find_by_type_reads_contents_not_names_after_the_other_filters(tmp_path, monkeypatch, capsys):
+    opened = _typed(tmp_path, monkeypatch)
+
+    def run(*args):
+        cli.main(["find", "x", *args])
+        said = capsys.readouterr()
+        return [line.split("  [")[0].split()[-1] for line in said.out.splitlines()], said.err
+
+    names, err = run("*", "--type", "image")
+    assert names == ["/a.jpg", "/holiday.txt"]
+    assert ("the start of 7 file(s) read, 2 of the type(s) asked for, 1 of no type known here; 1 file(s) could not be "
+            "read, so their type is not known; 1 empty") in err
+    assert run("*", "--type", "zip-based")[0] == ["/app.bin", "/plain.zip", "/report.dat"]
+    assert run("*", "--type", "word,apk")[0] == ["/app.bin", "/report.dat"]
+    assert run("*", "--type", "document", "--type", "JPEG image")[0] == ["/a.jpg", "/holiday.txt", "/report.dat"]
+    assert run("*", "--type", "image", "--type-mismatch")[0] == ["/holiday.txt"]
+    # the other filters first: only what they leave is opened
+    opened.clear()
+    assert run("*.jpg", "--type", "image")[0] == ["/a.jpg"] and sorted(opened) == ["/a.jpg", "/fake.jpg", "/gone.jpg"]
+    monkeypatch.setattr(files, "MAX_TYPE_READS", 2)
+    opened.clear()
+    _, err = run("*", "--type", "image")
+    assert len(opened) == 2 and "6 more NOT read" in err
+    with pytest.raises(SystemExit, match="no type 'pictures': give apk, archive"):
+        cli.main(["find", "x", "*", "--type", "pictures"])
+
+
+def test_every_type_cdexp_names_is_in_a_group():
+    grouped = frozenset().union(*filetype.TYPE_GROUPS.values())
+    plain = {"Windows shortcut (LNK)", "Windows registry hive", "Windows event log (EVTX)", "XML document",
+             "binary property list", "Outlook data file (PST/OST)", "vCard", "iCalendar", "RIFF data",
+             "Windows animated cursor", "Windows thumbnail cache (Thumbs.db)"}
+    assert set(filetype._every_type()) - grouped <= plain | {"HEIF image"}
+    assert "HEIF image" in filetype.TYPE_GROUPS["image"] and all(filetype.TYPE_GROUPS.values())
+    assert filetype.TYPE_GROUPS["image"] >= {"JPEG image", "PNG image", "BMP image", "HEIC image", "Photoshop image"}
+    assert "Windows Media (ASF)" in filetype.TYPE_GROUPS["video"] and "Visio drawing (Office Open XML)" in \
+        filetype.TYPE_GROUPS["office"]
+
+
+def test_the_api_finds_by_type_and_says_what_it_read(server, fat_image):
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = server.json("GET", "/api/disks/t")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    response, data = server.request("GET", vol_url("t", label, "find", type="text"))
+    rows = json.loads(data)
+    assert response.status == 200 and response.getheader("X-Cdexp-Truncated") == "0"
+    assert "hello.txt" in [r["name"].lower() for r in rows] and {r["file_type"] for r in rows} == {"text"}
+    assert "by%20type" not in response.getheader("X-Cdexp-Note") and "by type: the start of" in \
+        unquote(response.getheader("X-Cdexp-Note"))
+    assert server.json("GET", vol_url("t", label, "find", type="image")) == []
+    response, data = server.request("GET", vol_url("t", label, "find", type="pictures"))
+    assert response.status == 400 and b"no type" in data

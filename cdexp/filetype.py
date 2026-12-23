@@ -248,6 +248,70 @@ def textual(head: bytes) -> bool:
     return controls <= len(text) // 100
 
 
+def _every_type() -> list[str]:
+    """Every type identify() can give."""
+    labels = [kind for _, _, kind, _ in SIGNATURES if kind] + [kind for _, kind, _ in ZIP_KINDS] + \
+        [kind for _, kind, _ in OLE_KINDS] + [kind for kind, _ in FTYP_KINDS.values()] + \
+        [kind for kind, _ in RIFF_KINDS.values()]
+    return list(dict.fromkeys(labels + ["OLE2 compound file", "BMP image", "MPEG-4 media", "RIFF data", "text"]))
+
+
+def _groups() -> dict[str, frozenset]:
+    every = _every_type()
+    office = [kind for _, kind, _ in ZIP_KINDS if "Office Open XML" in kind or "OpenDocument" in kind] + \
+        [kind for _, kind, _ in OLE_KINDS if kind not in ("Windows thumbnail cache (Thumbs.db)", "Outlook message")]
+
+    def holding(*words):
+        return [kind for kind in every if any(w in kind for w in words)]
+
+    groups = {
+        "image": holding(" image"),
+        "audio": holding(" audio"),
+        "video": holding(" video", " movie", "MPEG-4 media", "Windows Media", "Ogg media"),
+        "archive": ["ZIP archive", "ZIP archive (empty)", "7-Zip archive", "RAR archive", "gzip data", "bzip2 data",
+                    "xz data", "Zstandard data", "Cabinet archive", "tar archive"],
+        # every format that is a ZIP inside: the plain archive and what is made of one
+        "zip-based": ["ZIP archive", "ZIP archive (empty)"] + [kind for _, kind, _ in ZIP_KINDS],
+        "ole": ["OLE2 compound file"] + [kind for _, kind, _ in OLE_KINDS],
+        "office": office,
+        "document": office + ["PDF document", "RTF document", "OneNote section"],
+        "executable": holding("executable") + ["Mach-O universal binary or Java class"],
+        "database": ["SQLite database"],
+        "capture": ["pcap capture", "pcapng capture"],
+    }
+    one = {"jpeg": "JPEG", "png": "PNG", "gif": "GIF", "bmp": "BMP", "tiff": "TIFF", "webp": "WebP",
+           "heic": "HEI", "psd": "Photoshop", "pdf": "PDF", "rtf": "RTF", "word": "Word document",
+           "excel": "Excel workbook", "powerpoint": "PowerPoint", "zip": "ZIP archive", "sqlite": "SQLite",
+           "pst": "PST", "lnk": "(LNK)", "evtx": "EVTX", "registry": "registry hive", "msg": "Outlook message",
+           "apk": "(APK)", "jar": "(JAR)", "plist": "property list", "xml": "XML document"}
+    for word, part in one.items():
+        groups[word] = holding(part)
+    groups["text"] = ["text"]
+    return {word: frozenset(kinds) for word, kinds in groups.items()}
+
+
+TYPE_GROUPS = _groups()
+
+
+def wanted_types(asked) -> frozenset:
+    """The types find --type asks for: each a word of TYPE_GROUPS or a type as cdexp names it (any case), commas
+    between several. ValueError names the words for one it does not know."""
+    by_name = {kind.lower(): kind for kind in _every_type()}
+    out: set = set()
+    for item in asked:
+        for word in (w.strip().lower() for w in item.split(",")):
+            if word in TYPE_GROUPS:
+                out |= TYPE_GROUPS[word]
+            elif word in by_name:
+                out.add(by_name[word])
+            elif word:
+                raise ValueError(f"no type {word[:40]!r}: give {', '.join(sorted(TYPE_GROUPS))}, or a type as cdexp "
+                                 f"names it ('JPEG image')")
+    if not out:
+        raise ValueError("no type named")
+    return frozenset(out)
+
+
 def extension(name: str) -> str:
     base = name.rsplit("/", 1)[-1]
     return base.rsplit(".", 1)[1].lower() if "." in base.strip(".") else ""

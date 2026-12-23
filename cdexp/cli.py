@@ -3395,6 +3395,14 @@ def cmd_find(args):
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
     for name in args.with_ or []:
         found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
+    wanted_type = None
+    if getattr(args, "type", None):
+        from . import filetype
+
+        try:
+            wanted_type = filetype.wanted_types(args.type)
+        except ValueError as exc:
+            raise SystemExit(f"--type: {exc}")
     if args.utc_offset is not None:
         try:
             wanted = offset_filter(parse_utc_offset(args.utc_offset))
@@ -3405,7 +3413,16 @@ def cmd_find(args):
         wanted_mode = mode_filter(args.mode, session.volume.fs_type)
         found = [item for item in found if item[2] is None and wanted_mode(item[1])]
     kinds = {}
-    if getattr(args, "type_mismatch", False):
+    if wanted_type is not None:
+        # last of the filters that drop rows, as it reads each candidate's first bytes
+        found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
+        typed, counts = files.by_type(session.volume, [item[1] for item in found], wanted_type)
+        if getattr(args, "type_mismatch", False):
+            typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
+        kinds = {id(found[at]): kind for at, kind in typed.items()}
+        found = [found[at] for at in typed]
+        log("note: " + files.by_type_note(counts))
+    elif getattr(args, "type_mismatch", False):
         # Reads each candidate's first bytes: after every other filter, so as few files as possible are read
         for item in found:
             if item[2] is None and item[1]["kind"] == "file":
@@ -7720,6 +7737,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")
+    p.add_argument("--type", action="append", metavar="WHAT",
+                   help="only files whose contents are of this type, whatever their extension (repeatable, commas "
+                        "between several): image, audio, video, archive, zip-based, ole, office, document, executable, "
+                        "database, capture, text, jpeg, png, pdf, zip, word, excel ..., or a type as cdexp names it; "
+                        "reads the first bytes of each file the other filters leave, and says how many")
     p.add_argument("--mode", metavar="BITS",
                    help="Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): only "
                         "entries with every one of these mode bits, by word (setuid, setgid, sticky, world-writable) "

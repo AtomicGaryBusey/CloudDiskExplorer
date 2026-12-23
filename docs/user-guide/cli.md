@@ -2242,10 +2242,28 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
 | `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
 | `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc` (see [File types](#file-types)). Reads the first bytes of each file the other filters leave; each line ends with `[contents: TYPE]` |
+| `--type WHAT` | Only files whose **contents** are of this type, whatever their name or extension (repeatable; commas between several, any of which will do): `image`, `audio`, `video`, `archive`, `zip-based` (a ZIP, and every format that is one: Office Open XML, OpenDocument, APK, JAR), `ole` (the OLE2 compound files), `office`, `document`, `executable`, `database`, `capture`, `text`; one format (`jpeg`, `png`, `gif`, `bmp`, `tiff`, `webp`, `heic`, `psd`, `pdf`, `rtf`, `word`, `excel`, `powerpoint`, `zip`, `sqlite`, `pst`, `msg`, `lnk`, `evtx`, `registry`, `apk`, `jar`, `plist`, `xml`); or a type exactly as cdexp names it (`"JPEG image"`). The types are those of [File types](#file-types). See [By type](#find-by-type) below |
 | `--mode BITS` | Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): entries with every one of these mode bits, by word (`setuid`, `setgid`, `sticky`, `world-writable`) or in octal (`4000`, `2000`, `0002`). Refused on a file system that keeps no mode (NTFS, FAT, exFAT, ...). ext and XFS indexes built before 2026-12-06 kept no mode: they are built again once, on next use |
 | `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
 | `--created-after TIME`, `--created-before TIME`, `--modified-after TIME`, `--modified-before TIME`, `--changed-after TIME`, `--changed-before TIME` | Entries created (modified; changed: the inode change time on ext, XFS, HFS+ and APFS, the MFT entry's modified time on NTFS, none on FAT) at or after, or before, an ISO 8601 time (UTC unless it gives an offset: `2012-07-10T16:00Z`); an entry without that time is left out. Applied as the index is read, before any limit. FAT times, and exFAT times recorded without an offset, are the writer's local time and are compared as if UTC (a note says so) |
 | `-o`, `--output FILE` | Write the list to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
+
+#### Find by type
+
+`--type` reads the start of each file the other filters leave (8 KiB; a few sectors more for an OLE2 file), so narrow
+first where the volume is large: the name pattern, `--under`, `--kind`, `--exclude`, the times, `--with`, `--mode` and
+`--utc-offset` are all applied before anything is read. At most 100,000 files are read in one search. A note on stderr
+says how many were read and matched, how many are of no type cdexp knows, how many are empty, how many **could not be
+read** (their type is not known: they are not shown, and are not thereby something else) and how many were not reached.
+A deleted entry that matches is read where its data was, which may be another file's now; the note counts them. With
+`--type-mismatch`, only the files of the type whose extension does not say so. Alternate data streams are not typed
+(`stream contents` are not the file's). A ZIP-based type is told from the names in the file's first 8 KiB, so a
+document whose parts are named later is `zip-based` but not `word`.
+
+```sh
+cdexp find pc -v 1 '*' --under /Users --type image
+cdexp find pc -v 1 '*' --type zip-based --type-mismatch
+```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not
