@@ -411,7 +411,8 @@ def ext_deleted(session, report, result):
                 judge_name(report, gone, row["parent_dir"].rstrip("/") + "/" + row["likely_name"],
                            row["likely_basis"] in ("only-name-in-slack-now", "only-name-after-deletion"), path)
             for name, key in (("modified", "mtime"), ("accessed", "atime"), ("created", "btime")):
-                judge_time(report, path, name, row[name], gone.get(key), older=row["earlier_file"] is not None)
+                judge_time(report, path, name, row[name], gone.get(key), older=row["earlier_file"] is not None or
+                           name == "modified" and row["modified_from"] is not None)
             if row["deleted"] and not gone["held"]:       # one held open is freed when it is closed
                 off = abs(ns_of(row["deleted"]) - gone["when"])
                 if off > 2 * SECOND:

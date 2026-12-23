@@ -1413,6 +1413,22 @@ def run_ext_deleted(session, opts, log) -> Result:
                 return tx, inode
         return None, None
 
+    def own_modified(number, inode):
+        """(the file's own modification time, where it is from or None for the inode itself). Linux sets a deleted
+        file's mtime and ctime when it frees its blocks (ext4_truncate, and ext2's and ext3's before it), so the
+        inode's is then the deletion's: the file's own is in the journal's last copy from before it, if any."""
+        at, dtime = inode["mtime"], inode["dtime"]
+        if at is None or at != inode["ctime"] or inode["links"] or not dtime or (
+                dtime > layout.inodes_count and abs(at // 1_000_000_000 - dtime) > 1):
+            return at, None
+        for tx, copy in reversed(copies.get(number, [])):
+            if tx.intact and copy["links"] and copy["mode"] and copy["generation"] == inode["generation"] \
+                    and copy.get("crtime") == inode.get("crtime"):
+                return copy["mtime"], (f"the journal's last copy of the inode with a name ({_tx_text(tx)}): the "
+                                       f"deletion set the inode's own")
+        return None, ("not known: the inode's is the deletion's, which Linux sets as it frees the blocks (see "
+                      "changed), and the journal holds no copy from before it")
+
     budget = {"checks": _ops.MAX_TOTAL_BITMAP_CHECKS, "bytes": _ops.MAX_TOTAL_HASHED}
     other_files = {"rows": 0, "omitted": 0}
 
@@ -1456,6 +1472,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 runs = inline_runs(inode, inode.get("at"), inline)
             elif inode["size"] and extdeleted.extents(inode):
                 recovery, runs, _, holder = recover(inode, [])
+            modified, modified_from = own_modified(number, inode)
             size = inode["size"]
             if size == 0 and not inline and statmod.S_ISREG(inode["mode"]) and not extdeleted.extents(inode):
                 # the journal's copy is of the inode after it was cleared: 0 is not "an empty file" here either
@@ -1470,7 +1487,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "permissions": inode["permissions"], "uid": inode["uid"], "gid": inode["gid"],
                    "size": size, "links": inode["links"], "deleted": _ext_dtime(dtime) if dtime else None,
                    "orphan_next_inode": inode["dtime"] if orphan else None,
-                   "modified": _ext_time(inode["mtime"]), "changed": _ext_time(inode["ctime"]),
+                   "modified": _ext_time(modified), "modified_from": modified_from,
+                   "changed": _ext_time(inode["ctime"]),
                    "accessed": _ext_time(inode["atime"]), "created": _ext_time(inode["crtime"]),
                    "likely_name": extdeleted.name_text(name) if name is not None else None,
                    "likely_from": ("live in the last directory copy committed while it held this inode"
@@ -1781,6 +1799,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
             others = list(earlier_files(number, now))
             orphaned = bool(now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"])
+            modified, modified_from = own_modified(number, now)
             main = {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
                    "gid": now["gid"], "size": None if size is None else now["size"], "links": now["links"],
                    # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime:
@@ -1788,7 +1807,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                    # MCP server's round r1217: ext-deleted mixed times and text)
                    "deleted": None if orphaned else _ext_dtime(now["dtime"]),
                    "orphan_next_inode": now["dtime"] if orphaned else None,
-                   "modified": _ext_time(now["mtime"]), "changed": _ext_time(now["ctime"]),
+                   "modified": _ext_time(modified), "modified_from": modified_from,
+                   "changed": _ext_time(now["ctime"]),
                    "accessed": _ext_time(now["atime"]), "created": _ext_time(now["crtime"]),
                    "inode_in_use": layout.inode_in_use(number),
                    "extents_zeroed": not current and inline is None,

@@ -191,3 +191,23 @@ def test_btrfs_snapshot_does_not_hold_the_subvolumes_nested_in_its_source(differ
     The subvolume was listed there and not at /outer/nested."""
     found = differences("btrfs")
     assert of(found, "listed", "not in Linux", "makes up", "owner", "mode") == []
+
+
+def test_ext_deleted_gives_the_files_own_modification_time(analysis):
+    """Linux sets mtime as it frees a deleted file's blocks: `modified` was the deletion's (2026), not the file's."""
+    rows, _ = analysis("ext4-deleted", "ext-deleted")
+    gone = {r["likely_name"]: r for r in rows if (r.get("likely_name") or "").startswith("gone")}
+    assert {n: r["modified"][:19] for n, r in gone.items()} == {
+        f"gone{n}.txt": f"2017-07-14T02:40:0{n}" for n in range(4)}
+    assert all("the deletion set the inode's own" in r["modified_from"] and r["changed"].startswith("2026-")
+               for r in gone.values())
+
+
+def test_ext_deleted_modification_time_not_known_without_the_journal(analysis, monkeypatch):
+    from cdexp import jbd2
+
+    monkeypatch.setattr(jbd2, "logged_blocks", lambda *_: iter(()))
+    rows, _ = analysis("ext4-deleted", "ext-deleted")
+    files = [r for r in rows if r.get("kind") == "file"]
+    assert len(files) == 4 and all(r["modified"] is None and r["modified_from"].startswith("not known")
+                                   for r in files)

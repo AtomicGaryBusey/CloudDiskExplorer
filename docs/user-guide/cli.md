@@ -6004,6 +6004,10 @@ that inode number.
 `--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
 checked by its UUID, as for [`ext-journal`](#ext-journal).
 
+Linux sets a deleted file's modification time as it frees its blocks, so what the inode holds is mostly the deletion's.
+`modified` is then the file's own, from the journal's last copy of the inode before it, or empty where the journal has
+none; `modified_from` says which, and is empty where `modified` is the inode's. `changed` is always the inode's.
+
 `ext-deleted` reads every block group's inode table (skipping groups whose inodes were never used, and the never-used
 tail of each table where the volume records it) and lists each inode with a mode and either a deletion time
 (`i_dtime`) or no links. Each row has the inode number, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, the
