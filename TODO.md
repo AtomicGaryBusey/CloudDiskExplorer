@@ -24,6 +24,9 @@ and an order.
 - [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
   opens as raw, unsaid); a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused; a split
   set whose last parts are gone says nothing.
+- [ ] From the same comparison: a disk of 4096-byte sectors with only an MBR is read in 512-byte sectors; a qcow version 1
+  image over a raw backing file is refused with a misleading message; qcow2 extended L2 entries, external data files and
+  internal snapshots are not read.
 - [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
 - [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
@@ -257,8 +260,10 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
-- [ ] (found 2026-12-23) A time before 1677-09-21 or after 2262-04-11 loses digits in the index: it is stored as
-  decimal text, which SQLite turns into a float in an INTEGER column, so 9999-12-31T23:59:59 reads 23:59:58.99.
+- [x] (done 2026-12-23: the `exact` column) A time before 1677-09-21 or after 2262-04-11 loses digits in the index.
+- [ ] (found 2026-12-23) Queries that name time or ref columns still get the rounded value: `refs-mlog`'s folder map stops
+  at a crafted folder ID past 2^63, `journal` on ReFS misses such a folder's paths, and `check-times` misses a difference
+  under about 16 microseconds between two times out of range.
 - [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
   (at:OFFSET), opened and unlocked as one (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.

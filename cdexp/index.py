@@ -42,12 +42,15 @@ CREATE TABLE IF NOT EXISTS entries (
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
     ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
     fn_ctime INTEGER, fn_atime INTEGER,                              -- NTFS $FILE_NAME times
-    added INTEGER                -- APFS: when the name was put in its directory (date_added), ns since epoch
+    added INTEGER,               -- APFS: when the name was put in its directory (date_added), ns since epoch
+    exact TEXT                   -- JSON {column: "decimal"}: times and refs past 64 bits, exactly (rounded above)
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
 CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS entries_ref ON entries(ref);
+-- the few rows with values past 64 bits: whether an index has any (row_factory), and lookup_ref past 2^63
+CREATE INDEX IF NOT EXISTS entries_exact ON entries(id) WHERE exact IS NOT NULL;
 -- find's `name LIKE` (case-insensitive, as LIKE is): an exact name or a prefix from the index, not a scan of every
 -- entry; on the Windows 10 image's 268,816 entries an exact name took 353 ms, now under 1 ms (2026-12-19). Built once
 -- when an index made before it is opened (0.2 s there)
@@ -59,7 +62,7 @@ CREATE INDEX IF NOT EXISTS entries_name_nocase ON entries(name COLLATE NOCASE);
 
 ORPHAN_DIR = "/$Orphan"
 LOG_ONLY_DIR = "/$LogOnly"   # ReFS: names only in the metadata log, not yet in the checkpoint the tree is read from
-SCHEMA_VERSION = "21"  # 21: damaged NTFS MFT records counted, and what a record held before its damage kept (black-box finding 6); 20: a non-resident NTFS attribute header cut off by its record's end is no longer read as zeros (ntfsfix); 19: FAT 8.3 names lower only A-Z for the DIR_NTRes bits, as Windows does (fatfix); 18: ReFS names only in the metadata log, under /$LogOnly; 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "22"  # 22: times and refs past 64 bits kept exactly (`exact`); 21: damaged NTFS MFT records counted, and what a record held before its damage kept (black-box finding 6); 20: a non-resident NTFS attribute header cut off by its record's end is no longer read as zeros (ntfsfix); 19: FAT 8.3 names lower only A-Z for the DIR_NTRes bits, as Windows does (fatfix); 18: ReFS names only in the metadata log, under /$LogOnly; 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 # Shadow copies (LABEL@vssN) read by this version of vssfix. 2: libvshadow's zero-fill rule, block lists with gaps,
 # and forwarded blocks filed as libvshadow files them (CFReDS's NPS 2011 Drug Traffic image, 2026-10-21).
 VSS_READER = "2"
@@ -121,8 +124,56 @@ _INT64 = (-(1 << 63), (1 << 63) - 1)
 
 def _fit_int64(value):
     if isinstance(value, int) and not _INT64[0] <= value <= _INT64[1]:
-        return str(value)
+        return float(value)         # rounded, so that sorting and ranges work; the exact value goes in `exact`
     return value
+
+
+_COLUMNS = ("path", "parent_path", "name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime",
+            "fn_btime", "fn_mtime", "link", "streams", "attributes", "reparse_tag", "ntfs", "fn_ctime", "fn_atime",
+            "added")
+_EXACT_AT = frozenset(i for i in range(len(_COLUMNS)) if 7 <= i <= 12 or i >= 18 or i == 5)
+
+
+def _exact_of(row: tuple) -> str | None:
+    """The `exact` column of a row to insert: its times and ref past SQLite's 64-bit INTEGER, as decimal text."""
+    exact = {_COLUMNS[i]: str(v) for i, v in enumerate(row)
+             if i in _EXACT_AT and isinstance(v, int) and not _INT64[0] <= v <= _INT64[1]}
+    return json.dumps(exact) if exact else None
+
+
+_WHERE_EXACT: dict = {}     # id(cursor.description) -> (that description, the `exact` column's position or None)
+
+
+def exact_row(cursor, values):
+    """The row factory of an index: sqlite3.Row, with a time or ref past 64 bits given back exactly from `exact`
+    (SQLite keeps it as a float, rounded: 9999-12-31T23:59:59 was read as 23:59:58.999986176, and two refs past
+    2^63 could read as one). A query that does not select `exact` gets the rounded values."""
+    description = cursor.description
+    known = _WHERE_EXACT.get(id(description))
+    if known is None or known[0] is not description:
+        names = [d[0] for d in description]
+        known = (description, names.index("exact") if "exact" in names else None,
+                 {n: i for i, n in enumerate(names)})
+        if len(_WHERE_EXACT) > 256:
+            _WHERE_EXACT.clear()
+        _WHERE_EXACT[id(description)] = known
+    at = known[1]
+    if at is not None and values[at] is not None:
+        values = list(values)
+        for column, text in json.loads(values[at]).items():
+            where = known[2].get(column)
+            if where is not None:
+                values[where] = int(text)
+    return sqlite3.Row(cursor, tuple(values))
+
+
+def row_factory(db) -> object:
+    """exact_row where the index holds a value past 64 bits, else sqlite3.Row (in C: no cost to other volumes)."""
+    try:
+        found = db.execute("SELECT 1 FROM entries WHERE exact IS NOT NULL LIMIT 1").fetchone()
+    except sqlite3.OperationalError:                # an index of an earlier schema, about to be rebuilt
+        found = None
+    return exact_row if found else sqlite3.Row
 
 
 def _join(parent: str, name: str) -> str:
@@ -297,7 +348,8 @@ class Index:
         # past SQLite's 64-bit integers no entry has the ref: not found, never an OverflowError (the engineering
         # review's D-802: @N with N past 2^63-1)
         if not -(1 << 63) <= ref < (1 << 63):
-            return None
+            return self.db.execute("SELECT * FROM entries WHERE exact IS NOT NULL AND json_extract(exact, '$.ref') = ? "
+                                   "ORDER BY deleted LIMIT 1", (str(ref),)).fetchone()
         return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
 
     def children(self, path: str, include_deleted: bool = True, limit: int | None = None, offset: int = 0):
@@ -370,22 +422,25 @@ class Index:
         # _build_optical: the engineering review's D-1004, 2026-12-15). Escaped here, where every build's rows pass,
         # as _walk already did for its own.
         # Times are ns since 1970 in SQLite's signed 64-bit INTEGER, which covers 1678-2262 only.
-        # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
-        # are stored exactly as decimal TEXT; readers accept both.
-        # A ref (an identifier: a crafted ReFS object ID packs past 2^63) is kept exactly as decimal TEXT, as a time
-        # is; a size that large is no file's and readers compare sizes as numbers, so it is stored as the largest
+        # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so an out-of-range value is stored
+        # rounded (a float: decimal text was turned into one by the column's INTEGER affinity anyway) and exactly in
+        # `exact`, which exact_row gives back.
+        # A ref (an identifier: a crafted ReFS object ID packs past 2^63) is kept so too, as a time is; a size that large is no file's and readers compare sizes as numbers, so it is stored as the largest
         # INTEGER, which every size cap refuses (NULL passed `(size or 0) > cap`: our commit security review of
         # 35f2091a), counted and said when the build ends. Either aborted the whole build (the engineering review's
         # D-502).
-        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 or i == 5
+        rows = raw = [(*row, *([None] * (21 - len(row)))) for row in rows]
+        rows = [tuple(_fit_int64(v) if i in _EXACT_AT
                       else self._size_in_range(v) if i == 4
                       else escape_lone_surrogates(v) if i in _NAME_COLUMNS and isinstance(v, str) else v
                       for i, v in enumerate(row)) for row in rows]
+        # a value past 64 bits is a float now, and no other column holds one: the check is in C for every row
+        rows = [(*fitted, _exact_of(row) if float in map(type, fitted) else None) for row, fitted in zip(raw, rows)]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime, added)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(*row, *([None] * (21 - len(row)))) for row in rows],
+            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime, added, exact)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
         )
 
     def _size_in_range(self, size):
@@ -413,12 +468,12 @@ class Index:
         info["tool_libraries"] = json.dumps(build.libraries())
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
-        self.db.row_factory = sqlite3.Row
+        self.db.row_factory = row_factory(self.db)
 
 
 def open_index(path: Path) -> Index:
     index = Index(path)
-    index.db.row_factory = sqlite3.Row
+    index.db.row_factory = row_factory(index.db)
     return index
 
 
