@@ -6,6 +6,7 @@ no tool is needed."""
 from __future__ import annotations
 
 import io
+import lzma
 
 import pytest
 
@@ -233,3 +234,21 @@ def test_tar_header_field_that_holds_no_number():
     # a size that is none is a damaged header
     fs = _open(_tar(b"a", b"") + _tar(b"b", b"", at_124=b"many\0") + _tar(b"c", b"C") + END)
     assert [m.stored for m in fs.members()] == ["a", "c"] and len(fs.problems) == 1
+
+
+# -- compressed files -----------------------------------------------------------------------------------------------
+
+def test_xz_streams_with_padding_of_any_length_between_them():
+    """The xz format allows zeros between streams, any multiple of four: with 12 or more, cdexp stopped at the first
+    stream (in a file under 8 MiB). Zeros after the last one are padding too, not data left over."""
+    one, two = lzma.compress(b"first " * 50), lzma.compress(b"second " * 50)
+    both = b"first " * 50 + b"second " * 50
+    for zeros in (0, 4, 12, 16, 20, 512, 300_000):
+        fs = _open(one + bytes(zeros) + two + bytes(zeros))
+        member, = fs.entries()
+        assert _read(fs, member) == both and not fs.problems, zeros
+    for zeros in (3, 6, 513):           # not padding: the format says so, and xz refuses it
+        fs = _open(one + bytes(zeros) + two)
+        member, = fs.entries()
+        assert _read(fs, member) == b"first " * 50 and fs.problems == [
+            f"{zeros + len(two)} bytes after the compressed data"]

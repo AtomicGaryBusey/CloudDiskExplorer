@@ -468,6 +468,17 @@ class Decompressed(io.RawIOBase):
             self._points.append((state.out, state.inp, dec.copy()))
         return out
 
+    def _past_zeros(self, at: int) -> int:
+        """The offset of the first byte from `at` on that is not zero, or the end."""
+        while at < self.end:
+            self.fh.seek(at)
+            piece = self.fh.read(min(CHUNK, self.end - at))
+            kept = len(piece.lstrip(b"\0"))
+            at += len(piece) - kept
+            if kept or not piece:
+                break
+        return at
+
     def _next_member(self, state: _State) -> None:
         """After the end of one stream: the next concatenated one, or the end."""
         rest = state.dec.unused_data
@@ -487,12 +498,12 @@ class Decompressed(io.RawIOBase):
                             self._size = state.out
                         return
             if self.multi == "xz":   # stream padding: zero bytes, a multiple of four
-                skip = len(head) - len(head.lstrip(b"\0"))
-                if skip and skip == len(head):
-                    skip = 0
-                if skip % 4 == 0 and head[skip:].startswith(NEXT_MEMBER["xz"]):
-                    state.inp += skip
-                    head = head[skip:]
+                after = self._past_zeros(state.inp) if head[:1] == b"\0" else state.inp
+                if after > state.inp and (after - state.inp) % 4 == 0:
+                    self.fh.seek(after)
+                    following = self.fh.read(16) if after < self.end else b""
+                    if not following or following.startswith(NEXT_MEMBER["xz"]):
+                        state.inp, head = after, following
             if head.startswith(NEXT_MEMBER[self.multi]):
                 state.dec = self.factory()
                 self._starts.add(state.inp)
