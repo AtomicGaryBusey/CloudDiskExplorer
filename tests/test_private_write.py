@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import azure, case, cli, private, proclock, seal
+from cdexp import azure, case, cli, placement, private, proclock, seal, zoneofrecord
 from cdexp.winpath import io_path
 
 
@@ -143,3 +143,31 @@ def test_a_change_is_saved_where_the_file_system_has_no_locks(tmp_path, monkeypa
     with private.changing(tmp_path / "f.json") as data:
         data["a"] = 1
     assert json.loads((tmp_path / "f.json").read_text()) == {"a": 1}
+
+
+@pytest.mark.parametrize("what", ["add", "remove", "record", "forget", "zone", "key", "gcp"])
+def test_each_change_waits_for_another_processs_and_keeps_it(what, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    reader = {"vm": "r1", "project": "p", "disk": "k"}
+    file, change, before = {
+        "add": (cli._sources_file(), lambda: cli.main(["add", "d", "https://example.test/d"]), {}),
+        "remove": (cli._sources_file(), lambda: cli.main(["remove", "d"]), {"d": "/d.img"}),
+        "record": (cli.CONFIG / "placements.json", lambda: placement.record("d", {"cloud": "aws"}), {}),
+        "forget": (cli.CONFIG / "placements.json", lambda: placement.forget("d"), {"d": {}}),
+        "zone": (cli.CONFIG / "zones.json", lambda: zoneofrecord.set_examiner_zone(cli.CONFIG, "d", None, "UTC"), {}),
+        "key": (cli._keys_file("d"), lambda: cli.save_key("d", "1", {"recovery": "1"}), {}),
+        "gcp": (cli._gcp_state_file(), lambda: cli._forget_gcp("d"), {"d": reader}),
+    }[what]
+    with private.changing(file) as data:
+        data.update(before)
+    with ThreadPoolExecutor(1) as pool:
+        with private.changing(file) as data:
+            running = pool.submit(change)
+            with pytest.raises(TimeoutError):
+                running.result(0.3)
+            data["other"] = dict(reader)
+        running.result(30)
+    after = json.loads(file.read_text())
+    assert after.pop("other") == reader
+    assert bool(after) is (what not in ("remove", "forget", "gcp"))
