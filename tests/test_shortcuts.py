@@ -323,7 +323,7 @@ def test_a_shortcut_cut_in_its_strings_keeps_what_it_has_and_says_so():
 
 
 def _environment(named: str) -> bytes:
-    return struct.pack("<II", 0x314, shortcuts.ENVIRONMENT_SIGNATURE) + named.encode("cp1252", "replace").ljust(
+    return struct.pack("<II", 0x314, 0xA0000001) + named.encode("cp1252", "replace").ljust(
         260, b"\0") + named.encode("utf-16-le").ljust(520, b"\0")
 
 
@@ -331,6 +331,22 @@ def test_a_target_named_only_by_the_environment_block_is_given():
     """IShellLinkW gives %windir%\\a.exe for this shortcut; target_path was empty, with no note."""
     link = shortcuts.parse_lnk(_lnk_with(b"", 0x280, _environment("%windir%\\é漢.exe") + b"\0\0\0\0"))
     assert (link.target_path, link.problems) == ("%windir%\\é漢.exe", [])
+    link = shortcuts.parse_lnk(_lnk_with(b"", 0x80, _environment("%windir%\\a.exe") + b"\0\0\0\0"))
+    assert link.target_path == "%windir%\\a.exe" and "flag for that block is not set" in link.problems[0]
+
+
+@pytest.mark.parametrize("named, same", [
+    ("C:\\Users\\Bob\\a.exe", True), ("C:\\users\\%USERNAME%\\a.exe", True), ("%HOMEDRIVE%%HOMEPATH%\\a.exe", True),
+    ("%ComSpec%", True), ("%a%\\%b%\\a.exe", True), ("a.exe", False), ("bob\\%x%\\a.exe", False),
+    ("C:\\Windows\\%USERNAME%\\a.exe", False),
+    ("%x%e", False), ("%a%\\bob\\%b%\\bob\\a.exe", False), ("D:\\Users\\bob\\a.exe", False), ("%x%" * 80 + "\\b.exe", False)])
+def test_an_environment_blocks_path_against_the_shell_items(named, same):
+    """With no LinkInfo the target is the shell items' path, which starts at My Computer: the same file was said to be
+    another, as one with a variable inside its path or two at its start was, and %x%e was taken for any .exe."""
+    ids = root_item() + volume_item() + b"".join(file_item(n.upper(), n) for n in ("Users", "bob", "a.exe")) + b"\0\0"
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(ids)) + ids, 0x281, _environment(named) + bytes(4)))
+    assert link.target_path == "My Computer\\C:\\Users\\bob\\a.exe"
+    assert link.problems == ([] if same else [f"its environment variable block names another target: {named}"])
 
 
 @pytest.mark.parametrize("named, note", [

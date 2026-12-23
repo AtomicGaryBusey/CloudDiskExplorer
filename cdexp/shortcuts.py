@@ -390,6 +390,9 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
     named = link.environment_path
     if named and link.target_path is None:
         link.target_path = named
+        if not flags & 0x200:
+            link.problems.append("its target is its environment variable block's; the header's flag for that block is "
+                                 "not set")
     elif named and not any(_same_target(named, path) for path in (link.target_path, link.id_list_path) if path):
         link.problems.append(f"its environment variable block names another target: {named}"
                              + ("" if flags & 0x200 else " (the header's flag for that block is not set)"))
@@ -397,10 +400,25 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
 
 
 def _same_target(named: str, path: str) -> bool:
-    """Whether a path that may start with an environment variable (%windir%\\notepad.exe) can be `path`: the machine's
-    values are not in the shortcut, so what follows the variable is compared, without case."""
-    rest = re.sub(r"^%[^%]*%", "", named)
-    return path.lower() == named.lower() if rest == named else path.lower().endswith(rest.lower())
+    """Whether a path that may hold environment variables (%windir%\\notepad.exe) can be `path`: the machine's values
+    are not in the shortcut, so what stands around the variables is compared, without case. `path` can be the shell
+    items', which starts above the drive (My Computer\\C:\\...)."""
+    path = path.lower()
+    first, *others = re.split("%[^%]+%", named.lower())
+    if ":" in first and not path.startswith(first):
+        path = path[path.find("\\" + first) + 1:]
+    if not others:
+        return path == first
+    if not path.startswith(first):
+        return False
+    at = len(first)
+    for part in others[:-1]:
+        found = path.find(part, at)
+        if found < 0:
+            return False
+        at = found + len(part)
+    last = others[-1]           # one with no backslash is the end of a file's name, which could be many files'
+    return not last or "\\" in last and path.endswith(last) and len(path) - len(last) >= at
 
 
 # -- jump lists ----------------------------------------------------------------------------------------------------
