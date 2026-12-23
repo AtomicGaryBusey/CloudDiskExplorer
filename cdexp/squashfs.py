@@ -104,9 +104,9 @@ def _has_loc(inode) -> bool:
 
 # A damaged image may fail inside dissect.squashfs in ways beyond its own Error (including a decompressor's error, as
 # directory metadata and file data are compressed); a partial failure lists what it can rather than crashing.
-# NotImplementedError: dissect.squashfs raises it for an unsupported compression id or a pre-4.0 big-endian image.
+# TypeError, AttributeError: an inode of a type it does not know, or not its directory entry's. NotImplementedError: dissect.squashfs raises it for an unsupported compression id or a pre-4.0 big-endian image.
 _READ_ERRORS = (_DissectSquashError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
-                KeyError, zlib.error, lzma.LZMAError, zstdframe.ZstdUnavailable)
+                KeyError, TypeError, AttributeError, zlib.error, lzma.LZMAError, zstdframe.ZstdUnavailable)
 
 
 class SquashfsError(Exception):
@@ -210,8 +210,9 @@ class SquashFsFS:
                     continue
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
-                kind = self._kind(child)
+                kind = "other"
                 try:
+                    kind = self._kind(child)
                     # ref is the inode's physical location (metadata block, offset): the reader assigns it, the image
                     # cannot make two different inodes collide, and the same location always reads the same bytes, so
                     # a shared ref (a hard link) is not a misattribution. inode_number is a label the image chooses.
@@ -221,7 +222,8 @@ class SquashFsFS:
                                   attributes=child.mode, uid=child.uid, gid=child.gid)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
-                    entry = Entry(path, text, "other", 0, _loc(child) if _has_loc(child) else len(out))
+                    kind = "other"
+                    entry = Entry(path, text, kind, 0, _loc(child) if _has_loc(child) else len(out))
                 out.append(entry)
                 self._by_ref.setdefault(entry.ref, entry)     # first wins: a shared location is the same inode
                 self._inodes.setdefault(entry.ref, child)
