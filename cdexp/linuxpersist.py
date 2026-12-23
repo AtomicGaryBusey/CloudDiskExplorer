@@ -702,6 +702,8 @@ def _web_scripts(reader: Reader) -> None:
         reader.notes.append(f"web roots: {len(counted)} hold scripts; the first {MAX_WEB_ROOTS} by path are listed, not "
                             + ", ".join(f"{root} ({total})" for root, total in counted[MAX_WEB_ROOTS:]))
         counted = counted[:MAX_WEB_ROOTS]
+    listed = []         # of every root, given newest change first: by root, a script changed on the day of an intrusion
+    #                     came after 25 untouched ones of a root earlier by path (the MCP server's round r1225)
     for root, total in counted:
         rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} ORDER BY coalesce(ctime, mtime) "
                                             f"DESC, path LIMIT ?", [escape(root) + "/%"] + name_params
@@ -717,7 +719,12 @@ def _web_scripts(reader: Reader) -> None:
                         "file run before every script): read it. " + said)
             elif row["kind"] == "symlink":
                 note = f"a link to {row['link'] or 'a target not recorded'}. " + said
-            reader.add(row, "web script", program=row["path"], note=note)
+            listed.append((row, note))
+    listed.sort(key=lambda item: item[0]["path"])
+    listed.sort(key=lambda item: (item[0]["ctime"] if item[0]["ctime"] is not None else item[0]["mtime"]) or 0,
+                reverse=True)
+    for row, note in listed:
+        reader.add(row, "web script", program=row["path"], note=note)
 
 
 def _rc_local(reader: Reader) -> None:

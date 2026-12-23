@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Linux: web scripts by newest change (r1225, 2026-12-23)
+
+- **Changed:** `persistence` gives the web scripts of all web roots newest change first. They were ordered within each
+  root, so a script changed last came after 25 untouched ones of a root earlier by path.
+
 ### A path given to an analysis that is a symbolic link (2026-12-23)
 
 - **Fixed:** the analyses that take PATHs (`lnk`, `jumplists`, `shellbags`, `mail`, `ps-history`, `doc-meta`, `exif`,

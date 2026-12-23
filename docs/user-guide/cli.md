@@ -2827,8 +2827,8 @@ may log in without a password, in the same columns:
   Each root's scripts are counted first, so a folder with none takes no place; at most 32 roots with scripts are
   listed, and any past that are named in a note with their counts. A web shell is a script the server runs on request, persistence that cron and
   systemd do not show. Per root, the 25 most recently changed are listed, by the inode's change time (which a copy or
-  `touch` does not set back), and the note counts them all: on the OSDFCon webserver image, its web shell
-  `/var/www/html/jabc/scripts/update.php` (changed 2019-10-05) is first of 436. Its content is not judged: read it, or
+  `touch` does not set back), and the note counts them all; the rows of all roots are given newest change first: on the
+  OSDFCon webserver image, its web shell `/var/www/html/jabc/scripts/update.php` (changed 2019-10-05) comes first. Its content is not judged: read it, or
   run `yara` over the root.
 - **authorized key**: each key of `~/.ssh/authorized_keys` and `authorized_keys2` of root, every `/home` folder,
   and every `/etc/passwd` account whose home is elsewhere (a service account's `/var/www`): `program` is its type

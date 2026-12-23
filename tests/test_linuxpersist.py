@@ -528,6 +528,10 @@ def test_scripts_under_the_web_roots_are_listed_the_most_recently_changed_first(
     # per root, so a busy root does not push another out; old.php and index.php past the cap of 2, counted
     assert sorted(web) == ["/srv/site/new.pht", "/srv/site/shell.phtml", "/var/www/html/.htaccess",
                            "/var/www/html/shell.php.jpg"]
+    # newest change first over all the roots (round r1225: the one script changed since the install came after 25 old
+    # ones of a root earlier by path)
+    assert list(web) == ["/srv/site/shell.phtml", "/srv/site/new.pht", "/var/www/html/shell.php.jpg",
+                         "/var/www/html/.htaccess"]
     assert "under the web root /srv/site (named /srv/linked)" in web["/srv/site/shell.phtml"]["note"]
     assert "3 such file(s) there; the 2 most recently changed" in web["/srv/site/shell.phtml"]["note"]
     assert web["/var/www/html/.htaccess"]["note"].startswith("it changes what the web server runs")
