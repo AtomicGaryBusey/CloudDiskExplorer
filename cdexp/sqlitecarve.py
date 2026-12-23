@@ -44,6 +44,7 @@ MAX_TABLES = 64                 # tables a schema gives that are carved for (the
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
 MAX_HEADER_TRIES = 4_000_000    # tables tried on freeblock headers, per database (DECODE_COST for a full decode)
 DECODE_COST = 16
+INTERNAL = {"sqlite_sequence", "sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"}
 MAX_UNREAD_NAMES = 50            # tables not read, named in a note
 WITHOUT_ROWID = ("a WITHOUT ROWID table, whose rows SQLite keeps in an index: dropped since, or its key is in a form "
                  "this reader does not parse (a copy opened with SQLite has the rows in use)")
@@ -1021,10 +1022,12 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
         encoding, = in_log
     elif in_log - {encoding}:
         named = ([encoding] if encoding else []) + sorted(in_log - {encoding})
-        used = max(named, key=lambda e: sum((held or b"").count("CREATE TABLE".encode(e)) for held in (data, wal)))
+        fits = {e: _schema_fits(data, wal, e) for e in named}
+        used = max(named, key=fits.get)
         notes.append(f"{name}: its header names {encoding or 'no'} text encoding, and its -wal's page 1 names another text "
-                     f"encoding ({', '.join(sorted(in_log))}), which SQLite does not write: read as {used}, as most of its "
-                     f"CREATE TABLE statements are")
+                     f"encoding ({', '.join(sorted(in_log))}), which SQLite does not write: read as {used}, "
+                     + (f"in which its schema reads ({fits[used]} record(s))"
+                        if list(fits.values()).count(fits[used]) == 1 else "a guess: its schema reads no better in one"))
         encoding = used
     token = TEXT_ENCODING.set(encoding or "utf-8")
     try:
@@ -1039,6 +1042,19 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
         notes.append(f"{name}: its text is {encoding.upper().replace('-LE', 'LE').replace('-BE', 'BE')}, "
                      f"as its header says")
     return found
+
+
+def _schema_fits(data: bytes | None, wal: bytes | None, encoding: str) -> int:
+    """How many records of the newest pages read as sqlite_master's in `encoding`, their type one SQLite writes. (A
+    search for "CREATE TABLE" cannot tell: each UTF-16 byte order's bytes hold the other's.)"""
+    pages = dict(database_pages(data)) if data and data.startswith(HEADER) else {}
+    pages.update((number, page) for _, number, _, page in wal_frames(wal or b""))
+    token, left = TEXT_ENCODING.set(encoding), [MAX_SCHEMA_BYTES >> 2]
+    try:
+        return sum(values.get("type") in ("table", "index", "view", "trigger")
+                   for number in sorted(pages) for values in _schema_rows(pages, number, [MAX_TREE_STEPS], left))
+    finally:
+        TEXT_ENCODING.reset(token)
 
 
 def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
@@ -1111,7 +1127,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
 
     def named_as(table: Table, called: str) -> Table:
         """A table in use under the name SQLite calls it, sqlite_master's, and its statement's told where it differs
-        (never in what SQLite writes). Whether it is SQLite's own is the statement's to say, not that name's."""
+        (never in what SQLite writes). Only a table both call one of INTERNAL is taken for SQLite's own."""
         if not called or called == table.name:
             return table
         differing.add(f"{called[:80]!r} is {table.name[:80]!r} in its CREATE TABLE")
@@ -1139,7 +1155,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 if own is None and live_parsing[0] <= 0:
                     late.add(str(values.get("name") or "")[:80])
                 name_of = str(values.get("name") or "")
-                if own is not None and not own.name.startswith("sqlite_"):
+                if own is not None and not (own.name in INTERNAL and name_of == own.name):
                     own = named_as(own, name_of)
                 elif own is not None:
                     own = None                          # SQLite's own (sqlite_sequence): named in a note, not read

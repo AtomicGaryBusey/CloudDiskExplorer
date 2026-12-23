@@ -1215,10 +1215,12 @@ def test_a_tables_name_changed_by_hand_hides_nothing(tmp_path):
     assert "'sqlite_' is 'secrets'" in said and "'others' is 'listed'" in said
 
 
-def test_a_stale_header_is_not_followed_over_the_schemas_own_encoding(tmp_path):
+@pytest.mark.parametrize("written, used, stale", [("UTF-16le", "utf-16-le", 1), ("UTF-16le", "utf-16-le", 3),
+                                                  ("UTF-16be", "utf-16-be", 2), ("UTF-8", "utf-8", 2)])
+def test_a_stale_header_is_not_followed_over_the_schemas_own_encoding(tmp_path, written, used, stale):
     path = tmp_path / "a.db"
     con = sqlite3.connect(path)
-    con.execute("PRAGMA encoding = 'UTF-16le'")
+    con.execute(f"PRAGMA encoding = '{written}'")
     con.execute("PRAGMA journal_mode = WAL")
     con.execute("PRAGMA wal_autocheckpoint = 0")
     con.execute("CREATE TABLE t (a TEXT)")
@@ -1226,8 +1228,26 @@ def test_a_stale_header_is_not_followed_over_the_schemas_own_encoding(tmp_path):
     con.commit()
     data, wal = bytearray(path.read_bytes()), (tmp_path / "a.db-wal").read_bytes()
     con.close()
-    data[56:60] = struct.pack(">I", 1)                      # another database's page 1, say
+    data[56:60] = struct.pack(">I", stale)                  # another database's page 1, say
     notes: list = []
     _, records = sqlitecarve.read(bytes(data), wal, "a.db", notes)
     assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
-    assert any("read as utf-16-le" in n for n in notes)
+    assert any(f"read as {used}, in which its schema reads (1 record(s))" in n for n in notes)
+
+
+def test_a_statement_that_calls_itself_sqlites_own_hides_nothing(tmp_path):
+    """The commit security review of 2e97980d: the statement's name, too, is the evidence's to forge."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE secrets_of_x (id INTEGER PRIMARY KEY AUTOINCREMENT, who TEXT)")
+    con.execute("INSERT INTO secrets_of_x (who) VALUES ('here')")
+    con.commit()
+    con.close()
+    data = path.read_bytes()
+    both = data.replace(b"secrets_of_x", b"sqlite_other")                               # both names, none of SQLite's
+    statement = data.replace(b"CREATE TABLE secrets_of_x (", b"CREATE TABLE sqlite_stat1 (")    # the statement alone
+    for forged, called in ((both, "sqlite_other"), (statement, "secrets_of_x")):
+        notes: list = []
+        _, records = sqlitecarve.read(forged, None, "a.db", notes)
+        assert [(r.table, r.values) for r in records if r.state == "live"] == [(called, {"id": 1, "who": "here"})]
+    assert any("'secrets_of_x' is 'sqlite_stat1' in its CREATE TABLE" in n for n in notes)
