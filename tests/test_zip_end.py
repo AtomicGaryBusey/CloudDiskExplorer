@@ -379,3 +379,23 @@ def test_volumes_json_of_an_earlier_build(env, capsys, monkeypatch, range_server
     assert json.loads(kept.read_text(encoding="utf-8")) == {"0": "archive"}
     assert "inside.txt" not in _ls(capsys, url)
     assert json.loads(kept.read_text(encoding="utf-8"))["0"] is None
+
+
+def test_the_owner_table_of_the_zip_is_not_the_file_systems(env, tmp_path):
+    """The table's key counts the index's entries: a ZIP and a file system with as many shared one."""
+    from cdexp import owner
+
+    def made(kind: str):
+        found = index.Index(tmp_path / "volume-0.sqlite")
+        found._reset()
+        found._finish({"fs_type": kind, "volume": "0"})
+        return index.open_index(tmp_path / "volume-0.sqlite")
+
+    old = made("archive")
+    volume = diskmod.Volume("0", 0, 0, "", io.BytesIO(), "archive")
+    owner.build(volume, old)
+    assert owner.ready(old)
+    old.db.close()
+    new = made("ext")
+    assert owner.ready(new) is None
+    new.db.close()

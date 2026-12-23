@@ -281,6 +281,9 @@ def ready(index) -> Path | None:
             db.close()
     except sqlite3.Error:
         return None
+    now = index.meta().get("fs_type")
+    if now and found.get("fs_type") and now != found["fs_type"]:
+        return None             # of what an earlier build took the volume for (index.other_kind), with as many entries
     return path if found.get("source") == _source_key(index) and found.get("complete") == "1" else None
 
 
