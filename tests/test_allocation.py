@@ -308,6 +308,20 @@ def test_a_deleted_files_download_says_its_clusters_are_in_use_again(image, serv
         assert files.ntfs_clusters_in_use(fs, fs.mft.get(FILE))["contents"].startswith("not all of its clusters")
 
 
+def test_the_clusters_in_use_are_counted_wherever_a_run_starts():
+    """Runs that start and end inside a byte of $Bitmap, against a count bit by bit."""
+    from types import SimpleNamespace
+
+    from cdexp import files
+
+    bits = bytes((0b10110001, 0b00001111, 0b11100000, 0b01010101))
+    fs = SimpleNamespace(mft=SimpleNamespace(get=lambda name: SimpleNamespace(open=lambda: io.BytesIO(bits))))
+    for start in range(32):
+        for count in range(1, 33 - start):
+            used = sum(bits[c // 8] >> c % 8 & 1 for c in range(start, start + count))
+            assert files._clusters_marked(fs, [(start, count)]) == (count, used, True), (start, count)
+
+
 def _resident(fs, segment: int) -> bool:
     try:
         data = [a for a in fs.mft.get(segment).attributes.DATA if a.name == ""]
