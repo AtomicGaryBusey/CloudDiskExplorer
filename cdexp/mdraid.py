@@ -59,8 +59,7 @@ def member_info(fh: BinaryIO) -> tuple[str, int, int] | None:
 
     try:
         pd = MDPhysicalDisk(fh)
-        name = pd.set_name or str(pd.set_uuid)
-        return name, int(pd.sb.level), int(pd.sb.raid_disks)
+        return set_label(pd), int(pd.sb.level), int(pd.sb.raid_disks)
     except Exception:
         return None
 
@@ -422,8 +421,9 @@ def find_super_block(fh) -> tuple[int | None, int | None, int | None]:
         magic, major, minor = struct.unpack_from("<3I", head)
         if magic != MD_MAGIC or major != version:
             continue
-        if major == 1 and struct.unpack_from("<I", head, 220)[0] > MAX_ROLES:
-            continue
+        if major == 1 and (struct.unpack_from("<I", head, 220)[0] > MAX_ROLES
+                           or struct.unpack_from("<Q", head, 144)[0] != sector):
+            continue                    # it names its own place: a last partition's is not the whole disk's
         return sector, major, minor
     return None, None, None
 
@@ -465,6 +465,17 @@ _RECOVERY_OFFSET, _RESHAPE, _BACKWARDS, _NEW_OFFSET, _REPLACEMENT, _JOURNAL = 2,
 _ALL = (1 << 64) - 1
 
 
+def set_label(pd) -> str:
+    """The array's name, or its UUID as mdadm writes it (metadata 0.90 has no names, and keeps the UUID as numbers)."""
+    if pd.set_name:
+        return pd.set_name
+    if pd.sb.major_version == 1:
+        words = struct.unpack(">4I", pd.sb.set_uuid)
+    else:
+        words = struct.unpack("<4I", pd.sb.set_uuid0 + pd.sb.set_uuid1 + pd.sb.set_uuid2 + pd.sb.set_uuid3)
+    return ":".join(f"{word:08x}" for word in words)
+
+
 def _role(pd) -> int | None:
     """The member's place in the array by its own superblock; None for a spare, a failed member or a journal."""
     if pd.sb.major_version == 1:
@@ -487,7 +498,7 @@ def current_members(disks: list) -> tuple[dict, list[str]]:
     said = []
     for n, pd in enumerate(disks, 1):
         role = _role(pd)
-        what = f"disk {n}" + (f" (member {role})" if role is not None else "")
+        what = f"disk {getattr(pd, 'given', n)}" + (f" (member {role})" if role is not None else "")
         v1 = pd.sb.major_version == 1
         if role is None:
             journal = v1 and pd.dev_number < len(pd.sb.dev_roles) and pd.sb.dev_roles[pd.dev_number] == 0xFFFD
@@ -522,7 +533,7 @@ def assemble(disks: list):
 
     members, said = current_members(disks)
     newest = max(members.values(), key=lambda pd: pd.events)
-    vd = VirtualDisk(newest.set_name or str(newest.set_uuid), str(newest.set_uuid), 0, _signed(newest.level),
+    vd = VirtualDisk(set_label(newest), str(newest.set_uuid), 0, _signed(newest.level),
                      newest.layout, newest.chunk_size, newest.raid_disks,
                      {role: (0, pd) for role, pd in members.items()})
     if vd.level in (0, 4, 5, 6, 10) and (vd.stripe_size <= 0 or vd.stripe_size % 512):
@@ -585,20 +596,21 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         disk = open_disk(resolve(name), cache_dir=cache_dir)
         first_disk = first_disk or disk
         kept.append(disk)
-        found = None
-        for vol in volumes(disk, detect=False):
-            if is_md(vol.fh):
-                found = ("md", vol.fh)
-                break
-            if is_ddf(vol.fh):
-                found = ("ddf", vol.fh)
-                break
-        if found is None:
+        # every member on the disk: one with a partition of each of two arrays (/boot and the rest) is usual. A disk
+        # that is a member as a whole can begin with a partition table, the array's own (metadata 0.90 and 1.0)
+        found = []
+        for vol in (*volumes(disk, detect=False), None):
+            fh = vol.fh if vol is not None else RangeStream(disk, 0, disk.size) if not found else None
+            if fh is not None and (vol is None or ":" not in vol.label):
+                kind = "md" if is_md(fh) else "ddf" if is_ddf(fh) else None
+                if kind:
+                    found.append((kind, fh, len(kept)))
+        if not found:
             raise MdError(f"{name} has no MD RAID or DDF member")
-        member_fhs.append(found)
+        member_fhs += found
     if not member_fhs:
         raise MdError("no member disks given")
-    kinds = {kind for kind, _ in member_fhs}
+    kinds = {kind for kind, _, _ in member_fhs}
     if len(kinds) > 1:
         raise MdError("the members mix MD RAID and DDF: name the members of one array")
     ddf = kinds == {"ddf"}
@@ -608,14 +620,15 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         if ddf:
             from dissect.volume.ddf.ddf import DDF
 
-            md = DDF([fh for _, fh in member_fhs])
+            md = DDF([fh for _, fh, _ in member_fhs])
             arrays = [(len(cfg.physical_disks), vd) for cfg in md.configurations for vd in cfg.virtual_disks]
         else:
             from dissect.volume.md.md import MDPhysicalDisk
 
             sets: dict = {}
-            for _, fh in member_fhs:
+            for _, fh, given in member_fhs:
                 pd = MDPhysicalDisk(fh)
+                pd.given = given
                 sets.setdefault(pd.set_uuid, []).append(pd)
             md = list(sets.values())
             arrays = [(pds, pds[0]) for pds in md]
@@ -623,7 +636,7 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         raise MdError(str(exc)) from exc
 
     def name_of(array) -> str:
-        return array[1].name if ddf else array[1].set_name or str(array[1].set_uuid)
+        return array[1].name if ddf else set_label(array[1])
 
     names = ", ".join(sorted(name_of(a) for a in arrays)) or "none"
     if want:

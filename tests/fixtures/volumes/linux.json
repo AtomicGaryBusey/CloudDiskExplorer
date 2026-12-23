@@ -175,6 +175,22 @@
    }
   ]
  },
+ "md-small-raid5-whole-1.0": {
+  "disks": [
+   3145728,
+   3145728,
+   3145728
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "57b679e940923f79b73f4463fceb74d232f3d08b2989df443e135c4b2a4733e2",
+    "size": 6160384,
+    "uuid": "43554019:311af688:6016c7c6:77bff741"
+   }
+  ]
+ },
  "md-small-raid6-ddf-N-continue": {
   "disks": [
    4194304,
@@ -240,6 +256,50 @@
     "name": "arr",
     "sha256": "5e52351bbe7d624a7f305bd7f0fe805ab31af9c42d2933d706ce92a5e4be8062",
     "size": 1572864
+   }
+  ]
+ },
+ "md-small-two-arrays-0.90": {
+  "disks": [
+   5242880,
+   5242880
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "boot",
+    "sha256": "7034aef8d85e9f4428b7eb0b7b017aac824182d73a49250eff0cdaf588398152",
+    "size": 1507328,
+    "uuid": "6f5948c4:c42aea59:3d186b3c:53958f34"
+   },
+   {
+    "layer": "md",
+    "name": "root",
+    "sha256": "40f0bd9ce8dfff9df6f334fc0b2c51ddd4cbaadbbbf29e9c5dd1fa600ab9a567",
+    "size": 1507328,
+    "uuid": "db154a51:86cb92f0:3d186b3c:53958f34"
+   }
+  ]
+ },
+ "md-small-two-arrays-1.2": {
+  "disks": [
+   5242880,
+   5242880
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "boot",
+    "sha256": "6e439d2820f13f2e42621de738902881ca27a13a96f429056cc98caea06c6b5f",
+    "size": 524288,
+    "uuid": "9a8ded9e:b4c541c9:b288b8eb:bda59368"
+   },
+   {
+    "layer": "md",
+    "name": "root",
+    "sha256": "25b0debf54ba9eb153f6d0b245b6d68dee74699cd69548c1abf011511a36f37b",
+    "size": 524288,
+    "uuid": "27bcfd9e:a84ae223:e5336766:e0d86b08"
    }
   ]
  },

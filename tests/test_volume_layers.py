@@ -126,6 +126,7 @@ def test_a_superblock_that_counts_too_many_members_is_no_superblock():
 
     head = bytearray(1 << 20)
     head[4096:4104] = struct.pack("<2I", 0xA92B4EFC, 1)
+    head[4096 + 144] = 8                        # super_offset
     assert find_super_block(io.BytesIO(head)) == (8, 1, 0)
     head[4096 + 220:4096 + 224] = struct.pack("<I", 1921)
     assert not is_md(io.BytesIO(head))
@@ -180,7 +181,7 @@ def test_a_linear_array_joins_the_members_whole_chunks():
         struct.pack_into("<3I", image, 4096, 0xA92B4EFC, 1, 0)
         image[4096 + 16:4096 + 32] = b"u" * 16
         struct.pack_into("<iIQII", image, 4096 + 72, -1, 0, 0, 128, 2)          # linear, 64 KiB, 2 members
-        struct.pack_into("<QQ", image, 4096 + 128, 64, 300)                     # 300 sectors: 2 chunks and a rest
+        struct.pack_into("<QQQ", image, 4096 + 128, 64, 300, 8)                 # 300 sectors: 2 chunks and a rest
         struct.pack_into("<I", image, 4096 + 160, n)
         struct.pack_into("<Q", image, 4096 + 200, 5)
         struct.pack_into("<I", image, 4096 + 220, 2)
@@ -189,3 +190,23 @@ def test_a_linear_array_joins_the_members_whole_chunks():
         disks.append(MDPhysicalDisk(io.BytesIO(image)))
     vd, said = assemble(disks)
     assert open_stream(vd).read() == b"A" * (256 * 512) + b"B" * (256 * 512) and not said
+
+
+@pytest.mark.parametrize("meta", ["0.90", "1.2"])
+def test_two_arrays_on_the_same_disks_are_both_opened(env, meta):
+    """A RAID1 for /boot and one for the rest, as installers make them: only the first was reachable, and an answer
+    without a choice was that one's."""
+    case = f"md-small-two-arrays-{meta}"
+    paths = members(env, case)
+    with pytest.raises(SystemExit, match="the members hold 2 arrays"):
+        cli.open_any("md:" + "+".join(paths))
+    for n, volume in enumerate(LINUX[case]["volumes"]):
+        name = volume["uuid"] if meta == "0.90" else volume["name"]
+        assert opened("md:" + "+".join(paths) + "#" + name)[0] == linux(case, n)
+
+
+def test_whole_disk_members_with_the_arrays_partition_table_open(env):
+    """Metadata 1.0 at the end: the first member begins with the array's own partition table, whose partitions are
+    no members."""
+    case = "md-small-raid5-whole-1.0"
+    assert opened("md:" + "+".join(members(env, case)))[0] == linux(case)
