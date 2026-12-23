@@ -98,6 +98,9 @@ UNIX_WALKED = ("ext", "xfs")
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
 BTRFS_READER = "1"
+# F2FS volumes indexed by this version of f2fs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
+# 1970, link targets that are not UTF-8, the runs of compressed files, and a note on files synced after the last checkpoint
+F2FS_READER = "1"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"
@@ -283,6 +286,8 @@ class Index:
             return False   # deleted files not listed: built again (QNX volumes only)
         if meta.get("fs_type") == "btrfs" and meta.get("btrfs_reader") != BTRFS_READER:
             return False   # times before 1970 read 2^64 s late: built again (Btrfs volumes only)
+        if meta.get("fs_type") == "f2fs" and meta.get("f2fs_reader") != F2FS_READER:
+            return False   # times before 1970 read 2^64 s late, and others: built again (F2FS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
@@ -493,6 +498,7 @@ class Index:
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
         info["btrfs_reader"] = BTRFS_READER
+        info["f2fs_reader"] = F2FS_READER
         info["folder_reader"] = FOLDER_READER
         info["built_at"] = str(int(time.time()))
         from . import build
