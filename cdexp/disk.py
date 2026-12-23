@@ -703,9 +703,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         from .archive.tail import tail_zip, volume_at_start
 
         found = locate(SubFile(disk, 0, usable))
-        if found and found[0] == "zip":
+        if found and found[0] in ("zip", "adf", "d64"):
             zipped = tail_zip(SubFile(disk, 0, usable))
-            if zipped:      # found from its end only: a volume at the start is not hidden by it
+            if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
                 holds, unread = volume_at_start(SubFile(disk, 0, usable))
                 found, zipped = (None, zipped) if holds else (found, None)
         if found:

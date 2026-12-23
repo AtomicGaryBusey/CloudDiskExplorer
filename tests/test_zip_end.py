@@ -313,6 +313,15 @@ def test_a_zip_in_pieces_is_listed_still(env):
     disk.close()
 
 
+@pytest.mark.parametrize("name,kind", [("ffs.adf.gz", "adf"), ("plain.hdf.gz", "adf"), ("test.d64.gz", "d64"),
+                                       ("test.d81.gz", "d64")])
+def test_an_amiga_or_commodore_disk_with_a_zip_near_its_end(env, name, kind):
+    """No signature at their start that recognize can go by first: a ZIP was looked for before them."""
+    plain = _raw(env, f"retro/{name}")
+    zipped, at = _with_zip(plain)
+    assert _same_but_for_the_zip(plain, zipped, at)[0][4] == f"archive:{kind}"
+
+
 # -- what an earlier build kept --------------------------------------------------------------------------------------
 
 def _as_an_earlier_build(monkeypatch, run):
