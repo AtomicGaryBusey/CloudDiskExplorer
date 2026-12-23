@@ -361,3 +361,36 @@ def test_ext_deleted_discarded_blocks_are_said(tmp_path, analysis, monkeypatch):
     rows, _ = analysis("trimmed", "ext-deleted")
     said = {r["likely_name"]: r["recovery"][:10] for r in rows if (r.get("likely_name") or "").startswith("gone")}
     assert said == {"gone0.txt": "recoverabl", "gone1.txt": "recoverabl", "gone2.txt": "only zeros", "gone3.txt": "recoverabl"}
+
+
+def test_btrfs_compressed_extent_shorter_than_its_sectors():
+    """5,000 bytes compressed in two sectors, the file then made longer: Linux reads zeros up to the sectors' end (seen
+    in the VM: btrfs seeds 112 and 121). Reading stopped there, or gave the next extent's data 3,192 bytes too early."""
+    import zlib
+
+    import cdexp.btrfs  # noqa: F401 - installs the decoder
+    from dissect.btrfs.stream import Extent, ExtentStream
+
+    packed = zlib.compress(b"short" * 1000).ljust(4096, b"\0")
+    disk = io.BytesIO(packed + b"after" * 819 + b"!")
+    stream = ExtentStream(disk, [Extent(1, 0, 0, 4096, 0, 8192), Extent(0, 0, 4096, 4096, 0, 4096)], 12_288, 4096)
+    assert stream.read() == b"short" * 1000 + bytes(3192) + b"after" * 819 + b"!"
+    stream = ExtentStream(disk, [Extent(1, 0, 0, 4096, 4096, 4096)], 4096, 4096)       # its second sector alone
+    assert stream.read() == (b"short" * 1000)[4096:] + bytes(3192)
+
+
+def test_btrfs_compressed_extent_cut_short_is_refused():
+    import zlib
+
+    import cdexp.btrfs  # noqa: F401 - installs the decoder
+    from dissect.btrfs.stream import decode_extent
+
+    whole = zlib.compress(b"".join(hashlib.sha256(bytes([n])).digest() for n in range(40)))
+    assert len(decode_extent(whole + bytes(9), 1, 0, 4096)) == 128 * 1024
+    with pytest.raises(ValueError, match="cut short"):
+        decode_extent(whole[:-9], 1, 0, 4096)
+    segment = bytes([17 + 20]) + b"y" * 20 + b"\x11\0\0"         # LZO1X: 20 bytes as they are, then the end
+    data = struct.pack("<II", 8 + len(segment), len(segment)) + segment
+    assert decode_extent(data.ljust(4096, b"\0"), 2, 0, 4096).rstrip(b"\0") == b"y" * 20
+    with pytest.raises(ValueError, match="cut short"):
+        decode_extent(struct.pack("<I", 3000) + data[4:].ljust(4092, b"\0"), 2, 0, 4096)

@@ -53,7 +53,9 @@ MAX_LINK = 4096               # a symlink target longer than this (a crafted ima
 MAX_EXTENT_BYTES = 128 * 1024
 
 
-def _decode_extent(original):
+def _decode_extent(original, whole=False):
+    """`whole`: for an extent with sectors of its own. One can decode to fewer bytes than its sectors hold, where the
+    file ended inside the last: Linux reads zeros after them. dissect.btrfs gave the next extent's data there."""
     def decode(buf: bytes, compression: int, encryption: int, sector_size: int) -> bytes:
         from dissect.btrfs.c_btrfs import c_btrfs
 
@@ -65,6 +67,8 @@ def _decode_extent(original):
         elif compression == c_btrfs.BTRFS_COMPRESS_ZLIB:
             engine = zlib.decompressobj()
             out = engine.decompress(buf, MAX_EXTENT_BYTES + 1)
+            if whole and len(out) <= MAX_EXTENT_BYTES and not engine.eof:
+                raise ValueError(f"a compressed extent cut short: its zlib data ends after {len(out)} bytes")
         else:
             from . import zstdframe
 
@@ -72,7 +76,7 @@ def _decode_extent(original):
         if len(out) > MAX_EXTENT_BYTES:
             raise ValueError(f"a compressed extent decodes to more than {MAX_EXTENT_BYTES} bytes, more than Btrfs "
                              f"stores in one: a damaged or crafted extent")
-        return out
+        return out.ljust(MAX_EXTENT_BYTES, b"\0") if whole else out
 
     decode.cdexp = True
     return decode
@@ -88,12 +92,14 @@ def _lzo_extent(buf: bytes, sector_size: int) -> bytes:
     if not 512 <= sector_size <= 65536:
         raise ValueError(f"a sector of {sector_size} bytes")
     data = io.BytesIO(buf)
-    data.read(4)                            # the total compressed size
+    total = int.from_bytes(data.read(4), "little")      # the compressed size, these 4 bytes in it
     limit = _lzo_worst_compress(sector_size)
     out = bytearray()
     while True:
         length = int.from_bytes(data.read(4), "little")
         if length == 0:
+            if data.tell() < total:
+                raise ValueError(f"a compressed extent cut short: its LZO data ends after {len(out)} bytes")
             break
         # The kernel compresses one sector into each segment, never longer than LZO's worst case for it. Refused
         # before decoding: dissect.util's native decoder does not stop at its buffer length (a 300-byte segment
@@ -117,7 +123,7 @@ def _install_decoder() -> None:
 
     for module in (_stream_module, _btrfs_module):
         if not getattr(module.decode_extent, "cdexp", False):
-            module.decode_extent = _decode_extent(module.decode_extent)
+            module.decode_extent = _decode_extent(module.decode_extent, whole=module is _stream_module)
 
 
 _install_decoder()
