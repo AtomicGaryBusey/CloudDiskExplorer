@@ -668,7 +668,8 @@ class WindowsSigning(SignedRelease):
         run(self.signtool, "verify", "/pa", "/all", "/tw", *files)
 
     def programs(self, home: Path) -> None:
-        """Every program and library that has no signature. The others keep their makers' (Python's own files)."""
+        """Every program and library that has no signature: the pinned Python's own too, which come with none. The others
+        (Microsoft's vcruntime140.dll) keep their makers'."""
         paths = [p for p in pe_files(home) if not pe_signed(p)]
         for some in (paths[k:k + 50] for k in range(0, len(paths), 50)):
             self.sign(*some)

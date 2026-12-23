@@ -214,12 +214,17 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
   And OpenSSL, in Python and in the cryptography library, reads the file `OPENSSL_CONF` names, or else
   `C:\Program Files\Common Files\SSL\openssl.cnf`: one that names a provider loads that library into cdexp.
 - **What the tool checks:** what it checks on macOS and Linux, and that every library a running cdexp has loaded is
-  the package's or Windows', that every program is built for the package's processor, and that the finished package
+  the package's or Windows'. cdexp and the black-box tests run with another compiled file planted, where
+  `PYTHONPYCACHEPREFIX` leads, for every module of the package that is a file. Also that every program is built for the package's processor, and that the finished package
   unpacks to the folder it was made from.
 - **The same bytes each time:** the same wheel, interpreter, lock, uv and Windows make the same `.msi`.
 - **Installing it:** `tools/package_install_check_windows.py FILE.msi` says what an install changes; with
   `--install "Cloud Disk Explorer"`, the name typed in full, it installs a made-up older version, the package over
   it, uses it, removes it, and looks for anything left.
+- **Slow hashing on ARM64:** its Python hashes SHA-256 at about 125 MB/s, a third of python.org's, and
+  `cdexp doctor` warns of it.
+- **What a signed one vouches for:** the pinned Python's files come unsigned, so they and the libraries would carry the
+  owner's signature too: 93 programs and libraries of 94 on ARM64.
 - **Not done yet:** the licence texts of two parts that bring none (uv's launchers; yara-x, whose wheel holds only its
   name, in the macOS and Linux packages too), a run of the install check, a build for x64, the signing, and SmartScreen on a downloaded file.
 
