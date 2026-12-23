@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, MappingStream, RangeStream
 
+from .mdraid import CutShort, WholeReads, end_of
+
 if TYPE_CHECKING:
     from typing import BinaryIO
 
@@ -236,6 +238,16 @@ class Group:
             return None
         return self.pvs[areas[0][0]], self._pv_byte(areas[0][0], areas[0][1])
 
+    def cut_short(self) -> str | None:
+        """What is said when an image ends before its physical volume's last extent does."""
+        for name, pv in self.pvs.items():
+            count = self.meta["physical_volumes"][name].get("pe_count")
+            missing = self._pv_byte(name, count) - end_of(pv.fh) if type(count) is int and count >= 0 else 0
+            if missing > 0:
+                return (f"the image of physical volume {name} is cut short, {missing} bytes are missing: a volume "
+                        "that has data there cannot be read whole")
+        return None
+
     def _pv_byte(self, name: str, extent: int) -> int:
         start = self.meta["physical_volumes"][name].get("pe_start")
         if type(start) is not int or start < 0:
@@ -251,7 +263,10 @@ class Group:
         """(the volume's bytes as Linux gives them, what there is to say about them)."""
         said: list[str] = []
         self._opens = 0
-        return self._open(name, 0, said), list(dict.fromkeys(said))
+        try:
+            return self._open(name, 0, said), list(dict.fromkeys(said))
+        except CutShort as exc:             # its own metadata, a pool's or a cache's, lies past the image's end
+            raise LvmError(str(exc)) from exc
 
     def _open(self, name: str, depth: int, said: list[str], raw: bool = False):
         """`raw`: the volume's own extents, not the snapshot it stores or what is being merged into it."""
@@ -293,7 +308,8 @@ class Group:
             if not isinstance(pv, dict):
                 raise LvmError(f"no physical volume {name} in the group")
             raise LvmError(f"Physical volume not found: {name} (id={pv.get('id')}, device={pv.get('device')})")
-        return RangeStream(self.pvs[name].fh, self._pv_byte(name, extent), size)
+        whole = WholeReads(self.pvs[name].fh, f"the image of physical volume {name}")
+        return RangeStream(whole, self._pv_byte(name, extent), size)
 
     def _segment(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
         kind = _kind(segment)

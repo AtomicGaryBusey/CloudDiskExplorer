@@ -29,6 +29,40 @@ class MdError(Exception):
     pass
 
 
+class CutShort(OSError):
+    """A read past the end of a member's image, where its superblock says there is data."""
+
+
+def end_of(fh) -> int:
+    """Where the bytes there are end: a partition's window can go on past the end of a truncated image."""
+    parent = getattr(fh, "parent", None)
+    if parent is None:
+        return fh.seek(0, io.SEEK_END)
+    return max(0, min(fh.size, end_of(parent) - fh.offset))
+
+
+class WholeReads:
+    """A member's image, of which a read gives all the bytes it asks for or an error. Bytes missing from one member
+    let those of the next one move up: a RAID0 with a truncated image gave its later data at wrong places."""
+
+    def __init__(self, fh, what: str):
+        self.fh, self.what = fh, what
+
+    def seek(self, *where) -> int:
+        return self.fh.seek(*where)
+
+    def tell(self) -> int:
+        return self.fh.tell()
+
+    def read(self, length: int) -> bytes:
+        at = self.fh.tell()
+        data = self.fh.read(length)
+        if len(data) < length:
+            raise CutShort(f"{self.what} is cut short: it ends at {end_of(self.fh)}, and the data asked "
+                           f"for goes on to {at + length}")
+        return data
+
+
 def is_md(fh: BinaryIO) -> bool:
     """True if the volume carries an MD RAID member superblock (0.90 or 1.x)."""
     from dissect.volume.md import md as mdmod
@@ -105,12 +139,25 @@ def alone(pd) -> list[str]:
             "read the current ones"]
 
 
+def read_or_end(stream, size: int, length: int) -> bytes:
+    """A read of an assembled disk. Its very last sector, where every disk is first looked at for a VHD footer, is
+    answered as an end when a truncated image lacks it: otherwise the whole array could not be opened."""
+    at = stream.tell()
+    try:
+        return stream.read(length)
+    except CutShort:
+        if at < size - 512:
+            raise
+        return b""
+
+
 class MdDisk(io.RawIOBase):
     """The assembled MD array as a read-only disk; it keeps the MD object (and its member disks) alive."""
 
     def __init__(self, md, stream, name: str, level: int, present: int, total: int):
         self._md = md
-        self._stream = stream
+        self._stream = self.parent = stream
+        self.offset = 0                     # for end_of
         self._kept: list = []
         self.size = getattr(stream, "size", 0) or 0
         self.name = name
@@ -144,10 +191,10 @@ class MdDisk(io.RawIOBase):
         return self._stream.tell()
 
     def read(self, size: int = -1) -> bytes:
-        return self._stream.read(size)
+        return read_or_end(self._stream, self.size, size)
 
     def readinto(self, buffer) -> int:
-        data = self._stream.read(len(buffer))
+        data = self.read(len(buffer))
         buffer[: len(data)] = data
         return len(data)
 
@@ -538,12 +585,40 @@ def current_members(disks: list) -> tuple[dict, list[str]]:
     return dict(sorted(found.items())), said
 
 
+def _whole(members: dict, newest, said: list[str]) -> dict:
+    """The members without those whose images end before their data does, as Linux leaves them out, when the array can
+    do without them; when it cannot, they stay and a read of what is missing fails."""
+    level, total = _signed(newest.level), newest.raid_disks
+    spare = {1: total - 1, 4: 1, 5: 1, 6: 2, 10: (newest.layout & 0xFF) * (newest.layout >> 8 & 0xFF) - 1}.get(level, 0)
+    spare -= total - len(members)
+    out = {}
+    for role, pd in members.items():
+        used = min(pd.size, newest.sb.size * (512 if newest.sb.major_version == 1 else 1024)) if level > 0 else pd.size
+        if pd.offset + used > 1 << 62:
+            raise MdError(f"the superblock of member {role} puts its data {pd.offset} bytes on, outside any disk")
+        missing = pd.offset + used - end_of(pd.fh)
+        if missing > 0:
+            what = f"the image of disk {getattr(pd, 'given', 1)} (member {role})"
+            if spare > 0:
+                spare -= 1
+                said.append(f"{what} is cut short, {missing} bytes of its data are missing: not read")
+                continue
+            if level == 1:                  # all that lies past the end is missing, as on any truncated image
+                said.append(f"{what} is cut short, {missing} bytes of its data are missing: the array ends early")
+            else:
+                said.append(f"{what} is cut short, {missing} bytes of its data are missing: what lies there is refused")
+                pd.fh = WholeReads(pd.fh, what)
+        out[role] = pd
+    return out
+
+
 def assemble(disks: list):
     """(dissect's VirtualDisk over the array's current members, what the examiner is told of the others)."""
     from dissect.volume.raid.raid import VirtualDisk
 
     members, said = current_members(disks)
     newest = max(members.values(), key=lambda pd: pd.events)
+    members = _whole(members, newest, said)
     vd = VirtualDisk(set_label(newest), str(newest.set_uuid), 0, _signed(newest.level),
                      newest.layout, newest.chunk_size, newest.raid_disks,
                      {role: (0, pd) for role, pd in members.items()})
@@ -655,7 +730,9 @@ def open_stream(vd):
     than the array (metadata 1.0 and 1.1, unequal disks): what lies past the array's end is not the array's."""
     if vd.level == 1:
         start, member = next(iter(vd.disk_map.values()))
-        return RangeStream(member.fh, member.offset + start, vd.size)
+        stream = RangeStream(member.fh, member.offset + start, vd.size)
+        stream.parent, stream.offset = member.fh, member.offset + start     # for end_of
+        return stream
     if vd.level == 0:
         return Raid0Stream(vd, vd.layout)
     if getattr(vd, "reshape", None):

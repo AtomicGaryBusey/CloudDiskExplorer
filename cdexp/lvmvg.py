@@ -17,6 +17,7 @@ import io
 from typing import TYPE_CHECKING
 
 from .lvmread import LvmError, Pv, groups_of
+from .mdraid import read_or_end
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -67,10 +68,10 @@ class LvmDisk(io.RawIOBase):
         return self._stream.tell()
 
     def read(self, size: int = -1) -> bytes:
-        return self._stream.read(size)
+        return read_or_end(self._stream, self.size, size)
 
     def readinto(self, buffer) -> int:
-        data = self._stream.read(len(buffer))
+        data = self.read(len(buffer))
         buffer[: len(data)] = data
         return len(data)
 
@@ -177,7 +178,8 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         hint = "; name every disk holding the volume group's PVs" if "Physical volume not found" in str(exc) else ""
         raise LvmError("; ".join([f"{vg.name}/{chosen}: {exc}{hint}", *locked])) from exc
     disk = LvmDisk(vg, stream, f"{vg.name}/{chosen}")
-    disk.said = vg.said + said
+    missing = vg.cut_short()
+    disk.said = vg.said + said + ([missing] if missing else [])
     disk._kept = kept
     disk._stats_source = first_disk
     return disk

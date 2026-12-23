@@ -304,3 +304,22 @@ def test_damaged_cache_metadata_is_refused():
                 struct.pack("<IIIIQQ", 0x23489321, 1, 0, 0, 1, 1).ljust(4096, b"\0")):
         with pytest.raises(LvmError):
             WriteCacheStream(origin, blank(bad), size)
+
+
+def test_a_truncated_image_is_refused_where_it_ends_and_listed_all_the_same(env):  # noqa: F811
+    """The volume was given shorter than it is, or, on several disks, with later data moved up."""
+    path, = members(env, "lvm-small-snapshot")
+    with open(path, "r+b") as f:
+        f.truncate(5 << 19)
+    disk = cli.open_any(path)
+    base = next(v for v in volumes(disk) if v.label == "lvm:vg0/base")
+    assert base.size == linux("lvm-small-snapshot")[0] and len(base.fh.read(4096)) == 4096
+    with pytest.raises(OSError, match="physical volume pv0 is cut short"):
+        digest(base.fh)
+    disk.close()
+    assert "pv0 is cut short" in cli.open_any(f"vg:{path}#vg0/base").describe()
+
+    path, = members(env, "lvm-small-thin")
+    with open(path, "r+b") as f:
+        f.truncate(5 << 19)
+    assert "is cut short" in " ".join(v.description for v in volumes(cli.open_any(path)))

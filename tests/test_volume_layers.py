@@ -311,3 +311,68 @@ def test_a_layout_linux_does_not_have_is_refused(env):
             f.write(struct.pack("<I", 7))
     with pytest.raises(SystemExit, match="RAID6 the layout 7"):
         cli.open_any("md:" + "+".join(paths))
+
+
+def test_data_placed_outside_any_disk_is_refused(env):
+    path = members(env, "md-stale-raid1-first-1.2")[1]
+    with open(path, "r+b") as f:
+        f.seek(4096 + 128)                      # data_offset
+        f.write(struct.pack("<Q", 1 << 60))
+    with pytest.raises(SystemExit, match="outside any disk"):
+        cli.open_any("md:" + path)
+    assert "its array not read" in volumes(cli.open_any(path))[0].description
+
+
+def test_a_truncated_member_image_gives_no_byte_at_a_wrong_place(env):
+    """A RAID0 whose fourth image is half there gave what followed each missing chunk in its place, with no word. An
+    array that can do without the member is read without it, as Linux does."""
+    paths = members(env, "md-small-raid0-original")
+    whole = Path(opened_bytes(env, paths)).read_bytes()
+    size = Path(paths[3]).stat().st_size // 2
+    with open(paths[3], "r+b") as f:
+        f.truncate(size)
+    disk = cli.open_any("md:" + "+".join(paths))
+    assert "disk 4 (member 3) is cut short" in disk.describe()
+    read = failed = 0
+    for at in range(0, disk.size, 4096):
+        disk.seek(at)
+        try:
+            data = disk.read(4096)
+        except OSError as exc:
+            assert "is cut short: it ends at" in str(exc)
+            failed += 1
+        else:
+            assert data == whole[at:at + 4096]
+            read += 1
+    disk.close()
+    assert read > failed > 100
+
+    paths = members(env, "md-small-raid6-la")
+    for path in paths[1:3]:
+        with open(path, "r+b") as f:
+            f.truncate(1_200_000)
+    data, said = opened("md:" + "+".join(paths))
+    assert data == linux("md-small-raid6-la") and said.count("is cut short") == 2
+
+
+def opened_bytes(env, paths) -> str:
+    """The array of whole members, copied out."""
+    disk = cli.open_any("md:" + "+".join(paths))
+    out = env / "array.img"
+    disk.seek(0)
+    out.write_bytes(disk.read(disk.size))
+    disk.close()
+    return str(out)
+
+
+def test_a_truncated_mirror_member_is_listed_and_its_array_too(env):
+    """As any truncated image: what lies before the cut is read, and the listing goes on and says it."""
+    path, _ = members(env, "md-small-raid1-inside")
+    for size, inside in ((4 << 20, ["0:md", "0:md:0", "0:md:1", "0:md:lvm:vg0/one"]), (1 << 20, ["0:md"])):
+        with open(path, "r+b") as f:
+            f.truncate(size)
+        found = {v.label: v for v in volumes(cli.open_any(path))}
+        assert list(found) == ["0", *inside] and "is cut short" in found["0:md"].description
+        assert "0:md:0" not in found or digest(found["0:md:0"].fh) == linux("md-small-raid1-inside", 1)
+        assert inside == ["0:md"] or "pv0 is cut short" in found["0:md:lvm:vg0/one"].description
+        assert [v.label for v in volumes(cli.open_any("md:" + path))][0] == "0"

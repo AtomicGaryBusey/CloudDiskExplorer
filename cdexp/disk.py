@@ -419,6 +419,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     (striped, multi-segment, multi-PV, thin, RAID, a snapshot) is read through `lvmread`'s streams.
     """
     from .lvmread import LvmError, Pv, groups_of
+    from .mdraid import CutShort
 
     try:
         pv = Pv(pv_fh)
@@ -456,6 +457,13 @@ def _lvm_volumes(pv_fh, pv_offset: int):
         try:
             fh, said = vg.open(name)
             offset = vg.place(name)
+            missing = vg.cut_short()
+            if missing:
+                said.append(missing)
+                try:                        # the listing's own look at it, which must not end the whole listing
+                    detect_filesystem(fh)
+                except CutShort as exc:
+                    raise LvmError(str(exc)) from exc
         except LvmError as exc:
             # The thin-pool container (its thin volumes and backing LVs are listed in their own right), an LV whose
             # extents are on a PV not fed here, or one that cannot be read as Linux would. Listed anyway, so nothing
