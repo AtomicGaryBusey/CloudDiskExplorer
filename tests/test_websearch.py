@@ -77,11 +77,12 @@ def test_what_makes_another_search(tmp_path, monkeypatch):
     rows, _ = _run(tmp_path, monkeypatch, {
         CHROME: [_search(0), _search(1, "Red shoes size 9"), _search(2, url="https://www.bing.com/search?q=Red+shoes"),
                  _search(30), _search(60.01), _search(24 * 60)],
-        edge: [_search(3)]})
+        edge: [_search(3)], CHROME.replace("Default", "Profile 1"): [_search(4)]})
     assert [(r["browser"], r["search_engine"], r["search_terms"], r["time"][8:16], r["times_seen"]) for r in rows] == [
         ("Chrome", "Google", "Red shoes", "01T12:00", 2), ("Chrome", "Google", "Red shoes size 9", "01T12:01", 1),
         ("Chrome", "Bing", "Red shoes", "01T12:02", 1), ("Chrome", "Google", "Red shoes", "01T13:00", 1),
-        ("Chrome", "Google", "Red shoes", "02T12:00", 1), ("Edge", "Google", "Red shoes", "01T12:03", 1)]
+        ("Chrome", "Google", "Red shoes", "02T12:00", 1), ("Chrome", "Google", "Red shoes", "01T12:04", 1),
+        ("Edge", "Google", "Red shoes", "01T12:03", 1)]
 
 
 def test_a_search_with_no_time_or_no_terms_stays_its_own_row(tmp_path, monkeypatch):
