@@ -135,6 +135,37 @@ def ext4_reused(root, remount):
     os.rmdir(root + "/two")
 
 
+def ext4_journaled(root, remount):
+    """Data that only the journal has (chattr +j, as data=journal does for every file), and a file in blocks that were
+    folders', whose copies in the journal are not its data."""
+    for n in range(20):
+        os.mkdir(f"{root}/folder{n}")
+    remount()
+    for n in range(20):
+        os.rmdir(f"{root}/folder{n}")
+    remount()
+    with open(root + "/taker.bin", "wb") as f:
+        try:
+            while True:
+                f.write(text("taker", 1 << 14))
+                f.flush()
+        except OSError:
+            pass
+    os.sync()
+    size = os.path.getsize(root + "/taker.bin")
+    os.truncate(root + "/taker.bin", size - (64 << 10))
+    os.sync()
+    subprocess.run(["mount", "-o", "remount,nodelalloc", root], check=True)     # without which +j is not followed
+    path = root + "/journaled.txt"
+    write(path, b"")
+    subprocess.run(["chattr", "+j", path], check=True)
+    with open(path, "wb") as f:
+        f.write(text("journaled", 5000))
+    write(root + "/other", b"")                 # commits the journal, and journaled.txt is not written in place
+    os.unlink(path)
+    os.unlink(root + "/taker.bin")
+
+
 def ext4_last_inode(root, remount):
     n = 0
     while True:                             # until there is no inode left: the last has the highest number
@@ -215,6 +246,8 @@ RECIPES = {
                                 "size=1", "-N", "64"], ext4_reused),
     "ext4-reused-128": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-I", "128", "-O",
                                     "^resize_inode,^metadata_csum", "-J", "size=1", "-N", "64"], ext4_reused),
+    "ext4-journaled": ("ext4", 4, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1",
+                                   "-N", "64"], ext4_journaled),
     "ext4-last-inode": ("ext4", 2, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^has_journal,^resize_inode",
                                     "-N", "32"], ext4_last_inode),
     "ext4-bigalloc": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "bigalloc,^resize_inode", "-C",
