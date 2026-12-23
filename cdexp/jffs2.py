@@ -58,7 +58,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from . import bounded
-from .names import escape_component
+from .names import entry_name
 
 MAGIC, MAGIC_OLD = 0x1985, 0x1984
 ACCURATE = 0x2000
@@ -74,6 +74,10 @@ DIRENT_HEAD, INODE_HEAD = 40, 68
 MAX_IMAGE = 1 << 30                 # bytes of flash read into memory
 MAX_NODES = 1 << 23
 MAX_FILE = 1 << 30                  # bytes a file may be rebuilt to
+MAX_LINK = 4096                     # bytes of a symbolic link's target (Linux's PATH_MAX, which its kernel keeps to)
+MAX_NODE = 1 << 16                  # bytes a compressed node gives: it holds at most one page (64 KiB on the largest)
+MAX_WORK = 4 << 30                  # bytes one file's nodes may give in all, rewrites counted: four times MAX_FILE
+MAX_ATTRIBUTE_BYTES = 256 << 20     # of extended attributes listed, counted at each name of an inode: 3 million labels
 MAX_ENTRIES = 1_000_000
 MAX_DEPTH = 256
 DT_TYPES = {4: "dir", 8: "file", 10: "symlink"}
@@ -388,7 +392,7 @@ class JFFS2:
         self.order = order
         fh.seek(0, io.SEEK_END)
         size = fh.tell()
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
         if size > MAX_IMAGE:
             self.problems.append(f"the volume is {size} bytes: only its first {MAX_IMAGE} read")
@@ -426,6 +430,12 @@ class JFFS2:
         self.xdatums: dict[int, tuple[int, str, bytes]] = {}     # attribute ID -> (version, full name, value)
         self.xrefs: dict[int, dict[int, int]] = {}               # inode -> {attribute ID: highest sequence number}
         self._scan()
+        # What the names of one inode share, by inode: built once, however many names a crafted flash gives it
+        self._attribute_lists: dict[int, tuple[list, list, int]] = {}
+        self._links: dict[int, str | Jffs2Error] = {}
+        self._gaps: dict[int, str] = {}
+        self._attribute_room, self._attributes_left_out = MAX_ATTRIBUTE_BYTES, 0
+        self._paths = bounded.Paths()
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.root_entry = Entry("/", "", "dir", 0, 1, attributes=0o40755)
@@ -532,7 +542,23 @@ class JFFS2:
             refs[-1] = -1                          # said once
 
     def _attributes(self, entry: Entry, ino: int) -> None:
-        """The inode's extended attributes in effect (entry.streams), and the earlier ones the flash still holds."""
+        """Give the entry its inode's extended attributes in effect (streams), and the earlier ones the flash still
+        holds: the same lists for each of the inode's names."""
+        kept = self._attribute_lists.get(ino)
+        if kept is None:
+            streams, history = self._attributes_of(ino)
+            # what the index keeps of them, for each name
+            size = sum(64 + len(st.name) for st in streams) + sum(64 + len(h["value"] or b"") for h in history)
+            kept = self._attribute_lists[ino] = streams, history, size
+        streams, history, size = kept
+        if size > self._attribute_room:
+            self._attributes_left_out += 1
+            return
+        self._attribute_room -= size
+        entry.streams, entry.attribute_history = streams, history
+
+    def _attributes_of(self, ino: int) -> tuple[list, list]:
+        in_effect, history = [], []
         by_name: dict[str, list[tuple[int, int]]] = {}
         unknown = 0
         for xid, seqno in self.xrefs.get(ino, {}).items():
@@ -548,14 +574,15 @@ class JFFS2:
             seqno, xid = refs[0]                  # the newest reference decides
             if not seqno & XREF_DELETED:
                 value = self.xdatums[xid][2]
-                entry.streams.append(Stream(name, len(value), value))
+                in_effect.append(Stream(name, len(value), value))
             for old_seqno, old_xid in refs[0 if seqno & XREF_DELETED else 1:]:
-                entry.attribute_history.append({
+                history.append({
                     "name": name, "value": self.xdatums[old_xid][2], "sequence": old_seqno,
                     "state": "removed" if old_seqno & XREF_DELETED else "replaced by a later value"})
         if unknown:
-            entry.attribute_history.append({"name": None, "value": None, "state": f"{unknown} reference(s) to an "
-                                            "attribute whose node is not on the flash", "sequence": None})
+            history.append({"name": None, "value": None, "state": f"{unknown} reference(s) to an attribute whose node "
+                                                                  "is not on the flash", "sequence": None})
+        return in_effect, history
 
     def open_stream(self, entry: Entry, name: str):
         found = next((s for s in entry.streams if s.name == name), None)
@@ -580,7 +607,8 @@ class JFFS2:
         """The live tree, then what deleted files the flash still holds: a name whose newest entry deletes it (or a
         name now given to another inode) with the inode it named before, read from that inode's nodes; the names in
         a deleted folder the same way; a deleted name whose inode has no node left, as the name only; and an inode
-        whose nodes are left but that no entry names any more, at the root as "(inode N)"."""
+        whose nodes are left but that no entry names any more, at the root as "(inode N)". Names whose folder no entry
+        reaches are listed under it, as "/(inode N)/NAME": they are not known to be deleted."""
         if self._entries is not None:
             return self._entries
         children: dict[int, list[tuple[bytes, int, int, int, int]]] = {}
@@ -597,15 +625,20 @@ class JFFS2:
             for name, version, ino, dtype, mctime in sorted(children.get(folder.ino or 1, ())):
                 if ino == 0:
                     continue                        # deleted: listed below, with what it named before
-                path = self._path(folder, name)
+                path, shown, odd = self._path(folder, name)
+                if not self._paths.take(path):
+                    continue
                 kind = self._kind(ino, dtype)
-                entry = Entry(path, path.rsplit("/", 1)[1], kind, 0, ino, ino=ino)
+                entry = Entry(path, shown, kind, 0, ino, ino=ino, note=odd)
+                if odd:
+                    self.problems.append(f"{path}: {odd}")
                 if self._fill(entry, ino):
                     self.problems.append(f"{path}: no inode node for inode {ino} (its metadata and data are gone)")
                 out.append(entry)
                 self._by_ref.setdefault(ino, entry)
                 if len(out) > MAX_ENTRIES:
-                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                    self.problems.always(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                    self._said_at_the_end()
                     self._entries = out
                     return out
                 if kind == "dir":
@@ -618,11 +651,22 @@ class JFFS2:
                         stack.append((entry, depth + 1))
         live = {e.ino for e in out} | {1}
         self._deleted(out, live, walked)
+        self._said_at_the_end()
         self._entries = out
         return out
 
-    def _path(self, folder: Entry, name: bytes) -> str:
-        return f"{folder.path.rstrip('/')}/{escape_component(name.decode('utf-8', 'backslashreplace'))}"
+    def _said_at_the_end(self) -> None:
+        for said in self._paths.notes():
+            self.problems.always(said)
+        if self._attributes_left_out:
+            self.problems.always(f"{self._attributes_left_out} entries are listed without their extended attributes: "
+                                 f"over {MAX_ATTRIBUTE_BYTES} bytes of them on the volume, counted at each name")
+
+    @staticmethod
+    def _path(folder: Entry, name: bytes) -> tuple[str, str, str | None]:
+        """(the path, the name as it is shown, what is odd about it or None) of `name` in a folder."""
+        shown, odd = entry_name(name.decode("utf-8", "backslashreplace"))
+        return f"{folder.path.rstrip('/')}/{shown}", shown, odd
 
     def _fill(self, entry: Entry, ino: int) -> bool:
         """Give the entry its inode's metadata (and a link its target); True when the inode has no node left."""
@@ -635,31 +679,129 @@ class JFFS2:
         entry.atime, entry.mtime, entry.ctime = (t * 1_000_000_000 for t in (atime, mtime, ctime))
         self._attributes(entry, ino)
         if entry.kind == "symlink":
-            try:
-                entry.link = self._contents(ino)[:4096].decode("utf-8", "surrogateescape")
-            except Jffs2Error as exc:
-                self.problems.append(f"{entry.path}: link target not read ({exc})")
+            if ino not in self._links:
+                try:
+                    self._links[ino] = self._contents(ino, MAX_LINK).decode("utf-8", "surrogateescape")
+                except Jffs2Error as exc:
+                    self._links[ino] = exc
+            link = self._links[ino]
+            if isinstance(link, Jffs2Error):
+                self.problems.append(f"{entry.path}: link target not read ({link})")
+            else:
+                entry.link = link
+                if isize > MAX_LINK:
+                    self.problems.append(f"{entry.path}: a link of {isize} bytes, over the {MAX_LINK} one has at most: "
+                                         f"only its first {MAX_LINK} are shown")
         return False
 
     def _deleted(self, out: list[Entry], live: set[int], walked: set[int]) -> None:
-        """Add the deleted entries (see entries): from the live folders, then from the deleted folders found."""
-        ref = DELETED_REF
-        shown: set[int] = set()                     # deleted inodes given a name (a hard link: each of its names)
-        by_pino: dict[int, list[bytes]] = {}
+        """Add what the live tree does not hold (see entries): the deleted names of its folders and of the deleted
+        folders found there; then the names in folders that nothing reaches; then the inodes nothing names."""
+        self._next_ref = DELETED_REF
+        self._shown: set[int] = set()               # inodes given a name here (a hard link: each of its names)
+        self._by_pino: dict[int, list[bytes]] = {}
         for pino, name in self.dirents:
-            by_pino.setdefault(pino, []).append(name)
-        # (folder, depth): a live folder at its depth in the tree, a deleted one a level below its parent, so a chain
-        # of deleted folders stops at MAX_DEPTH as the live walk does (the commit security review of b1962f48)
-        folders = [(e, e.path.count("/") if e.path != "/" else 0) for e in [self.root_entry, *out] if e.kind == "dir"]
-        listed = {f.ino or 1 for f, _depth in folders}
+            self._by_pino.setdefault(pino, []).append(name)
+        # (folder, its inode, depth, its state): a live folder at its depth in the tree, a deleted one a level below its
+        # parent, so a chain of deleted folders stops at MAX_DEPTH as the live walk does (the commit security review of
+        # b1962f48)
+        folders, self._listed = [], set()
+        for e in [self.root_entry, *out]:
+            ino = e.ino or 1
+            if e.kind == "dir" and ino not in self._listed:
+                self._listed.add(ino)
+                folders.append((e, ino, e.path.count("/") if e.path != "/" else 0, "live"))
+        self._listed |= walked
+        if not self._names_of(folders, out, live):
+            return
+        # Folders that hold names and that no name reached: the entry naming them is gone, or was never there. First
+        # those no other such folder names, so that a folder in one is listed inside it
+        unreached = [pino for pino in self._by_pino if pino not in self._listed]
+        inside = {i for pino in unreached for name in self._by_pino[pino] for i in self.named.get((pino, name), ())}
+        found = 0
+        for pino in sorted(unreached, key=lambda pino: (pino in inside, pino)):
+            if pino in self._listed:
+                continue
+            self._listed.add(pino)
+            entry = Entry(f"/(inode {pino})", f"(inode {pino})", "dir", 0, self._next_ref, ino=pino)
+            self._fill(entry, pino)
+            entry.note = (f"a folder that is not reachable: {self._known_as(pino) or 'no entry on the flash names it'}. "
+                          f"Whether it was deleted is not known. Its {len(self._by_pino[pino])} name(s) are on the flash "
+                          f"and are listed in it")
+            found += 1
+            if not self._add(out, entry) or not self._names_of([(entry, pino, 1, "unreached")], out, live):
+                return
+        if found:
+            self.problems.always(f"{found} folder(s) that no listed folder names hold names: they are listed at the "
+                                 f"root as (inode N), with their names in them, and are not known to be deleted")
+        for ino in sorted(set(self.meta) - live - self._shown - self._listed):
+            kind = self._kind(ino, 0)
+            entry = Entry(f"/(inode {ino})", f"(inode {ino})", kind, 0, self._next_ref, deleted=True, ino=ino)
+            self._fill(entry, ino)
+            known = self._known_as(ino)
+            entry.note = (f"not reachable: {known}; inode {ino}, read from its {len(self.data.get(ino, ()))} node(s) on "
+                          f"the flash" if known else
+                          f"deleted: inode {ino}'s {len(self.data.get(ino, ()))} node(s) are still on the flash, but "
+                          "no directory entry left names it (its name and folder are unknown; listed at the root)"
+                          ) + self._missing(entry, ino)
+            entry.deleted = not known
+            if not self._add(out, entry):
+                return
+
+    def _known_as(self, ino: int) -> str:
+        """What entries on the flash say of an inode that no listed name reaches: its name and folder, or ""."""
+        if not hasattr(self, "_names_by_ino"):
+            self._names_by_ino = {}
+            for key, inos in self.named.items():
+                for i in inos:
+                    self._names_by_ino.setdefault(i, key)
+        if ino not in self._names_by_ino:
+            return ""
+        pino, name = self._names_by_ino[ino]
+        shown = entry_name(name.decode("utf-8", "backslashreplace"))[0]
+        return f"an entry names it {shown!r} in the folder of inode {pino}"
+
+    def _names_of(self, folders: list, out: list[Entry], live: set[int]) -> bool:
+        """The names each of `folders`, and each folder found in them, held and no longer holds; with a folder that is
+        deleted or not reached, also those it still holds, which the live tree could not list. False at the limit."""
         while folders:
-            folder, depth = folders.pop()
-            for name in sorted(by_pino.get(folder.ino or 1, ())):
-                key = (folder.ino or 1, name)
+            folder, pino, depth, state = folders.pop()
+            within = "" if state != "unreached" else f"; its folder, inode {pino}, is not reachable"
+
+            def enter(entry: Entry, ino: int, state: str) -> None:
+                if ino in self._listed:
+                    return
+                self._listed.add(ino)
+                if depth + 1 >= MAX_DEPTH:
+                    self.problems.append(f"{entry.path}: folders nested deeper than {MAX_DEPTH}; not listed")
+                else:
+                    folders.append((entry, ino, depth + 1, state))
+
+            for name in sorted(self._by_pino.get(pino, ())):
+                key = (pino, name)
                 newest_version, newest_ino, newest_type, deleted_at = self.dirents[key]
-                path = self._path(folder, name)
+                path, shown_name, odd = self._path(folder, name)
+                odd = f"; {odd}" if odd else ""
                 former = sorted(((v, i, t, m) for i, (v, t, m) in self.named.get(key, {}).items()
                                  if i != newest_ino and i not in live), reverse=True)
+                if state != "live" and newest_ino:
+                    # its newest entry names an inode, and only its folder is gone: this was given as an inode that "no
+                    # directory entry left names", or not at all
+                    self._shown.add(newest_ino)
+                    kind = self._kind(newest_ino, newest_type)
+                    entry = Entry(path, shown_name, kind, 0, self._next_ref, deleted=state == "deleted", ino=newest_ino)
+                    gone = self._fill(entry, newest_ino)
+                    entry.note = (("in a deleted folder, with no entry left that deletes this name"
+                                   if state == "deleted" else
+                                   f"its folder, inode {pino}, is not reachable: whether it was deleted is not known")
+                                  + f" (entry version {newest_version}): inode {newest_ino}, "
+                                  + ("which has no node left: the name only" if gone else
+                                     f"read from its {len(self.data.get(newest_ino, ()))} node(s) on the flash")
+                                  + self._missing(entry, newest_ino) + odd)
+                    if not self._add(out, entry):
+                        return False
+                    if kind == "dir" or newest_ino in self._by_pino:
+                        enter(entry, newest_ino, state)
                 if newest_ino == 0 and not any(i in self.meta for _v, i, _t, _m in former):
                     # the name only: no node of an inode it named is left
                     named_ino = former[0][1] if former else 0
@@ -672,52 +814,43 @@ class JFFS2:
                         if alive:
                             note += (f"; it named inode {alive[0]}, which is not deleted: its file is "
                                      f"{self._by_ref[alive[0]].path} (renamed, or another name of it)")
-                    entry = Entry(path, path.rsplit("/", 1)[1], DT_TYPES.get(newest_type, "other"), 0, ref,
-                                  deleted=True, mtime=deleted_at * 1_000_000_000, ino=0, note=note)
-                    self._add(out, entry)
-                    ref += 1
+                    held = named_ino in self._by_pino and named_ino not in self._listed
+                    entry = Entry(path, shown_name, "dir" if held else DT_TYPES.get(newest_type, "other"), 0,
+                                  self._next_ref, deleted=True, mtime=deleted_at * 1_000_000_000, ino=0,
+                                  note=note + within + odd)
+                    if not self._add(out, entry):
+                        return False
+                    if held:                        # a folder whose own nodes are gone, and names it held are not
+                        enter(entry, named_ino, "deleted")
                     continue
                 for version, ino, dtype, _mctime in former:
                     if ino not in self.meta:
                         continue
-                    shown.add(ino)
+                    self._shown.add(ino)
                     kind = self._kind(ino, dtype)
-                    entry = Entry(path, path.rsplit("/", 1)[1], kind, 0, ref, deleted=True, ino=ino)
+                    entry = Entry(path, shown_name, kind, 0, self._next_ref, deleted=True, ino=ino)
                     self._fill(entry, ino)
                     how = (f"deleted by entry version {newest_version} at {_utc(deleted_at)}" if newest_ino == 0
                            else f"an earlier file of this name (entry version {version}); the name is inode "
                                 f"{newest_ino}'s now")
                     entry.note = (f"{how}: inode {ino}, read from its {len(self.data.get(ino, ()))} node(s) still on "
                                   "the flash (a deleted file's nodes are obsolete, and garbage collection erases them)"
-                                  + self._missing(entry, ino))
-                    self._add(out, entry)
-                    ref += 1
-                    if kind == "dir" and ino not in listed and ino not in walked:
-                        listed.add(ino)
-                        if depth + 1 >= MAX_DEPTH:
-                            self.problems.append(f"{path}: folders nested deeper than {MAX_DEPTH}; not listed")
-                        else:
-                            folders.append((entry, depth + 1))
-                    if len(out) > MAX_ENTRIES:
-                        self.problems.append(f"more than {MAX_ENTRIES} entries: the rest of the deleted ones not listed")
-                        return
-        for ino in sorted(set(self.meta) - live - shown):
-            kind = self._kind(ino, 0)
-            entry = Entry(f"/(inode {ino})", f"(inode {ino})", kind, 0, ref, deleted=True, ino=ino)
-            self._fill(entry, ino)
-            entry.note = (f"deleted: inode {ino}'s {len(self.data.get(ino, ()))} node(s) are still on the flash, but "
-                          "no directory entry left names it (its name and folder are unknown; listed at the root)"
-                          + self._missing(entry, ino))
-            self._add(out, entry)
-            ref += 1
-            if len(out) > MAX_ENTRIES:
-                self.problems.append(f"more than {MAX_ENTRIES} entries: the rest of the deleted ones not listed")
-                return
+                                  + self._missing(entry, ino) + within + odd)
+                    if not self._add(out, entry):
+                        return False
+                    if kind == "dir":
+                        enter(entry, ino, "deleted")
+        return True
 
     def _missing(self, entry: Entry, ino: int) -> str:
         """For a deleted file: the byte ranges of its size that no node left covers (garbage collection erased
         them), which read as zeros. The kernel writes a node for a hole too (ZERO), so a file whole on the flash
         has none."""
+        if ino not in self._gaps:
+            self._gaps[ino] = self._missing_of(entry, ino)
+        return self._gaps[ino]
+
+    def _missing_of(self, entry: Entry, ino: int) -> str:
         if entry.kind != "file" or not entry.size:
             return ""
         covered = sorted((n.offset, n.offset + n.dsize) for n in self.data.get(ino, ()) if n.dsize)
@@ -738,9 +871,16 @@ class JFFS2:
         return (f"; {missing} of its {entry.size} bytes are in no node left (garbage collection erased them) and "
                 f"read as zeros: bytes {shown}")
 
-    def _add(self, out: list[Entry], entry: Entry) -> None:
-        out.append(entry)
-        self._by_ref[entry.ref] = entry
+    def _add(self, out: list[Entry], entry: Entry) -> bool:
+        """List an entry found outside the live tree; False when that reaches MAX_ENTRIES (said)."""
+        self._next_ref += 1
+        if self._paths.take(entry.path):
+            out.append(entry)
+            self._by_ref[entry.ref] = entry
+        if len(out) > MAX_ENTRIES:
+            self.problems.always(f"more than {MAX_ENTRIES} entries: the rest of the deleted ones not listed")
+            return False
+        return True
 
     def entry(self, ref: int) -> Entry:
         if self._entries is None:
@@ -750,25 +890,37 @@ class JFFS2:
             raise Jffs2Error(f"no inode {ref}")
         return found
 
-    def _contents(self, ino: int) -> bytes:
-        """The inode's data: its nodes applied in version order, each overwriting its range, the file then cut to
-        that node's size."""
-        out = bytearray()
-        for node in sorted(self.data.get(ino, ()), key=lambda n: n.version):
-            if node.offset + node.dsize > MAX_FILE or node.isize > MAX_FILE:
-                raise Jffs2Error(f"a node reaches past {MAX_FILE} bytes")
-            if node.dsize:
-                piece = self._piece(node)
-                if len(out) < node.offset:
-                    out += bytes(node.offset - len(out))
-                out[node.offset:node.offset + node.dsize] = piece
-            if len(out) > node.isize:
-                del out[node.isize:]
-            elif len(out) < node.isize:
-                out += bytes(node.isize - len(out))
+    def _contents(self, ino: int, limit: int | None = None) -> bytes:
+        """The inode's data, or its first `limit` bytes: its nodes applied in version order, each overwriting its
+        range, the file then cut to that node's size. What a later node cuts off is never built: a file is as long as
+        its newest node says, and of each node only what every later size leaves is written. (Built node by node, 400
+        nodes that raise a link to 256 MiB and cut it to 0 again wrote 50 GiB of zeros while the volume was listed.)"""
+        nodes = sorted(self.data.get(ino, ()), key=lambda n: n.version)
+        if not nodes:
+            return b""
+        size = nodes[-1].isize
+        if size > MAX_FILE:
+            raise Jffs2Error(f"a node reaches past {MAX_FILE} bytes")
+        size = size if limit is None else min(size, limit)
+        kept, end, work = [], size, 0
+        for node in reversed(nodes):
+            end = min(end, node.isize)
+            if node.dsize and node.offset < end:
+                if limit is not None and node.dsize > limit:
+                    raise Jffs2Error(f"a node of {node.dsize} bytes, over the {limit} it can have")
+                take = min(node.dsize, end - node.offset)
+                work += take if node.compr == COMPR_ZERO else node.dsize
+                kept.append((node, take))
+        if work > MAX_WORK:
+            raise Jffs2Error(f"its nodes give {work} bytes, rewritten ones counted: over the {MAX_WORK} this reads")
+        out = bytearray(size)
+        for node, take in reversed(kept):
+            out[node.offset:node.offset + take] = bytes(take) if node.compr == COMPR_ZERO else self._piece(node)[:take]
         return bytes(out)
 
     def _piece(self, node: _Data) -> bytes:
+        if node.compr not in (COMPR_NONE, COMPR_ZERO) and node.dsize > MAX_NODE:
+            raise Jffs2Error(f"a compressed node of {node.dsize} bytes, over the {MAX_NODE} one can have")
         raw = self.image[node.at:node.at + node.csize]
         if node.compr == COMPR_NONE:
             data = raw

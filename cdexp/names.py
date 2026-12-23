@@ -45,6 +45,20 @@ def escape_component(name: str) -> str:
     return _SEPARATOR.sub(lambda m: f"\\x{ord(m.group()):02x}", name) if _SEPARATOR.search(name) else name
 
 
+def entry_name(name: str) -> tuple[str, str | None]:
+    """A directory entry's name as its path shows it, and what is odd about it (None for an ordinary name).
+
+    "." and ".." name the folder itself and its parent. An entry of that name for anything else is one no system
+    writes, which hides a file from every tool that passes such names by: it is listed, with its dots shown as \\x2E
+    (as the ZFS and archive readers do), so its path does not climb and an export cannot leave its folder. An empty
+    name is shown as \\(empty)."""
+    if name in (".", ".."):
+        return name.replace(".", "\\x2E"), f"its name is {name!r}, which only a folder itself or its parent has"
+    if not name:
+        return "\\(empty)", "it has no name"
+    return escape_component(name), None
+
+
 _wchar_patched = False
 
 

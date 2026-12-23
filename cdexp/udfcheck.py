@@ -160,6 +160,8 @@ def check(fh, size: int, log=lambda message: None) -> tuple[list[dict], dict]:
     impl = lvid[80 + 8 * partitions:80 + 8 * partitions + impl_len]
     log("check-volume: reading the file tree")
     entries = [e for e in fs.entries() if not e.deleted]
+    for problem in fs.problems:                                  # what of it is damaged, or was not listed
+        finding("file tree", "note", problem)
     files = sum(1 for e in entries if e.kind != "dir")
     dirs = sum(1 for e in entries if e.kind == "dir") + 1        # the root
     coverage["files and directories in the tree"] = f"{files} and {dirs}"

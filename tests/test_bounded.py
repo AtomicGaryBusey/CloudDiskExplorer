@@ -97,3 +97,41 @@ def test_a_forged_time_in_a_zfs_label_does_not_keep_the_pool_from_opening():
     kind = next(c for c in vars(volume).values() if isinstance(c, type) and c.__module__ == volume.__name__ and "describe" in vars(c))
     pool = SimpleNamespace(ub=SimpleNamespace(timestamp=1 << 63, txg=7), host=None, side=None, name="tank")
     assert f"last written {1 << 63} s since 1970 (out of range)" in kind.describe(pool)
+
+
+def test_notes_are_capped_and_counted_and_some_always_kept():
+    notes = bounded.Notes(3)
+    for i in range(5):
+        notes.append(f"n{i}")
+    notes.always("the end")
+    notes.append("n5")
+    assert notes == ["n0", "n1", "n2", "and 3 more notes, not listed", "the end"]
+    notes = bounded.Notes()
+    notes.append("x" * 100_000)
+    assert len(notes[0]) < 2100 and " [...] " in notes[0]
+
+
+def test_a_block_named_again_is_read_a_few_times_and_said():
+    blocks = bounded.Blocks(again=2)
+    assert blocks.take(1, "/a") and blocks.take(2, "/a") and blocks.notes() == []
+    assert blocks.take(1, "/b") and blocks.take(1, "/c") and not blocks.take(1, "/d") and not blocks.spent
+    [said] = blocks.notes()
+    assert said.startswith("3 time(s)") and "block 1 of /a, named again by /b" in said and "Past the first 2" in said
+
+
+def test_paths_have_room_and_long_ones_their_own():
+    from cdexp import index
+
+    assert bounded.Paths().longest == index.MAX_PATH                 # what the index refuses is never kept
+    paths = bounded.Paths(longest=6000, room=10, long_room=11000)
+    assert paths.take("/" * 5000) and paths.take("/" * 6000) and not paths.take("/" * 5000)
+    assert paths.take("/short") and not paths.take("/short") and paths.take("/abc")
+    [said] = paths.notes()
+    assert said.startswith("2 entries are not listed") and bounded.Paths().notes() == []
+
+
+def test_the_places_out_of_order_are_the_damaged_ones():
+    assert bounded.in_order([]) == set() and bounded.in_order([5]) == {0}
+    assert bounded.in_order([10, 20, 30]) == {0, 1, 2}
+    assert bounded.in_order([10, 90, 20, 30, 40]) == {0, 2, 3, 4}          # not everything after the 90
+    assert bounded.in_order([10, 20, 5, 30]) == {0, 1, 3}

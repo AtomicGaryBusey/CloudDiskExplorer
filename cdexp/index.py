@@ -77,14 +77,19 @@ EXFAT_READER = "3"
 FAT_READER = "4"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
-UDF_READER = "2"                        # 2: such a name's note (`recovery_note`), pointing to udf-history
+# 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
+# file entry is damaged, and identifiers marked as a parent are listed (they were left out unsaid, or ended the listing)
+UDF_READER = "3"
 # JFFS2 volumes indexed by this version of jffs2.py. 1: deleted files whose inode nodes are left are listed with their
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
-JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes
+# 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
+# inodes were said to have no name left)
+JFFS2_READER = "4"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
-# deleted, QNX4's entries not in use) listed, with their notes.
-QNX_READER = "1"
+# deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
+# are listed (they were left out).
+QNX_READER = "2"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
@@ -93,8 +98,12 @@ UNIX_WALKED = ("ext", "xfs")
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
 BTRFS_READER = "1"
+# ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
+# its note (they were left out)
+FOLDER_READER = "1"
+FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
-RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)
+RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ)   # readers whose entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
@@ -245,7 +254,7 @@ class Index:
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
                                     "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader', 'unix_reader')"))
+                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'folder_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -262,6 +271,8 @@ class Index:
             return False   # times before 1970 read 2^64 s late: built again (Btrfs volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
+            return False   # names beside a damaged one not listed: built again (these volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -468,6 +479,7 @@ class Index:
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
         info["btrfs_reader"] = BTRFS_READER
+        info["folder_reader"] = FOLDER_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 
@@ -1482,8 +1494,9 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         # (deleted ones are not readable)
         streams = {st.name: st.size for st in getattr(e, "streams", ()) if not st.deleted}
         deleted = bool(getattr(e, "deleted", False))
-        # a deleted entry's note (JFFS2: what it was read from), in the extra column as `recovery_note`
-        note = getattr(e, "note", None) if deleted and volume.fs_type in RECOVERY_NOTE_FS else None
+        # an entry's note (a deleted one: what it was read from; a live one: what is damaged or odd in it), in the
+        # extra column as `recovery_note`
+        note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
         extra = {"recovery_note": note} if note else {}
         history = getattr(e, "attribute_history", None)    # JFFS2: extended attributes since removed or replaced
         if history:

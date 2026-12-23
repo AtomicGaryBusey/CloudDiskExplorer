@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import random
+import struct
 from pathlib import Path
 
 import pytest
@@ -264,3 +265,70 @@ def test_two_alike_direct_items_keep_their_own_places():
         ((1, 9, 5, reiserfs.TYPE_DIRECT), True, 0, b"same", 409_600 + 3000)])
     found, = fs.history()
     assert sorted(w for _, _, _, w in found["items"]) == [409_600 + 2000, 409_600 + 3000], found["items"]
+
+
+NAMES = [(b".", 1, 2), (b"..", 0, 1), (b"a.txt", 2, 4), (b"docs", 2, 3), (b"link", 2, 6)]
+
+
+def _root(change, names=NAMES) -> ReiserFS:
+    """The sample with its root directory's item `change`d in place (its body, in a bytearray)."""
+    image = bytearray(rw.sample()[0])
+    body, _count = rw.directory(NAMES)
+    at = image.index(body)
+    new = bytearray(rw.directory(names)[0])
+    assert len(new) == len(body)
+    change(new)
+    image[at:at + len(body)] = new
+    return ReiserFS(io.BytesIO(bytes(image)))
+
+
+def test_a_damaged_entry_place_costs_only_that_name():
+    """Two bytes of one entry hid every later name of the folder, and what is in them, with no note."""
+    fs = _root(lambda body: struct.pack_into("<H", body, 16 * 2 + 12, 0xFFFF))         # a.txt's
+    got = {e.path: e for e in fs.entries()}
+    assert set(got) == {"/\\(empty)", "/docsa.txt", "/docsa.txt/big.bin", "/link"}
+    assert fs.open(got["/\\(empty)"]).read() == rw.SMALL and "place of its name is damaged" in got["/\\(empty)"].note
+    assert "holds that of 1 entry(ies) before it" in got["/docsa.txt"].note and got["/link"].note is None
+    assert len(fs.problems) == 2
+    # too far on instead: the others are not blamed for it
+    fs = _root(lambda body: struct.pack_into("<H", body, 16 * 2 + 12, 81))
+    assert "/link" in {e.path for e in fs.entries()} and len(fs.problems) == 2
+
+
+def test_a_lost_name_is_taken_from_where_names_are_padded():
+    body = bytearray(16 * 3) + b"three\0\0\0two\0\0\0\0\0one\0\0\0\0\0"
+    for i, at in enumerate((64, 9999, 48)):
+        struct.pack_into("<IIIHH", body, 16 * i, i, 7, i, at, 4)
+    fs = ReiserFS(io.BytesIO(rw.sample()[0]))
+    found = fs._entries_of(bytes(body), 3, "directory 1/2")
+    assert [(name, child[1]) for name, child, _odd in found] == [(b"one", 0), (b"two", 1), (b"three", 2)]
+    assert [bool(odd) for _name, _child, odd in found] == [False, True, False]
+
+
+def test_an_entry_marked_not_visible_is_listed_and_flagged():
+    fs = _root(lambda body: struct.pack_into("<H", body, 16 * 2 + 14, 0))
+    got = {e.path: e for e in fs.entries()}
+    assert "/a.txt" in got and "marked as not visible" in got["/a.txt"].note and len(fs.problems) == 1
+
+
+def test_reiserfs_dot_and_repeated_names_are_listed_and_an_export_stays_in_its_folder(env, capsys):
+    fs = _root(lambda body: None, [(b".", 1, 2), (b"..", 2, 4), (b"links", 2, 4), (b"docs", 2, 3), (b"docs", 2, 6)])
+    got = [(e.path, bool(e.note)) for e in fs.entries()]
+    assert got == [("/\\x2E\\x2E", True), ("/links", False), ("/docs", False), ("/docs", True), ("/docs/big.bin", False)]
+    image, out = env / "dots.img", env / "a" / "out"
+    image.write_bytes(fs.fh.getvalue())
+    cli.main(["cp", "-r", str(image), "/", "-o", str(out)])
+    written = [p for p in env.rglob("*") if p.is_file() and p.stat().st_size == len(rw.SMALL)]
+    assert len(written) == 2 and all(p.is_relative_to(out) for p in written)
+    capsys.readouterr()
+    cli.main(["cat", str(image), "/\\x2E\\x2E"])
+    assert capsys.readouterr().out.encode() == rw.SMALL
+    cli.main(["stat", str(image), "/\\x2E\\x2E"])
+    assert "which only a folder itself or its parent has" in capsys.readouterr().out
+
+
+def test_a_reiserfs_folder_under_two_names_is_walked_once_at_its_own():
+    fs = _root(lambda body: None, [(b".", 1, 2), (b"a.txt", 2, 4), (b"docs", 2, 3), (b"link", 2, 6), (b"..", 2, 3)])
+    paths = [e.path for e in fs.entries()]
+    assert "/docs/big.bin" in paths and "/\\x2E\\x2E/big.bin" not in paths
+    assert any(p.startswith("/\\x2E\\x2E: the same folder as /docs") for p in fs.problems)
