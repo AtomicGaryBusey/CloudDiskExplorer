@@ -4344,7 +4344,11 @@ is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A va
   `a_1`), in the order they are stored; Windows writes them as one text, not always in that order. A processing
   instruction (`<?name text?>`) goes by its path and `?name`.
 - a value that cannot be read as its type (too few bytes, a type not known) as `<not read: type 0x08, bytes 0102>`,
-  counted in a note. An event whose template names a value the record does not have is not read, and said so.
+  counted in a note.
+- an event's own time that is no FILETIME up to the year 9999 (a text, say) as `TimeCreated_SystemTime` in `data`, with
+  `time_created` empty.
+
+An event whose template names a value the record does not have is not read, and said so.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

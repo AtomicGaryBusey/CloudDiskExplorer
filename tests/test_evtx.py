@@ -1251,6 +1251,22 @@ def test_templates_in_templates_do_not_multiply_without_end():
     assert [r.data for r in records] == [{"N": 2}, {"N": 3}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
 
 
+@pytest.mark.parametrize("kind, raw, given", [
+    (made.STRING, "2024-01-02".encode("utf-16-le"), "2024-01-02"), (made.UINT64, struct.pack("<Q", 5), 5),
+    (made.FILETIME, struct.pack("<Q", 2 ** 63 - 1), f"past the year 9999: FILETIME {2 ** 63 - 1}")])
+def test_a_record_whose_time_is_no_filetime_is_given_with_it(monkeypatch, kind, raw, given):
+    """One with another type of time was not listed, and one past the year 9999 had no time and no word of why."""
+    system = made._system()
+    system[2][7] = ("TimeCreated", [("SystemTime", made.sub(4, kind))], [])
+    log = made.Log()
+    with monkeypatch.context() as patched:
+        patched.setattr(made, "_system", lambda: system)
+        log.add([("EventData", [], [made.data("a", "x")])], [(kind, raw)])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].time_created is None and records[0].record == 1
+    assert records[0].data == {"a": "x", "TimeCreated_SystemTime": given}
+
+
 def _calls(monkeypatch, owner, name):
     """How often `name` is called, as a list of one number."""
     count, real = [0], getattr(owner, name)

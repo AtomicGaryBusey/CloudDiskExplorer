@@ -738,10 +738,11 @@ def _record(event, chunk: int, reader) -> Record:
     system, own = _fields(event, reader)
     get = system.get
     when = get("TimeCreated_SystemTime")
-    if isinstance(when, str) and when.startswith(PAST_9999):
-        when = None
-    elif not isinstance(when, datetime.datetime):
+    if when is None:
         raise ValueError("no time")         # every record has one: its System element is damaged
+    if not isinstance(when, datetime.datetime):         # past the year 9999, or a text: Windows gives such an event
+        own.put("TimeCreated_SystemTime", when)
+        when = None
     data = {k: v for k, v in ((k, _value(v)) for k, v in own.items()) if v is not None}
     sid = _value(get("Security_UserID"))
     return Record(record=_int(get("EventRecordID")),
