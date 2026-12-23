@@ -855,3 +855,18 @@ def test_a_files_sizes_are_applied_without_building_each(monkeypatch):
     with pytest.raises(J.Jffs2Error, match="rewritten ones counted"):
         fs = _fs(o, _dirent(o, 1, 1, 5, b"f"), _inode(o, 5, 1, 8, 0, b"abcdefgh"), _inode(o, 5, 2, 8, 0, b"abcdefgh"))
         fs.open(_by_path(fs)["/f"]).read()
+
+
+def test_a_compressed_node_gives_at_most_a_page():
+    """A node's own size bounds what it is inflated to, and 200 KB of flash said 200 MB for a file of 5 bytes."""
+    import tracemalloc
+
+    o, size = "<", 200 << 20
+    bomb = zlib.compress(bytes(size))
+    fs = _fs(o, _dirent(o, 1, 1, 5, b"f"), _inode(o, 5, 1, 5, 0, b"", compr=J.COMPR_ZLIB, stored=bomb, dsize=size))
+    entry = _by_path(fs)["/f"]
+    tracemalloc.start()
+    with pytest.raises(J.Jffs2Error, match="a compressed node of 209715200 bytes"):
+        fs.open(entry).read()
+    assert tracemalloc.get_traced_memory()[1] < 8 << 20
+    tracemalloc.stop()

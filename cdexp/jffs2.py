@@ -75,6 +75,7 @@ MAX_IMAGE = 1 << 30                 # bytes of flash read into memory
 MAX_NODES = 1 << 23
 MAX_FILE = 1 << 30                  # bytes a file may be rebuilt to
 MAX_LINK = 4096                     # bytes of a symbolic link's target (Linux's PATH_MAX, which its kernel keeps to)
+MAX_NODE = 1 << 16                  # bytes a compressed node gives: it holds at most one page (64 KiB on the largest)
 MAX_WORK = 4 << 30                  # bytes one file's nodes may give in all, rewrites counted: four times MAX_FILE
 MAX_ATTRIBUTE_BYTES = 256 << 20     # of extended attributes listed, counted at each name of an inode: 3 million labels
 MAX_ENTRIES = 1_000_000
@@ -918,6 +919,8 @@ class JFFS2:
         return bytes(out)
 
     def _piece(self, node: _Data) -> bytes:
+        if node.compr not in (COMPR_NONE, COMPR_ZERO) and node.dsize > MAX_NODE:
+            raise Jffs2Error(f"a compressed node of {node.dsize} bytes, over the {MAX_NODE} one can have")
         raw = self.image[node.at:node.at + node.csize]
         if node.compr == COMPR_NONE:
             data = raw
