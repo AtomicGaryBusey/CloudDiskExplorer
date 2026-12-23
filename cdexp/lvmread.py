@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, MappingStream, RangeStream
 
+from . import seeking
 from .mdraid import CutShort, WholeReads, end_of
 
 if TYPE_CHECKING:
@@ -773,7 +774,7 @@ class _Padded:
         self.fh, self.at = fh, 0
 
     def seek(self, at: int) -> None:
-        self.at = at
+        self.at = seeking.position(self.at, None, at)
 
     def read(self, length: int) -> bytes:
         inside = max(0, min(length, self.fh.size - self.at))

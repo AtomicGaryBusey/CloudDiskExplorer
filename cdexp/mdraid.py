@@ -48,8 +48,8 @@ class WholeReads:
     def __init__(self, fh, what: str):
         self.fh, self.what = fh, what
 
-    def seek(self, *where) -> int:
-        return self.fh.seek(*where)
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        return self.fh.seek(offset, whence)
 
     def tell(self) -> int:
         return self.fh.tell()

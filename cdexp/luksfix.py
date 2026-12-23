@@ -23,6 +23,8 @@ import hashlib
 import io
 import struct
 
+from . import seeking
+
 _patched = False
 
 LUKS2_MAGIC = (b"LUKS\xba\xbe", b"SKUL\xba\xbe")
@@ -58,7 +60,7 @@ class _WithHeader:
         self.head = LUKS2_MAGIC[0] + header[6:] + LUKS2_MAGIC[1] + header[6:]
 
     def seek(self, at: int, whence: int = 0) -> int:
-        self.at = at if whence == 0 else self.at + at if whence == 1 else self.fh.seek(at, whence)
+        self.at = seeking.position(self.at, self.fh.seek(0, whence) if whence == io.SEEK_END else None, at, whence)
         return self.at
 
     def tell(self) -> int:
