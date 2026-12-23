@@ -15,10 +15,11 @@
     "@easyops-cn/docusaurus-search-local": "0.55.3",
     "@mermaid-js/layout-elk": "0.1.9",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "domutils": "file:./shims/domutils"
   },
   "engines": {
-    "node": ">=20.0"
+    "node": ">=20.19"
   },
   "allowScripts": {
     "core-js": false,
@@ -31,6 +32,7 @@
     "css-what": "^8.1.0",
     "uuid": "^11.1.1",
     "katex": "^0.18.2",
-    "parse5": "^8.1.1"
+    "parse5": "^8.1.1",
+    "domutils": "$domutils"
   }
 }

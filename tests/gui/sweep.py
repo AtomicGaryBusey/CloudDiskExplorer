@@ -44,6 +44,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))      # tests/, for pictures
+
+import pictures  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 
@@ -147,11 +151,7 @@ class Sweep:
             tar.extract("zlib.aff4", img, filter="data")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
-        from PIL import Image
-
-        made = io.BytesIO()
-        Image.new("RGB", (2, 2), (200, 30, 30)).save(made, "PNG")
-        png = made.getvalue()
+        png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
         with zipfile.ZipFile(img / "viewer.zip", "w") as z:
             z.writestr("notes.txt", "Meeting at 10:00, café on the corner.\nSecond line.\n".encode("utf-8"))
             z.writestr("dot.png", png)
@@ -2120,22 +2120,35 @@ class Sweep:
             browser.close()
 
     def sheets(self):
-        from PIL import Image, ImageDraw
+        """Four screenshots to a sheet, each under its name, at most 2000 pixels a side: laid out by the same browser."""
+        from html import escape
+
+        from playwright.sync_api import sync_playwright
 
         out = self.out / "sheets"
         out.mkdir(exist_ok=True)
-        for size in sorted({r["size"] for r in self.results if r["size"]}):
-            files = sorted(self.shots.glob(f"{size}-*.png"))
-            for i in range(0, len(files), 4):
-                images = [Image.open(f).convert("RGB") for f in files[i:i + 4]]
-                w, h = images[0].size
-                sheet = Image.new("RGB", (w if len(images) == 1 else 2 * w, (h + 30) * (1 if len(images) <= 2 else 2)), "white")
-                for k, (im, f) in enumerate(zip(images, files[i:i + 4])):
-                    x, y = (k % 2) * w, (k // 2) * (h + 30)
-                    ImageDraw.Draw(sheet).text((x + 10, y + 8), f.name, fill="red")
-                    sheet.paste(im, (x, y + 30))
-                sheet.thumbnail((2000, 2000))
-                sheet.save(out / f"{size}-{i // 4 + 1:02d}.png")
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel=os.environ.get("CDEXP_SWEEP_CHANNEL"))
+            page = browser.new_page()
+            layout = out / "layout.html"            # a file, so that it may show the files beside it
+            for size in sorted({r["size"] for r in self.results if r["size"]}):
+                files = sorted(self.shots.glob(f"{size}-*.png"))
+                width, height = map(int, size.split("x"))
+                for i in range(0, len(files), 4):
+                    four = files[i:i + 4]
+                    across, down = 1 if len(four) == 1 else 2, 1 if len(four) <= 2 else 2
+                    scale = min(1, 2000 / (across * width), (2000 - 30 * down) / (down * height))
+                    w, h = int(width * scale), int(height * scale)
+                    cells = "".join(f'<div style="float:left;width:{w}px"><p style="height:30px;margin:0;font:14px/30px '
+                                    f'sans-serif;color:red">{escape(f.name)}</p><img src="{f.as_uri()}" '
+                                    f'style="display:block;width:{w}px;height:{h}px"></div>' for f in four)
+                    layout.write_text(f'<!doctype html><meta charset="utf-8"><body style="margin:0">{cells}',
+                                      encoding="utf-8")
+                    page.set_viewport_size({"width": across * w, "height": down * (h + 30)})
+                    page.goto(layout.as_uri())
+                    page.screenshot(path=out / f"{size}-{i // 4 + 1:02d}.png")
+            browser.close()
+            layout.unlink(missing_ok=True)
 
 
 def main() -> int:

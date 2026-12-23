@@ -17,7 +17,7 @@ On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step ru
    when the build is the same, a list of what changed otherwise;
 3. the GUI sweep (tests/gui/sweep.py) at both window sizes, its screenshots kept with the run;
 4. the documentation site (docs/design/docs-site-plan.md): staged, its packages installed from the lockfile, and
-   built, a broken link or anchor failing it. It needs Node 20 or later;
+   built, a broken link or anchor failing it. It needs Node 20.19 or later;
 5. every Python pyproject.toml allows (`pythons`): a fresh venv from both locks on each, then the black-box tests and
    test_cli; a version with no interpreter here fails it (`uv python install X.Y`);
 6. the README's locked install (`install`): a fresh venv on this Python with `requirements.lock` alone, then
@@ -345,7 +345,7 @@ def run_docs(run: Path) -> dict:
     installed from the lockfile (npm ci), and the site built; a broken link or anchor fails the build."""
     node, npm = shutil.which("node"), _npm_cli()
     if node is None or npm is None:
-        return {"ok": False, "did_not_run": "Node.js (with npm) not found: the site needs Node 20 or later"}
+        return {"ok": False, "did_not_run": "Node.js (with npm) not found: the site needs Node 20.19 or later"}
     site = ROOT / "website"
     staged = step([PYTHON, "tools/docs_site.py"], run / "docs-stage.log")
     if staged["exit"]:

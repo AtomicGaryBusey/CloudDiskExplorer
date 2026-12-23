@@ -15,6 +15,7 @@ import sys
 import types
 from pathlib import Path
 
+import pictures
 import pytest
 
 from cdexp import carve, cli, validation, winpath
@@ -28,16 +29,9 @@ SECTOR = 512
 
 
 def _pictures() -> dict[str, bytes]:
-    """Three small pictures Pillow writes: a PNG, a JPEG and a BMP, of noise so no two compress alike."""
-    from PIL import Image
-
-    out = {}
-    for n, (name, fmt) in enumerate((("a.png", "PNG"), ("b.jpg", "JPEG"), ("c.bmp", "BMP"))):
-        image = Image.frombytes("RGB", (64, 48), bytes((i * 37 + n * 101) % 251 for i in range(64 * 48 * 3)))
-        buf = io.BytesIO()
-        image.save(buf, fmt)
-        out[name] = buf.getvalue()
-    return out
+    """Three small pictures: a PNG, a JPEG and a BMP, of noise so no two compress alike."""
+    noise = [bytes((i * 37 + n * 101) % 251 for i in range(64 * 48 * 3)) for n in (0, 2)]
+    return {"a.png": pictures.png(64, 48, noise[0]), "b.jpg": pictures.jpeg(), "c.bmp": pictures.bmp(64, 48, noise[1])}
 
 
 def _laid_out(pictures: dict[str, bytes], gap: int = 3) -> tuple[bytearray, dict[str, int]]:

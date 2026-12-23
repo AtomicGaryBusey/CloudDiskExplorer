@@ -39,12 +39,12 @@ dependencies = [
 # regipy: an independent registry reader the tests check cdexp's hive reading against.
 # dissect.evidence: an independent EWF (E01) reader the tests check cdexp's against (not used to read evidence: it
 # checks no chunk checksum; docs/forensics/parser-sources.md, "EWF").
-# playwright, pillow: the GUI sweep in a headless browser (tests/gui/sweep.py); its Chromium once with
+# playwright: the GUI sweep in a headless browser (tests/gui/sweep.py); its Chromium once with
 # `python -m playwright install chromium`.
 dev = ["pytest>=8", "yara-x>=1.21", "boto3>=1.34", "boto3[crt]>=1.34; sys_platform != 'win32' or platform_machine != 'ARM64'",
        "lzfse>=0.4; sys_platform != 'win32' or platform_machine != 'ARM64'", "libfshfs-python>=20240501",
        "dissect.apfs>=1.1", "zstandard>=0.22", "indexed_gzip>=1.8; sys_platform != 'win32' or platform_machine != 'ARM64'",
-       "playwright>=1.64", "pillow>=11", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13", "psycopg>=3.2",
+       "playwright>=1.64", "regipy>=6", "libpff-python>=20240000", "dissect.evidence>=3.13", "psycopg>=3.2",
        "psycopg[binary]>=3.2; sys_platform != 'win32' or platform_machine != 'ARM64'"]
 # Windows on Arm (win32 and ARM64): awscrt, lzfse, indexed_gzip and psycopg-binary have no wheel for it, and would
 # be built from source (lzfse's build fails there). So `aws login` credentials, Apple's LZFSE decoder (cdexp then

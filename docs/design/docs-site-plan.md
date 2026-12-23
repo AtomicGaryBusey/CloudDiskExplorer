@@ -49,7 +49,7 @@ the smallest build that meets the objectives. It changes as the work does.
 
 ## The build
 
-- `website/`: Docusaurus 3 (3.10.2 is current; it needs Node 20 or later), its own `package.json` and committed
+- `website/`: Docusaurus 3 (3.10.2 is current; it needs Node 20.19 or later), its own `package.json` and committed
   lockfile, installed with `npm ci`. The pages are read as plain Markdown, not MDX (`format: md`), so nothing in
   them is run as code.
 - `tools/docs_site.py` stages the pages into `website/build-input/` (not committed): the files listed in one

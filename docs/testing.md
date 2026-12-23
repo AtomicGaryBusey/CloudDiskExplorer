@@ -626,7 +626,7 @@ the standard for any GUI change since 2026-10-18, by one command:
 The `cloud_search` step checks the cloud views' search box without any sign-in: Playwright answers the views'
 `/api/aws`, `/api/azure` and `/api/gcp` calls with fixed lists, so it runs in every sweep.
 
-It needs the `dev` extras (Playwright, Pillow) and, once per machine, `.venv/bin/python -m playwright install
+It needs the `dev` extras (Playwright) and, once per machine, `.venv/bin/python -m playwright install
 chromium` (a headless Chromium, about 100 MB in `~/Library/Caches/ms-playwright`). It builds its test disks from the
 fixtures (NTFS with metadata and shadow copies, five file systems with emoji names, LUKS, a 7z with an encrypted file
 list, an encrypted DMG and sparse bundle, a Hyper-V chain split across folders as a `parents:` source), starts

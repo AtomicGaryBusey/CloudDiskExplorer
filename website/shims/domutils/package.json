@@ -1,0 +1,16 @@
+{
+  "name": "domutils",
+  "version": "4.1.2",
+  "private": true,
+  "description": "domutils 4.1.2 for packages written for 2 and 3 (index.cjs says why)",
+  "exports": {
+    ".": {
+      "import": "./index.mjs",
+      "require": "./index.cjs"
+    }
+  },
+  "dependencies": {
+    "domhandler": "6.0.1",
+    "domutils-fixed": "npm:domutils@4.1.2"
+  }
+}

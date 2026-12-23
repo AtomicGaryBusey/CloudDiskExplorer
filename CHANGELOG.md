@@ -37,6 +37,12 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### Development packages with security advisories (2026-12-22)
+
+- **Changed:** neither is part of an installed cdexp. Pillow, used by the tests only, is dropped (GHSA-rr9w-vmjp-9cg9, no
+  fixed release). The documentation site's build uses domutils 4.1.2 instead of 3.2.2 and 2.8.0 (GHSA-42h4-gpjh-8xhf and
+  four more), and needs Node 20.19 or later. The built site is the same.
+
 ### Two cdexp processes that ask which file holds a byte (2026-12-22)
 
 - **Fixed:** `cdexp owner`, and the analyses that name the file at an offset, read every file's location into a table the
