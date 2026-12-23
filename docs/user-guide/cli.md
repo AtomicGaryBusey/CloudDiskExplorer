@@ -3573,9 +3573,11 @@ SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed 
 looked for on their own pages only.
 
 0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
-database, encrypted, cut short, damaged, or not readable), `left out` (records read, none of the table or state asked
+database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, as where frames of an
+earlier checkpoint are left in it, which is usual; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
 for), `not found` (one of several files is not on the volume; when none is, the command fails) and `empty` (the
-list of tables and every table's pages were reached and hold no record). With several files the first of these that any
+list of tables and every table's pages were reached and hold no record; pages that still hold bytes of what was deleted
+are counted). With several files the first of these that any
 file has is the summary's, and the note gives each file's own. A file that cannot be read stops no other.
 
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table

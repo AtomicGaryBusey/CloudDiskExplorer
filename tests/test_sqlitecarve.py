@@ -672,6 +672,100 @@ def test_no_rows_says_whether_a_database_is_empty_or_was_not_read(tmp_path, monk
         run("/shut/a.db")
 
 
+def _vacant(tmp_path, *statements) -> bytes:
+    import sqlite3
+
+    path = tmp_path / f"v{len(list(tmp_path.iterdir()))}.db"
+    con = sqlite3.connect(path)
+    for one in ("PRAGMA page_size = 512", *statements):
+        con.execute(one)
+    con.commit()
+    con.close()
+    return path.read_bytes()
+
+
+def test_empty_is_not_said_when_a_wal_was_passed_by(tmp_path):
+    """The commit review of a9d4a388: a -wal with no frame this reader takes, or with bytes after the last one, was
+    passed by, and the database called empty."""
+    data = _vacant(tmp_path, "CREATE TABLE t (a TEXT)")
+    head = struct.pack(">IIII", 0x377F0682, 3007000, 512, 0) + b"SALTSALT" + bytes(8)
+
+    def frame(salt=b"SALTSALT"):
+        return struct.pack(">II", 2, 2) + salt + bytes(8) + data[512:1024]
+    why = sqlitecarve.why_no_records
+    for wal in (None, b"", bytes(4000), head, head + frame(), head + frame() + bytes(2000)):
+        assert why(data, wal)[0] == "empty", wal and len(wal)
+    assert "emptied" not in why(data, None)[1]
+    cell = bytearray(frame())
+    cell[24:24 + 512] = data[512:1024][:3] + b"\0\1" + data[517:1024]      # an earlier copy with a cell, then none
+    what, said = why(data, head + bytes(cell) + frame())
+    assert what == "not read" and "1 page(s) had an earlier copy with cells in it" in said
+    residue = data[:-9] + b"left here"
+    assert why(residue, None)[0] == "empty" and "1 free or emptied page(s) hold bytes" in why(residue, None)[1]
+    for wal, words in ((b"x" * 600, "does not begin with a -wal's header"),
+                       (head[:8] + struct.pack(">I", 500) + head[12:] + frame(), "the page size it gives, 500"),
+                       (head + frame() + b"left", "1 frame(s), and not the 4 bytes after them, less than a whole frame"),
+                       (head + frame(b"OLDEROLD"), "0 frame(s), and not the 536 bytes after them, which carry another"),
+                       (head + frame() + frame(b"OLDEROLD"), "as a matter of course")):
+        for file in (data, b""):                # with the file gone, too
+            what, said = why(file, wal)
+            assert what == "not read" and (words in said or not file), said
+    assert "damaged" not in why(data, head + frame() + frame(b"OLDEROLD"))[1]
+
+
+def test_empty_is_not_said_of_a_database_whose_list_was_edited(tmp_path):
+    """The same review: the list of tables is the evidence's to edit. A table without its root page, or left off the list,
+    has pages that belong to no table."""
+    why = sqlitecarve.why_no_records
+    full = _vacant(tmp_path, "CREATE TABLE t (a TEXT)", "INSERT INTO t VALUES ('one')")
+    unlisted = bytearray(full)
+    unlisted[103:105] = b"\0\0"                             # no record on the list
+    assert why(bytes(unlisted), None) == ("not read", "1 page(s) belong to no table")
+    at = full.index(b"table" + b"tt") + 7                    # type, name, tbl_name, then rootpage
+    assert full[at] == 2
+    rootless = bytearray(_vacant(tmp_path, "CREATE TABLE t (a TEXT)"))
+    rootless[at] = 0
+    assert why(bytes(rootless), None) == (
+        "not read", "1 record(s) in the list of its tables name no page where the table begins")
+    twice = bytearray(_vacant(tmp_path, "CREATE TABLE t (a TEXT)", "CREATE TABLE u (a TEXT)"))
+    twice[twice.index(b"table" + b"uu") + 7] = 2             # two tables on one page
+    assert why(bytes(twice), None)[0] == "not read"
+    assert why(full[:512] + _vacant(tmp_path, "CREATE TABLE t (a TEXT)")[512:] + b"more", None) == (
+        "not read", "4 bytes after its last page read")
+    # What SQLite itself leaves is no reason: free pages, said; and the maps of a database that vacuums itself
+    many = [f"INSERT INTO t VALUES ('{'x' * 300}{n}')" for n in range(300)]
+    what, said = why(_vacant(tmp_path, "CREATE TABLE t (a TEXT)", *many, "DROP TABLE t"), None)
+    assert what == "empty" and "free or emptied page(s) hold bytes left there" in said
+    held = [f"CREATE TABLE t{n} (a TEXT PRIMARY KEY)" for n in range(120)]
+    assert why(_vacant(tmp_path, "PRAGMA auto_vacuum = 1", *held), None)[0] == "empty"
+
+
+def test_a_tree_of_pages_that_name_each_other_is_bounded(monkeypatch):
+    """The same review: pages were pushed without regard to those seen, and passing by one was not charged."""
+    size, count = 512, 60
+
+    def interior(number, names):
+        page = bytearray(size)
+        base = 100 if number == 1 else 0
+        page[base:base + 12] = struct.pack(">BHHHBI", 5, 0, len(names), 0, 0, names[0])
+        for k, name in enumerate(names):
+            struct.pack_into(">H", page, base + 12 + 2 * k, size - 4 * (k + 1))
+            struct.pack_into(">I", page, size - 4 * (k + 1), name)
+        return page
+    pages = [interior(n, [k % count + 1 for k in range(n, n + 50)]) for n in range(1, count + 1)]
+    pages[0][:100] = sqlitecarve.HEADER + struct.pack(">H", size) + bytes(82)
+    data = b"".join(pages)
+    what, said = sqlitecarve.why_no_records(data, None)
+    assert what == "not read" and "could not be read whole" in said
+    monkeypatch.setattr(sqlitecarve, "MAX_TREE_STEPS", 500)      # each of the 60 names 51: spent after some ten
+    what, said = sqlitecarve.why_no_records(data, None)
+    assert what == "not read" and "more pages than this reader follows" in said
+    one = bytes(interior(1, [2]))                                # an empty table read whole, with the budget just spent
+    monkeypatch.setattr(sqlitecarve, "MAX_TREE_STEPS", 1)
+    data = sqlitecarve.HEADER + struct.pack(">H", size) + bytes(82) + one[100:]
+    assert sqlitecarve.why_no_records(data, None)[0] == "not read"
+
+
 def test_a_cell_in_use_is_not_carved_for_deleted_rows(tmp_path):
     """A schema record in use was carved: a piece of another table's CREATE TABLE text came back as a deleted row of a
     table with one text column. A damaged cell is still carved."""
