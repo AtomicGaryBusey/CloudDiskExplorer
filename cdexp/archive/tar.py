@@ -248,6 +248,9 @@ class TarFS(ArchiveFS):
 
     def _member(self, info: tarfile.TarInfo) -> Member:
         pax = info.pax_headers or {}
+        if info.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and not info.size and \
+                (pax.get("path") or info.name).endswith("/"):
+            info.type = tarfile.DIRTYPE         # tars older than POSIX marked a directory by its name's slash alone
         # a type tar does not know is an ordinary file, as POSIX has it and the tar programs extract it
         kind = KINDS.get(info.type, "other" if info.type in SPECIAL_MODES or info.type == VOLUME else "file")
         m = Member(stored=info.name.rstrip("/") + "/" if kind == "dir" else info.name, kind=kind,
