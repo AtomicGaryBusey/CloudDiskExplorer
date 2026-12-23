@@ -574,8 +574,7 @@ def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries
     tries[0] -= 8
     if not any(serial >= 15 and serial % 2 for serial, _ in after):
         return None                             # no text of any length: no table's record (_plausible)
-    # on a table's own page, another table's row is taken only whole: a cut piece of the page's own fits many a table
-    forms = [(table, exact or (own is not None and table is not own)) for table in tables] + [(short, True) for short in (_shorter_ones(own) if own else ())]
+    forms = [(table, exact) for table in tables] + [(short, True) for short in (_shorter_ones(own) if own else ())]
     for table, sized in forms:
         if "text" not in table.kinds:
             continue
@@ -598,7 +597,8 @@ def _freeblock_record(page: bytes, at: int, end: int, tables: list[Table], tries
                 continue
             values, stop, notes = decoded
             if notes and own is not None and table is not own:
-                continue                        # nor a shorter form: how many values it had would be a guess
+                continue                        # on a table's own page, another's row only whole, as a cut piece of
+                                                # the page's own fits many a table; and so for a shorter form
             if sized and not _fits_its_freeblock(page, at, stop):
                 continue
             notes = [f"its first 4 bytes are a freeblock header SQLite wrote when it was deleted: its rowid is lost"
