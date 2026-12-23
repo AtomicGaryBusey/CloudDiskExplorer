@@ -86,7 +86,7 @@ def remote_path(text: str | None) -> str | None:
             segments.append("")
             break
         count = rest[pos:space]
-        if not count.isdigit():
+        if not (count.isascii() and count.isdigit()):       # isdigit alone takes digits int() refuses
             return None
         size = int(count)
         segment = rest[space + 1:space + 1 + size]
@@ -124,8 +124,9 @@ def last_tabs(data: bytes) -> list[dict]:
 
 
 def queue(data: bytes, wal: bytes | None = None) -> dict:
-    """queue.sqlite3: {"transfers": the files waiting, "count": how many, "ever": how many rows its table of files was
-    ever given (SQLite's own count, None where it keeps none), "notes"}. Raises ValueError where it is no such database.
+    """queue.sqlite3: {"transfers": the files waiting, "count": how many, "whole": whether that table was read whole,
+    "ever": how many rows it was ever given (SQLite's own count, None where there is none), "ever_read": whether that count
+    could be read, "notes"}. Raises ValueError where it is no such database.
     A password it holds is not given, only that one is there."""
     from . import browsers
 
@@ -137,12 +138,32 @@ def queue(data: bytes, wal: bytes | None = None) -> dict:
         raise ValueError(f"not readable as SQLite: {str(exc)[:200]}") from None
     if "files" not in tables:
         raise ValueError("; ".join(notes) or "no table of files: not a FileZilla queue")
-    rows = {name: browsers._rows(db, name, notes) for name in ("files", "servers", "local_paths", "remote_paths",
-                                                               "sqlite_sequence")}
+    rows, whole = {}, {}
+    for name in ("files", "servers", "local_paths", "remote_paths", "sqlite_sequence"):
+        told: list[str] = []            # _rows says why a table was not read to its end
+        rows[name] = browsers._rows(db, name, told)
+        whole[name] = not told
+        notes += told
     hosts, local, remote = ({r.get("id"): r for r in rows[name]} for name in ("servers", "local_paths", "remote_paths"))
 
     def text(value) -> str | None:
         return str(value)[:MAX_TEXT] if value not in (None, "") else None
+
+    bad = {"numbers": 0, "paths": 0}
+
+    def whole_number(value) -> int | None:
+        """SQLite keeps any type in any column: a BLOB for a size would break the JSON of the whole result."""
+        if value is None or isinstance(value, int):
+            return value
+        bad["numbers"] += 1
+        return None
+
+    def decoded(path: str | None) -> str | None:
+        try:
+            return remote_path(path)
+        except Exception:
+            bad["paths"] += 1
+            return None
     transfers = []
     for r in rows["files"][:MAX_SERVERS]:
         server = hosts.get(r.get("server")) or {}
@@ -153,22 +174,32 @@ def queue(data: bytes, wal: bytes | None = None) -> dict:
                           "user": text(server.get("user")), "password_stored": bool(server.get("password")),
                           "source_file": text(r.get("source_file")), "target_file": text(r.get("target_file")),
                           "local_path": text((local.get(r.get("local_path")) or {}).get("path")),
-                          "remote_path": remote_path(path), "remote_path_raw": path,
-                          "size": r.get("size"), "errors": r.get("error_count"), "flags": r.get("flags")})
+                          "remote_path": decoded(path), "remote_path_raw": path,
+                          "size": whole_number(r.get("size")), "errors": whole_number(r.get("error_count")),
+                          "flags": whole_number(r.get("flags"))})
+    if bad["numbers"]:
+        notes.append(f"{bad['numbers']} size(s), error count(s) or flags that are not a whole number are not given")
+    if bad["paths"]:
+        notes.append(f"{bad['paths']} remote path(s) not decoded: remote_path_raw has them as written")
     if len(rows["files"]) > MAX_SERVERS:
         notes.append(f"only the first {MAX_SERVERS} of {len(rows['files'])} waiting transfers are listed")
-    ever = next((r.get("seq") for r in rows["sqlite_sequence"] if r.get("name") == "files"),
-                0 if "sqlite_sequence" in tables else None)
-    return {"transfers": transfers, "count": len(rows["files"]), "ever": ever if isinstance(ever, int) else None,
-            "notes": notes}
+    ever = next((r.get("seq") for r in rows["sqlite_sequence"] if r.get("name") == "files"), None)
+    return {"transfers": transfers, "count": len(rows["files"]), "whole": whole["files"],
+            "ever": ever if isinstance(ever, int) else None, "ever_read": whole["sqlite_sequence"], "notes": notes}
 
 
 def queue_said(found: dict) -> str:
     """What a queue says, in words: empty, or how many wait; and whether it ever held any."""
     ever = found["ever"]
+    if not found["whole"]:
+        return (f"not read whole (see the notes): {found['count']} transfer(s) read, and whether more were waiting is not "
+                f"known")
     if found["count"]:
         return f"{found['count']} transfer(s) waiting"
     return ("empty: no transfer waiting" + (
-        ", and none was ever put in this file (SQLite's count of its rows is 0)" if ever == 0 else
-        f", though it has held {ever} (SQLite's count of its rows)" if ever else "")
+        f", though it has held {ever} (SQLite's count of its rows)" if ever else
+        ". SQLite has no count of the rows ever put in it, as where there were none (such a count can be deleted)"
+        if ever is None and found["ever_read"] else
+        "; the count of the rows ever put in it could not be read" if ever is None else
+        " (SQLite's count of the rows ever put in it is 0)")
         + ". It keeps only what still waits: it says nothing of the transfers done")

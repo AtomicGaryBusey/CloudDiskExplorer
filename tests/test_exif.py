@@ -441,6 +441,10 @@ def test_a_copy_that_kept_its_sources_time_is_told():
                 (exif.Photo(datetime_original="junk"), created, modified),
                 (photo, _ns("2021-05-05T00:00:00"), _ns("2021-04-30T15:15:36"))):      # a day off is no zone's offset
         assert exif.kept_time(*bad) is None, bad
+    for wild in (str(1 << 70), 1e30, "junk", 1 << 90):           # an index time outside 64 bits comes back so
+        assert exif.kept_time(photo, created, wild) is None
+        assert exif.kept_time(photo, str(1 << 80), wild) is None
+    assert exif.kept_time(photo, "junk", modified) is None and exif.kept_time(photo, str(1 << 70), modified)
 
 
 def test_the_command_lists_copies_and_the_phones_it_knows(tmp_path, monkeypatch):
@@ -465,7 +469,12 @@ def test_the_command_lists_copies_and_the_phones_it_knows(tmp_path, monkeypatch)
     assert rows["/DCIM/a.jpg"]["copied"].startswith("2024-05-02T00:00:00") and rows["/DCIM/a.jpg"]["copied_basis"]
     assert (rows["/DCIM/b.jpg"]["copied"], rows["/DCIM/b.jpg"]["copied_basis"], copies) == (None, None, 1)
     assert "1 of them were modified at an odd second" in note and "LG Q7 (serial S1)" in note and "STICK" not in note
-    assert "names no MTP device" in run(lambda *a: [])[2]
+    read = {"software": "/Windows/System32/config/SOFTWARE", "portable_devices": []}
+    assert "This volume's registry names no MTP device" in run(lambda *a: [read])[2]
+    for unread in ([], [{"error": "damaged"}], [read, {"error": "damaged"}], [read | {"software_error": "damaged"}],
+                   [{"software": None}]):                     # said only of a registry read whole
+        note = run(lambda *a, unread=unread: unread)[2]
+        assert "names no MTP device" not in note and "MTP devices are not known" in note, unread
     assert "MTP devices were not read: broken" in run(lambda *a: (_ for _ in ()).throw(ValueError("broken")))[2]
     session.volume.fs_type = "exfat"                    # its times are another clock's: nothing is said of them
     assert run(lambda *a: [])[1:] == (0, "")

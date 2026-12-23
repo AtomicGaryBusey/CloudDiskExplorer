@@ -1906,8 +1906,9 @@ recent server 192.168.1.20:21 (FTP, user kali, the password asked for), and a co
 Its `queue` is what still waited to be transferred (queue.sqlite3): `transfers`, each with `host`, `port`, `protocol`,
 `user`, `password_stored`, `source_file`, `target_file`, `local_path`, `remote_path`, `size`, `errors` and `flags` (as
 written: which way a file goes is in them, not decoded), `count`, and `said`, the same in words. An empty queue is said
-too, with whether it ever held one: `ever` is SQLite's own count of the rows its table was given. It says nothing of the
-transfers done. On the Windows 10 image the queue is empty and never held any.
+too: `ever` is SQLite's own count of the rows its table was given, null where there is none, as where no row ever was
+(such a count can be deleted). `whole` is false where the table could not be read to its end: then nothing is said to be
+empty. A queue says nothing of the transfers done. On the Windows 10 image it is empty, with no such count.
 
 From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
 for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
@@ -2073,7 +2074,8 @@ offset, `{b41f7a44-0000-0000-0000-300300000000}`: `volume_guid_is` says so, and 
 Cheap devices share serial numbers, so a serial alone does not name a device where several have it. A record that names
 one is matched by its class too (vendor, product and revision; `usbstor`), and gives its key as `device_key`. A record
 nothing tells apart has no `device_key`: `device_candidates` lists the key of each device it may be, and a note names the
-devices that share a serial. The USB IDs (`vid`, `pid`) are those of the `Enum\USB` key with the device's serial; where
+devices that share a serial. At most 8 are listed in this and in `candidates` and `usb_candidates`, and
+`device_candidates_more`, `candidates_more` and `usb_candidates_more` count the rest. The USB IDs (`vid`, `pid`) are those of the `Enum\USB` key with the device's serial; where
 several have it, the one with the device's `ContainerID`, which Windows 7 and later give to every key of one device, and
 where that does not tell either, `usb_candidates` lists them. A `MountedDevices` value cdexp cannot decode (kind `unknown`) is never
 taken for another value's volume.
@@ -4341,7 +4343,8 @@ given, whatever its host. Look at them too before a conclusion: a click on an ad
 Data Leakage PC it leaves out 37 of 618 rows.
 A Tor Browser folder (`Tor Browser/Browser/TorBrowser/Data`) is said in a note and in `summary.tor_browsers` whether or
 not it has a history: `started` is true where its profile or Tor's data folder has a file they write as they start
-(`written_at_start`), false where none is there, live or deleted, and null where only deleted ones are. Tor Browser
+(`written_at_start`), false where none is there, live or deleted, and null where only deleted ones are or not all of it
+was looked at (5,000 entries). Folders named `Data` that differ only in case are read together (`data_folders`). Tor Browser
 keeps no history unless set to, so an empty one says nothing of its use. On the Africa DFIR 2021 Windows 10 desktop it was
 installed and its profile never used, which agrees with `launched`: Windows recorded no run of its `firefox.exe`. macOS'
 `TorBrowser-Data` folder is not looked for.

@@ -4421,6 +4421,10 @@ def cmd_system(args):
                    annotate=anchor_guest_clock)
 
 
+def _and_more(count: int | None) -> str:
+    return f" and {count} more" if count else ""
+
+
 def usb_lines(finding: dict) -> list[str]:
     """A `usb` finding as text lines."""
     lines = _hive_header(finding)
@@ -4430,7 +4434,7 @@ def usb_lines(finding: dict) -> list[str]:
     for d in finding["devices"]:
         name = " ".join(_printable(p) for p in (d["vendor"], d["product"], d["revision"]) if p) or _printable(d["class"])
         ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else f", USB one of {', '.join(d['usb_candidates'])}" \
-            if d.get("usb_candidates") else ""
+            f"{_and_more(d.get('usb_candidates_more'))}" if d.get("usb_candidates") else ""
         serial = _printable(d["serial"]) + ("" if d["serial_from_device"] else " (made by Windows: the device has none)")
         lines.append(f"  {name}  serial {serial}{ids}")
         if d["friendly_name"]:
@@ -4450,7 +4454,7 @@ def usb_lines(finding: dict) -> list[str]:
     def which(record):
         """What to say of a record whose serial number does not tell which listed device it means."""
         keys = record.get("device_candidates") or ()
-        return f"  [{len(keys)} listed device(s) have this serial: which it was is not known]" \
+        return f"  [{len(keys) + (record.get('device_candidates_more') or 0)} listed device(s) have this serial: which it was is not known]" \
             if record.get("device_serial") and keys else ""
 
     for m in finding["mounted"]:
@@ -4461,7 +4465,7 @@ def usb_lines(finding: dict) -> list[str]:
         lines.append(f"mounted:         {_printable(m['name'])} = {what}")
         if m.get("tied_by"):
             tied = m.get("device_serial") or ("one of " if len(m.get("candidates") or ()) > 1 else "") + ", ".join(
-                m.get("candidates") or ()) or ("this disk" if m.get("this_disk_volume") is not None else "-")
+                m.get("candidates") or ()) + _and_more(m.get("candidates_more")) or ("this disk" if m.get("this_disk_volume") is not None else "-")
             lines.append(f"  device:        {_printable(tied)} ({_printable(m['tied_by'])}){which(m)}")
     for v in finding["volume_names"]:
         lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
@@ -4469,7 +4473,8 @@ def usb_lines(finding: dict) -> list[str]:
         if v.get("device_serial"):
             lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])}){which(v)}")
         elif v.get("candidates"):
-            lines.append(f"  device:        {'one of' if len(v['candidates']) > 1 else 'perhaps'} {', '.join(_printable(c) for c in v['candidates'])}")
+            lines.append(f"  device:        {'one of' if len(v['candidates']) > 1 else 'perhaps'} {', '.join(_printable(c) for c in v['candidates'])}"
+                         + _and_more(v.get("candidates_more")))
         if not v.get("device_serial") and v.get("unpaired"):
             lines.append(f"  not paired:    {_printable(v['unpaired'])}")
         if not v.get("device_serial") and v.get("would_decide"):

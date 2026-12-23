@@ -64,6 +64,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from .bounded import Distinct
+
 SQLITE_MAGIC = b"SQLite format 3\x00"
 ESE_MAGIC = b"\xef\xcd\xab\x89"     # ulMagic, at offset 4 of an ESE database's header
 MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read into memory
@@ -164,20 +166,30 @@ def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
         path = row["path"]
         if (under is not None and not under(path)) or any(f["path"] == path for f in found):
             continue
-        data = next((c for c in index.children(path) if c["kind"] == "dir" and c["name"].lower() == "data"), None)
-        if data is None:
+        # every folder of that name: one beside "Data" that differs only in case, as a case-sensitive folder can hold,
+        # must not stand in for the one used. All of them, and the search for them, share one budget
+        folders, looked = Distinct(MAX_TOR), 0
+        for child in index.children(path):
+            looked += 1
+            if looked > MAX_TOR_ENTRIES:
+                break
+            if child["kind"] == "dir" and child["name"].lower() == "data":
+                folders.add(child["path"])
+        if not len(folders):
             continue
         if len(found) >= MAX_TOR:
             return found, True
-        started, gone, looked = set(), set(), 0
-        for entry in index.walk(data["path"]):
+        started, gone = set(), set()
+        for entry in (e for folder in folders for e in index.walk(folder)):
             looked += 1
             if looked > MAX_TOR_ENTRIES:
                 break
             if entry["kind"] == "file" and entry["name"].lower() in TOR_STARTED:
                 (gone if entry["deleted"] else started).add(entry["name"].lower())
-        found.append({"path": path, "deleted": bool(row["deleted"]), "user": user_of(path), "created": iso_ns(row["btime"]),
-                      "started": True if started else None if gone or looked > MAX_TOR_ENTRIES else False,
+        found.append({"path": path, "deleted": bool(row["deleted"]), "user": user_of(path), "created": iso_ns(index_ns(row["btime"])),
+                      "data_folders": len(folders) + folders.dropped,
+                      "started": True if started else
+                      None if gone or looked > MAX_TOR_ENTRIES or folders.dropped else False,
                       "written_at_start": sorted(started), "written_at_start_deleted": sorted(gone),
                       "history": "places.sqlite" in started})
     return found, False
@@ -186,7 +198,8 @@ def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
 def tor_said(tor: dict) -> str:
     """One tor_browsers entry in words."""
     where = f"Tor Browser at {tor['path']}" + (" (deleted)" if tor["deleted"] else "") \
-        + (f", created {tor['created']}" if tor["created"] else "")
+        + (f", created {tor['created']}" if tor["created"] else "") \
+        + (f", with {tor['data_folders']} folders named Data, by case, read together" if tor["data_folders"] > 1 else "")
     if tor["started"]:
         return (f"{where}: started at least once ({', '.join(tor['written_at_start'])} written). It keeps no history "
                 f"unless set to, so " + ("few visits in its database say" if tor["history"] else "having no history database says")
@@ -260,6 +273,15 @@ def iso_ns(ns: int | None) -> str | None:
     except (OverflowError, OSError, ValueError):
         return None
     return when.strftime("%Y-%m-%dT%H:%M:%S") + f".{rest // 1000:06d}Z"
+
+
+def index_ns(value) -> int | None:
+    """An index time as int ns since 1970: one outside 64 bits is kept as decimal text, or comes back a float. None for
+    what is no number."""
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def transition_name(value) -> str | None:
@@ -453,11 +475,18 @@ AD_DOMAINS = frozenset((
     "betrad.com", "trc.taboola.com", "ad.turn.com", "cdn.turn.com"))
 
 
+AD_LABELS = max(name.count(".") + 1 for name in AD_DOMAINS)
+MAX_HOST = 253                  # characters of a DNS name: a longer host is none
+
+
 def ad_domain(host: str | None) -> str | None:
     """The AD_DOMAINS entry `host` is, or is under: by whole labels, so notdoubleclick.net and doubleclick.net.example.org
-    are neither."""
-    labels = (host or "").lower().rstrip(".").split(".")
-    return next((name for n in range(len(labels) - 1) if (name := ".".join(labels[n:])) in AD_DOMAINS), None)
+    are neither. Only its last few labels are looked at, as many as the longest entry has."""
+    host = (host or "").rstrip(".")
+    if len(host) > MAX_HOST:
+        return None
+    labels = host.lower().rsplit(".", AD_LABELS)[-AD_LABELS:]
+    return next((name for n in range(len(labels)) if (name := ".".join(labels[n:])) in AD_DOMAINS), None)
 
 
 def host_of(url: str | None) -> str | None:

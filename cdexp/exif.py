@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import seeking
-from .browsers import iso_ns
+from .browsers import index_ns, iso_ns
 
 MAX_EXIF_READ = 16 << 20       # bytes of one file ExifRead may read: EXIF sits near the start (a JPEG's APP1 is < 64 KiB)
 MAX_EXIF_TEXT = 256            # characters kept of a make, model, software or datum string
@@ -139,6 +139,7 @@ def kept_time(photo: Photo, created_ns: int | None, modified_ns: int | None) -> 
     taken, each modified at a whole second, that in which the camera wrote it, on the camera's local clock, though NTFS
     keeps UTC to 100 ns. So all three are asked for: created later, a whole second, and the camera's own time a
     multiple of 15 minutes away (a zone's offset), to within COPY_SECONDS."""
+    created_ns, modified_ns = index_ns(created_ns), index_ns(modified_ns)
     if created_ns is None or modified_ns is None or modified_ns % 10**9 or created_ns <= modified_ns:
         return None
     seconds = modified_ns // 10**9

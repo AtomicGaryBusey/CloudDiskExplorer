@@ -163,7 +163,7 @@ def _usb_volume_matcher(session, problems: list):
                     x for x in (device.get("vendor"), device.get("product")) if x))
                 text += f"; device {v['device_serial']}" + (f" ({name})" if name else "")
                 if v.get("device_candidates"):
-                    text += (f" ({len(v['device_candidates'])} listed device(s) have this serial: which it was is not "
+                    text += (f" ({len(v['device_candidates']) + (v.get('device_candidates_more') or 0)} listed device(s) have this serial: which it was is not "
                              f"known)")
                 text += f", paired by {v['paired_by']}" if v.get("paired_by") else ""
                 if mine:            # both said: a USB volume can carry any serial, the examined one's too

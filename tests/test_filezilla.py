@@ -2,6 +2,7 @@
 The MCP server's round r1219: on the Windows 10 image FileZilla's server and folders were read by hand. The shapes here
 are those of FileZilla 3.53.1's files on that image (its recentservers.xml and filezilla.xml's Tab data)."""
 
+import json
 import sqlite3
 import types
 
@@ -102,8 +103,8 @@ def _queue(tmp_path, *files, name="q.sqlite3"):
 def test_an_empty_queue_is_said(tmp_path):
     """The MCP server's round r1224: FileZilla's queue was empty on the Windows 10 image, and nothing said so."""
     never = filezilla.queue(_queue(tmp_path).read_bytes())
-    assert (never["transfers"], never["count"], never["ever"]) == ([], 0, 0)
-    assert filezilla.queue_said(never).startswith("empty: no transfer waiting, and none was ever put in this file")
+    assert (never["transfers"], never["count"], never["ever"]) == ([], 0, None)
+    assert filezilla.queue_said(never).startswith("empty: no transfer waiting. SQLite has no count of the rows ever put in it")
     db = _queue(tmp_path, "a.txt", "b.txt", name="done.sqlite3")
     con = sqlite3.connect(db)
     con.execute("DELETE FROM files")
@@ -152,3 +153,58 @@ def test_network_says_what_the_queue_holds(tmp_path, monkeypatch):
     assert f"note: {folder}/queue.sqlite3: not read" in shown()
     del files[f"{folder}/queue.sqlite3"]
     assert "no queue.sqlite3 here: whether transfers were waiting is not known" in shown()
+
+
+def _changed(tmp_path, name, *statements) -> bytes:
+    db = _queue(tmp_path, "a.txt", "b.txt", name=name)
+    con = sqlite3.connect(db)
+    for statement in statements:
+        con.execute(statement)
+    con.commit()
+    con.close()
+    return db.read_bytes()
+
+
+def test_a_crafted_row_does_not_break_the_queue(tmp_path):
+    """The commit review of the queue: a BLOB for a size broke the JSON, and one bad path lost every row."""
+    found = filezilla.queue(_changed(tmp_path, "blob", "UPDATE files SET size = x'00ff', flags = 'x', error_count = 1.5 "
+                                                      "WHERE source_file = 'a.txt'"))
+    json.dumps(found)
+    first, second = found["transfers"]
+    assert (first["size"], first["flags"], first["errors"]) == (None, None, None) and second["size"] == 1234
+    assert any("not a whole number" in n for n in found["notes"])
+    two = chr(0xB2)                                                    # a digit to isdigit, not to int
+    assert filezilla.remote_path(f"1 0 {two} ab") is None
+    found = filezilla.queue(_changed(tmp_path, "path", f"UPDATE remote_paths SET path = '1 0 {two} ab'"))
+    assert found["count"] == 2 and {(t["remote_path"], t["remote_path_raw"]) for t in found["transfers"]} == {
+        (None, f"1 0 {two} ab")}
+
+
+def test_a_row_that_fails_keeps_its_raw_values(tmp_path, monkeypatch):
+    monkeypatch.setattr(filezilla, "remote_path", lambda text: 1 // 0)
+    found = filezilla.queue(_queue(tmp_path, "a.txt", "b.txt").read_bytes())
+    assert [(t["source_file"], t["remote_path"], t["remote_path_raw"]) for t in found["transfers"]] == [
+        ("a.txt", None, "1 0 4 home 4 kali"), ("b.txt", None, "1 0 4 home 4 kali")]
+    assert any("2 remote path(s) not decoded" in n for n in found["notes"])
+
+
+def test_a_queue_not_read_whole_is_not_called_empty(tmp_path, monkeypatch):
+    from cdexp import browsers
+
+    data = _queue(tmp_path).read_bytes()
+    rows = browsers._rows
+    for broken in ("files", "sqlite_sequence"):
+        def damaged(db, name, notes, broken=broken):
+            if name == broken:
+                notes.append(f"table {name}: damaged after 0 row(s) (x)")
+                return []
+            return rows(db, name, notes)
+        monkeypatch.setattr(browsers, "_rows", damaged)
+        found = filezilla.queue(data)
+        said = filezilla.queue_said(found)
+        assert found["ever"] is None and said.startswith("not read whole" if broken == "files" else "empty"), said
+        assert any("damaged" in n for n in found["notes"])
+    assert "the count of the rows ever put in it could not be read" in said
+    monkeypatch.setattr(browsers, "_rows", rows)
+    found = filezilla.queue(_changed(tmp_path, "seq", "DELETE FROM files", "DELETE FROM sqlite_sequence"))
+    assert found["ever"] is None and "no count of the rows ever put in it" in filezilla.queue_said(found)

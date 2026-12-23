@@ -20,15 +20,19 @@ def _mtp_devices(session) -> str:
 
     named = Distinct(8)
     try:
-        for finding in winsys.find_usb(session.volume, session.disk, session.index):
+        found = winsys.find_usb(session.volume, session.disk, session.index)
+        for finding in found:
             for p in finding.get("portable_devices") or ():
                 if p.get("kind") == "device (MTP)":
                     named.add(f"{cli._printable(p.get('friendly_name') or '?')} (serial "
                               f"{cli._printable(p.get('device_serial') or '?')})")
     except Exception as exc:
         return f". The registry's MTP devices were not read: {cli._printable(str(exc))[:200]}"
+    unread = [f for f in found if f.get("error") or f.get("software_error") or not f.get("software")]
     if not len(named):
-        return ". This volume's registry names no MTP device"
+        return (". This volume's registry names no MTP device" if found and not unread else
+                ". This volume's MTP devices are not known: " + ("a SYSTEM or SOFTWARE hive was not read" if found else
+                                                                 "no Windows registry was found on it"))
     return (f". MTP devices this volume's Windows knew: {named.said()}; `shellbags` has the folders of one that were "
             f"opened, and when")
 

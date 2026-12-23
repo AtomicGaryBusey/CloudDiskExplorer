@@ -594,11 +594,11 @@ def test_a_record_that_names_no_device_there_names_the_candidates():
     keys = [d["key"] for d in found["devices"]]
     look = usb.Named(found["devices"])
     assert look.find("disk&ven_sandisk&prod_cruzer_fit&rev_2.01\\4c530012550531106501&0", "4C530012550531106501") == (
-        keys[0], [])
-    assert look.find("Disk&Ven_Other\\4C530012550531106501&0", "4C530012550531106501") == (None, [keys[0]])
-    assert look.find(None, "4C530012550531106501") == (keys[0], []) and look.find(None, None) == (None, [])
+        keys[0], [], 0)
+    assert look.find("Disk&Ven_Other\\4C530012550531106501&0", "4C530012550531106501") == (None, [keys[0]], 0)
+    assert look.find(None, "4C530012550531106501") == (keys[0], [], 0) and look.find(None, None) == (None, [], 0)
     twice = usb.Named(found["devices"] + [dict(found["devices"][0], key="other", **{"class": "c"})])
-    assert twice.find(None, "4C530012550531106501") == (None, [keys[0], "other"])
+    assert twice.find(None, "4C530012550531106501") == (None, [keys[0], "other"], 0)
 
 
 def test_ties_keep_devices_with_one_serial_apart():
@@ -631,3 +631,53 @@ def test_values_that_say_nothing_are_not_one_volume():
     found = usb.summary(system, None, [("u", ntuser)], None)
     assert [m["kind"] for m in found["mounted"]] == ["unknown", "unknown"]
     assert found["mount_points"][0]["drive_letter"] is None
+
+
+def test_a_device_not_listed_keeps_its_own_identity():
+    """The commit reviews of the pairing: volumes of two devices whose keys are gone shared one identity, None, and a disk
+    both were mounted from was tied to the first."""
+    paired = [_volume("X", 1, serial=s) | {"volume_guid": "{a}", "paired_by": "label"} for s in ("GONE1", "GONE2")]
+    mounted = [_mbr("0badf00d", 1, guid="{a}")]
+    assert _tie(mounted, names=paired) == [(None, ["GONE1", "GONE2"])]
+    mounted = [_mbr("0badf00d", 1, guid="{a}")]
+    assert _tie(mounted, names=paired[:1]) == [("GONE1", [])] and mounted[0]["device_key"] is None
+
+
+def test_a_candidate_is_never_made_the_device():
+    """A volume whose record gives a serial, but another name than the one device listed with it: that device stays a
+    candidate, and ties nothing by elimination either."""
+    paired = _volume("X", 1, serial="S") | {"volume_guid": "{a}", "paired_by": "label", "device_key": None,
+                                            "device_candidates": ["k-S"]}
+    mounted = [_mbr("0badf00d", 1, guid="{a}"), _mbr("2", 1)]
+    assert _tie(mounted, [_device("S"), _device("C")], names=[paired]) == [(None, ["S"]), (None, [])]
+    assert (mounted[0]["device_key"], mounted[0]["device_candidates"]) == (None, ["k-S"])
+
+
+def test_candidates_are_a_few_and_a_count():
+    many = [_device("S", key_written=1000 * S) | {"key": f"USBSTOR\\c{n:03}\\S&0"} for n in range(60)]
+    look = usb.Named(many)
+    record = {"device_serial": "S"}
+    look.name(record)
+    assert record["device_key"] is None and len(record["device_candidates"]) == usb.MAX_CANDIDATES
+    assert record["device_candidates_more"] == 60 - usb.MAX_CANDIDATES
+    one = [_mbr("0badf00d", 1, guid="{a}")]
+    _tie(one, many, [("{a}", 1000 * S)])
+    assert (len(one[0]["device_candidates"]), one[0]["device_candidates_more"]) == (usb.MAX_CANDIDATES,
+                                                                                    60 - usb.MAX_CANDIDATES)
+    names = [_volume("X", 1000 * S)]
+    usb.pair_volumes(names, [dict(d, serial=f"S{n}", first_installed=1000 * S) for n, d in enumerate(many)], [], [], [])
+    assert len(names[0]["candidates"]) == len(names[0]["device_candidates"]) == usb.MAX_CANDIDATES
+    assert names[0]["candidates_more"] == names[0]["device_candidates_more"] == 60 - usb.MAX_CANDIDATES
+    system = hw.Key("SYSTEM")
+    system.key("Select").value("Current", hw.REG_DWORD, 1)
+    enum = system.key("ControlSet001").key("Enum")
+    storage, nodes = enum.key("USBSTOR"), enum.key("USB")
+    for n in range(30):
+        storage.key(f"Disk&Ven_A{n}").key("0123456789&0")
+        nodes.key(f"VID_{n:04X}&PID_0001").key("0123456789")
+    found = usb.summary(registry.open_hive(hw.hive(system))[0], None, [], None)
+    for d in found["devices"]:
+        assert (len(d["usb_candidates"]), d["usb_candidates_more"]) == (usb.MAX_CANDIDATES, 30 - usb.MAX_CANDIDATES)
+    text = "\n".join(cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
+                                                                               "applied": 0, "notes": []}, **found}))
+    assert ":0001 and 22 more" in text

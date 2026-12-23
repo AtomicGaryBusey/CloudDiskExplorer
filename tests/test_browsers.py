@@ -1367,3 +1367,43 @@ def test_no_ad_hosts_is_an_option_of_both():
     assert analysis.Analyses._options("browser-history", {}).no_ad_hosts is False
     with pytest.raises(ApiError):
         analysis.Analyses._options("browser-history", {"no_ad_hosts": "yes"})
+
+
+def test_a_time_past_64_bits_does_not_end_the_history(tmp_path, monkeypatch):
+    """The commit review of the Tor Browser note: the index keeps such a time as text, and iso_ns raised on it."""
+    make_chrome(tmp_path / "History")
+    contents = {f"{TOR}/Data/Tor/torrc": b"", CHROME: (tmp_path / "History").read_bytes()}
+    session = _session(tmp_path, monkeypatch, contents)
+    for value in (str(1 << 70), 1e30, "junk"):
+        session.index.db.execute("UPDATE entries SET btime = ? WHERE name = 'TorBrowser'", (value,))
+        result = ops.run_browser_history(session, _opts(), lambda m: None)
+        assert len(list(result.rows)) == 5 and result.summary["tor_browsers"][0]["started"] is False, value
+    monkeypatch.setattr(browsers, "tor_browsers", lambda *a: (_ for _ in ()).throw(ValueError("crafted")))
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert len(list(result.rows)) == 5 and any("Tor Browser folders were not looked for: " in n for n in result.notes)
+
+
+def test_a_second_data_folder_hides_no_use_of_tor(tmp_path, monkeypatch):
+    """A folder "DATA" beside "Data", which a case-sensitive folder can hold: the first was the only one walked."""
+    for n, (empty, used) in enumerate((("DATA", "Data"), ("Data", "data"))):
+        extra = {f"{TOR}/{empty}/x": b"", f"{TOR}/{used}/Tor/state": b"x"}
+        _, (tor,), (note,) = _tor(tmp_path, monkeypatch, extra, f"twice{n}")
+        assert tor["started"] is True and tor["data_folders"] == 2 and "2 folders named Data" in note
+
+
+def test_a_host_of_many_labels_costs_no_more():
+    """The commit review of --no-ad-hosts: every suffix of the host was joined, quadratic in its labels."""
+    class Counted(frozenset):
+        asked = 0
+
+        def __contains__(self, item):
+            Counted.asked += 1
+            return super().__contains__(item)
+    counted = Counted(browsers.AD_DOMAINS)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(browsers, "AD_DOMAINS", counted)
+        assert browsers.ad_domain("a." * 100 + "doubleclick.net") == "doubleclick.net"
+        assert browsers.ad_domain("a." * 100 + "example.org") is None and Counted.asked <= 6
+        asked = Counted.asked
+        assert browsers.ad_domain("a." * 5000 + "doubleclick.net") is None and Counted.asked == asked   # no DNS name
+    assert browsers.ad_domain("x." * 119 + "doubleclick.net") == "doubleclick.net"                      # 253 characters

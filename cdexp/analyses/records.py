@@ -885,8 +885,12 @@ def run_browser_history(session, opts, log) -> Result:
                 continue
             found.setdefault(row["path"], row)
     named = [p.strip("/").casefold() for p in opts.path or ()]
-    tors, more_tors = browsers.tor_browsers(index, None if not named else lambda path: any(
-        not n or (path.strip("/").casefold() + "/").startswith(n + "/") for n in named))
+    tors, more_tors, tor_error = [], False, None
+    try:
+        tors, more_tors = browsers.tor_browsers(index, None if not named else lambda path: any(
+            not n or (path.strip("/").casefold() + "/").startswith(n + "/") for n in named))
+    except Exception as exc:            # what they say is an extra: the histories are read whatever it does
+        tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(str(exc))[:200]}"
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
 
@@ -1192,6 +1196,8 @@ def run_browser_history(session, opts, log) -> Result:
                                 f"names that file or container. Keep the rows with no same_as to count each visit once"
                                 + (f"; visits_once: {merged['copies_out']} of them left out" if visits_once else
                                    " (visits_once leaves them out)"))
+        if tor_error:
+            result.notes.append(tor_error)
         if tors:
             result.summary["tor_browsers"] = tors
             result.notes.extend(cli._printable(browsers.tor_said(t)) for t in tors)
