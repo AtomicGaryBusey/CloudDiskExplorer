@@ -524,6 +524,9 @@ cdexp info winsrv              # [0] udf ... [0:iso9660] iso9660 ...   (a Window
 cdexp ls ubuntu -v iso:joliet /
 ```
 
+A file that runs past the end of the image (a disc copied only in part) keeps the size its record states, is
+counted when the volume is indexed, and is refused when read.
+
 UDF covers File and Extended File Entries, small files stored inside their entry, fragmented and sparse
 files, deleted file identifiers (listed as deleted), the metadata partition of UDF 2.50+, and the
 virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs, and the sparable partitions of rewritable

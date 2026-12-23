@@ -87,6 +87,11 @@ QNX_READER = "1"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
 # when each name was put in its folder; 2: APFS times before 1970.
 APPLE_READER = "2"
+# ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
+# short keep their size.
+OPTICAL_READER = "1"
+# Archives indexed by this version of archive/. 1: the size and contents of a hard link (rebuilt only where one is).
+ARCHIVE_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
 UNIX_READER = "2"
@@ -195,7 +200,8 @@ class Index:
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
                                     "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'apple_reader')"))
+                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'apple_reader', "
+                                    "'optical_reader', 'archive_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -209,7 +215,12 @@ class Index:
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
         if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
-            return False   # an earlier reader left out Finder information, or read 1969 as 2554: built again (HFS+ and APFS volumes only)
+            return False   # no Finder information, or 1969 read as 2554: built again (HFS+ and APFS volumes only)
+        if meta.get("fs_type") == "iso9660" and meta.get("optical_reader") != OPTICAL_READER:
+            return False   # a cut image's files listed at the size left of them: built again (these discs only)
+        if meta.get("fs_type") == "archive" and meta.get("archive_reader") != ARCHIVE_READER and self.db.execute(
+                "SELECT 1 FROM entries WHERE link IS NOT NULL AND kind = 'file' LIMIT 1").fetchone():
+            return False   # a hard link given another copy's size: built again (archives with hard links only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
@@ -414,6 +425,8 @@ class Index:
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
         info["apple_reader"] = APPLE_READER
+        info["optical_reader"] = OPTICAL_READER
+        info["archive_reader"] = ARCHIVE_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 
