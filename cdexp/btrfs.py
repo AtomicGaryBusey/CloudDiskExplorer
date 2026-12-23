@@ -202,6 +202,13 @@ class BtrfsError(Exception):
 
 
 @dataclass
+class _NoSubvolume:
+    """What a folder's entry leads to when its subvolume does not open."""
+    oid: int
+    why: str
+
+
+@dataclass
 class Entry:
     path: str
     name: str
@@ -421,14 +428,29 @@ class BtrfsFS:
         to it. False once MAX_ENTRIES is passed."""
         while stack:
             parent_path, node, depth, deleted = stack.pop()
+            children: list = []
             try:
-                children = list(node.iterdir())
-            except _READ_ERRORS as exc:
+                children.extend(self._children(node))
+            except _READ_ERRORS as exc:         # those before the damage are listed
                 self.unreadable[parent_path or "/"] = str(exc)
-                self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
-                continue
+                self.problems.append(f"{parent_path or '/'}: not listed{' whole' if children else ''} ({exc})")
             for name, child in children:
                 if name in (".", ".."):
+                    continue
+                if isinstance(child, _NoSubvolume):
+                    # Linux shows an empty folder for a subvolume that is gone (a snapshot keeps the entries of those
+                    # nested in its source). One that should be there and does not open is said.
+                    text = escape_component(name)
+                    path = f"{parent_path}/{text}"
+                    if self._holds(node, name, child.oid):
+                        self.unreadable[path] = child.why
+                        self.problems.append(f"{path}: subvolume {child.oid} not listed ({child.why})")
+                    self._ref += 1
+                    out.append(entry := Entry(path, text, "dir", 0, self._ref, deleted=deleted))
+                    self._by_ref[self._ref] = entry
+                    if self._ref > MAX_ENTRIES:
+                        self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+                        return False
                     continue
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
@@ -474,6 +496,29 @@ class BtrfsFS:
                         walked.add(key)
                         stack.append((path, child, depth + 1, deleted_here))
         return True
+
+    def _children(self, node):
+        """A folder's entries (name, inode), as INode.iterdir gives them, but for a subvolume that does not open: a
+        _NoSubvolume, where dissect.btrfs raised and the folder's other entries were lost with it."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        subvolume = getattr(node, "subvolume", None)
+        if subvolume is None or not node.is_dir():
+            yield from node.iterdir()
+            return
+        for _, data in subvolume.tree.cursor().iter(node.inum, c_btrfs.BTRFS_DIR_INDEX_KEY, 2, ignore_offset=True):
+            item = c_btrfs.btrfs_dir_item(data)
+            name, oid = item.name.decode(errors="surrogateescape"), item.location.objectid
+            if item.location.type == c_btrfs.BTRFS_INODE_ITEM_KEY:
+                yield name, subvolume.inode(oid, item.type, node)
+            elif item.location.type == c_btrfs.BTRFS_ROOT_ITEM_KEY:
+                try:
+                    child = self.fs.open_subvolume(oid, node).root
+                except _READ_ERRORS as exc:
+                    child = _NoSubvolume(oid, str(exc))
+                yield name, child
+            else:
+                raise NotImplementedError(f"an entry of an unknown type ({item.location.type}): {name!r}")
 
     def _holds(self, node, name: str, oid: int) -> bool:
         """Whether subvolume `oid` is in the folder `node` under `name`, by the root tree's ROOT_REF, as Linux asks

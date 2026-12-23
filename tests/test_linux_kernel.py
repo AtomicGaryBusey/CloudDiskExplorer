@@ -394,3 +394,32 @@ def test_btrfs_compressed_extent_cut_short_is_refused():
     assert decode_extent(data.ljust(4096, b"\0"), 2, 0, 4096).rstrip(b"\0") == b"y" * 20
     with pytest.raises(ValueError, match="cut short"):
         decode_extent(struct.pack("<I", 3000) + data[4:].ljust(4092, b"\0"), 2, 0, 4096)
+
+
+def test_btrfs_entry_of_a_subvolume_that_is_gone(differences):
+    """/keeps, a snapshot, still names a subvolume deleted since: Linux shows an empty folder there. The whole of
+    /keeps was not listed for it."""
+    assert [d for d in differences("btrfs") if d[1].startswith("/keeps")] == []
+
+
+def test_btrfs_subvolume_that_does_not_open_is_said(monkeypatch):
+    """/outer/nested is there by the root tree but its root cannot be read (damage): said, with the folder's others."""
+    from dissect.btrfs.btrfs import Btrfs
+
+    from cdexp.btrfs import BtrfsFS
+
+    image = lzma.decompress((FIXTURES / "kernel-btrfs.img.xz").read_bytes())
+    fs = BtrfsFS(io.BytesIO(image))
+    nested = {path: oid for oid, path in ((o, fs.subvolume_path(o)) for o, _, _ in fs.subvolume_items())}["/outer/nested"]
+    real = Btrfs.open_subvolume
+
+    def broken(self, objectid, parent=None):
+        if objectid == nested:
+            raise KeyError("no such root")
+        return real(self, objectid, parent)
+
+    monkeypatch.setattr(Btrfs, "open_subvolume", broken)
+    fs = BtrfsFS(io.BytesIO(image))
+    paths = {e.path for e in fs.entries()}
+    assert {"/outer/o.txt", "/outer/nested", "/snap/nested", "/keeps/gone"} <= paths
+    assert "/outer/nested" in fs.unreadable and not {"/outer", "/snap/nested", "/keeps/gone"} & set(fs.unreadable)
