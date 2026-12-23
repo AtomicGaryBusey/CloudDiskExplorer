@@ -593,6 +593,9 @@ class App:
             if not sep or not child or not all(folders.split("+")) or not _paths_ok(url):
                 raise ApiError(400, "parents:DIR[+DIR...]#CHILD: folders (paths or URLs) to look for a differencing "
                                     "disk's parents in, then the disk; saved name, URL or path", "bad_url")
+        elif url.startswith("raw:"):
+            if not Path(url[len("raw:"):]).expanduser().is_file():
+                raise ApiError(400, "raw:PATH: an existing local image file, read as it is", "bad_url")
         elif url.startswith("parts:"):
             pieces = url[len("parts:"):].split("+")
             if len(pieces) < 2 or not all(pieces):

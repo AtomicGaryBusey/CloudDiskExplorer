@@ -203,11 +203,13 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
     `auto`). See [A file inside another source](#a-file-inside-another-source).
 11. `parts:FIRST+SECOND[+...]`: a split archive or image, its parts in order, each a `DISK` argument. Rarely
     needed: a set is found from its first part (see [Split sets](#split-sets)).
+12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
+    to look at the container itself, or at a disk that only looks like one.
 
 #### VHD and VHDX
 
 A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
-start where the end was cut off, which `info` says) is opened as the disk inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
+start where the end was cut off and the header and block table it leads to are whole, which `info` says) is opened as the disk inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
 written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
 the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
 

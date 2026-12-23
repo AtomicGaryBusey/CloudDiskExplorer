@@ -39,7 +39,7 @@ def test_a_dynamic_vhd_cut_short_is_still_read_as_one(tmp_path):
     disk.close()
     disk = _open(tmp_path, whole[:-600 * 1024])
     assert isinstance(disk, vhd.VhdDisk) and disk.size == 4 * MB
-    assert "no footer at the end of the file" in disk.describe()
+    assert "the end of the file holds no footer" in disk.describe() and "raw:PATH" in disk.describe()
     assert disk.read(2 * MB) == b"\x11" * (2 * MB)
     disk.seek(4 * MB - 512)
     with pytest.raises(vhd.VhdReadError, match="short read"):
@@ -51,22 +51,71 @@ def test_a_vhd_footer_that_fails_its_checksum_gives_way_to_its_copy(tmp_path):
     whole = _stored_vhd()
     whole[-512 + 48 + 5] ^= 0x10                    # the size, in the footer at the end alone
     disk = _open(tmp_path, whole)
-    assert disk.size == 4 * MB and "fails its checksum: read from the copy at its start" in disk.describe()
+    assert disk.size == 4 * MB and "the footer at the end fails its checksum: opened as a VHD by the copy" in disk.describe()
     disk.close()
     disk.close()
 
 
-def test_a_raw_disk_that_starts_with_the_word_conectix_stays_raw(tmp_path):
-    for edit in ("checksum", "fixed"):
-        start = bytearray(_stored_vhd()[:512])
-        if edit == "fixed":
-            start[60:64] = struct.pack(">I", 2)
-            _vhd_checksum(start, 64)
-        else:
-            start[100] ^= 1
-        disk = _open(tmp_path, bytes(start) + bytes(MB))
-        assert disk.size == MB + 512 and not isinstance(disk, vhd.VhdDisk)
-        disk.close()
+def _edited(name) -> bytes:
+    """A cut dynamic VHD (whose start copy is therefore all there is) with one thing about the start wrong."""
+    image = _stored_vhd()[:-600 * 1024]
+    if name == "footer checksum":
+        image[84] ^= 1
+    elif name == "fixed":
+        image[60:64] = struct.pack(">I", 2)
+    elif name == "a partition table":               # the 55 AA of an MBR, and an entry
+        image[446:462], image[510:512] = b"\0\0\0\0\x83\0\0\0" + struct.pack("<II", 8, 100), b"\x55\xaa"
+    elif name == "header offset":
+        struct.pack_into(">Q", image, 16, 1 << 40)
+    elif name == "header signature":
+        image[512] ^= 1
+        _vhd_checksum(memoryview(image)[512:1536], 36)
+    elif name == "header checksum":
+        image[512 + 700] ^= 1
+    elif name in ("table past the end", "empty table"):
+        struct.pack_into(">Q" if name[0] == "t" else ">I", image, 512 + (16 if name[0] == "t" else 28),
+                         len(image) - 4 if name[0] == "t" else 0)
+        _vhd_checksum(memoryview(image)[512:1536], 36)
+    if name != "footer checksum":
+        _vhd_checksum(memoryview(image)[:512], 64)
+    return bytes(image)
+
+
+@pytest.mark.parametrize("name", ["footer checksum", "fixed", "a partition table", "header offset", "header signature",
+                                  "header checksum", "table past the end", "empty table"])
+def test_a_raw_disk_whose_first_sector_looks_like_a_footer_stays_raw(tmp_path, name):
+    """The start alone, without everything it leads to, must not hide what the disk is."""
+    image = _edited(name)
+    disk = _open(tmp_path, image)
+    assert disk.size == len(image) and not isinstance(disk, vhd.VhdDisk)
+    disk.close()
+    assert vhd.sparse_type(io.BytesIO(_edited("nothing"))) == vhd.DYNAMIC
+
+
+def test_a_cut_differencing_vhd_opens_no_file_its_start_names(tmp_path):
+    parent = dynamic_vhd(unique_id=bytes(range(16)))
+    (tmp_path / "parent.vhd").write_bytes(parent)
+    child = dynamic_vhd(parent_id=bytes(range(16)), locators=[(b"W2ru", ".\\parent.vhd")])
+    disk = _open(tmp_path, child, "child.vhd")
+    assert disk.parent is not None
+    disk.close()
+    with pytest.raises(SystemExit, match="its parent is not looked for from that; give it as chain:CHILD"):
+        _open(tmp_path, child[:-512], "child.vhd")
+    disk = cli.open_any(f"chain:{tmp_path / 'child.vhd'}+{tmp_path / 'parent.vhd'}")
+    assert disk.read(512) == bytes(512) and "the end of the file holds no footer" in disk.describe()
+    disk.close()
+
+
+def test_raw_opens_a_containers_own_bytes(tmp_path):
+    whole = bytes(_stored_vhd())
+    _open(tmp_path, whole, "d.vhd").close()
+    path = str(tmp_path / "d.vhd")
+    disk = cli.open_any("raw:" + path)
+    assert disk.size == len(whole) and disk.read(1 << 23) == whole
+    disk.close()
+    assert cli._local_identity("raw:" + path) != cli._local_identity(path)
+    with pytest.raises(SystemExit, match="raw:PATH: a local image file"):
+        cli.open_any("raw:https://example.test/d.vhd")
 
 
 # -- VHDX ---------------------------------------------------------------------------------------------------------

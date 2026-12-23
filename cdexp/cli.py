@@ -241,7 +241,7 @@ def resolve_source(name: str) -> str:
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return private.read_text(value[1:]).strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
-                        "parents:")) \
+                        "parents:", "raw:")) \
             or winpath.exists(name):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
@@ -307,6 +307,11 @@ def _open_any(source: str, keys: dict | None = None):
     differencing VHD or VHDX chain, child first) or "inner:SOURCE#[VOLUME:]PATH" (a file inside another source,
     such as a VHD in a zip). VHDX, dynamic VHD and DMG files are opened as the disk inside. `keys` are the disk's
     saved keys (load_keys): an encrypted Apple disk image needs its password there, under "image"."""
+    if source.startswith("raw:"):       # raw:PATH: the file's own bytes as the disk, whatever container they look like
+        path = resolve_source(source[len("raw:"):])
+        if not os.path.isfile(path):
+            raise SystemExit("raw:PATH: a local image file (or a saved name for one), read as it is")
+        return open_source(path, cache_dir=CACHE)
     password = _image_password(keys)
     private_key = _image_private_key(keys)
     search: list[str] = []
@@ -978,6 +983,8 @@ def _local_identity(source: str) -> str:
 
         outer, selector = split_outer(source)
         return f"inner:{_local_identity(outer)}#{selector}"
+    if source.startswith("raw:"):       # not the identity of the disk inside the same file
+        return f"raw:{_local_identity(source[len('raw:'):])}"
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
         return f"parents:{folders}#{_local_identity(child)}"
@@ -2280,8 +2287,10 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
+    elif url.startswith("raw:") and Path(url[len("raw:"):]).expanduser().is_file():
+        url = f"raw:{Path(url[len('raw:'):]).expanduser().resolve()}"
     elif not url.startswith(("http://", "https://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
-                             "parents:")):
+                             "parents:", "raw:")):
         url = str(Path(url).expanduser().resolve())
     with private.changing(_sources_file()) as sources:
         sources[args.name] = url
