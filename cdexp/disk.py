@@ -838,7 +838,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
                              SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip"))
-    from . import partsaid
+    from . import disklabel, partsaid
 
     # What the table names and is not listed yet, after the volumes that are: a number is what an index hangs on
     listed = len(partitions)
@@ -846,7 +846,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     rest = partsaid.complete(disk, partitions, copies, sector, usable, first)
     if not listed and result:
         whole = result[0]
-        whole.description += "".join(f" ({n})" for n in rest.notes)
+        label = disklabel.in_sector_0(disk, usable) if whole.description.startswith("whole disk") else None
+        whole.description += "".join(f" ({n})" for n in (*rest.notes, label) if n)
         whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
                        and not partsaid.known_at(disk, 0, usable))
     for i, part in enumerate(rest.parts, first):

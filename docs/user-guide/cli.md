@@ -315,6 +315,7 @@ The description says what is odd about one:
 | `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
 | `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
 | `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
+| `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,

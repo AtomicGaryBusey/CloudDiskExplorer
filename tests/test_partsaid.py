@@ -1,5 +1,6 @@
 """cdexp/partsaid.py and cdexp/disklabel.py: everything a partition table names is listed or named, with what is odd
-about it, and the volumes listed before keep their numbers. The tables are made here."""
+about it, and the volumes listed before keep their numbers. The tables are made here; three labels are the bytes fdisk,
+sfdisk and parted wrote."""
 
 from __future__ import annotations
 
@@ -364,3 +365,35 @@ def test_a_gpt_entry_whose_type_is_all_zeros_is_marked():
     found = _volumes(_gpt([(uuid.UUID(int=0), 40, 100, "ghost"), (LINUX, 200, 300, "ok")]))
     assert [v[:2] for v in found] == [("0", 40), ("1", 200)]
     assert found[0][3].endswith("ghost (its type is all zeros, which marks an entry unused)")
+
+
+# --- disk labels that are not read as partitions
+
+SUN = [(0, "4c696e75782063796c203820616c7420302068642032353520736563203633"), (131, "01"), (141, "08008300000082"),
+    (188, "600ddeee"), (420, "15180008"), (431, "010008000000ff003f"), (450, "a0"), (455, "030000a0"),
+    (508, "dabe12e3")]
+BSD_AT_64 = [(64, "5745568204"), (105, "02000020000000040000001000000080"), (125, "08"), (136, "100e01"),
+    (196, "57455682a0c303000020000000200000c001000040"), (224, "08"), (229, "0200000002"), (240, "08"),
+    (504, "db3b5b824b715682")]
+
+
+def _written(pieces, size: int) -> Disk:
+    raw = bytearray(size)
+    for at, data in pieces:
+        raw[at:at + len(data) // 2] = bytes.fromhex(data)
+    return Disk(bytes(raw))
+
+
+def test_a_sun_and_a_bsd_disk_label_in_sector_0_are_named_with_what_they_list():
+    """The first is sfdisk's (two partitions of 20 MiB on 64), the second parted's (64s to 511s, 512s to 1023s)."""
+    (sun,) = _volumes(_written(SUN, 64 << 20))
+    assert sun[3] == ("whole disk (a Sun disk label, which cdexp does not read as partitions, lists a at:0 (20971520 "
+                      "bytes), b at:24675840 (20971520 bytes))")
+    (bsd,) = _volumes(_written(BSD_AT_64, 1 << 20))
+    assert "a BSD disk label at byte 64, which cdexp does not read as partitions, lists a at:32768 (229376 bytes), " \
+        "b at:262144 (262144 bytes)" in bsd[3]
+    broken = bytearray(_written(SUN, 1 << 20).getvalue())
+    broken[1] ^= 1
+    (sun,) = _volumes(Disk(bytes(broken)))
+    assert "at:24675840 (20971520 bytes, past the end of the disk)" in sun[3]
+    assert "; its checksum does not match" in sun[3]

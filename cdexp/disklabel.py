@@ -1,4 +1,4 @@
-"""BSD disk labels, read for what they say.
+"""BSD and Sun disk labels, read for what they say.
 
 A BSD slice (an MBR or GPT partition of a BSD type) holds a table of its own, the disklabel, in its second sector:
 partitions a, b, d, ... whose first sectors are counted from the disk's start (NetBSD, OpenBSD, older FreeBSD) or from
@@ -6,6 +6,9 @@ the slice's (newer FreeBSD, and parted). Nothing in the label says which, so it 
 the slice itself (FreeBSD, NetBSD) or the whole disk (OpenBSD), and d is the whole disk on NetBSD, so where they start
 against where the slice does; then a known file system at the places each reading gives. dissect.volume subtracts c's
 start and gives the places from the slice's start, which were taken for the disk's.
+
+A label with no table around it, in sector 0 (a Sun disk's; a BSD one at byte 64, as on Alpha and as parted writes
+it), is not read as partitions: what it lists is named, with the byte each starts at.
 
 Every number is the disk's to write: at most MAX_PARTS partitions are read, and none is trusted to lie on the disk.
 """
@@ -22,6 +25,7 @@ ENTRY, ENTRY64 = 16, 64
 MAX_PARTS = 64                  # FreeBSD writes at most 20, DragonFly 16 (32 kept), OpenBSD and NetBSD 16
 RAW, WHOLE = 2, 3               # c and d
 MAX_PROBED = 8                  # partitions whose places are looked at for a file system
+MAX_NAMED = 8
 
 
 @dataclass
@@ -112,3 +116,31 @@ def shift(label: Label, start: int, size: int, known) -> tuple[int, str]:
                                                      if p.start + other >= 0) + ")"
     return way, text
 
+
+def in_sector_0(disk, usable: int) -> str | None:
+    """What a disk label in sector 0 that cdexp does not read as partitions lists, in words, or None."""
+    disk.seek(0)
+    raw = disk.read(SECTOR)
+    if len(raw) < SECTOR:
+        return None
+    problems = []
+    if raw[508:510] == b"\xda\xbe":
+        what, total = "Sun disk label", 0
+        for word, in struct.iter_unpack(">H", raw):
+            total ^= word
+        if total:
+            problems.append("its checksum does not match")
+        heads, sectors = struct.unpack_from(">HH", raw, 436)
+        found = [(chr(97 + n), first * heads * sectors * SECTOR, count * SECTOR)
+                 for n, (first, count) in enumerate(struct.iter_unpack(">II", raw[444:508])) if count]
+    else:
+        label = read_bsd(disk, 64)
+        if label is None:
+            return None
+        what, problems = "BSD disk label at byte 64", label.problems
+        found = [(p.letter, p.start, p.size) for p in label.parts if p.size]
+    listed = ", ".join(f"{letter} at:{at} ({size} bytes{', past the end of the disk' if at >= usable else ''})"
+                       for letter, at, size in found[:MAX_NAMED])
+    more = f" and {len(found) - MAX_NAMED} more" if len(found) > MAX_NAMED else ""
+    return (f"a {what}, which cdexp does not read as partitions, lists " + (listed + more if found else "none")
+            + "".join(f"; {p}" for p in problems))
