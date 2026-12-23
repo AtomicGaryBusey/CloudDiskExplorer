@@ -22,6 +22,7 @@ def differences(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "log", cli.log)            # compare.open_session puts its own there: undone with this
     monkeypatch.syspath_prepend(str(FIXTURES.parent / "linuxvm"))
     import compare
 
@@ -120,6 +121,7 @@ def test_an_ext_folder_with_a_wiped_block_is_said_to_be_read_in_part(tmp_path, m
     image.write_bytes(data)
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(cli, "log", cli.log)            # compare.open_session puts its own there: undone with this
     monkeypatch.syspath_prepend(str(FIXTURES.parent / "linuxvm"))
     import compare
 
