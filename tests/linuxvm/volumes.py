@@ -117,7 +117,7 @@ def differs(stream, size: int, linux: Path, seed: str) -> str | None:
 
 
 WARNINGS = ("stale", "rebuilt", "not read", "older", "warning", "cannot", "not independently", "missing", "hidden",
-            "may differ", "cache", "raw ", "copy-on-write", "newer", "journal")
+            "may differ", "cache", "raw ", "copy-on-write", "newer", "journal", "went on without")
 
 
 class Report:

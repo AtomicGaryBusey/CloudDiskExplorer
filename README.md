@@ -625,8 +625,8 @@ the volume (see `cdexp/fvefix.py`).
   also names the member whose cell does not fit, by decoding the Reed-Solomon parity.
 - **Linux MD RAID** (mdadm: linear, RAID0/1/4/5/6/10) is assembled from its member disks, named the same way:
   `cdexp add db 'md:DISK1+DISK2+DISK3'` (`#name` picks one array if the members hold several). A RAID1 mirror
-  assembles from a single member, and a member disk is recognized and described in a listing. A RAID4/5/6 with a
-  member missing, or a RAID6 with two, is read: the missing data is rebuilt from parity as Linux does. **SNIA DDF**
+  assembles from a single member, and its listing shows the array and what is inside it. A stale member is left out.
+  A RAID4/5/6 with a member missing, or a RAID6 with two, is read: the missing data is rebuilt from parity as Linux does. **SNIA DDF**
   arrays (the on-disk format of hardware RAID controllers) are named the same way. Read through `dissect.volume`'s
   MD and DDF readers, with cdexp's corrections. Checked on arrays Linux made under QEMU (`make-mdraid.sh`,
   `make-ddf.sh`). See [docs/forensics/volume-layer-coverage.md](docs/forensics/volume-layer-coverage.md).
@@ -651,7 +651,8 @@ the volume (see `cdexp/fvefix.py`).
 - **LVM volume groups spanning several disks.** A single-PV VG on a partition is read automatically; one whose
   extents span physical volumes on different disks is assembled by naming them: `cdexp add db
   'vg:DISK1+DISK2#vgname/lvname'` (`#vg/lv` picks the logical volume; the one obvious volume is picked without it).
-  A per-partition listing points an LV it cannot read alone at the `vg:` source. Read through `dissect.volume.lvm`.
+  A per-partition listing points an LV it cannot read alone at the `vg:` source. Striped, RAID,
+  thin, snapshot and cached volumes are read as Linux reads them, by cdexp's own reader (compared with Linux 6.8).
 
 See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for every case tested.
 
