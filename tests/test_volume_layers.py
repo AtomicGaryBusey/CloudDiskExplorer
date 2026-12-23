@@ -301,3 +301,13 @@ def test_a_member_whose_array_cannot_be_read_says_why(env):
     path = members(env, "md-recovering-raid1")[2]
     volume, = volumes(cli.open_any(path))
     assert "its array not read" in volume.description and "still being rebuilt" in volume.description
+
+
+def test_a_layout_linux_does_not_have_is_refused(env):
+    paths = members(env, "md-small-raid6-la")
+    for path in paths:
+        with open(path, "r+b") as f:
+            f.seek(4096 + 76)                   # layout
+            f.write(struct.pack("<I", 7))
+    with pytest.raises(SystemExit, match="RAID6 the layout 7"):
+        cli.open_any("md:" + "+".join(paths))

@@ -579,6 +579,9 @@ def _possible(vd) -> None:
         raise MdError(f"the superblock gives a chunk of {vd.stripe_size} bytes")
     if vd.num_disks < {4: 2, 5: 2, 6: 3, 10: 2}.get(vd.level, 1):
         raise MdError(f"the superblock gives a RAID{vd.level} of {vd.num_disks} members")
+    layouts = {5: range(6), 6: (*range(6), 8, 9, 10, *range(16, 21))}.get(vd.level)     # raid5.h
+    if layouts and vd.layout not in layouts:
+        raise MdError(f"the superblock gives RAID{vd.level} the layout {vd.layout}, which Linux does not have")
 
 
 def _reshape(vd, newest, said: list[str]):
