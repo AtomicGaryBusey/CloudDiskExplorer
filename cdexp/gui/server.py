@@ -2519,13 +2519,14 @@ def _with_zone(rows: list, zone) -> list:
     return rows
 
 
-def _up_to_the_cut(chunks):
+def _up_to_the_cut(chunks, at_cut):
+    """`chunks` as far as the file goes; at_cut() is called where its archive ends inside it."""
     from .. import files
 
     try:
         yield from chunks
     except files.CutShort:
-        return
+        at_cut()
 
 
 def _read_under(lock, chunks):
@@ -2785,6 +2786,7 @@ class Handler(BaseHTTPRequestHandler):
         # a forged ticket must not put a path of its sender's choosing in the record (commit review, 2026-11-21).
         self._authenticated = not public
         self._redeemed = None
+        self._cut_sent = False              # _stream sent all there is of a file that is cut short, not the file
         self._sent = None                   # what _stream sent: its sha256, size and whether it ended
         self._start = self._job = None      # this request's "gui started" line, and the job it started
         self._parts = parts
@@ -3197,6 +3199,12 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Slack"] = json.dumps(files.slack_layout(volume, entry, data, stream),
                                                    separators=(",", ":"))
                 chunks = iter([data])
+            cut = files.cut_short(entry)
+            if cut:                 # an archive's member that the archive ends inside
+                told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
+                if getattr(self, "_view_headers", None):
+                    # the viewer says so; a download is broken off there instead
+                    chunks = _up_to_the_cut(chunks, lambda: setattr(self, "_cut_sent", True))
             try:
                 first = next(chunks, b"")
             except Exception as exc:
@@ -3206,11 +3214,6 @@ class Handler(BaseHTTPRequestHandler):
             recovery = files.deleted_clusters(volume, entry, stream, variant)
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
-            cut = files.cut_short(entry)
-            if cut:                 # an archive's member that the archive ends inside
-                told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
-                if getattr(self, "_view_headers", None):
-                    chunks = _up_to_the_cut(chunks)     # the viewer says so; a download is broken off there instead
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3363,10 +3366,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
                     digest.update(data)
                     size += len(data)
-            complete = True
+            complete = not self._cut_sent
             if chunked:
                 # every byte is sent; the line goes in the record before the chunk that tells the client so
-                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": True}
+                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": complete}
                 self._record_reply()
                 self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):
