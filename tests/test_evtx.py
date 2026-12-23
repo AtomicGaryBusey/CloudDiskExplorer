@@ -125,6 +125,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
         (f"{LOGS}/Sub/Other.EVTX", 5, 5), (f"{LOGS}/TestLogX.evtx", 5, 5)]
     assert result.summary["events"][0]["provider"] == "TestAppX" and sum(
         e["records"] for e in result.summary["events"]) == 10
+    assert any("times are UTC, to the 100 ns an .evtx holds" in n for n in result.notes)     # as the next line shows
     first = rows[0]
     assert first["time_created"] == "2021-07-22T15:44:21.4167183Z" and first["provider"] == "TestAppX"
     assert first["data"] == '{"Data":["Test log message, information"]}'      # compact JSON
