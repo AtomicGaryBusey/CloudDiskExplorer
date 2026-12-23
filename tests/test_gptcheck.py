@@ -286,3 +286,46 @@ def test_a_partition_at_an_lba_no_disk_has_does_not_stop_check_disk(tmp_path):
     assert _survey(tmp_path, image) == []
     vols = disk.volumes(cli.open_any(str(tmp_path / "disk.img")))
     assert [v.offset for v in vols][:2] == [100 * 512, 900 * 512]
+
+
+def test_check_disk_reports_every_entry_the_volume_list_leaves_out(tmp_path):
+    """An entry with a type and no first LBA is in no list, so its bytes are not called known; one that ends before it
+    starts is listed, from either copy."""
+    image = _gpt()
+    for header, entries in ((512, 1024), (len(image) - 512, len(image) - 512 - 16384)):
+        image[entries + 20 * 128:entries + 20 * 128 + 32] = b"x" * 32
+        image[entries + 21 * 128 + 32:entries + 21 * 128 + 48] = struct.pack("<QQ", 5100, 5050)
+        _sign(image, header, entries)
+    unused = "unexplained: data in a GPT's unused entries"
+    end = len(image) - 512
+    assert _survey(tmp_path, image) == [(1024 + 2560, 1024 + 2688, unused),
+                                        (end - 16384 + 2560, end - 16384 + 2688, unused)]
+    listed = [v[:2] for v in _volumes(tmp_path, image)]
+    assert len(listed) == 4 and listed[3] == ("3", 5100 * 512)
+    image[512 + 40] ^= 1
+    assert [v[:2] for v in _volumes(tmp_path, image)] == listed
+
+
+def test_check_disk_reports_a_damaged_copys_entries_that_differ(tmp_path):
+    """The volumes come from the other copy, so an entry only the damaged one has is not called known."""
+    image = _gpt()
+    image[1024 + 33] ^= 2
+    kind = "unexplained: data in a GPT's unused entries, or unlike the copy that passes its checks"
+    assert _survey(tmp_path, image) == [(1024, 1024 + 128, kind)]
+
+
+def test_check_disk_places_a_damaged_backup_where_its_header_is(tmp_path):
+    """An image written onto a larger disk has its backup where the old disk ended, not at the end of this one."""
+    from cdexp import diskcheck
+
+    whole = _gpt()
+    was = len(whole)
+    image = whole + bytes(1 << 20)
+    image[was - 512 + 40] ^= 1
+    image[-33 * 512:-32 * 512] = b"hidden" * 85 + b"!!"
+    opened = _open(tmp_path, image)
+    report = diskcheck.survey(opened)
+    opened.close()
+    backup = [r for r in report["regions"] if r.kind.startswith("backup GPT") and r.nonzero]
+    assert backup and all(was - 512 - 16384 <= r.start and r.end <= was for r in backup)
+    assert [(r.start, r.kind) for r in report["unexplained"]] == [(len(image) - 33 * 512, "unexplained")]

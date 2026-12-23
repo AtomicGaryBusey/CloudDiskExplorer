@@ -142,10 +142,19 @@ def said(checked: Checked) -> str:
             + only_in_primary(checked))
 
 
-def _tiles(disk, name: str, header: int | None, sector: int, entries_at: int, length: int, entry_size: int) -> list:
+def used(entry: bytes) -> bool:
+    """Whether an entry is in the volume list: those with a first LBA, as dissect.volume lists them, so a volume has
+    the same number whichever copy it is read from. The bytes of any other are nowhere else, so check-disk says them."""
+    return entry[32:40] != bytes(8)
+
+
+def _tiles(disk, name: str, header: int | None, sector: int, entries_at: int, length: int, entry_size: int,
+           whole: Table | None = None) -> list:
     """(start, end, what) of one copy, by its header's sector and its entries: what no GPT keeps there (bytes past the
     header's 92, an unused entry's, the end of an entry longer than 128 bytes) is unexplained, as data can be put
-    where no partition tool looks and the checksums made again."""
+    where no partition tool looks and the checksums made again. `whole`: for a copy that fails its checks, the one
+    that passes them, whose entries are the ones listed: an entry that differs from it is unexplained too."""
+    against = whole.entries if whole is not None and whole.entry_size == entry_size else None
     out = []
     if header is not None:
         rest = _read(disk, header + HEADER, sector - HEADER)
@@ -156,7 +165,9 @@ def _tiles(disk, name: str, header: int | None, sector: int, entries_at: int, le
     data = _read(disk, entries_at, -(-length // sector) * sector)
     odd = Capped(MAX_ODD)
     for at in range(0, len(data), entry_size):
-        start = at if at >= length or not any(data[at:at + 16]) else at + 128
+        raw = data[at:at + 128]
+        listed = at < length and (used(raw) if against is None else raw == against[at:at + 128])
+        start = at + 128 if listed else at
         end = min(at + entry_size, len(data))
         if any(data[start:end]):
             if odd.items and odd.items[-1][1] == start:
@@ -170,7 +181,8 @@ def _tiles(disk, name: str, header: int | None, sector: int, entries_at: int, le
     position = 0
     for start, end in odd.items:
         out += [(entries_at + position, entries_at + start, name)] if start > position else []
-        out.append((entries_at + start, entries_at + end, "unexplained: data in a GPT's unused entries"))
+        out.append((entries_at + start, entries_at + end, "unexplained: data in a GPT's unused entries"
+                    + (", or unlike the copy that passes its checks" if against is not None else "")))
         position = end
     if position < len(data):
         out.append((entries_at + position, entries_at + len(data), name))
@@ -194,26 +206,28 @@ def areas(disk, checked: Checked, usable: int) -> list[tuple[int, int, str]]:
             out += _tiles(disk, name, table.offset, sector, table.first_lba * sector, len(table.entries),
                           table.entry_size)
             continue
+        if table is not None and table is back:     # its place is where its header was found, not the disk's end
+            header, usual = table.offset, table.offset - USUAL_ENTRIES
         why = "; ".join(table.problems) if table is not None else \
             f"no GPT header is at LBA {header // sector}"
         same = good is not None and usual > 0 and _read(disk, usual, USUAL_ENTRIES) == good.entries[:USUAL_ENTRIES]
         if usual > 0 and (table is not None or same):
             out += _tiles(disk, f"{name} (damaged: {why})", header if table is not None else None, sector, usual,
-                          USUAL_ENTRIES, 128)
+                          USUAL_ENTRIES, 128, good)
     return out
 
 
 def partitions(table: Table) -> list[tuple[int, int, bytes, str]]:
-    """(offset, size, type GUID's bytes, name) of each entry used, in the table's order: the entries dissect.volume
-    lists (first LBA not 0), so a volume has the same number whichever copy it is read from."""
+    """(offset, size, type GUID's bytes, name) of each entry used, in the table's order; one that ends before it starts
+    has no bytes, and is listed all the same."""
     out = []
     if not table.entries:               # an array refused above, whose entry size may be 0
         return out
     for at in range(0, len(table.entries), table.entry_size):
         raw = table.entries[at:at + 128]
-        first, last = struct.unpack_from("<QQ", raw, 32)
-        if not first or last < first:
+        if not used(raw):
             continue
+        first, last = struct.unpack_from("<QQ", raw, 32)
         name = raw[56:128].decode("utf-16-le", "ignore").split("\0")[0].strip("\uffff")
-        out.append((first * table.sector, (last - first + 1) * table.sector, raw[:16], name))
+        out.append((first * table.sector, max(0, last - first + 1) * table.sector, raw[:16], name))
     return out
