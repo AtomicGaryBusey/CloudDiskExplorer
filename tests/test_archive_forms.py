@@ -347,3 +347,18 @@ def test_a_zip_of_65535_members_needs_no_zip64_record():
     """65,535 is the count that says "see the Zip64 record", and also a number of members Python's zipfile writes."""
     fs = _open(_zip(*({"name": b"%d" % n} for n in range(65535))))
     assert len(fs.members()) == 65535 and not fs.problems and not fs.zip64
+
+
+def test_zip_unix_times_after_2038():
+    """zip, 7-Zip and bsdtar store a time after January 2038 in the 32 bits they have: a file of 2096 was shown as of
+    1960. The MS-DOS date beside it tells the two apart."""
+    late, early = (2096 - 1980) << 9 | 10 << 5 | 2, 0x21
+    stamp = struct.pack("<I", 4_000_000_000)
+    fs = _open(_zip({"name": b"late", "date": late, "extra": b"UT\5\0\1" + stamp},
+                    {"name": b"early", "date": early, "extra": b"UT\5\0\1" + stamp},
+                    {"name": b"old late", "date": late, "extra": b"UX\x08\0" + stamp + stamp},
+                    {"name": b"old early", "date": early, "extra": b"UX\x08\0" + stamp + stamp}))
+    signed = 4_000_000_000 - 2**32
+    assert {m.name: m.mtime // 10**9 for m in fs.entries()} == {
+        "late": 4_000_000_000, "early": signed, "old late": 4_000_000_000, "old early": signed}
+    assert _tree(fs)["/old late"].atime == 4_000_000_000 * 10**9
