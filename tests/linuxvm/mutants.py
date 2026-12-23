@@ -25,7 +25,7 @@ MUTANTS = [
     ("ext4", "cdexp/analyses/linuxfs.py", "                    runs.append((block * bs, length))\n",
      "                    runs.append((block * bs + bs, length))\n", "SILENT deleted: content"),
     ("xfs", "cdexp/xfsfix.py", "            if unwritten:\n", "            if False:\n", "SILENT contents"),
-    ("xfs", "cdexp/xfsdeleted.py", "    if free_count == total:\n", "    if True:\n", "SILENT deleted: content"),
+    ("xfs", "cdexp/xfsdeleted.py", "    if free_count == total:\n", "    if True:\n", "SILENT xfs-deleted: content"),
     ("btrfs", "cdexp/btrfs.py", "attributes=child.mode, uid=child.uid", "attributes=child.mode, uid=child.gid",
      "SILENT owner"),
 ]

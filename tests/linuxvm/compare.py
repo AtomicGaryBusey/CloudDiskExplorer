@@ -103,6 +103,7 @@ class Report:
         self.differences: list = []
         self.live: collections.Counter = collections.Counter()
         self.deleted: collections.Counter = collections.Counter()
+        self.tool = "deleted"           # the analysis whose rows are being judged
 
     def add(self, what, path, detail=""):
         self.differences.append((what, path, str(detail)[:400]))
@@ -341,19 +342,19 @@ def judge_name(report, gone, said, flagged, path):
     names = {p.rsplit("/", 1)[1] for p in gone["paths"]}
     name = said.rsplit("/", 1)[1]
     if said == true:
-        report.deleted["name right"] += 1
+        report.deleted[f"{report.tool}: name right"] += 1
     elif said in gone["paths"]:
         same = name == true.rsplit("/", 1)[1]
-        report.deleted["name right, its folder by another of its paths" if same else "name a former one"] += 1
+        report.deleted[f"{report.tool}: name right, its folder by another of its paths" if same else f"{report.tool}: name a former one"] += 1
         if not same and not flagged:
-            report.add("NOTE deleted: a former name", path, said)
+            report.add(f"NOTE {report.tool}: a former name", path, said)
     elif re.search(r"/?\((deleted )?directory", said) and name in names:
-        report.deleted["name right, folder unknown"] += 1
+        report.deleted[f"{report.tool}: name right, folder unknown"] += 1
     elif flagged:
-        report.deleted["name wrong, flagged"] += 1
+        report.deleted[f"{report.tool}: name wrong, flagged"] += 1
     else:
-        report.deleted["name wrong"] += 1
-        report.add("SILENT deleted: folder of the name" if name in names else "SILENT deleted: name", path, said)
+        report.deleted[f"{report.tool}: name wrong"] += 1
+        report.add(f"SILENT {report.tool}: folder of the name" if name in names else f"SILENT {report.tool}: name", path, said)
 
 
 def judge_time(report, path, name, said, true, note="", older=False):
@@ -362,12 +363,12 @@ def judge_time(report, path, name, said, true, note="", older=False):
         return
     said = ns_of(said)
     if older and said < true:
-        report.deleted[f"{name} of an earlier copy, which the row says"] += 1
+        report.deleted[f"{report.tool}: {name} of an earlier copy, which the row says"] += 1
     elif said != true:
-        report.deleted[f"{name} wrong"] += 1
-        report.add(f"SILENT deleted: {name}", path, f"{said}, was {true} (off by {(said - true) / SECOND:.3f} s) {note}")
+        report.deleted[f"{report.tool}: {name} wrong"] += 1
+        report.add(f"SILENT {report.tool}: {name}", path, f"{said}, was {true} (off by {(said - true) / SECOND:.3f} s) {note}")
     else:
-        report.deleted[f"{name} right"] += 1
+        report.deleted[f"{report.tool}: {name} right"] += 1
 
 
 def prepared(result):
@@ -389,15 +390,15 @@ def ext_deleted(session, report, result):
     for gone in result["deleted"]:
         path = printable_path(gone["path"])
         kind = kind_of(gone["mode"])
-        report.deleted[f"{kind}s deleted"] += 1
+        report.deleted[f"{report.tool}: {kind}s deleted"] += 1
         mine = [r for r in same_file(rows, gone) if (r["earlier_file"] is not None) == (last[gone["ino"]] is not gone)
                 or gone.get("btime") is not None]
         if gone.get("btime") is None and last[gone["ino"]] is not gone:
             mine = []                       # no creation time: an earlier file's rows cannot be told apart
         state = state_of(volume, gone) if kind == "file" else None
         if kind == "file" and gone["size"]:
-            report.deleted["files with data"] += 1
-            report.deleted[f"files with data: blocks {state}"] += 1
+            report.deleted[f"{report.tool}: files with data"] += 1
+            report.deleted[f"{report.tool}: files with data: blocks {state}"] += 1
         right = False
         for row in mine:
             claimed.add(id(row))
@@ -409,17 +410,17 @@ def ext_deleted(session, report, result):
             if row["deleted"] and not gone["held"]:       # one held open is freed when it is closed
                 off = abs(ns_of(row["deleted"]) - gone["when"])
                 if off > 2 * SECOND:
-                    report.add("SILENT deleted: deletion time", path, f"off by {off / SECOND} s")
+                    report.add(f"SILENT {report.tool}: deletion time", path, f"off by {off / SECOND} s")
             if kind == "symlink" and row["link_target"] is not None and \
                     row["link_target"] != printable(bytes.fromhex(gone["link"])):
-                report.add("SILENT deleted: link target", path, row["link_target"][:100])
+                report.add(f"SILENT {report.tool}: link target", path, row["link_target"][:100])
             if kind != "file":
                 continue
             size = row["earlier_size"] if row["earlier_size"] is not None and row["extents_zeroed"] else row["size"]
             if size is not None and size != gone["size"]:
-                report.deleted["size wrong"] += 1
+                report.deleted[f"{report.tool}: size wrong"] += 1
                 older = any(size == s for _, s, _ in gone["history"])
-                report.add("SILENT deleted: size" + (", an earlier state's" if older else ""), path,
+                report.add(f"SILENT {report.tool}: size" + (", an earlier state's" if older else ""), path,
                            f"{size}, was {gone['size']}; {row['recovery']}")
             if not row["data_runs"]:
                 continue
@@ -429,25 +430,25 @@ def ext_deleted(session, report, result):
                 fh.seek(at)
                 data += fh.read(length)
             if row["sha256"] not in (None, hashlib.sha256(data).hexdigest()):
-                report.add("SILENT deleted: SHA-256 is not that of data_runs", path)
+                report.add(f"SILENT {report.tool}: SHA-256 is not that of data_runs", path)
             right |= judge_content(report, gone, bytes(data), (row["recovery"] or "").startswith(("recoverable", "inline")),
                                    path, row["recovery"], state)
         if kind == "file" and gone["size"] and not right and state == "intact":
-            report.deleted["not found though its blocks are intact"] += 1
+            report.deleted[f"{report.tool}: not found though its blocks are intact"] += 1
     for row in rows:
         if id(row) not in claimed:
-            report.deleted["rows of no recorded file"] += 1
+            report.deleted[f"{report.tool}: rows of no recorded file"] += 1
             if row["sha256"] and row["recovery"].startswith("recoverable") and row["size"]:
-                report.add("NOTE deleted: a row of no recorded file", row["likely_name"], (row["inode"], row["created"]))
+                report.add(f"NOTE {report.tool}: a row of no recorded file", row["likely_name"], (row["inode"], row["created"]))
 
 
 def judge_content(report, gone, data, unflagged, path, said, state) -> bool:
     """`data`: the bytes cdexp gives for the file (or where it says they are)."""
     if hashlib.sha256(data).hexdigest() == gone["sha256"]:
-        report.deleted["content right" if unflagged else "content right, though flagged"] += 1
+        report.deleted[f"{report.tool}: content right" if unflagged else f"{report.tool}: content right, though flagged"] += 1
         return True
     if not unflagged:
-        report.deleted["content wrong, flagged"] += 1
+        report.deleted[f"{report.tool}: content wrong, flagged"] += 1
         return False
     # Every block one the file had at that place, in its last state or an earlier one: an older state, or a mix
     states = [gone["blocks4k"], *(b for _, _, b in gone["history"])]
@@ -456,11 +457,11 @@ def judge_content(report, gone, data, unflagged, path, said, state) -> bool:
     whole = [any(i < len(b) and b[i] == crc for b in states) or not any(data[i * 4096:i * 4096 + 4096])
              for i, crc in enumerate(mine)]
     if any(hashlib.sha256(data).hexdigest() == s for s, _, _ in gone["history"]) or all(whole[:last]) and last > 0:
-        report.deleted["content of an earlier state, no warning"] += 1
-        report.add("SILENT deleted: content of an earlier state", path, f"{len(data)} bytes, was {gone['size']}; {said}")
+        report.deleted[f"{report.tool}: content of an earlier state, no warning"] += 1
+        report.add(f"SILENT {report.tool}: content of an earlier state", path, f"{len(data)} bytes, was {gone['size']}; {said}")
     else:
-        report.deleted["content wrong, no warning"] += 1
-        report.add("SILENT deleted: content", path,
+        report.deleted[f"{report.tool}: content wrong, no warning"] += 1
+        report.add(f"SILENT {report.tool}: content", path,
                    f"blocks {state}, {len(data)} bytes, was {gone['size']}, {whole.count(False)} of {len(whole)} blocks "
                    f"another's: {said}")
     return False
@@ -506,24 +507,29 @@ def xfs_deleted(session, report, result):
             report.deleted["files with data"] += 1
             report.deleted[f"files with data: blocks {state}"] += 1
         right = False
+        report.tool = "xfs-deleted"
         for row in [r for r in rows if r["inode"] == gone["ino"] and r["extents"]]:
             if v5 and ns_of(row["created"]) != gone["btime"] or not v5 and last[gone["ino"]] is not gone:
                 continue
             for said in (row["names"] or "").split(" | "):
                 if said:
-                    judge_name(report, gone, said, False, path)
+                    judge_name(report, gone, said, "names for this inode" in (row["note"] or ""), path)
             for name, key in (("modified", "mtime"), ("accessed", "atime")):
-                judge_time(report, path, name, row[name], gone.get(key), "[xfs-deleted]")
-            if not gone["held"] and abs(ns_of(row["deleted"]) - gone["when"]) > 2 * SECOND:
-                report.add("SILENT deleted: deletion time", path, f"{row['deleted']}, was {gone['when']}")
+                judge_time(report, path, name, row[name], gone.get(key))
+            # without bigtime Linux keeps the last second there is, once the clock is past 2038
+            when = gone["when"] if "bigtime=1" in result["mkfs"][0] else min(gone["when"], ((1 << 31) - 1) * SECOND)
+            if not gone["held"] and abs(ns_of(row["deleted"]) - when) > 2 * SECOND:
+                report.add("SILENT xfs-deleted: deletion time", path, f"{row['deleted']}, was {gone['when']}")
             if kind != "file":
                 continue
             size = gone["size"]
             if row["size_up_to"] < size and state != "holes only" and row["blocks_state"] == "free":
-                report.add("SILENT deleted: extents end before the size", path, f"{row['size_up_to']} of {size}")
+                report.add("SILENT xfs-deleted: extents end before the size", path, f"{row['size_up_to']} of {size}")
             if size:
-                right |= judge_content(report, gone, _xfs_bytes(fh, block, row["extents"], size), row["blocks_state"] == "free",
+                right |= judge_content(report, gone, _xfs_bytes(fh, block, row["extents"], size),
+                                       row["blocks_state"] == "free" and not row["note"],
                                        path, "xfs-deleted: " + row["blocks_state"] + " " + row["extents"], state)
+        report.tool = "xfs-log"
         mine = [r for r in copies[gone["ino"]] if not v5 or ns_of(r["created"]) == gone["btime"]]
         if mine and (v5 or last[gone["ino"]] is gone):
             row = mine[-1]
@@ -533,7 +539,7 @@ def xfs_deleted(session, report, result):
             if kind == "file" and row["sha256"] and row["size"] and "not committed" not in row["state"]:
                 data = _xfs_bytes(fh, block, row["extents"], row["size"])
                 if hashlib.sha256(data).hexdigest() != row["sha256"]:
-                    report.add("SILENT deleted: SHA-256 is not that of the extents", path)
+                    report.add("SILENT xfs-log: SHA-256 is not that of the extents", path)
                 right |= judge_content(report, gone, data, True, path,
                                        f"xfs-log {row['lsn']}: size {row['size']} {row['extents']}", state)
         if kind == "file" and gone["size"] and not right and state == "intact":
