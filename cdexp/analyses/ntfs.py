@@ -715,9 +715,11 @@ def run_mlog(session, opts, log) -> Result:
     from ..refs import require_log
 
     require_log(session.volume.fs)
+    from ..index import ref_paths
+
     paths = {0x600: ""}
-    for ref, path in session.index.db.execute(
-            "SELECT ref, path FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL"):
+    # exact refs: one crafted folder ID past 2^63 was a float here, and `ref >> 32` ended the whole analysis
+    for ref, path in ref_paths(session.index.db, "kind = 'dir' AND deleted = 0 AND ref IS NOT NULL").items():
         if path != "/":
             paths[ref >> 32] = path
     log("reading the metadata log")
