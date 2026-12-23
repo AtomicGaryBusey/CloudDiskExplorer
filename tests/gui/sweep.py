@@ -152,6 +152,16 @@ class Sweep:
             shutil.copyfileobj(src, dst)       # tank9: datasets with ZFS native encryption (passphrase, raw, hex key)
         with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
             tar.extract("zlib.aff4", img, filter="data")
+        # a systemd journal (synthetic: journalmaker.py) in an archive, which reads as a volume
+        import journalmaker
+
+        maker = journalmaker.Maker()
+        for n, (unit, text) in enumerate((("ssh.service", "Accepted publickey"), ("ssh.service", "session opened"),
+                                          ("cron.service", "session opened"), ("ssh.service", "session closed"))):
+            maker.add([("MESSAGE", text), ("_SYSTEMD_UNIT", unit)], 1_790_000_000_000_000 + n * 1_000_000, 5_000 + n)
+        with zipfile.ZipFile(img / "journal.zip", "w") as z:
+            z.writestr("var/log/journal/0123/system.journal", maker.bytes())
+        shutil.copy(FIXTURES / "ewf" / "encase6-best.E01", img)
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -181,7 +191,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -238,7 +248,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -1822,6 +1832,220 @@ class Sweep:
         self.record("menus", "a job's right-click menu", "Copy message" in self.menu_items(page))
         page.keyboard.press("Escape")
 
+    def step_tree(self, page):
+        """The Explorer tree: Enter does what a click on the row does (a disk's or a volume's tab opens), the arrow keys
+        only expand and collapse, and a menu entry does its own thing without the row's click as well."""
+        tabs = page.locator(".tab-button")
+        disk = page.get_by_role("treeitem", name="meta", exact=True).first
+        row = "> .fui-TreeItemLayout"
+        disk.wait_for()
+
+        def press(item, key: str):
+            item.focus()
+            page.keyboard.press(key)
+            page.wait_for_timeout(700)
+            return tabs.count(), item.get_attribute("aria-expanded")
+
+        before = tabs.count()
+        count, expanded = press(disk, "ArrowRight")
+        page.wait_for_timeout(800)
+        self.record("tree", "the right arrow expands a disk and opens no tab", count == before and expanded == "true",
+                    f"{before} -> {count} tabs, expanded {expanded}")
+        count, expanded = press(disk, "Enter")
+        self.record("tree", "Enter on a disk opens its tab, and toggles it as a click does",
+                    count == before + 1 and expanded == "false", f"{before} -> {count} tabs, expanded {expanded}")
+        press(disk, "ArrowRight")
+        volume = page.get_by_role("treeitem", name=re.compile(r"^Volume 0")).first
+        before = tabs.count()
+        was = volume.get_attribute("aria-expanded")
+        count, expanded = press(volume, "Enter")
+        self.shot(page, "tree-enter")
+        self.record("tree", "Enter on a volume opens its tab, and toggles it as a click does",
+                    count == before + 1 and expanded != was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+        was, before = expanded, count
+        count, expanded = press(volume, "ArrowRight" if was == "false" else "ArrowLeft")
+        self.record("tree", "the arrow keys expand and collapse a volume and open no tab",
+                    count == before and expanded != was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+
+        def entry(item, name: str, how: str):
+            before, was = tabs.count(), item.get_attribute("aria-expanded")
+            if how == "button":
+                item.locator(row).first.hover()
+                item.get_by_role("button", name="More actions").first.click()
+            else:
+                item.locator(row).first.click(button="right")
+            page.wait_for_timeout(300)
+            choice = page.get_by_role("menuitem", name=name, exact=True)
+            if how == "keyboard":
+                choice.focus()
+                page.keyboard.press("Enter")
+            else:
+                choice.click()
+            page.wait_for_timeout(900)
+            return before, tabs.count(), was, item.get_attribute("aria-expanded")
+
+        for how in ("button", "right-click", "keyboard"):
+            before, count, was, expanded = entry(volume, "Open in new tab", how)
+            self.record("tree", f"a volume's Open in new tab ({how}) opens one tab and leaves the tree as it was",
+                        count == before + 1 and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+        press(volume, "ArrowRight")
+        folder = volume.get_by_role("treeitem").first
+        before, count, was, expanded = entry(folder, "Open in new tab", "button")
+        self.record("tree", "a folder's Open in new tab opens one tab and leaves the tree as it was",
+                    count == before + 1 and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+        # a disk menu entry that opens no tab of its own must not open the disk's, as the row's click would
+        for _ in range(tabs.count()):
+            page.locator(".tab-close").first.click()
+        before, count, was, expanded = entry(disk, "Refresh", "button")
+        self.record("tree", "a disk menu's Refresh does not also open its overview tab",
+                    count == before and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
+
+    def step_systemd_journal(self, page):
+        """Analyze > Linux > systemd journal: its options go to the job as the command takes them."""
+        self.open_volume(page, "journal")
+        self.open_analyze(page)
+        self.submenu(page, "Linux")
+        item = page.get_by_role("menuitem", name="systemd journal…")
+        self.record("systemd_journal", "the Linux analyses offer the systemd journal", item.count() == 1)
+        if not item.count():
+            return
+        item.click()
+        dialog = page.get_by_role("dialog")
+
+        def box(label: str):
+            return dialog.get_by_role("textbox", name=label)
+
+        box("Units (--unit)").fill("ssh")
+        box("Messages matching (--grep)").fill("session|accepted")
+        box("After (--after)").fill("2026-01-01")
+        box("Before (--before)").fill("2027-01-01")
+        box("Stop after (--limit)").fill("none")
+        dialog.get_by_role("checkbox", name=re.compile(r"\(--fields\)")).check()
+        dialog.get_by_role("button", name="Run").click()
+        page.wait_for_timeout(500)
+        self.record("systemd_journal", "a limit that is no number is said in the dialog",
+                    dialog.get_by_text("The limit is a whole number of entries").count() == 1)
+        box("Stop after (--limit)").fill("2")
+        self.shot(page, "systemd-journal-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and "systemd-journal" in r.url) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        body = sent.value.post_data_json
+        want = {"unit": ["ssh"], "grep": "session|accepted", "after": "2026-01-01", "before": "2027-01-01", "limit": 2,
+                "fields": True}
+        self.record("systemd_journal", "every option goes to the job", all(body.get(k) == v for k, v in want.items()),
+                    json.dumps(body))
+        self.wait_jobs("systemd-journal")
+        page.wait_for_timeout(2000)
+        self.shot(page, "systemd-journal-results")
+        self.record("systemd_journal", "the job's rows are the entries asked for",
+                    page.get_by_text("Accepted publickey").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
+
+    def step_check_sample(self, page):
+        """Check image: a sample of the chunks, with its seed, offered beside the whole check."""
+        self.open_disk(page, "e01")
+        page.get_by_role("button", name="Check image…").click()      # the overview's, there at every width
+        dialog = page.get_by_role("dialog")
+        box = dialog.get_by_role("checkbox", name=re.compile(r"\(--sample\)"))
+        self.record("check_sample", "Check image offers a sample of the chunks", box.count() == 1)
+        if not box.count():
+            return
+        box.focus()
+        page.keyboard.press("Space")
+        percent = dialog.get_by_role("textbox", name="Percent of the chunks (--sample)")
+        percent.fill("200")
+        dialog.get_by_role("button", name="Run").click()
+        page.wait_for_timeout(300)
+        self.record("check_sample", "a share above 100 is said in the dialog",
+                    dialog.get_by_text("a percentage above 0, up to 100").count() == 1)
+        percent.fill("50")
+        dialog.get_by_role("textbox", name="Seed (--seed)").fill("7")
+        self.shot(page, "check-sample-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/check-image")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        self.record("check_sample", "the sample and its seed go to the job",
+                    sent.value.post_data_json == {"sample": "50", "seed": "7"}, sent.value.post_data or "")
+        self.wait_jobs("analysis")
+        page.wait_for_timeout(2000)
+        self.shot(page, "check-sample-results")
+        self.record("check_sample", "the results say a sample is not a verification",
+                    page.get_by_text(re.compile("A SAMPLE, NOT A VERIFICATION")).count() > 0)
+
+    def step_diff_estimate(self, page):
+        """Compare with: what hashing would read, shown in the dialog before it is run."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="Compare with…").click()
+        dialog = page.get_by_role("dialog")
+        button = dialog.get_by_role("button", name=re.compile(r"\(--hash-estimate\)"))
+        self.record("diff_estimate", "the diff offers an estimate of what hashing would read", button.count() == 1)
+        if not button.count():
+            return
+        dialog.get_by_role("combobox", name="Disk B").click()
+        page.get_by_role("option", name="history", exact=True).click()
+        page.wait_for_timeout(1500)
+        dialog.get_by_role("combobox", name="Volume B").click()
+        page.get_by_role("option", name=re.compile(r"^0@vss1")).click()
+        cap = dialog.get_by_role("textbox", name=re.compile(r"\(--hash-max-size\)"))
+        status = dialog.locator(".diff-estimate [role=status]")
+        cap.fill("x")
+        button.click()
+        page.wait_for_timeout(300)
+        self.record("diff_estimate", "a size that is no number is said", "whole number of MiB" in status.inner_text(),
+                    status.inner_text())
+        cap.fill("1")
+        button.focus()
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
+            page.keyboard.press("Enter")
+        body = sent.value.post_data_json
+        self.record("diff_estimate", "Enter on the button asks for an estimate only, with the size limit",
+                    body.get("hash_estimate") is True and body.get("hash_max_size") == 1048576 and "hash" not in body,
+                    json.dumps(body))
+        self.wait_jobs("analysis")
+        page.wait_for_timeout(1500)
+        said = status.inner_text()
+        table = dialog.get_by_role("table")
+        table.scroll_into_view_if_needed()
+        self.shot(page, "diff-estimate")
+        self.record("diff_estimate", "the dialog says what would be read, with a row for each size",
+                    "would read" in said and table.locator("tbody tr").count() >= 1, said)
+        dialog.get_by_role("checkbox", name=re.compile(r"\(--hash:")).check()
+        page.wait_for_timeout(300)
+        self.record("diff_estimate", "an estimate of other options is not left standing",
+                    "options have changed" in status.inner_text() and not dialog.get_by_role("table").count())
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        body = sent.value.post_data_json
+        self.record("diff_estimate", "the run takes the size limit",
+                    body.get("hash") is True and body.get("hash_max_size") == 1048576 and "hash_estimate" not in body,
+                    json.dumps(body))
+        self.wait_jobs("analysis")
+
+    def step_clock_corrected(self, page):
+        """An analysis's times corrected by the logged clock changes, in columns beside the recorded ones."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Event logs…").click()
+        dialog = page.get_by_role("dialog")
+        box = dialog.get_by_role("checkbox", name=re.compile(r"\(--clock-corrected\)"))
+        self.record("clock_corrected", "Event logs offers correcting times by the clock changes", box.count() == 1)
+        if not box.count():
+            return
+        box.focus()
+        page.keyboard.press("Space")
+        box.scroll_into_view_if_needed()
+        self.shot(page, "clock-corrected-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/evtx")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        self.record("clock_corrected", "it goes to the job",
+                    sent.value.post_data_json.get("clock_corrected") is True, sent.value.post_data or "")
+        job = sent.value.response().json()["job"]["id"]
+        self.wait_jobs("analysis")
+        columns = [c["key"] for c in self.api("GET", f"/api/jobs/{job}/result")[1].get("columns", [])]
+        self.record("clock_corrected", "the corrected time is a column of its own, beside the recorded one",
+                    {"time_created", "time_corrected", "clock_note"} <= set(columns), ", ".join(columns))
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2220,7 +2444,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

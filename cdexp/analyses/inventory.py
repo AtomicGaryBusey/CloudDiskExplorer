@@ -40,22 +40,41 @@ def run_sqlite(session, opts, log) -> Result:
     # SQLite's own names ignore case: --table Urls found nothing in a database whose table is urls
     wanted_tables = {t.lower() for t in getattr(opts, "table", None) or []}
     states = set(getattr(opts, "state", None) or [])
-    files_found = []
+    files_found, missing = [], []
     for path in opts.path:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         entry = next((e for e in entries if e["kind"] == "file"), None)
         if entry is None:
-            raise SystemExit(f"sqlite: not found: {cli._printable(path)}")
+            missing.append(path)
+            continue
         wal = next((e for e in index.lookup_all(entry["path"] + "-wal", case_insensitive=session.case_insensitive)
                     if e["kind"] == "file"), None)
         files_found.append((entry, wal))
+    unfound = _ops.not_read_paths(session, missing)
+    for n, path in enumerate(missing):              # a folder the index could not list hides what is in it
+        if unfound[n].startswith("not found") and (above := index.unread_above(path)) is not None:
+            unfound[n] = (f"not read: {cli._printable(path)} is in {cli._printable(above[0])}, a folder that could not be "
+                          f"read ({cli._printable(str(above[1]))[:200]}): whether it is there is not known")
+    if not files_found:
+        raise SystemExit("sqlite: " + "; ".join(unfound))
 
     def rows(result):
-        listed = 0
+        listed, reasons = 0, [(n.split(":")[0], n) for n in unfound]
         for entry, wal in files_found:
             notes: list = []
-            data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
-            wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
+            shown = cli._printable(entry["path"])
+            try:
+                data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
+            except Exception as exc:        # one file that cannot be read stops no other: its -wal is read alone
+                data = None
+                notes.append(f"not read: {str(exc)[:200] or type(exc).__name__}")
+            wal_data = None
+            try:
+                wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
+            except Exception as exc:
+                notes.append(f"its -wal not read, so the newest records may be missing: "
+                             f"{str(exc)[:200] or type(exc).__name__}")
+            failed = "; ".join(notes)
             tables, records = sqlitecarve.read(data, wal_data, entry["name"], notes)
             given, held = 0, set()
             for r in records:
@@ -68,9 +87,16 @@ def run_sqlite(session, opts, log) -> Result:
                        "values": json.dumps({k: (v.hex() if isinstance(v, bytes) else v) for k, v in r.values.items()},
                                             ensure_ascii=False, default=str),
                        "note": "; ".join(r.notes) or None}
-            result.notes.append(f"{cli._printable(entry['path'])}{' (deleted)' if entry['deleted'] else ''}: tables "
+            if not records:
+                what, why = ("not read", failed) if failed else sqlitecarve.why_no_records(data, wal_data, entry["size"])
+                reasons.append((what, f"{shown}: {what if what == 'empty' else 'found, and not read'}: "
+                                      + cli._printable(why.removeprefix("not read: "))))
+            elif not given:
+                reasons.append(("left out", f"{shown}: {len(records)} record(s) read, none of what was asked for"))
+            result.notes.append(f"{shown}{' (deleted)' if entry['deleted'] else ''}: tables "
                                 + (", ".join(t.name for t in tables) or "none found")
-                                + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}read" if wal is not None else
+                                + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}{'not ' * (wal_data is None)}read"
+                                   if wal is not None else
                                    "; no -wal"))
             # why a file gave few rows or none (the MCP server's round r1225: 0 rows and no reason)
             absent = sorted(wanted_tables - {t.name.lower() for t in tables})
@@ -86,6 +112,10 @@ def run_sqlite(session, opts, log) -> Result:
                              + " asked for")
             result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
         result.summary.update(records=listed)
+        if not listed:
+            _ops.no_rows(result, reasons)
+        else:
+            result.notes.extend(unfound)
         result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
                             f"copy (an earlier version of its page, in the -wal), deleted (not necessarily by a "
                             f"DELETE: an update leaves old cells too; carved from free space, "
@@ -97,7 +127,8 @@ def run_sqlite(session, opts, log) -> Result:
 
 def run_explorer(session, opts, log) -> Result:
     """Explorer's most-recently-used lists and disc burning setting (explorermru.py) in each NTUSER.DAT named (or
-    under each folder named), or with none in every user's, with their transaction logs replayed."""
+    under each folder named), or with none in every user's, with their transaction logs replayed. A RecentDocs entry
+    no list dates is dated by the shortcut it names, in the Recent folder beside its hive."""
     from .. import explorermru, shortcuts, timezone, winsys
 
     found, missing = _ops._artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: name.lower() == "ntuser.dat")
@@ -107,24 +138,56 @@ def run_explorer(session, opts, log) -> Result:
 
     def rows(result):
         listed = 0
+        dated: Counter = Counter()
         for (path, _deleted), row in sorted(found.items()):
             try:
                 hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, row)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
                 continue
-            for entry in explorermru.entries(hive):
+            left_out: list = []
+            for entry in explorermru.entries(hive, recent_shortcuts(path), left_out):
                 listed += 1
+                if entry["list"] == "RecentDocs":
+                    dated["entries"] += 1
+                    dated["estimated" if entry["used_estimate"] is not None else "bounds_only"
+                          if entry["used_basis"] else "undated"] += 1
                 yield {"hive": path, "user": shortcuts.user_of(path), **entry,
-                       "key_written": _ns_text(entry["key_written"]), "opened": _ns_text(entry["opened"])}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
+                       **{k: _ns_text(entry[k]) for k in ("key_written", "opened", "used_estimate", "used_not_before",
+                                                          "used_not_after")}}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}"
+                            for n in left_out + registry.lookup_notes(hive))
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
                             f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "
                             f"when it was added or moved to the front; target is the shell items' path where a value holds them (an ANSI name in it read as Windows-1252); opened (UTC) is when Office "
                             f"last opened the item, as its File MRU or Place MRU value records it")
+        if dated["entries"]:
+            result.summary["recent_docs"] = dict(dated)
+            result.notes.append("RecentDocs keeps no time for an entry: used_estimate (UTC) is worked out, and "
+                                "used_basis says from what (the last write of a list whose most recent entry it is, or "
+                                "its shortcut's last modification); used_not_before and used_not_after bound it by the "
+                                "order of the list and the other lists' last writes: used_not_before is likely only, "
+                                "as an entry's removal also writes a key; a clock that was wrong moves them all"
+                                + ("" if session.volume.fs_type == "ntfs" else "; the shortcuts' times are not used, as "
+                                   "this file system may keep them in local time"))
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
+
+    def recent_shortcuts(hive_path):
+        """When each live shortcut in the Recent folder beside this hive was last modified, by its name (Windows Vista
+        on; Windows XP's is in the profile itself). Office's own Recent folder is not RecentDocs'."""
+        if session.volume.fs_type != "ntfs":
+            return None
+        home = hive_path.rsplit("/", 1)[0]
+        written = {}
+        for folder in (f"{home}/Recent", f"{home}/AppData/Roaming/Microsoft/Windows/Recent"):
+            for parent in session.index.lookup_all(folder, case_insensitive=True):
+                if parent["kind"] == "dir" and not parent["deleted"]:
+                    written.update((r["name"].lower(), r["mtime"]) for r in
+                                   session.index.children(parent["path"], include_deleted=False)
+                                   if r["kind"] == "file" and r["name"].lower().endswith(".lnk"))
+        return lambda name: written.get(name.lower())
 
     return _ops.with_clock(session, opts, log, _simple_result("explorer", EXPLORER_COLUMNS, rows),
                            ("key_written", "opened"), "the hive", _ops.REGISTRY_ELSEWHERE)

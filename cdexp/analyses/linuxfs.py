@@ -166,7 +166,7 @@ def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
     from types import SimpleNamespace
 
     try:
-        result = run_xfs_log(session, SimpleNamespace(no_hash=True, log_volume=None), log)
+        result = _ops.run_xfs_log(session, SimpleNamespace(no_hash=True, log_volume=None), log)
         out: dict = {}
         for row in result.rows:
             who = (row["inode"], row["generation"])

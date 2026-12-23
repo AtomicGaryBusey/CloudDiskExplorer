@@ -64,6 +64,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from .bounded import Distinct
+
 SQLITE_MAGIC = b"SQLite format 3\x00"
 ESE_MAGIC = b"\xef\xcd\xab\x89"     # ulMagic, at offset 4 of an ESE database's header
 MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read into memory
@@ -135,7 +137,8 @@ def browser_of(path: str) -> str | None:
     if name == "history":
         return next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
     if name == "places.sqlite":
-        return "Thunderbird" if "/thunderbird/" in lower else "Firefox"
+        return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower
+                else "Firefox")
     if name == "history.db" and "/library/safari/" in lower:
         return "Safari"
     if name == "webcachev01.dat":
@@ -143,6 +146,72 @@ def browser_of(path: str) -> str | None:
     if name == "index.dat" and "/history.ie5/" in lower:   # not Content.IE5's cache or Cookies: those are not history
         return "Internet Explorer"
     return None
+
+
+# What Firefox writes in a profile, and Tor in its data folder, as they start: none is in Tor Browser's installer, whose
+# profile has only bookmarks.html and an extension (seen on a Windows 10 image, installed and never started)
+TOR_STARTED = {"places.sqlite", "prefs.js", "times.json", "compatibility.ini", "cookies.sqlite", "state", "lock",
+               "cached-certs", "cached-microdesc-consensus"}
+MAX_TOR = 20                    # Tor Browser folders looked at on one volume
+MAX_TOR_ENTRIES = 5000          # entries looked at under one's TorBrowser/Data
+
+
+def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
+    """Each Tor Browser folder of the index (its Browser/TorBrowser/Data), and whether its profile was ever started:
+    history lists nothing for one that was not, and that was not said (the MCP server's round r1224). `under`: only
+    those the function takes. Also whether there were more than MAX_TOR."""
+    found, taken = [], Distinct(MAX_TOR)
+    for row in index.db.execute("SELECT * FROM entries WHERE kind = 'dir' AND name = 'TorBrowser' COLLATE NOCASE "
+                                "ORDER BY path, deleted"):
+        path = row["path"]
+        if (under is not None and not under(path)) or path in taken.values:
+            continue
+        # every folder of that name: one beside "Data" that differs only in case, as a case-sensitive folder can hold,
+        # must not stand in for the one used. All of them, and the search for them, share one budget
+        folders, looked = Distinct(MAX_TOR), 0
+        for child in index.children(path):
+            looked += 1
+            if looked > MAX_TOR_ENTRIES:
+                break
+            if child["kind"] == "dir" and child["name"].lower() == "data":
+                folders.add(child["path"])
+        if not len(folders):
+            continue
+        if not taken.add(path):
+            return found, True
+        started, gone = set(), set()
+        for entry in (e for folder in folders for e in index.walk(folder)):
+            looked += 1
+            if looked > MAX_TOR_ENTRIES:
+                break
+            if entry["kind"] == "file" and entry["name"].lower() in TOR_STARTED:
+                (gone if entry["deleted"] else started).add(entry["name"].lower())
+        found.append({"path": path, "deleted": bool(row["deleted"]), "user": user_of(path),
+                      "created": iso_ns(index_ns(row["btime"])),
+                      "data_folders": len(folders) + folders.dropped,
+                      "started": True if started else
+                      None if gone or looked > MAX_TOR_ENTRIES or folders.dropped else False,
+                      "written_at_start": sorted(started), "written_at_start_deleted": sorted(gone),
+                      "history": "places.sqlite" in started})
+    return found, False
+
+
+def tor_said(tor: dict) -> str:
+    """One tor_browsers entry in words."""
+    where = f"Tor Browser at {tor['path']}" + (" (deleted)" if tor["deleted"] else "") \
+        + (f", created {tor['created']}" if tor["created"] else "") \
+        + (f", with {tor['data_folders']} folders named Data, by case, read together" if tor["data_folders"] > 1 else "")
+    if tor["started"]:
+        return (f"{where}: started at least once ({', '.join(tor['written_at_start'])} written). It keeps no history "
+                f"unless set to, so " + ("few visits in its database say" if tor["history"] else "having no history database says")
+                + " nothing of how it was used")
+    if tor["started"] is None:
+        return (f"{where}: " + (f"only deleted files show it was started ({', '.join(tor['written_at_start_deleted'])})"
+                                if tor["written_at_start_deleted"] else
+                                f"more than {MAX_TOR_ENTRIES} entries, and none of the first shows whether it was started"))
+    return (f"{where}: its profile was not used. It has none of the files Firefox and Tor write as they start "
+            f"(places.sqlite, prefs.js, state and the like), so there is no history to read; `launched` has what Windows "
+            f"recorded of its runs. A copy deleted and unpacked again looks the same")
 
 
 def user_of(path: str) -> str | None:
@@ -205,6 +274,15 @@ def iso_ns(ns: int | None) -> str | None:
     except (OverflowError, OSError, ValueError):
         return None
     return when.strftime("%Y-%m-%dT%H:%M:%S") + f".{rest // 1000:06d}Z"
+
+
+def index_ns(value) -> int | None:
+    """An index time as int ns since 1970: one outside 64 bits is kept as decimal text, or comes back a float. None for
+    what is no number."""
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def transition_name(value) -> str | None:
@@ -384,6 +462,32 @@ SEARCH_ENGINES = [
     (re.compile(r"(?:^|\.)baidu\.com$"), ("/s",), ("wd", "word")),
     (re.compile(r"(?:^|\.)yandex\.(?:ru|com|com\.tr|by|kz|ua)$"), ("/search", "/yandsearch"), ("text",)),
 ]
+
+
+# Registrable domains that serve advertisements or measure visits, and nothing a person goes to: a browser that records a
+# page's frames as visits (Internet Explorer) fills with them. Kept short: a company whose site people also visit at the
+# same domain (criteo.com, outbrain.com, taboola.com) is here only by a host name of its ad service, if at all.
+AD_DOMAINS = frozenset((
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com", "googletagmanager.com",
+    "google-analytics.com", "2mdn.net", "adnxs.com", "adsrvr.org", "criteo.net", "rubiconproject.com", "openx.net",
+    "casalemedia.com", "scorecardresearch.com", "quantserve.com", "amazon-adsystem.com", "smartadserver.com",
+    "serving-sys.com", "atdmt.com", "mathtag.com", "bluekai.com", "demdex.net", "everesttech.net", "2o7.net",
+    "omtrdc.net", "moatads.com", "sitescoutadserver.com", "agkn.com", "adsafeprotected.com",
+    "betrad.com", "trc.taboola.com", "ad.turn.com", "cdn.turn.com"))
+
+
+AD_LABELS = max(name.count(".") + 1 for name in AD_DOMAINS)
+MAX_HOST = 253                  # characters of a DNS name: a longer host is none
+
+
+def ad_domain(host: str | None) -> str | None:
+    """The AD_DOMAINS entry `host` is, or is under: by whole labels, so notdoubleclick.net and doubleclick.net.example.org
+    are neither. Only its last few labels are looked at, as many as the longest entry has."""
+    host = (host or "").rstrip(".")
+    if len(host) > MAX_HOST:
+        return None
+    labels = host.lower().rsplit(".", AD_LABELS)[-AD_LABELS:]
+    return next((name for n in range(len(labels)) if (name := ".".join(labels[n:])) in AD_DOMAINS), None)
 
 
 def host_of(url: str | None) -> str | None:

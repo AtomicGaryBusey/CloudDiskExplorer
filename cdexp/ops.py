@@ -258,7 +258,7 @@ HISTORY_REACH_NS = 86_400 * 1_000_000_000   # a zone the System log names covers
 
 EXIF_COLUMNS = ["file", "deleted", "media", "make", "model", "software", "datetime_original", "datetime_digitized", "datetime",
                 "latitude", "longitude", "altitude", "gps_time", "map_datum", "gps_edit_signs", "orientation", "width",
-                "height", "duration", "note", "latitude_dms", "longitude_dms"]
+                "height", "duration", "note", "latitude_dms", "longitude_dms", "copied", "copied_basis"]
 OTHER_VIDEO = ("avi", "mkv", "wmv", "asf", "mpg", "mpeg", "m2v", "vob", "flv", "webm", "ogv", "mts", "m2ts", "ts",
                "divx", "rm", "rmvb")    # video exif does not read: named, not read
 
@@ -662,6 +662,20 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
     return found, missing
 
 
+def no_rows(result, reasons: list) -> None:
+    """Say first in a result with no row why it has none: `reasons` are (what, words) in the evidence's order, `what` one
+    of NO_ROWS, for summary.no_rows takes the first of NO_ROWS that any has (one file not read is told before another
+    that is empty: "nothing there" would be untrue of the whole)."""
+    result.summary["no_rows"] = min((what for what, _ in reasons), key=NO_ROWS.index)
+    shown = "; ".join(words for _, words in reasons[:20])
+    result.notes.insert(0, f"0 rows: {shown}" + (f"; and {len(reasons) - 20} more" if len(reasons) > 20 else ""))
+
+
+# not read: found, and not or only partly readable; left out: read, and every record outside what was asked for;
+# not found: nothing of the kind on the volume; empty: read whole, and holding none
+NO_ROWS = ("not read", "left out", "not found", "empty")
+
+
 def not_read_paths(session, missing: list) -> list[str]:
     """A note for each path given that gave nothing to read: not on the volume, or a symbolic link (or a device, a
     socket), which is not followed. Such a path was passed by with no word, and the other paths' rows hid it (the MCP
@@ -870,7 +884,7 @@ STICKY_FILES = re.compile(r"(?i)^/(?:users|documents and settings)/[^/]+/(?:appd
 
 
 EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "opened",
-                    "note"]
+                    "note", "used_estimate", "used_not_before", "used_not_after", "used_basis"]
 
 
 # -- owner -----------------------------------------------------------------------------------------------
@@ -1167,6 +1181,9 @@ TM_TIME_SLACK = 2000   # ns
 DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
 DIFF_FOLDER_DEPTH = 3       # levels below the root compared that diff's by-folder summary groups changes at
 MAX_DIFF_FOLDERS = 100      # folders the summary lists, those with the most changes first
+# diff --hash-estimate: what --hash would read under each maximum size, for the volumes and each image inside them
+DIFF_ESTIMATE_COLUMNS = ["where", "max_size", "files_a", "bytes_a", "files_b", "bytes_b", "possible_files",
+                         "possible_bytes", "fetch_a", "fetch_b", "fetch_both", "fetch_unknown_files", "fetch_unknown_bytes"]
 
 
 # File systems whose record numbers stay with a file when it moves (an MFT segment, an inode, a catalog ID); on FAT and

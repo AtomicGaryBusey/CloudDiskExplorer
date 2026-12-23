@@ -39,6 +39,7 @@ import {
 import { api, isLocked, type AnalysisKind, type CollectTarget, type DiskInfo, type Job } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { stampedFolder } from "./format";
+import { DiffEstimate } from "./DiffEstimate";
 
 export interface AnalysisRequest {
   disk: string;
@@ -87,6 +88,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   logins: "Login records",
   pcap: "Packet captures",
   "text-logs": "Text logs",
+  "systemd-journal": "systemd journal",
   zipscan: "ZIP records",
   "search-index": "Search index",
   srum: "SRUM",
@@ -120,6 +122,10 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "crypto-inventory": "Cryptography inventory",
   "nonzero-map": "Non-zero map",
 };
+
+// Those that take --clock-corrected and give it in columns of its own (timeline and browser-history have their own box)
+const CLOCK_KINDS: AnalysisKind[] = ["journal", "evtx", "lnk", "jumplists", "shellbags", "explorer", "launched", "prefetch",
+                                     "execution", "tasks"];
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
@@ -193,6 +199,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs (and mIRC's), each line's time in UTC" },
+  { group: "Linux", kind: "systemd-journal", label: "systemd journal…", icon: <History16Regular />, hint: "cdexp systemd-journal: systemd's journal files, one row per entry with its time in UTC, boot, unit, sender and message" },
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Windows artifacts", kind: "launched", label: "Programs run…", icon: <History16Regular />, hint: "cdexp launched: every program Windows recorded as run, one row each: Prefetch's run counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) and jump lists, joined by file name" },
   { group: "Any volume", kind: "zfs-history", label: "ZFS pool history…", icon: <History16Regular />, hint: "cdexp zfs-history: a ZFS pool's history, as zpool history -il shows it: every zpool and zfs command run on it with its time, host and uid, and ZFS's own events (a ZFS dataset's volume)" },
@@ -281,6 +288,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
   pcap: "Empty: every .pcap, .pcapng, .cap and .dmp capture on the volume.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders, and every mIRC/logs folder.",
+  "systemd-journal": "Empty: /var/log/journal and /run/log/journal (.journal and .journal~).",
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
   srum: "Empty: /Windows/System32/sru/SRUDB.dat.",
   explorer: "Empty: every user's NTUSER.DAT.",
@@ -374,6 +382,7 @@ export function AnalysisDialog({
   const [diffExclude, setDiffExclude] = useState("");
   const [diffDeleted, setDiffDeleted] = useState(false);
   const [diffHash, setDiffHash] = useState(false);
+  const [diffHashMiB, setDiffHashMiB] = useState("");
   const [diffInto, setDiffInto] = useState(false);
   const [diffQuiet, setDiffQuiet] = useState(false);
   const [labelA, setLabelA] = useState("");
@@ -389,6 +398,11 @@ export function AnalysisDialog({
   const [historyKinds, setHistoryKinds] = useState<string[]>([]);
   const [bodies, setBodies] = useState(false);
   const [clockCorrected, setClockCorrected] = useState(false);
+  // check-image: a sample of the chunks instead of the whole image
+  const [sampling, setSampling] = useState(false);
+  const [samplePercent, setSamplePercent] = useState("5");
+  const [sampleSeed, setSampleSeed] = useState("");
+  const [sampleResume, setSampleResume] = useState(false);
   const [byContent, setByContent] = useState(false);
   const [recovered, setRecovered] = useState(false);
   const [loadedFiles, setLoadedFiles] = useState(false);
@@ -399,6 +413,7 @@ export function AnalysisDialog({
   const [journalVolume, setJournalVolume] = useState("");
   const [f2fsEarlier, setF2fsEarlier] = useState(false);
   const [grep, setGrep] = useState("");
+  const [limit, setLimit] = useState("");
   const [ulProcess, setUlProcess] = useState("");
   const [ulSubsystem, setUlSubsystem] = useState("");
   const [fsePath, setFsePath] = useState("");
@@ -474,6 +489,10 @@ export function AnalysisDialog({
     setHistoryKinds([]);
     setBodies(false);
     setClockCorrected(false);
+    setSampling(false);
+    setSamplePercent("5");
+    setSampleSeed("");
+    setSampleResume(false);
     setByContent(false);
     setRecovered(false);
     setLoadedFiles(false);
@@ -482,6 +501,7 @@ export function AnalysisDialog({
     setHashing(true);
     setF2fsEarlier(false);
     setGrep("");
+    setLimit("");
     setUlProcess("");
     setUlSubsystem("");
     setFsePath("");
@@ -510,6 +530,7 @@ export function AnalysisDialog({
     setAllRegions(false);
     setCarveFree(false);
     setDiffQuiet(false);
+    setDiffHashMiB("");
     setDiskOffset(false);
     setExtractDeleted(false);
     setFreeCase(false);
@@ -576,8 +597,14 @@ export function AnalysisDialog({
         };
       case "check-disk":
         return useFolder ? { extract: folder.trim(), ...(allRegions ? { extract_all: true } : {}) } : {};
-      case "check-image":
-        return {};
+      case "check-image": {
+        if (!sampling) return {};
+        const share = samplePercent.trim(), seed = sampleSeed.trim();
+        if (!/^\d*\.?\d+$/.test(share) || !(Number(share) > 0 && Number(share) <= 100))
+          return "The share to sample is a percentage above 0, up to 100.";
+        if (seed && !/^\d+$/.test(seed)) return "The seed is a whole number.";
+        return { sample: share, ...(seed ? { seed } : {}), ...(sampleResume ? { resume: true } : {}) };
+      }
       case "check-times": {
         const b: Record<string, unknown> = { path: path.trim() || "/" };
         if (only.length) b.only = only;
@@ -642,9 +669,11 @@ export function AnalysisDialog({
         else b.output = folder.trim();
         return b;
       }
-      case "diff":
+      case "diff": {
         if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
-        return { other_disk: otherDisk, other_volume: otherVolume, ...(diffOnly.length ? { only: diffOnly } : {}),
+        const cap = diffHash ? hashCap() : {};
+        if (typeof cap === "string") return cap;
+        return { other_disk: otherDisk, other_volume: otherVolume, ...cap, ...(diffOnly.length ? { only: diffOnly } : {}),
                  ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}),
                  ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
                  ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
@@ -652,6 +681,7 @@ export function AnalysisDialog({
                  ...(diffInto ? { into_images: true } : {}),
                  ...(diffQuiet ? { noise: "exclude" } : {}),
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
+      }
       case "pageranges":
         return {};
       case "clock-changes":
@@ -776,6 +806,13 @@ export function AnalysisDialog({
       case "text-logs":
         return { ...withPaths(), ...(address.trim() ? { address: address.trim() } : {}),
                  ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+      case "systemd-journal": {
+        const most = limit.trim();
+        if (most && !/^0*[1-9]\d*$/.test(most)) return "The limit is a whole number of entries, 1 or more.";
+        return { ...withPaths(), ...(lines(names).length ? { unit: lines(names) } : {}),
+                 ...(grep.trim() ? { grep: grep.trim() } : {}), ...times(), ...(most ? { limit: Number(most) } : {}),
+                 ...(loadedFiles ? { fields: true } : {}) };
+      }
       case "unified-log":
         return { ...times(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...(loadedFiles ? { fast: true } : {}),
                  ...(ulProcess.trim() ? { process: ulProcess.trim() } : {}),
@@ -815,13 +852,29 @@ export function AnalysisDialog({
     const list = lines(paths);
     return list.length ? { path: list } : {};
   }
+  // diff's --hash-max-size as typed: nothing for no limit, or what is wrong with it
+  function hashCap(): { hash_max_size?: number } | string {
+    const mib = diffHashMiB.trim();
+    if (!mib) return {};
+    return /^0*[1-9]\d*$/.test(mib) ? { hash_max_size: Number(mib) * 1048576 } : "The largest file to hash is a whole number of MiB, 1 or more.";
+  }
+
+  // the diff as --hash-estimate takes it: the dialog's options, the size limit whether or not contents are ticked
+  function estimateOptions(): Record<string, unknown> | string {
+    const diff = body(), cap = hashCap();
+    return typeof diff === "string" ? diff : typeof cap === "string" ? cap : { ...diff, ...cap };
+  }
+
   function times(): Record<string, unknown> {
     return { ...(after.trim() ? { after: after.trim() } : {}), ...(before.trim() ? { before: before.trim() } : {}) };
   }
 
   const submit = async () => {
-    const b = body();
+    let b = body();
     if (typeof b === "string") return setError(b);
+    // not with the journal's summary, which has no time of each record to correct
+    if (clockCorrected && CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && !(kind === "journal" && summary))
+      b = { ...b, clock_corrected: true };
     setBusy(true);
     setError(null);
     try {
@@ -1118,7 +1171,7 @@ export function AnalysisDialog({
                 </Field>
               )}
               {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "ext-deleted" ||
-                kind === "unified-log") && (
+                kind === "systemd-journal" || kind === "unified-log") && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <Field label="After (--after)" hint="ISO 8601; UTC unless it says otherwise" style={{ flex: 1 }}>
                     <Input className="mono" value={after} placeholder="2015-03-24T00:00:00Z" onChange={(_, d) => setAfter(d.value)} />
@@ -1274,6 +1327,21 @@ export function AnalysisDialog({
                     <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
                   </Field>
                   <Checkbox checked={wholeText} onChange={(_, d) => setWholeText(!!d.checked)} label="Each item's whole indexed text (--text)" />
+                </>
+              )}
+              {kind === "systemd-journal" && (
+                <>
+                  <Field label="Units (--unit)" hint="One per line: entries from or about these units; * and ? as wildcards; a name with no type is a .service">
+                    <Textarea className="mono" value={names} onChange={(_, d) => setNames(d.value)} rows={1} resize="vertical" />
+                  </Field>
+                  <Field label="Messages matching (--grep)" hint="A regular expression, any case">
+                    <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Field label="Stop after (--limit)" hint="A number of entries. Empty: every entry.">
+                    <Input className="mono" value={limit} inputMode="numeric" onChange={(_, d) => setLimit(d.value)} />
+                  </Field>
+                  <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
+                            label="Every field of each entry too, as JSON (--fields)" />
                 </>
               )}
               {kind === "unified-log" && (
@@ -1674,6 +1742,10 @@ export function AnalysisDialog({
                             label="Include deleted entries: what was deleted in B, and what was made and deleted between them (--deleted)" />
                   <Checkbox checked={diffHash} onChange={(_, d) => setDiffHash(!!d.checked)}
                             label="Compare contents where size and times match, and find moved copies by contents (--hash: reads those files)" />
+                  <Field label="Largest file to hash, in MiB (--hash-max-size)" hint="With --hash: larger files are not read. Empty: no limit.">
+                    <Input className="mono" value={diffHashMiB} inputMode="numeric" onChange={(_, d) => setDiffHashMiB(d.value)} />
+                  </Field>
+                  <DiffEstimate disk={request.disk} volume={request.volume} options={estimateOptions()} />
                   <Checkbox checked={diffInto} onChange={(_, d) => setDiffInto(!!d.checked)}
                             label="Compare inside disk images that changed (VHD, VMDK, E01, …): their largest file system, one level deep, up to 8 (--into-images)" />
                   <Checkbox checked={diffQuiet} onChange={(_, d) => setDiffQuiet(!!d.checked)}
@@ -1722,12 +1794,36 @@ export function AnalysisDialog({
               )}
 
               {kind === "check-image" && (
-                <span>
-                  Reads every chunk of the EnCase image (checking each one's checksum), every page of the AFF
-                  image, or every chunk of the AFF4 image's streams, and compares the hashes (MD5 and SHA-1; SHA-256
-                  too for AFF; for AFF4 each stream's, whichever it stores) with the ones stored when the image was
-                  made. This reads the whole image.
-                </span>
+                <>
+                  <span>
+                    Reads every chunk of the EnCase image (checking each one's checksum), every page of the AFF
+                    image, or every chunk of the AFF4 image's streams, and compares the hashes (MD5 and SHA-1; SHA-256
+                    too for AFF; for AFF4 each stream's, whichever it stores) with the ones stored when the image was
+                    made. Without sampling, this reads the whole image.
+                  </span>
+                  <Checkbox checked={sampling} onChange={(_, d) => setSampling(!!d.checked)}
+                            label="Check a sample of the chunks only (--sample): not a verification of the image, and no hash is computed" />
+                  {sampling && (
+                    <>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <Field label="Percent of the chunks (--sample)" hint="Above 0, up to 100" style={{ flex: 1 }}>
+                          <Input className="mono" value={samplePercent} inputMode="decimal" onChange={(_, d) => setSamplePercent(d.value)} />
+                        </Field>
+                        <Field label="Seed (--seed)" hint="Empty: a random one, said in the results. The same seed picks the same chunks." style={{ flex: 1 }}>
+                          <Input className="mono" value={sampleSeed} inputMode="numeric" onChange={(_, d) => setSampleSeed(d.value)} />
+                        </Field>
+                      </div>
+                      <Checkbox checked={sampleResume} onChange={(_, d) => setSampleResume(!!d.checked)}
+                                label="Go on with an interrupted sample of this image (--resume)" />
+                    </>
+                  )}
+                </>
+              )}
+
+              {CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && (
+                <Checkbox checked={clockCorrected} disabled={kind === "journal" && summary}
+                          onChange={(_, d) => setClockCorrected(!!d.checked)}
+                          label="Correct times by the logged clock changes (--clock-corrected): an inference, given in time_corrected and clock_note columns; the recorded times stay as they are" />
               )}
 
               {kind === "pageranges" && (

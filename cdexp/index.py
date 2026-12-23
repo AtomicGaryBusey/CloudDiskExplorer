@@ -84,12 +84,12 @@ UDF_READER = "3"
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
 # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
-# inodes were said to have no name left)
-JFFS2_READER = "4"
+# inodes were said to have no name left); 5: a folder that a deleted one names too is not listed as deleted
+JFFS2_READER = "5"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
-# are listed (they were left out).
-QNX_READER = "2"
+# are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted.
+QNX_READER = "3"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
@@ -245,16 +245,30 @@ class Index:
         self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
+            self._add_exact()
             self.db.executescript(SCHEMA)
         except BaseException:
             self.db.close()                 # not a usable index (a file that is not one): nothing for a caller to close
             raise
 
+    def _add_exact(self) -> None:
+        """An index made before schema 22 has no column `exact`, and SCHEMA's own index on it fails there: the volume
+        could not be opened at all, where `complete` should say that it is to be indexed again. The column is added
+        empty, so an earlier cdexp still reads the file as before."""
+        columns = [row[1] for row in self.db.execute("PRAGMA table_info(entries)")]
+        if columns and "exact" not in columns:
+            try:
+                self.db.execute("ALTER TABLE entries ADD COLUMN exact TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):      # another process added it since
+                    raise
+
     @property
     def complete(self) -> bool:
+        # every reader's version, by the end of its name: one left out of a list here was never found equal, and its
+        # volumes were indexed again at each opening
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader', "
-                                    "'jffs2_reader', 'qnx_reader', 'unix_reader', 'folder_reader')"))
+                                    "'fs_type') OR substr(key, -7) = '_reader'"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:

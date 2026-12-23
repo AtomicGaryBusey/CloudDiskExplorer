@@ -75,7 +75,7 @@ KINDS = {
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
-                               "visits_once": False, "clock_corrected": False, "format": "csv",
+                               "visits_once": False, "no_ad_hosts": False, "clock_corrected": False, "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "clock_corrected": False, "format": "csv", "output": None}),
@@ -140,7 +140,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "hash_max_size": None, "folder_depth": 3, "into_images": False, "older_first": False,
+                    "hash_max_size": None, "hash_estimate": False, "folder_depth": 3, "into_images": False, "older_first": False,
                     "atime": False, "label_a": None,
                     "label_b": None, "json": False}),
 }
@@ -651,12 +651,12 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("search_once", "visits_once", "clock_corrected"):
+            for key in ("search_once", "visits_once", "no_ad_hosts", "clock_corrected"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True,
-                        visits_once=body.get("visits_once") is True, clock_corrected=body.get("clock_corrected") is True)
+                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True, clock_corrected=body.get("clock_corrected") is True)
         elif kind in ("lnk", "jumplists", "ps-history", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
@@ -975,6 +975,9 @@ class Analyses:
             if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
                 raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
             opts["hash_max_size"] = cap
+            if not isinstance(body.get("hash_estimate", False), bool):      # refused, not run as a whole hashed diff
+                raise ApiError(400, "hash_estimate must be true or false", "bad_request")
+            opts["hash_estimate"] = body.get("hash_estimate", False)
             opts["into_images"] = body.get("into_images") is True
             opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
