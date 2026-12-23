@@ -140,7 +140,7 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 
 | Analysis | Columns | Derived from |
 |---|---|---|
-| `usb` | `device_serial` and `paired_by` (unless the EMDMgmt key names the device), `candidates`, `volume_guid`, `mounted_by`, `drive_letter`, `disk_signature`, `mount_paired_by` | a volume label matched to one Portable Devices entry, or writes within 5 seconds of each other |
+| `usb` | `device_serial` and `paired_by` (unless the EMDMgmt key names the device), `candidates`, `volume_guid`, `mounted_by`, `drive_letter`, `disk_signature`, `mount_paired_by`; `tied_by` with its `device_serial` and `candidates`, unless it begins `recorded` | a volume label matched to one Portable Devices entry, writes within 5 seconds of each other, one disk signature taken as one disk, or elimination |
 | `burns` | every column | staging file names grouped by a 120-second gap, with cdrom events near them |
 | `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
 | `timeline --clock-corrected` | the corrected times (`clock-corrected estimate` in the name) | `wrong_since`, on the inference that each change set the clock right |

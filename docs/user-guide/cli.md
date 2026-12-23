@@ -2046,13 +2046,33 @@ which need not be about this device) or `no success line`. Times are local, with
 so "first" means the first the log still holds, and a device with no time may still have been installed. Sections
 that give only hardware IDs, and messages in a language other than English, are not matched.
 
-A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
+Each `MountedDevices` value is tied to its device too, and `tied_by` says how, strongest first:
+
+1. Recorded: the value names the USBSTOR device, or on Windows XP holds the device's `ParentIdPrefix` (read as
+   practitioners document it; no Windows XP image with a USB device was there to check it on).
+2. The disk examined itself: its MBR signature, or a partition's GPT GUID, read from the disk, is the value's.
+   `this_disk_volume` names the volume, so no USB device is looked for. An EMDMgmt volume with the serial of one of the
+   disk's own volumes is said to be that, as ReadyBoost lists fixed volumes too.
+3. Not proven: a volume paired with a device was mounted from it, or a user's MountPoints2 key for it was written within
+   5 seconds of an event of exactly one device (its install, its last arrival, or the last write of its USBSTOR key).
+   Every value with one MBR disk signature is the same disk, so what ties one ties them all. Several devices are
+   listed as `candidates`.
+4. Elimination, not proven: one disk and one device are left. The device is in `candidates`, never in
+   `device_serial`, as a device whose key is gone is not counted.
+
+An EMDMgmt volume left without a device takes its mount's (`paired_by` begins `signature, not proven`). Each mount point
+has its `device_serial` and `tied_by`. Windows 10 names a volume of an MBR disk by the signature and the partition's
+offset, `{b41f7a44-0000-0000-0000-300300000000}`: `volume_guid_is` says so, and the drive letter is matched by them.
+
+A volume recorded by MBR disk signature is proven to be its device's by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
 4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
 E: (signature e221034c, partition at 64 KiB) mounted by the user informant; rm#2's own first sector holds that
 signature, and its media serial is the second stick's. There `usb` pairs "Authorized USB" with the first stick and
 the first "IAMAN $_@" with the second, by time (1.5 and 0.8 seconds from each one's first install), and gives
-B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. On the Africa DFIR 2021 Windows 10
+B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. The other signature, e22103d8, is
+tied to the first stick: informant's MountPoints2 key for it was written 0.2 seconds from that stick's last USBSTOR key
+write. Elimination then leaves e221034c to the second stick, as rm#2's own serial confirms. On the Africa DFIR 2021 Windows 10
 desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
 Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
 
@@ -2063,11 +2083,13 @@ Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vi
 `setupapi_first_install_local`, and where the log read is XP's also `setupapi_log` (`setupapi.log`),
 `setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path). Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
 `disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `device_key` (the device of that serial),
-`volume_guid` and `drive_letter`. Each volume name: `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
+`volume_guid`, `drive_letter`, `device_serial`, `tied_by`, `candidates` and `this_disk_volume`. Each volume name:
+`this_disk_volume`, `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
 `paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,
 `drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `mount_paired_by`). Each portable device: `key`,
 `written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `device_key` and
-its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `share` and `drive_letter`.
+its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `volume_guid_is`,
+`share`, `drive_letter`, `device_serial` and `tied_by`.
 
 **macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
 

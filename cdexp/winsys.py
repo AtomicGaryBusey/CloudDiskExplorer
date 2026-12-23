@@ -902,6 +902,10 @@ def find_usb(volume, disk, index) -> list[dict]:
         except Exception:
             continue
     found = []
+    try:
+        own = usb.examined_disk(disk)
+    except Exception:           # an image of one volume, or a table not read: said in the notes
+        own = None
     rows, more = _each_installation(index, "system")
     for row, where in rows:
         finding = {"artifact": row["path"], "location": where, "software": None, "setupapi": None}
@@ -936,7 +940,7 @@ def find_usb(volume, disk, index) -> list[dict]:
             if text is None:
                 finding["setupapi_note"] = setupapi_note(windows, log_row, xp_row)
             finding.update(logs=logs, replay=timezone.replay_json(replayed),
-                           **usb.summary(system, software, users, text, log_name))
+                           **usb.summary(system, software, users, text, log_name, own))
             registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in users))
             if more_users:
                 finding["notes"].append("more NTUSER.DAT files than are read: some users' mount points are missing")

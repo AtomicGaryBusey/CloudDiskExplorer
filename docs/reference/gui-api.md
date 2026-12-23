@@ -1021,17 +1021,21 @@ On a macOS volume with no Windows `found` is empty: macOS keeps no registry of t
   `"no success line"` or `null`), its times have no fraction, and `setupapi_first_install_local` is the first
   install the log both still holds and says finished.
 - `mounted`: `{"name", "drive_letter", "volume_guid", "kind": "mbr" | "gpt" | "device" | "unknown", "disk_signature",
-  "partition_offset", "partition_guid", "device", "serial", "device_key"}` (fields as the kind gives them).
+  "partition_offset", "partition_guid", "device", "serial", "device_key", "device_serial", "tied_by", "candidates",
+  "this_disk_volume"}` (fields as the kind gives them): `tied_by` says how the value's USB device (`device_serial`) is
+  known, or that the value is the examined disk's own (`this_disk_volume`, its volume); `candidates` when it is not.
 - `volume_names`: `{"key", "label", "volume_serial", "device_serial", "written", "paired_by", "candidates",
-  "volume_guid", "drive_letter", "disk_signature", "partition_offset", "mounted_by", "unpaired", "label_shared_with"}`
+  "volume_guid", "drive_letter", "disk_signature", "partition_offset", "mounted_by", "unpaired", "label_shared_with",
+  "this_disk_volume"}`
   (`label_shared_with`: the other serial numbers this label has, or `null`): `paired_by` says how
-  `device_serial` was found (`EMDMgmt's key names the device`, `label: ...`, or `time, not proven: ...`), or is
+  `device_serial` was found (`EMDMgmt's key names the device`, `label: ...`, `time, not proven: ...` or `signature, not proven: ...`), or is
   `null`; `candidates` the devices it may be when more than one fits; the mount fields come from a MountPoints2 key
   written within 5 s (feature `usb-pairing`).
 - `portable_devices`: `{"key", "friendly_name", "kind": "volume" | "device (MTP)" | "unknown", "device_serial",
   "vid", "pid", "written", "device_key"}`, and for an MTP device `usb_key`, `device_description`, `installed`,
   `first_installed`, `last_arrival`, `last_removal` (feature `usb-pairing`).
-- `mount_points`: `{"user", "key", "volume_guid", "share", "drive_letter", "written"}`.
+- `mount_points`: `{"user", "key", "volume_guid", "volume_guid_is", "share", "drive_letter", "written", "device_serial",
+  "tied_by"}` (`volume_guid_is`: what a GUID made of an MBR signature and an offset, or of a GPT partition's GUID, names).
 
 ### GET /api/disks/{disk}/volumes/{label}/registry
 

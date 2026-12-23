@@ -1,6 +1,7 @@
 """USB storage devices from the registry and setupapi.dev.log (cdexp/usb.py; `cdexp usb`), on hives built here in
 the layouts NIST CFReDS's Data Leakage PC (Windows 7) and Windows 8 and later write."""
 
+import io
 import struct
 import uuid
 
@@ -377,3 +378,160 @@ def test_find_usb_reads_xp_log_only_without_the_vista_one(monkeypatch):
     found = winsys.find_usb(None, None, None)[0]
     assert found["setupapi"] == "/WINDOWS/inf/setupapi.dev.log" and "setupapi_log" not in found["devices"][0]
     assert found["devices"][0]["setupapi_first_install_local"] == "2015-03-24 09:58:32.859"
+
+
+def _device(serial, **times):
+    return {"serial": serial, "key": f"k-{serial}", "parent_id_prefix": None, "key_written": None, "first_installed": None,
+            "installed": None, "last_arrival": None} | times
+
+
+def _mbr(signature, offset, letter=None, guid=None):
+    return {"name": letter or guid, "drive_letter": letter, "volume_guid": guid, "kind": "mbr",
+            "disk_signature": signature, "partition_offset": offset}
+
+
+def _tie(mounted, devices=(), points=(), names=()):
+    points = [{"volume_guid": g, "user": "u", "written": w} for g, w in points]
+    usb.tie_mounted(mounted, list(names), list(devices), points)
+    return [(m["device_serial"], m["candidates"]) for m in mounted]
+
+
+def test_a_disk_signature_is_tied_to_a_device_by_its_mounts_and_says_how():
+    """The MCP server's round r1224, on the Data Leakage PC: two sticks, two signatures. One's mount was written 0.16 s
+    from the last write of one stick's USBSTOR key; the other is left to the other stick by elimination, as the stick's
+    own first sector confirms, but that is only a candidate."""
+    mounted = [_mbr("e22103d8", 16384, guid="{a}"), _mbr("e22103d8", 1 << 30, letter="F:"),
+               _mbr("e221034c", 65536, letter="E:"), _mbr("e221034c", 65536, guid="{b}")]
+    devices = [_device("93", key_written=1000 * S), _device("01", first_installed=5000 * S)]
+    assert _tie(mounted, devices, [("{a}", 1000 * S + 160_000_000), ("{b}", 9000 * S)]) == [
+        ("93", []), ("93", []), (None, ["01"]), (None, ["01"])]          # F: is the same disk's other partition
+    assert mounted[0]["tied_by"] == ("time, not proven: u's MountPoints2 key for it was written 0.2 s from the "
+                                     "device's last USBSTOR key write")
+    assert mounted[2]["tied_by"].startswith("elimination, not proven")
+    # a volume mounted from a tied disk takes the device; from one left by elimination, only the candidate
+    names = [_volume("X", 1) | {"disk_signature": "e22103d8", "partition_offset": 16384, "candidates": [],
+                                "unpaired": "why", "would_decide": "?"},
+             _volume("Y", 1) | {"disk_signature": "e221034c", "partition_offset": 65536, "candidates": [],
+                                "unpaired": "why", "would_decide": "?"}]
+    usb._use_ties(names, mounted)
+    assert names[0]["device_serial"] == "93" and names[0]["paired_by"].startswith("signature, not proven")
+    assert names[1]["device_serial"] is None and names[1]["candidates"] == ["01"]
+    assert "elimination" in names[1]["would_decide"]
+
+
+def test_a_volume_paired_with_a_device_ties_its_mounts_disk():
+    mounted = [_mbr("0badf00d", 1, guid="{a}")]
+    paired = _volume("X", 1, serial="77") | {"volume_guid": "{a}", "paired_by": "label, likely, not proven"}
+    assert _tie(mounted, [_device("77")], names=[paired]) == [("77", [])]
+    assert "its volume B4D8-5399 is paired with the device (label, likely, not proven)" in mounted[0]["tied_by"]
+
+
+def test_what_ties_nothing_is_left_untied():
+    two = [_device("A", key_written=1000 * S), _device("B", last_arrival=1002 * S)]
+    mounted = [_mbr("0badf00d", 1, guid="{a}")]
+    assert _tie(mounted, two, [("{a}", 1001 * S)]) == [(None, ["A", "B"])]           # two devices near it: neither
+    assert mounted[0]["tied_by"].startswith("time: several devices")
+    assert _tie([_mbr("0badf00d", 1, guid="{a}")], two, [("{a}", 2000 * S)]) == [(None, [])]
+    # one disk and one device, but nothing else tied: no elimination, only two things that need not be one
+    assert _tie([_mbr("0badf00d", 1, guid="{a}")], [_device("A")]) == [(None, [])]
+    # two disks left for one device
+    assert _tie([_mbr("1", 1, guid="{a}"), _mbr("2", 1), _mbr("3", 1)], two[:1] + [_device("C")],
+                [("{a}", 1000 * S)])[1:] == [(None, []), (None, [])]
+    # so many events that not all are looked at is never "one device"
+    many = [_device("A", key_written=1000 * S)] * (usb.MAX_NEAR + 1) + [_device("Z", key_written=1003 * S)]
+    assert _tie([_mbr("0badf00d", 1, guid="{a}")], many, [("{a}", 1000 * S)])[0][0] is None
+
+
+def test_windows_xps_parent_id_prefix_names_the_device():
+    value = {"name": "E:", "drive_letter": "E:", "volume_guid": None, "kind": "device",
+             "device": "\\??\\STORAGE#RemovableMedia#7&326659cd&0&RM#{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"}
+    stick = _device("0123") | {"parent_id_prefix": "7&326659CD&0"}
+    other = _device("X") | {"parent_id_prefix": "7&326659cd&01"}
+    first = dict(value)
+    assert _tie([first], [stick, other]) == [("0123", [])] and first["tied_by"].startswith("recorded")
+    assert _tie([dict(value)], [stick, dict(stick, serial="other")])[0][0] is None
+
+
+def _boot(kind, serial):
+    raw = bytearray(512)
+    if kind == "ntfs":
+        raw[3:11] = b"NTFS    "
+        struct.pack_into("<I", raw, 72, serial)
+    elif kind == "exfat":
+        raw[3:11] = b"EXFAT   "
+        struct.pack_into("<I", raw, 100, serial)
+    else:
+        kind_at, sign_at = (82, 66) if kind == "fat32" else (54, 38)
+        raw[kind_at:kind_at + 5] = b"FAT32" if kind == "fat32" else b"FAT16"
+        raw[sign_at] = 0x29
+        struct.pack_into("<I", raw, sign_at + 1, serial)
+    return bytes(raw)
+
+
+def _mbr_disk() -> io.BytesIO:
+    """Signature f0265720; partitions at 1 MiB (NTFS), 2 MiB (FAT32), 3 MiB (exFAT) and 4 MiB (FAT16)."""
+    data = bytearray(5 << 20)
+    struct.pack_into("<I", data, 440, 0xF0265720)
+    data[510:512] = b"\x55\xaa"
+    for n, kind in enumerate(("ntfs", "fat32", "exfat", "fat16")):
+        struct.pack_into("<B3xB3xII", data, 446 + 16 * n, 0, 7, 2048 * (n + 1), 2048)
+        data[(n + 1) << 20:((n + 1) << 20) + 512] = _boot(kind, 0xCA0C7A00 + n)
+    return io.BytesIO(data)
+
+
+def test_the_examined_disks_own_entries_are_told_apart():
+    """The Data Leakage PC's "System Reserved" and unlabelled EMDMgmt volumes were left "not paired" with reasons, though
+    they are the examined disk's own two; and a device installed as Windows first saw them would have taken them."""
+    own = usb.examined_disk(_mbr_disk())
+    assert own["disk_signature"] == "f0265720" and own["not_compared"] == 0
+    assert [(p["volume"], p["offset"], p["serial"]) for p in own["partitions"]] == [
+        (str(n), (n + 1) << 20, f"CA0C-7A0{n}") for n in range(4)]
+    mounted = [_mbr("f0265720", 1 << 20, letter="C:"), _mbr("f0265720", 7 << 20, guid="{gone}"), _mbr("e221034c", 1 << 20),
+               {"name": "G:", "drive_letter": "G:", "volume_guid": None, "kind": "gpt", "partition_guid": "p"}]
+    own["partitions"].append({"volume": "4", "offset": 9, "guid": "p", "serial": None})
+    names = [_volume(None, 1000 * S) | {"volume_serial": "CA0C-7A00"}, _volume("STICK", 1000 * S)]
+    usb.mark_examined_disk(mounted, names, own)
+    devices = [_device("A", first_installed=1000 * S)]
+    usb.pair_volumes(names, devices, [], [], mounted)
+    assert names[0]["device_serial"] is None and names[0]["unpaired"].startswith("volume 0 of the disk examined")
+    assert names[1]["device_serial"] == "A"
+    usb.tie_mounted(mounted, names, devices, [])
+    assert [m["this_disk_volume"] for m in mounted] == ["0", None, None, "4"]
+    assert "but no partition there now" in mounted[1]["tied_by"] and mounted[2]["tied_by"] is None
+    assert usb.boot_serial(b"\0" * 512) is None and usb.boot_serial(b"") is None
+
+
+def test_the_examined_disk_unread_is_said():
+    system, software, ntuser = _hives()
+    found = usb.summary(system, software, [("informant", ntuser)], None)
+    assert any("examined disk's own partitions were not read" in n for n in found["notes"])
+    point = next(p for p in found["mount_points"] if p["volume_guid"] == GUID.lower())
+    assert point["device_serial"] is None and point["drive_letter"] == "E:"
+    own = {"disk_signature": "e221034c", "partitions": [], "not_compared": 3}
+    found = usb.summary(system, software, [("informant", ntuser)], None, own=own)
+    point = next(p for p in found["mount_points"] if p["volume_guid"] == GUID.lower())
+    assert point["tied_by"].startswith("the disk examined has this signature")
+    assert any(n.startswith("3 partitions past the first") for n in found["notes"])
+    text = "\n".join(cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
+                                                                               "applied": 0, "notes": []}, **found}))
+    assert "  device:        4C530012550531106501 (recorded: the value names the device)" in text
+
+
+def test_a_volume_guid_made_of_the_signature_and_offset_is_read():
+    """Windows 10 names an MBR disk's volume so in MountPoints2, with no MountedDevices value of that GUID (the Africa
+    DFIR 2021 desktop's C:): it was listed with no drive letter."""
+    guid = "{b41f7a44-0000-0000-0000-300300000000}"
+    assert usb.guid_volume(guid) == {"kind": "mbr", "disk_signature": "b41f7a44", "partition_offset": 53477376}
+    assert usb.guid_volume(GUID) is None and usb.guid_volume("{00000000-0000-0000-0000-300300000000}") is None
+    part = "12345678-1234-5678-1234-567812345678"
+    mounted = [_mbr("b41f7a44", 53477376, guid="{x}"), _mbr("b41f7a44", 53477376, letter="C:"),
+               {"name": "G:", "drive_letter": "G:", "volume_guid": None, "kind": "gpt", "partition_guid": part}]
+    usb.tie_mounted(mounted, [], [], [])
+    points = [{"volume_guid": g, "drive_letter": None} for g in (guid, f"{{{part}}}", None, GUID)]
+    usb._name_points(points, mounted)
+    assert [(p["drive_letter"], p["volume_guid_is"]) for p in points] == [
+        ("C:", "MBR disk signature b41f7a44, partition at byte 53477376"), ("G:", "the GPT partition's own GUID"),
+        (None, None), (None, None)]
+    names = [_volume("HDD", 9000 * S)]                       # and an EMDMgmt volume mounted under such a GUID
+    usb.pair_volumes(names, [], [], [{"volume_guid": guid, "user": "u", "written": 9000 * S}], mounted)
+    assert (names[0]["disk_signature"], names[0]["partition_offset"]) == ("b41f7a44", 53477376)

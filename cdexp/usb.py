@@ -41,23 +41,32 @@ within PAIR_SECONDS of the volume gives, not proven (`mount_paired_by` says so),
 that GUID's drive letter and disk (an MBR disk's signature and partition offset): a device whose own first sector has
 that signature is very likely the one (a 4-byte signature can repeat).
 
+Each MountedDevices value is tied to a device in its turn (`tie_mounted`), with `tied_by`: recorded (the value names the
+USBSTOR device, or Windows XP's ParentIdPrefix), or by time or by its volume's pairing, not proven; every value with the
+same disk signature is the same disk. A value that is the examined disk's own (its MBR signature or a partition's GUID,
+and the volumes' serials, read from the disk itself) is said to be that, so no USB device is looked for.
+
 The layout is the one documented in practitioners' references and dissect.target's `regf/usb.py`; it was checked
 on NIST CFReDS's Data Leakage PC (Windows 7). Every value names its key, for `cdexp reg`.
 """
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import io
 import re
 import struct
 
 from . import registry, winsys
+from .bounded import Capped
 
 PROPERTIES = "{83da6326-97a6-4088-9453-a1923f573b29}"
 DEVICE_TIMES = {0x64: "installed", 0x65: "first_installed", 0x66: "last_arrival", 0x67: "last_removal"}
 MAX_DEVICES = 10_000
 MAX_VALUES = 10_000
+MAX_PARTITIONS = 256             # partitions of the examined disk compared with MountedDevices
+MAX_NEAR = 64                    # device events looked at around one mount: more is several devices whatever they are
 PAIR_SECONDS = 5                 # a volume's EMDMgmt write this close to a device's install, arrival or a mount
 MAX_SETUPAPI = 64 << 20          # bytes of setupapi.dev.log or setupapi.log read
 MAX_SETUPAPI_LINE = 4096         # a section header longer than this is not one
@@ -221,6 +230,207 @@ def mounted_devices(system) -> list[dict]:
     return found
 
 
+def guid_volume(guid: str) -> dict | None:
+    """What a MountPoints2 volume GUID says by itself: Windows 10 names a volume of an MBR disk by the disk's signature
+    and the partition's byte offset, {b41f7a44-0000-0000-0000-300300000000} (the Africa DFIR 2021 desktop's C:,
+    signature b41f7a44, offset 0x3300000), where MountedDevices has no value of that GUID. No other GUID looks so: one
+    Windows makes has its version, never 0, where this has zeros."""
+    match = re.fullmatch(r"\{([0-9a-f]{8})-0000-0000-([0-9a-f]{4})-([0-9a-f]{12})\}", guid.lower())
+    if not match or match.group(1) == "00000000":
+        return None
+    return {"kind": "mbr", "disk_signature": match.group(1),
+            "partition_offset": int.from_bytes(bytes.fromhex(match.group(2) + match.group(3)), "little")}
+
+
+def examined_disk(disk) -> dict:
+    """What the disk being read says of itself, to know its own entries by: its MBR signature, and each partition's
+    index, byte offset, GPT GUID and volume serial (NTFS, FAT and exFAT boot sectors)."""
+    from dissect.volume.disk import Disk
+
+    from . import partfix
+    from .disk import sector_size
+
+    partfix.patch()
+    disk.seek(0)
+    first = disk.read(512)
+    signature = struct.unpack_from("<I", first, 440)[0] if len(first) == 512 and first[510:] == b"\x55\xaa" else 0
+    size = sector_size(disk)
+    disk.seek(0)
+    kept = Capped(MAX_PARTITIONS)
+    for number, part in enumerate(Disk(disk, sector_size=size).partitions):
+        kept.add((number, part))
+    partitions = []
+    for number, part in kept:
+        disk.seek(part.offset)
+        guid = getattr(part, "guid", None)
+        partitions.append({"volume": str(number), "offset": part.offset, "guid": str(guid) if guid else None,
+                           "serial": boot_serial(disk.read(512))})
+    return {"disk_signature": f"{signature:08x}" if signature else None, "partitions": partitions,
+            "not_compared": kept.dropped}
+
+
+def boot_serial(boot: bytes) -> str | None:
+    """The volume serial number in a Windows file system's boot sector, as `dir` shows it."""
+    if len(boot) < 512:
+        return None
+    if boot[3:11] == b"NTFS    ":
+        at = 72
+    elif boot[3:11] == b"EXFAT   ":
+        at = 100
+    elif boot[82:87] == b"FAT32" and boot[66] in (0x28, 0x29):
+        at = 67
+    elif boot[54:57] == b"FAT" and boot[38] in (0x28, 0x29):
+        at = 39
+    else:
+        return None
+    serial, = struct.unpack_from("<I", boot, at)
+    return f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+
+
+def mark_examined_disk(mounted: list[dict], names: list[dict], own: dict) -> None:
+    """Which MountedDevices values and EMDMgmt volumes are the examined disk's own (`this_disk_volume`)."""
+    by_offset = {p["offset"]: p["volume"] for p in own["partitions"]}
+    by_guid = {p["guid"]: p["volume"] for p in own["partitions"] if p["guid"]}
+    by_serial = {p["serial"]: p["volume"] for p in own["partitions"] if p["serial"]}
+    for m in mounted:
+        if m["kind"] == "mbr" and m["disk_signature"] == own["disk_signature"]:
+            m["this_disk_volume"] = by_offset.get(m["partition_offset"])
+            m["tied_by"] = "the disk examined has this signature" + (
+                f", and its volume {m['this_disk_volume']} begins there" if m["this_disk_volume"] is not None
+                else ", but no partition there now")
+        elif m["kind"] == "gpt" and m["partition_guid"] in by_guid:
+            m["this_disk_volume"] = by_guid[m["partition_guid"]]
+            m["tied_by"] = f"volume {m['this_disk_volume']} of the disk examined has this partition GUID"
+    for v in names:
+        v["this_disk_volume"] = by_serial.get(v["volume_serial"])
+
+
+def tie_mounted(mounted: list[dict], names: list[dict], devices: list[dict], points: list[dict]) -> None:
+    """Give each MountedDevices value the USB storage device it is (device_serial) and `tied_by`, how that is known; where
+    only elimination is left, `candidates` and `tied_by`, no device_serial. A signature stands for one disk, so what ties
+    one of its values ties them all; a GPT value names only its own partition."""
+    window = PAIR_SECONDS * 1_000_000_000
+
+    def disk_of(m):
+        return ("mbr", m["disk_signature"]) if m["kind"] == "mbr" else ("gpt", m["partition_guid"]) \
+            if m["kind"] == "gpt" else None
+
+    prefixes: dict = {}
+    for d in devices:
+        if d["parent_id_prefix"]:
+            prefixes.setdefault(f"{d['parent_id_prefix']}&RM".upper(), set()).add(d["serial"])
+    disks: dict = {}
+    for m in mounted:
+        for field in ("device_serial", "tied_by", "this_disk_volume"):
+            m.setdefault(field, None)
+        m["candidates"] = []
+        if m.get("serial"):
+            m.update(device_serial=m["serial"], tied_by="recorded: the value names the device")
+        elif m["kind"] == "device":
+            # Windows XP: \??\STORAGE#RemovableMedia#7&326659cd&0&RM#{...}, the device's ParentIdPrefix and "&RM"
+            parts = m["device"].split("#")
+            named = prefixes.get(parts[2].upper(), ()) if len(parts) > 2 else ()
+            if len(named) == 1:
+                m.update(device_serial=next(iter(named)), tied_by="recorded: the value holds the device's ParentIdPrefix")
+        elif disk_of(m) and not m["tied_by"]:
+            disks.setdefault(disk_of(m), []).append(m)
+    # The events of each device a mount can follow: its key's last write (at a later connection too), and its times
+    events = sorted((d[field], d["serial"], what) for d in devices for field, what in (
+        ("key_written", "last USBSTOR key write"), ("first_installed", "first install"), ("installed", "install"),
+        ("last_arrival", "last arrival")) if d.get(field) is not None)
+    times = [e[0] for e in events]
+    mounts: dict = {}
+    for p in points:
+        if p.get("volume_guid") and p["written"] is not None:
+            mounts.setdefault(p["volume_guid"], []).append(p)
+    paired: dict = {}
+    for v in names:
+        if v.get("device_serial") and v.get("volume_guid"):
+            paired.setdefault(v["volume_guid"], []).append(v)
+    ties: dict = {}
+    for disk, values in disks.items():
+        crowded = False
+        nearest: dict = {}              # serial -> (ns between the mount and the device's event, how it is said)
+        for guid in {m["volume_guid"] for m in values if m["volume_guid"]}:
+            for v in paired.get(guid, ()):
+                nearest[v["device_serial"]] = (0, f"not proven: its volume {v['volume_serial']} is paired with the "
+                                                  f"device ({v['paired_by']}), and with this mount by time")
+            for p in mounts.get(guid, ()):
+                first = bisect.bisect_left(times, p["written"] - window)
+                last = bisect.bisect_right(times, p["written"] + window)
+                crowded |= last - first > MAX_NEAR
+                for when, serial, what in events[first:min(last, first + MAX_NEAR)]:
+                    gap = abs(when - p["written"])
+                    if serial not in nearest or gap < nearest[serial][0]:
+                        nearest[serial] = (gap, f"time, not proven: {p['user']}'s MountPoints2 key for it was written "
+                                                f"{gap / 1e9:.1f} s from the device's {what}")
+        serials = sorted(nearest)
+        if len(serials) == 1 and not crowded:
+            (serial, (_, how)), = nearest.items()
+            ties[disk] = serial
+            for m in values:
+                m.update(device_serial=serial, tied_by=how)
+        elif serials:
+            for m in values:
+                m.update(candidates=serials, tied_by=f"time: several devices have an event within "
+                                                                f"{PAIR_SECONDS} s of its mount")
+    left = [disk for disk, values in disks.items() if disk not in ties and not values[0]["candidates"]]
+    known = {m["device_serial"].upper() for m in mounted if m["device_serial"]}
+    free = [d["serial"] for d in devices if d["serial"].upper() not in known]
+    if len(left) == 1 and len(free) == 1 and ties:
+        for m in disks[left[0]]:
+            m.update(candidates=free, tied_by="elimination, not proven: every other USB storage device listed is tied to "
+                                              "another disk, if this was a USB storage device whose key is still there")
+
+
+def _use_ties(names: list[dict], mounted: list[dict]) -> None:
+    """A volume left without its device takes the one its mount's disk is tied to, or is told the one elimination leaves."""
+    by_disk = {(m["disk_signature"], m["partition_offset"]): m for m in mounted if m["kind"] == "mbr"}
+    for v in names:
+        entry = by_disk.get((v["disk_signature"], v["partition_offset"]))
+        if v["device_serial"] or entry is None:
+            continue
+        if entry["device_serial"]:
+            v.update(device_serial=entry["device_serial"], unpaired=None, would_decide=None,
+                     paired_by=f"signature, not proven: mounted (MountPoints2, by time) from the disk of signature "
+                               f"{v['disk_signature']}, which is tied to the device ({entry['tied_by']})")
+        elif entry["candidates"]:
+            v["candidates"] = sorted(set(v["candidates"]) | set(entry["candidates"]))
+            v["would_decide"] = (f"its disk signature {v['disk_signature']} points to device(s) "
+                                 f"{', '.join(entry['candidates'])} ({entry['tied_by']}): a device's own first sector "
+                                 f"holds its signature (bytes 440 to 443), which would prove it")
+
+
+def _name_points(points: list[dict], mounted: list[dict]) -> None:
+    """Each user's mount with the drive letter, disk and device MountedDevices ties to its volume GUID, and what the GUID
+    itself is where MountedDevices has no value of it (`volume_guid_is`)."""
+    by_guid = {m["volume_guid"]: m for m in mounted if m["volume_guid"]}
+    by_place: dict = {}
+    for m in mounted:       # the value with a letter, where the volume has one
+        place = m.get("disk_signature"), m.get("partition_offset")
+        if m["kind"] == "mbr" and (m["drive_letter"] or place not in by_place):
+            by_place[place] = m
+        elif m["kind"] == "gpt" and (m["drive_letter"] or m["partition_guid"] not in by_place):
+            by_place[m["partition_guid"]] = m
+    for p in points:
+        p.update(volume_guid_is=None, device_serial=None, tied_by=None)
+        guid = p["volume_guid"]
+        entry = by_guid.get(guid) if guid else None
+        if guid and entry is None:
+            named = guid_volume(guid)
+            if named:
+                p.update(volume_guid_is=f"MBR disk signature {named['disk_signature']}, partition at byte "
+                                        f"{named['partition_offset']}")
+                entry = by_place.get((named["disk_signature"], named["partition_offset"]))
+            elif guid.strip("{}") in by_place:
+                p["volume_guid_is"] = "the GPT partition's own GUID"
+                entry = by_place[guid.strip("{}")]
+            if entry:
+                p["drive_letter"] = entry["drive_letter"]
+        if entry:
+            p.update(device_serial=entry["device_serial"], tied_by=entry["tied_by"])
+
+
 def volume_names(software) -> list[dict]:
     """EMDMgmt's subkeys: each volume's label and serial (named ..._LABEL_SERIAL, the serial in decimal)."""
     key = winsys._open(software, "Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt") if software is not None else None
@@ -303,10 +513,20 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
     drive_letter, disk_signature, partition_offset, mounted_by), as far as the registry shows them."""
     window = PAIR_SECONDS * 1_000_000_000
     by_guid = {m["volume_guid"]: m for m in mounted if m["volume_guid"]}
+    for point in points:
+        if point.get("volume_guid") and point["volume_guid"] not in by_guid:
+            named = guid_volume(point["volume_guid"])
+            if named:
+                by_guid[point["volume_guid"]] = named
     for v in names:
         v.update(paired_by=None, candidates=[], volume_guid=None, drive_letter=None, disk_signature=None,
                  partition_offset=None, mounted_by=None, mount_paired_by=None, unpaired=None)
         why: list[str] = []          # the cdexp MCP server's round 30: say why a volume is left without its device
+        if v.get("this_disk_volume") is not None and not v["device_serial"]:
+            # ReadyBoost lists fixed volumes too: a device installed as Windows first saw its own would be taken for it
+            v["unpaired"] = (f"volume {v['this_disk_volume']} of the disk examined has this serial: most likely this is "
+                             f"that volume's own entry, no USB device's")
+            continue
         if v["device_serial"]:
             v["paired_by"] = "EMDMgmt's key names the device"
         elif v["label"]:
@@ -394,7 +614,7 @@ def _what_would_decide(names: list[dict]) -> None:
     another device, or the same one partitioned again. An inference, said as one."""
     for v in names:
         v["would_decide"] = None
-        if v.get("device_serial"):
+        if v.get("device_serial") or v.get("this_disk_volume") is not None:
             continue
         signature = v.get("disk_signature")
         if signature is None:
@@ -521,9 +741,11 @@ def setupapi_xp(text: str, wanted: set[str]) -> dict[str, dict]:
     return found
 
 
-def summary(system, software, users, setupapi: str | None, setupapi_log: str = "setupapi.dev.log") -> dict:
+def summary(system, software, users, setupapi: str | None, setupapi_log: str = "setupapi.dev.log",
+            own: dict | None = None) -> dict:
     """Everything above for one installation; `users`: [(user, NTUSER hive)]; `setupapi`: the text of the SetupAPI
-    log `setupapi_log` names ("setupapi.log" is Windows XP's), or None."""
+    log `setupapi_log` names ("setupapi.log" is Windows XP's), or None; `own`: examined_disk's, or None where the disk
+    was not read."""
     try:
         current = int(winsys._values(registry.open_path(system, "Select"))["Current"])
     except Exception:
@@ -572,12 +794,22 @@ def summary(system, software, users, setupapi: str | None, setupapi_log: str = "
     if any(m["kind"] == "mbr" for m in mounted):
         notes.append("a volume Windows records by MBR disk signature and partition offset is matched to its device "
                      "by the signature in the device's own first sector (bytes 440 to 443)")
+    if own is None:
+        notes.append("the examined disk's own partitions were not read: its volumes are not told apart from a USB "
+                     "device's")
+    elif own["not_compared"]:
+        notes.append(f"{own['not_compared']} partitions past the first {MAX_PARTITIONS} of the disk examined were not "
+                     f"compared with MountedDevices")
     portable = portable_devices(software, system, control_set)
     for p in portable:
         p["device_key"] = next((d["key"] for d in found_devices if p["device_serial"]
                                 and d["serial"].upper() == p["device_serial"].upper()), None)
     names = volume_names(software)
+    mark_examined_disk(mounted, names, own or {"disk_signature": None, "partitions": []})
     pair_volumes(names, found_devices, portable, mounts, mounted)
+    tie_mounted(mounted, names, found_devices, mounts)
+    _use_ties(names, mounted)
+    _name_points(mounts, mounted)
     mark_shared_labels(names, notes)
     if any(v["paired_by"] and v["paired_by"].startswith("time") for v in names):
         notes.append(f"a volume paired by time was written within {PAIR_SECONDS} s of the device's install or arrival, "

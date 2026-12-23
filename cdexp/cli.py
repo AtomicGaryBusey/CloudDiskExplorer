@@ -4441,13 +4441,17 @@ def usb_lines(finding: dict) -> list[str]:
                 "device": lambda: _printable(m["device"]),
                 "unknown": lambda: "not decoded"}[m["kind"]]()
         lines.append(f"mounted:         {_printable(m['name'])} = {what}")
+        if m.get("tied_by"):
+            tied = m.get("device_serial") or ("one of " if len(m.get("candidates") or ()) > 1 else "") + ", ".join(
+                m.get("candidates") or ()) or ("this disk" if m.get("this_disk_volume") is not None else "-")
+            lines.append(f"  device:        {_printable(tied)} ({_printable(m['tied_by'])})")
     for v in finding["volume_names"]:
         lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
                      f"(EMDMgmt, written {_time(v['written'])})")
         if v.get("device_serial"):
             lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])})")
         elif v.get("candidates"):
-            lines.append(f"  device:        one of {', '.join(_printable(c) for c in v['candidates'])}")
+            lines.append(f"  device:        {'one of' if len(v['candidates']) > 1 else 'perhaps'} {', '.join(_printable(c) for c in v['candidates'])}")
         if not v.get("device_serial") and v.get("unpaired"):
             lines.append(f"  not paired:    {_printable(v['unpaired'])}")
         if not v.get("device_serial") and v.get("would_decide"):
@@ -4472,7 +4476,10 @@ def usb_lines(finding: dict) -> list[str]:
         target = p["volume_guid"] or p["share"] or p["key"].rsplit("\\", 1)[-1]
         letter = f" ({_printable(p['drive_letter'])})" if p["drive_letter"] else ""
         lines.append(f"mounted by:      {_printable(p['user'])}: {_printable(target)}{letter}, key written "
-                     f"{_time(p['written'])}")
+                     f"{_time(p['written'])}" + (f", device {_printable(p['device_serial'])}" if p.get("device_serial")
+                                                 else ""))
+        if p.get("volume_guid_is"):
+            lines.append(f"  the GUID is:   {_printable(p['volume_guid_is'])}")
     if finding.get("setupapi"):
         lines.append(f"setupapi:        {_printable(finding['setupapi'])}")
     if finding.get("software_error"):
