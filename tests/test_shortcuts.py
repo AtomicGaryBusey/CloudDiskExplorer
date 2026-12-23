@@ -65,7 +65,7 @@ def file_item(short: str, long: str, folder=True, modified=_dos(2019, 4, 14, 10,
     ext += struct.pack("<H", 0)                       # localized name offset
     if version >= 8:
         ext += struct.pack("<I", 0)
-    ext += long.encode("utf-16-le") + b"\0\0"
+    ext += long.encode("utf-16-le", "surrogatepass") + b"\0\0"
     ext += struct.pack("<H", ext_start)               # the first extension block's offset
     ext = struct.pack("<HHI", len(ext) + 8, version, 0xBEEF0004) + ext
     return _item(body + ext)
@@ -97,6 +97,41 @@ def test_damaged_shell_items_do_not_raise(data):
 def test_a_huge_list_stops_at_the_cap():
     items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * 10_000))
     assert len(items) == shellitems.MAX_ITEMS
+
+
+def test_a_shell_item_whose_name_holds_half_a_surrogate_pair():
+    """Against the Shell's own SHGetNameFromIDList on Windows 11 (2026-12-23): such a name (Windows allows it) cost the
+    item its long name, created and accessed times and MFT reference, with no note; a UTF-16 primary name (type 0x35,
+    where the file system gave no short name) the whole item."""
+    (item,) = shellitems.parse_shell_item_list(file_item("A_B~1", "a\ud83db", reference=(3 << 48) | 4242))
+    assert item.name == "a\\uD83Db" and item.problem is None
+    assert item.creation_time == _epoch(2018, 1, 2, 3, 4, 6) and item.access_time == _epoch(2019, 4, 15, 0, 0, 0)
+    assert item.file_reference == (3 << 48) | 4242
+    (item,) = shellitems.parse_shell_item_list(_item(
+        b"\x35\0" + struct.pack("<IIH", 0, 0, 0x10) + "\udc00x".encode("utf-16-le", "surrogatepass") + b"\0\0"))
+    assert (item.kind, item.name, item.problem) == ("FILE_ENTRY (folder)", "\\uDC00x", None)
+
+
+def test_a_damaged_extension_block_is_said_and_a_clsid_block_gives_no_times():
+    good = file_item("SECRET~1", "Secret Plans", reference=(3 << 48) | 4242)
+    first = struct.unpack_from("<H", good, len(good) - 2)[0]
+    cut = bytearray(good)                                     # its size ends the block inside the long name
+    struct.pack_into("<H", cut, first, 50)
+    (item,) = shellitems.parse_shell_item_list(bytes(cut))
+    assert item.name == "SECRET~1" and item.creation_time == _epoch(2018, 1, 2, 3, 4, 6)
+    assert item.file_reference == (3 << 48) | 4242 and "BEEF0004" in item.problem
+    struct.pack_into("<H", cut, first, 12)                    # and before its second time
+    (item,) = shellitems.parse_shell_item_list(bytes(cut))
+    assert item.creation_time is None and "too short for its times" in item.problem
+    struct.pack_into("<H", cut, first, 0xFFFF)
+    (item,) = shellitems.parse_shell_item_list(bytes(cut))
+    assert item.creation_time is None and "does not fit the item" in item.problem
+    # 0xBEEF0003, a folder's CLSID: its first eight bytes were given as a created and an accessed time
+    body = b"\xb1\0" + struct.pack("<IIH", 0, _dos(2019, 4, 14, 10, 0, 0), 0x10) + b"JUNC\0\0"
+    clsid = struct.pack("<HHIII", 26, 3, 0xBEEF0003, _dos(2001, 1, 1, 1, 1, 2), _dos(2002, 2, 2, 2, 2, 2)) + bytes(8)
+    (item,) = shellitems.parse_shell_item_list(_item(body + clsid + struct.pack("<H", len(body) + 2)))
+    assert (item.creation_time, item.access_time, item.problem) == (None, None, None)
+    assert item.modification_time == _epoch(2019, 4, 14, 10, 0, 0)
 
 
 # -- shortcuts --------------------------------------------------------------------------------------------------

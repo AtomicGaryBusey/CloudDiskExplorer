@@ -28,6 +28,8 @@ import uuid
 
 from dissect.cstruct import cstruct
 
+from .names import decode_utf16
+
 MAX_ITEMS = 512        # shell items in one list (a path deeper than this is not a real one)
 
 bag_def = """
@@ -349,7 +351,7 @@ def property_string(buf: bytes, fmtid: bytes, pid: int) -> str | None:
                         int.from_bytes(buf[pos + 9:pos + 11], "little") == VT_LPWSTR:
                     chars = int.from_bytes(buf[pos + 13:pos + 17], "little")
                     raw = buf[pos + 17:min(pos + 17 + 2 * chars, pos + vsize)]
-                    return raw[:len(raw) & ~1].decode("utf-16-le", "replace").split("\x00", 1)[0] or None
+                    return decode_utf16(raw[:len(raw) & ~1]).split("\x00", 1)[0] or None
                 pos += vsize
         at += 4 if size < 8 or start + size <= at else size - 4
     return None
@@ -369,6 +371,17 @@ def dos_ns(value: int) -> int | None:
             and second < 60):
         return None
     return calendar.timegm((year, month, day, hour, minute, second)) * 1_000_000_000
+
+
+def _wide(fh) -> str:
+    """A UTF-16LE string up to its NUL, lone surrogates escaped as the index escapes them (names.py). Raises EOFError
+    where it has no NUL."""
+    rest = fh.read()
+    end = next((at for at in range(0, len(rest) - 1, 2) if rest[at:at + 2] == b"\0\0"), None)
+    if end is None:
+        raise EOFError("a string with no end")
+    fh.seek(end + 2 - len(rest), io.SEEK_CUR)
+    return decode_utf16(rest[:end])
 
 
 def _guid_name(guid) -> str:
@@ -493,7 +506,7 @@ class FILE_ENTRY(SHITEM):
     def __init__(self, buf):
         super().__init__(buf)
         if self.type & 0x4:  # FILE_ENTRY_FLAG_IS_UNICODE
-            self.primary_name = c_bag.wchar[None](self.fh)
+            self.primary_name = _wide(self.fh)
             self.is_unicode = True
         else:
             self.primary_name = c_bag.char[None](self.fh).decode(errors="surrogateescape")
@@ -547,7 +560,7 @@ class URI(SHITEM):
             else:
                 self.fh.seek(8)  # No data, URI string starts at offset 0x8
             if self.item.flags & 0x80:
-                self.uri = c_bag.wchar[None](self.fh)
+                self.uri = _wide(self.fh)
             else:
                 self.uri = c_bag.char[None](self.fh).decode(errors="surrogateescape")
 
@@ -615,7 +628,7 @@ def _counted_strings(buf: bytes, counts_at: int, number: int, strings: int | Non
     for count in counts[:strings or number]:
         if not 1 <= count <= 1024 or at + 2 * count > len(buf):
             return None
-        out.append(buf[at:at + 2 * count - 2].decode("utf-16-le", "replace"))
+        out.append(decode_utf16(buf[at:at + 2 * count - 2]))
         at += 2 * count
     return out
 
@@ -699,9 +712,9 @@ class ZIP_CONTENT(SHITEM):
         buf = bytes(self.buf)
         name = int.from_bytes(buf[0x54:0x58], "little")
         parent = int.from_bytes(buf[0x58:0x5C], "little")
-        first = buf[0x5C:0x5C + 2 * name].decode("utf-16-le", "replace")
+        first = decode_utf16(buf[0x5C:0x5C + 2 * name])
         at = 0x5C + 2 * (name + 1)
-        return first, buf[at:at + 2 * parent].decode("utf-16-le", "replace")
+        return first, decode_utf16(buf[at:at + 2 * parent])
 
     @property
     def name(self) -> str:
@@ -803,6 +816,13 @@ class EXTENSION_BLOCK_BEEF0004(EXTENSION_BLOCK):
         self.file_reference = None
         self.long_name = None
         self.localized_name = None
+        self.problem = None
+        try:
+            self._names(fh, version)
+        except EOFError:            # its times, before the names, are kept
+            self.problem = "its BEEF0004 extension block ends in its reference or names"
+
+    def _names(self, fh, version: int) -> None:
         localized_name_offset = 0
         # The c_bag.uintXX() reads advance the file position, so the order of these is the format's.
         if version >= 7:
@@ -816,11 +836,11 @@ class EXTENSION_BLOCK_BEEF0004(EXTENSION_BLOCK):
         if version >= 8:
             c_bag.uint32(fh)
         if version >= 3:
-            self.long_name = c_bag.wchar[None](fh)
+            self.long_name = _wide(fh)
         if 3 <= version < 7 and localized_name_offset > 0:
             self.localized_name = c_bag.char[None](fh)
         if version >= 7 and localized_name_offset > 0:
-            self.localized_name = c_bag.wchar[None](fh)
+            self.localized_name = _wide(fh)
 
 
 def _item_class(item_buf, size: int):
@@ -905,17 +925,24 @@ def _extensions(entry: SHITEM, item_buf, size: int) -> None:
     while offset + 8 <= size - 2:
         ext_size = int.from_bytes(item_buf[offset:offset + 2], "little")
         if ext_size < 8 or ext_size > size - offset:
+            # said only where a signature shows it is a block: not every item's last two bytes are an offset
+            if bytes(item_buf[offset + 6:offset + 8]) == b"\xef\xbe":
+                entry.problem = "; ".join(filter(None, [entry.problem, f"its extension block's size ({ext_size}) does "
+                                                        f"not fit the item: its long name, created and accessed times "
+                                                        f"and MFT reference may be missing"]))
             break
         ext_buf = item_buf[offset:offset + ext_size]
         signature = int.from_bytes(ext_buf[4:8], "little")
-        cls = EXTENSION_BLOCK_BEEF0004 if signature in (0xBEEF0003, 0xBEEF0004) else EXTENSION_BLOCK
+        # not 0xBEEF0003 too: that is a folder's CLSID, whose bytes were read as a created and an accessed time
+        cls = EXTENSION_BLOCK_BEEF0004 if signature == 0xBEEF0004 else EXTENSION_BLOCK
         try:
             entry.extensions.append(cls(ext_buf))
-        except Exception:
-            try:
-                entry.extensions.append(EXTENSION_BLOCK(ext_buf))
-            except Exception:
-                break
+            problem = getattr(entry.extensions[-1], "problem", None)
+        except EOFError:
+            entry.extensions.append(EXTENSION_BLOCK(ext_buf))
+            problem = "its BEEF0004 extension block is too short for its times"
+        if problem:
+            entry.problem = "; ".join(filter(None, [entry.problem, problem]))
         offset += ext_size
 
 
