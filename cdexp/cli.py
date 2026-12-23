@@ -6335,15 +6335,39 @@ def cmd_check_volume(args):
     session.close()
 
 
+def _share_argument(text: str) -> str:
+    from .imagesample import parse_share
+
+    try:
+        return parse_share(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _seed_argument(text: str) -> int:
+    from .imagesample import MAX_SEED
+
+    if not text.isascii() or not text.isdigit() or len(text) > 19 or int(text) >= MAX_SEED:
+        raise argparse.ArgumentTypeError(f"a whole number from 0 to {MAX_SEED - 1}")
+    return int(text)
+
+
 def cmd_check_image(args):
     """Check an EnCase (E01) image whole: every chunk's checksum, and its MD5 and SHA-1 against the stored ones."""
     from . import ops
 
     session = Session(args, need_volume=False)
+    if args.sample is not None:
+        from . import imagesample
+
+        args.progress = imagesample.progress_path(CACHE, session.source)
     result = ops.run_check_image(session.disk, args, log, session.indexed_volumes())
     _emit(result, "json" if args.json else "txt")
     session.close()
-    if not result.summary["verified"]:
+    if args.sample is not None:
+        if result.summary["damage found"]:
+            raise SystemExit("check-image: the sample found damage (see above)")
+    elif not result.summary["verified"]:
         raise SystemExit("check-image: the image did not verify (see above)")
 
 
@@ -8639,8 +8663,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("check-image", cmd_check_image,
                      "EnCase (E01) images: read every chunk, check its checksum, and compare the media's MD5 and "
-                     "SHA-1 with the ones stored when the image was made (reads the whole image)", volume=False)
+                     "SHA-1 with the ones stored when the image was made (reads the whole image; --sample reads a "
+                     "share of the chunks and verifies nothing as a whole)", volume=False)
     p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--sample", metavar="PERCENT", type=_share_argument,
+                   help="check only the checksums of this share of the chunks, spread over the image (E01, Ex01, and AFF4 "
+                        "with block hashes); no whole-image hash is computed, and the image is not verified")
+    p.add_argument("--seed", type=_seed_argument, help="with --sample: choose the same chunks as an earlier run that "
+                                                        "reported this seed")
+    p.add_argument("--resume", action="store_true",
+                   help="with --sample: continue an interrupted run of the same share on the same, unchanged image")
 
     p = disk_command("check-times", cmd_check_times,
                      "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "

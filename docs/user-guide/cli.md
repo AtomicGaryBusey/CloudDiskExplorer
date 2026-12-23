@@ -113,7 +113,7 @@ Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes,
 | [`seal`](#seal) | Make your seal key; seal an export manifest, a custody record or the case record (ML-DSA-87 and Ed25519 signatures); verify a seal offline | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1, SHA-256 and SHA-384 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page, and the stored hashes | no |
+| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page and the stored hashes, or a sample of the chunk checksums | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
@@ -6328,10 +6328,10 @@ the media with the ones stored when the image was made. For an AFF image: every 
 SHA-1 and SHA-256 are compared with the stored ones; a page the file does not hold is a finding.
 
 ```
-cdexp check-image [--json] DISK
+cdexp check-image [--json] [--sample PERCENT [--seed N] [--resume]] DISK
 ```
 
-This reads the whole image (from a URL, every segment file is downloaded). Other
+Without `--sample`, this reads the whole image (from a URL, every segment file is downloaded). Other
 sources stop with `check-image checks EnCase (E01) images; this source is not one`. The report gives the
 image, its segment files and media, the case details, the number of chunks checked and damaged, the MD5
 and SHA-1 computed from the chunks, and for each whether it `matches`, `DIFFERS (stored ...)` or is `not
@@ -6385,6 +6385,48 @@ the image stores at least one hash to compare. Otherwise, after the report, the 
 `check-image: the image did not verify (see above)` and exit status 1. Sectors not read at acquisition are
 reported but do not fail the check: the stored hashes were computed with those zeros. `--json` prints the
 same report as one JSON object, its findings in a `findings` list.
+
+#### A sample of the chunks: `--sample`
+
+`--sample 5` checks the checksums of 5% of the chunks and reads no others. **It verifies nothing about the image as
+a whole**: no MD5, SHA-1 or other hash of the media is computed or compared, the report's first line begins `A SAMPLE,
+NOT A VERIFICATION`, says how many of how many chunks were read and how many were not, and `verified` is always
+`False`. A chunk that was not read may be damaged. A chunk's Adler-32 finds accidental damage; it is no proof against
+a deliberate change. `--sample 100` reads every chunk's checksum and still computes no hash.
+
+| Image | What can be sampled |
+|---|---|
+| E01, Ex01 | Every chunk with a checksum: all of an E01's; of an Ex01's, not those stored uncompressed without one, or filled from a pattern in the table |
+| AFF4 | Chunks with a block hash stored (hash-based imaging). The stored hashes of those hashes are not checked in a sample. Without block hashes the sample is refused |
+| AFF | Refused: cdexp checks it only whole |
+
+The chunks are spread over the image: it is cut into as many equal stretches as there are chunks to read, and SHA-256
+of the seed and the stretch's number picks one in each. The seed is random and reported; `--seed N` with the same
+share reads the same chunks again. Unread sectors and repaired tables recorded in the image are listed as in the full
+check. The command ends with exit status 1 (`the sample found damage`) when a chunk read is damaged or a table needed
+its copy; status 0 means only that the chunks read showed none.
+
+**What it saves.** Time and, on a cloud disk, download. Opening the image (segment headers and chunk tables) costs the
+same. A remote source is fetched in pages larger than a small chunk, so a sample downloads more than its share: from a
+400 MiB test image served over HTTP (an E01 of 178 MiB), `--sample 1` fetched 10 MB and `--sample 10` 66 MB.
+
+**Interrupted runs: `--resume`.** While a sample runs, its progress is kept in the cache (`check-image/` there),
+saved every 5 seconds and on Ctrl-C or a cancel. The same command with `--resume` goes on where it stopped: the same
+seed, the damage already found, and only the chunks not yet read (chunks read before are not read again, and the
+report says how many they were). It is refused when the image has changed (its size, stored hashes, chunk tables, or
+a segment file's size and time; a remote source's ETag), when another share or seed is given, and for a remote source
+without a strong ETag, where a change could not be seen. A file rewritten in place with its size and time put back is
+not noticed. Without `--resume` a new sample starts. The progress is removed when the sample is complete.
+
+The whole-image check cannot be resumed: a hash computed half way cannot be saved and continued.
+
+```
+$ cdexp check-image --sample 20 --seed 7 case.E01
+result: A SAMPLE, NOT A VERIFICATION: 9 of 45 chunk checksums read, 0 damaged; 36 not checked; no whole-image hash was computed or compared, so this image is NOT verified
+...
+whole-image hash: NOT verified (MD5): run without --sample
+verified: False
+```
 
 ### check-times
 
@@ -7598,7 +7640,7 @@ has none: use `--output` for a file you will cite.
 | Status | When |
 |---|---|
 | `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`). |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify. |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify (with `--sample`: when the sample finds damage). |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
 

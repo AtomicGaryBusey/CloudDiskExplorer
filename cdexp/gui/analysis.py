@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import blob, cli, ops, private
+from .. import blob, cli, imagesample, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -43,7 +43,7 @@ KINDS = {
     # request (the MCP server's round r1216: fat-orphans and check-disk point at `cdexp carve`, which the API lacked)
     "carve": (None, {"out": None, "types": None, "free_only": False, "volume": None, "photorec": None,
                      "format": "csv", "output": None}),
-    "check-image": (None, {"json": False}),
+    "check-image": (None, {"json": False, "sample": None, "seed": None, "resume": False}),
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False, "path": None}),
     "check-times": (("ntfs", "apfs", "fat", "exfat"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
@@ -365,6 +365,20 @@ class Analyses:
             opts["extract_unowned"] = folder("extract_unowned")
             opts["ram_slack"] = bool(body.get("ram_slack"))
             opts["integrity"] = bool(body.get("integrity"))
+        elif kind == "check-image":
+            sample, seed, resume = body.get("sample"), body.get("seed"), body.get("resume", False)
+            if not isinstance(resume, bool):
+                raise ApiError(400, "resume must be true or false", "bad_request")
+            try:
+                if sample not in (None, ""):
+                    opts["sample"] = cli._share_argument(str(sample) if not isinstance(sample, bool) else "true")
+                if seed not in (None, ""):
+                    opts["seed"] = cli._seed_argument(str(seed) if not isinstance(seed, bool) else "true")
+            except argparse.ArgumentTypeError as exc:
+                raise ApiError(400, f"check-image: {exc}", "bad_request")
+            if opts["sample"] is None and (resume or opts["seed"] is not None):
+                raise ApiError(400, "resume and seed go with sample", "bad_request")
+            opts["resume"] = resume
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
         elif kind == "carve":
@@ -969,6 +983,8 @@ class Analyses:
                 return self._run_holding(opts, f"Carve {name}", "carve", name, None,
                                          lambda job, log: _carve(whole, opts, log, job))
             if kind == "check-image":
+                if opts.sample is not None:
+                    opts.progress = imagesample.progress_path(cli.CACHE, disk_state.source)
                 return self._run(f"Check image {name}", "check-image", name, None,
                                  lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log,
                                                                       self._indexed_volumes(disk_state)))

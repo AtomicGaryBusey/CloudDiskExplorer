@@ -586,7 +586,8 @@ Every chunk is checked as it is read; a damaged one is an error for the file tha
 **Check image…** (the overview's **Image check** row, and the disk's `...` menu) runs `cdexp check-image` in the background:
 it reads every chunk, checks it, and compares the media's MD5 and SHA-1 with the stored ones. Its results tab
 says `matches` or `DIFFERS` for each hash and lists damaged chunks and unread sectors. It reads the whole
-image.
+image. A sample of the chunk checksums, and its resume, are offered by the command line
+([`--sample`](cli.md#a-sample-of-the-chunks---sample)) and the API, not by this menu item.
 
 ![Check image on an EnCase image](../screenshots/53-ewf-check-image.png)
 

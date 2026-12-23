@@ -903,6 +903,37 @@ def _check_aff4(image, log, volumes) -> Result:
                   rows, {"txt": as_text, "json": as_json}, summary)
 
 
+def _check_sample(image, opts, log, volumes) -> Result:
+    """check-image --sample: a chosen share of the chunks' own checksums, never a verification (cdexp/imagesample.py)."""
+    from .. import imagesample
+
+    try:
+        share = imagesample.parse_share(opts.sample)
+    except ValueError as exc:
+        raise SystemExit(f"--sample: {exc}")
+    rows, summary = imagesample.run(image, log, getattr(opts, "progress", None), share,
+                                    getattr(opts, "seed", None), bool(getattr(opts, "resume", False)))
+    if volumes is not None and any(r["offset"] is not None and r["length"] for r in rows):
+        log("naming the files in the damaged ranges")
+        place_findings([r for r in rows if r["offset"] is not None], volumes, log)
+
+    def as_text(rows, summary):
+        for key, value in summary.items():
+            if value not in (None, ""):
+                yield f"{key}: {cli._printable(str(value))}\n"
+        for r in rows:
+            where = f"{r['offset']:>16}" if r["offset"] is not None else f"{'(stream)':>16}"
+            yield f"! {where} +{r['length']:<12} {cli._printable(r['what'])}\n"
+            if r.get("files"):
+                yield f"  {'':>16}  {'':<12} files: {cli._printable(r['files'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({**summary, "findings": rows}, indent=2) + "\n"
+
+    return Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what"), ("files", "files")],
+                  rows, {"txt": as_text, "json": as_json}, summary)
+
+
 def run_check_image(disk, opts, log, volumes=None) -> Result:
     """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
     computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
@@ -912,6 +943,11 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     from ..ewf import EwfReadError
 
     image = getattr(disk, "disk", disk)          # the GUI passes a view of the shared disk
+    if getattr(opts, "sample", None) is not None:
+        return _check_sample(image, opts, log, volumes)
+    if getattr(opts, "resume", False) or getattr(opts, "seed", None) is not None:
+        raise SystemExit("check-image: --resume and --seed go with --sample: the whole-image check cannot continue "
+                         "where it stopped (the state of a hash cannot be saved)")
     if getattr(image, "aff_evidence", None) is not None:
         return _check_aff(image, log, volumes)
     if getattr(image, "aff4_evidence", None) is not None:

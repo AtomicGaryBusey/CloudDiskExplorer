@@ -188,7 +188,8 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
   VHDX, VHD and DMG checks. Inside `inner:`, only a one-segment E01 can be read. An L01 is the same set with an
   ltree: `EwfDisk.l01` holds its tree, and `disk.volumes` makes it one `archive:l01` volume before looking for
   partitions. `ewf.refusal` names EWF2's Lx01, which is refused. The image's `evidence` (case details, stored hashes, unread sectors) feeds
-  `cli.evidence_lines` (`info`, the GUI's layout) and `ops.run_check_image` (`check-image`).
+  `cli.evidence_lines` (`info`, the GUI's layout) and `ops.run_check_image` (`check-image`; with `--sample`,
+  `imagesample.py`, which keeps its progress in the cache's `check-image/`).
 - An encrypted Apple disk image (an `encrcdsa` header at its start: DMG or sparse image) is first wrapped in
   `applecrypt.EncryptedImage` with the password saved under the disk's `image` key (`cli._decrypted`); without one,
   `applecrypt.ImageLocked` (a SystemExit) carries the header for `cdexp unlock DISK -v image` to check a password

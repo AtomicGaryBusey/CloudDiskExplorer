@@ -273,7 +273,8 @@ fetched. The other segment files (`.E02`, ...) are found beside the first, local
 SAS query; each must carry the right segment number and, when recorded, the set's GUID. Every chunk is checked against its
 Adler-32 as it is read, and a damaged chunk is an error, never different bytes. `info` and the GUI show the case
 details, the stored MD5 and SHA-1, and the sectors the acquisition could not read; `check-image` reads every chunk
-and compares the MD5 and SHA-1 with the stored ones. Checked on Nordvik et al.'s four published E01 images (20 GiB
+and compares the MD5 and SHA-1 with the stored ones (`--sample PERCENT` checks only a share of the chunks' checksums,
+which verifies nothing as a whole; an interrupted sample continues with `--resume`). Checked on Nordvik et al.'s four published E01 images (20 GiB
 in all): the MD5 and SHA-1 of each matched the stored ones. EnCase 7's EWF2 (`.Ex01`, `.Ex02`, ...) is read too:
 compressed, stored and pattern-filled chunks, each checked as E01's are; checked on sets libewf 20260924 wrote, which
 EnCase-written Ex01 files have not yet confirmed. EnCase's logical evidence files (`.L01`: chosen files, not a disk)
