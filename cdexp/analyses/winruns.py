@@ -604,6 +604,7 @@ def _clock_sessions(boots: list, bigs: list) -> list:
             seconds = round(sum(agree) / len(agree) / 1e9)
             for row in out:
                 if not row["corrections"]:
+                    row["estimate_seconds"] = seconds       # positive: the clock was fast
                     row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
                                        f"of the {len(measured)} corrected sessions were at their boot: an estimate, "
                                        f"not measured in this session")

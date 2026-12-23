@@ -8,7 +8,7 @@
  "ops.BROWSER_COLUMNS": ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms", "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes", "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time", "url_accounts"],
  "ops.BURN_COLUMNS": ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "queued_files", "queued_detail", "in_folder_at_start", "drive_events", "note"],
  "ops.CLOCK_COLUMNS": ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again", "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record"],
- "ops.CORRECTED_COLUMNS": ["time_corrected", "clock_note"],
+ "ops.CORRECTED_COLUMNS": ["time_corrected", "clock_note", "time_estimated"],
  "ops.DEDUP_COLUMNS": ["store", "container", "sequence", "size", "chunks", "status", "files", "recovered", "sha256"],
  "ops.DOC_META_COLUMNS": ["file", "deleted", "format", "title", "subject", "author", "last_saved_by", "created", "last_saved", "last_printed", "editing_time", "revision", "application", "producer", "company", "manager", "template", "pages", "words", "characters", "slides", "comments", "keywords", "category", "text_preview", "note"],
  "ops.DS_STORE_COLUMNS": ["folder", "name", "in_folder", "state", "modified", "physical_size", "logical_size", "icon_location", "comment", "put_back_name", "put_back_folder", "other", "source", "source_modified", "note"],

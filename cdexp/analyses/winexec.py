@@ -62,7 +62,7 @@ def run_prefetch(session, opts, log) -> Result:
         raise SystemExit("--list reads no prefetch file: it takes no --clock-corrected")
     if corrected and session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-    columns = PREFETCH_COLUMNS + (["time_corrected", "clock_note"] if corrected else [])
+    columns = PREFETCH_COLUMNS + (_ops.CORRECTED_COLUMNS if corrected else [])
     if getattr(opts, "list_only", False):
         # --list: which programs have a prefetch file, from the files' own names and times in the index, with no
         # file read (the cdexp MCP server's rounds to r1113: a whole read of Windows 10's Prefetch was refused for

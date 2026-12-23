@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### --clock-corrected: the estimated time as a field (r1225, 2026-12-23)
+
+- **Added:** `time_estimated` beside `time_corrected` and `clock_note` (browser-history, evtx, prefetch, lnk, journal;
+  `written_estimated` in `reg --json`): the time less the offset estimated or measured for its session, where nothing
+  is corrected. It was only words in the note. `clock-changes`' `summary.sessions` has the number, `estimate_seconds`
+  (positive: the clock was fast). Feature `clock-time-estimated`.
+
 ### Linux: web scripts by newest change, ext-deleted's generation (r1225, 2026-12-23)
 
 - **Added:** `ext-deleted`: a `generation` column, which with `inode` tells the files that held one inode number apart.

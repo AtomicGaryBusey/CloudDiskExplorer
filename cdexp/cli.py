@@ -5080,6 +5080,7 @@ def _reg_clock(session, key: dict) -> None:
         item["written_corrected"], item["clock_note"] = ops.row_time(row["time_corrected"]), row["clock_note"]
         if row["time_corrected"] and item["written_corrected"] is None:
             item["clock_note"] += "; the corrected time is outside the years that can be read"
+        item["written_estimated"] = row["time_estimated"]
     key["clock_corrected"] = told.summary["clock_corrected"]
     for note in [*told.notes, "--clock-corrected: a hive made elsewhere (Windows' installation image, a profile copied "
                               "here) keeps the key times another computer wrote, which this correction does not fit"]:

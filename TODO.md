@@ -326,7 +326,8 @@ text) had these already. Left:
 ## The MCP server's round r1225 (2026-12-22: 25.5 of 26, 0 invented)
 
 - [x] A hashed diff ended with an error: fixed, see CHANGELOG 2026-12-22.
-- [ ] Clock: an estimated corrected time for each row of browser-history and timeline (clock
+- [x] Clock: an estimated corrected time for each row of browser-history (done 2026-12-23: `time_estimated`) and
+  timeline (not done: a bodyfile has no field for it, and its rows' four times can differ in it) (clock
   correction for lnk, journal and registry times: done 2026-12-23, `--clock-corrected`).
 - [x] A path given to lnk, jumplists and the like that is itself a symbolic link was passed by with no note (read in the
   code by the MCP server's session): done 2026-12-23, in 20 analyses.

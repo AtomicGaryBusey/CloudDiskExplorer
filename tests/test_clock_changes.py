@@ -978,6 +978,7 @@ def test_one_row_per_session_with_its_offset_or_the_others_as_an_estimate(monkey
     assert uncorrected["offset_at_boot"] == "not known: no correction logged"
     assert uncorrected["estimate"].startswith("about 10799 s fast, as 2 of the 2 corrected sessions") and \
         "an estimate, not measured" in uncorrected["estimate"]
+    assert uncorrected["estimate_seconds"] == 10799 and "estimate_seconds" not in first
     assert "estimate" not in first and result.notes[1].startswith("3 session(s) from one boot to the next")
     # the one-line-a-session table first (the MCP server's round r1221)
     assert result.notes[0].startswith("per session, one verdict each (summary.sessions[].verdict): 1) ")
@@ -1087,6 +1088,23 @@ def test_a_time_in_a_session_with_an_estimate_gets_it_offered():
     assert ops.estimated_note(sessions, cli._when("2021-04-30T06:00:00Z")) is None       # no estimate
     assert ops.estimated_note(sessions, cli._when("2021-04-28T06:00:00Z")) is None       # before every session
     assert ops.estimated_note(sessions, None) is None
+    # round r1225: the estimated time a field of its own, in whole seconds, and only where the note offers one
+    from collections import Counter
+
+    sessions[1]["estimate_seconds"], sessions[0]["estimate_seconds"] = 7198, 1
+    offered = lambda time, measured=None: ops.clock_checked(        # noqa: E731
+        {"time": time}, ("time",), [], "not known here", measured, sessions, Counter())
+    assert offered("2021-04-30T01:12:04.5Z")[0] is None
+    assert offered("2021-04-30T01:12:04.5Z")[2] == "2021-04-29T23:12:06Z"
+    for time in ("2021-04-29T12:00:00Z", "2021-04-30T06:00:00Z", "2021-04-28T06:00:00Z", None, "(out of range)"):
+        assert offered(time)[2] is None, time
+    # a session whose clock was measured: that offset, before any estimate
+    clock = {"from": cli._when("2021-04-30T01:00:00Z"), "until": cli._when("2021-04-30T05:00:00Z"),
+             "offset_ns": -60 * 10**9, "said": "60 s slow"}
+    assert offered("2021-04-30T01:12:04Z", clock)[2] == "2021-04-30T01:13:04Z"
+    # a crafted offset that leaves the calendar: the note alone, and no error
+    clock["offset_ns"] = 3000 * 366 * 86400 * 10**9
+    assert offered("2021-04-30T01:12:04Z", clock)[2] is None
 
 
 def test_each_session_has_one_verdict_and_a_set_at_boot_is_said_as_one():

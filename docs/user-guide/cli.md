@@ -2120,7 +2120,7 @@ flagged as unverified (see [Transaction logs](#transaction-logs)); nothing is wr
 
 `--clock-corrected` (NTFS) says beside each key's time whether Windows wrote it on a wrong clock, by the rules `evtx
 --clock-corrected` follows: `(corrected TIME: ...)` where a logged change set the clock right, else `(clock note N)`,
-the notes listed below. In `--json`, `written_corrected` (as `written`, in ns) and `clock_note` on the key and each
+the notes listed below. In `--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
 subkey, and `clock_corrected`, the counts. It reads `clock-changes` first, which takes up to some minutes. A hive made
 elsewhere (Windows' installation image, a copied profile) keeps the key times another computer wrote. The API's registry
 route does not have it: `clock-changes`' `check_times` judges the times given to it.
@@ -3301,7 +3301,7 @@ machine, so compare them.
 events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
-of that offset, labelled as not measured there. Each session has one `verdict` in a few words, and the first note gives
+of that offset, labelled as not measured there, and `estimate_seconds` (positive: the clock was fast). Each session has one `verdict` in a few words, and the first note gives
 them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
 within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
 corrected`, `estimated about N s fast|slow (no correction logged)`, or `unknown: no correction logged`. On the Windows
@@ -4130,7 +4130,7 @@ results page's, and every reload, as near-duplicates. A search made again days l
 lists each Internet Explorer visit once: the copies its daily and weekly MSHist files (or a WebCache's MSHist
 containers) keep of a visit listed first, which `same_as` marks, are left out, and the copies note says how many.
 Without it every copy is listed, marked.
-`--clock-corrected` (NTFS) adds two columns: where Windows wrote a time on a wrong clock that a large clock change
+`--clock-corrected` (NTFS) adds three columns: where Windows wrote a time on a wrong clock that a large clock change
 later set right (as `clock-changes` finds them), `time_corrected` gives the corrected `time` and `clock_note` each
 correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser recorded. Where the clock ran the
 same stretch twice, nothing is corrected and the note says so, as `timeline --clock-corrected` does. A visit synced
@@ -4138,6 +4138,10 @@ from another device is corrected as well, so read the profile's sync state for i
 both. A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
 `summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
 the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
+`time_estimated` is `time` less that estimate, or less the offset measured for the last session of a virtual disk's
+guest: a field to sort and filter by, in whole seconds, as an estimate holds to about a minute. It is empty where
+`time_corrected` or no estimate applies, and it is not a corrected time: say it is estimated where you report it.
+`evtx`, `prefetch`, `lnk` and `journal` have the same three columns, `reg --json` has `written_estimated`.
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without

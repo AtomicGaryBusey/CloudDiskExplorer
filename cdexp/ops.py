@@ -115,7 +115,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 
 # -- journal ----------------------------------------------------------------------------------------
 
-CORRECTED_COLUMNS = ["time_corrected", "clock_note"]      # what --clock-corrected adds (clock_corrected)
+CORRECTED_COLUMNS = ["time_corrected", "clock_note", "time_estimated"]      # what --clock-corrected adds (clock_corrected)
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
                    "path_before_delete", "path_now"]
@@ -1499,6 +1499,13 @@ def estimated_note(sessions: list, ns) -> str | None:
     """For a time in a session with no correction logged whose offset the other sessions agree on (clock-changes'
     summary.sessions estimate): that estimate, offered and labelled as one, never applied (the MCP server's round
     r1219: prefetch and browser-history left such sessions "not known" while summary.sessions estimated them)."""
+    row = estimated_session(sessions, ns)
+    return row and (f"in the session from its boot at {row['boot']}, which logged no correction: {row['estimate']} "
+                    f"(clock-changes' summary.sessions); offered, not applied")
+
+
+def estimated_session(sessions: list, ns) -> dict | None:
+    """The clock-changes session a time lies in, where that session has an estimate and no correction."""
     if ns is None:
         return None
     for row in sessions:
@@ -1508,8 +1515,7 @@ def estimated_note(sessions: list, ns) -> str | None:
             continue
         if row.get("corrections") or not row.get("estimate"):
             return None
-        return (f"in the session from its boot at {row['boot']}, which logged no correction: {row['estimate']} "
-                f"(clock-changes' summary.sessions); offered, not applied")
+        return row
     return None
 
 
@@ -1645,8 +1651,11 @@ def row_time(value) -> int | None:
     return _printed_ns(value) if isinstance(value, str) and value else None
 
 
-def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, tally) -> tuple[int | None, str | None]:
-    """One row's times against the clock changes: (the first key's time corrected, else None; the note). The first
+def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, tally) \
+        -> tuple[int | None, str | None, str | None]:
+    """One row's times against the clock changes: (the first key's time corrected, else None; the note; the first
+    key's time less an offset measured or estimated for its session, where the note offers one, in whole seconds: an
+    estimate holds to about a minute, and was only words in the note (the MCP server's round r1225)). The first
     key's time gets its own verdict whatever the others hold: a second time that evidence made unreadable, or one that
     is corrected, never takes its warning away (the commit security review of 19915f8a)."""
     notes, corrected, first = [], None, False
@@ -1665,15 +1674,20 @@ def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, t
                 if key == keys[0]:
                     first = True
                     corrected = fixed
-    main = row_time(r.get(keys[0]))
+    main, offered = row_time(r.get(keys[0])), None
     if not first and main is not None:
         for said, kind in ((measured_note(measured, main), "measured session"),
                            (estimated_note(estimates, main), "estimated session"), (unknown, "not known")):
             if said:
                 notes.insert(0, f"{keys[0]}: {said}")
                 tally[kind] += 1
+                off = (measured["offset_ns"] if kind == "measured session" else
+                       estimated_session(estimates, main).get("estimate_seconds", 0) * 10**9
+                       if kind == "estimated session" else 0)
+                if off and row_time(_ns_text(main - off)) is not None:      # a year no calendar holds: the note alone
+                    offered = _ns_text(main - off)[:19] + "Z"
                 break
-    return corrected, "; ".join(notes) or None
+    return corrected, "; ".join(notes) or None, offered
 
 
 def clock_corrected(session, rows, keys: tuple, result, log, what: str):
@@ -1689,8 +1703,8 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     measured = measured_session(session, log)
     tally = collections.Counter()
     for r in rows:
-        fixed, note = clock_checked(r, keys, windows, unknown, measured, estimates, tally)
-        r["time_corrected"], r["clock_note"] = _ns_text(fixed), note
+        fixed, note, offered = clock_checked(r, keys, windows, unknown, measured, estimates, tally)
+        r["time_corrected"], r["clock_note"], r["time_estimated"] = _ns_text(fixed), note, offered
         yield r
     result.summary["clock_corrected"] = dict(tally)
     result.notes.append(

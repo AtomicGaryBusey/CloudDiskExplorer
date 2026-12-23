@@ -932,7 +932,7 @@ def test_the_journals_times_are_clock_corrected(env, image, monkeypatch, capsys)
     assert rows[-1]["time_corrected"] is None and "clock here is not known" in rows[-1]["clock_note"]
     table = list(csv.DictReader(io.StringIO("".join(result.renderers["csv"](iter(rows), {})))))
     assert table[0]["time_corrected"] == rows[0]["time_corrected"] and table[0]["clock_note"] == rows[0]["clock_note"]
-    assert [c for c, _ in result.columns][-2:] == ops.CORRECTED_COLUMNS and "bodyfile" not in result.renderers
+    assert [c for c, _ in result.columns][-3:] == ops.CORRECTED_COLUMNS and "bodyfile" not in result.renderers
     assert result.summary["clock_corrected"]["corrected"] >= 1
     for with_it in ("summary", "lifecycles"):
         with pytest.raises(SystemExit, match="not with --summary or --lifecycles"):

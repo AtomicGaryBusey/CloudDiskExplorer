@@ -833,7 +833,7 @@ def test_a_keys_times_are_clock_corrected(monkeypatch, capsys):
     assert two["written_corrected"] is None and "clock here is not known" in two["clock_note"]
     assert none["written_corrected"] is None and none["clock_note"] is None
     for item in (given, *given["subkeys"]):
-        del item["written_corrected"], item["clock_note"]
+        del item["written_corrected"], item["clock_note"], item["written_estimated"]
     assert given == plain
     shown = run("--clock-corrected")
     assert "one\\  (corrected 2024-03-01T11:00:00.1234567Z: -3600 s (clock change, record 7))" in shown.out

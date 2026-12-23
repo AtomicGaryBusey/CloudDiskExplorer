@@ -198,7 +198,7 @@ def run_evtx(session, opts, log) -> Result:
     corrected = getattr(opts, "clock_corrected", False)
     if corrected and session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-    columns = EVTX_COLUMNS + (["time_corrected", "clock_note"] if corrected else [])
+    columns = EVTX_COLUMNS + (_ops.CORRECTED_COLUMNS if corrected else [])
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0,
                                               "linked_logons": 0, "linked_logons_unmatched": 0}
@@ -1177,14 +1177,14 @@ def run_browser_history(session, opts, log) -> Result:
         windows = clock_windows(session, log, estimates, notes=clock_notes)
         unknown = clock_unknown(windows)
         measured = _ops.measured_session(session, log)
-        columns = BROWSER_COLUMNS + ["time_corrected", "clock_note"]
+        columns = BROWSER_COLUMNS + _ops.CORRECTED_COLUMNS
         tally = collections.Counter()
 
         def source():
             for r in rows():
-                fixed, note = _ops.clock_checked(r, ("time", "end_time", "last_time"), windows, unknown, measured,
-                                                 estimates, tally)
-                r["time_corrected"], r["clock_note"] = _microseconds(fixed), note
+                fixed, note, offered = _ops.clock_checked(r, ("time", "end_time", "last_time"), windows, unknown,
+                                                          measured, estimates, tally)
+                r["time_corrected"], r["clock_note"], r["time_estimated"] = _microseconds(fixed), note, offered
                 yield r
             result.summary["clock_corrected"] = dict(tally)
             result.notes.extend(clock_notes)
