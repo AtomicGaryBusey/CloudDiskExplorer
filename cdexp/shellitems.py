@@ -31,6 +31,7 @@ from dissect.cstruct import cstruct
 from .names import decode_utf16
 
 MAX_ITEMS = 512        # shell items in one list (a path deeper than this is not a real one)
+CODE_PAGE = "cp1252"   # the system code page an ANSI name was written in is not recorded; read as Windows-1252
 
 bag_def = """
 enum ROOTFOLDER_ID : uint8 {
@@ -487,7 +488,7 @@ class VOLUME(SHITEM):
         if self.type == 0x2E:
             self.identifier = uuid.UUID(bytes_le=bytes(buf[4:20]))
         else:
-            self.volume_name = self.fh.read(20).split(b"\x00", 1)[0].decode(errors="surrogateescape")
+            self.volume_name = self.fh.read(20).split(b"\x00", 1)[0].decode(CODE_PAGE, "replace")
             if self.size >= 41:
                 self.identifier = uuid.UUID(bytes_le=bytes(buf[25:41]))
 
@@ -509,7 +510,7 @@ class FILE_ENTRY(SHITEM):
             self.primary_name = _wide(self.fh)
             self.is_unicode = True
         else:
-            self.primary_name = c_bag.char[None](self.fh).decode(errors="surrogateescape")
+            self.primary_name = c_bag.char[None](self.fh).decode(CODE_PAGE, "replace")
             self.is_unicode = False
 
     @property
@@ -537,7 +538,7 @@ class NETWORK(SHITEM):
 
     @property
     def name(self) -> str:
-        return self.item.location.decode(errors="surrogateescape")
+        return self.item.location.decode(CODE_PAGE, "replace")
 
 
 class COMPRESSED_FOLDER(SHITEM):
@@ -562,7 +563,7 @@ class URI(SHITEM):
             if self.item.flags & 0x80:
                 self.uri = _wide(self.fh)
             else:
-                self.uri = c_bag.char[None](self.fh).decode(errors="surrogateescape")
+                self.uri = c_bag.char[None](self.fh).decode(CODE_PAGE, "replace")
 
     @property
     def name(self) -> str:
@@ -759,7 +760,7 @@ class UNKNOWN_0x74(SHITEM):
             return ext.long_name
         if self.subitem and self.subitem.type & 0x4:            # UTF-16, where there is no short name
             return _wide(io.BytesIO(bytes(self.buf[0x18:]) + b"\0\0"))
-        return self.subitem.primary_name.decode(errors="surrogateescape") if self.subitem else "<UNKNOWN_0x74>"
+        return self.subitem.primary_name.decode(CODE_PAGE, "replace") if self.subitem else "<UNKNOWN_0x74>"
 
     @property
     def modification_time(self) -> int | None:
@@ -891,7 +892,8 @@ def _item_class(item_buf, size: int):
             return ROOT_FOLDER
         if mask_type == 0x20 and class_type in (0x23, 0x25, 0x29, 0x2A, 0x2E, 0x2F):
             return VOLUME
-        if mask_type == 0x30 and class_type in (0x30, 0x31, 0x32, 0x35, 0x36, 0xB1):
+        # 0x1 a folder, 0x2 a file, 0x4 its name in UTF-16, 0x80 with a CLSID
+        if mask_type == 0x30 and class_type & 0x7F in (0x30, 0x31, 0x32, 0x35, 0x36):
             return FILE_ENTRY
         if mask_type == 0x40 and class_type in (0x41, 0x42, 0x46, 0x47, 0x4C, 0xC3):
             return NETWORK

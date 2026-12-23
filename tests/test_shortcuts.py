@@ -134,6 +134,25 @@ def test_a_damaged_extension_block_is_said_and_a_clsid_block_gives_no_times():
     assert item.modification_time == _epoch(2019, 4, 14, 10, 0, 0)
 
 
+def test_an_ansi_name_is_read_in_windows_1252():
+    """Read as UTF-8 with its other bytes kept, "café" came out caf\\uDCE9, half a surrogate pair no file has. The
+    two file entries' names are what SHGetNameFromIDList gives on a Windows 11 whose code page is 1252."""
+    entry = struct.pack("<IIH", 0, 0, 0x10)
+    for data, name in ((b"\x31\0" + entry + b"caf\xe9\0\0", "café"), (b"\x32\0" + entry + b"\x80\x99z\0", "€™z"),
+                       (b"\xc3\x01\0" + b"\\\\srv\\donn\xe9es\0", "\\\\srv\\données"),
+                       (b"\x61\0\0\0" + bytes(2) + b"ftp://h/\xe9\0" + bytes(4), "ftp://h/é")):
+        (item,) = shellitems.parse_shell_item_list(_item(data))
+        assert item.name.rstrip("\0") == name and item.problem is None
+
+
+@pytest.mark.parametrize("kind", [0xB1, 0xB2, 0xB5, 0xB6])
+def test_a_file_entry_with_a_clsid_is_one_whatever_else_it_is(kind):
+    name = "漢x".encode("utf-16-le") + b"\0\0" if kind & 4 else b"KX~1\0\0"
+    (item,) = shellitems.parse_shell_item_list(_item(bytes([kind, 0]) + struct.pack("<IIH", 0, 0, 0x10) + name))
+    assert (item.name, item.kind) == ("漢x" if kind & 4 else "KX~1", "FILE_ENTRY (folder)" if kind & 1 else
+                                      "FILE_ENTRY (file)")
+
+
 def _profile_item(entry: bytes, extension: bytes) -> bytes:
     """A folder in the user's profile folder (0x74, CFSF), laid out as Windows 11 writes it; built here."""
     data = struct.pack("<IH", 0x46534643, len(entry)) + entry + b"\0\0"

@@ -52,7 +52,7 @@ LINK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 TRACKER_SIGNATURE = 0xA0000003
 DRIVE_TYPES = {0: "unknown", 1: "no root directory", 2: "removable", 3: "fixed", 4: "remote", 5: "CD-ROM",
                6: "RAM disk"}
-CODE_PAGE = "cp1252"         # the system code page an ANSI string was written in is not recorded; read as Windows-1252
+CODE_PAGE = shellitems.CODE_PAGE
 
 # Common AppIDs (the CRC-64 of the application's path or explicit AppUserModelID), from Eric Zimmerman's AppIDs.txt
 # (https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Resources/AppIDs.txt) as dissect.target's
