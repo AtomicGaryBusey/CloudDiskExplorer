@@ -530,13 +530,48 @@ def test_a_looping_ole_directory_and_damaged_compound_files():
 
 def test_a_custom_destinations_file():
     lnk = make_lnk()
-    data = struct.pack("<4i", 2, 0, 0, 2) + struct.pack("<i", 2) + shortcuts.LINK_CLSID + lnk \
+    data = struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", 2) + shortcuts.LINK_CLSID + lnk \
         + shortcuts.LINK_CLSID + lnk + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
     problems = []
     items = shortcuts.read_custom(data, problems)
     assert problems == [] and len(items) == 2 and items[0].link.machine_id == "desktop-7"
     problems = []
     assert shortcuts.read_custom(data[:200], problems) and any("footer" in p for p in problems)
+
+
+def _custom_list(*categories) -> bytes:
+    """(name, shortcuts) for a custom category, (None, shortcuts) for tasks, (1 or 2, []) for a known category."""
+    out = struct.pack("<3I", 2, len(categories), 0)
+    for name, links in categories:
+        if isinstance(name, int):
+            out += struct.pack("<2I", 1, name)
+        else:
+            out += struct.pack("<I", 2) if name is None else struct.pack("<I", 0) + _wstring(name)
+            out += struct.pack("<I", len(links)) + b"".join(shortcuts.LINK_CLSID + link for link in links)
+        out += struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+    return out
+
+
+def test_a_custom_list_says_when_it_holds_fewer_shortcuts_than_it_counts():
+    """A list cut where a category ends, or with a shortcut's header damaged, gave fewer rows and no note."""
+    lnk = make_lnk()
+    data = _custom_list(("Récents", [lnk, lnk]), (1, []), (None, [lnk]))
+    problems = []
+    assert len(shortcuts.read_custom(data, problems)) == 3 and problems == []
+    cut = data[:data.rindex(struct.pack("<2I", 2, 1))]           # before the last category: the footer is in place
+    assert len(shortcuts.read_custom(cut, problems)) == 2 and "cannot be followed" in problems[0]
+    problems = []
+    broken = data.replace(b"\x4c\0\0\0" + shortcuts.LINK_CLSID, b"\x4d\0\0\0" + shortcuts.LINK_CLSID, 1)
+    assert len(shortcuts.read_custom(broken, problems)) == 2
+    assert problems == ["its categories count 3 shortcut(s); 2 were read"]
+    for end in range(20, len(data)):
+        problems = []
+        shortcuts.read_custom(data[:end], problems)
+        assert problems, end
+    problems = []
+    assert shortcuts.read_custom(_custom_list(), problems) == [] and problems == []     # Windows' own empty list
+    with pytest.raises(ValueError):
+        shortcuts.read_custom(b"", [])
 
 
 def test_app_ids():
@@ -743,7 +778,7 @@ def test_a_custom_lists_repeated_shortcuts_are_one_row_with_their_count(tmp_path
     one, other = make_lnk(), make_lnk(local=False)
 
     def custom(*links):
-        return struct.pack("<4i", 2, 0, 0, len(links)) + struct.pack("<i", len(links)) \
+        return struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", len(links)) \
             + b"".join(shortcuts.LINK_CLSID + link for link in links) + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
 
     contents = {f"{recent}/5d696d521de238c3.customDestinations-ms": custom(one, other, one, one),

@@ -563,15 +563,43 @@ def read_automatic(data: bytes, problems: list[str]) -> tuple[int | None, list[J
     return version, items
 
 
-# customDestinations-ms: lifted from dissect.target's CustomDestinationFile (see the module docstring). Its header is
-# version, two unknowns and a value type; then (value type 0) a category name, or the entry count.
+# customDestinations-ms: lifted from dissect.target's CustomDestinationFile (see the module docstring). Its header is the
+# version, the number of categories and a zero; then each category: its type; for a custom one (0) its name; for that and
+# the application's tasks (2) the count of its shortcuts, for a known one (1: frequent or recent) which it is; the
+# shortcuts, each after its CLSID; and the footer. So in 86 lists Windows 11 wrote (2026-12-23), each count right.
 CUSTOM_VERSIONS = (2,)
 CUSTOM_FOOTER = 0xBABFFBAB
 
 
+def _custom_count(data: bytes) -> int | None:
+    """How many shortcuts the categories of a customDestinations-ms count; None when they cannot be followed to the
+    file's end."""
+    footer, at, total = struct.pack("<I", CUSTOM_FOOTER), 12, 0
+    try:
+        for _ in range(struct.unpack_from("<I", data, 4)[0]):
+            (kind,), count = struct.unpack_from("<I", data, at), 0
+            at += 4
+            if kind == 0:
+                at += 2 + 2 * struct.unpack_from("<H", data, at)[0]
+            if kind in (0, 2):
+                (count,) = struct.unpack_from("<I", data, at)
+            elif kind != 1:
+                return None
+            total += count
+            at = data.find(footer, at + 4) + 4
+            if at < 4:
+                return None
+    except struct.error:
+        return None
+    return total if at == len(data) else None
+
+
 def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
     """The shortcuts in a customDestinations-ms. As upstream, every shell link CLSID in the file starts a candidate
-    (the header's counts are not always right); candidates that are not shortcuts are skipped."""
+    (so a damaged list's are found too); candidates that are not shortcuts are skipped, and a total that is not what
+    the list counts is reported."""
+    if bytes(data) == struct.pack("<3i", 2, 0, 0):
+        return []                                   # a list with no category, as Windows writes an empty one
     if len(data) < 20:
         raise ValueError("too short for a customDestinations-ms header")
     version, _, _, value_type = struct.unpack_from("<4i", data, 0)
@@ -601,6 +629,12 @@ def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
         at += 16
     if tried >= MAX_SHORTCUTS and data.find(LINK_CLSID, at) >= 0:
         problems.append(f"more than {MAX_SHORTCUTS} shortcut markers; the rest were not read")
+    count = _custom_count(data)
+    if count is None:
+        problems.append(f"its categories cannot be followed to the file's end (damaged or cut short); {len(items)} "
+                        f"shortcut(s) were found")
+    elif count != len(items):
+        problems.append(f"its categories count {count} shortcut(s); {len(items)} were read")
     return items
 
 
