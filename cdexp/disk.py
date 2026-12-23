@@ -623,8 +623,9 @@ def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
 
 # MBR partition types, the ones an examiner meets (the byte is shown in hex, as fdisk and every reference give it: it
 # was in decimal with no scheme, and 131 was not recognized as Linux's 0x83; the cdexp MCP server's round r1112)
-MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: "FAT16", 0x07: "NTFS, exFAT or HPFS",
-             0x0B: "FAT32", 0x0C: "FAT32 (LBA)", 0x0E: "FAT16 (LBA)", 0x0F: "extended (LBA)", 0x11: "hidden FAT12",
+MBR_TYPES = {0x00: "unused", 0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: "FAT16",
+             0x07: "NTFS, exFAT or HPFS", 0x0B: "FAT32", 0x0C: "FAT32 (LBA)", 0x0E: "FAT16 (LBA)",
+             0x0F: "extended (LBA)", 0x11: "hidden FAT12",
              0x12: "OEM recovery or diagnostics", 0x14: "hidden FAT16 under 32 MiB", 0x16: "hidden FAT16",
              0x17: "hidden NTFS", 0x1B: "hidden FAT32", 0x1C: "hidden FAT32 (LBA)", 0x1E: "hidden FAT16 (LBA)",
              0x27: "Windows recovery environment", 0x42: "Windows dynamic disk (LDM)", 0x82: "Linux swap",

@@ -313,3 +313,23 @@ def test_a_gpt_partition_that_ends_before_it_starts_has_no_size():
     assert [v[:3] for v in found] == [("0", 500, 0), ("1", 600, 101)]
     assert found[0][3].endswith("rev (it ends before it starts, at block 400 from 500, so its size is not known: "
                                 "at:256000 opens what is there)")
+
+
+# --- entries that say they are unused, or start where the table is
+
+def test_an_entry_of_type_0_that_gives_a_place_is_listed_last():
+    image = _image({0: _record(P, (0, 1024, 2048), (0x07, 4096, 128)), 1500: b"hidden" * 85 + b"!!"})
+    found = _volumes(image)
+    assert [v[:3] for v in found] == [("0", 64, 64), ("1", 4096, 128), ("2", 1024, 2048)]
+    assert found[2][3] == ("type=0x00 (MBR: unused) (an entry of type 0, which marks it unused, still gives this "
+                           "place)")
+    assert [r.start for r in diskcheck.survey(image)["unexplained"]] == [1500 * 512]    # reported all the same
+    assert _places(_image({0: _record((0, 1024, 2048))})) == [("0", 0, SECTORS), ("1", 1024, 2048)]
+    assert "an entry of type 0 (MBR, slot 1) gives 1024 bytes at byte 0: at:0 opens them" in \
+        _volumes(_image({0: _record(P, (0, 0, 2))}))[0][3]
+
+
+def test_a_gpt_entry_that_starts_at_lba_0_is_listed_last():
+    found = _volumes(_gpt([(LINUX, 0, 100, "at0"), (LINUX, 200, 300, "ok")]))
+    assert [v[:3] for v in found] == [("0", 200, 101), ("1", 0, 101)]
+    assert found[1][3].endswith("at0 (its entry starts at LBA 0, where the partition table itself is)")

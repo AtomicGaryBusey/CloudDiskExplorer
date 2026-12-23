@@ -99,7 +99,8 @@ def _boot_sector(head: bytes) -> bool:
 
 
 def _gpt(disk, table, parts: list) -> list:
-    """What of a GPT is not in `parts`: every partition, where the table was given up; a BSD slice."""
+    """What of a GPT is not in `parts`: every partition, where the table was given up; a BSD slice; an entry that starts
+    at LBA 0."""
     from .disk import _from_gpt
 
     wanted = [] if parts else [_part(p.offset, p.size, p.type, p.name) for p in _from_gpt(disk, table)]
@@ -117,6 +118,9 @@ def _gpt(disk, table, parts: list) -> list:
             if last < begin:
                 part.notes.append(f"it ends before it starts, at block {last} from {begin}, so its size is not known: "
                                   f"at:{begin * table.sector} opens what is there")
+        elif last or any(raw[:16]):
+            wanted.append(_part(0, (last + 1) * table.sector, UUID(bytes_le=raw[:16]), _name(raw), "its entry starts "
+                                "at LBA 0, where the partition table itself is", aside=True))
     return wanted
 
 
@@ -141,11 +145,21 @@ def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped
         return []
     for text in out["notes"]:
         notes.add(text)
+    typed = any(kind for _, kind in entries) or len(entries) < len(out["entries"])
     left = [p for p in parts if not p.inner]    # the volumes no entry has been found for yet
     wanted = []
     for entry, kind in entries:
         start, size = entry["start"], entry["size"]
         if kind == 0:
+            if not size:
+                continue
+            same = any((p.offset, p.size) == (start, size) for p in parts)
+            if start and start < usable and not same and "boot_flag" not in entry:
+                wanted.append(_part(start, size, 0, None, "an entry of type 0, which marks it unused, still gives this "
+                                    "place", aside=True))
+            elif start and typed or parts:
+                notes.add(f"an entry of type 0 ({entry['in']}, slot {entry['slot']}) gives {size} bytes at byte {start}"
+                          + (", past the disk's end" if start >= usable else f": at:{start} opens them"))
             continue
         if kind == PROTECTIVE:
             continue

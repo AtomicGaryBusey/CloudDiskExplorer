@@ -6,7 +6,8 @@ The two are compared as places and sizes (and, for GPT, names, types and the ord
 each table carries the difference's name in `known`, and the comparison allows it, in either direction, so that a
 change in cdexp that ends a difference does not fail here:
 
-- entry-type-zero: an MBR entry of type 0 with a size is listed by sfdisk, not by cdexp
+- entry-type-zero: an MBR entry of type 0 with a size is listed by sfdisk; cdexp lists it only where its place is on
+  the disk, and names it otherwise
 - extra-record-entry: sfdisk lists one data entry per extended boot record, cdexp every one
 """
 

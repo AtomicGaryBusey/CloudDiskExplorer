@@ -298,7 +298,7 @@ one.
 Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
 A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
 list comes after the others: the partitions of a second extended partition, a BSD slice itself (the volumes before it
-are its own partitions). Where the table could not be
+are its own partitions), and an entry that says it is unused but still gives a place. Where the table could not be
 followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
 volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
 
@@ -307,6 +307,8 @@ The description says what is odd about one:
 | It says | What it means |
 |---|---|
 | `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
+| `an entry of type 0 ...` | The table marks the entry unused. `check-disk` still reports what is written there |
+| `its entry starts at LBA 0 ...` | No partition can start where the table is; the volume is what the entry says |
 | `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
 | `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
 | `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
