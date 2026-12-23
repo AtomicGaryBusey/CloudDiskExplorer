@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from dissect.squashfs import SquashFS
+from dissect.squashfs.c_squashfs import c_squashfs
 from dissect.squashfs.exceptions import Error as _DissectSquashError
 
 from .names import escape_component
@@ -70,9 +71,26 @@ if TYPE_CHECKING:
     from dissect.squashfs.squashfs import INode
 
 MAGIC = b"hsqs"
+METADATA = c_squashfs.SQUASHFS_METADATA_SIZE      # 8 KiB: what a metadata block holds, whatever the data block size
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256               # directories deeper than this are listed but not descended (a safety cap)
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
+
+
+class _SquashFS(SquashFS):
+    """dissect.squashfs decompresses a metadata block to no more than the image's data block size. With blocks of 4 KiB
+    (mksquashfs -b 4096) that is half of it: LZ4 refused the volume, and cdexp's Zstandard decoder gave the first half."""
+
+    def _read_block(self, block: int, length: int | None = None) -> tuple[int, bytes]:
+        if length is not None:
+            return super()._read_block(block, length)
+        self.fh.seek(block)
+        header, = struct.unpack("<H", self.fh.read(2))
+        size = header & ~c_squashfs.SQUASHFS_COMPRESSED_BIT
+        data = self.fh.read(size)
+        if not header & c_squashfs.SQUASHFS_COMPRESSED_BIT:
+            data = self._compression.decompress(data, METADATA)
+        return block + 2 + size, data
 
 
 def _loc(inode: INode) -> int:
@@ -137,7 +155,7 @@ class SquashFsFS:
         self.unreadable: dict[str, str] = {}
         try:
             fh.seek(0)   # dissect.squashfs reads the superblock from the current position; is_squashfs left it at 4
-            self.fs = SquashFS(fh)
+            self.fs = _SquashFS(fh)
             root = self.fs.get("/")
             # reading the root inode's fields forces its (compressed) metadata, which can fail on a damaged image
             self.root_entry = Entry("/", "", "dir", 0, _loc(root), mtime=_ns(root.mtime),

@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli
+from dissect.squashfs import compression
+
+from cdexp import cli, squashfs
 from cdexp.disk import volumes
 from cdexp.squashfs import SquashfsError, SquashFsFS, is_squashfs
 
@@ -65,6 +67,18 @@ def test_images_read_back(comp):
     assert got["/hello.txt"].mtime == WHEN_NS
     # the symlink reads as its target text
     assert fs.open(got["/link"]).read() == b"hello.txt"
+
+
+@pytest.mark.parametrize("comp", ["lz4", "zstd"])
+def test_data_blocks_smaller_than_a_metadata_block(comp, monkeypatch):
+    """mksquashfs -b 4096: a metadata block still holds 8 KiB. Zstandard with cdexp's own decoder, as on Python 3.13."""
+    if comp == "zstd":
+        initialize = compression.initialize
+        monkeypatch.setattr(compression, "initialize", lambda id, options:
+                            squashfs._Zstd() if id == squashfs.ZSTD_COMPRESSION else initialize(id, options))
+    fs = SquashFsFS(io.BytesIO(_image(f"4k-{comp}")))
+    files = {e.path: fs.open(e).read() for e in fs.entries() if e.kind == "file"}
+    assert files == {f"/dir/f{i:03}.txt": b"file %03d\n" % i for i in range(250)} and not fs.problems
 
 
 def test_reading_the_big_file_in_pieces():
