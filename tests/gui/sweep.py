@@ -1109,6 +1109,11 @@ class Sweep:
         for scheme in ("dark", "light"):
             page.emulate_media(color_scheme=scheme, forced_colors="active")
             theme = f"a {scheme} contrast theme, narrow,"
+            current = panes.locator("[aria-current]")
+            self.record("accessibility", f"{theme} shows the focus on the current pane's button", *focus_shows(current))
+            self.record("accessibility", f"{theme} marks the current pane's button",
+                        *mark_shows(current, "e => e.removeAttribute('aria-current')",
+                                    "e => e.setAttribute('aria-current', 'true')"))
             self.record("accessibility", f"{theme} shows the focus on the open view's button", *focus_shows(view))
             self.record("accessibility", f"{theme} marks the open view's button", *mark_shows(view, unclass, reclass))
             self.shot(page, f"accessibility-contrast-narrow-{scheme}")

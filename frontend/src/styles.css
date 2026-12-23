@@ -1101,16 +1101,17 @@ body {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  .tab.active,
-  .panebar button[aria-current] {
+  .tab.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
   /* What is open has a bar on one side, never an outline: that is the focus's, and would hide it */
-  .activitybar .active {
+  .activitybar .active,
+  .panebar button[aria-current] {
     position: relative;
   }
-  .activitybar .active::before {
+  .activitybar .active::before,
+  .panebar button[aria-current]::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -1118,6 +1119,7 @@ body {
     border-left-width: 4px;
     pointer-events: none;
   }
+  .panebar button[aria-current]::before,
   .app.narrow .activitybar .active::before {
     border-width: 0 0 4px;
   }
