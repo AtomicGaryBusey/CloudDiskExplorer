@@ -14,7 +14,7 @@ import uuid
 import pytest
 
 import hivewriter as hw
-from cdexp import files, ops, registry, shellitems, shortcuts
+from cdexp import files, names, ops, registry, shellitems, shortcuts
 from cdexp.index import Index
 
 FT_CREATED = 132_000_000_000_000_000        # 2019-04-14 17:20:00 UTC
@@ -110,6 +110,23 @@ def test_a_shell_item_whose_name_holds_half_a_surrogate_pair():
     (item,) = shellitems.parse_shell_item_list(_item(
         b"\x35\0" + struct.pack("<IIH", 0, 0, 0x10) + "\udc00x".encode("utf-16-le", "surrogatepass") + b"\0\0"))
     assert (item.kind, item.name, item.problem) == ("FILE_ENTRY (folder)", "\\uDC00x", None)
+
+
+def test_a_control_panel_file_or_a_stream_named_with_half_a_surrogate_pair(monkeypatch):
+    """As a volume's opening leaves cstruct (names.patch_wchar): the half was given raw, which no UTF-8 file can hold,
+    so -o for a CSV or JSON of it stopped."""
+    from dissect.cstruct.types.wchar import Wchar
+
+    for method in ("_read_array", "_read_0"):
+        monkeypatch.setattr(Wchar, method, Wchar.__dict__[method])          # as they were, after the test
+    monkeypatch.setattr(names, "_wchar_patched", False)
+    names.patch_wchar()
+    cpl = b"\0\0" + struct.pack("<IIIIHH", 0xFFFFFF38, 0, 0, 0, 0, 0) \
+        + "a\ud83d.cpl\0Name\0\0".encode("utf-16-le", "surrogatepass")
+    (item,) = shellitems.parse_shell_item_list(_item(cpl))
+    assert item.name == "<CONTROL_PANEL_CPL_FILE path=a\\uD83D.cpl name=Name comments=>"
+    cfb = make_cfb({"2x": make_lnk()}).replace("2x".encode("utf-16-le"), "2\udc00".encode("utf-16-le", "surrogatepass"))
+    assert [i.stream for i in shortcuts.read_automatic(cfb, [])[1]] == ["2\\uDC00"]
 
 
 def test_a_damaged_extension_block_is_said_and_a_clsid_block_gives_no_times():

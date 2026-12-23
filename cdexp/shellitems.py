@@ -28,7 +28,7 @@ import uuid
 
 from dissect.cstruct import cstruct
 
-from .names import decode_utf16
+from .names import decode_utf16, escape_lone_surrogates
 
 MAX_ITEMS = 512        # shell items in one list (a path deeper than this is not a real one)
 CODE_PAGE = "cp1252"   # the system code page an ANSI name was written in is not recorded; read as Windows-1252
@@ -639,7 +639,8 @@ class CONTROL_PANEL_CPL_FILE(SHITEM):
 
     @property
     def name(self) -> str:
-        return f"<CONTROL_PANEL_CPL_FILE path={self.item.cpl_path} name={self.item.name} comments={self.item.comments}>"
+        return escape_lone_surrogates(f"<CONTROL_PANEL_CPL_FILE path={self.item.cpl_path} name={self.item.name} "
+                                      f"comments={self.item.comments}>")
 
 
 def _counted_strings(buf: bytes, counts_at: int, number: int, strings: int | None = None) -> list[str] | None:

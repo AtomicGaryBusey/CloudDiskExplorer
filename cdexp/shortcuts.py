@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 
 from . import registry, shellitems
-from .names import decode_utf16
+from .names import decode_utf16, escape_lone_surrogates
 
 MAX_LNK = 1 << 20            # a shortcut larger than this is not read (real ones are a few KB)
 MAX_JUMPLIST = 16 << 20      # a jump list larger than this is not read
@@ -553,6 +553,7 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
         except Exception:
             problems.append(f"OLE directory entry {sid} cannot be read")
             continue
+        name = escape_lone_surrogates(entry.name)
         stack.extend((entry.entry._sidLeftSib, entry.entry._sidRightSib))
         if entry.is_storage:
             stack.append(entry.entry._sidChild)
@@ -562,20 +563,19 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
                                 f"a folder of them): a stream, and those after it, may be missing")
             continue
         if entry.size > len(data):
-            problems.append(f"stream {entry.name!r}: its size ({entry.size}) is larger than the file; not read")
+            problems.append(f"stream {name!r}: its size ({entry.size}) is larger than the file; not read")
             continue
         if entry.size > budget:
-            problems.append(f"stream {entry.name!r} and the rest not read: the streams together would be more "
+            problems.append(f"stream {name!r} and the rest not read: the streams together would be more "
                             f"than four times the file (a sector chain read over and over)")
             break
         budget -= entry.size
         try:
-            streams[entry.name] = entry.open().read(entry.size)
-            if len(streams[entry.name]) < entry.size:
-                problems.append(f"stream {entry.name!r}: {len(streams[entry.name])} of its {entry.size} bytes could be "
-                                f"read")
+            streams[name] = entry.open().read(entry.size)
+            if len(streams[name]) < entry.size:
+                problems.append(f"stream {name!r}: {len(streams[name])} of its {entry.size} bytes could be read")
         except Exception as exc:
-            problems.append(f"stream {entry.name!r} cannot be read ({type(exc).__name__})")
+            problems.append(f"stream {name!r} cannot be read ({type(exc).__name__})")
     if stack:
         problems.append(f"more than {MAX_STREAMS} OLE directory entries; the rest were not read")
     return streams
