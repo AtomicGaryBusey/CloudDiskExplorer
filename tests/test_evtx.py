@@ -10,12 +10,15 @@ import datetime
 import io
 import json
 import struct
+import subprocess
+import sys
 import types
 import zlib
 from pathlib import Path
 
 import pytest
 
+import evtxwriter as made
 from cdexp import cli, evtx, files, ops
 from cdexp.index import Index
 
@@ -960,3 +963,41 @@ def test_random_damage_gives_only_records_of_the_log_and_ends(seed):
             data[at + 24] = rnd.choice((0xEE, data[at + 24]))
         records, _ = _read(bytes(data))
         assert len(records) <= 20 and {repr(r.data) for r in records} <= {repr(t.data) for t in _read(good)[0]}
+
+
+def _event_data(*values, log=None):
+    """A log (or one more record of `log`) whose EventData holds `values`, (name, type, bytes) each."""
+    log = log or made.Log()
+    log.add([("EventData", [], [made.data(name, made.sub(made.FIRST + n, kind)) for n, (name, kind, _) in
+                                enumerate(values)])], [(kind, raw) for _, kind, raw in values])
+    return log
+
+
+def _windows_events(tmp_path, log: bytes) -> list[str]:
+    """Each event of a log as Windows itself reads it, as XML."""
+    path = tmp_path / "made.evtx"
+    path.write_bytes(log)
+    out = subprocess.run(["wevtutil", "qe", str(path), "/lf:true", "/f:xml", "/uni:true"], capture_output=True,
+                         check=True).stdout.decode("utf-16-le")
+    return [part + "</Event>" for part in out.split("</Event>")[:-1]]
+
+
+GUIDS = (("Id", made.GUID, bytes(range(16))),
+         ("Ids", made.ARRAY | made.GUID, bytes(range(16)) + bytes(range(16, 32))))
+
+
+def test_a_guid_is_read_in_its_own_byte_order():
+    """A GUID's first three parts are little-endian: dissect.eventlog read its 16 bytes in order, so every GUID of an
+    event's data (5,322 values in 100 logs of a Windows 11 machine) was another GUID than the one Windows shows."""
+    records, problems = _read(_event_data(*GUIDS).bytes())
+    assert problems == [] and records[0].data == {
+        "Id": "{03020100-0504-0706-0809-0A0B0C0D0E0F}",
+        "Ids": ["{03020100-0504-0706-0809-0A0B0C0D0E0F}", "{13121110-1514-1716-1819-1A1B1C1D1E1F}"]}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
+def test_windows_reads_the_same_guids(tmp_path):
+    log = _event_data(*GUIDS).bytes()
+    shown = _windows_events(tmp_path, log)[0].upper()
+    data = _read(log)[0][0].data
+    assert all(f">{guid}<" in shown for guid in [data["Id"], *data["Ids"]])

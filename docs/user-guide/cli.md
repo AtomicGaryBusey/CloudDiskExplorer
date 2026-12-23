@@ -4308,6 +4308,11 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 - `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
   a float, which gave 10 of the two test logs' 25 event times a microsecond early and dropped the 100 ns digit.
 
+**How `data` writes a value.** As Windows does (`wevtutil qe /lf:true`) unless this says otherwise:
+
+- a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
+  order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
+
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data
 Leakage Case PC's volume and of its shadow copy (several chunks each, 24 of the copy's not closed cleanly): no

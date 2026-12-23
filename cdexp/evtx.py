@@ -22,6 +22,7 @@ import datetime
 import itertools
 import re
 import struct
+import uuid
 import zlib
 from dataclasses import dataclass, field
 
@@ -185,11 +186,17 @@ def _exact_filetime(stream):
     return out
 
 
-def _use_exact_filetimes() -> None:
-    """Put _exact_filetime in dissect.eventlog's table of value readers (once; cdexp is its only user here)."""
+def _guid(stream) -> str:
+    """A GUID as Windows writes it: its first three parts are little-endian numbers (dissect.eventlog reads all 16
+    bytes in order, so each GUID in an event's data came out as another one)."""
+    return f"{{{str(uuid.UUID(bytes_le=stream.read(16))).upper()}}}"
+
+
+def _use_own_readers() -> None:
+    """Put this module's readers in dissect.eventlog's table of value readers (once; cdexp is its only user here)."""
     from dissect.eventlog import bxml
 
-    bxml.TYPE_READERS[bxml.BxmlType.FILETIME] = _exact_filetime
+    bxml.TYPE_READERS.update({bxml.BxmlType.FILETIME: _exact_filetime, bxml.BxmlType.GUID: _guid})
 
 
 def read(data: bytes, problems: list[str]):
@@ -197,7 +204,7 @@ def read(data: bytes, problems: list[str]):
     goes in `problems`, one line each, and reading carries on."""
     from dissect.eventlog.evtx import ElfChnk
 
-    _use_exact_filetimes()
+    _use_own_readers()
 
     header = read_header(data)
     problems.extend(header.problems)
@@ -386,7 +393,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`."""
     from dissect.eventlog.evtx import ElfChnk
 
-    _use_exact_filetimes()
+    _use_own_readers()
 
     free, records_crc = struct.unpack_from("<II", chunk, 48)
     if not header_sound(chunk):
