@@ -45,7 +45,10 @@ def _command_folders(command: str | None, icon: str | None) -> tuple:
     folders = []
     for text in (command, icon):
         for found in COMMAND_FILE.finditer((text or "")[:MAX_UNINSTALL_COMMAND]):
-            drive, path = _windows_path(found.group())
+            place = _windows_path(found.group())
+            if place is None:           # not a drive's path after all: evidence never ends the run
+                continue
+            drive, path = place
             path = re.sub(r"^\\progra~([12])(?=\\)", lambda m: "\\program files" + (" (x86)" if m[1] == "2" else ""), path)
             folder = path.rpartition("\\")[0]
             if PROGRAM_FOLDER.fullmatch(folder) and (drive, folder) not in folders:

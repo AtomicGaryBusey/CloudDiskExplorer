@@ -801,11 +801,15 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
                for n in keyed.notes)
 
 
-def test_launched_names_the_uninstall_entry_or_none():
+def test_launched_names_the_uninstall_entry_or_none(monkeypatch):
     """The MCP server's round r1204 (DL PC: CCleaner ran and left no Uninstall key): a program run is matched to the
     installed programs whose folder holds it, else by name (an inference, said), else none. InstallLocation is
     anyone's to write: only a folder one program can own counts (an allowlist), every entry holding the path is
     named, the most specific first, and drives are compared (the commit security reviews of 3193e1d3 to f82870af)."""
+    import re
+
+    from cdexp.analyses import winruns
+
     programs = [{"name": "Eraser 6.2.0.2962", "install_location": "C:\\Program Files\\Eraser\\"},
                 {"name": "Google Chrome", "install_location": None}]
     entry, how = ops._uninstall_of(["{6D809377-6AF0-444B-8957-A3773F02200E}\\Eraser\\Eraser.exe"], "Eraser.exe",
@@ -871,6 +875,15 @@ def test_launched_names_the_uninstall_entry_or_none():
             {"name": "P", "install_location": None, "uninstall_command": folder + "\\un.exe"}]) == (None, None)
     both = [{"name": "Located", "install_location": "C:\\Program Files\\Agent"}, agent]
     assert ops._uninstall_of(ran, "agent.exe", both)[0] == "Located | Fort\u00e9 Agent"      # each holder named
+    # a drive letter that only folds to an ASCII one (long s, dotless i, dotted I, the Kelvin sign) is no drive, and
+    # never ends the run (the commit security review of c79320b4)
+    for letter in "\u017f\u0131\u0130\u212a":
+        crafted = letter + ":\\a\\b\\c.exe"
+        assert not ops.COMMAND_FILE.search(crafted)
+        assert ops._command_folders(crafted, crafted) == ()
+        monkeypatch.setattr(winruns, "COMMAND_FILE", re.compile(".+"))
+        assert ops._command_folders(crafted + " ", None) == ()          # nor where the pattern lets one through
+        monkeypatch.undo()
     ops._command_folders.cache_clear()
     assert ops._command_folders("c:\\" * 500_000, None) == ()                             # a long one is not searched whole
     # by name, an entry whose InstallLocation holds none of its paths is not taken, and several are named

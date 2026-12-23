@@ -584,7 +584,7 @@ STANDARD_PROGRAM_FOLDER = re.compile(
     r"\\(?:program files(?: \(x86\))?\\(?!common files(?:\\|$))|users\\[^\\]+\\appdata\\local\\programs\\)[^\\]+(?:\\.+)?")
 # a file an uninstall command or icon names, by its drive's path, quoted or not (C:\\PROGRA~1\\Agent\\UNWISE.EXE
 # C:\\PROGRA~1\\Agent\\INSTALL.LOG); no colon inside, so a search never passes the next drive
-COMMAND_FILE = re.compile(r"[a-z]:\\[^\"<>|?*:]*?\.(?:exe|com|dll|ini|log|ico|msi|dat|bat|cmd)(?=$|[\s\",])", re.IGNORECASE)
+COMMAND_FILE = re.compile(r"[a-z]:\\[^\"<>|?*:]*?\.(?:exe|com|dll|ini|log|ico|msi|dat|bat|cmd)(?=$|[\s\",])", re.IGNORECASE | re.ASCII)
 MAX_UNINSTALL_COMMAND = 4096    # characters of one looked at
 DEVICE_PREFIX = re.compile(r"^\\(?:device\\harddiskvolume\d+|volume\{[0-9a-f-]+\})(?=\\|$)")
 
