@@ -87,6 +87,9 @@ QNX_READER = "1"
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
 UNIX_READER = "3"
 UNIX_WALKED = ("ext", "xfs")
+# Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
+# before 1970, and what followed it
+BTRFS_READER = "1"
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
@@ -204,6 +207,8 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") == "btrfs" and meta.get("btrfs_reader") != BTRFS_READER:
+            return False   # times before 1970 read 2^64 s late: built again (Btrfs volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
@@ -407,6 +412,7 @@ class Index:
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
+        info["btrfs_reader"] = BTRFS_READER
         info["built_at"] = str(int(time.time()))
         from . import build
 

@@ -172,7 +172,9 @@ def is_btrfs(fh: BinaryIO) -> bool:
 def _time(node, name: str) -> int | None:
     """dissect.btrfs's exact `<name>_ns`; its datetime goes through a float (dissect.util's from_unix_ns),
     which drops the nanoseconds and can lose a microsecond: 2024-05-06T07:08:09.123456789 came out .123457024."""
-    return getattr(node, f"{name}_ns")
+    value = getattr(node, f"{name}_ns")
+    # the seconds are signed on disk (__le64 of a time64_t), and dissect reads them as unsigned: 1969 was 2^64 s late
+    return value - (1 << 64) * 1_000_000_000 if value >= (1 << 63) * 1_000_000_000 else value
 
 
 class BtrfsFS:

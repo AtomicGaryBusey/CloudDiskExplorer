@@ -174,3 +174,8 @@ def test_xfs_extents_text_read_back():
     for text in ("(a B+tree of extents: not read)", "", "0+5", "x+1@0"):
         with pytest.raises(ValueError):
             parse_extents(text, geo)
+
+
+def test_btrfs_times_before_1970(differences):
+    """The seconds were read as unsigned: 2^64 s too late."""
+    assert [d for d in of(differences("btrfs"), "mtime", "atime", "ctime", "btime") if d[1].startswith("/times")] == []
