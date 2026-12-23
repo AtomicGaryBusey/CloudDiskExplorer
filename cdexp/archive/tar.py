@@ -114,6 +114,46 @@ def _refuse_long_record(block: bytes) -> None:
         raise ArchiveError(f"a tar long-name or pax record declares {size} bytes, more than cdexp reads ({RECORD_MAX})")
 
 
+GNU_MAGIC = b"ustar  \0"
+
+
+class _Info(tarfile.TarInfo):
+    """tarfile's member, with its header block kept. Two methods are tarfile's own inner ones: a Python that renames
+    them only loses what is put right here."""
+
+    header = b""        # the member's own header block (not that of a long name or pax record in front of it)
+
+    @classmethod
+    def frombuf(cls, buf, encoding, errors):
+        return cls._named(super().frombuf(buf, encoding, errors), buf, encoding, errors)
+
+    @classmethod
+    def _frombuf(cls, buf, encoding, errors, **options):    # what newer Pythons call for each header
+        return cls._named(super()._frombuf(buf, encoding, errors, **options), buf, encoding, errors)
+
+    @classmethod
+    def _named(cls, info, buf, encoding, errors):
+        info.header = bytes(buf)
+        if buf[257:265] == GNU_MAGIC and buf[345]:
+            # GNU's own header has no name prefix: its incremental archives keep the access and change times there,
+            # which tarfile puts in front of the name as a folder
+            info.name = tarfile.nts(buf[0:100], encoding, errors)
+            if info.isdir():
+                info.name = info.name.rstrip("/")
+        return info
+
+
+def _header_time(info, at: int) -> int | None:
+    """A time GNU's own header keeps where ustar has its name prefix (12 characters; blank when not recorded)."""
+    field = info.header[at:at + 12]
+    if info.header[257:265] != GNU_MAGIC or not field.strip(b"\0 "):
+        return None
+    try:
+        return _ns(tarfile.nti(field))
+    except tarfile.HeaderError:
+        return None
+
+
 def _backwards(info: tarfile.TarInfo, before: int, after: int) -> bool:
     """A header whose size is negative (or a sparse run's), or after which the stream does not move forward."""
     return info.size < 0 or after <= before or any(n < 0 or o < 0 for o, n in (info.sparse or ()))
@@ -127,7 +167,7 @@ class TarFS(ArchiveFS):
         self.outer = outer      # the compressed file, when `stream` decompresses it
         try:
             stream.seek(0)
-            self.tar = tarfile.TarFile(fileobj=_Headers(stream), mode="r")
+            self.tar = tarfile.TarFile(fileobj=_Headers(stream), mode="r", tarinfo=_Info)
         except (tarfile.TarError, ArchiveError) as exc:
             raise ArchiveError(f"not a readable tar: {exc}") from None
 
@@ -149,8 +189,8 @@ class TarFS(ArchiveFS):
                    size=info.size if kind == "file" and not info.islnk() else 0, ref=info.offset)
         pax = info.pax_headers or {}
         m.mtime = _ns(pax.get("mtime", info.mtime))
-        m.atime = _ns(pax.get("atime"))
-        m.ctime = _ns(pax.get("ctime"))
+        m.atime = _ns(pax.get("atime")) if "atime" in pax else _header_time(info, 345)
+        m.ctime = _ns(pax.get("ctime")) if "ctime" in pax else _header_time(info, 357)
         m.btime = _ns(pax.get("LIBARCHIVE.creationtime"))
         m.mode = info.mode | {"dir": 0o040000, "symlink": 0o120000}.get(kind, 0o100000 if kind == "file" else 0)
         m.info["mode"] = m.mode
