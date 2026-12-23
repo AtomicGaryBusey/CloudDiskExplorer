@@ -39,7 +39,7 @@ def load() -> dict:
     defaults, so a damaged file never turns a safeguard off)."""
     out = dict(DEFAULTS)
     try:
-        saved = json.loads(path().read_text(encoding="utf-8"))
+        saved = json.loads(private.read_text(path()))
     except (OSError, ValueError):
         return out
     if isinstance(saved, dict):
@@ -92,7 +92,7 @@ def recent_cases() -> list[dict]:
     from .. import case
 
     try:
-        saved = json.loads(recent_path().read_text(encoding="utf-8"))
+        saved = json.loads(private.read_text(recent_path()))
     except (OSError, ValueError):
         return []
     out = []

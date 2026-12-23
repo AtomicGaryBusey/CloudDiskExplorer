@@ -59,8 +59,10 @@ def state_file(config: Path) -> Path:
 
 def current(config: Path) -> dict | None:
     """The open case ({"dir", "name", "authority"}), or None."""
+    from . import private
+
     try:
-        found = json.loads(state_file(config).read_text(encoding="utf-8"))
+        found = json.loads(private.read_text(state_file(config)))
     except (OSError, ValueError):
         return None
     return found if isinstance(found, dict) and isinstance(found.get("dir"), str) else None

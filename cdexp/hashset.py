@@ -320,9 +320,11 @@ def _line_entries(line: str) -> list:
 
 def registry(config: Path) -> dict:
     """{name: {"kind", "path"}} of the registered sets."""
+    from . import private
+
     path = Path(config) / REGISTRY
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(private.read_text(path))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:

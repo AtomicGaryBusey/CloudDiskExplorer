@@ -4,6 +4,7 @@ zones, keys and cloud disks, changed by one process at a time."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -96,17 +97,83 @@ def test_processes_that_change_the_settings_at_once_lose_no_change(tmp_path, mon
            "CDEXP_CACHE": str(tmp_path / "cache")}
     runs = [subprocess.Popen([sys.executable, "-c", WORK, str(n)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, env=env) for n in range(4)]
-    for run in runs:
-        run.stdin.write("go\n")
-        run.stdin.flush()
-    for run in runs:
-        _, err = run.communicate(timeout=120)
-        assert run.returncode == 0, err[-2000:]
+    try:
+        for run in runs:
+            run.stdin.write("go\n")
+            run.stdin.flush()
+        failed = [err[-2000:] for run in runs for _, err in [run.communicate(timeout=120)] if run.returncode]
+    finally:
+        for run in runs:                # one failure is one: a worker left running failed the next test too
+            if run.poll() is None:
+                run.kill()
+                run.communicate()
+    assert not failed, "\n".join(failed)
     names = {f"d{n}-{k}" for n in range(4) for k in range(12)}
     monkeypatch.setattr(cli, "CONFIG", config)
     for file in ("sources.json", "placements.json", "zones.json", "azure.json"):
         assert set(json.loads((config / file).read_text())) == names, file
     assert {f"d{label}" for label in cli.load_keys("shared")} == names
+
+
+def test_a_settings_file_refused_while_another_process_replaces_it_is_read_again(tmp_path, monkeypatch):
+    """The Windows x64 session's run of 33f115b2: `cdexp add` ended with an error where another process was saving
+    azure.json, and the examiner's zones and the placements, whose readers take an error for none set, would have been
+    passed over in silence."""
+    from cdexp import case, hashset, placement, seal, zoneofrecord
+    from cdexp.gui import settings
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path)
+    monkeypatch.setattr(settings, "path", lambda: tmp_path / "gui.json", raising=True)
+    files = {"sources.json": {"d": "@" + str(tmp_path / "sas")}, "azure.json": {"d": {}}, "aws.json": {"d": {}},
+             "gcp.json": {"d": {}},
+             "placements.json": {"d": {"cloud": "azure"}}, "zones.json": {"d": {"*": "UTC"}},
+             "case.json": {"dir": "x"}, hashset.REGISTRY: {"s": {"kind": sorted(hashset.KINDS)[0], "path": "p"}},
+             seal.SETTINGS: {"timestamp_service": "https://t.test"}, "gui.json": {}}
+    for name, data in files.items():
+        (tmp_path / name).write_text(json.dumps(data))
+    (tmp_path / "sas").write_text("https://sas.test/d")
+    cli.save_key("d", "0", {"recovery": "1"})
+    readers = {"sources": lambda: cli._load_sources(), "azure": lambda: cli._azure_state(),
+               "aws": lambda: cli._aws_state(), "gcp": lambda: cli._gcp_state(), "opened": lambda: cli._cloud_opened("d"),
+               "keys": lambda: cli.load_keys("d"), "placements": lambda: placement._load("placements.json"),
+               "zones": lambda: zoneofrecord.examiner_zones(tmp_path), "case": lambda: case.current(tmp_path),
+               "hash sets": lambda: hashset.registry(tmp_path), "seal": lambda: seal.timestamp_service(tmp_path)}
+    real, refused = Path.read_text, []
+
+    def busy(self, *args, **kwargs):
+        if len(refused) < 3:
+            refused.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", busy)
+    monkeypatch.setattr(private, "BUSY", True)
+    for name, reader in readers.items():
+        refused.clear()
+        assert reader() and len(refused) == 3, name
+    refused.clear()
+    assert settings.load() == settings.DEFAULTS and len(refused) == 3
+    # a file that stays closed to this user is an error in the end, and at once where nothing refuses for a moment
+    monkeypatch.setattr(private, "BUSY", False)
+    refused.clear()
+    with pytest.raises(PermissionError):
+        cli._load_sources()
+    assert len(refused) == 1
+
+
+def test_no_reader_of_the_settings_goes_around_private_read_text():
+    """A settings file read with Path.read_text has the fault back, unseen until a Windows run hits the moment."""
+    import inspect
+
+    from cdexp import case, hashset, placement, seal, zoneofrecord
+    from cdexp.gui import settings
+
+    for reader in (cli._load_sources, cli.load_keys, cli._cloud_opened, cli._azure_state, cli._aws_state, cli._gcp_state,
+                   placement._load, zoneofrecord.examiner_zones, case.current, hashset.registry, seal._key_file,
+                   seal.timestamp_service, settings.load, settings.recent_cases,
+                   private.changing.__wrapped__):
+        source = inspect.getsource(reader)
+        assert "private." in source or "load(path)" in source, reader
+        assert not re.search(r"(?<!private)\.read_text\(", source), reader
 
 
 def test_a_change_waits_for_the_one_before_it_and_a_failed_one_saves_nothing(tmp_path, monkeypatch):

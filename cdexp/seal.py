@@ -117,9 +117,11 @@ def read_public(config: Path) -> dict:
 
 
 def _key_file(config: Path) -> dict:
+    from . import private
+
     path = Path(config) / KEY_FILE
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(private.read_text(path))
     except FileNotFoundError:
         raise SealError(f"no seal key ({path}): make one with `cdexp seal key`") from None
     except (OSError, ValueError) as exc:
@@ -216,8 +218,10 @@ def statement(path: Path) -> dict:
 
 
 def timestamp_service(config: Path) -> str | None:
+    from . import private
+
     try:
-        data = json.loads((Path(config) / SETTINGS).read_text(encoding="utf-8"))
+        data = json.loads(private.read_text(Path(config) / SETTINGS))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:

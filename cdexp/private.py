@@ -299,6 +299,34 @@ def write_text(path, text: str, restricted: bool = True) -> None:
         raise
 
 
+BUSY = sys.platform == "win32"      # a file can be refused for the moment another process replaces it
+
+
+def read_text(path) -> str:
+    """The text of a file that write_text saves. Windows refuses to open it at the moment another process puts a new
+    one in its place: tried again for a second, as the save is (the Windows x64 session's run of 33f115b2)."""
+    import time
+
+    path = Path(_long(path) if sys.platform == "win32" else path)
+    for attempt in range(50):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if not BUSY or attempt == 49:
+                raise
+            time.sleep(0.02)
+    raise AssertionError("unreachable")
+
+
+def load(path) -> dict:
+    """The JSON in a file of settings; {} where there is none (and only there: a file that cannot be read is an
+    error, not an empty list)."""
+    try:
+        return json.loads(read_text(path))
+    except FileNotFoundError:
+        return {}
+
+
 CHANGE_WAIT = 20.0      # seconds: how long a change waits for another process's, each a matter of milliseconds
 
 
@@ -333,7 +361,7 @@ def changing(path):
     mkdir(path.parent)
     with _one_at_a_time(path.parent):
         try:
-            data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            data = load(path)
         except ValueError as exc:
             raise OSError(f"{path} is damaged ({exc}): nothing was saved; repair it, or move it away") from None
         before = json.dumps(data)

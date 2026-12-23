@@ -535,9 +535,10 @@ ZONES_FILE = "zones.json"
 
 def examiner_zones(config) -> dict:
     """{disk: {volume label or "*": zone}} the examiner set (`cdexp zone`)."""
-    path = config / ZONES_FILE
+    from . import private
+
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        found = json.loads(private.read_text(config / ZONES_FILE))
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}

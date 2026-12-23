@@ -100,8 +100,7 @@ def _sources_file() -> Path:
 
 
 def _load_sources() -> dict:
-    path = _sources_file()
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return private.load(_sources_file())
 
 
 # A saved disk's name: also a file name (sas/NAME for `azure open`), so no slashes, control characters, "." or "..".
@@ -189,10 +188,9 @@ _key_mismatch_told: set[str] = set()
 def load_keys(disk: str) -> dict:
     """Unlock keys saved for a disk: {volume label: key} (see disk.unlock). Keys saved while the name stood for other
     evidence are not returned (files from before the binding was recorded still load)."""
-    path = _keys_file(disk)
-    if not path.exists():
+    saved = private.load(_keys_file(disk))
+    if not saved:
         return {}
-    saved = json.loads(path.read_text(encoding="utf-8"))
     binding = saved.get("binding")
     if binding is not None and binding != _key_binding(disk):
         if disk not in _key_mismatch_told:
@@ -240,7 +238,7 @@ def resolve_source(name: str) -> str:
     if name in sources:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
-        return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
+        return private.read_text(value[1:]).strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
                         "parents:")) \
             or Path(name).exists():
@@ -2226,8 +2224,7 @@ def _cloud_opened(name: str) -> str | None:
     """The cloud ("azure", "aws" or "gcp") whose `open` made this name, or None. Such a name has state beyond its
     saved source (a SAS file, an access grant, a reader VM and its token) that only `CLOUD close` cleans up."""
     for cloud, state_file in (("azure", _azure_state_file), ("aws", _aws_state_file), ("gcp", _gcp_state_file)):
-        path = state_file()
-        if path.exists() and name in json.loads(path.read_text(encoding="utf-8")):
+        if name in private.load(state_file()):
             return cloud
     return None
 
@@ -6342,8 +6339,7 @@ def _azure_state_file() -> Path:
 
 
 def _azure_state() -> dict:
-    path = _azure_state_file()
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return private.load(_azure_state_file())
 
 
 def _parse_duration(text: str) -> int:
@@ -6713,8 +6709,7 @@ def _aws_state_file() -> Path:
 
 
 def _aws_state() -> dict:
-    path = _aws_state_file()
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return private.load(_aws_state_file())
 
 
 def _aws(func):
@@ -6939,8 +6934,7 @@ def _gcp_state_file() -> Path:
 
 
 def _gcp_state() -> dict:
-    path = _gcp_state_file()
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return private.load(_gcp_state_file())
 
 
 def _gcp(func):

@@ -37,6 +37,13 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### Windows: a list of settings read while another cdexp saves it (2026-12-23)
+
+- **Fixed:** on Windows, a cdexp that read one of its lists at the moment another process saved it could end with
+  "Permission denied" (`cdexp add`, for one). Where the list was the examiner's time zones, the disks' placements, the
+  open case or the GUI's settings, it went on as if none were set, without a word. The read is tried again now, as the
+  save was already.
+
 ### journal: where a deleted file was, and where a file is now (2026-12-22)
 
 - **Fixed:** `journal --under FOLDER` left out the delete records of files that Windows 10 and later deleted from it:

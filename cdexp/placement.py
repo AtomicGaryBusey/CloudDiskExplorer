@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import cli
+from . import cli, private
 
 _BLOB_HOST = re.compile(r"(?P<account>[a-z0-9]{3,24})\.blob\.core\.(windows\.net|chinacloudapi\.cn|usgovcloudapi\.net)$")
 _MANAGED_HOST = re.compile(r"^md-[a-z0-9]+\.")
@@ -31,7 +31,7 @@ def _file(name: str) -> Path:
 
 def _load(name: str) -> dict:
     try:
-        return json.loads(_file(name).read_text(encoding="utf-8"))
+        return json.loads(private.read_text(_file(name)))
     except (OSError, ValueError):
         return {}
 
@@ -84,16 +84,12 @@ def from_gcp(project: str, zone: str | None, snapshot: str, instance: str | None
 
 
 def record(name: str, placement: dict) -> dict:
-    from . import private
-
     with private.changing(_file("placements.json")) as placements:
         placements[name] = placement
     return placement
 
 
 def forget(name: str) -> None:
-    from . import private
-
     if name in _load("placements.json"):
         with private.changing(_file("placements.json")) as placements:
             placements.pop(name, None)
