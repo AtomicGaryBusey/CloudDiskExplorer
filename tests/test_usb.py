@@ -385,7 +385,7 @@ def test_find_usb_gives_each_installation_its_users(monkeypatch):
     monkeypatch.setattr(timezone, "replay_json", lambda replayed: {})
     monkeypatch.setattr(timezone, "_lookup", lambda index, path: None)
     monkeypatch.setattr(registry, "add_lookup_notes", lambda *args: None)
-    monkeypatch.setattr(usb, "summary", lambda system, software, users, text, log: {
+    monkeypatch.setattr(usb, "summary", lambda system, software, users, text, log, own=None: {
         "users": [name for name, _ in users], "notes": []})
     for found in (rows, rows[:1]):
         monkeypatch.setattr(winsys, "_each_installation", lambda index, name: (found, False))
