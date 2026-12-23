@@ -621,7 +621,8 @@ nothing is stored. `cli.aws_open` snapshots a volume only with `--snapshot` (tag
 they lag EC2 by a minute or so) and saves `ebs://SNAPSHOT?region=R&profile=P`. `aws.json` records which
 snapshots Cloud Disk Explorer made; `aws close --delete-snapshot` checks it and the tag.
 
-`gcp.py` runs `gcloud`. `cli.gcp_open` finds the snapshot (snapshotting a disk only with `--snapshot`),
+`gcp.py` runs `gcloud`. Opening, closing and cleaning up readers hold `gcp.readers_held`, a lock per project on
+a file in `$CDEXP_CONFIG/gcp/`, from choosing the reader until `gcp.json` is saved. `cli.gcp_open` finds the snapshot (snapshotting a disk only with `--snapshot`),
 then either attaches a disk made from it, read-only, to a reader VM this machine already runs in the
 zone (`attach_to_reader`, device `evidence-N`) or creates one in a single call (`start_reader`: e2-small,
 Debian 12, no external IP, no service account, shielded VM, the disk attached read-only as `evidence`,

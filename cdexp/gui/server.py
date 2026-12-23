@@ -2381,13 +2381,19 @@ def _gcp_where(params: dict) -> tuple[str | None, str | None]:
     return out[0], out[1]
 
 
+GCP_CLEANUP_WAIT = 20.0     # seconds: the cleanup is a request the page waits for, not a job
+
+
 def _gcp_call(func):
-    """Run a gcloud-backed call; its errors become 502 gcp (bad input from the CLI's checks, 400)."""
+    """Run a gcloud-backed call; its errors become 502 gcp (409 gcp_busy when another command has the readers; bad
+    input from the CLI's checks, 400)."""
     from ..blob import RemoteError
-    from ..gcp import ComputeDisabled, GcpError
+    from ..gcp import ComputeDisabled, GcpError, ReadersBusy
 
     try:
         return func()
+    except ReadersBusy as exc:
+        raise ApiError(409, scrub(f"gcp: {exc}"), "gcp_busy") from None
     except ComputeDisabled as exc:
         raise ApiError(502, scrub(f"gcp: {exc}"), "compute_disabled") from None
     except (GcpError, RemoteError) as exc:
@@ -3010,7 +3016,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, _gcp_call(lambda: gcp.leftover_disks(cli._gcp_project(project))))
             case ("POST", "gcp", "cleanup"):
                 project, _ = _gcp_where(self._body())
-                deleted = _gcp_call(lambda: cli.gcp_cleanup(cli._gcp_project(project), lambda *_: None))
+                deleted = _gcp_call(lambda: cli.gcp_cleanup(cli._gcp_project(project), lambda *_: None,
+                                                             wait=GCP_CLEANUP_WAIT))
                 for name in list(app.library._disks):
                     if name not in cli._load_sources():
                         app.library.forget(name)

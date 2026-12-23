@@ -1648,6 +1648,8 @@ digits or `-`; `400 bad_request`).
   `cdexp-role=reader`) that no VM uses: left when Google deleted their reader at its time limit.
 - `POST /api/gcp/cleanup` `{"project"}`: deletes them, forgets the names that read them, and deletes the
   IAP firewall rule when no reader is left (`gcp cleanup --yes`); `200 {"deleted": [disk names]}`.
+  `409 gcp_busy` when another open, close or cleanup in the project, in this GUI or another cdexp process, is
+  still running after 20 seconds: nothing was deleted; ask again.
 - `POST /api/gcp/opened/{name}/preserve` `{"to_project": PROJECT, "snapshot_name": NAME, "storage_location":
   LOCATION, "sha256", "compare", "resume": bool}` (`gcp preserve`): `202 {"job"}`, kind `gcp`; the finished
   job carries `custody`, the path of the chain-of-custody record. `to_project` is required and must be a
@@ -1659,6 +1661,9 @@ digits or `-`; `400 bad_request`).
   the reader VM and its disk, or only detaches and deletes this disk when the reader serves other names.
   `404 not_found` for a name not opened with `gcp open`; deleting a snapshot Cloud Disk Explorer did not
   create is refused (`409 not_ours`).
+
+Opens, closes and cleanups in one project take turns, across processes: a job that waits says so in its
+`message`, and fails after 30 minutes with no reader changed.
 
 Errors: `502 gcp` with the gcloud message, `400 bad_request`. `POST /api/disks` refuses `gcp://`
 sources: they are made by `gcp open`, which holds the reader's token.
@@ -1806,6 +1811,7 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `azure` | 502 | An `az` call failed (its message, scrubbed) |
 | `aws` | 502 | An AWS call failed (its message, scrubbed) |
 | `gcp` | 502 | A `gcloud` call failed (its message, scrubbed) |
+| `gcp_busy` | 409 | `POST /api/gcp/cleanup`: another open, close or cleanup of readers in the project is still running |
 | `name_taken` | 409 | `azure open`, `aws open` or `gcp open` with a name that is already saved |
 | `not_ours` | 409 | Close with `delete_snapshot` for a snapshot Cloud Disk Explorer did not create |
 | `internal` | 500 | Unexpected server error |

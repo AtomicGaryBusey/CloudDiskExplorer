@@ -6447,7 +6447,8 @@ _AZURE_LOCK = __import__("threading").RLock()
 
 
 def _azure_locked(func):
-    """One cloud open, renew or close at a time in this process (the GUI runs them on several threads)."""
+    """One Azure or AWS open, renew or close at a time in this process (the GUI runs them on several threads). Google
+    Cloud's hold gcp.readers_held, which other processes see too."""
     import functools
 
     @functools.wraps(func)
@@ -7090,7 +7091,6 @@ def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
     return None
 
 
-@_azure_locked
 def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, zone: str | None, log,
              hours: float | None = None, spot: bool = False, new_reader: bool = False) -> dict:
     """Serve a snapshot through a reader VM (snapshotting a disk first if asked) and save it under `name`.
@@ -7140,26 +7140,30 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
     if not zone:
         raise SystemExit("cannot tell which zone to read the snapshot in; pass --zone (for example us-central1-a)")
 
-    reuse = None if new_reader else _reusable_reader(project, zone, spot)
-    if reuse is not None:
-        vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
-        used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
-        device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
-        disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log)
-        expires, spot = reuse["expires"], bool(reuse.get("spot"))
-    else:
-        token = _secrets.token_urlsafe(32)
-        _warn_leftovers(project, log)
-        reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot)
-        vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
-        write_secret(gcp.token_file(vm), token)
-    source = gcp.make_source(project, zone, vm, device, snap_id)
-    with private.changing(_sources_file()) as sources:
-        sources[name] = source
-    with private.changing(_gcp_state_file()) as state:
-        state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
-                       "device": device, "created_by_cdexp": created, "started": int(time.time()),
-                       "expires": expires, "spot": spot}
+    with gcp.readers_held(project, log):    # until gcp.json says who uses the reader: a close decides from it
+        if name in _load_sources():         # saved while this one snapshotted or waited
+            raise SystemExit(f"{name!r} was saved by another cdexp command meanwhile; choose another name"
+                             + (f" (the snapshot {snapshot_name} was made: open that)" if created else ""))
+        reuse = None if new_reader else _reusable_reader(project, zone, spot)
+        if reuse is not None:
+            vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
+            used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
+            device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
+            disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log)
+            expires, spot = reuse["expires"], bool(reuse.get("spot"))
+        else:
+            token = _secrets.token_urlsafe(32)
+            _warn_leftovers(project, log)
+            reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot)
+            vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
+            write_secret(gcp.token_file(vm), token)
+        source = gcp.make_source(project, zone, vm, device, snap_id)
+        with private.changing(_sources_file()) as sources:
+            sources[name] = source
+        with private.changing(_gcp_state_file()) as state:
+            state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
+                           "device": device, "created_by_cdexp": created, "started": int(time.time()),
+                           "expires": expires, "spot": spot}
     placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
     tunnel = gcp.Tunnel(vm, zone, project, log=log)
     try:
@@ -7194,7 +7198,8 @@ def cmd_gcp_cleanup(args):
     if not left:
         _out("no leftover reader disks")
         if args.yes:
-            gcp.drop_firewall_if_unused(project, log)
+            with gcp.readers_held(project, log):
+                gcp.drop_firewall_if_unused(project, log)
         return
     for d in left:
         _out(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")
@@ -7204,15 +7209,15 @@ def cmd_gcp_cleanup(args):
     gcp_cleanup(project, log)
 
 
-@_azure_locked
-def gcp_cleanup(project: str, log) -> list[str]:
+def gcp_cleanup(project: str, log, wait: float | None = None) -> list[str]:
     """Delete reader disks whose reader is gone, and forget the names that read them (`gcp cleanup --yes`)."""
     from . import gcp
 
-    gone = set(gcp.delete_leftovers(project, log))
-    for name in [n for n, e in _gcp_state().items() if e["project"] == project and e["disk"] in gone]:
-        log(f"{name}: its reader and disk are gone; forgetting it")
-        _forget_gcp(name)
+    with gcp.readers_held(project, log, wait):
+        gone = set(gcp.delete_leftovers(project, log))
+        for name in [n for n, e in _gcp_state().items() if e["project"] == project and e["disk"] in gone]:
+            log(f"{name}: its reader and disk are gone; forgetting it")
+            _forget_gcp(name)
     return sorted(gone)
 
 
@@ -7233,16 +7238,30 @@ def cmd_gcp_close(args):
     gcp_close(args.name, args.delete_snapshot, log)
 
 
-@_azure_locked
 def gcp_close(name: str, delete_snapshot: bool, log) -> None:
-    from . import gcp, placement
+    from . import gcp
 
-    state = _gcp_state()
-    entry = state.get(name)
+    entry = _gcp_state().get(name)
     if entry is None:
         raise SystemExit(f"{name!r} was not opened with `cdexp gcp open`")
     if delete_snapshot and not entry.get("created_by_cdexp"):
         raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
+    with gcp.readers_held(entry["project"], log):       # from deciding who uses the reader until it is gone
+        state = _gcp_state()
+        now = state.get(name)
+        if now is None:
+            raise SystemExit(f"{name!r} was closed by another cdexp command meanwhile")
+        if any(now[key] != entry[key] for key in ("project", "zone", "vm", "disk", "snapshot")):
+            raise SystemExit(f"{name!r} was closed and opened again by another cdexp command meanwhile: nothing was "
+                             f"closed; run this again to close it as it is now")
+        _gcp_close_held(name, now, state, delete_snapshot, log)
+    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
+
+
+def _gcp_close_held(name: str, entry: dict, state: dict, delete_snapshot: bool, log) -> None:
+    """The work of `gcp close`, with gcp.readers_held."""
+    from . import gcp, placement
+
     sharing = [n for n, e in state.items() if n != name and e["vm"] == entry["vm"]]
     if sharing:
         gcp.release_disk(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
@@ -7258,7 +7277,6 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
     with private.changing(_gcp_state_file()) as state:
         state.pop(name, None)
     placement.forget(name)
-    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
 @_gcp
@@ -7372,7 +7390,10 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
                 log("hashing the copy")
                 content = dict(preserve.digests_by_reading(copy_disk, log, "copy"), ok=True)
         finally:
-            gcp_close(reader_name, False, log)
+            try:
+                gcp_close(reader_name, False, log)
+            except gcp.ReadersBusy as exc:      # the copy and what was read of it stand: the record is still written
+                log(f"{reader_name}'s reader still runs, and costs until `cdexp gcp close {reader_name}`: {exc}")
         verification.update({k: v for k, v in content.items() if k != "ok"})
         verification["ok"] = verification["ok"] and content["ok"]
     record["verification"] = verification

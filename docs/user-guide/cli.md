@@ -7358,6 +7358,14 @@ Readers started by earlier versions of Cloud Disk Explorer took the token as a `
 answer this way: `gcp close` them and `gcp open` again. The local cache follows the snapshot, so opening it again
 through another reader reuses it.
 
+**Several at once.** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, whether they run in
+terminals or in the GUI: a reader is never deleted while another command attaches a disk to it. One that has to
+wait says so every 10 seconds, and gives up after 30 minutes with no reader changed; Ctrl-C ends the wait. If the
+other command is killed, the wait ends by itself. Taking the snapshot (`--snapshot`) and waiting for a reader to
+boot are not part of a turn, and other projects do not wait. This works between commands that share one
+`$CDEXP_CONFIG` on one computer: two computers that open and close readers in the same project at the same
+moment do not see each other.
+
 **Costs.** The VM and its disk cost money while they run. `gcp close` deletes them. As a backstop,
 Google deletes the reader VM at its time limit (`--hours`), even if Cloud Disk Explorer is not running;
 the disk made from the snapshot then **stays** (Google auto-deletes only disks attached read-write) and
@@ -7751,6 +7759,7 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
 | `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}` |
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
+| `gcp/project-ID.lock` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | Empty: the lock by which these take turns in a project. Stays; it holds nothing up when no command runs |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
 | `seal-key.json` | 0600 | `seal key` | Your seal key pair (ML-DSA-87 and Ed25519), encrypted under your passphrase (scrypt, AES-256-GCM); its public keys in clear. Never replaced |
 | `seal-settings.json` | 0600 | `seal tsa` | The RFC 3161 timestamp service `seal file --timestamp` asks; none unless you name one |

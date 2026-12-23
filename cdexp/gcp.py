@@ -14,9 +14,12 @@ and the IAP firewall rule when no reader is left. Credentials stay with gcloud.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .winpath import remove_tree
@@ -37,6 +40,10 @@ class GcpError(RuntimeError):
 
 class ComputeDisabled(GcpError):
     """The project does not have the Compute Engine API enabled."""
+
+
+class ReadersBusy(GcpError):
+    """Another open, close or cleanup kept the project's readers for as long as this one would wait."""
 
 
 BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and no Python to run its ..\\lib\\gcloud.py "
@@ -630,6 +637,78 @@ def token_file(vm: str) -> Path:
     from . import cli
 
     return cli.CONFIG / "gcp" / f"{vm}.token"
+
+
+READERS_WAIT = CLI_TIMEOUT      # seconds a command waits for another's: as long as one gcloud call may take
+READERS_SAID = 10.0             # seconds between a waiting command's messages
+_READERS: dict[str, threading.Lock] = {}
+
+
+def readers_lock_file(project: str) -> Path:
+    from . import cli
+
+    # a domain-scoped project is "example.com:name"; two names that came to one file would only wait for each other
+    return cli.CONFIG / "gcp" / f"project-{re.sub(r'[^a-z0-9-]', '_', project.lower())[:100]}.lock"
+
+
+@contextmanager
+def readers_held(project: str, log=lambda *_: None, wait: float | None = None):
+    """Held while the readers of `project` are chosen, made, attached to, detached from or deleted, and until the list
+    of opened disks (gcp.json) says so: by one thread of one cdexp process at a time. Without it a `gcp close` that
+    found nobody else on a reader deleted it under a `gcp open` that had just attached a disk to it. It is the
+    project's, not one reader's: the firewall rule is shared by all its readers, and `gcp cleanup` takes a disk made
+    but not attached yet for a leftover.
+
+    The system lets the lock go when its holder ends, however it ends. A second waits, saying so, for up to `wait`
+    seconds (READERS_WAIT), then ReadersBusy. Always taken before private.changing's lock, never inside it, and never
+    two projects' at once, so no two commands can wait for each other. Snapshots are made, and a reader's boot is
+    waited for, outside it. Where the file system has no locks it holds for this process's threads only, and says so."""
+    from . import private, proclock
+    from .winpath import io_path
+
+    path = readers_lock_file(project)
+    private.mkdir(path.parent)
+    inside = _READERS.setdefault(str(path), threading.Lock())
+    wait = READERS_WAIT if wait is None else wait
+    with os.fdopen(os.open(io_path(path), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
+
+        def take() -> bool | None:
+            """True: held. None: held for this process only (no locks here). False: another has it."""
+            if not inside.acquire(blocking=False):
+                return False
+            held: bool | None = False
+            try:
+                held = proclock.try_hold(fh)
+            except OSError:
+                held = None
+            finally:
+                if held is False:
+                    inside.release()
+            return held
+
+        started, said = time.monotonic(), None
+        while (held := take()) is False:
+            waited = time.monotonic() - started
+            if waited >= wait:
+                raise ReadersBusy(f"another cdexp command is still opening, closing or cleaning up Google Cloud "
+                                  f"readers in project {project} after {waited:.0f} seconds: no reader was changed; "
+                                  f"run this again when it has finished")
+            if said is None or waited - said >= READERS_SAID:
+                log(f"waiting for another cdexp command that is opening, closing or cleaning up Google Cloud readers "
+                    f"in project {project}" + (f" ({waited:.0f} seconds)" if said is not None else ""))
+                said = waited
+            time.sleep(0.2)
+        try:
+            if held is None:
+                log(f"note: {path.parent} is on a file system without locks: run no other `cdexp gcp` command in "
+                    f"project {project} until this one ends")
+            yield
+        finally:
+            try:
+                if held:
+                    proclock.release(fh)
+            finally:
+                inside.release()
 
 
 NO_ALLOCATION = "Google Cloud does not say which parts of a disk were written"     # limit gcp-no-allocation

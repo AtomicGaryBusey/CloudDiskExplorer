@@ -781,6 +781,8 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
   then shows a warning listing the disks with their zone and size, and **Delete leftover disks
   (gcp cleanup --yes)**, which deletes them, forgets the names that read them, and removes the firewall
   rule when no reader is left. The snapshots stay.
+- Opening, closing and cleaning up readers take turns in a project, with `cdexp gcp` in a terminal too. An
+  activity that waits for another says so; **Delete leftover disks** waits 20 seconds, then asks you to try again.
 
 ## Cases
 

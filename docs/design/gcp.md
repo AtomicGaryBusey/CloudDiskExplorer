@@ -128,6 +128,27 @@ the name and removed the firewall rule.
 An *idle* timeout was considered and left out: the reader has no service account, so it cannot delete
 itself, and stopping itself would end the VM charge but keep the disk billed.
 
+## One reader, several cdexp processes (2026-12-23)
+
+`gcp close` decides from `gcp.json` whether another disk uses the reader, then deletes the VM, which takes a
+while. A `gcp open` in another process could attach a disk to that reader in between, and lost it. Open, close
+and `cleanup --yes` now hold one lock (`gcp.readers_held`, `gcp/project-ID.lock`) while they do this.
+
+- **Per project, not per reader.** The firewall rule belongs to all the project's readers (a close that found none
+  left deleted it under an open in another zone), and a disk made for a reader but not attached yet looks like a
+  leftover to `cleanup`.
+- **Not the whole command.** Taking a snapshot and waiting for the reader to boot are outside it: by then the new
+  name is in `gcp.json`, where a close sees it.
+- **What was read before the wait is read again after it**: the name still free (open), the entry still the same
+  (close).
+- **Order.** This lock first, then `private.changing`'s, never the other way, and never two projects' at once.
+- **The holder dies:** the system releases the lock (`flock`; on Windows a byte-range lock). A gcloud call is
+  stopped after 30 minutes, so that is also how long a second command waits.
+- **Not covered:** two computers, or two `CDEXP_CONFIG` folders, in one project. They never share a reader, but
+  they do share the firewall rule and see each other's leftover disks.
+
+Tested with real processes and a stand-in for gcloud, not with Google Cloud.
+
 ## Preserving a snapshot (2026-10-16)
 
 Google has no snapshot-to-snapshot copy, so `gcp preserve` (`cli.gcp_preserve`, `gcp.copy_snapshot`) makes a
