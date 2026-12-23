@@ -66,6 +66,12 @@ def _ns(value) -> int | None:
 RECORD_MAX = 64 << 20   # the most tarfile may read at once: a GNU long name or a pax header (with a sparse map)
 
 
+RESYNC_MAX = 16 << 20   # the most of an archive looked through, in all, for headers after damaged ones
+PROBLEMS_KEPT = 20      # places where the listing met damage named one by one; the others are counted
+# what tarfile lets out for a header it cannot take, its own errors apart
+BAD_HEADER = (tarfile.TarError, ArchiveError, EOFError, ValueError, IndexError, KeyError, OverflowError, RecursionError)
+
+
 class _Headers(io.RawIOBase):
     """The tar stream as tarfile sees it. tarfile reads only headers, but a GNU long name or pax header as long as
     its header says, in one read: refused past RECORD_MAX, so a few hundred compressed bytes that claim a
@@ -73,6 +79,7 @@ class _Headers(io.RawIOBase):
 
     def __init__(self, stream):
         self.stream = stream
+        self.taken = 0          # bytes read so far
 
     def readable(self):
         return True
@@ -90,6 +97,7 @@ class _Headers(io.RawIOBase):
         if n is None or n < 0 or n > RECORD_MAX:
             raise ArchiveError(f"a tar header record of {n} bytes (more than cdexp reads, {RECORD_MAX})")
         data = self.stream.read(n)
+        self.taken += len(data)
         if n == tarfile.BLOCKSIZE and len(data) == n:
             _refuse_long_record(data)
         return data
@@ -194,8 +202,15 @@ class TarFS(ArchiveFS):
         try:
             stream.seek(0)
             self.tar = tarfile.TarFile(fileobj=_Headers(stream), mode="r", tarinfo=_Info)
-        except (tarfile.TarError, ArchiveError) as exc:
+        except ArchiveError as exc:
             raise ArchiveError(f"not a readable tar: {exc}") from None
+        except BAD_HEADER as exc:
+            stream.seek(0)
+            if not is_tar(stream.read(tarfile.BLOCKSIZE)):
+                raise ArchiveError(f"not a readable tar: {exc}") from None
+            # its first header is one, but the record in it is damaged: the listing says so and goes on after it
+            self.tar = tarfile.TarFile(fileobj=io.BytesIO(bytes(1024)), mode="r", tarinfo=_Info)
+            self.tar.fileobj = _Headers(stream)
 
     def summary(self) -> str:
         return "tar archive" + (f" ({self.wrapper}-compressed)" if self.wrapper else "")
@@ -285,26 +300,37 @@ class TarFS(ArchiveFS):
         tar.offset = 0
         tar.members = []
         tar.firstmember = None
+        self._left, self._damaged, self._searched = RESYNC_MAX, 0, None
         while True:
-            before = tar.offset
+            before, taken, why = tar.offset, tar.fileobj.taken, None
             try:
                 info = self._next()
-            except (tarfile.TarError, ArchiveError, EOFError) as exc:
-                self.problems.append(f"listing stopped at tar offset {tar.offset}: {exc}")
-                break
-            if info is None:
-                break
+            except BAD_HEADER as exc:
+                info, why = None, str(exc)
             # A negative size (base-256) sends Python's tarfile back to the same header, over and over
             # (CVE-2025-8194, fixed in 3.13.6 and 3.12.12): the stream must move forward.
-            if _backwards(info, before, tar.offset):
-                self.problems.append(f"listing stopped at tar offset {info.offset}: a header with a negative size")
-                tar.offset = info.offset
-                break
+            if info is not None and _backwards(info, before, tar.offset):
+                info, why = None, "a header with a negative size"
+            if info is None:
+                self._left -= tar.fileobj.taken - taken
+                found = self._resume(before, why)
+                if found is None:
+                    break
+                tar.offset = found
+                tar.fileobj.seek(found)
+                continue
             if info.type == VOLUME:
                 self.label = self.label or info.name
-            out.append(self._member(info))
+            m = self._member(info)
+            if self._searched is not None:
+                m.info["caution"] = (f"found by looking for headers after the damaged one at tar offset {self._searched}:"
+                                     " it may be from inside that member's contents")
+            out.append(m)
         tar.members = []   # not kept twice
-        self._check_end(tar.offset)
+        if self._damaged > PROBLEMS_KEPT:
+            self.problems.append(f"{self._damaged - PROBLEMS_KEPT} more damaged headers")
+        if not out and self._damaged:
+            raise ArchiveError(f"not a readable tar: {self.problems[0]}")
         targets = self.link_targets(out)
         for m in out:
             if m.hardlink and "_holds_data" not in m.info:   # its contents are the target's
@@ -315,23 +341,75 @@ class TarFS(ArchiveFS):
             listed()
         return out
 
-    def _check_end(self, offset: int) -> None:
-        """Say so when the listing ended at something other than the end-of-archive zero blocks."""
+    def _damage(self, text: str) -> None:
+        self._damaged += 1
+        if self._damaged <= PROBLEMS_KEPT:
+            self.problems.append(text)
+
+    def _resume(self, offset: int, why: str | None) -> int | None:
+        """What is at `offset`, where no member could be read (`why`: tarfile's reason, if it gave one): the offset of
+        the header to go on from, or None at the end. A problem is noted unless the archive simply ends there."""
         try:
             self.fh.seek(offset)
-            block = self.fh.read(512)
-        except ArchiveError as exc:
-            self.problems.append(f"the tar stream is damaged after offset {offset}: {exc}")
-            return
-        if block and block.strip(b"\0"):
-            why = "not a valid header there"
+            block = self.fh.read(tarfile.BLOCKSIZE)
+            if not block.strip(b"\0"):
+                if not block:
+                    if why:
+                        self._damage(f"listing stopped at tar offset {offset}: {why}")
+                    return None
+                return None
+            if len(block) < tarfile.BLOCKSIZE:
+                self._damage(f"listing stopped at tar offset {offset}: the archive is cut short inside a header")
+                return None
+            what, size = why or "not a valid header there", None
             try:
-                # Python's tarfile from 3.13.6 and 3.12.12 ends the listing silently at a negative size: say so
-                if len(block) >= 136 and tarfile.nti(block[124:136]) < 0:
-                    why = "a header with a negative size"
-            except (tarfile.TarError, IndexError, ValueError):     # a field that is no number: not a header
+                size = tarfile.nti(block[124:136])
+                if size < 0:
+                    # Python's tarfile from 3.13.6 and 3.12.12 ends the listing silently at one: say so
+                    what, size = "a header with a negative size", None
+            except tarfile.HeaderError:
                 pass
-            self.problems.append(f"listing stopped at tar offset {offset}: {why}")
+            if block[156:157] in LONG_RECORDS and is_tar(block):
+                what = f"a long-name or pax record that cannot be read ({what}): the next member's name may be cut short"
+            name = block[:100].split(b"\0")[0]
+            if name.isascii() and name.decode("ascii").isprintable():
+                what += f" (its name field reads {name.decode('ascii')!r})"
+            found = None
+            if size is not None:    # the next header is most likely where this one's size says, if one is there
+                after = offset + tarfile.BLOCKSIZE + -(-size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+                self.fh.seek(after)
+                if is_tar(self.fh.read(tarfile.BLOCKSIZE)):
+                    found = after
+            if found is None:
+                found = self._search(offset + tarfile.BLOCKSIZE)
+                if found is not None and self._searched is None:
+                    self._searched = offset
+        except ArchiveError as exc:
+            self._damage(f"the tar stream is damaged after offset {offset}: {exc}")
+            return None
+        if found is None:
+            self._damage(f"listing stopped at tar offset {offset}: {what}"
+                         + ("" if self._left > 0 else f"; cdexp looks for the next header in {RESYNC_MAX >> 20} MiB"))
+        else:
+            self._damage(f"damaged at tar offset {offset}: {what}; the listing goes on at the next header, at {found}")
+        return found
+
+    def _search(self, at: int) -> int | None:
+        """The next header at or after `at`, a block at a time, within what is left of RESYNC_MAX."""
+        count = 8 << 10         # little at first: the next header is often near, and read again after it
+        while self._left > 0:
+            self.fh.seek(at)
+            piece = self.fh.read(count)
+            for i in range(0, len(piece) - tarfile.BLOCKSIZE + 1, tarfile.BLOCKSIZE):
+                if self._left <= 0:
+                    return None
+                self._left -= tarfile.BLOCKSIZE
+                if piece[i] and is_tar(piece[i:i + tarfile.BLOCKSIZE]):
+                    return at + i
+            if len(piece) < count:
+                return None
+            at, count = at + count, 256 << 10
+        return None
 
     def _member_at(self, ref: int) -> Member | None:
         tar = self.tar
@@ -340,7 +418,7 @@ class TarFS(ArchiveFS):
             tar.offset = ref
             tar.firstmember = None
             info = self._next()
-        except (tarfile.TarError, ArchiveError, EOFError):
+        except BAD_HEADER:
             return None
         finally:
             tar.members = []
