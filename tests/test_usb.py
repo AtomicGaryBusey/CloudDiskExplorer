@@ -253,7 +253,8 @@ def test_a_null_setupapi_says_why():
         "no setupapi.dev.log found at /Windows/inf/setupapi.dev.log, nor Windows XP's /Windows/setupapi.log")
 
 
-# Windows XP's setupapi.log, made up here from its documented format: no real XP log was at hand.
+# Windows XP's setupapi.log, made up here from its documented format, and from the shapes of a real one (NIST CFReDS's
+# Hacking Case, which has no USB storage device).
 WIN7 = "USBSTOR\\DISK&VEN_SANDISK&PROD_CRUZER_FIT&REV_2.01\\4C530012550531106501&0"
 WIN8 = "USBSTOR\\DISK&VEN_SANDISK&PROD_CRUZER_FIT&REV_2.01\\7&2A4B4B2&0"
 
@@ -298,6 +299,14 @@ def test_xp_setupapi_log_times_only_sections_naming_the_device():
     # Vista-on output has none of XP's fields
     vista = usb.summary(system, software, [], SETUPAPI)
     assert "setupapi_log" not in vista["devices"][0] and usb.XP_NOTE not in vista["notes"]
+
+
+def test_an_xp_section_header_with_no_words_after_its_numbers():
+    """78 of the 190 sections of the real log open so, three of them with an install that finished."""
+    text = ("[2004/08/19 17:25:30 280.1747]\r\n"
+            '#-199 Executing "C:\\WINDOWS\\system32\\setup.exe" with command line: setup -newsetup\r\n'
+            f'#-124 Doing copy-only install of "{WIN7}".\r\n#I121 Device install of "{WIN7}" finished successfully.\r\n')
+    assert _xp(text) == {WIN7: {"finished": "2004-08-19 17:25:30", "unfinished": None, "outcome": None}}
 
 
 def test_xp_setupapi_log_encodings():

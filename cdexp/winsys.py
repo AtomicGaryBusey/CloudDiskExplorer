@@ -889,8 +889,7 @@ def setupapi_note(windows: str, log_row, xp_row) -> str:
 
 def find_usb(volume, disk, index) -> list[dict]:
     """The USB storage devices from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, every user's
-    NTUSER.DAT and the installation's setupapi.dev.log, or Windows XP's
-    setupapi.log (usb.py)."""
+    NTUSER.DAT and the installation's setupapi.dev.log, or Windows XP's setupapi.log (usb.py)."""
     from . import execution, usb
 
     users = []

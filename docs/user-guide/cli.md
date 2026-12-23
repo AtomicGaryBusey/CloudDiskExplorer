@@ -1995,8 +1995,8 @@ no MountPoints2 key within 5 seconds (or several), or MountedDevices naming no d
 A label more than one volume serial number has is flagged (`label_shared_with`, and a note): two volumes, or one
 formatted again with its label (a new serial); on the Data Leakage PC, "IAMAN $_@" is 9E6A-5B82, then B4D8-5399.
 
-Windows XP's `setupapi.log` is read from its documented format and **has not been checked against a real XP log**: it
-was tested only on samples written from that format (the one XP image at hand lists no USB storage device). A time is
+Windows XP's `setupapi.log` is read from its documented format, checked on one real log (NIST CFReDS's Hacking Case,
+91 finished installs). **That log has no USB storage device**, so those lines were tested only on made-up ones. A time is
 taken only from a section (`[2004/08/19 22:35:04 672.4 Driver Install]`) that itself names the device instance.
 `setupapi_first_install_local` is the start of the first section saying its install finished successfully. Where an
 earlier section, or the only one, names an install of the device and does not say it finished,

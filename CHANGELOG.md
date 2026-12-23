@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### usb: Windows XP's `setupapi.log` (2026-12-23)
+
+- **Added:** where there is no `setupapi.dev.log`, `usb` reads Windows XP's `setupapi.log`:
+  `setupapi_first_install_local` from the first section that names the device and says its install finished, and
+  `setupapi_log`, `setupapi_unfinished_local` and `setupapi_unfinished`. The format was checked on one real XP log,
+  which has no USB storage device. Feature `usb-xp-setupapi`.
+
 ### sqlite: deleted rows of `WITHOUT ROWID` tables (2026-12-23)
 
 - **Added:** the deleted rows of `WITHOUT ROWID` tables, on their own pages and on pages nothing uses now, dropped tables

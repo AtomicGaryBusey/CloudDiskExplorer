@@ -16,9 +16,10 @@
   local time (no zone).
 - setupapi.log (Windows XP, read where there is no setupapi.dev.log): written from the format Microsoft documents
   (learn.microsoft.com/windows-hardware/drivers/install/interpreting-a-sample-setupapi-log-file, whose XP sample has
-  the header and a `#I121` line, for a device that is not USB storage) and NOT CHECKED AGAINST A REAL XP LOG, only
-  against samples made up from it. A section opens
-  `[2004/08/19 22:35:04 672.4 Driver Install]` (local time, process and instance) and holds `#`-prefixed lines. A
+  the header and a `#I121` line) and checked on one real XP log (NIST CFReDS's Hacking Case: 190 sections, 91
+  finished installs, none of USB storage, so a real `USBSTOR` line is still unseen). A section opens
+  `[2004/08/19 22:35:04 672.4 Driver Install]` (local time, process and instance; the words are not always there)
+  and holds `#`-prefixed lines. A
   section's time is given to a device only when a line in it names the instance:
   `#I121 Device install of "USBSTOR\\..." finished successfully.` (a finished install: the first is
   `setupapi_first_install_local`), or `Doing full install of "..."` / `Doing copy-only install of "..."` with no such
@@ -65,14 +66,15 @@ FILETIME_EPOCH = 116_444_736_000_000_000
 SETUPAPI_HEADER = re.compile(r">>>[ \t]+\[Device Install[^\]\r\n]*-[ \t]*(USBSTOR\\[^\]\r\n]+)\]", re.IGNORECASE)
 SETUPAPI_START = re.compile(r">>>[ \t]+Section start (\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)?)")
 # Windows XP's setupapi.log, one line each again. No pattern repeats a repetition, and no long line is matched.
-XP_HEADER = re.compile(r"\[(\d{4})/(\d\d)/(\d\d) (\d\d):(\d\d):(\d\d) \d{1,10}\.\d{1,10} [^\]\r\n]*\]", re.ASCII)
+XP_HEADER = re.compile(r"\[(\d{4})/(\d\d)/(\d\d) (\d\d):(\d\d):(\d\d) \d{1,10}\.\d{1,10}(?: [^\]\r\n]*)?\]",
+                       re.ASCII)
 XP_STARTED = re.compile(r'#[-A-Z]\d{3}[ \t]+Doing (?:full|copy-only) install of "(USBSTOR\\[^"]+)"',
                         re.IGNORECASE | re.ASCII)
 XP_FINISHED = re.compile(r'#I121[ \t]+Device install of "(USBSTOR\\[^"]+)" finished successfully\.',
                          re.IGNORECASE | re.ASCII)
 XP_ERROR = re.compile(r"#E\d{3}[ \t]", re.ASCII)
-XP_NOTE = ("setupapi.log is Windows XP's: it is read from the documented format, which was not checked against a real "
-           "XP log; its times are the machine's local time, with no zone; XP can cap or trim the log, so a first "
+XP_NOTE = ("setupapi.log is Windows XP's: its format was checked on a real XP log that has no USB storage device "
+           "in it; its times are the machine's local time, with no zone; XP can cap or trim the log, so a first "
            "install is the first this log still holds. A device with no time here may still have been installed: "
            "only a section that names its instance is used")
 DRIVE_LETTER = re.compile(r"^[A-Za-z]:$")
