@@ -7,6 +7,7 @@ The file systems are the committed fixtures, each with a small ZIP written 8 KiB
 file near the end of a full stick lies; the APFS container, the raw CD and the swap area are made from them here."""
 
 import io
+import json
 import re
 import struct
 import tarfile
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import fixturecopy
-from cdexp import cli, disk as diskmod
+from cdexp import cli, disk as diskmod, index
 from cdexp.archive import tail
 from cdexp.gui.state import DiskState
 
@@ -310,3 +311,71 @@ def test_a_zip_in_pieces_is_listed_still(env):
     disk = cli.open_any(str(zipped))
     assert [m.stored for m in diskmod.get_volume(disk, "0:zip").fs.members()] == ["big.bin"]
     disk.close()
+
+
+# -- what an earlier build kept --------------------------------------------------------------------------------------
+
+def _as_an_earlier_build(monkeypatch, run):
+    """`run()` with the volumes as builds before 2026-12-23 gave them: the ZIP, whatever comes before it."""
+    with monkeypatch.context() as m:
+        m.setattr(tail, "tail_zip", lambda _fh: None)
+        return run()
+
+
+def _kept(env) -> Path:
+    return next((env / "cache").rglob("*.sqlite"))
+
+
+def _index_kind(env) -> str:
+    db = index.open_index(_kept(env))
+    try:
+        return db.meta()["fs_type"]
+    finally:
+        db.db.close()
+
+
+def _ls(capsys, *args) -> str:
+    capsys.readouterr()
+    cli.main(["ls", *args, "/"])
+    return capsys.readouterr().out
+
+
+def test_an_index_of_the_zip_is_not_the_file_systems(env, capsys, monkeypatch):
+    """Same label, same place: only the type the index recorded tells the two apart."""
+    zipped = str(_with_zip(_raw(env, "linux-ext4.img.gz"))[0])
+    assert "inside.txt" in _as_an_earlier_build(monkeypatch, lambda: _ls(capsys, zipped))
+    assert _index_kind(env) == "archive"
+    now = _ls(capsys, zipped)
+    assert "inside.txt" not in now and "lost+found" in now
+    assert _index_kind(env) == "ext"
+    monkeypatch.setattr(cli, "build_index", None)       # and that one is kept
+    assert _ls(capsys, zipped) == now
+
+
+@pytest.mark.parametrize("fs_type", ["ext", None])      # None: an APFS container, whose volumes are beside it
+def test_the_gui_does_not_show_the_zips_index(env, capsys, monkeypatch, fs_type):
+    zipped = str(_with_zip(_raw(env, "linux-ext4.img.gz") if fs_type else _apfs(env))[0])
+
+    def layout():
+        disk = cli.open_any(zipped)
+        try:
+            state = DiskState("t", zipped, disk)
+            whole = state.layout()["volumes"][0]
+            return whole["indexed"], state.layout(nowait=True)["volumes"][0]["indexed"], whole["fs_type"]
+        finally:
+            disk.close()
+
+    _as_an_earlier_build(monkeypatch, lambda: _ls(capsys, zipped))
+    assert _as_an_earlier_build(monkeypatch, layout) == (True, True, "archive")
+    assert layout() == (False, False, fs_type)
+
+
+def test_volumes_json_of_an_earlier_build(env, capsys, monkeypatch, range_server):
+    """A remote disk's types are kept in volumes.json: "auto" (no -v) went by them, and took an APFS container's
+    partition, marked "archive", for a volume with files."""
+    url = range_server(_with_zip(_apfs(env))[0])
+    assert "inside.txt" in _as_an_earlier_build(monkeypatch, lambda: _ls(capsys, url))
+    kept = next((env / "cache").rglob("volumes.json"))
+    assert json.loads(kept.read_text(encoding="utf-8")) == {"0": "archive"}
+    assert "inside.txt" not in _ls(capsys, url)
+    assert json.loads(kept.read_text(encoding="utf-8"))["0"] is None

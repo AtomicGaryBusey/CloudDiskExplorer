@@ -1079,7 +1079,8 @@ On every file system:
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
 An index is reused only if it was completed, has the current schema version (21, the `schema` that `cdexp index` prints) and was built for this
-volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. To force a rebuild, run [`cdexp index`](#index).
+volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
+another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in

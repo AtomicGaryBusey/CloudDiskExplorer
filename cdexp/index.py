@@ -422,6 +422,19 @@ def open_index(path: Path) -> Index:
     return index
 
 
+def other_kind(meta: dict, volume) -> bool:
+    """Whether an index was built when its volume was taken for something else: an archive that is a file system now
+    (a ZIP near the end of an image hid the image's file system before 2026-12-23) or the reverse, or another file
+    system. Its place and label are the same, so only the type it recorded tells. `volume`: anything with `tree` and
+    `fs_type`; a type not known (not detected yet, or locked) is not compared."""
+    was = meta.get("fs_type")
+    if not was:
+        return False
+    if (was == "archive") != (getattr(volume, "tree", None) or "").startswith("archive:"):
+        return True
+    return bool(volume.fs_type) and was != volume.fs_type
+
+
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     try:

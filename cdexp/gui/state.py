@@ -30,7 +30,7 @@ from ..ewf import EwfDisk
 from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
-from ..index import SCHEMA, Index
+from ..index import SCHEMA, Index, other_kind
 from .. import seeking
 from ..winpath import sqlite_path, sqlite_uri
 
@@ -519,9 +519,10 @@ def index_path(source: str, disk, label: str) -> Path:
     return cli.Session.index_path.fget(fake)
 
 
-def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool:
+def index_is_complete(path: Path, label: str, offset: int | None = None, listed: dict | None = None) -> bool:
     """Whether `path` holds a finished index of volume `label` (the CLI's rule, schema included), built where the
-    volume is now (an index that recorded another offset is of an earlier reading of the partition table)."""
+    volume is now (an index that recorded another offset is of an earlier reading of the partition table) and, with
+    `listed` (the volume in the layout), of what the volume is now (index.other_kind)."""
     if not path.exists():
         return False
     try:
@@ -530,6 +531,12 @@ def index_is_complete(path: Path, label: str, offset: int | None = None) -> bool
             built_for = db.execute("SELECT value FROM meta WHERE key = 'volume'").fetchone()
             built_at = db.execute("SELECT value FROM meta WHERE key = 'volume_offset'").fetchone()
             moved = offset is not None and built_at is not None and built_at[0] != str(offset)
+            if listed is not None:
+                kind = db.execute("SELECT value FROM meta WHERE key = 'fs_type'").fetchone()
+                archive = "archive" in (listed.get("fs_type"), listed.get("encryption"))
+                if other_kind({"fs_type": kind and kind[0]}, SimpleNamespace(
+                        tree="archive:" if archive else None, fs_type=listed.get("fs_type"))):
+                    return False
             return Index.complete.fget(SimpleNamespace(db=db)) and built_for == (label,) and not moved
         finally:
             db.close()
@@ -658,20 +665,22 @@ class VolumeState:
         """The completed index, or None if it has not been built (call with index_lock held)."""
         if self.index is None:
             path = self.index_path
-            if index_is_complete(path, self.label, self._offset()):
+            if self._complete(path):
                 self.index = SharedIndex(path)
         return self.index
 
-    def _offset(self) -> int | None:
-        """The volume's byte offset in the current layout, or None (a shadow copy or snapshot, or no layout yet)."""
+    def _complete(self, path: Path) -> bool:
+        """index_is_complete, with what the current layout says of the volume (nothing for one it does not list, as
+        at:OFFSET, or when it cannot be read)."""
         try:
             found = next((v for v in self.disk_state._detected()["volumes"] if v["label"] == self.label), None)
         except Exception:
-            return None
-        return found["offset"] if found and isinstance(found.get("offset"), int) else None
+            found = None
+        offset = found["offset"] if found and isinstance(found.get("offset"), int) else None
+        return index_is_complete(path, self.label, offset, found)
 
     def is_indexed(self) -> bool:
-        return self.index is not None or index_is_complete(self.index_path, self.label, self._offset())
+        return self.index is not None or self._complete(self.index_path)
 
     def require_index(self) -> SharedIndex:
         index = self.get_index()
@@ -1130,7 +1139,7 @@ class DiskState:
                 state = states[v["label"]]
                 offset = v.get("offset") if isinstance(v.get("offset"), int) else None
                 try:
-                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset)
+                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset, v)
                 except Exception:
                     pass                # unknown: left out, as the MCP server takes it
             return layout

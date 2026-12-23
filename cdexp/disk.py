@@ -1428,6 +1428,10 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
 
+    for vol in vols:    # recorded by a build that took the volume for an archive, or did not: probed again
+        if known.get(vol.label) and (known[vol.label] == "archive") != (vol.tree or "").startswith("archive:"):
+            del known[vol.label]
+
     def probe(vol) -> str | None:
         if not vol.unlocked:
             vol.encryption = detect_encryption(vol.fh)
