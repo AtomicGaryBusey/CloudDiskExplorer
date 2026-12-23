@@ -1,13 +1,16 @@
 """Which file's data is at a byte offset (cdexp/owner.py; cdexp owner and the owner analysis)."""
 
-import contextlib
 import argparse
+import contextlib
 import json
+import sqlite3
+import threading
+import types
 from pathlib import Path
 
 import pytest
 
-from cdexp import cli, files, owner
+from cdexp import cli, files, owner, proclock
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -345,7 +348,7 @@ def test_a_build_that_fails_closes_and_removes_its_partial_table(tmp_path, monke
     monkeypatch.setattr(owner, "_other_runs", broken)
     with pytest.raises(KeyboardInterrupt):
         owner.build(types.SimpleNamespace(fs_type="ext"), index)
-    assert not (tmp_path / "owner.partial").exists()
+    assert not [p.name for p in tmp_path.iterdir() if ".partial" in p.name]
     with pytest.raises(sqlite3.ProgrammingError):          # closed
         opened[-1].execute("SELECT 1")
 
@@ -418,3 +421,51 @@ def test_one_bad_offset_of_several_gets_its_own_row(env, fat_image, capsys):
     assert "must be a number" in bad[1]["note"] and bad[1]["offset"] is None
     disk = _rows(capsys, fat_image, "--disk-offset", start + at, 0)
     assert disk[-1]["disk_offset"] == 0 and "outside volume" in disk[-1]["note"]    # in its own column
+
+
+@pytest.mark.parametrize("locks", [True, False])
+def test_two_processes_that_build_one_table_both_answer_from_a_whole_one(tmp_path, monkeypatch, locks):
+    """2026-12-22: both built it in one file. The second took the first's away, and both ended with an SQLite error
+    ("attempt to write a readonly database", "disk I/O error"). The second now waits and uses the first's; where the
+    file system has no locks, each builds its own."""
+    path = tmp_path / "index.sqlite"
+    with contextlib.closing(sqlite3.connect(path)) as made:
+        made.execute("CREATE TABLE entries (ref INTEGER, path TEXT, kind TEXT, size INTEGER, deleted INTEGER)")
+        made.execute("INSERT INTO entries VALUES (5, '/a', 'file', 4096, 0)")
+        made.commit()
+    if not locks:
+        def none(fh, wait):
+            raise OSError(45, "Operation not supported")
+
+        monkeypatch.setattr(proclock, "hold", none)
+    second_in, first_done, fills = threading.Event(), threading.Event(), []
+
+    def runs(volume, row, seen):
+        fills.append(threading.current_thread().name)
+        if len(fills) == 1:
+            other.start()
+            second_in.wait(1 if locks else 30)          # with locks it never gets here: it waits for this build
+        else:
+            second_in.set()
+            first_done.wait(30)
+        return [("", [(10, 1)], 4096)]
+
+    volume, answers = types.SimpleNamespace(fs_type="ext", fs=None), {}
+    monkeypatch.setattr(owner, "_other_runs", runs)
+
+    def ask(who):
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        try:
+            index = types.SimpleNamespace(path=str(path), db=db, meta=lambda: {})
+            answers[who] = owner.lookup(volume, index, owner.build(volume, index), 40960)["owners"]
+        finally:
+            db.close()
+
+    other = threading.Thread(target=ask, args=("second",))
+    ask("first")
+    first_done.set()
+    other.join(30)
+    assert [[o["path"] for o in answers.get(who, [])] for who in ("first", "second")] == [["/a"], ["/a"]]
+    assert len(fills) == (1 if locks else 2)
+    assert [p.name for p in tmp_path.iterdir() if ".partial" in p.name] == []

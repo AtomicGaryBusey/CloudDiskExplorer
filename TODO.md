@@ -321,9 +321,8 @@ text) had these already. Left:
 - [ ] **Google Cloud, one reader and two processes:** `gcp close` decides from the list whether another disk still uses
   the reader, then stops it, which takes a while: a `gcp open` in another process that attaches a disk to the same
   reader meanwhile loses its reader. Both would have to hold a lock for the whole command.
-- [ ] **The extent table (`cdexp owner`), built twice at once:** owner.build makes it in one file, `*.partial`, and removes
-  one already there: a second process building the same volume's takes the first's away. Build under a lock; the second
-  waits and uses the first's.
+- [x] **The extent table (`cdexp owner`), built twice at once:** done 2026-12-22: built under a lock; the second waits and
+  uses the first's.
 
 ## The MCP server's round r1225 (2026-12-22: 25.5 of 26, 0 invented)
 

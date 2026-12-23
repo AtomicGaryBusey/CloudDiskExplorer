@@ -11,11 +11,15 @@ Nothing here writes to the evidence; the table is a cache file next to the index
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import secrets
 import sqlite3
 from pathlib import Path
 
-from .winpath import sqlite_path
+from . import proclock
+from .winpath import io_path, sqlite_path
 
 TABLE_VERSION = "7"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
                             # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared)
@@ -264,39 +268,6 @@ def _fill(db, volume, index, key: str, log) -> None:
     db.commit()
 
 
-def build(volume, index, log=lambda message: None) -> Path:
-    """The extent table for this index (built now if missing or from another index); its path."""
-    path = table_path(index)
-    key = _source_key(index)
-    if path.exists():
-        try:
-            # closed explicitly: sqlite3's context manager only commits, and Windows cannot delete an open file
-            db = sqlite3.connect(sqlite_path(path))
-            try:
-                found = dict(db.execute("SELECT key, value FROM meta"))
-            finally:
-                db.close()
-            if found.get("source") == key and found.get("complete") == "1":
-                return path
-        except sqlite3.Error:
-            pass
-        path.unlink()
-    partial = path.with_suffix(".partial")
-    partial.unlink(missing_ok=True)
-    db = sqlite3.connect(sqlite_path(partial))
-    try:
-        _fill(db, volume, index, key, log)
-    except BaseException:
-        # closed, and the half-built table removed: left open, Windows kept the .partial file locked (the
-        # engineering review's D-601)
-        db.close()
-        partial.unlink(missing_ok=True)
-        raise
-    db.close()
-    partial.replace(path)   # not rename: on Windows that fails if another build (GUI and CLI) got there first
-    return path
-
-
 def ready(index) -> Path | None:
     """The extent table of this index if it is built and current (build would return it at once), else None."""
     path = table_path(index)
@@ -311,6 +282,59 @@ def ready(index) -> Path | None:
     except sqlite3.Error:
         return None
     return path if found.get("source") == _source_key(index) and found.get("complete") == "1" else None
+
+
+WAIT_SAID = 10.0     # seconds between a waiting build's messages; the log is also where a job's cancel is noticed
+
+
+@contextlib.contextmanager
+def _one_builder(path: Path, log):
+    """Held while the table at `path` is built, by one build of one cdexp process; a second waits for it. Yields False
+    where the file system has no locks: then each builds a table of its own."""
+    lock = path.with_suffix(".lock")
+    with os.fdopen(os.open(io_path(lock), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
+        try:
+            held, waited = proclock.hold(fh, 0.2), 0.0
+            while not held:
+                log("waiting for another cdexp process that is reading the entries' locations"
+                    + (f" ({waited:.0f} seconds)" if waited else ""))
+                held = proclock.hold(fh, WAIT_SAID)
+                waited += WAIT_SAID
+        except OSError:
+            held = False
+        try:
+            yield held
+        finally:
+            if held:
+                proclock.release(fh)
+
+
+def build(volume, index, log=lambda message: None) -> Path:
+    """The extent table for this index (built now if missing or from another index); its path."""
+    path = table_path(index)
+    if ready(index):
+        return path
+    with _one_builder(path, log) as alone:
+        if ready(index):                # built meanwhile, by the one waited for
+            return path
+        if alone:                       # what a killed build left
+            for left in path.parent.iterdir():
+                if left.name.startswith(path.stem + ".") and ".partial" in left.name:
+                    left.unlink(missing_ok=True)
+        # A name of its own: a second build that took the first's file away ended both with an SQLite error
+        partial = path.with_suffix(f".{secrets.token_hex(4)}.partial")
+        db = sqlite3.connect(sqlite_path(partial))
+        try:
+            _fill(db, volume, index, _source_key(index), log)
+        except BaseException:
+            # closed, and the half-built table removed: left open, Windows kept the .partial file locked (the
+            # engineering review's D-601)
+            db.close()
+            partial.unlink(missing_ok=True)
+            raise
+        db.close()
+        partial.replace(path)           # over an older index's table, if there is one
+    return path
 
 
 MAX_SHARED_EXTENTS = 100_000    # overlapping extents looked at for one entry

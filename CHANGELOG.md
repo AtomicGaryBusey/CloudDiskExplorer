@@ -37,6 +37,13 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### Two cdexp processes that ask which file holds a byte (2026-12-22)
+
+- **Fixed:** `cdexp owner`, and the analyses that name the file at an offset, read every file's location into a table the
+  first time a volume is asked about. Two cdexp processes that did so for one volume at once took each other's table
+  away, and on macOS both ended with an SQLite error ("attempt to write a readonly database"). No wrong answer was seen.
+  The second now says that it waits, and uses the table the first one made.
+
 ### Two cdexp processes changing a list of settings at once (2026-12-22)
 
 - **Fixed, can affect results:** the saved disks, their placements, the time zones an examiner set (`cdexp zone`), the
