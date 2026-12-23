@@ -968,6 +968,11 @@ def _format_of(disk) -> str | None:
                 return container
             if not any(v.tree == "archive:zip" for v in vols):
                 return f"{container or 'disk image'}; {zipped.said}: {zipped.copy_out}"
+    from .archive.start import whole_zip
+
+    if kind not in ("adf", "d64") and not (kind == "zip" and whole_zip(disk)) \
+            and any(v.beside and v.tree == f"archive:{kind}" for v in volumes(disk, detect=False)):
+        return container                # volume 0's description names it (archive/start.py)
     what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else \
         FORMAT_NAMES[kind] if kind in ("adf", "d64") else f"{FORMAT_NAMES[kind]} archive"
     what += f", self-extracting ({at} bytes of program before it)" if at else ""

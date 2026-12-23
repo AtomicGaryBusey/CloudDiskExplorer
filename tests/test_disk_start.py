@@ -12,6 +12,8 @@ import json
 import shutil
 import struct
 import subprocess
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,36 @@ FIXTURES = Path(__file__).parent / "fixtures"
 K = 1024
 CANNOT_TELL = "cdexp cannot tell which"
 ISO = gzip.decompress((FIXTURES / "optical-xorriso.iso.gz").read_bytes())
+
+
+def _tar() -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        info = tarfile.TarInfo("inside.txt")
+        info.size = 10
+        tar.addfile(info, io.BytesIO(b"in the tar"))
+    return out.getvalue()
+
+
+def _zipped() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("inside.txt", b"in the zip")
+    return out.getvalue()
+
+
+def _skippable() -> bytes:
+    """What pzstd and the seekable format write before a frame: a skippable frame, then one Zstandard frame."""
+    frame = (FIXTURES / "archives" / "notes.txt.zst").read_bytes()
+    return b"\x50\x2a\x4d\x18" + struct.pack("<II", 4, len(frame)) + frame
+
+
+STARTS = {
+    "tar": lambda: _tar(), "gzip": lambda: gzip.compress(b"an old file\n"), "zstd": _skippable,
+    "bzip2": lambda: (FIXTURES / "archives" / "pax.tar.bz2").read_bytes(),
+    "xz": lambda: (FIXTURES / "archives" / "pax.tar.xz").read_bytes(),
+    "7z": lambda: (FIXTURES / "archives" / "copy.7z").read_bytes(),
+    "cab": lambda: (FIXTURES / "archives" / "stored.cab").read_bytes(), "zip": _zipped}
 
 
 def _over(source: Path, data: bytes, at: int = 0, upto: int | None = None) -> Path:
@@ -54,6 +86,51 @@ def _same_but_for(before: list, after: list, extra: list[tuple], said: str) -> N
     assert after[0][-1].startswith(before[0][-1]) and said in after[0][-1]
 
 
+# -- an archive at the first byte ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", list(STARTS))
+def test_an_archives_start_does_not_hide_an_ext4(env, kind):
+    plain = _raw(env, "linux-ext4.img.gz")
+    rows = _rows(_over(plain, STARTS[kind](), upto=K))
+    _same_but_for(_rows(plain), rows, [(f"0:{kind}", rows[-1][1])], f"volume 0:{kind}")
+    assert CANNOT_TELL in rows[0][-1]
+
+
+@pytest.mark.parametrize("name,free", [
+    ("btrfs-plain.img.gz", 64 * K), ("reiserfs-3.6.img.gz", 64 * K), ("f2fs-default.img.gz", K), ("ufs1.img.gz", 8 * K),
+    ("erofs-plain.img.gz", K), ("qnx6-le.bin.gz", 8 * K), ("vmfs6.bin.gz", 64 * K), ("md/fs-raid1-0.img.gz", 4 * K),
+    ("md/fs-raid5-0.img.gz", 4 * K), ("lvm.bin.gz", 512), ("zfs/tank12-e1.img.xz", 8 * K)])
+def test_a_tar_does_not_hide_other_volumes(env, name, free):
+    """`free`: the bytes the format leaves unused at its start."""
+    plain = _raw(env, name)
+    before = _rows(plain)
+    _same_but_for(before, _rows(_over(plain, _tar(), upto=free)), [("0:tar", "archive")], "volume 0:tar")
+
+
+def test_a_swap_area_is_not_hidden(env):
+    data = bytearray(1 << 20)
+    data[4086:4096] = b"SWAPSPACE2"
+    struct.pack_into("<II", data, 1024, 1, 255)
+    (env / "raw.img").write_bytes(data)
+    rows = _rows(_over(env / "raw.img", _tar(), upto=K))
+    assert [(r[0], r[1]) for r in rows] == [("0", None), ("0:tar", "archive")]
+    assert diskmod.describe_swap(io.BytesIO(bytes(data)))
+
+
+def test_both_open_and_info_says_so(env, capsysbinary):
+    over = str(_over(_raw(env, "btrfs-plain.img.gz"), _tar(), upto=64 * K))
+    assert _command(capsysbinary, "cat", over, "-v", "0:tar", "/inside.txt") == b"in the tar"
+    chosen = _command(capsysbinary, "ls", over, "/")
+    assert chosen and b"inside.txt" not in chosen           # without -v: the file system
+    out = _command(capsysbinary, "info", over).decode()
+    assert "\nimage:" not in out and "[0:tar]" in out and "volume 0:tar" in out
+    disk = cli.open_any(over)
+    layout = DiskState("t", over, disk).layout()
+    disk.close()
+    assert layout["image"] is None and [(v["label"], v["fs_type"]) for v in layout["volumes"]] == [
+        ("0", "btrfs"), ("0:tar", "archive")]
+
+
 def test_a_locked_volume_is_not_passed_over_for_the_iso(env):
     data = bytearray(4 << 20)
     data[3:11] = b"-FVE-FS-"
@@ -63,6 +140,51 @@ def test_a_locked_volume_is_not_passed_over_for_the_iso(env):
     vol = diskmod.get_volume(disk, "auto")
     assert (vol.label, vol.encryption, vol.unlocked) == ("0", "bitlocker", False)
     disk.close()
+
+
+def test_an_index_of_the_tar_is_not_the_file_systems(env, capsys, monkeypatch):
+    over = str(_over(_raw(env, "btrfs-plain.img.gz"), _tar(), upto=64 * K))
+    with monkeypatch.context() as m:        # as builds before gave it: the tar, whatever else is there
+        m.setattr(start, "volume_under", lambda _fh, udf=True: None)
+        assert "inside.txt" in _ls(capsys, over)
+    assert _index_kind(env) == "archive"
+    assert "inside.txt" not in _ls(capsys, over) and _index_kind(env) == "btrfs"
+
+
+def test_a_signature_no_reader_opens_beside_an_archive(env):
+    """The archive stays the volume, and what the signature could mean is said."""
+    data = bytearray(1 << 20)
+    data[:1024] = _tar()[:1024]
+    struct.pack_into("<II", data, 1024, 64, 256)
+    struct.pack_into("<HH", data, 1024 + 56, 0xEF53, 1)
+    (env / "x.img").write_bytes(data)
+    (row,) = _rows(env / "x.img")
+    assert row[:2] == ("0", "archive") and "recognised by its superblock" in row[-1] and CANNOT_TELL in row[-1]
+
+
+@pytest.mark.parametrize("name", ["gnu.tar", "ustar.tar", "pax.tar.gz", "pax.tar.bz2", "pax.tar.xz", "basic.zip", "solid.7z",
+                                  "stored.cab", "notes.txt.zst"])
+def test_archives_themselves_are_as_they_were(name):
+    (row,) = _rows(FIXTURES / "archives" / name)
+    assert row[:3] == ("0", "archive", 0) and CANNOT_TELL not in row[-1]
+
+
+def test_a_zip_at_the_end_is_found_beside_a_tar_at_the_start(env):
+    over = _over(_raw(env, "linux-ext4.img.gz"), _tar(), upto=K)
+    with open(over, "r+b") as fh:
+        fh.seek(-8192, io.SEEK_END)
+        fh.write(_zipped())
+    assert [(r[0], r[1]) for r in _rows(over)] == [("0", "ext"), ("0:tar", "archive"), ("0:zip", "archive")]
+
+
+def test_an_amiga_partition_table_does_not_hide_btrfs(env):
+    fixturecopy.unpack(FIXTURES / "retro" / "rdb.hdf.gz", env / "rdb.hdf")
+    amiga = (env / "rdb.hdf").read_bytes()
+    assert [r[0] for r in _rows(env / "rdb.hdf")] == ["0", "1"]
+    plain = _raw(env, "btrfs-plain.img.gz")
+    rows = _rows(_over(plain, amiga, upto=64 * K))
+    assert rows[0][:2] == ("0", "btrfs") and "Amiga Rigid Disk Block" in rows[0][-1]
+    assert rows[1][0] == "0:rdb0"
 
 
 # -- optical descriptors at 32 KiB ------------------------------------------------------------------------------------------
@@ -244,6 +366,23 @@ def test_a_file_system_only_its_signature_is_left_of(env):
     assert "recognised by its superblock" in rows[0][-1] and rows[-1][1] is None
 
 
+def test_an_archive_at_the_start_of_a_disc(env):
+    """In the 32 KiB ISO 9660 leaves to others. Where the disc's folders are gone, the archive is what can be read."""
+    data = bytearray(ISO)
+    old = _tar()
+    data[:len(old)] = old
+    (env / "x.iso").write_bytes(data)
+    rows = _rows(env / "x.iso")
+    assert [r[0] for r in rows] == ["0", "0:joliet", "0:iso9660", "0:tar"] and "volume 0:tar" in rows[0][-1]
+    disk = cli.open_any(str(env / "x.iso"))
+    assert cli.image_format(disk) is None
+    disk.close()
+    data[36 * K:] = bytes(len(data) - 36 * K)
+    (env / "x.iso").write_bytes(data)
+    (row,) = _rows(env / "x.iso")
+    assert row[:2] == ("0", "archive") and "its trees cannot be read" in row[-1]
+
+
 def test_what_is_asked_only_when_something_else_was_found(env, monkeypatch):
     """Over a remote disk each probe is a request."""
     def asked(*_args, **_kwargs):
@@ -251,6 +390,7 @@ def test_what_is_asked_only_when_something_else_was_found(env, monkeypatch):
 
     monkeypatch.setattr(start, "volume_under", asked)
     assert _rows(_raw(env, "linux-ext4.img.gz"))[0][1] == "ext"
+    assert _rows(FIXTURES / "archives" / "basic.zip")[0][1] == "archive"
 
 
 def test_starts_cut_short_or_filled_with_ones():

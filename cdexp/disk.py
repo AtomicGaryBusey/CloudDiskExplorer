@@ -696,12 +696,23 @@ def _trees_or_volume(disk, usable: int, found: list) -> tuple[list, list, str, b
     trees that can be read are beside it (iso, iso:TREE), as beside partitions. HFS+ is made to lie under an ISO 9660
     tree on a disc for both Macs and PCs: the trees keep volume 0 then, and with a volume known only by its
     signature."""
+    from .archive import FORMAT_NAMES, recognize
     from .archive.start import CANNOT_TELL, FS_LABEL, volume_under
     from .optical import TREE_NAMES
 
     under = volume_under(SubFile(disk, 0, usable), udf=False)
     if under is None:
-        return found, [], "", False
+        # An archive at the first byte: left from before the disc's image was written, or a tar or zip of one, whose
+        # image happens to lie at a whole sector of it
+        kind = recognize(SubFile(disk, 0, min(usable, 16 * 2048)))
+        if kind is None:
+            return found, [], "", False
+        if not any(detect_filesystem(SubFile(disk, 0, usable), tree)[0] for tree in found):
+            return [], [], " (an optical image's descriptors are at byte 32768 too, but its trees cannot be read)", False
+        label = f"0:{kind}"
+        return found, [Volume(label, 0, usable, f"{FORMAT_NAMES[kind]} archive or data beside volume 0",
+                              SubFile(disk, 0, usable), tree=f"archive:{kind}", beside=True)], \
+            f" (the first bytes are an archive's too, volume {label}; {CANNOT_TELL})", False
     beside, reason = [], None
     for tree in found if under.sure else ():
         stream = SubFile(disk, 0, usable)
@@ -812,14 +823,23 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees:
         # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
         from .archive.retro import rdb_partitions
+        from .archive.start import CANNOT_TELL, archive_beside, volume_under
 
-        for n, part in enumerate(rdb_partitions(SubFile(disk, 0, usable))):
+        amiga = rdb_partitions(SubFile(disk, 0, usable))
+        under = volume_under(SubFile(disk, 0, usable)) if amiga else None
+        for n, part in enumerate(amiga):
             dostype = part["dostype"][:3].decode("latin-1", "replace") + f"\\{part['dostype'][3]}"
             vol = Volume(str(n), part["offset"], part["size"], f"Amiga partition {part['name']} ({dostype})",
                          SubFile(disk, part["offset"], part["size"]))
             vol.tree = "archive:adf"
-            result.append(vol)
-            archive = "rdb"
+            if under and under.sure:            # its Rigid Disk Block is in the bytes a volume here does not use
+                vol.label, vol.beside = f"0:rdb{n}", True
+                beside.append(vol)
+            else:
+                result.append(vol)
+                archive = "rdb"
+        if amiga and not archive:
+            said_beside += f" (an Amiga Rigid Disk Block is here too, its partitions as volumes 0:rdbN; {CANNOT_TELL})"
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
@@ -842,7 +862,17 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 what += f" (self-extracting: {at} bytes of program before it)"
             vol = Volume("0", at, usable - at, what, SubFile(disk, at, usable - at))
             vol.tree = f"archive:{archive}"
-            result.append(vol)
+            under = archive_beside(SubFile(disk, 0, usable), archive)
+            if under and under.sure:
+                vol.label, vol.beside = f"0:{archive}", True
+                said_beside += f" (the first bytes are an archive's too, volume {vol.label}: {what}; {CANNOT_TELL})"
+                vol.description += " beside volume 0"
+                beside.append(vol)
+                archive, zipped = None, tail_zip(SubFile(disk, 0, usable))
+            else:
+                if under:
+                    vol.description += f" (the disk starts with a volume too: {under.what}; {CANNOT_TELL})"
+                result.append(vol)
     if not partitions and not found_trees and not archive:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
         from .rawcd import CookedStream, SessionView, detect as detect_raw, nrg_tracks
@@ -858,6 +888,15 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
         cooked = cooked_track() if raw_track else None
         raw_trees = optical_trees(cooked) if cooked is not None and cooked.size >= 64 * 2048 else []
+        under = volume_under(SubFile(disk, 0, usable)) if raw_trees else None
+        if under and under.sure:
+            raw_beside = [Volume("rawcd" if n == 0 else f"rawcd:{tree}", None, cooked.size, f"{TREE_NAMES[tree]} tree "
+                                 f"of a raw CD image beside volume 0", cooked_track(), tree=tree, beside=True)
+                          for n, tree in enumerate(raw_trees)]
+            said_beside += f" (a raw CD image starts here too: volume{'s' if len(raw_beside) > 1 else ''} " \
+                           f"{', '.join(v.label for v in raw_beside)}; {CANNOT_TELL})"
+            beside += raw_beside
+            raw_trees = []
         for n, tree in enumerate(raw_trees):
             label = "0" if n == 0 else f"0:{tree}"
             what = f"{raw_track.sector_size}-byte {raw_track.mode} sectors"

@@ -209,15 +209,17 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 #### A disk that starts as two things
 
 A file system does not use all of its first bytes: ext4 leaves the first 1024 alone, Btrfs and ReiserFS the first
-64 KiB. What an earlier use of the disk wrote there stays, such as a CD image's descriptors at
+64 KiB. What an earlier use of the disk wrote there stays, such as the start of a tar or a CD image's descriptors at
 32 KiB. On a disk with no partition table cdexp lists both, says so in volume `0`'s description, and says that it
 cannot tell which of the two is the present one:
 
 - The volume that opens (a file system, an encrypted volume, a swap area, a RAID, LVM or ZFS member) is volume `0`.
 - A CD image's trees are `iso`, `iso:joliet`, ... beside it. If their folders were written over, only the description
   names them.
+- An archive is `0:tar`, `0:gzip`, `0:7z`, ...; Amiga partitions are `0:rdb0`, `0:rdb1`, ...; a raw CD image is `rawcd`.
 - A disc with HFS+ and ISO 9660 (made for both Macs and PCs) keeps its trees as `0`, `0:joliet`, ..., and the HFS+
   file system is `0:fs`. The same holds for a file system that cdexp only knows by its signature.
+- An archive at the start of a CD image is `0:tar` beside the image's trees.
 
 Without `-v`, commands never choose the volumes listed beside volume `0`.
 
@@ -298,6 +300,7 @@ one.
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `iso`, `iso:TREE`, `0:fs` | On a disk with no partition table that is a CD image and a file system at once. See [A disk that starts as two things](#a-disk-that-starts-as-two-things). |
+| `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |

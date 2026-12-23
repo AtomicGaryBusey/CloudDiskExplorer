@@ -72,3 +72,25 @@ def _md_at_start(fh) -> bool:
         if fh.read(4) == b"\xfc\x4e\x2b\xa9":
             return is_md(fh)
     return False
+
+
+def archive_beside(fh, kind: str) -> Under | None:
+    """The volume that a `kind` archive found from the first bytes of `fh` (archive.locate) lies beside, or None: the
+    archive is all there is. A ZIP whose directory, at the end, says it starts at the first byte is the whole of `fh`;
+    an Amiga or Commodore disk is a volume itself."""
+    if kind in ("adf", "d64") or kind in ("zip", "aff4l") and whole_zip(fh):
+        return None
+    return volume_under(fh)
+
+
+def whole_zip(fh) -> bool:
+    from . import ArchiveError
+    from .zip import ZipFS, find_end
+
+    if find_end(fh) is None:
+        return False
+    try:
+        zipped = ZipFS(fh)
+        return zipped.split or zipped.shift <= 0
+    except (ArchiveError, OSError, ValueError):
+        return True                 # an encrypted file list: its end record is there
