@@ -30,8 +30,9 @@ MAX_HEADER_ENTRIES = 4096
 # fails at once instead of backtracking; and no line longer than MAX_LINE is matched at all
 MAX_LINE = 4096
 MAX_APT_FIELD = 64 << 10        # characters of an apt history field read (a long Install: list still fits)
-DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge) ([^\s:]+)(?::([^\s:]+))? "
+DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge|disappear) ([^\s:]+)(?::([^\s:]+))? "
                        r"(\S+) (\S+)\s*$")
+DPKG_FORM = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (?!(?:install|upgrade|remove|purge|disappear) )[a-z]")
 APT_FIELD = re.compile(r"^(Start-Date|End-Date|Commandline|Requested-By|Install|Upgrade|Remove|Purge|Downgrade|"
                        r"Reinstall): ?(.*)$")
 APT_PACKAGE = re.compile(r"([^\s:(),]{1,256})(?::([^\s:(),]{1,64}))? \(([^)]{0,512})\)")   # one piece, anchored
@@ -161,17 +162,23 @@ def state_of(states: dict, arch: str | None) -> str | None:
     return None
 
 
-def dpkg_log(text: str, zone, notes: set):
-    for line in text.splitlines():
-        if len(line) > MAX_LINE:
-            continue
-        found = DPKG_LINE.match(line)
+def dpkg_log(text: str, zone, notes: set, told: list | None = None):
+    """Each install, upgrade, removal, purge and disappearance (a package all of whose files another took over) in
+    dpkg.log; the lines not in dpkg's form (cut short, damaged, too long) are counted in told."""
+    unread = first = 0
+    for number, line in enumerate(text.split("\n"), 1):
+        found = DPKG_LINE.match(line) if len(line) <= MAX_LINE else None
         if not found:
+            if line.strip() and not DPKG_FORM.match(line[:64]):
+                unread += 1
+                first = first or number
             continue
         date, clock, action, package, arch, old, new = found.groups()
         when, local = _local(date, clock, zone, notes)
         yield {"time": when, "time_local": local, "action": action, "package": package, "arch": arch,
                "version": None if new == "<none>" else new, "old_version": None if old == "<none>" else old}
+    if unread and told is not None:
+        told.append(f"{unread} line(s) not in dpkg's form, not read (the first is line {first})")
 
 
 def apt_history(text: str, zone, notes: set):

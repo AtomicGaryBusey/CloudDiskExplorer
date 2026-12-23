@@ -338,3 +338,19 @@ def test_hostile_journal_files(tmp_path, monkeypatch):
     assert [(r["package"], r["action"]) for r in result.rows] == [("a", "installed now"), ("b", "listed (None)")]
     assert any("0001: not read: 101 bytes" in n for n in result.notes)
     assert any("4 files; the first 3 read" in n for n in result.notes)
+
+
+def test_dpkgs_log_its_disappearances_and_what_is_not_read(tmp_path, monkeypatch):
+    """The lines dpkg 1.22.6 wrote as a package took over all of another's files. "disappear" is how that other one
+    left the system: it was not listed. A line cut short or damaged was skipped without a word."""
+    log = (b"2026-12-23 12:44:51 startup archives install\n2026-12-23 12:44:51 install eater:all <none> 5\n"
+           b"2026-12-23 12:44:52 disappear a:all 1 <none>\n2026-12-23 12:44:52 status not-installed a:all <none>\n"
+           b"2026-12-23 12:44:53 remove b:all\n2026-12-23 12:44:53 install c:all <none> " + b"9" * 5000 + b"\n"
+           b"2026-12-23 12:4\n\n2026-12-23 12:44:54 install d:all <none> 1\x0c2026-12-23 12:44:55 install e:all <none> 1\n")
+    session = _session(tmp_path, monkeypatch, {"/var/log/dpkg.log": log, "/etc/timezone": b"UTC\n"})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = [(r["action"], r["package"], r["old_version"], r["version"], r["time"]) for r in result.rows]
+    assert rows == [("install", "eater", None, "5", "2026-12-23T12:44:51Z"),
+                    ("disappear", "a", "1", None, "2026-12-23T12:44:52Z")]
+    assert "/var/log/dpkg.log: 4 line(s) not in dpkg's form, not read (the first is line 5)" in result.notes
+    assert result.summary["problems"] == 1

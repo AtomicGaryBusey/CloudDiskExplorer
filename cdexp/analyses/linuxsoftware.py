@@ -106,7 +106,7 @@ def run_packages(session, opts, log) -> Result:
                     yield package, arch, max((arches[a] for a in {arch, None} if a in arches), key=lambda r: r[:2])
 
         for path, row in sources:
-            name = path.rsplit("/", 1)[1]
+            name, told = path.rsplit("/", 1)[1], []
             try:
                 if path.endswith("/Packages"):
                     problems.append(f"{path}: rpm's Berkeley DB package database is not read (rpmdb.sqlite is)")
@@ -130,7 +130,7 @@ def run_packages(session, opts, log) -> Result:
                     found = packages.rpm_sqlite(data, problems)
                 elif name.startswith("dpkg.log"):
                     found = packages.dpkg_log(packages.decompress(data, name).decode("utf-8", "replace"), zone,
-                                              times_seen)
+                                              times_seen, told)
                 else:
                     found = packages.apt_history(packages.decompress(data, name).decode("utf-8", "replace"), zone,
                                                  times_seen)
@@ -182,6 +182,7 @@ def run_packages(session, opts, log) -> Result:
                            "by_hand": item.get("by_hand"), "note": item.get("note")}
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+            problems.extend(f"{cli._printable(path)}: {t}" for t in told)
             if capped:
                 break
         # Each package the logs show that dpkg's status does not list as installed: its state now and the logs'
