@@ -145,6 +145,35 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261223: 98790e39 (named 2026-12-23, tag object: see below)
+
+The twenty-fourth named build, named on my own judgment under the owner's standing word of 2026-12-19:
+`stable-20261222d` leaves out some deletions on Windows 10 and later. 23 commits after it:
+
+- **Fixed, can affect results:** `journal --under FOLDER` left out the delete records of files that Windows 10 and later
+  delete by renaming them into `/$Extend/$Deleted` first (981 of the 16,371 under one user's folder on the DFIR CTF 2021
+  Windows 10 image). A count of deletions made this way with an older build can be too low.
+- **Fixed, can affect results, Windows only:** a list of settings read at the moment another cdexp saved it could end the
+  command with "Permission denied", or, for the examiner's time zones, the placements and the open case, read as none
+  set (never seen; a result's zone basis says "set by the examiner" where it was used). Two processes that changed one
+  list at once could lose a change, on every platform.
+- **Fixed:** `launched` and `packages` ended with an error as CSV; `diff` with hashes ended with an error at a name used
+  twice; two processes that built one volume's owner table at once both ended with an error; on Windows, `IMAGE:VOLUME` taken for one path.
+- **Added:** `journal`'s `path_before_delete`, `path_now` and, in lifecycles, `wipe_renames`; a note in `launched` on
+  first runs later than the last.
+- **Changed:** Pillow is no longer a development package, and the docs site uses domutils 4.1.2 (security advisories).
+
+Two candidates were dropped, each for one failed test on Windows x64: `33f115b2` (the settings read during a save) and
+`1e28dfbd` (Windows says that a stream is there which is not). Both had passed on macOS. Commit
+`98790e390f35d4654486afcf5bdfac24db8ce21c`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 5,053 passed, 0 failed, 0 errors, 48 skipped (the same as `stable-20261222d`'s run, by test and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as the runs before it | 666 of 666 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 47 min |
+| Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 5,043 passed, 0 failed, 0 errors, 58 skipped (the same as the runs of `33f115b2` and `1e28dfbd`, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as the run before it | 666 of 666 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 76 min |
+| Linux ARM64 (the ZGX) | 2 | (pending) | | | | | |
+| Windows 11 ARM64 (the RTX Spark laptop) | 2 | (pending) | | | | | |
+
 ### stable-20261222d: ff8e8eb4 (named 2026-12-22, tag object `bd1bfaeb`)
 
 The twenty-third named build, the fourth of its day, named on my own judgment under the owner's standing word of
