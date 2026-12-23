@@ -325,23 +325,7 @@ class ZipFS(ArchiveFS):
                 info["note"] = how
             if comment:
                 info["comment"] = _visible(_name(comment, flags, fields.get(0x6375))[0])
-            if flags & 1:
-                strength = ""
-                if method == 99 and 0x9901 in fields and len(fields[0x9901]) >= 7:
-                    version, = struct.unpack_from("<H", fields[0x9901], 0)
-                    bits, inner = fields[0x9901][4], struct.unpack_from("<H", fields[0x9901], 5)[0]
-                    strength = {1: "-128", 2: "-192", 3: "-256"}.get(bits, "")
-                    info["method"] = METHODS.get(inner, "unknown method")
-                    info["_aes"] = (bits, inner, version)
-                    if version == 2:   # AE-2 leaves the CRC-32 zero; the HMAC is the check
-                        info["crc32"] = None
-                info["encrypted"] = f"AES{strength}" if method == 99 else \
-                    ("strong encryption" if flags & 0x40 else "ZipCrypto (traditional PKWARE)")
-                if flags & 0x40 and 0x0017 in fields and len(fields[0x0017]) >= 4:   # its algorithm (APPNOTE 7.2.3)
-                    from .crypto import STRONG_NAMES
-
-                    alg, = struct.unpack_from("<H", fields[0x0017], 2)
-                    info["encrypted"] = f"PKWARE strong encryption ({STRONG_NAMES.get(alg, f'algorithm {alg:#06x}')})"
+            self._encryption(info, flags, method, fields)
             if self.split and disk != self.parts - 1:
                 info["split"] = f"on part {disk + 1} of the split zip, which is not here"
             if host == 3 or (host == 19):
@@ -357,29 +341,54 @@ class ZipFS(ArchiveFS):
                 m.kind = "symlink"
             elif m.mode and not stat.S_ISREG(m.mode) and stat.S_IFMT(m.mode):
                 m.kind = "other"
-            m.mtime = dos_time(date, time)
-            # Where the time comes from, as `stat` shows it (the cdexp MCP server's round 32: an MS-DOS time is the
-            # writer's local clock, with no zone, and was taken for UTC)
-            basis = "MS-DOS time: the writer's local clock, no zone recorded (shown as if UTC)"
-            if 0x5855 in fields and len(fields[0x5855]) >= 8:     # Info-ZIP's old Unix field: access, then modified
-                m.atime, m.mtime = (_unix_time(fields[0x5855], at, date) for at in (0, 4))
-                basis = "UTC (the Info-ZIP Unix extra field, 0x5855)"
-            if 0x5455 in fields and len(fields[0x5455]) >= 5 and fields[0x5455][0] & 1:
-                m.mtime = _unix_time(fields[0x5455], 1, date)
-                basis = "UTC (the extended timestamp extra field, 0x5455)"
-            if 0x000A in fields:
-                times = _ntfs_times(fields[0x000A])
-                if times:
-                    m.mtime, m.atime, m.btime = times
-                    basis = "UTC (the NTFS extra field, 0x000A)"
-            m.info["time"] = basis
-            self.dos_times += basis.startswith("MS-DOS")
+            self._times(m, fields, time, date)
             out.append(m)
         if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
             self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
         self._read_links([m for m in out if m.kind == "symlink" and (not m.info.get("encrypted") or self.password)
                           and m.size < 4096])
         return out
+
+    @staticmethod
+    def _encryption(info: dict, flags: int, method: int, fields: dict) -> None:
+        """What a header says of a member's encryption."""
+        if not flags & 1:
+            return
+        strength = ""
+        if method == 99 and 0x9901 in fields and len(fields[0x9901]) >= 7:
+            version, = struct.unpack_from("<H", fields[0x9901], 0)
+            bits, inner = fields[0x9901][4], struct.unpack_from("<H", fields[0x9901], 5)[0]
+            strength = {1: "-128", 2: "-192", 3: "-256"}.get(bits, "")
+            info["method"] = METHODS.get(inner, "unknown method")
+            info["_aes"] = (bits, inner, version)
+            if version == 2:   # AE-2 leaves the CRC-32 zero; the HMAC is the check
+                info["crc32"] = None
+        info["encrypted"] = f"AES{strength}" if method == 99 else \
+            ("strong encryption" if flags & 0x40 else "ZipCrypto (traditional PKWARE)")
+        if flags & 0x40 and 0x0017 in fields and len(fields[0x0017]) >= 4:   # its algorithm (APPNOTE 7.2.3)
+            from .crypto import STRONG_NAMES
+
+            alg, = struct.unpack_from("<H", fields[0x0017], 2)
+            info["encrypted"] = f"PKWARE strong encryption ({STRONG_NAMES.get(alg, f'algorithm {alg:#06x}')})"
+
+    def _times(self, m: Member, fields: dict, time: int, date: int) -> None:
+        m.mtime = dos_time(date, time)
+        # Where the time comes from, as `stat` shows it (the cdexp MCP server's round 32: an MS-DOS time is the
+        # writer's local clock, with no zone, and was taken for UTC)
+        basis = "MS-DOS time: the writer's local clock, no zone recorded (shown as if UTC)"
+        if 0x5855 in fields and len(fields[0x5855]) >= 8:     # Info-ZIP's old Unix field: access, then modified
+            m.atime, m.mtime = (_unix_time(fields[0x5855], at, date) for at in (0, 4))
+            basis = "UTC (the Info-ZIP Unix extra field, 0x5855)"
+        if 0x5455 in fields and len(fields[0x5455]) >= 5 and fields[0x5455][0] & 1:
+            m.mtime = _unix_time(fields[0x5455], 1, date)
+            basis = "UTC (the extended timestamp extra field, 0x5455)"
+        if 0x000A in fields:
+            times = _ntfs_times(fields[0x000A])
+            if times:
+                m.mtime, m.atime, m.btime = times
+                basis = "UTC (the NTFS extra field, 0x000A)"
+        m.info["time"] = basis
+        self.dos_times += basis.startswith("MS-DOS")
 
     def _data_offset(self, member: Member) -> int:
         offset = member.info["offset"]
