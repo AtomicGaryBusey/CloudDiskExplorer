@@ -767,7 +767,9 @@ AUTH = (_syslog("Mar  1 10:00:00", "useradd", "new user: name=dave, UID=1003, GI
         + _syslog("Mar  1 10:03:00", "sudo", "bob : 1 incorrect password attempt ; TTY=tty1 ; PWD=/ ; USER=root ; "
                   "COMMAND=/usr/bin/passwd root")
         + _syslog("Mar  1 10:04:00", "cron", "useradd new user: name=forged, UID=0, GID=0, home=/, shell=/bin/sh")
-        + _syslog("Mar  1 10:05:00", "useradd", "failed adding user 'nobody2', data deleted"))
+        + _syslog("Mar  1 10:05:00", "useradd", "failed adding user 'nobody2', data deleted")
+        # words quoted inside another message are not the message
+        + _syslog("Mar  1 10:06:00", "useradd", "would not add new user: name=ghost, UID=7, GID=7, home=/h, shell=/s"))
 OLDER = (_syslog("Feb 20 09:00:00", "groupadd", "new group: name=wheel, GID=10")
          + _syslog("Feb 20 09:00:01", "useradd", "new user: name=carol, UID=999, GID=999, home=/home/c, shell=/bin/sh")
          + _syslog("Feb 20 09:00:02", "useradd", "new user: name=zed, UID=1001, GID=1001, home=/home/z, shell=/bin/sh"))
