@@ -281,6 +281,8 @@ class UdfFS:
         self._places: dict[int, list[tuple[str, int, int]]] = {}
         self._placed: set[int] = set()
         self.unreadable: dict[str, str] = {}     # folders whose names were not read, or not all of them: why
+        fh.seek(0, io.SEEK_END)
+        self._end = fh.tell()
         self._search = Search()
         self._blocks = bounded.Blocks()          # the directories' blocks (a disc gives each to one directory)
         self._paths = bounded.Paths()
@@ -904,7 +906,8 @@ class UdfFS:
             if total + length > MAX_DIRECTORY:
                 raise UdfError(f"{what} is larger than {MAX_DIRECTORY} bytes")
             total += length
-            here = 0
+            here, whole = 0, length             # blocks past the end of the image are not there to go through
+            length = max(0, min(length, self._end - start))
             while here < length:                # the blocks up to the next that is not read
                 end = here
                 while end < length and self._blocks.take((start + end) // self.block, path):
@@ -926,7 +929,9 @@ class UdfFS:
                     self._passed += min(self.block, length - end)
                     end += self.block
                 here = end
-            at += length
+            if length < whole:
+                cut()
+            at += whole
         cut()
         return out
 

@@ -264,3 +264,24 @@ def test_a_live_entrys_note_and_the_unread_folder_are_in_the_index(tmp_path):
     index.build_index(get_volume(disk, "0"), disk, tmp_path / "i.db", log=lambda *_: None)
     built = index.open_index(tmp_path / "i.db")
     assert "listed by name alone" in built.lookup("/sub")["ntfs"] and "/sub" in built.unreadable()
+
+
+def test_a_folder_that_claims_blocks_past_the_image_is_gone_through_as_far_as_the_image(monkeypatch):
+    data = _image()
+    sound, fs = _read(data)
+    fe = sound["/sub"].fe_offset
+    listing, base = _fid(b"", 0, 10) + _fid(b"in", _block_of(sound["/hello.txt"]), 0), len(data) // B
+    like = bytearray(data[fe:fe + B])
+    at = 208 if _tag(bytes(like)) == 266 else 168
+    struct.pack_into("<H", like, 34, struct.unpack_from("<H", like, 34)[0] & ~7)
+    struct.pack_into("<Q", like, 56, 200 << 20)
+    struct.pack_into("<II", like, at, 0, 8)
+    struct.pack_into("<II", like, at + 8, 200 << 20, base - fs.partition_starts[0])
+    struct.pack_into("<H", like, 10, 0)
+    _seal(like, 0)
+    data[fe:fe + B] = like
+    taken, take = [], udf.bounded.Blocks.take
+    monkeypatch.setattr(udf.bounded.Blocks, "take",
+                        lambda self, block, folder: taken.append(block) or take(self, block, folder))
+    found, fs = _read(data + listing.ljust(B, b"\0"))
+    assert "/sub/in" in found and len(taken) < 10 and "/sub" in fs.unreadable
