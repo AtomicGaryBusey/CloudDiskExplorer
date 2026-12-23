@@ -25,7 +25,6 @@ import hashlib
 import io
 import re
 import json
-import sys
 import mmap
 import os
 import threading
@@ -558,11 +557,6 @@ def strict_source() -> bool:
     return os.environ.get("CDEXP_STRICT_SOURCE", "") == "1"
 
 
-# Windows opened the page file as text until 2026-12-22, and so took a last byte of 0x1A (Ctrl-Z) off it at each open:
-# the pages after it, once written, left zeros there (found by the Windows x64 engineer)
-ENDS_CUT = sys.platform == "win32"
-
-
 def _open_shared(path: Path):
     """`path` open for reading and writing, made if it is not there. As bytes: without O_BINARY, Windows' C runtime
     takes a last byte of 0x1A off a file opened so."""
@@ -636,7 +630,7 @@ class PageStore:
 
     def _whole(self, held: bytearray) -> bytearray:
         """`held` without the pages that may have lost their end. One that runs past the end of the data file did: a
-        later write would fill it up with zeros. And where ends were cut (ENDS_CUT), one that ends in a zero byte may
+        later write would fill it up with zeros. And where ends were cut (sparse.ENDS_CUT), one that ends in a zero byte may
         have ended in 0x1A; its other bytes are right, so nothing else tells it from a whole one."""
         for at in range(self.half):
             if held[at]:
@@ -644,7 +638,7 @@ class PageStore:
                     if held[at] & (1 << bit):
                         self.data.seek((at * 8 + bit + 1) * self.page - 1)
                         last = self.data.read(1)
-                        if not last or ENDS_CUT and last == b"\0":
+                        if not last or sparse.ENDS_CUT and last == b"\0":
                             held[at] &= ~(1 << bit)
         return held
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import blob, parts, proclock
+from cdexp import blob, parts, proclock, sparse
 from cdexp.blob import PageStore, RemoteDisk
 
 P = 64 << 10
@@ -123,7 +123,7 @@ def test_a_page_an_older_cache_blanked_is_read_again(served):
 def test_a_bitmap_cut_short_by_two_writers_is_adopted_as_far_as_it_goes(tmp_path, monkeypatch):
     """Two processes of an older build wrote one temporary file: the bitmap could end early (an IndexError on Linux
     ARM64, the ZGX engineer's stress run of 2026-12-22). The pages past its end are not held."""
-    monkeypatch.setattr(blob, "ENDS_CUT", False)        # Windows drops the page of zeros at once: its end is a zero
+    monkeypatch.setattr(sparse, "ENDS_CUT", False)        # Windows drops the page of zeros at once: its end is a zero
     (tmp_path / "pages-65536.bitmap").write_bytes(b"\x03")
     (tmp_path / "chunks.bin").write_bytes(b"A" * P + bytes(P))
     store = PageStore(tmp_path, 64 * P, P)
@@ -164,7 +164,7 @@ def test_a_page_already_short_when_its_cache_is_adopted_is_read_again(served, mo
     (folder / "pages-65536.map").unlink()
     (folder / "pages-65536.bitmap").write_bytes(b"\x03")
     (folder / "chunks.bin").write_bytes(data[:2 * P - 1])
-    monkeypatch.setattr(blob, "ENDS_CUT", cut)
+    monkeypatch.setattr(sparse, "ENDS_CUT", cut)
     with RemoteDisk(url, cache_dir=cache) as disk:
         disk.seek(5 * P)
         assert disk.read(P) == data[5 * P:6 * P]
@@ -193,7 +193,7 @@ def test_an_older_windows_caches_pages_that_may_have_lost_their_end_are_read_aga
     (folder / "pages-65536.map").unlink()
     (folder / "pages-65536.bitmap").write_bytes(b"\x07")
     (folder / "chunks.bin").write_bytes(data[:P] + data[P:2 * P - 2] + b"\0\0" + data[2 * P:3 * P])
-    monkeypatch.setattr(blob, "ENDS_CUT", cut)
+    monkeypatch.setattr(sparse, "ENDS_CUT", cut)
     with RemoteDisk(url, cache_dir=cache) as disk:
         assert [disk.store.has(k) for k in range(4)] == [True, not cut, True, False]
         assert (disk.read(3 * P) == data[:3 * P]) is cut        # elsewhere no page lost its end so: all are kept

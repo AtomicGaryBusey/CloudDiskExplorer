@@ -32,6 +32,11 @@ def mark_sparse(f) -> bool:
         return False
 
 
+# Windows opened the page cache's file as text until 2026-12-22, and so took a last byte of 0x1A (Ctrl-Z) off it at
+# each open: a page written after it left zeros there (found by the Windows x64 engineer). blob.PageStore reads such
+# pages of an older cache again.
+ENDS_CUT = sys.platform == "win32"
+
 F_PUNCHHOLE = 99        # macOS <sys/fcntl.h>: struct fpunchhole {u32 flags, reserved; off_t offset, length}
 PUNCHES = sys.platform == "darwin"      # whether punch_hole can free anything here
 
