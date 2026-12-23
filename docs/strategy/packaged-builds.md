@@ -192,9 +192,16 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 - **What it installs:** `%LOCALAPPDATA%\Programs\CloudDiskExplorer` (the Python, the libraries, cdexp, two launchers),
   and its `bin` folder at the end of that user's PATH, for new terminal windows. For one user, with no administrator.
   It runs no script or program, and adds no service, shortcut or registry value besides Windows Installer's own
-  records. The folder is its user's to change, unlike the macOS package's, which is root's.
+  records. An unsigned package is listed in Settings > Apps as an unsigned test build, whatever its file is named.
+- **What its folder does not promise:** any program its user runs can change it with no question asked, unlike the macOS
+  package's, which is root's. The signature speaks for the `.msi` and for each program when it was signed, not for the
+  Python files in an installed copy; cdexp does not check them. For work that must show which code ran, keep the `.msi`
+  and its SHA-256, and install it anew from that.
+- **Which cdexp runs:** the folder comes last on the PATH, so another cdexp (pip's, say) that is on it already is found
+  first. `where cdexp` lists them in order.
 - **Upgrades:** a new version removes the old one first and puts it back if it fails. An older version is refused
-  over a newer one: remove that first. Windows Installer compares three numbers only, so 0.1.1.dev0 and 0.1.1 replace each other. It is told
+  over a newer one: remove that first. Windows Installer compares three numbers only, so 0.1.1.dev0 and 0.1.1 replace each other, an
+  unsigned build a signed one too, without a question. It is told
   never to stop a running cdexp; one that runs during an upgrade means a restart before the new files are in place.
 - **Its commands are programs, not batch files:** cmd.exe expands a `%NAME%` inside a batch file's arguments, and so
   would change an evidence path that holds one. They are the launchers uv makes for any installed command, pointed at
@@ -213,7 +220,8 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 - **Installing it:** `tools/package_install_check_windows.py FILE.msi` says what an install changes; with
   `--install "Cloud Disk Explorer"`, the name typed in full, it installs a made-up older version, the package over
   it, uses it, removes it, and looks for anything left.
-- **Not done yet:** the pins (python.org's embeddable package for ARM64, python-build-standalone for x64), a run of
+- **Not done yet:** the licence texts of two parts that bring none (uv's launchers; yara-x, whose wheel holds only its
+  name, in the macOS and Linux packages too), the pins (python.org's embeddable package for ARM64, python-build-standalone for x64), a run of
   the install check, a build on x64, the signing, and SmartScreen on a downloaded file.
 
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks

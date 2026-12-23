@@ -707,7 +707,8 @@ def windows(out: Path, wheel: Path | None, allow_dirty: bool, signing: WindowsSi
             signing.programs(home)
             check(home, version, {}, work / "signed")
         name = f"CloudDiskExplorer-{version}-windows-{arch}"
-        made = msi.write(home, msi.Package("Cloud Disk Explorer", installer_version(version), version, arch, UPGRADE_CODE, "bin",
+        shown = version if signing else f"{version} (unsigned test build)"      # what Settings > Apps lists, whatever the file is named
+        made = msi.write(home, msi.Package("Cloud Disk Explorer", installer_version(version), shown, arch, UPGRADE_CODE, "bin",
                                            "https://github.com/AtomicGaryBusey/CloudDiskExplorer"),
                          work / f"{name}.msi", work / "msi")
         msi.unpacked(made, work / "again", work / "unpack")

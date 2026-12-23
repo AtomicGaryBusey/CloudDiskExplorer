@@ -405,6 +405,26 @@ def test_only_a_signed_release_is_signed(package, tmp_path):
             package.windows(tmp_path, signing=object(), **wrong)
 
 
+@windows_only
+def test_an_unsigned_package_says_so_where_it_is_installed(package, msi, tmp_path, monkeypatch):
+    """Its file can be renamed: what Settings > Apps lists is in the package."""
+    def prepared(work, home, target, wheel, allow_dirty):
+        _home(home)
+        return "1.2.3"
+
+    monkeypatch.setattr(package, "prepared", prepared)
+    monkeypatch.setattr(package, "check", lambda *a: None)
+    monkeypatch.setitem(sys.modules, "msi", msi)
+    signing = type("Signing", (), {"release_wheel": lambda self, folder: tmp_path / "w.whl", "confirm": lambda self, version: None,
+                                   "programs": lambda self, home: None, "sign": lambda self, *files: None})()
+    for options, wanted, ending in (({}, "Cloud Disk Explorer 1.2.3 (unsigned test build)", "-unsigned.msi"),
+                                    ({"signing": signing, "released": tmp_path}, "Cloud Disk Explorer 1.2.3", ".msi")):
+        made = package.windows(tmp_path / "out", None, False, **options)
+        with msi.Database(made) as db:
+            assert dict(db.rows("SELECT `Property`, `Value` FROM `Property`"))["ProductName"] == wanted
+        assert made.name.endswith(ending) and ("unsigned" in made.name) == ("unsigned" in wanted)
+
+
 class Reached(Exception):
     """Windows Installer would have been started."""
 

@@ -150,7 +150,7 @@ def check(new: Path, work: Path, agreed: str | None) -> None:
     found = shutil.which("cdexp", path=env["PATH"])
     if not found or Path(found) != HOME / "bin" / "cdexp.exe":
         fail(f"a new terminal finds cdexp at {found}")
-    shown = properties["ProductName"].removeprefix(f"{NAME} ")
+    shown = properties["ProductName"].removeprefix(f"{NAME} ").split(" (")[0]          # an unsigned build says so there
     for args, wanted in ((["--version"], re.escape(shown)), (["doctor"], r"\d+ ok"), (["ls", image, "/"], r"^loot\.zip$")):
         done = subprocess.run([found, *map(str, args)], env=env, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace")
