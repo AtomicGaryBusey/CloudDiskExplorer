@@ -1394,6 +1394,23 @@ def test_only_a_whole_path_is_deleted_again(monkeypatch):
     assert (first["path"], first["files"], [f["inode"] for f in first["listed"]]) == ("/p", 30, list(range(10, 30)))
     assert result.summary["deleted_again_paths"] == 251 and len(result.summary["deleted_again"]) == 200
     assert "the first 200" in result.notes[0] and "there may be more" in result.notes[0]
+    # one path's files are counted and not all held, whatever order they come in; long paths have a limit of their own
+    # (the commit security review of bf2b83fb)
+    import tracemalloc
+    tracemalloc.start()
+    result = types.SimpleNamespace(summary={}, notes=[])
+    files = (row("/", "p", (n * 7919) % 60_000) | {"deleted": f"{(n * 7919) % 60_000:09}", "uid": n} for n in range(60_000))
+    for _ in linuxfs._deleted_again(files, result, False):
+        pass
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    (one,) = result.summary["deleted_again"]
+    assert (one["files"], [f["inode"] for f in one["listed"]]) == (60_000, list(range(59_980, 60_000)))
+    assert len(one["uids"]) == 20 and peak < 1_000_000
+    monkeypatch.setattr(ops, "MAX_DELETED_PATH_CHARS", 10)
+    result = run([row("/a", "x" * 7, 1), row("/b", "x", 2), row("/a", "x" * 7, 3)])
+    assert result.summary["deleted_again_paths"] == 1 and result.notes[1].startswith("1 row(s) past the first 1 paths")
+    monkeypatch.undo()
     monkeypatch.setattr(ops, "MAX_DELETED_PATHS", 1)
     result = run([row("/a", "x", 1), row("/b", "x", 2), row("/a", "x", 3)])
     assert result.summary["deleted_again_paths"] == 1 and result.notes[1].startswith("1 row(s) past the first 1 paths")

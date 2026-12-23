@@ -1157,39 +1157,44 @@ def _deleted_again(given, result, no_earlier: bool):
     replaced by a new one renamed over it, time after time (the MCP server's round r1224: the generations of one name
     were scattered among 15,835 rows; on that web server the six are /etc/passwd, group and gshadow, root's .viminfo,
     a DHCP file and a lock). Only by a whole path: one name in two folders is two files, and "(deleted directory, inode N)" may be two folders."""
-    held: dict = {}
-    past = 0
+    held: dict = {}         # path -> [files, owners (20 at most), the newest files' (created, deleted, inode, data)]
+    past = size = 0
     for r in given:
         if (r["parent_dir"] or "").startswith("/") and r["likely_name"] not in (None, ".", ".."):
             path = r["parent_dir"].rstrip("/") + "/" + r["likely_name"]
-            files = held.get(path)
-            if files is None and len(held) >= _ops.MAX_DELETED_PATHS:
+            got = held.get(path)
+            if got is None and (len(held) >= _ops.MAX_DELETED_PATHS or size + len(path) > _ops.MAX_DELETED_PATH_CHARS):
                 past += 1
             else:
-                files = held.setdefault(path, [])
-                files.append((r["deleted"], r["created"], r["inode"], r["uid"], bool(r["data_runs"])))
+                if got is None:
+                    got = held[path] = [0, set(), []]
+                    size += len(path)
+                got[0] += 1
+                if r["uid"] is not None and len(got[1]) < 20:
+                    got[1].add(r["uid"])
+                got[2].append((r["created"] or "", r["deleted"] or "", r["inode"], bool(r["data_runs"])))
+                if len(got[2]) > 2 * MAX_DELETED_AGAIN_FILES:       # cut now and then: one path may have them all
+                    got[2] = sorted(got[2])[-MAX_DELETED_AGAIN_FILES:]
         yield r
-    again = sorted(((path, files) for path, files in held.items() if len(files) > 1),
-                   key=lambda item: (-len(item[1]), item[0]))
+    again = sorted(((path, *got) for path, got in held.items() if got[0] > 1), key=lambda item: (-item[1], item[0]))
     result.summary["deleted_again_paths"] = len(again)
     result.summary["deleted_again"] = [
-        {"path": path, "files": len(files), "uids": sorted({f[3] for f in files if f[3] is not None})[:20],
-         "listed": [{"inode": inode, "created": created, "deleted": deleted, "data": data}
-                    for deleted, created, inode, _, data in
-                    sorted(files, key=lambda f: (f[1] or "", f[0] or ""))[-MAX_DELETED_AGAIN_FILES:]]}
-        for path, files in again[:MAX_DELETED_AGAIN]]
+        {"path": path, "files": count, "uids": sorted(uids),
+         "listed": [{"inode": inode, "created": created or None, "deleted": deleted or None, "data": data}
+                    for created, deleted, inode, data in sorted(newest)[-MAX_DELETED_AGAIN_FILES:]]}
+        for path, count, uids, newest in again[:MAX_DELETED_AGAIN]]
     if again:
         result.notes.append(
             f"{len(again)} path(s) had more than one deleted file (summary.deleted_again"
             + (f", the first {MAX_DELETED_AGAIN}" if len(again) > MAX_DELETED_AGAIN else "") + "): "
-            + "; ".join(f"{cli._printable(path)} ({len(files)})" for path, files in again[:6])
+            + "; ".join(f"{cli._printable(path)} ({count})" for path, count, _, _ in again[:6])
             + (" and more" if len(again) > 6 else "")
             + ". A program that saves by writing a new file and renaming it over the old one (an editor, useradd, "
               "passwd) deletes the old one each time, so these are as a rule replacements, each dated by its deletion. "
               "By likely_name and parent_dir, so a file whose name the journal no longer has is not counted"
             + ("; earlier files were left out, so there may be more" if no_earlier else ""))
     if past:
-        result.notes.append(f"{past} row(s) past the first {_ops.MAX_DELETED_PATHS} paths not looked at for deleted_again")
+        result.notes.append(f"{past} row(s) past the first {len(held)} paths not looked at for deleted_again")
 
 
 def run_ext_deleted(session, opts, log) -> Result:

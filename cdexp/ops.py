@@ -268,6 +268,7 @@ ZIPSCAN_OVERLAP = 136 << 10      # a record's most: a 46-byte header, a name and
 
 MAX_ADDRESS_ROWS = 200_000      # rows text-logs --address holds back to give in time order
 MAX_DELETED_PATHS = 1_000_000    # paths ext-deleted keeps to tell one deleted more than once
+MAX_DELETED_PATH_CHARS = 128 << 20   # ... and the characters in them, as a crafted path can be long
 MAX_ADDRESS_CHARS = 128 << 20    # ... and the characters in them, as one line can be long
 MAX_FAILED_PAIRS = 100_000      # (user, host) pairs `logins` counts btmp's failed logins for
 LOGIN_COLUMNS = ["file", "record", "type", "event", "time", "user", "uid", "line", "host", "address", "id", "pid",
