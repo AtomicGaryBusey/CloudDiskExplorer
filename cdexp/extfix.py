@@ -9,6 +9,10 @@ ext2/3 block maps: `_parse_indirect` returns one list item per block of the decl
 including `[0] * n` for holes, so a sparse file (or a crafted size) of a few TiB builds a list of
 hundreds of millions of block numbers. Indirect blocks are not checked for reuse either.
 
+Times: dissect reads the seconds as unsigned, so one before 1970 or in an epoch the extra bits give came out 2^32
+seconds late, and reads the extra fields without asking whether the inode has them (i_extra_isize). Compared with
+Linux 6.8 (tests/linuxvm).
+
 `patch()` replaces `_parse_extents` with a checked walk (depth <= 5 and strictly decreasing,
 entries <= eh_max <= what the node holds, no block visited twice) and replaces the block-map half
 of `INode.dataruns` with a walk that builds merged runs directly: a hole at any level is one
@@ -188,6 +192,25 @@ def patch() -> None:
             self._runlist = _block_map_runs(self)
         return original_dataruns(self)
 
+    def _ns(inode, name: str, extra: str, extra_end: int) -> int:
+        """An inode's time as Linux reads it (fs/ext4/ext4.h): signed seconds, and the extra field's epoch bits and
+        nanoseconds only where i_extra_isize says that the inode has the field."""
+        raw = inode.inode
+        seconds = getattr(raw, name)
+        seconds -= (seconds & 0x80000000) << 1
+        fits = inode.extfs.sb.s_inode_size > 128 and 128 + raw.i_extra_isize >= extra_end
+        more = getattr(raw, extra) if fits else 0
+        return (seconds + ((more & 3) << 32)) * 1_000_000_000 + (more >> 2)
+
+    def crtime_ns(self) -> int | None:
+        if self.extfs.sb.s_inode_size <= 128 or 128 + self.inode.i_extra_isize < 0x94:
+            return None                     # no birth time: Linux gives none
+        return _ns(self, "i_crtime", "i_crtime_extra", 0x98)
+
+    extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))
+    extfs.INode.mtime_ns = property(lambda self: _ns(self, "i_mtime", "i_mtime_extra", 0x8C))
+    extfs.INode.ctime_ns = property(lambda self: _ns(self, "i_ctime", "i_ctime_extra", 0x88))
+    extfs.INode.crtime_ns = property(crtime_ns)
     extfs._parse_extents = _parse_extents
     extfs.INode.dataruns = dataruns
     _patched = True

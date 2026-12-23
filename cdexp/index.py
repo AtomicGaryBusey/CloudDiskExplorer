@@ -83,8 +83,9 @@ JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps,
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
-# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
-UNIX_READER = "2"
+# column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
+# Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
+UNIX_READER = "3"
 UNIX_WALKED = ("ext", "xfs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)

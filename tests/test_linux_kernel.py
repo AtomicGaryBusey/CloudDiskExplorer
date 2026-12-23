@@ -1,0 +1,44 @@
+"""The Linux file system readers against Linux: each tests/fixtures/kernel-NAME.img.xz was made and then read by a real
+kernel (6.8, in a VM: tests/linuxvm/recipes.py says step by step), and kernel-NAME.json.xz is what it saw: every
+name, time, link target, size and SHA-256. The same comparison as tests/linuxvm runs on random file systems."""
+
+import hashlib
+import json
+import lzma
+import sys
+from pathlib import Path
+
+import pytest
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def differences(tmp_path, monkeypatch):
+    """compared(NAME) -> [(class, path, detail)] of everything cdexp says otherwise than Linux."""
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.syspath_prepend(str(FIXTURES.parent / "linuxvm"))
+    import compare
+
+    def compared(name):
+        seen = json.loads(lzma.decompress((FIXTURES / f"kernel-{name}.json.xz").read_bytes()))
+        data = lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes())
+        assert hashlib.sha256(data).hexdigest() == seen["sha256"]
+        image = tmp_path / f"{name}.img"
+        image.write_bytes(data)
+        return compare.compare(seen, str(image))["differences"]
+    yield compared
+    for module in ("compare", "filesystems"):
+        sys.modules.pop(module, None)
+
+
+def of(found, *words):
+    return [d for d in found if any(d[0].endswith(w) for w in words)]
+
+
+def test_ext_times_before_1970_and_past_2038(differences):
+    """Seconds were read as unsigned: 2^32 s too late before 1970 and in the later epochs."""
+    assert of(differences("ext4"), "mtime", "atime", "ctime", "btime") == []
