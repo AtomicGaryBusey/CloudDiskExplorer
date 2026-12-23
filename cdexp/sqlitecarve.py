@@ -1227,6 +1227,170 @@ def wal_frames(wal: bytes):
         frame += 1
 
 
+def _wal_unread(wal: bytes) -> str | None:
+    """What of a -wal wal_frames does not give, or None where it gives all there is."""
+    if not wal.strip(b"\0"):
+        return None                     # no bytes, or zeros only: nothing was logged
+    if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
+        return f"its -wal ({len(wal)} bytes) was not read: it does not begin with a -wal's header"
+    size = struct.unpack(">I", wal[8:12])[0]
+    if size < 512 or size > 65536 or size & (size - 1):
+        return f"its -wal ({len(wal)} bytes) was not read: the page size it gives, {size}, is not one SQLite uses"
+    frames = sum(1 for _ in wal_frames(wal))
+    at = 32 + frames * (24 + size)
+    if not wal[at:].strip(b"\0"):
+        return None
+    said = f"its -wal was only partly read: {frames} frame(s), and not the {len(wal) - at} bytes after them"
+    if frames >= MAX_PAGES:
+        return said + ", past this reader's limit"
+    if len(wal) - at < 24 + size:
+        return said + ", less than a whole frame"
+    return said + (", which carry another checkpoint's mark: SQLite leaves an earlier checkpoint's frames there as a matter "
+                   "of course, and they can hold older copies of records")
+
+
+def _holds_cells(page: bytes) -> bool:
+    """Whether a page is a b-tree's leaf with a cell in use (page 1 aside, whose b-tree begins after its header)."""
+    return len(page) >= 12 and page[0] in (0x0A, 0x0D) and page[3:5] != b"\0\0"
+
+
+def _map_pages(pages: dict) -> set:
+    """The pointer-map pages of a database that vacuums itself (page 1, offset 52, not 0), which belong to no table:
+    page 2, and one after each run of the pages it describes. Only those that hold what SQLite writes there."""
+    first = pages[1]
+    if len(first) < 100 or not struct.unpack_from(">I", first, 52)[0]:
+        return set()
+    each = (len(first) - first[20]) // 5
+    return {n for n in range(2, max(pages) + 1, each + 1) if n in pages
+            and all(kind <= 5 for kind in pages[n][:each * 5:5])}
+
+
+def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = None) -> tuple[str, str]:
+    """Why read() gave no record of a database, one of two facts that are not the same in a report: ("empty", ...) where
+    its schema and every b-tree were reached and hold no cell, and nothing else in the file or its -wal was passed by;
+    else ("not read", ...), with what stopped it. Every field looked at is the evidence's to edit, so whatever does not
+    add up is "not read". `size`: the file's, as its directory entry has it."""
+    if data is not None and size and len(data) < size:
+        return "not read", (f"{len(data)} of the file's {size} bytes could be read" if data else
+                            f"none of the file's {size} bytes could be read")
+    logged = _wal_unread(wal or b"")
+    pages = dict(database_pages(data)) if data else {}
+    whole = len(pages) * len(pages[1]) if pages else 0
+    older: set = set()                  # pages with an earlier copy, in the file or the -wal, that holds cells
+    for _, number, _, page in wal_frames(wal or b""):
+        if _holds_cells(pages.get(number, b"")):
+            older.add(number)
+        pages[number] = page
+    if not pages:
+        if not data:
+            return ("not read", logged) if logged else ("empty", "the file holds 0 bytes")
+        also = f"; {logged}" if logged else ""
+        if not data.startswith(HEADER):
+            return "not read", (f"it does not begin with SQLite's header (its first bytes are {data[:16].hex()}): another kind "
+                                f"of file, an encrypted database, or one written over{also}")
+        return "not read", f"it is cut short in its header, or the page size there is not one SQLite uses{also}"
+    if 1 not in pages:
+        return "not read", "its first page, where the list of its tables begins, is neither in the file nor in the -wal"
+    older.discard(1)
+    steps, left = [MAX_TREE_STEPS], [MAX_SCHEMA_BYTES]
+    seen: set = set()                   # over every tree: SQLite gives no page to two, nor to one twice
+
+    def cells(root: int) -> tuple[int, int]:
+        """(cells in use, pages missing, not a b-tree's, or reached before) of the b-tree at `root`."""
+        held, lost, stack = 0, 0, [root]
+        while stack:
+            number = stack.pop()
+            steps[0] -= 1
+            if steps[0] <= 0:
+                break
+            page, base = pages.get(number, b""), 100 if number == 1 else 0
+            if number in seen or len(page) < base + 12 or page[base] not in (0x02, 0x05, 0x0A, 0x0D):
+                lost += 1
+                continue
+            seen.add(number)
+            count = struct.unpack_from(">H", page, base + 3)[0]
+            if page[base] != 0x05:
+                held += count
+            if page[base] in (0x02, 0x05):
+                children = {struct.unpack_from(">I", page, base + 8)[0]}
+                named = min(count, (len(page) - base - 12) // 2)
+                for k in range(named):
+                    pointer = struct.unpack_from(">H", page, base + 12 + 2 * k)[0]
+                    children.add(struct.unpack_from(">I", page, pointer)[0] if pointer + 4 <= len(page) else 0)
+                steps[0] -= named + 1
+                fresh = children - seen
+                lost += count + 1 - len(fresh)          # a child named twice, or already another's
+                stack += fresh
+        return held, lost
+
+    spent = "its pages point to more pages than this reader follows"
+    listed, lost = cells(1)
+    listing = set(seen)
+    older -= listing                    # the list's own pages: what it held before is no table's record
+    if steps[0] <= 0:
+        return "not read", spent
+    token = TEXT_ENCODING.set(text_encoding(pages[1]) or "utf-8")
+    try:
+        schema = [values for number in sorted(_leaves(pages, [1], None, steps))
+                  for values in _schema_rows(pages, number, steps, left)]
+    finally:
+        TEXT_ENCODING.reset(token)
+    if steps[0] <= 0 or left[0] <= 0:
+        return "not read", spent
+    if lost or len(schema) < listed:
+        return "not read", (f"the list of its tables could not be read whole: {len(schema)} of its {listed} record(s) read, "
+                            f"{lost} page(s) missing or damaged")
+    # every b-tree listed, an index's too and whatever its type is written as: one that holds a cell is not empty
+    trees, tables, unrooted = [], 0, 0
+    for values in schema:
+        root = values.get("rootpage")
+        rooted = isinstance(root, int) and root > 0
+        if rooted:
+            trees.append(root)
+            tables += values.get("type") == "table"
+        elif values.get("type") not in ("view", "trigger") and not re.match(
+                r"(?i)\s*CREATE\s+VIRTUAL\s+TABLE\b", str(values.get("sql") or "")[:200]):
+            unrooted += 1
+    held = lost = 0
+    for root in trees:
+        more, missing = cells(root)
+        held, lost = held + more, lost + missing
+        if steps[0] <= 0:
+            return "not read", spent
+    why = []
+    if held or lost:
+        why.append(f"its {tables} table(s) hold {held} cell(s) in use, none of which this reader could read"
+                   + (f", and {lost} page(s) of them are missing or damaged" if lost else ""))
+    if unrooted:
+        why.append(f"{unrooted} record(s) in the list of its tables name no page where the table begins")
+    free = _free_pages(pages, steps)
+    if steps[0] <= 0:
+        return "not read", spent
+    # A page of no tree, not free, with bytes in it: a table taken off the list by an edit, or a value's further pages
+    maps = _map_pages(pages)
+    strays = sum(1 for number, page in pages.items() if number not in seen and number not in free and number not in maps
+                 and page.strip(b"\0") and not (page[0] in (0x0A, 0x0D) and page[3:5] == b"\0\0"))
+    if strays:
+        why.append(f"{strays} page(s) belong to no table")
+    if older:
+        why.append(f"{len(older)} page(s) had an earlier copy with cells in it, none of which this reader could read")
+    if data and data.startswith(HEADER) and data[whole:].strip(b"\0"):
+        why.append(f"{len(data) - whole} bytes after its last page read")
+    if logged:
+        why.append(logged)
+    if why:
+        return "not read", "; ".join(why)
+    residue = 0                         # what deleting left behind, on pages with nothing in use: said, not passed by
+    for number, page in pages.items():
+        if number in free:
+            residue += bool(page.strip(b"\0"))
+        elif number not in maps and number not in listing:
+            residue += bool(page[8:].strip(b"\0"))
+    return "empty", ((f"its {tables} table(s) hold no record" if schema else "it has no table")
+                     + ", and no deleted one was found"
+                     + (f" ({residue} free or emptied page(s) hold bytes left there, not read as a record)" if residue else ""))
+
+
 def _why_no_tables(data: bytes | None, versions: list, name: str) -> str:
     """Why no table was found, from what is there (the MCP server's round r1110b, item 3: a 28 KB FileZilla
     queue.sqlite3 gave "tables none found" and nothing else, so an empty database and one not parsed read alike)."""

@@ -393,3 +393,79 @@ def test_the_dentry_hash_is_linuxs():
                     assert dentry_hash(entry) == stored, entry
                     checked += 1
     assert checked > 300
+
+
+def _many() -> tuple[bytearray, F2fsFS, int]:
+    """The default image, its reader, and where the first folder block of the folder of 300 files is."""
+    data = bytearray(_image("default"))
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    folder = max((e for e in fs.entries() if e.kind == "dir"), key=lambda e: len(fs.children(e.ref)))
+    return data, fs, folder
+
+
+def _slots(data, block: int) -> list[int]:
+    """Where the dentries in use of a folder block are."""
+    out, slot = [], 0
+    while slot < 214:
+        if data[block + (slot >> 3)] >> (slot & 7) & 1:
+            out.append(block + 30 + 11 * slot)
+            slot += -(-struct.unpack_from("<H", data, out[-1] + 8)[0] // 8)
+        else:
+            slot += 1
+    return out
+
+
+def test_f2fs_dot_and_repeated_names(env, capsys):
+    data, fs, folder = _many()
+    before = {e.path for e in fs.entries()}
+    block = next(at for _, _, at, _ in fs._pieces(folder.ref, fs.inode(folder.ref)["size"]) if at is not None)
+    two = [at for at in _slots(data, block) if struct.unpack_from("<H", data, at + 8)[0] > 2][:3]
+    names = [block + 30 + 11 * 214 + 8 * ((at - block - 30) // 11) for at in two]
+    data[names[0]:names[0] + 2] = b".."
+    struct.pack_into("<H", data, two[0] + 8, 2)
+    long = struct.unpack_from("<H", data, two[1] + 8)[0]
+    data[names[2]:names[2] + long] = data[names[1]:names[1] + long]
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    entries = fs.entries()
+    odd = [e for e in entries if e.note]
+    assert len(entries) == len(before) and [e.name for e in odd][0] == "\\x2E\\x2E" and len(odd) == 2 == len(fs.problems)
+    assert "another entry of this folder has the same name" in odd[1].note
+    image, out = env / "dots.img", env / "a" / "out"
+    image.write_bytes(data)
+    cli.main(["cat", str(image), odd[0].path])
+    assert capsys.readouterr().out.encode() == fs.open(odd[0]).read()
+    cli.main(["cp", "-r", str(image), folder.path, "-o", str(out)])
+    written = [p for p in env.rglob("*") if p.is_file() and "\\x2E" in p.name or "x2E" in p.name]
+    assert len(written) == 1 and written[0].is_relative_to(out)
+
+
+def test_an_f2fs_name_of_impossible_length_is_listed_without_it():
+    data, fs, folder = _many()
+    count = len(fs.entries())
+    block = next(at for _, _, at, _ in fs._pieces(folder.ref, fs.inode(folder.ref)["size"]) if at is not None)
+    at = next(at for at in _slots(data, block) if struct.unpack_from("<H", data, at + 8)[0] > 2)
+    struct.pack_into("<H", data, at + 8, 0xFFFF)
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    entries = fs.entries()
+    assert len(entries) == count and [e.name for e in entries if e.note] == ["\\(empty)"] and len(fs.problems) == 1
+
+
+def test_f2fs_folder_blocks_named_over_and_over_are_bounded(monkeypatch):
+    """Three changed blocks made 10,610 entries and 9.2 million runs of a folder block named 200 times."""
+    import cdexp.f2fs as F
+
+    data, fs, folder = _many()
+    inode, many = fs.inode(folder.ref), fs.node_address(folder.ref) * 4096
+    first = next(a for a, _ in fs._addresses(inode, 4) if a)
+    struct.pack_into("<50I", data, many + inode["first"], *[first] * 50)
+    struct.pack_into("<Q", data, many + 16, 50 * 4096)
+    monkeypatch.setattr(F.bounded.Blocks.__init__, "__defaults__", (4,))
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    names = len(_slots(data, first * 4096))
+    listed = [e for e in fs.entries() if e.path.startswith(folder.path + "/")]
+    assert names - 2 <= len(listed) // 5 <= names and any("Past the first 4" in p for p in fs.problems)
+    assert len({id(e.runs) for e in listed}) <= names + 1
+    monkeypatch.setattr(F, "MAX_RUNS", 0)
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    assert fs.entries() and not any(e.runs for e in fs.entries())
+    assert any("listed without the place of their data" in p for p in fs.problems)

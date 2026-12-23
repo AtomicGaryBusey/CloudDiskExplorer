@@ -210,8 +210,8 @@ any file system Cloud Disk Explorer reads (a zip, ISO or VHDX on an NTFS volume 
 inside are unwrapped as usual (VHD, VHDX, DMG), and an archive inside is browsed as volume 0:
 
 ```sh
-cdexp info 'inner:evidence.zip#/images/web01.vhdx'          # VHDX, dynamic, ...; /images/web01.vhdx in volume 0 of evidence.zip
-cdexp ls 'inner:vm-disk#1:/Users/bob/Downloads/loot.7z' /   # a 7z on volume 1 of a saved cloud disk
+cdexp info "inner:evidence.zip#/images/web01.vhdx"          # VHDX, dynamic, ...; /images/web01.vhdx in volume 0 of evidence.zip
+cdexp ls "inner:vm-disk#1:/Users/bob/Downloads/loot.7z" /   # a 7z on volume 1 of a saved cloud disk
 ```
 
 Where the file's bytes lie unchanged in the outer source (a stored member, any file of a file system),

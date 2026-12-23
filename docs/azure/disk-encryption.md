@@ -31,7 +31,7 @@ cdexp unlock web01 -v 3 --keyvault                # snapshot known from `cdexp a
 cdexp unlock web01 -v 3 --keyvault --snapshot case42-web01
 cdexp unlock web01 -v 3 --bek 8BC86FB9-....BEK    # or a key file you already have
 cdexp unlock web01 -v 3 --recovery-password 123456-...
-cdexp unlock db01  -v 1 --passphrase '...'        # LUKS
+cdexp unlock db01  -v 1 --passphrase "..."        # LUKS
 ```
 
 `unlock` checks that the key opens the volume, reports the filesystem inside, and saves the key
@@ -63,7 +63,7 @@ cdexp info db01
 #   [0]  29.6G luks, header 1:/luks/osluksheader (locked)   <- root, header found automatically
 #   [1] 256.0M ext                                          <- ADE's boot partition
 cdexp unlock db01 -v 0 --keyvault                    # passphrase from Key Vault, header from [1]
-cdexp unlock db01 -v 0 --passphrase '...' --header 1:/luks/osluksheader
+cdexp unlock db01 -v 0 --passphrase "..." --header 1:/luks/osluksheader
 ```
 
 The Key Vault secret for Linux holds the passphrase (base64). Its tags are

@@ -9,6 +9,10 @@ ext2/3 block maps: `_parse_indirect` returns one list item per block of the decl
 including `[0] * n` for holes, so a sparse file (or a crafted size) of a few TiB builds a list of
 hundreds of millions of block numbers. Indirect blocks are not checked for reuse either.
 
+Times: dissect reads the seconds as unsigned, so one before 1970 or in an epoch the extra bits give came out 2^32
+seconds late, and reads the extra fields without asking whether the inode has them (i_extra_isize). Compared with
+Linux 6.8 (tests/linuxvm).
+
 `patch()` replaces `_parse_extents` with a checked walk (depth <= 5 and strictly decreasing,
 entries <= eh_max <= what the node holds, no block visited twice) and replaces the block-map half
 of `INode.dataruns` with a walk that builds merged runs directly: a hole at any level is one
@@ -19,7 +23,10 @@ directory walker counts as an unreadable directory and `cat`/`cp` report as an e
 
 from __future__ import annotations
 
+import functools
 import io
+import stat
+import struct
 
 _patched = False
 
@@ -28,6 +35,32 @@ MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
 
 INCOMPAT_META_BG = 0x10
 RO_COMPAT_SPARSE_SUPER, COMPAT_SPARSE_SUPER2 = 0x1, 0x200
+
+
+BIGALLOC = 0x200                # s_feature_ro_compat
+
+
+class _Alike:
+    """A volume read with another superblock."""
+
+    def __init__(self, fh, superblock: bytes):
+        self.fh, self.superblock, self.at = fh, superblock, 0
+
+    def seek(self, offset, whence=0):
+        self.at = self.fh.seek(offset, whence)
+        return self.at
+
+    def tell(self):
+        return self.at
+
+    def read(self, size=-1):
+        self.fh.seek(self.at)
+        data = self.fh.read(size)
+        first, end = max(self.at, 1024), min(self.at + len(data), 1024 + len(self.superblock))
+        if first < end:
+            data = data[:first - self.at] + self.superblock[first - 1024:end - 1024] + data[end - self.at:]
+        self.at += len(data)
+        return data
 
 
 def _has_super(fs, group: int) -> bool:
@@ -69,13 +102,75 @@ def group_desc_offset(fs, group: int) -> int:
     return block * bs + (group % per) * size
 
 
+def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0):
+    """(inode number, name, file type) of the entries of one directory block, checked as Linux checks them
+    (ext4_check_dir_entry). What stops the reading is added to `damage`."""
+    at, end = 0, len(block)
+    if not end and number:
+        return                              # an inline folder with no second part
+    while at < end:
+        if end - at < 8:
+            damage.append(f"block {number}: {end - at} bytes left over at {at}")
+            return
+        inum, length, name_len, kind = struct.unpack_from("<IHBB", block, at)
+        if not named:                       # no filetype feature: Linux leaves in this byte what the block held
+            kind = 0
+        if end >= 65536 and length in (0, 65535):
+            length = 65536
+        if length < 12 or length % 4 or at + length > end or 8 + name_len > length or inum > inodes:
+            damage.append(f"block {number}: a damaged entry at {at} (inode {inum}, length {length}, name of "
+                          f"{name_len} bytes)")
+            return
+        if inum and name_len:
+            yield inum, block[at + 8:at + 8 + name_len], kind
+        at += length
+
+
+def _blocks(node, damage: list):
+    """(number, bytes) of a folder's blocks, holes left out. Never more of them than the volume has."""
+    fs, number, left = node.extfs, 0, node.extfs.block_count
+    total = (node.size + fs.block_size - 1) // fs.block_size
+    for start, count in node.dataruns():
+        count = min(count, total - number)
+        if start is not None:
+            for i in range(count):
+                if left <= 0:
+                    damage.append(f"block {number + i}: more blocks than the volume has")
+                    return
+                left -= 1
+                fs.fh.seek((start + i) * fs.block_size)
+                yield number + i, fs.fh.read(fs.block_size)
+        number += count
+
+
+def inline_parts(node) -> tuple[bytes, bytes]:
+    """An inline file's or folder's data: what i_block holds, and the system.data attribute's value after it. Raises
+    dissect.extfs's Error where the size says that there is a second part and the inode has none."""
+    from dissect.extfs.exceptions import Error
+
+    from .extdeleted import MAX_INLINE, _inode_xattr_at, decode_inode
+
+    fs = node.extfs
+    group, index = divmod(node.inum - 1, fs.sb.s_inodes_per_group)
+    desc = fs._read_group_desc(group)
+    table = desc.bg_inode_table_lo | getattr(desc, "bg_inode_table_hi", 0) << 32
+    fs.fh.seek(table * fs.block_size + index * fs.sb.s_inode_size)
+    inode = decode_inode(fs.fh.read(fs.sb.s_inode_size), fs.sb.s_inode_size)
+    if inode is None:
+        raise Error(f"{node!r}: cut off")
+    at, length = _inode_xattr_at(inode["extra"], 7, b"data")
+    if at == 0 and inode["size"] > 60:
+        raise Error(f"{node!r}: inline data of {inode['size']} bytes, but the inode holds only the first 60")
+    return inode["i_block"], inode["extra"][at:at + min(length, MAX_INLINE)] if at else b""
+
+
 def patch() -> None:
     global _patched
     if _patched:
         return
     from dissect.extfs import extfs
-    from dissect.extfs.c_ext import c_ext
-    from dissect.extfs.exceptions import Error
+    from dissect.extfs.c_ext import FILETYPES, c_ext
+    from dissect.extfs.exceptions import Error, NotADirectoryError
 
     def _read_group_desc(self, group_num: int):
         """dissect.extfs's, with the descriptor found where meta_bg puts it (group_desc_offset)."""
@@ -96,6 +191,26 @@ def patch() -> None:
         return group_desc
 
     extfs.ExtFS._read_group_desc = _read_group_desc
+
+    original_init = extfs.ExtFS.__init__
+
+    @functools.wraps(original_init)
+    def __init__(self, fh):
+        """dissect.extfs's refuses bigalloc, whose clusters are larger than its blocks, though only the block bitmaps
+        count in clusters: every block number read here is a block's. It is shown the two sizes alike."""
+        fh.seek(1024)
+        head = fh.read(1024)
+        blocks, clusters, per_group, clusters_per_group = \
+            struct.unpack_from("<4I", head, 0x18) if len(head) == 1024 else (0, 0, 0, 0)
+        if blocks == clusters or not struct.unpack_from("<I", head, 0x64)[0] & BIGALLOC or \
+                not blocks <= clusters <= 20 or per_group != clusters_per_group << clusters - blocks:
+            original_init(self, fh)     # which refuses it, as Linux does where the sizes do not agree
+            return
+        original_init(self, _Alike(fh, head[:0x1C] + head[0x18:0x1C] + head[0x20:]))
+        self.fh = fh
+        self.sb.s_log_cluster_size = clusters
+
+    extfs.ExtFS.__init__ = __init__
 
     original_dataruns = extfs.INode.dataruns
 
@@ -188,6 +303,59 @@ def patch() -> None:
             self._runlist = _block_map_runs(self)
         return original_dataruns(self)
 
+    def _ns(inode, name: str, extra: str, extra_end: int) -> int:
+        """An inode's time as Linux reads it (fs/ext4/ext4.h): signed seconds, and the extra field's epoch bits and
+        nanoseconds only where i_extra_isize says that the inode has the field."""
+        raw = inode.inode
+        seconds = getattr(raw, name)
+        seconds -= (seconds & 0x80000000) << 1
+        fits = inode.extfs.sb.s_inode_size > 128 and 128 + raw.i_extra_isize >= extra_end
+        more = getattr(raw, extra) if fits else 0
+        return (seconds + ((more & 3) << 32)) * 1_000_000_000 + (more >> 2)
+
+    def crtime_ns(self) -> int | None:
+        if self.extfs.sb.s_inode_size <= 128 or 128 + self.inode.i_extra_isize < 0x94:
+            return None                     # no birth time: Linux gives none
+        return _ns(self, "i_crtime", "i_crtime_extra", 0x98)
+
+    original_open = extfs.INode.open
+
+    def open_(self):
+        """dissect.extfs's, but an inline file whole: it reads only the 60 bytes in i_block, not what follows them in
+        the inode's system.data attribute."""
+        if not self.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            return original_open(self)
+        data = b"".join(inline_parts(self))
+        if len(data) < self.size <= self.extfs.block_size:      # made longer in place: Linux reads zeros after them
+            data = data.ljust(self.size, b"\0")
+        stream = io.BytesIO(data[: self.size])
+        stream.size = self.size
+        return stream
+
+    def iterdir(self):
+        """The folder's entries as Linux lists them. dissect.extfs's stopped before an entry in the last 12 bytes,
+        left out the volume's last inode, and at an entry of length 0 dropped the rest of the folder. Here a damaged
+        entry costs the rest of its own block, as in Linux, and `cdexp_damage` says so for the index."""
+        if self.filetype != stat.S_IFDIR:
+            raise NotADirectoryError(f"{self!r} is not a directory")
+        fs, damage = self.extfs, []
+        self.cdexp_damage = damage
+        named = fs._dirtype is c_ext.ext2_dir_entry_2
+        if self.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            first, rest = inline_parts(self)            # the parent's inode number, then entries
+            blocks = enumerate((first[4:min(self.size, 60)], rest[:max(0, self.size - 60)]))
+        else:
+            blocks = _blocks(self, damage)
+        for number, block in blocks:
+            for inum, name, kind in dir_entries(block, fs.sb.s_inodes_count, named, damage, number):
+                yield fs.get_inode(inum, name.decode(errors="surrogateescape"), FILETYPES.get(kind))
+
+    extfs.INode.iterdir = iterdir
+    extfs.INode.open = open_
+    extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))
+    extfs.INode.mtime_ns = property(lambda self: _ns(self, "i_mtime", "i_mtime_extra", 0x8C))
+    extfs.INode.ctime_ns = property(lambda self: _ns(self, "i_ctime", "i_ctime_extra", 0x88))
+    extfs.INode.crtime_ns = property(crtime_ns)
     extfs._parse_extents = _parse_extents
     extfs.INode.dataruns = dataruns
     _patched = True

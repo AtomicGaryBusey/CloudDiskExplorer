@@ -185,6 +185,50 @@ def test_gui_zone_for_this_session_only(server, fat16):
     assert response.status == 400
 
 
+def test_gui_does_not_keep_no_zone(server, fat16, tmp_path, monkeypatch):
+    """A volume with no zone of record was answered so for as long as the server ran: after `cdexp zone` in a terminal,
+    and after the volume that holds the system was indexed. Resolved again when either changes, never per request."""
+    server.json("POST", "/api/disks", {"name": "f", "url": str(fat16)}, expect=201)
+    job = server.json("POST", vol_url("f", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    calls, real = [], z.examiner_zone                                   # asked first each time a zone is resolved
+
+    def examiner_zone(*args):
+        calls.append(args)
+        return real(*args)
+    monkeypatch.setattr(z, "examiner_zone", examiner_zone)
+
+    def zone():
+        return server.json("GET", vol_url("f", "0", "zone"))["zone"]
+    assert zone() is None and zone() is None and len(calls) == 1
+    z.set_examiner_zone(cli.CONFIG, "f", None, "Asia/Tokyo")            # as `cdexp zone` does, in its own process
+    assert zone()["name"] == "Asia/Tokyo" and zone()["name"] == "Asia/Tokyo" and len(calls) == 2
+    z.set_examiner_zone(cli.CONFIG, "f", None, None)
+    assert zone() is None and len(calls) == 3
+    # another volume of the disk indexed since: its Windows can give this one its zone
+    from cdexp.gui import state as gui_state
+
+    layout = gui_state.DiskState.layout
+    monkeypatch.setattr(gui_state.DiskState, "layout", lambda self, nowait=False: {"volumes": [
+        *layout(self, nowait)["volumes"], {"label": "1", "indexed": True}]})
+    assert zone() is None and zone() is None and len(calls) == 4
+
+
+def test_an_analysis_uses_the_session_zone():
+    """The zone set for this session only (save false) is the browsing routes'; an analysis' local times went by the
+    saved one, or none."""
+    from types import SimpleNamespace
+
+    from cdexp.gui.analysis import GuiSession
+
+    session = GuiSession.__new__(GuiSession)
+    found = z.parse("Asia/Tokyo", "this session")
+    library = SimpleNamespace(session_zone=lambda disk, label: found if (disk, label) == ("f", "0") else None)
+    session._zone, session.disk_name = ..., "f"
+    session._state = SimpleNamespace(label="0", disk_state=SimpleNamespace(library=library))
+    assert session.zone() is found
+
+
 def test_hostile_offsets_and_dates_never_raise():
     """A crafted hive's Bias, and dates at the ends of the calendar, give no zone or an out-of-range pair, never an
     error (automated security review)."""

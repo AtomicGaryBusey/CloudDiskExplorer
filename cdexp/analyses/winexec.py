@@ -397,4 +397,6 @@ def run_execution(session, opts, log) -> Result:
     result = Result("execution", [(c, c.replace("_", " ")) for c in EXECUTION_COLUMNS], [], {})
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return _ops.with_clock(session, opts, log, result, ("time",), "each source", _ops.REGISTRY_ELSEWHERE,
+                           "a Shimcache time is the file's last modified time, which a file copied here can have from "
+                           "another computer")
