@@ -1108,3 +1108,9 @@ body {
     outline-offset: -2px;
   }
 }
+
+/* the diff dialog's estimate of what hashing would read */
+.diff-estimate { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.diff-estimate > .results-table-wrap, .diff-estimate > details { align-self: stretch; flex: none; }
+.diff-estimate [role="status"]:empty { display: none; }
+.diff-estimate caption { text-align: left; padding: 4px 8px; }

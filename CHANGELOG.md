@@ -41,6 +41,7 @@ volume tried. These volumes are indexed again when next opened.
 - **Fixed, can hide evidence:** files named `.` or `..`, and second entries of one name, are listed with a note on UDF, JFFS2,
   ReiserFS, EROFS, F2FS and QNX.
 - **Fixed:** these readers bound repeated blocks, long paths and shared runs, and say when a limit is reached.
+- **Fixed:** on QNX and JFFS2, a folder still in use is no longer listed as deleted because a deleted folder names it too.
 
 ### Wrong clocks (2026-12-23)
 
@@ -64,6 +65,10 @@ volume tried. These volumes are indexed again when next opened.
 
 ### The Explorer tree and the systemd journal in the browser (2026-12-23)
 
+- **Added:** Compare shows what hashing would read before it is run, and takes a largest file size. Check image can check a
+  sample of the chunks.
+- **Added:** ten more analyses offer correcting times by the logged clock changes, among them the change journal, event logs,
+  shortcuts and Prefetch.
 - **Added:** the systemd journal is in the Analyze menu, under Linux, with the command's options.
 - **Fixed:** Enter on a disk or a volume in the Explorer tree opens its tab, as a click does.
 - **Fixed:** a menu entry in the Explorer tree no longer also clicks its row: "Open in new tab" on a volume opened two tabs.

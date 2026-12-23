@@ -87,12 +87,12 @@ UDF_READER = "3"
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
 # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
-# inodes were said to have no name left)
-JFFS2_READER = "4"
+# inodes were said to have no name left); 5: a folder that a deleted one names too is not listed as deleted
+JFFS2_READER = "5"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
-# are listed (they were left out).
-QNX_READER = "2"
+# are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted.
+QNX_READER = "3"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
 # when each name was put in its folder; 2: APFS times before 1970.
 APPLE_READER = "2"

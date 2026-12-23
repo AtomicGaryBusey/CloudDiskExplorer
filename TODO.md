@@ -373,14 +373,14 @@ text) had these already. Left:
 - [x] Mail: whether a sent message had MIME parts removed or never had any: done 2026-12-23 (`mime_parts`).
 - [x] (done 2026-12-23, `fat-orphans` only: `udf-history` has no end check) FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
   recovered file.
-- [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; still open: the GUI's menu item
-  has no such controls).
+- [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; in the GUI's
+  dialog too since that day).
 
 ## Left by the swarm's work of 2026-12-23
 
-- [ ] Clocks: `srum` has no `--clock-corrected`; the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
+- [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.
-- [ ] `diff --hash-estimate` in the GUI's dialog.
+- [x] (done 2026-12-23) `diff --hash-estimate` in the GUI's dialog.
 - [ ] 0 rows without a reason: `launched`, `quarantine` say nothing; many others give only a count (`Index.unread_above` and
   `ops.no_rows` would do for all).
 - [ ] `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when a `-wal`
