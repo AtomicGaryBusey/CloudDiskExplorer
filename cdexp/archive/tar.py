@@ -127,6 +127,7 @@ class _Info(tarfile.TarInfo):
     them only loses what is put right here."""
 
     header = b""        # the member's own header block (not that of a long name or pax record in front of it)
+    holds_data = False  # a hard link with the file's contents in it
     fields = {}         # what that block says, under the names pax records have
 
     @classmethod
@@ -229,6 +230,8 @@ class TarFS(ArchiveFS):
             m.link = info.linkname
         elif info.islnk():
             m.link, m.hardlink = info.linkname, True
+            if info.holds_data:
+                m.size, m.info["_holds_data"] = info.size, True
         if info.type in TYPE_NAMES:
             m.info["note"] = TYPE_NAMES[info.type] + (f" {info.devmajor},{info.devminor}" if info.ischr() or info.isblk() else "")
         elif info.type == CONTINUED:
@@ -259,7 +262,21 @@ class TarFS(ArchiveFS):
             # the whole file, holes and all.
             stored = sum(length for _, length in info.sparse)
             self.tar.offset = info.offset_data + -(-stored // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+        if info is not None and info.islnk() and info.size > 0:
+            # A hard link may hold the file's contents again (POSIX lets a pax archive), or
+            # give the file's size and hold nothing (old tars): it holds them when what follows is no header, and a
+            # header or the end follows them.
+            after = info.offset_data + -(-info.size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+            if not self._member_ends(info.offset_data) and self._member_ends(after):
+                info.holds_data = True
+                self.tar.offset = after
         return info
+
+    def _member_ends(self, offset: int) -> bool:
+        """Whether a header, a zero block or the end of the stream is at `offset`."""
+        self.fh.seek(offset)
+        block = self.fh.read(tarfile.BLOCKSIZE)
+        return not block.strip(b"\0") or is_tar(block)
 
     def _scan(self) -> list[Member]:
         out = []
@@ -290,7 +307,7 @@ class TarFS(ArchiveFS):
         self._check_end(tar.offset)
         targets = self.link_targets(out)
         for m in out:
-            if m.hardlink:   # its contents are the target's
+            if m.hardlink and "_holds_data" not in m.info:   # its contents are the target's
                 target = targets.get(m.ref)
                 m.size = target.size if target is not None else 0
         listed = getattr(self.fh, "listed", None)   # an indexed gzip stream saves its index now

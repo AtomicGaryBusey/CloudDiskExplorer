@@ -279,7 +279,7 @@ class ArchiveFS:
     def open(self, member: Member):
         if member.kind == "dir":
             return io.BytesIO(b"")
-        if member.hardlink and member.link is not None:
+        if member.hardlink and member.link is not None and "_holds_data" not in member.info:
             target = self.link_targets().get(member.ref)
             if target is None:
                 raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
