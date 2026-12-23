@@ -226,3 +226,17 @@ def test_an_apt_history_line_past_the_cap_is_said_not_skipped():
     said = [r for r in rows if r["action"] == "not read"]
     assert len(said) == 1 and "Install:" in said[0]["note"] and "not listed" in said[0]["note"], rows[:2]
     assert said[0]["commandline"] == "apt install many"
+
+
+def test_a_dpkg_stanza_is_read_as_dpkg_reads_it():
+    """Each shape as dpkg-query 1.22.6 reads it (tests/test_linux_tools.py compares them): cdexp asked for ": ", split
+    at every line end Python knows, and joined stanzas parted by CR LF, so packages were missing or had a forged
+    Status."""
+    hostile = "Package: a\nMaintainer: x{}Status: deinstall ok config-files\nStatus: install ok installed\nVersion: 1\n"
+    for end in ("\f", "\v", "\x1c", "\x85", "\u2028", "\r"):
+        assert list(packages.dpkg_status(hostile.format(end))) == [("a", None, "1", "install ok installed")], repr(end)
+    text = ("package:lower\nSTATUS:install   ok installed\narchitecture:all\nversion:\t3 \nDescription: d\n \n more\n"
+            "Homepage: h\n\n\n\nPackage: b\r\nStatus: hold ok installed\r\n\r\nPackage: c\nno colon\nVersion: 2")
+    assert list(packages.dpkg_status(text)) == [("lower", "all", "3", "install ok installed"),
+                                                ("b", None, None, "hold ok installed"), ("c", None, "2", None)]
+    assert list(packages.dpkg_status("")) == list(packages.dpkg_status("\n\n: x\n\0\nPackage:\n")) == []

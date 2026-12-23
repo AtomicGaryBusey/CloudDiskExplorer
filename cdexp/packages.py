@@ -55,17 +55,32 @@ def _local(date: str, clock: str, zone, notes: set) -> tuple[int | None, str]:
     return _local_ns(y, mo, d, h, mi, s, 0, zone, notes)
 
 
+def dpkg_stanzas(text: str):
+    """Each stanza of dpkg's status file as {field name, lower case: value}, read as dpkg reads it: a field name in
+    any case, the space after its colon optional, a stanza ended by an empty line (one holding a space continues the
+    field). Lines end at a line feed and nowhere else: str.splitlines also ends one at a form feed or U+2028, so a
+    Maintainer holding one could give the package another Status."""
+    fields: dict = {}
+    for line in text.split("\n"):
+        if line in ("", "\r"):
+            if fields:
+                yield fields
+            fields = {}
+        elif line[0] not in " \t":
+            key, colon, value = line.partition(":")
+            if colon:
+                fields.setdefault(key.lower(), value.strip(" \t\r\f\v"))
+    if fields:
+        yield fields
+
+
 def dpkg_status(text: str):
     """(package, architecture, version, status) of each stanza of dpkg's status file."""
-    for stanza in text.split("\n\n"):
-        fields = {}
-        for line in stanza.splitlines():
-            if line[:1] in (" ", "\t") or ": " not in line:
-                continue
-            key, _, value = line.partition(": ")
-            fields.setdefault(key, value.strip())
-        if "Package" in fields:
-            yield fields["Package"], fields.get("Architecture"), fields.get("Version"), fields.get("Status")
+    for fields in dpkg_stanzas(text):
+        if fields.get("package"):
+            status = fields.get("status")
+            yield (fields["package"], fields.get("architecture"), fields.get("version"),
+                   " ".join(status.split()) if status is not None else None)
 
 
 def dpkg_log(text: str, zone, notes: set):
