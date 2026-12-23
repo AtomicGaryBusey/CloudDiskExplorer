@@ -6383,7 +6383,8 @@ says why. Each region gets a name:
 
 | Name | What it is |
 |---|---|
-| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer |
+| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer. Only a GPT copy whose CRC-32s hold says how long its entries are (over the usual 16 KiB is said); a damaged one gets no more than the usual array |
+| `unexplained: data in a GPT's unused entries`, `unexplained: data after the end of a GPT header` | Bytes no GPT keeps there, whatever its checksums say: a deleted entry's remains, or data put there |
 | NTFS backup boot sector of volume N | Just past an NTFS partition (extended Azure volumes) |
 | The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
 | Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |

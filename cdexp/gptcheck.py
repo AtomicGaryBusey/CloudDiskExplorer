@@ -24,6 +24,9 @@ from .partfix import MAX_GPT_TABLE
 SECTOR = 512
 SIGNATURE = b"EFI PART"
 PROTECTIVE = 0xEE
+HEADER = 92                     # bytes of a header; the rest of its sector is zero
+USUAL_ENTRIES = 128 * 128       # bytes of the entry array every partition tool writes
+MAX_ODD = 64                    # places in one array holding what no GPT keeps there, before the whole array is said
 
 
 @dataclass
@@ -84,7 +87,10 @@ def _table(disk, offset: int, sector: int, size: int) -> Table | None:
                               "can hold")
         return table
     table.entries = _read(disk, first * sector, count * entry_size)
-    if zlib.crc32(table.entries) != entries_crc:
+    if len(table.entries) < count * entry_size:         # what did not come is no entry, not half of one
+        table.problems.append("its entries could not be read whole")
+        table.entries = table.entries[:len(table.entries) // entry_size * entry_size]
+    elif zlib.crc32(table.entries) != entries_crc:
         table.problems.append("its entries fail their CRC-32")
     return table
 
@@ -130,10 +136,79 @@ def only_in_primary(checked: Checked) -> str:
         if other.items else ""
 
 
+def said(checked: Checked) -> str:
+    """Why the backup is read in the primary's place, where it is, and what only the primary lists."""
+    return (f"the primary GPT is damaged ({checked.reason}): read from the backup GPT at byte {checked.backup.offset}"
+            + only_in_primary(checked))
+
+
+def _tiles(disk, name: str, header: int | None, sector: int, entries_at: int, length: int, entry_size: int) -> list:
+    """(start, end, what) of one copy, by its header's sector and its entries: what no GPT keeps there (bytes past the
+    header's 92, an unused entry's, the end of an entry longer than 128 bytes) is unexplained, as data can be put
+    where no partition tool looks and the checksums made again."""
+    out = []
+    if header is not None:
+        rest = _read(disk, header + HEADER, sector - HEADER)
+        hidden = any(rest)
+        out.append((header, header + (HEADER if hidden else sector), name))
+        if hidden:
+            out.append((header + HEADER, header + sector, "unexplained: data after the end of a GPT header"))
+    data = _read(disk, entries_at, -(-length // sector) * sector)
+    odd = Capped(MAX_ODD)
+    for at in range(0, len(data), entry_size):
+        start = at if at >= length or not any(data[at:at + 16]) else at + 128
+        end = min(at + entry_size, len(data))
+        if any(data[start:end]):
+            if odd.items and odd.items[-1][1] == start:
+                odd.items[-1] = (odd.items[-1][0], end)
+            else:
+                odd.add((start, end))
+    if odd.dropped:                     # too many to place each: the whole array is what needs looking at
+        odd.items[:] = [(0, len(data))]
+    if length > USUAL_ENTRIES:
+        name += f" (an array of {length} bytes: the usual one is {USUAL_ENTRIES})"
+    position = 0
+    for start, end in odd.items:
+        out += [(entries_at + position, entries_at + start, name)] if start > position else []
+        out.append((entries_at + start, entries_at + end, "unexplained: data in a GPT's unused entries"))
+        position = end
+    if position < len(data):
+        out.append((entries_at + position, entries_at + len(data), name))
+    return out
+
+
+def areas(disk, checked: Checked, usable: int) -> list[tuple[int, int, str]]:
+    """Where the disk's GPT copies are, as (start, end, what), for check-disk. Only a copy that passes its checks says
+    how long its entries are; of one that does not, no more than the usual array is named, and of one with no header,
+    that only where it holds what the other copy's holds."""
+    sector = (checked.primary or checked.backup).sector
+    last = (usable // sector - 1) * sector
+    good = checked.backup or (checked.primary if not checked.primary.problems else None)
+    back = checked.backup or _table(disk, last, sector, usable)
+    if back is None and good is not None and good.alternate < usable // sector:
+        back = _table(disk, good.alternate * sector, sector, usable)
+    out = []
+    for name, table, header, usual in (("GPT header and partition entries", checked.primary, sector, 2 * sector),
+                                       ("backup GPT entries and header", back, last, last - USUAL_ENTRIES)):
+        if table is not None and not table.problems:
+            out += _tiles(disk, name, table.offset, sector, table.first_lba * sector, len(table.entries),
+                          table.entry_size)
+            continue
+        why = "; ".join(table.problems) if table is not None else \
+            f"no GPT header is at LBA {header // sector}"
+        same = good is not None and usual > 0 and _read(disk, usual, USUAL_ENTRIES) == good.entries[:USUAL_ENTRIES]
+        if usual > 0 and (table is not None or same):
+            out += _tiles(disk, f"{name} (damaged: {why})", header if table is not None else None, sector, usual,
+                          USUAL_ENTRIES, 128)
+    return out
+
+
 def partitions(table: Table) -> list[tuple[int, int, bytes, str]]:
     """(offset, size, type GUID's bytes, name) of each entry used, in the table's order: the entries dissect.volume
     lists (first LBA not 0), so a volume has the same number whichever copy it is read from."""
     out = []
+    if not table.entries:               # an array refused above, whose entry size may be 0
+        return out
     for at in range(0, len(table.entries), table.entry_size):
         raw = table.entries[at:at + 128]
         first, last = struct.unpack_from("<QQ", raw, 32)

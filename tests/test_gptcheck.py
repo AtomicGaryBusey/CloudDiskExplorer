@@ -135,7 +135,8 @@ def test_a_backup_from_an_earlier_partitioning_does_not_replace_what_is_there(tm
     image[:len(fat)] = fat
     (whole,) = _volumes(tmp_path, image)
     assert whole[:3] == ("0", 0, len(image))
-    assert "lists 3 partitions, and this is fat on the whole disk: most likely an earlier partitioning" in whole[3]
+    assert "a GPT lists 3 partitions, and this is fat on the whole disk: most likely an earlier partitioning; the " \
+        "primary GPT is damaged (no GPT header is at LBA 1): read from the backup GPT at byte 3071488" in whole[3]
 
 
 def test_a_hybrid_mbrs_own_partitions_keep_their_place(tmp_path):
@@ -179,3 +180,109 @@ def test_check_disk_names_a_damaged_gpt_and_a_4kn_one(tmp_path):
         assert "backup GPT entries and header" in kinds and not report["unexplained"], (sector, damaged)
         assert not any("stale" in kind for kind in kinds)
         assert any("damaged: no GPT header is at LBA 1" in kind for kind in kinds) == damaged
+
+
+def _sign(image, header, entries_at=None):
+    """Make a header's checksums again, as anyone who edits the table can."""
+    count, size = struct.unpack_from("<II", image, header + 80)
+    if entries_at is not None:
+        struct.pack_into("<I", image, header + 88, zlib.crc32(image[entries_at:entries_at + count * size]))
+    struct.pack_into("<I", image, header + 16, 0)
+    struct.pack_into("<I", image, header + 16, zlib.crc32(image[header:header + 92]))
+
+
+@pytest.mark.parametrize("field,value", [(84, 0), (84, 64), (84, 200), (80, 0), (80, 1 << 30), (72, 1 << 60)])
+@pytest.mark.parametrize("signed", [False, True])
+def test_an_impossible_primary_array_never_costs_the_backups_partitions(tmp_path, field, value, signed):
+    image = _gpt()
+    want = [v[:3] for v in _volumes(tmp_path, image)]
+    struct.pack_into("<Q" if field == 72 else "<I", image, 512 + field, value)
+    if signed:
+        _sign(image, 512)
+    found = _volumes(tmp_path, image)
+    assert [v[:3] for v in found] == want and "read from the backup GPT" in found[0][3]
+    assert "are not an array this disk can hold" in found[0][3]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_with_sector_0_gone_too_the_primarys_fault_and_its_own_entries_are_said(tmp_path, whole):
+    image = _gpt()
+    image[1024 + 33] ^= 2
+    image[:512] = bytes(512)
+    if whole:                                       # a file system on the whole disk: a swap area, clear of the GPT
+        image[4086:4096] = b"SWAPSPACE2"
+    found = _volumes(tmp_path, image)
+    assert len(found) == (1 if whole else 3)
+    assert "the primary GPT is damaged (its entries fail their CRC-32): read from the backup GPT at byte 3071488; the " \
+        "primary, as it is written, lists others, which are not in the backup: 313344+147456" in found[0][3]
+
+
+def test_a_damaged_gpt_with_nothing_to_replace_it_is_said(tmp_path):
+    image = _gpt()
+    image[:512], image[512 + 40], image[-512:] = bytes(512), 1, bytes(512)
+    (whole,) = _volumes(tmp_path, image)
+    assert "a GPT header at byte 512 fails its checks: its header fails its CRC-32; no backup GPT passes" in whole[3]
+
+
+def _survey(tmp_path, image) -> list:
+    from cdexp import diskcheck
+
+    opened = _open(tmp_path, image)
+    try:
+        return [(r.start, r.end, r.kind) for r in diskcheck.survey(opened)["unexplained"]]
+    finally:
+        opened.close()
+
+
+def test_check_disk_takes_no_size_from_a_copy_that_fails_its_checks(tmp_path):
+    """A primary whose header gives 2 MiB of entries does not make the 2 MiB after it "GPT partition entries"."""
+    image = _gpt(parts=[(0, 5000, 5400, "late")])
+    struct.pack_into("<I", image, 512 + 80, 16384)
+    image[100 * 512:101 * 512] = b"hidden" * 85 + b"!!"
+    assert _survey(tmp_path, image) == [(100 * 512, 101 * 512, "unexplained")]
+
+
+def test_check_disk_reports_what_a_gpt_does_not_keep(tmp_path):
+    """The same bytes with the checksums made again: an unused entry, past the header, and in a long array."""
+    image = _gpt()
+    for header, entries in ((512, 1024), (len(image) - 512, len(image) - 512 - 16384)):
+        image[entries + 20 * 128 + 60:entries + 21 * 128] = b"x" * 68
+        image[header + 100:header + 110] = b"x" * 10
+        _sign(image, header, entries)
+    assert not any("backup" in v[3] for v in _volumes(tmp_path, image))
+    unused, after = "unexplained: data in a GPT's unused entries", "unexplained: data after the end of a GPT header"
+    end = len(image) - 512
+    assert _survey(tmp_path, image) == [
+        (604, 1024, after), (1024 + 2560, 1024 + 2688, unused),
+        (end - 16384 + 2560, end - 16384 + 2688, unused), (end + 92, end + 512, after)]
+
+
+def test_check_disk_names_a_long_entry_array_and_a_filled_one(tmp_path):
+    from cdexp import diskcheck
+
+    image = _gpt(parts=[(0, 5000, 5400, "late")], slots=1024)
+    opened = _open(tmp_path, image)
+    kinds = {r.kind for r in diskcheck.survey(opened)["regions"]}
+    opened.close()
+    assert any("an array of 131072 bytes: the usual one is 16384" in kind for kind in kinds)
+    for slot in range(1, 1024, 2):                  # more places than are worth listing one by one
+        image[1024 + slot * 128 + 40] = 1
+    _sign(image, 512, 1024)
+    assert _survey(tmp_path, image) == [(1024, 1024 + 131072, "unexplained: data in a GPT's unused entries")]
+
+
+def test_check_disk_does_not_claim_the_end_of_a_disk_with_no_backup_there(tmp_path):
+    image = _gpt()
+    image[-33 * 512:] = b"\x37" + bytes(32 * 512) + b"\x37" * 511
+    assert [r[0] for r in _survey(tmp_path, image)] == [len(image) - 33 * 512, len(image) - 512]
+
+
+def test_a_partition_at_an_lba_no_disk_has_does_not_stop_check_disk(tmp_path):
+    from cdexp import cli
+
+    image = _gpt()
+    image[1024 + 128 * 5 + 32:1024 + 128 * 5 + 48] = struct.pack("<QQ", 1 << 62, (1 << 62) + 9)
+    _sign(image, 512, 1024)
+    assert _survey(tmp_path, image) == []
+    vols = disk.volumes(cli.open_any(str(tmp_path / "disk.img")))
+    assert [v.offset for v in vols][:2] == [100 * 512, 900 * 512]

@@ -49,6 +49,11 @@ class Volume:
         return self.placed_at if self.placed_at is not None else self.offset
 
 
+# The largest offset a file can seek to. A partition table can place a partition past it (a GPT's LBAs are 64 bits):
+# the seek raised OverflowError, so one such entry kept every volume of the disk from being listed.
+MAX_SEEK = (1 << 63) - 1
+
+
 class SubFile(io.RawIOBase):
     """A window onto a parent file object, so filesystems see offsets relative to their volume."""
 
@@ -75,6 +80,8 @@ class SubFile(io.RawIOBase):
         if n is None or n < 0:
             n = self.size - self._pos
         n = max(0, min(n, self.size - self._pos))
+        if self.offset + self._pos > MAX_SEEK:      # past any file's end: nothing, as a read past the end gives
+            return b""
         self.parent.seek(self.offset + self._pos)
         data = self.parent.read(n)
         self._pos += len(data)
@@ -90,6 +97,8 @@ class SubFile(io.RawIOBase):
         from .sparse import data_ranges
 
         start, end = max(0, offset), min(self.size, offset + length)
+        if self.offset + start > MAX_SEEK:
+            return []
         return [(at - self.offset, n) for at, n in data_ranges(self.parent, self.offset + start, end - start)]
 
 
@@ -701,16 +710,15 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         # dissect checks neither CRC of a GPT and never reads its second copy (gptcheck.py)
         sizes = (sector,) if getattr(disk, "logical_sector", None) else (512, 4096)
         copies = gptcheck.check(disk, sizes, usable)
-        said = f"the primary GPT is damaged ({copies.reason})"
         if copies.sector0 == "protective" and copies.backup is not None:
             partitions = _from_gpt(disk, copies.backup)
-            gpt_note = f"{said}: read from the backup GPT at byte {copies.backup.offset}" \
-                       + gptcheck.only_in_primary(copies)
+            gpt_note = gptcheck.said(copies)
         else:
             disk.seek(0)  # dissect reads from the current position
             partitions = Disk(disk, sector_size=sector).partitions
             if copies.sector0 == "protective" and copies.primary is not None and copies.primary.problems:
-                gpt_note = f"{said} and no backup GPT passes its checks: read as it is written"
+                gpt_note = f"the primary GPT is damaged ({copies.reason}) and no backup GPT passes its checks: " \
+                           "read as it is written"
     except Exception as exc:
         # A table dissect can't read whole (a BSD slice with no disklabel, a stray 0xEE entry, a looping EBR, a
         # GPT with an impossible entry array) must not hide the partitions the MBR does list, nor pass silently.
@@ -808,16 +816,19 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             if table:
                 # Sector 0 holds no partition table, but a whole GPT is on the disk: its first sectors were wiped or
                 # damaged, or the disk was partitioned once and is used whole now.
-                which = "the backup GPT" if copies.backup else "a GPT"
+                read = gptcheck.said(copies) if copies.backup else f"read from a GPT at byte {table.offset}"
                 use, listed = unread or _whole_disk_use(result), _from_gpt(disk, table)
                 if use is None and listed:
                     result.clear()
                     partitions = listed
-                    gpt_note = f"sector 0 holds no partition table: read from {which} at byte {table.offset}"
+                    gpt_note = f"sector 0 holds no partition table: {read}"
                 elif listed:
-                    result[0].description += (f" ({which} at byte {table.offset} lists {len(listed)} partitions, and "
-                                              f"this is {use}: most likely an earlier partitioning; at:OFFSET opens "
-                                              f"one, the first starts at byte {listed[0].offset})")
+                    result[0].description += (f" (a GPT lists {len(listed)} partitions, and this is {use}: most likely "
+                                              f"an earlier partitioning; {read}; at:OFFSET opens one, the first starts "
+                                              f"at byte {listed[0].offset})")
+            elif copies and copies.sector0 is None and copies.primary is not None:
+                result[0].description += (f" (a GPT header at byte {copies.primary.offset} fails its checks: "
+                                          f"{copies.reason}; no backup GPT passes them either, so neither is used)")
     if zipped:
         from .archive.tail import ZIP_LABEL
 

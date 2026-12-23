@@ -62,6 +62,7 @@ def _partitions(disk) -> list[tuple[int, int, str]]:
 def _outside(size: int, partitions: list[tuple[int, int, str]]) -> list[tuple[int, int]]:
     gaps, position = [], 0
     for start, end, _ in partitions:
+        start = min(start, size)
         if start > position:
             gaps.append((position, start))
         position = max(position, end)
@@ -113,6 +114,8 @@ def _written(disk, gaps: list[tuple[int, int]], allocated=None) -> list[tuple[in
 
 
 def _read(disk, start: int, end: int) -> bytes:
+    if start >= disk.size:      # a table can put a partition at any 64-bit LBA, which no file can seek to
+        return b""
     disk.seek(start)
     return disk.read(end - start)
 
@@ -128,19 +131,14 @@ def survey(disk) -> dict:
     partitions = _partitions(disk)
     first = partitions[0][0] if partitions else size - footer
     copies = gptcheck.check(disk, usable=size - footer)
-    table = copies.primary or copies.backup       # its sectors are 4096 bytes on a 4Kn disk
-    gpt = table is not None and copies.sector0 != "mbr"
+    gpt = (copies.primary or copies.backup) is not None and copies.sector0 != "mbr"
     known: list[tuple[int, int, str]] = [(0, SECTOR, "MBR (protective MBR on a GPT disk)" if gpt else "MBR")]
     if footer:
         known.append((size - footer, size, "VHD footer"))
     front = SECTOR
     if gpt:
-        # the header's sector and its entries': 34 and 33 sectors for the usual 128 entries, whichever copy is read
-        held = max(16384, len(table.entries)) + table.sector
-        front = held + table.sector
-        known.append((SECTOR, front, "GPT header and partition entries"
-                      + (f" (damaged: {copies.reason})" if copies.reason else "")))
-        known.append((size - footer - held, size - footer, "backup GPT entries and header"))
+        known += gptcheck.areas(disk, copies, size - footer)
+        front += gptcheck.USUAL_ENTRIES + (copies.primary or copies.backup).sector
     gap = (front, first)  # the boot loader area: only GRUB is expected there
     for start, end, label in partitions:
         boot = _read(disk, start, start + SECTOR)
