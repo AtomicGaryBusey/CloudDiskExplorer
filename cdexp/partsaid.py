@@ -163,7 +163,37 @@ def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped
             part.notes.append("in a second extended partition, which fdisk ignores")
     for part in left:                           # dissect.volume counts a second extended partition from the first
         part.notes.append("no entry of the table gives this place: read from what is not an extended boot record")
+    if sector == SECTOR and not getattr(disk, "logical_sector", None):
+        try_at = _in_4096(disk, entries, [e["start"] for e in out["entries"] if e["in"] == "MBR" and e["extended"]],
+                          usable)
+        if try_at:
+            notes.add("no known file system starts where this table puts a partition in 512-byte sectors; counted in "
+                      "4096-byte sectors one does: try " + ", ".join(f"at:{at}" for at in try_at))
     return wanted
+
+
+def _in_4096(disk, entries: list, extended: list[int], usable: int) -> list[int]:
+    """Where the table's own partitions start counted in 4096-byte sectors, if known file systems are there and none
+    is where they start in 512-byte ones: an image of a 4Kn disk, whose MBR says nothing of its sector size."""
+    starts = [e["start"] for e, kind in entries if e["in"] == "MBR" and kind and e["start"] and e["size"]]
+    here = {e["start"] for e, _ in entries}
+    if any(known_at(disk, start, usable) for start in here) or any(_record(disk, at, usable) for at in extended):
+        return []
+    found = [start * 8 for start in starts if start * 8 not in here and known_at(disk, start * 8, usable)]
+    for at in extended:
+        found += [at * 8 + first * 4096 for _, kind, first, count in _record(disk, at * 8, usable)
+                  if kind and kind not in parttable.EXTENDED and count
+                  and known_at(disk, at * 8 + first * 4096, usable)]
+    return found[:MAX_NOTES]
+
+
+def _record(disk, at: int, usable: int) -> list:
+    """The entries of a signed extended boot record at byte `at`, or none."""
+    if not 0 < at <= usable - SECTOR:
+        return []
+    disk.seek(at)
+    raw = disk.read(SECTOR)
+    return [e for e in parttable._mbr_entries(raw) if any(e)] if raw[510:512] == b"\x55\xaa" else []
 
 
 def _slices(disk, partitions, parts, wanted, sector, usable) -> list:

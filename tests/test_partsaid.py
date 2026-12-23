@@ -285,3 +285,21 @@ def test_a_gpts_bsd_partition_is_listed_with_its_label_and_without():
     assert [v[1:3] for v in found] == [(0, SECTORS), (40, 61), (2048, 4096), (7000, 101)]
     assert "partition table not readable: Invalid BSD disklabel magic" in found[0][3]
     assert found[2][3] == f"type={FREEBSD} bsd (no BSD disklabel in its second sector)"
+
+
+# --- 4096-byte sectors
+
+def _boot() -> bytes:
+    raw = bytearray(512)
+    raw[0:11], raw[510:512] = b"\xeb\x52\x90NTFS    ", b"\x55\xaa"
+    return bytes(raw)
+
+
+def test_an_mbr_that_counts_in_4096_byte_sectors_is_said_to():
+    sectors = {0: _record((0x07, 16, 32), (5, 256, 300)), 16 * 8: _boot(), 256 * 8: _record((0x83, 8, 16)),
+               264 * 8: _boot()}
+    found = _volumes(_image(sectors))
+    assert [v[:3] for v in found] == [("0", 16, 32)]
+    assert "counted in 4096-byte sectors one does: try at:65536, at:1081344" in found[0][3]
+    assert "4096-byte" not in _volumes(_image({**sectors, 16: _boot()}))[0][3]          # 512-byte sectors fit
+    assert "4096-byte" not in _volumes(_image({0: sectors[0]}))[0][3]                   # nothing at either
