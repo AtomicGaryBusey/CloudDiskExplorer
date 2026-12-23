@@ -4079,8 +4079,8 @@ read, whatever the file header says, and each chunk's header and records are che
   event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
   `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the later records of that one chunk are then
-  lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
+- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's other records are still
+  read, except those that use a template or a name the bad record holds, which may be its damaged part), or fewer records decoded than the chunk's record headers chain through,
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
@@ -4096,7 +4096,7 @@ over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's bl
 said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads
 each 64 KiB chunk whose header passes its checksum: a signature with a broken header is counted in a note as a
 fragment. The records are rows with `file` `(free space)`, `chunk` the chunk's volume offset, and `recovered` saying
-where it was carved from; a chunk partly written over fails its records' checksum and loses its later records, and
+where it was carved from; a chunk partly written over fails its records' checksum and loses the records written over, and
 the notes say so. It reads all of the free space: on the Data Leakage PC, 3,384 MiB in 174 s from a local image,
 giving 507 records in 11 chunks (System, Security, Setup and others, 2015-03-22 to 03-25).
 
