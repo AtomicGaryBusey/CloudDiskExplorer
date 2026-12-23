@@ -251,7 +251,8 @@ text) had these already. Left:
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
 - [x] (done 2026-12-21: the viewer offers it by the first bytes, inner.openable_as) Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
   command line's `inner:`. A content check (file-types) could offer it for any file.
-- [ ] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format.
+- [x] Tests (tests/test_archives.py and others) cover chosen pairs, not every pair of file system and format: since
+  2026-12-23 tests/test_inner_pairs.py covers every way a file system or an archive hands over bytes (but UFS2 with a ZIP).
 
 ## Platform test coverage
 
@@ -317,7 +318,8 @@ text) had these already. Left:
 
 - [x] **The disk list, a change lost:** done 2026-12-22 (private.changing), with the placements, the examiner's zones,
   the unlock keys and the lists of disks opened from a cloud.
-- [ ] **Google Cloud, one reader and two processes:** `gcp close` decides from the list whether another disk still uses
+- [x] **Google Cloud, one reader and two processes** (done 2026-12-23: gcp.readers_held; two computers in one project are
+  not covered): `gcp close` decides from the list whether another disk still uses
   the reader, then stops it, which takes a while: a `gcp open` in another process that attaches a disk to the same
   reader meanwhile loses its reader. Both would have to hold a lock for the whole command.
 - [x] **The extent table (`cdexp owner`), built twice at once:** done 2026-12-22: built under a lock; the second waits and
@@ -2017,8 +2019,8 @@ ReFS and UDF). ZFS is tracked above under Feature candidates (its own detailed e
   chains, block trees and directories itself (three dissect.qnxfs bugs, in the upstream table). (Done 2026-11-21:
   deleted files: QNX6's earlier snapshot, read under its other superblock when its checksum holds, and inodes marked
   `QNX6_FILE_DELETED` that no name reaches; QNX4's entries not in use that keep their names, BUSY ones left out as
-  dinit's /lost+found showed. Tested on edited copies: the images hold no deleted file. Not done: QNX6 directory
-  slots cleared with a name left (no name to tie to an inode), and QNX4's bitmap check of a deleted file's blocks.)
+  dinit's /lost+found showed. Tested on edited copies: the images hold no deleted file. Done 2026-12-23:
+  names left in cleared QNX6 slots, by name alone, and QNX4's bitmap check of a deleted file's blocks.)
   To check on a volume QNX wrote: what its rm leaves (a QNX4 slot's status and name, a QNX6 inode's status), from a
   QNX SDK or device image. Left: the Audi
   MMI 3G superblock layout (`qnx6_mmi_super_block`, mounted by Linux with `mmi_fs`) is not tried; a fixture from a
@@ -2031,7 +2033,7 @@ Mostly from-scratch and near-zero cloud/forensic hit rate; one-liners, no fixtur
 
 - ~~**CramFS**~~ (done 2026-11-01: cdexp's own reader, `cdexp/cramfs.py`, both byte orders and padded images, its
   CRC checked; research log 88. dissect.cramfs was tried first and set aside: see Upstream reports to consider.
-  Left: LZO/XZ/LZ4 blocks of patched kernels, direct block pointers.)
+  Direct block pointers and XZ blocks: done 2026-12-23, on made-up images. Left: LZO and LZ4 blocks of patched kernels.)
 - **JFS** — IBM; old AIX and Linux. From scratch.
 - **VxFS (Veritas)** — proprietary, enterprise Unix (HP-UX/Solaris/AIX); format only partly public. From scratch.
 - **GPFS / IBM Spectrum Scale** — HPC cluster filesystem, proprietary and complex; likely impractical.

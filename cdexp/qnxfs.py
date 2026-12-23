@@ -529,8 +529,7 @@ class QnxFS:
             else:
                 listing = [(n, c, False) for n, c in listing]
                 for name, cut in self._slots.pop(node.inum, []):
-                    if len(self._left) < MAX_ENTRIES:
-                        self._left.append((parent_path, name, cut))
+                    self._left += [(parent_path, name, cut)][:MAX_ENTRIES - len(self._left)]
             seen_names: set[str] = set()
             for name, child, slot_deleted in listing:
                 if name in (".", "..") or (name, slot_deleted) in seen_names:

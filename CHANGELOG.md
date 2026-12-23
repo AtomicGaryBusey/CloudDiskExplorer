@@ -5,6 +5,23 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Google Cloud: commands take turns (2026-12-23)
+
+- **Fixed:** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, in terminals and the GUI, so a
+  reader, its disk or the firewall rule is no longer deleted under another command that is opening a disk. A second
+  command says that it is waiting. Two computers in one project are not covered. Tested with a stand-in for Google
+  Cloud. Feature `gcp-readers-lock`.
+- **Fixed:** a reader whose `gcp close` was cut short is not shared by the next `gcp open`.
+
+### QNX and CramFS: deleted names, and more images read (2026-12-23)
+
+- **Fixed, can affect results:** a deleted QNX6 file's note said that its blocks are free when the bitmap did not cover
+  them; it now says that this is not known.
+- **Added:** a deleted QNX4 file says how many of its blocks are in use again, from `/.bitmap`. A name left in a cleared
+  QNX6 directory slot is listed as deleted, by name alone (feature `qnx-deleted-names`).
+- **Added:** CramFS images with direct block pointers, and blocks that are XZ streams, are read. Tried only on images the
+  tests make.
+
 ### check-image: a sample, and resuming it (2026-12-23)
 
 - **Added:** `check-image --sample PERCENT [--seed N]` checks the chunk checksums of a chosen share of an E01, Ex01 or
