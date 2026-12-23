@@ -1,5 +1,6 @@
 """Deleted FAT entries that name a cluster something else has: a live directory (moved there by a rename, or a new one
-in a removed directory's cluster), or another deleted file (one was written over the other). Found by comparing cdexp with macOS's own listing of random FAT volumes (2026-12-23).
+in a removed directory's cluster), or another deleted file (one was written over the other). Found by comparing cdexp
+with macOS's own listing of random FAT volumes (2026-12-23).
 The volumes are written here byte by byte, so what each cluster holds is known."""
 
 import json
@@ -121,8 +122,11 @@ def test_deleted_files_that_claim_the_same_clusters_are_marked(tmp_path):
         assert shared("/?NDER.TXT") == ("/?OLDER", "unknown")           # a deleted folder's "." is in its second cluster
         assert shared("/?INY.TXT") == ("/?ALF.TXT", "unknown")          # not read itself (a live file has its second)
         assert shared("/?LONE.TXT") == (None, (1, 0))
-        assert shared("/?EFORE.TXT") == shared("/?FTER.TXT") == (None, (1, 0))      # one file under two names
-        assert any(line.startswith("note: 4 deleted files name clusters that other deleted entries name too") for line in said)
+        # one file under two names, or two whose times are the same (a copy can keep them; anyone can write them): said
+        assert shared("/?EFORE.TXT") == ("/?FTER.TXT", "unknown") and shared("/?FTER.TXT") == ("/?EFORE.TXT", "unknown")
+        same = {p for (p, _), row in rows.items() if '"shared_same_time": true' in (row["ntfs"] or "")}
+        assert same == {"/?EFORE.TXT", "/?FTER.TXT"}
+        assert any(line.startswith("note: 6 deleted files name clusters that other deleted entries name too") for line in said)
     finally:
         disk.close()
 
@@ -132,6 +136,9 @@ def test_stat_and_cat_say_which_entry_claims_them_too(env, tmp_path, capsysbinar
     cli.main(["stat", image, "/?IRST.TXT"])
     out = capsysbinary.readouterr().out.decode()
     assert "clusters also claimed by" in out and "/?ECOND.TXT (deleted too: one was written over the other" in out
+    cli.main(["stat", image, "/?EFORE.TXT"])
+    out = capsysbinary.readouterr().out.decode()
+    assert "/?FTER.TXT (deleted too, with the same first cluster and time created: an earlier name of this file" in out
     cli.main(["cat", image, "/?IRST.TXT"])
     assert "still hold its own bytes is not known" in capsysbinary.readouterr().err.decode()
     cli.main(["cat", image, "/?LONE.TXT"])
@@ -143,14 +150,36 @@ def test_the_claims_found_shared_are_those_that_overlap(seed):
     r = random.Random(seed)
     for _ in range(200):
         claims = fatdeleted.Claims()
-        rows = [(r.randrange(30), r.randrange(1, 9), r.randrange(6), n if r.random() < .8 else None) for n in range(r.randrange(12))]
-        for first, count, who, key in rows:
-            claims.add(first, count, who, key, f"{first} {count} {who}")
-        found = dict(claims.shared())
-        for first, count, who, key in rows:
-            others = {f"{f} {c} {w}" for f, c, w, _ in rows if w != who and f < first + count and first < f + c}
-            if key is not None:
-                assert (key in found) == bool(others) and (not others or found[key] in others)
+        rows = [(ref, r.randrange(30), r.randrange(1, 9), r.randrange(3), r.random() < .8) for ref in range(r.randrange(12))]
+        for ref, first, count, made, mark in rows + rows[::2]:                   # the walk may meet an entry twice
+            claims.add(first, count, ref, made, f"{ref}", mark)
+        told = list(claims.shared())
+        found = {ref: (name, same) for ref, name, same in told}
+        assert len(told) == len(found)                                          # each is marked once
+        for ref, first, count, made, mark in rows:
+            over = {f"{q}": (f, m) == (first, made) for q, f, c, m, _ in rows if q != ref and f < first + count and first < f + c}
+            assert (ref in found) == (mark and bool(over))
+            if ref in found:
+                name, same = found[ref]
+                assert over[name] == same and (not same or all(over.values()))  # one surely another's is named first
+
+
+def test_many_entries_of_one_cluster_are_gone_through_once():
+    """100,000 entries of one cluster, each met three times: one mark each, by a pass over them, not each against each."""
+    claims = fatdeleted.Claims()
+    for ref in list(range(100_000)) * 3:
+        claims.add(5, 1, ref, 1, "x")
+    assert len(claims.rows) == 100_000
+    assert sum(1 for _ in claims.shared()) == 100_000
+
+
+def test_an_entry_of_an_unknown_geometry_claims_nothing():
+    """Its cluster number means nothing on this volume (fatdeleted.UNPLACED)."""
+    claims = fatdeleted.Claims()
+    entry = fatdeleted.Deleted.__new__(fatdeleted.Deleted)
+    entry.placed, entry.cluster = False, 5
+    entry.claim(claims, "/x", fatdeleted.READABLE)
+    assert not claims.rows
 
 
 def test_exfat_entries_are_marked_too(tmp_path):

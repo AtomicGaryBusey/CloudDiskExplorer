@@ -2895,8 +2895,12 @@ def reused_note(session, row) -> str | None:
 def _shared_said(state: dict) -> list[tuple[str, str]]:
     """stat's line for a deleted FAT or exFAT file whose clusters another deleted entry claims too (fatdeleted.Claims)."""
     other = state.get("shared_with")
-    return [("clusters also claimed by", f"{_printable(other)} (deleted too: one was written over the other, so these "
-                                         f"contents may be that one's)")] if other else []
+    if not other:
+        return []
+    why = "deleted too, with the same first cluster and time created: an earlier name of this file, or another file, " \
+          "whose contents these may be" if state.get("shared_same_time") else \
+          "deleted too: one was written over the other, so these contents may be that one's"
+    return [("clusters also claimed by", f"{_printable(other)} ({why})")]
 
 
 def _exif_fields(session, row, file_type: str | None = None, opened=None) -> list[tuple[str, str]]:

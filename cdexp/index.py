@@ -72,7 +72,8 @@ EXFAT_READER = "4"
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
 # is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
-# the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted entry claims too (`shared_with`).
+# the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted
+# entry claims too (`shared_with`).
 FAT_READER = "6"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
@@ -1149,17 +1150,20 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
 
 def _mark_shared(index: Index, claims, state: str, log) -> None:
     """Each deleted entry whose clusters another deleted entry claims too, marked `shared_with` that one's path in its
-    `state` (fat_deleted, exfat_deleted): its contents may be the other's."""
+    `state` (fat_deleted, exfat_deleted): its contents may be the other's. `shared_same_time`: the other has the same
+    first cluster and time created, so it may be this file under an earlier name."""
     marked = 0
-    for ref, other in claims.shared():
+    for ref, other, maybe_same in claims.shared():
         for row, extra in index.db.execute("SELECT id, ntfs FROM entries WHERE ref = ? AND deleted = 1", (ref,)).fetchall():
             details = json.loads(extra)
             details[state]["shared_with"] = other
+            if maybe_same:
+                details[state]["shared_same_time"] = True
             index.db.execute("UPDATE entries SET ntfs = ? WHERE id = ?", (json.dumps(details), row))
             marked += 1
     if marked:
         log(f"note: {marked} deleted files name clusters that other deleted entries name too (one was written over the "
-            f"other), so what is read of them may be another file's; stat says which")
+            f"other, or both are names of one file), so what is read of them may be another file's; stat says which")
 
 
 def _exfat_dir_state(fs, entry) -> dict:
@@ -1196,11 +1200,10 @@ def _exfat_claim(fs, entry, contents: str, claims, path: str) -> None:
     chain still gives, as far as they are free."""
     from .fatdeleted import READABLE
 
-    who = (entry.first_cluster, entry.btime)
     if contents == READABLE:
-        claims.add(entry.first_cluster, -(-entry.size // fs.cluster_size), who, entry.offset, path)
+        claims.add(entry.first_cluster, -(-entry.size // fs.cluster_size), entry.offset, entry.btime, path)
     elif entry.allocated and entry.size and fs.has_bitmap() and fs.is_free(entry.first_cluster):
-        claims.add(entry.first_cluster, 1, who, name=path)
+        claims.add(entry.first_cluster, 1, entry.offset, entry.btime, path, mark=False)
 
 
 def _exfat_deleted_state(fs, entry) -> dict:

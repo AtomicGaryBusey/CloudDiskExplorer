@@ -68,6 +68,8 @@ export interface Entry {
     contents: string;
     /** Another deleted entry that claims some of the same clusters: one was written over the other. */
     shared_with?: string;
+    /** That entry has the same first cluster and time created: it may be this file under an earlier name. */
+    shared_same_time?: boolean;
   };
   /** NTFS, a deleted file: how many of its clusters are in use again now, and what that says of its contents. */
   ntfs_recovery?: { clusters: number; in_use_now: number; contents: string } | null;
