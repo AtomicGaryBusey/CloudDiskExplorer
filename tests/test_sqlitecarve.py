@@ -1467,7 +1467,7 @@ def _without_rowid(tmp_path, body, rows, *then, name="a.db"):
     con.execute("PRAGMA secure_delete = OFF")
     con.execute(f"CREATE TABLE t ({body}) WITHOUT ROWID")
     con.execute("CREATE TABLE other (x TEXT, y INTEGER)")
-    con.execute("CREATE INDEX by_x ON other (x, y)")
+    con.execute("CREATE INDEX by_x ON other (x)")
     con.execute("INSERT INTO other VALUES ('indexed text', 77)")
     con.executemany(f"INSERT INTO t VALUES ({','.join('?' * len(rows[0]))})", rows)
     con.commit()
@@ -1515,7 +1515,7 @@ def test_rows_of_a_dropped_or_emptied_without_rowid_table(tmp_path):
     assert all("may be an entry of an index" in "; ".join(r.notes) for r in found)
     assert any("WITHOUT ROWID tables dropped since" in n and "'t'" in n for n in notes)
     found, _ = _without_rowid(tmp_path, body, rows, "DELETE FROM t", name="b.db")
-    assert {tuple(r.values.values()) for r in found} >= set(rows[1:]) and ("indexed text", 77) not in \
+    assert {tuple(r.values.values()) for r in found} >= set(rows[1:]) and ("indexed text", 1) not in \
         {tuple(r.values.values()) for r in found}
 
 
