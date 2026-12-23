@@ -28,6 +28,8 @@ BG_INODE_UNINIT = 0x1
 BG_BLOCK_UNINIT = 0x2
 RO_GDT_CSUM, RO_METADATA_CSUM = 0x10, 0x400
 INCOMPAT_FILETYPE, INCOMPAT_64BIT, INCOMPAT_META_BG = 0x2, 0x80, 0x10
+INCOMPAT_EXTENTS = 0x40
+RO_BIGALLOC = 0x200
 MAX_GROUPS = 1 << 20
 KEEP_DESC = 64                 # bytes of each group descriptor kept: every field read is in them
 MAX_INODES_SCANNED = 1 << 27      # inode slots read, at most (32 GiB of 256-byte inodes)
@@ -155,7 +157,8 @@ def inline_data(inode: dict) -> bytes | None:
     attribute in the inode's extra space), or a fast symlink's target. None when it has none."""
     mode, size = inode["mode"], inode["size"]
     if statmod.S_ISLNK(mode) and not inode["flags"] & (EXTENTS_FL | INLINE_DATA_FL) and 0 < size < 60:
-        return inode["i_block"][:size]
+        target = inode["i_block"][:size]
+        return target if b"\0" not in target else None       # Linux clears a deleted link's inode, and not its size
     if not inode["flags"] & INLINE_DATA_FL:
         return None
     data = inode["i_block"][:min(size, 60)]
@@ -207,6 +210,8 @@ def extents(inode: dict, read_block=None, notes: list | None = None) -> list[tup
     likewise). [] when the inode holds none (zeroed, inline, or a fast symlink)."""
     notes = notes if notes is not None else []
     mode = inode["mode"]
+    if statmod.S_ISLNK(mode) and not inode["flags"] & EXTENTS_FL and inode["size"] < 60:
+        return []                   # a fast symlink's: its target is no block map
     if inline_data(inode) is not None or not (statmod.S_ISREG(mode) or statmod.S_ISDIR(mode)
                                               or statmod.S_ISLNK(mode)):
         return []
@@ -251,6 +256,28 @@ def _extent_node(buf, read_block, level, found, notes, seen):
                 continue
             seen.add(child)
             _extent_node(read_block(child) or b"", read_block, level + 1, found, notes, seen)
+
+
+def listed_blocks(data: bytes, layout) -> list[tuple[int, int]]:
+    """(first block, count) of the blocks a leaf of an extent tree gives its file, or an indirect block does on a
+    volume without extents (one has no mark: every number in it must be a block of the volume); [] for any other."""
+    header = extent_header(data)
+    if header is not None:
+        found: list = []
+        if header[1] == 0:
+            _extent_node(data, None, 0, found, [], set())
+        return [(block, count) for _, block, count, _ in found]
+    if layout.incompat & INCOMPAT_EXTENTS:
+        return []
+    runs: list = []
+    for (n,) in struct.iter_unpack("<I", data[:len(data) - len(data) % 4]):
+        if n >= layout.block_count:
+            return []
+        if n and runs and runs[-1][0] + runs[-1][1] == n:
+            runs[-1][1] += 1
+        elif n:
+            runs.append([n, 1])
+    return [(start, count) for start, count in runs]
 
 
 def _block_map(inode, read_block, notes) -> list:
@@ -339,7 +366,7 @@ def dir_entries(block: bytes, inodes_count: int, filetype: bool = True, max_entr
             return None
         inode, rec_len, name_len, kind = struct.unpack_from("<IHBB", block, at)
         if not filetype:
-            name_len, kind = name_len | kind << 8, 0
+            kind = 0            # not a high byte of the name's length: Linux leaves in it what the block held
         if rec_len < 8 or rec_len % 4 or at + rec_len > size or 8 + name_len > rec_len or inode > inodes_count:
             return None
         if kind == 0xDE and inode == 0 and rec_len == 12 and name_len == 0:   # metadata_csum tail
@@ -362,7 +389,7 @@ def _slack(block, start, end, inodes_count, filetype, out):
     while at + 12 <= end and len(out) < 1 << 16:
         inode, rec_len, name_len, kind = struct.unpack_from("<IHBB", block, at)
         if not filetype:
-            name_len, kind = name_len | kind << 8, 0
+            kind = 0            # not a high byte of the name's length: Linux leaves in it what the block held
         name = bytes(block[at + 8:at + 8 + name_len])
         if (0 < inode <= inodes_count and rec_len >= 12 and rec_len % 4 == 0 and 0 < name_len
                 and at + 8 + name_len <= end and (not filetype or 1 <= kind <= 7)
@@ -394,6 +421,9 @@ class Layout:
         self.inodes_per_group = sb.s_inodes_per_group
         self.blocks_per_group = sb.s_blocks_per_group
         self.first_data_block = sb.s_first_data_block
+        # the blocks one bit of a block bitmap stands for: a cluster's, with bigalloc
+        self.per_bit = 1 << sb.s_log_cluster_size - sb.s_log_block_size if \
+            sb.s_feature_ro_compat & RO_BIGALLOC and 0 <= sb.s_log_cluster_size - sb.s_log_block_size <= 20 else 1
         self.inodes_count = sb.s_inodes_count
         self.block_count = fs.block_count
         self.incompat, self.ro_compat = sb.s_feature_incompat, sb.s_feature_ro_compat
@@ -526,6 +556,7 @@ class Layout:
         group, bit = divmod(block - self.first_data_block, self.blocks_per_group)
         if group >= len(self.groups):
             return None
+        bit //= self.per_bit
         bitmap = self._bitmap("block_bitmap", group)
         if bitmap is None:
             return False

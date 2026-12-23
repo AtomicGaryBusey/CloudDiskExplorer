@@ -267,7 +267,9 @@ def run_tasks(session, opts, log) -> Result:
                             "what the task file says, set by whoever wrote it")
         result.notes.extend(notes)
 
-    return _simple_result("tasks", TASK_COLUMNS, rows)
+    return _ops.with_clock(session, opts, log, _simple_result("tasks", TASK_COLUMNS, rows),
+                           ("last_run", "stored", "tree_written"), "the Task Scheduler", _ops.REGISTRY_ELSEWHERE,
+                           "registration_date and the triggers' times are the task's own text, as its author gave them")
 
 
 def run_srum(session, opts, log) -> Result:

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import struct
 
+from . import seeking
+
 HEAD = 8192                 # bytes read from the start of a file
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 
@@ -357,7 +359,7 @@ class _ReadFile:
         self._read, self._size, self._at = read, size, 0
 
     def seek(self, offset: int, whence: int = 0) -> int:
-        self._at = offset + (0 if whence == 0 else self._at if whence == 1 else self._size)
+        self._at = seeking.position(self._at, self._size, offset, whence)
         return self._at
 
     def tell(self) -> int:

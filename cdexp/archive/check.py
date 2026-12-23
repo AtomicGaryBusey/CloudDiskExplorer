@@ -7,7 +7,8 @@
   (gzip's CRC-32 and size, bzip2's block and stream CRCs, xz's check of each block). An xz stream made with
   --check=none, or a Zstandard frame without its content checksum, has no check of its data: "unchecked".
 - zip: the member's local header against its central directory entry (a name or size that differs is a sign of an
-  edited archive, or of a reader being shown something else).
+  edited archive, or of a reader being shown something else), and local headers of members the directory does not
+  list.
 - tar keeps no checksum of the data (only of each header, checked when it is listed).
 
 Every member's bytes are read once, so the whole archive is read (and, when remote, downloaded).
@@ -19,7 +20,7 @@ import time
 import zlib
 from typing import Iterator
 
-from . import ArchiveError, ArchiveFS
+from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS
 
 CHUNK = 1 << 20
 
@@ -101,6 +102,9 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
                 yield {"path": f"({wrapper} stream)", "status": "ok", "method": wrapper, "size": total,
                        "stored_crc": "", "read_crc": "",
                        "detail": f"{stream.members} stream(s); their own checks passed"}
+            if stream.trailing:         # a single file's are among fs.problems
+                yield {"path": "(archive)", "status": "bad", "method": "", "size": None, "stored_crc": "",
+                       "read_crc": "", "detail": f"{stream.trailing} bytes after the compressed data"}
         except ArchiveError as exc:
             yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": None, "stored_crc": "",
                    "read_crc": "", "detail": str(exc)}
@@ -144,7 +148,7 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             with fs.open(member) as stream:      # a RAR member's temporary file: closed once checked
                 crc, total = _crc_of(stream, member.size)
         except ArchiveError as exc:
-            if "wrong password" in str(exc):
+            if "wrong password" in str(exc) or UNDER_ENCRYPTION in str(exc):     # nothing found wrong with the data
                 yield {**row, "status": "unchecked", "detail": str(exc)}
             else:
                 hint = " (a wrong password, or damaged data)" if member.info.get("encrypted") else ""
@@ -194,3 +198,11 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             notes.append(local)
         row["detail"] = "; ".join(n for n in notes if n)
         yield row
+    if hasattr(fs, "unlisted"):         # zip: members only its local headers know of; zip and 7z: bytes after the end
+        try:
+            found = fs.unlisted()
+        except ArchiveError as exc:
+            found = [f"not looked through for members its directory does not list: {exc}"]
+        for text in found:
+            yield {"path": "(archive)", "status": "warning", "method": "", "size": None, "stored_crc": "",
+                   "read_crc": "", "detail": text}

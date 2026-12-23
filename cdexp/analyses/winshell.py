@@ -137,7 +137,7 @@ def _usb_volume_matcher(session, problems: list):
             try:
                 from .. import winsys
                 for finding in winsys.find_usb(session.volume, session.disk, session.index):
-                    devices = {d["serial"].upper(): d for d in finding.get("devices") or () if d.get("serial")}
+                    devices = {d["key"]: d for d in finding.get("devices") or ()}
                     for v in finding.get("volume_names") or ():
                         if v.get("volume_serial"):
                             usb_volumes.setdefault(v["volume_serial"], []).append((v, devices))
@@ -157,11 +157,14 @@ def _usb_volume_matcher(session, problems: list):
                 level = new
         for v, devices in usb_volumes.get(serial, ()):
             text = "EMDMgmt" + (f": label {v['label']!r}" if v.get("label") else "")
-            device = devices.get((v.get("device_serial") or "").upper())
+            device = devices.get(v.get("device_key"))
             if v.get("device_serial"):
                 name = device and (device.get("friendly_name") or " ".join(
                     x for x in (device.get("vendor"), device.get("product")) if x))
                 text += f"; device {v['device_serial']}" + (f" ({name})" if name else "")
+                if v.get("device_candidates"):
+                    text += (f" ({len(v['device_candidates']) + (v.get('device_candidates_more') or 0)} listed device(s) have this serial: which it was is not "
+                             f"known)")
                 text += f", paired by {v['paired_by']}" if v.get("paired_by") else ""
                 if mine:            # both said: a USB volume can carry any serial, the examined one's too
                     text += "; the volume examined has this serial too"
@@ -358,7 +361,9 @@ def run_jumplists(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("jumplists", JUMPLIST_COLUMNS, rows)
+    return _ops.with_clock(session, opts, log, _simple_result("jumplists", JUMPLIST_COLUMNS, rows), ("last_access",),
+                           "the jump list", "target_* times are left as the entry's shortcut holds them, with no note: "
+                                            "they are the target's, which another computer can have written")
 
 
 def run_shellbags(session, opts, log) -> Result:
@@ -422,4 +427,7 @@ def run_shellbags(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
+    return _ops.with_clock(session, opts, log, _simple_result("shellbags", SHELLBAG_COLUMNS, rows),
+                           ("key_written", "folder_written"), "the hive", _ops.REGISTRY_ELSEWHERE,
+                           "item_* times are left as the shell item holds them, with no note: they are the folder's, "
+                           "which another computer can have written")

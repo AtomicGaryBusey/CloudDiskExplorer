@@ -18,6 +18,8 @@ forever). The checked walk requires each child's level to be one less than its p
 level to be at most `MAX_LEVELS`, bb_numrecs to fit in the block, and no block to be visited twice
 in one walk; a violation raises dissect.xfs `Error`, which callers count per entry.
 
+Times: seconds are signed, and only version 3 inodes have a birth time (see `patch`).
+
 Directories: dissect reads an extent- or B+tree-format directory in file system blocks, but directory blocks are
 `sb_blocksize << sb_dirblklog` bytes (`mkfs.xfs -n size=`; Amazon Linux 2023 uses 16 KiB on 4 KiB blocks). With
 larger directory blocks it looks for a one-block directory's tail in the wrong place and lists nothing (`/etc` on
@@ -136,6 +138,17 @@ def patch() -> None:
             return
         yield from _directory_entries(self, xfs, c_xfs)
 
+    original_parse_ts = xfs._parse_ts
+
+    def _parse_ts(ts: int, is_bigtime: bool) -> int:
+        """The seconds of a time that is not a bigtime one are signed: dissect read 1969 as 2106."""
+        value = original_parse_ts(ts, is_bigtime)
+        return value if is_bigtime or not ts >> 63 else value - (1 << 32) * 1_000_000_000
+
+    crtime_ns = xfs.INode.crtime_ns.fget
+    xfs._parse_ts = _parse_ts
+    # inodes before version 3 have no birth time: there, dissect read the start of the data fork as one
+    xfs.INode.crtime_ns = property(lambda self: crtime_ns(self) if self.inode.di_version >= 3 else None)
     xfs.INode.iterdir = iterdir
     xfs.XFS.walk_large_tree = walk_large_tree
     xfs.XFS.walk_small_tree = walk_small_tree

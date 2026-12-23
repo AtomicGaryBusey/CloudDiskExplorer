@@ -26,11 +26,13 @@ import stat as statmod
 import struct
 from dataclasses import dataclass, field
 
-from .names import escape_component
+from . import bounded
+from .names import entry_name, escape_component
 
 SUPERBLOCK_AT = (0x10000, 0x2000)
 MAGICS = {b"ReIsErFs": "3.5", b"ReIsEr2Fs": "3.6", b"ReIsEr3Fs": "3.6 (journal on another device)"}
 ROOT = (1, 2)
+ROOT_PARENT = (0, 1)                # what the root directory's ".." names
 MAX_NODES = 2_000_000
 MAX_ITEMS = 20_000_000
 MAX_DEPTH = 64
@@ -64,6 +66,7 @@ class Entry:
     gid: int | None = None
     links: int | None = None
     deleted: bool = False
+    note: str | None = None        # what is damaged or odd in it
 
 
 def _ns(seconds: int | None) -> int | None:
@@ -122,7 +125,7 @@ class ReiserFS:
             raise ReiserError(f"the root block {sb['root_block']} is outside the volume ({sb['block_count']} blocks)")
         self.sb, self.block_size = sb, sb["block_size"]
         self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
@@ -210,26 +213,55 @@ class ReiserFS:
             if kind == TYPE_STAT:
                 stats.setdefault(obj, (v2, body))
             elif kind == TYPE_DIRECTORY:
-                dirs.setdefault(obj, []).extend(self._entries_of(body, count))
+                dirs.setdefault(obj, []).extend(
+                    self._entries_of(body, count, f"directory {dir_id}/{objectid}"))
             elif kind in (TYPE_INDIRECT, TYPE_DIRECT):
                 pieces = data.setdefault(obj, [])
                 if len(pieces) < MAX_FILE_RUNS:
                     pieces.append((offset, kind, body, where))
         return stats, dirs, data
 
-    @staticmethod
-    def _entries_of(body: bytes, count: int) -> list[tuple[bytes, tuple[int, int]]]:
-        """(name, the key (dir_id, objectid) it names) of each entry of a directory item."""
-        out, end = [], len(body)
-        count = min(count, len(body) // 16)
-        for i in range(count):
-            _hash, dir_id, objectid, location, state = struct.unpack_from("<IIIHH", body, 16 * i)
-            if not 16 * count <= location < end:
-                break
-            name = body[location:end].split(b"\0", 1)[0]
-            end = location
-            if state & 0x4 and name:            # DEH_Visible (bit 2): a live entry
-                out.append((name, (dir_id, objectid)))
+    def _entries_of(self, body: bytes, count: int, where: str | None = None):
+        """[(name, the key (dir_id, objectid) it names, what is odd of it or None)] of a directory item. Each entry says
+        where its name starts, and the name ends where the one before it starts. An entry whose place is damaged costs
+        only its own name, which is then in the next one's bytes: it is taken from there where they part (they are
+        padded with zeros), and is said to be in them where they do not. (The listing ended at the first such entry, so
+        two bytes changed hid every later name of the folder, unsaid.) `where`: names the directory in the notes; None
+        for the journal's copies and stale leaves, which give none."""
+        out = []
+        fits = len(body) // 16
+        if count > fits and where:
+            self.problems.append(f"{where}: an item of {count} entries has room for {fits}: only those are read")
+        count = min(count, fits)
+        heads = [struct.unpack_from("<IIIHH", body, 16 * i) for i in range(count)]
+        inside = [i for i in range(count) if 16 * count <= heads[i][3] < len(body)]
+        kept = bounded.in_order([-heads[i][3] for i in inside])
+        sound = {inside[n] for n in kept}
+        end, waiting = len(body), []
+        for i, (_hash, dir_id, objectid, location, state) in enumerate(heads):
+            hidden = None if state & 0x4 else ("it is marked as not visible (Linux does not show it, as it does an entry "
+                                               "whose rename was not finished)")        # DEH_Visible: bit 2
+            if i not in sound:
+                waiting.append(((dir_id, objectid), hidden))
+                continue
+            region, end = body[location:end], location
+            name = region.split(b"\0", 1)[0]
+            said = [hidden]
+            if waiting:
+                parts = [part for part in region.split(b"\0") if part]
+                apart = len(parts) == len(waiting) + 1
+                for n, (child, also) in enumerate(waiting):     # the names lie from the last entry's to the first's
+                    lost = "the place of its name is damaged"
+                    out.append((parts[-1 - n] if apart else b"", child, "; ".join(filter(None, [
+                        f"{lost}: this is the name found there" if apart else
+                        f"{lost}: its name is among the bytes of the next entry's", also]))))
+                if not apart:
+                    name = region.rstrip(b"\0").replace(b"\0", b" ")
+                    said.append(f"its name holds that of {len(waiting)} entry(ies) before it, whose place is damaged")
+                waiting = []
+            out.append((name, (dir_id, objectid), "; ".join(filter(None, said)) or None))
+        out += [(b"", child, "; ".join(filter(None, ["the place of its name is damaged: the name is not known", also])))
+                for child, also in waiting]
         return out
 
     @staticmethod
@@ -252,17 +284,30 @@ class ReiserFS:
         root = self._stat(*stats[ROOT]) if ROOT in stats else {}
         self.root_entry.mtime, self.root_entry.ctime = _ns(root.get("mtime")), _ns(root.get("ctime"))
         self.root_entry.atime, self.root_entry.attributes = _ns(root.get("atime")), root.get("mode")
-        stack, walked = [("/", ROOT)], {ROOT}
+        paths = bounded.Paths()
+        shared: dict = {}                    # what the names of one object share: its runs and link, built once
+        stack, walked = [("/", ROOT, ROOT_PARENT)], {}
         while stack:
-            path, obj = stack.pop()
-            if obj not in dirs and obj != ROOT:
+            path, obj, parent = stack.pop()
+            if obj in walked:
+                self.problems.append(f"{path}: the same folder as {walked[obj]}: its names are listed there only")
                 continue
-            for name, child in dirs.get(obj, []):
-                if name in (b".", b".."):
+            walked[obj] = path
+            named: set[str] = set()
+            for name, child, odd in dirs.get(obj, []):
+                if name == b"." and child == obj or name == b".." and child == parent:
                     continue
-                text = escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
-                                        .decode("utf-8", "backslashreplace"))
+                text, dots = entry_name(name.decode("utf-8", "backslashreplace"))
+                notes = [odd, dots if name or not odd else None]
+                if text in named and name:
+                    notes.append("another entry of this folder has the same name")
+                named.add(text)
                 child_path = f"/{text}" if path == "/" else f"{path}/{text}"
+                if not paths.take(child_path):
+                    continue
+                note = "; ".join(filter(None, notes)) or None
+                if note:
+                    self.problems.append(f"{child_path}: {note}")
                 info = self._stat(*stats[child]) if child in stats else {}
                 mode = info.get("mode")
                 kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
@@ -270,21 +315,26 @@ class ReiserFS:
                 entry = Entry(child_path, text, kind, 0 if kind == "dir" else info.get("size", 0),
                               child[0] << 32 | child[1], mtime=_ns(info.get("mtime")), ctime=_ns(info.get("ctime")),
                               atime=_ns(info.get("atime")), attributes=mode, uid=info.get("uid"),
-                              gid=info.get("gid"), links=info.get("links"))
+                              gid=info.get("gid"), links=info.get("links"), note=note)
                 if child not in stats:
                     self.problems.append(f"{child_path}: its stat data was not found in the tree")
                 if kind in ("file", "symlink"):
-                    entry.runs = self._runs(child, entry.size)
-                if kind == "symlink":
-                    try:
-                        entry.link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
-                    except ReiserError as exc:
-                        self.problems.append(f"{child_path}: link target not read: {exc}")
+                    if child not in shared:
+                        link = None
+                        if kind == "symlink":
+                            try:
+                                link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                            except ReiserError as exc:
+                                self.problems.append(f"{child_path}: link target not read: {exc}")
+                        shared[child] = self._runs(child, entry.size), link
+                    entry.runs, entry.link = shared[child]
                 out.append(entry)
                 self._by_ref[entry.ref] = entry
-                if kind == "dir" and child not in walked:
-                    walked.add(child)
-                    stack.append((child_path, child))
+                if kind == "dir":
+                    # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
+                    stack.insert(0 if note else len(stack), (child_path, child, obj))
+        for said in paths.notes():
+            self.problems.always(said)
         self._entries = out
         return out
 
@@ -426,7 +476,11 @@ class ReiserFS:
         the name and folder a directory entry there gave it, and the data its items there name."""
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
-        stats, _, _ = self._gather()
+        noted, self.problems = self.problems, []        # entries() has said what is wrong in the live tree
+        try:
+            stats, _, _ = self._gather()
+        finally:
+            self.problems = noted
         found: dict = {}            # obj -> (trans, v2, body, journal block, real block)
         named: dict = {}            # obj -> (trans, parent obj, name)
         items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
@@ -453,8 +507,8 @@ class ReiserFS:
                     if obj not in found or trans > found[obj][0]:
                         found[obj] = (trans, v2, body, where, real)
                 elif kind == TYPE_DIRECTORY:
-                    for name, child in self._entries_of(body, count):
-                        if child not in stats and name not in (b".", b"..") and (
+                    for name, child, _odd in self._entries_of(body, count):
+                        if child not in stats and name not in (b"", b".", b"..") and (
                                 child not in named or trans > named[child][0]):
                             named[child] = (trans, obj, name)
                 elif kind in (TYPE_INDIRECT, TYPE_DIRECT) and obj not in stats:

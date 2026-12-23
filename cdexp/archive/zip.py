@@ -20,7 +20,7 @@ import stat
 import struct
 import zlib
 
-from . import ArchiveError, ArchiveFS, Member, dos_time, filetime
+from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS, Member, _visible, dos_time, filetime
 from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz, zstd
 
 EOCD = b"PK\x05\x06"
@@ -32,6 +32,7 @@ HOSTS = {0: "MS-DOS (FAT)", 1: "Amiga", 2: "OpenVMS", 3: "Unix", 6: "OS/2 (HPFS)
 
 PROBES = 16   # end-record candidates whose directory is looked for outside the tail already read
 PIECE = 4 << 20   # central directory bytes read at a time
+UNLISTED_NAMED = 20     # members outside the central directory named one by one (check-archive); the others counted
 ENCRYPTED_DIRECTORY_MAX = 1 << 30   # an encrypted central directory is decrypted whole: no larger than this
 
 
@@ -97,8 +98,13 @@ def find_end(fh) -> tuple[int, bytes] | None:
             if cd_offset == 0xFFFFFFFF or entries == 0xFFFF or cd_size == 0xFFFFFFFF:
                 if _zip64_directory_found(fh, start + at, signature_at, probes):
                     return start + at, tail[at:]
-                continue
+                if cd_size == 0xFFFFFFFF:
+                    continue                # else 65,535 members exactly, or an offset not known (see ZipFS)
             if signature_at(start + at - cd_size, b"PK\x01\x02"):
+                return start + at, tail[at:]
+            # a Zip64 record in between although the values fit here (bsdtar's zip:zip64 option)
+            if start + at >= 20 and tail[max(0, at - 20):at].startswith(b"PK\x06\x07") and \
+                    _zip64_directory_found(fh, start + at, signature_at, probes):
                 return start + at, tail[at:]
 
 
@@ -145,13 +151,22 @@ class ZipFS(ArchiveFS):
             raise ArchiveError("no zip central directory (end record not found): a truncated or damaged zip")
         self.end_offset, record = end
         disk, cd_disk, _, self.count, self.cd_size, cd_offset, comment_length = struct.unpack_from("<HHHHIIH", record, 4)
-        self.comment = record[22:22 + comment_length].decode("cp437") or None
+        self.comment_length = comment_length
+        self.comment = _name(record[22:22 + comment_length], 0, None)[0] or None
         self.zip64 = False
-        if self.count == 0xFFFF or cd_offset == 0xFFFFFFFF or self.cd_size == 0xFFFFFFFF:
-            fh.seek(self.end_offset - 20)
-            locator = fh.read(20)
-            if locator[:4] != b"PK\x06\x07":
+        full = cd_offset == 0xFFFFFFFF or self.cd_size == 0xFFFFFFFF
+        fh.seek(max(0, self.end_offset - 20))
+        locator = fh.read(20)
+        located = self.end_offset >= 20 and locator[:4] == b"PK\x06\x07"
+        if full and not located:
+            if self.cd_size == 0xFFFFFFFF:
                 raise ArchiveError("Zip64 values without a Zip64 locator")
+            cd_offset = self.end_offset - self.cd_size      # `zip -fz` to a pipe: no Zip64 record, yet this offset
+        if located and not full and self.count != 0xFFFF:
+            # values that fit, and a locator all the same: a Zip64 record, or a member's comment that reads like one
+            fh.seek(max(0, self.end_offset - self.cd_size))
+            located = self.cd_size > 0 and fh.read(4) != b"PK\x01\x02"
+        if located:
             z64_disk, z64 = struct.unpack_from("<IQ", locator, 4)
             if self.disk_starts and z64_disk < len(self.disk_starts):
                 z64 += self.disk_starts[z64_disk]
@@ -309,7 +324,7 @@ class ZipFS(ArchiveFS):
             if how:
                 info["note"] = how
             if comment:
-                info["comment"] = comment.decode("utf-8" if flags & 0x800 else "cp437", "replace")
+                info["comment"] = _visible(_name(comment, flags, fields.get(0x6375))[0])
             if flags & 1:
                 strength = ""
                 if method == 99 and 0x9901 in fields and len(fields[0x9901]) >= 7:
@@ -347,11 +362,10 @@ class ZipFS(ArchiveFS):
             # writer's local clock, with no zone, and was taken for UTC)
             basis = "MS-DOS time: the writer's local clock, no zone recorded (shown as if UTC)"
             if 0x5855 in fields and len(fields[0x5855]) >= 8:     # Info-ZIP's old Unix field: access, then modified
-                accessed, modified = struct.unpack_from("<II", fields[0x5855], 0)
-                m.mtime, m.atime = modified * 1_000_000_000, accessed * 1_000_000_000
+                m.atime, m.mtime = (_unix_time(fields[0x5855], at, date) for at in (0, 4))
                 basis = "UTC (the Info-ZIP Unix extra field, 0x5855)"
             if 0x5455 in fields and len(fields[0x5455]) >= 5 and fields[0x5455][0] & 1:
-                m.mtime = struct.unpack_from("<i", fields[0x5455], 1)[0] * 1_000_000_000
+                m.mtime = _unix_time(fields[0x5455], 1, date)
                 basis = "UTC (the extended timestamp extra field, 0x5455)"
             if 0x000A in fields:
                 times = _ntfs_times(fields[0x000A])
@@ -369,6 +383,9 @@ class ZipFS(ArchiveFS):
 
     def _data_offset(self, member: Member) -> int:
         offset = member.info["offset"]
+        if offset < 0:          # the front of the archive is missing, or the end record's offsets are wrong
+            raise ArchiveError(f"the data of {member.stored!r} starts {-offset} bytes before the archive does: the "
+                               f"archive's beginning is missing")
         self.fh.seek(offset)
         head = self.fh.read(30)
         if head[:4] != b"PK\x03\x04":
@@ -387,6 +404,69 @@ class ZipFS(ArchiveFS):
         if differences and not getattr(self, "masked_locals", False):
             member.info["local_mismatch"] = "the local header differs from the central directory: " + ", ".join(differences)
         return offset + 30 + nlen + elen
+
+    def unlisted(self) -> list[str]:
+        """Members with a local header that the central directory does not list, in words, and what follows the end
+        record. A tool that reads a zip from its start (bsdtar from a pipe, a streaming unzipper) shows such members;
+        one that goes by the directory, as cdexp and unzip do, does not. Reads each listed member's local header and
+        all of the archive that belongs to none: for check-archive, which reads all of it anyway."""
+        if self.split or self.disk_starts or getattr(self, "masked_locals", False):
+            return []           # offsets go by part, or the local headers are masked
+        taken = []
+        for m in self.members():
+            offset = m.info["offset"]
+            self.fh.seek(max(0, offset))
+            head = self.fh.read(30)
+            if offset >= 0 and len(head) == 30 and head[:4] == b"PK\x03\x04":
+                taken.append((offset, offset + 30 + sum(struct.unpack_from("<HH", head, 26)) + m.info["packed"]))
+        found, more, at = [], 0, 0
+        for start, end in sorted(taken) + [(self.cd_offset, self.cd_offset)]:
+            for name, offset in self._local_headers(at, start):
+                if len(found) < UNLISTED_NAMED:
+                    found.append(f"a local header at offset {offset} for {name!r}, which the central directory does not "
+                                 f"list: tools that read a zip from its start show this member")
+                else:
+                    more += 1
+            at = max(at, end)
+        if more:
+            found.append(f"{more} more local headers of members the central directory does not list")
+        self.fh.seek(self.end_offset + 22 + self.comment_length)
+        after = self.fh.read(0x10000)       # find_end looks no further back than this
+        if after.strip(b"\0"):              # zeros fill up the last block of a zip bsdtar writes to a pipe
+            found.append(f"{len(after)} bytes after the end of the archive")
+        return found
+
+    def _local_headers(self, at: int, end: int):
+        """(name, offset) of each local header in [at, end), passing over the data of those that give its size."""
+        base, data = at, b""
+        while at + 30 <= end:
+            # a whole header with its name, or all there is: read once however many signatures stand in it
+            if at + 30 + 0xFFFF > base + len(data) and base + len(data) < end or at > base + len(data):
+                self.fh.seek(at)
+                base, data = at, self.fh.read(min(PIECE, end - at))
+                if len(data) < min(PIECE, end - at):
+                    end = base + len(data)
+            hit = data.find(b"PK\x03\x04", at - base)
+            if hit < 0:
+                at = max(at + 1, base + len(data) - 3)      # a signature may lie across two pieces
+                continue
+            at = base + hit
+            head = data[hit:hit + 30]
+            if len(head) < 30 or at + 30 + 0xFFFF > base + len(data) < end:
+                if at == base:
+                    return
+                data = b""                                  # too near the piece's end: read again from here
+                continue
+            need, flags, method = struct.unpack_from("<HHH", head, 4)
+            packed, _, length, extra = struct.unpack_from("<IIHH", head, 18)
+            # the signature alone may be a constant in a self-extractor's program
+            if need & 0xFF <= 63 and method in METHODS and length and at + 30 + length + extra <= end:
+                yield _name(data[hit + 30:hit + 30 + length], flags, None)[0], at
+                following = at + 30 + length + extra + (0 if flags & 8 or packed == 0xFFFFFFFF else packed)
+                if following <= end:
+                    at = following
+                    continue
+            at += 4
 
     def _decrypted(self, member: Member, start: int):
         """(plaintext stream, the compression method under the encryption) of an encrypted member."""
@@ -418,6 +498,12 @@ class ZipFS(ArchiveFS):
         stream, _ = self._decrypted(member, self._data_offset(member))
         return (True, "the WinZip AES authentication code matches") if stream.authentic() else \
             (False, "the WinZip AES authentication code does not match (altered, or a wrong password)")
+
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        info = member.info
+        if info.get("split") or info.get("encrypted") or info["_method"] not in (0, 8, 12, 93, 95):    # as _open's
+            return []
+        return [(self._data_offset(member), info["packed"])]        # its local header is read, not its data
 
     def _open(self, member: Member, external: bool = True):
         """`external`: False refuses a method only bsdtar or 7-Zip read (listing does not run them)."""
@@ -452,7 +538,7 @@ class ZipFS(ArchiveFS):
             skip = 4 + props_size
             return Decompressed(source, start + skip, packed - skip, lzma_raw([lzma1_filter(props)]), size=member.size)
         if source is not self.fh:
-            raise ArchiveError(f"{member.info.get('method')} under encryption is not decompressed by cdexp itself")
+            raise ArchiveError(f"{member.info.get('method')} {UNDER_ENCRYPTION}")
         if not external:
             raise ArchiveError(f"{member.info.get('method')} is not decompressed by cdexp itself")
         return self._external(member, start)
@@ -528,6 +614,15 @@ def _extras(extra: bytes) -> dict[int, bytes]:
     return fields
 
 
+def _unix_time(data: bytes, at: int, dos_date: int) -> int:
+    """A 32-bit Unix time from an extra field, in ns. It is signed, but writers put times after January 2038 in it too:
+    one that would be before 1970 is that when the member's MS-DOS date says 2038 or later (as unzip reads it)."""
+    value, = struct.unpack_from("<i", data, at)
+    if value < 0 and dos_date >> 9 >= 2038 - 1980:
+        value += 1 << 32
+    return value * 1_000_000_000
+
+
 def _ntfs_times(data: bytes):
     at = 4
     while at + 4 <= len(data):
@@ -540,6 +635,8 @@ def _ntfs_times(data: bytes):
 
 
 def _name(raw: bytes, flags: int, unicode_extra: bytes | None) -> tuple[str, str | None]:
+    """A name's or a comment's text, and a note on it. `unicode_extra`: its Info-ZIP Unicode field (0x7075, 0x6375),
+    good only while its CRC-32 is that of the bytes it stands for."""
     if unicode_extra and len(unicode_extra) > 5 and unicode_extra[0] == 1:
         import zlib
 
