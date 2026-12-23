@@ -10,6 +10,7 @@ from .. import private
 from .. import rawread
 from collections import Counter
 from pathlib import Path
+import functools
 import io
 import json
 import re
@@ -348,6 +349,11 @@ def run_fat_orphans(session, opts, log) -> Result:
     return result
 
 
+MAX_LOGFILE = 128 << 20         # $LogFile read for what recycled folders held; the usual one is 64 MiB or less
+MAX_FOLDER_SLACK = 4 << 20      # of one recycled folder's index, looked at for names it once held
+MAX_SLACK_READ = 64 << 20       # and of all of them
+
+
 def run_recycle_bin(session, opts, log) -> Result:
     """The Recycle Bin's records (recyclebin.py): every INFO2 and $I file the index has, live or deleted, with what
     each says was deleted, where from and when, and whether the item itself is still beside it."""
@@ -485,7 +491,8 @@ def run_recycle_bin(session, opts, log) -> Result:
                     capped = True
                     continue
                 key = (record.parent[0], name)
-                if record.attributes & journal.DIRECTORY and (key in bin_folders or
+                if record.attributes & journal.DIRECTORY and paths._live_seq(record.parent[0]) in (
+                        None, record.parent[1]) and (key in bin_folders or
                                                               len(in_bin) + len(bin_folders) < 2 * _ops.MAX_BIN_NAMES):
                     bin_folders[key] = tuple(record.ref)
                 if not record.reason & 0x200 and len(in_bin) < _ops.MAX_BIN_NAMES:
@@ -525,7 +532,11 @@ def run_recycle_bin(session, opts, log) -> Result:
         return (here[0]["ref"], name.lower()) if here else None
 
     followed: dict | None = None    # key -> binfolders.Folder, every recycled folder the journal names
-    logged: list | None = None      # $LogFile's operations
+    unfollowed: set = set()         # those past binfolders.MAX_FOLDERS
+    logged: dict | None = None      # what $LogFile shows taken out of folders (binfolders.taken_out)
+    log_unread = [""]               # why it was not read
+    held_once: dict = {}            # once_held's answers
+    slack_left = [MAX_SLACK_READ]   # bytes of index it may still read
 
     def folder_in_journal(key):
         """What the change journal shows of a recycled folder's files (binfolders.Folder), None where it does not name
@@ -539,7 +550,16 @@ def run_recycle_bin(session, opts, log) -> Result:
             return None
         from .. import journal
 
+        # the folders a record of the bin names, only: when each was recycled, None where that is not read here
         times: dict = {}
+
+        def names(where, when=None):
+            key = key_of(where) if where else None
+            if key in bin_folders and key not in unfollowed:
+                if key in times or len(times) < binfolders.MAX_FOLDERS:
+                    times[key] = when if when is not None else times.get(key)
+                else:
+                    unfollowed.add(key)
         again = recyclebin.Reader(lambda row: files.stream(session.volume, session.disk, row))
         for row in candidates:
             try:
@@ -552,9 +572,14 @@ def run_recycle_bin(session, opts, log) -> Result:
             except Exception:           # said where its own row is read
                 continue
             for item in items:
-                where = recyclebin.contents_name(item, row["path"])
-                if where and key_of(where) in bin_folders:
-                    times[key_of(where)] = item.deleted_ns
+                names(recyclebin.contents_name(item, row["path"]), item.deleted_ns)
+        for path, _, _ in () if getattr(opts, "path", None) else shadow_records():
+            if recyclebin.I_NAME.match(path):
+                folder, name = path.rsplit("/", 1)
+                names(f"{folder}/$R{name[2:]}")
+        if unfollowed:
+            journal_notes.append(f"folder_was_empty: the files of the first {binfolders.MAX_FOLDERS} recycled folders are "
+                                 f"followed in the change journal; for {len(unfollowed)} more it says it cannot be told")
         paths = journal.Paths(getattr(session.volume, "fs", None), dict(index.db.execute(
             "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL")))
 
@@ -563,7 +588,8 @@ def run_recycle_bin(session, opts, log) -> Result:
                 paths.learn(record)
                 yield record
         log("reading the change journal for what recycled folders held")
-        wanted = {ref: binfolders.Folder(k, k[1], times.get(k)) for k, ref in bin_folders.items()}
+        room = binfolders.Room(binfolders.MAX_CHILDREN)
+        wanted = {bin_folders[k]: binfolders.Folder(k, k[1], when, room=room) for k, when in times.items()}
         try:
             binfolders.follow(records(), wanted, lambda parent: paths.directory(tuple(parent)) == journal.DELETED_FOLDER)
         except Exception:               # cut short: what was not read could change every answer
@@ -577,32 +603,44 @@ def run_recycle_bin(session, opts, log) -> Result:
         if logged is None:
             from .. import logfile
 
-            logged = []
+            logged = {}
             try:
                 fs = session.volume.fs
                 log("reading $LogFile for what recycled folders held")
-                logged = logfile.operations(logfile.read(fs.mft.get("$LogFile").open().read()), fs.cluster_size,
-                                            fs._record_size)
+                # read to a limit, not to the size the disk states; a log cut short has no newest records
+                data = fs.mft.get("$LogFile").open().read(MAX_LOGFILE + 1)
+                if len(data) > MAX_LOGFILE:
+                    raise ValueError(f"it is larger than {MAX_LOGFILE >> 20} MiB")
+                logged = binfolders.taken_out(logfile.operations(logfile.read(data), fs.cluster_size, fs._record_size))
             except Exception as exc:
-                journal_notes.append(f"$LogFile could not be read for what recycled folders held: "
-                                     f"{cli._printable(str(exc))[:200]}")
-        return binfolders.in_logfile(logged, segment, name)
+                log_unread[0] = cli._printable(str(exc))[:200] or type(exc).__name__
+                journal_notes.append(f"$LogFile was not read for what recycled folders held: {log_unread[0]}")
+        return logged.get((segment, name), [])
 
-    def once_held(row) -> list[str]:
-        """Names a folder still on the volume, or its MFT record, held at some time: its index's slack, and deleted
-        files whose record still names it as their folder. Neither says when they left it."""
+    def once_held(row) -> tuple[list[str], bool]:
+        """(names a folder still on the volume, or its MFT record, held at some time: its index's slack, and deleted
+        files whose record still names it as their folder; whether a limit left some). Neither says when they left it."""
+        if row["id"] not in held_once:
+            held_once[row["id"]] = _once_held(row)
+        return held_once[row["id"]]
+
+    def _once_held(row) -> tuple[list[str], bool]:
         names = [r[0] for r in index.db.execute(
             "SELECT name FROM entries WHERE parent_path = ? AND deleted = 1 ORDER BY name LIMIT 100", (row["path"],))]
+        more = len(names) == 100
         if session.volume.fs_type == "ntfs" and not row["deleted"]:
             from .. import indexslack
 
+            limit = indexslack.Limit(min(MAX_FOLDER_SLACK, slack_left[0]), 1000)
             try:
                 sequence = session.volume.fs.mft.get(row["ref"]).header.SequenceNumber
-                names += [hit.name for hit in indexslack.scan_directory(session.volume.fs, row["ref"])[:1000]
+                names += [hit.name for hit in indexslack.scan_directory(session.volume.fs, row["ref"], limit=limit)
                           if hit.parent_seq == sequence and hit.namespace != 2]
             except Exception:
                 pass                    # an index that cannot be read shows nothing: nothing is said of it
-        return list(dict.fromkeys(names))
+            slack_left[0] -= limit.read
+            more = more or limit.stopped
+        return list(dict.fromkeys(names)), more
 
     def was_empty(item, contents, kind) -> str | None:
         """Whether a recycled folder was empty when it was deleted, and on what basis: "no: ...", "yes: ..." or "cannot
@@ -641,17 +679,22 @@ def run_recycle_bin(session, opts, log) -> Result:
                 why.append(basis)
             else:
                 why.append("the change journal could not be read" if journal_failed[0] else
+                           f"its files were not followed in the change journal, being past the first "
+                           f"{binfolders.MAX_FOLDERS} recycled folders" if key in unfollowed else
                            "the change journal does not have the folder in the bin")
             segment = bin_folders[key][0] if key in bin_folders else row["ref"] if row is not None else None
             names = in_logfile(segment, key[1]) if key and segment is not None else []
             if names:
                 return ("no: $LogFile has " + binfolders.said_names(names) + " taken out of it after it was given its "
                         "name in the bin, and not added after")
-            why.append("$LogFile shows nothing taken out of it after")
-        names = once_held(row) if row is not None else []
+            why.append(f"$LogFile was not read: {log_unread[0]}" if log_unread[0] else
+                       "$LogFile shows nothing taken out of it after")
+        names, more = once_held(row) if row is not None else ([], False)
         if names:
             why.append(f"it held {binfolders.said_names(names)} at some time (deleted files' records that name it as their "
                        f"folder, or its index's slack), before or after it was deleted")
+        if more:
+            why.append("not all of the names in its index's slack, or of deleted files' records, were looked at")
         return "cannot be told: " + "; ".join(why)
 
     def names_outside(contents, original: str | None = None) -> tuple[list | None, str | None]:
@@ -790,6 +833,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             return "not on the volume; in shadow copy " + ", ".join(copies) + " (read it with -v LABEL@vssN)"
         return "not on the volume"
 
+    @functools.cache
     def shadow_records() -> list:
         """(path, [labels], the first copy's MFT) of Recycle Bin records in shadow copies that the volume no longer
         has (the cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1); read later, one at

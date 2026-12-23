@@ -24,9 +24,9 @@ def i_file(path, second) -> bytes:
     return struct.pack("<QQQI", 2, 5, filetime, len(path) + 1) + (path + "\0").encode("utf-16-le")
 
 
-def run(monkeypatch, records, bin_files=None, held=None, folders=((31, 0),), sizes=None, **given):
+def run(monkeypatch, records, bin_files=None, held=None, folders=((31, 0),), sizes=None, header=(1, 1), **given):
     """The journal's rows over `records`, in a volume whose bin has these record files {name: bytes, or an exception}."""
-    live = [(30, DOCS), (31, BIN), (11, "/$Extend"), (28, "/$Extend/$Deleted")]
+    live = [(30, DOCS), (31, BIN), (33, "/$Recycle.Bin"), (11, "/$Extend"), (28, "/$Extend/$Deleted")]
     rows = [{"path": f"{BIN}/{name.lstrip('-')}", "name": name.lstrip("-"), "size": (sizes or {}).get(name, len(data) if data else 0),
              "deleted": name.startswith("-"), "_data": data} for name, data in (bin_files or {}).items()]
 
@@ -45,9 +45,12 @@ def run(monkeypatch, records, bin_files=None, held=None, folders=((31, 0),), siz
         return iter([row["_data"]])
     monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
     monkeypatch.setattr(files, "stream", stream)
-    header = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=1, Flags=1))
+
+    def get(at):
+        sequence, flags = header if at == 31 else (1, 1)
+        return types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=sequence, Flags=flags))
     session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
-        mft=types.SimpleNamespace(get=lambda at: header))), disk=None,
+        mft=types.SimpleNamespace(get=get))), disk=None,
         index=types.SimpleNamespace(db=types.SimpleNamespace(execute=execute)))
     opts = types.SimpleNamespace(**{**dict(rules=None, ref=None, name=None, reason=None, since=None, until=None,
                                            summary=False, lifecycles=False, under=None), **given})
@@ -200,8 +203,30 @@ def test_a_bin_folder_the_index_cannot_place_is_said(monkeypatch):
     assert "the index does not have that folder's own record" in near(monkeypatch, folders=())[0]["recycled"]
     rows, _ = run(monkeypatch, [rec(DELETE | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 90)], folders=())
     assert "does not have that folder" in rows[0]["recycled"] and "does not have the move" not in rows[0]["recycled"]
-    # a deleted folder's sequence number now is not the one its records have: its segment alone is compared
-    assert near(monkeypatch, renamed=True, folders=((31, 1),))[0]["recycled"] is None
+
+
+@pytest.mark.parametrize("header,sequence,said", [
+    ((2, 0), 1, None), ((1, 0), 1, None),               # freed: its number is one more than its records', or the same
+    ((1, 0), 0xFFFF, None),                             # and 1 comes after 0xFFFF
+    ((5, 0), 1, "the journal has no rename to its name there"),         # another folder's, long before
+    ((2, 1), 1, "may belong to another folder that had the same MFT segment"),      # another file's now: not known
+    ((None, 0), 1, "may belong to another folder that had the same MFT segment"),
+], ids=["one more", "same", "wrapped", "earlier folder", "reused", "unreadable"])
+def test_a_deleted_bin_folders_sequence_comes_from_its_mft_record(monkeypatch, header, sequence, said):
+    """Review, 2026-12-23: any folder that had a deleted bin folder's segment counted as it, and hid the row."""
+    there = (31, sequence)
+    records = [rec(DELETE | CLOSE, (40, 1), docs, "plan.txt", 60), rec(NEW | CLOSE, (88, 1), there, "$RAAAAAA.txt", 62)]
+    rows, _ = run(monkeypatch, records, {"$IAAAAAA.txt": i_file("C:\\Users\\a\\Documents\\plan.txt", 0)},
+                  folders=((31, 1),), header=header)
+    row = next(r for r in rows if r["file"] == "40-1")["recycled"]
+    assert row is None if said is None else row.startswith("perhaps") and said in row
+
+
+def test_a_rename_perhaps_of_another_folder_is_not_called_missing(monkeypatch):
+    rows, _ = run(monkeypatch, [rec(CREATE | CLOSE, binned, (33, 1), BIN.rsplit("/", 1)[1], 0, journal.DIRECTORY),
+                                rec(NEW | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 1),
+                                rec(DELETE | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 90)], folders=((31, 1),), header=(2, 1))
+    assert "may belong to another folder" in rows[-1]["recycled"] and "does not have the move" not in rows[-1]["recycled"]
 
 
 def test_records_of_one_path_past_those_looked_at_are_said(monkeypatch):

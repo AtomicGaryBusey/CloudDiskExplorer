@@ -88,14 +88,32 @@ def test_a_journal_that_begins_after_the_move_can_say_no_but_not_yes():
     assert empty is None and "does not have its move" in basis
 
 
-def test_a_hard_link_or_too_many_files_leave_it_untold(monkeypatch):
+def test_a_hard_link_leaves_it_untold():
     empty, basis = told([*MOVE, child(LINK | CLOSE), *PURGE])
     assert empty is None and "hard link" in basis
     assert told([*MOVE, child(LINK | CLOSE), child(DELETE | CLOSE, "b", (61, 1)), *PURGE])[0] is False
-    monkeypatch.setattr(binfolders, "MAX_CHILDREN", 1)
-    many = [child(CREATE, f"n{n}", (60 + n, 1)) for n in range(3)]
-    empty, basis = told([*MOVE, *many, *PURGE])
-    assert empty is None and "more files came and went" in basis
+
+
+def test_files_past_the_limit_on_all_folders_leave_it_untold():
+    """Review, 2026-12-23: the limit was one for each folder, with none for all. And a file that came into the folder but
+    was not kept must not count, when it leaves, as one that was in it."""
+    other = (51, 3)
+
+    def two(limit, records):
+        room = binfolders.Room(limit)
+        folders = {FOLDER: binfolders.Folder((71, WANTED.lower()), WANTED.lower(), None, room=room),
+                   other: binfolders.Folder((71, "$rbbbbbb"), "$rbbbbbb", None, room=room)}
+        binfolders.follow(records, folders)
+        return folders[FOLDER].said(False), folders[other].said(False)
+    moves = [*MOVE, rec(NEW | CLOSE, other, (71, 1), "$RBBBBBB", 10)]
+    purge = [*PURGE, rec(DELETE | CLOSE, other, (71, 1), "$RBBBBBB", 90)]
+    comes = [child(CREATE, "n1", (60, 1)), child(CREATE, "n2", (61, 1), parent=other)]
+    leaves = [child(DELETE | CLOSE, "n2", (61, 1), parent=other)]
+    assert [e for e, _ in two(2, [*moves, *comes, *leaves, *purge])] == [True, True]
+    (one, _), (more, basis) = two(1, [*moves, *comes, *leaves, *purge])
+    assert one is True and more is None and "more files came and went" in basis
+    empty, basis = two(1, [*moves, *(child(DELETE | CLOSE, f"o{n}", (62 + n, 1)) for n in range(3)), *purge])[0]
+    assert empty is False and "has at least 1 file(s)" in basis
 
 
 def test_windows_10_deletes_by_a_rename_into_extend_deleted():
@@ -109,24 +127,48 @@ def op(redo, record, parent=None, name="", namespace=1):
     return logfile.Operation(1, 1, redo, "", record=record, parent=parent, name=name, namespace=namespace)
 
 
-def test_logfile_names_what_was_taken_out_after_the_move():
-    into = op("AddIndexEntryAllocation", 50, 71, WANTED)
-    out = op("DeleteIndexEntryRoot", 60, 50, "a.txt")
-    short = op("DeleteIndexEntryRoot", 60, 50, "A~1.TXT", 2)
-    added = op("AddIndexEntryRoot", 60, 50, "a.txt")
-    names = lambda *ops_: binfolders.in_logfile(ops_, 50, WANTED.lower())       # noqa: E731
-    assert names(into, short, out) == ["a.txt"]
-    assert names(out, into) == names(out) == names(into, added, out) == []
-    assert names(into, op("DeleteIndexEntryRoot", 60, 51, "a.txt")) == []
-    assert names(into, op("DeallocateFileRecordSegment", 50), out) == []        # the segment is another file's after
-    assert names(into, out, into) == []
+KEY = (50, WANTED.lower())
+INTO = op("AddIndexEntryAllocation", 50, 71, WANTED)
+OUT, ADDED = op("DeleteIndexEntryRoot", 60, 50, "a.txt"), op("AddIndexEntryRoot", 60, 50, "a.txt")
+
+
+@pytest.mark.parametrize("operations,names", [
+    ([INTO, op("DeleteIndexEntryRoot", 60, 50, "A~1.TXT", 2), OUT], ["a.txt"]),
+    ([INTO, OUT, OUT], ["a.txt"]),
+    ([OUT, INTO], None), ([OUT], None), ([INTO, ADDED, OUT], None),
+    ([INTO, op("DeleteIndexEntryRoot", 60, 51, "a.txt")], None),
+    ([INTO, op("DeallocateFileRecordSegment", 50), OUT], None),             # the segment is another file's after
+    ([INTO, OUT, ADDED], None),                                             # moved within the index: still in it
+    ([INTO, OUT, INTO], ["a.txt"]),                                         # the folder's entry again, not a new move
+    ([INTO, OUT, op("DeleteIndexEntryAllocation", 50, 71, WANTED), INTO], None),
+    ([INTO, op("DeleteIndexEntryAllocation", 50, 71, WANTED), op("AddIndexEntryRoot", 50, 80, "work"), OUT], None),
+], ids=["taken out", "twice", "before", "no move", "added after", "another folder", "freed", "entry moved", "listed twice",
+        "moved again", "moved out"])
+def test_logfile_names_what_was_taken_out_after_the_move(operations, names):
+    assert binfolders.taken_out(operations).get(KEY) == names
+
+
+def test_logfile_is_gone_over_once_for_all_folders_and_within_a_limit():
+    """Review, 2026-12-23: one pass was made for each bin record, whose number whoever writes the disk chooses."""
+    passes = []
+
+    def operations():
+        passes.append(1)
+        for n in range(50):
+            yield op("AddIndexEntryAllocation", 100 + n, 71, f"$R{n:06}")
+            yield op("DeleteIndexEntryRoot", 1000 + n, 100 + n, f"f{n}")
+    found = binfolders.taken_out(operations())
+    assert len(found) == 50 and found[149, "$r000049"] == ["f49"] and passes == [1]
+    assert len(binfolders.taken_out(operations(), binfolders.Room(20))) == 10
+    # a file that came in past the limit does not count as one that was in it
+    assert binfolders.taken_out([INTO, ADDED, OUT], binfolders.Room(1)) == {}
 
 
 def i_file(path, size):
     return struct.pack("<QQQI", 2, size, (T + 10 + 11644473600) * 10_000_000, len(path) + 1) + (path + "\0").encode("utf-16-le")
 
 
-def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), fs_type="ntfs", slack=(), notes=None):
+def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), fs_type="ntfs", slack=(), notes=None, log_bytes=b""):
     """The one row for a folder recycled as $RAAAAAA, from an index with `extra` rows beside its $I file."""
     data = i_file("C:\\work", size)
     rows = [("/", None, "", "dir", 0, 5, 0), ("/$Recycle.Bin", "/", "$Recycle.Bin", "dir", 0, 70, 0),
@@ -139,7 +181,7 @@ def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), f
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([data]))
     monkeypatch.setattr(logfile, "read", lambda data: None)
     monkeypatch.setattr(logfile, "operations", lambda *a: list(operations))
-    monkeypatch.setattr(indexslack, "scan_directory", lambda fs, ref, *a: list(slack))
+    monkeypatch.setattr(indexslack, "scan_directory", slack if callable(slack) else lambda fs, ref, limit: list(slack))
     reads = []
 
     def read(volume, disk, log, counts):
@@ -148,9 +190,10 @@ def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), f
             raise OSError("no journal")
         return iter(records)
     monkeypatch.setattr(journal, "read", read)
-    header = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=3),
-                                   open=lambda: types.SimpleNamespace(read=lambda: b""))
-    fs = types.SimpleNamespace(cluster_size=4096, _record_size=1024, mft=types.SimpleNamespace(get=lambda at: header))
+    def get(at):
+        return types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=3 if at == 50 else 1, Flags=1),
+                                     open=lambda: types.SimpleNamespace(read=lambda n=-1: log_bytes[:n] if n >= 0 else log_bytes))
+    fs = types.SimpleNamespace(cluster_size=4096, _record_size=1024, mft=types.SimpleNamespace(get=get))
     session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None, volume=types.SimpleNamespace(
         fs_type=fs_type, label="0", fs=fs))
     result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
@@ -211,6 +254,85 @@ def test_where_nothing_tells_it_says_so_with_what_there_is(tmp_path, monkeypatch
     # FAT has no journal and no $LogFile: not named
     said = listed(tmp_path, monkeypatch, None, extra=[LIVE], fs_type="fat")[0]["folder_was_empty"]
     assert said.startswith("cannot be told:") and "journal" not in said and "$LogFile" not in said
+
+
+def test_logfile_past_its_limit_is_not_read_and_the_row_says_so(tmp_path, monkeypatch):
+    from cdexp.analyses import recovery
+
+    monkeypatch.setattr(recovery, "MAX_LOGFILE", 1 << 20)
+    out = [INTO, OUT]
+    notes = []
+    assert "$LogFile has a.txt" in listed(tmp_path, monkeypatch, PURGE, operations=out,
+                                          log_bytes=bytes(1 << 20))[0]["folder_was_empty"]
+    said = listed(tmp_path, monkeypatch, PURGE, operations=out, log_bytes=bytes((1 << 20) + 1),
+                  notes=notes)[0]["folder_was_empty"]
+    assert said.startswith("cannot be told") and "$LogFile was not read: it is larger than 1 MiB" in said
+    assert "shows nothing" not in said and any(n.startswith("$LogFile was not read") for n in notes)
+
+
+def test_folders_past_the_limit_are_not_followed_and_the_row_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(binfolders, "MAX_FOLDERS", 0)
+    notes = []
+    said = listed(tmp_path, monkeypatch, [*MOVE, *PURGE], notes=notes)[0]["folder_was_empty"]
+    assert said.startswith("cannot be told") and "being past the first 0 recycled folders" in said
+    assert any("for 1 more it says it cannot be told" in n for n in notes)
+
+
+def test_only_folders_a_bin_record_names_are_followed(tmp_path, monkeypatch):
+    seen = []
+    real = binfolders.follow
+    monkeypatch.setattr(binfolders, "follow", lambda records, wanted, gone: seen.append(set(wanted)) or real(records, wanted, gone))
+    others = [rec(NEW | CLOSE, (200 + n, 1), (71, 1), f"$RX{n}", 5, journal.DIRECTORY) for n in range(5)]
+    listed(tmp_path, monkeypatch, [*others, *MOVE, *PURGE])
+    assert seen == [{FOLDER}]
+
+
+def test_a_folder_of_an_earlier_folder_of_the_bins_segment_is_not_the_item(tmp_path, monkeypatch):
+    stray = [rec(NEW | CLOSE, (66, 1), (71, 9), WANTED, 95, journal.DIRECTORY)]
+    assert listed(tmp_path, monkeypatch, [*MOVE, *PURGE, *stray])[0]["folder_was_empty"].startswith("yes")
+
+
+def test_the_index_slack_is_looked_at_within_limits(tmp_path, monkeypatch):
+    limits = []
+
+    def scan(fs, ref, limit):
+        limits.append((limit.bytes, limit.hits))
+        limit.stopped, limit.read = True, 7
+        return []
+    said = listed(tmp_path, monkeypatch, [], extra=[LIVE], slack=scan)[0]["folder_was_empty"]
+    assert limits == [(4 << 20, 1000)] and "not all of the names in its index's slack" in said
+
+
+def test_a_scan_of_a_directory_stops_at_its_limits():
+    """The bytes are not read past the limit, and the hits kept are no more than it says."""
+    def entry(n, parent=50):
+        name = f"file{n:03}"
+        time_ = (T + 11644473600) * 10_000_000
+        key = struct.pack("<QQQQQQQIIBB", parent | 3 << 48, *[time_] * 4, 8, 5, 0, 0, len(name), 1) + name.encode("utf-16-le")
+        return (struct.pack("<QHHI", 60 + n | 1 << 48, 16 + len(key) + 7 & ~7, len(key), 0) + key).ljust(16 + len(key) + 7 & ~7, b"\0")
+    block = (bytes(0x40) + b"".join(entry(n) for n in range(20))).ljust(4096, b"\0")
+    asked = []
+
+    class Stream:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self, n=-1):
+            asked.append(n)
+            return self.data if n < 0 else self.data[:n]
+    streams = {"INDEX_ALLOCATION": block * 8, "INDEX_ROOT": struct.pack("<III", 0, 0, 4096) + bytes(4), "BITMAP": b"\0"}
+    record = types.SimpleNamespace(open=lambda name, kind: Stream(streams[kind.name]))
+    fs = types.SimpleNamespace(cluster_size=4096, mft=types.SimpleNamespace(get=lambda at: record))
+    every = indexslack.scan_directory(fs, 50)
+    assert len(every) == 20 and every[0].copies == 8
+    asked.clear()
+    limit = indexslack.Limit(2 * 4096, 1000)
+    hits = indexslack.scan_directory(fs, 50, limit=limit)
+    assert (len(hits), hits[0].copies, limit.stopped, limit.read) == (20, 2, True, 8192) and asked[0] == 8193
+    limit = indexslack.Limit(1 << 20, 5)
+    assert len(indexslack.scan_directory(fs, 50, limit=limit)) == 5 and limit.stopped
+    limit = indexslack.Limit(8 * 4096, 20)
+    assert len(indexslack.scan_directory(fs, 50, limit=limit)) == 20 and not limit.stopped
 
 
 def test_a_record_file_is_read_no_further_than_its_kinds_limit():

@@ -35,17 +35,20 @@ def same_path(windows_path: str | None) -> str:
 
 
 class Moves:
-    """`load`: () -> the index rows of the volume's Recycle Bin record files; `folders`: () -> (ID, path, sequence or
-    None) of each folder that can hold a bin's items; `read`: a row -> its bytes, within bounds (recyclebin.Reader). The
+    """`load`: () -> the index rows of the volume's Recycle Bin record files; `folders`: () -> (segment, path, the
+    sequences it can have, or None) of each folder that can hold a bin's items; `read`: a row -> its bytes, within
+    bounds (recyclebin.Reader). The
     files are read once, and only when a listed record needs them."""
 
     def __init__(self, load, folders, read, item_of, show):
         self._load, self._list_folders, self._bytes, self._item_of, self._show = load, folders, read, item_of, show
-        self._folders: dict | None = None       # a bin folder's ID in the journal -> [(its path, sequence or None)]
+        self._folders: dict | None = None       # a bin folder's segment -> [(its path, its sequences or None)]
         self._placed: set = set()               # the paths in it, any case
         # By the item's whole path in the bin, never by its name alone: anyone can give a file elsewhere on the volume
         # the name of one in the bin, which hid a real move (a review of 2026-12-23)
         self._renamed = Distinct(MAX_NAMES)     # paths in a bin that files were given by a rename
+        # and those in a folder of such a segment that may be another one, before or after the bin's
+        self._maybe = Distinct(MAX_NAMES)
         self._made = Distinct(MAX_NAMES)        # and those files were made under: .values, path -> the file
         self._items: dict | None = None         # an item's path in the bin, any case -> (record file, Item, live?)
         # (the path it had, when it was recycled in units of NEAR_SECONDS) -> [(record file, Item, its path in the bin,
@@ -57,26 +60,22 @@ class Moves:
         """The first pass over the journal, every record."""
         if not record.reason & (0x100 | 0x2000) or not record.name or not ITEM.fullmatch(record.name):
             return
-        for folder, sequence in self._bin_folders().get(self._id(record.parent), ()):
-            if sequence is not None and sequence != record.parent[1]:       # an earlier folder of the same segment
+        for folder, sequences in self._bin_folders().get(record.parent[0], ()):
+            if sequences is not None and record.parent[1] not in sequences:     # another folder of the same segment
                 continue
             path = f"{folder}/{record.name}".casefold()
             if record.reason & 0x2000:              # RENAME_NEW_NAME
-                self._renamed.add(path)
-            elif self._made.add(path) and self._made.values[path] is None:         # FILE_CREATE, its first
+                (self._maybe if sequences is None else self._renamed).add(path)
+            elif sequences is not None and self._made.add(path) and self._made.values[path] is None:     # FILE_CREATE
                 self._made.values[path] = self._show(tuple(record.ref))
-
-    def _id(self, ref) -> tuple:
-        ref = tuple(ref)
-        return ref if ref in self._bin_folders() else ref[:1]
 
     def _bin_folders(self) -> dict:
         """The folders of the volume's bins: only names given in them are an item's."""
         if self._folders is None:
             self._folders = {}
             try:
-                for at, path, sequence in self._list_folders():
-                    self._folders.setdefault(tuple(at), []).append((path, sequence))
+                for segment, path, sequences in self._list_folders():
+                    self._folders.setdefault(segment, []).append((path, sequences))
                     self._placed.add(path.casefold())
             except Exception as exc:            # each item of an unplaced folder then says so in its row
                 self.notes.append(f"recycled: the Recycle Bin's folders could not be looked up in the index: "
@@ -92,7 +91,10 @@ class Moves:
         path = where.casefold()
         if path in self._renamed.values:
             return None
-        if self._renamed.dropped:
+        if path in self._maybe.values:
+            return (f"the journal has a rename to its name there, {cli._printable(where)}, which may belong to another "
+                    f"folder that had the same MFT segment")
+        if self._renamed.dropped or self._maybe.dropped:
             return (f"whether the journal has a rename to its name there, {cli._printable(where)}, cannot be told: it has "
                     f"more than {self._renamed.limit} names in the bin, and those past them were not kept")
         if not self._is_placed(path):
@@ -181,9 +183,8 @@ class Moves:
     def _no_origin(self, item) -> str:
         if item.casefold() in self._renamed.values:
             return "the journal has a rename to its name in the bin, but not where from, or that was not kept"
-        if self._renamed.dropped or not self._is_placed(item):
-            return self._no_rename(item) or ""
-        return "the journal does not have the move"
+        known = not self._renamed.dropped and not self._maybe.dropped and item.casefold() not in self._maybe.values
+        return "the journal does not have the move" if known and self._is_placed(item) else self._no_rename(item) or ""
 
     def _near(self, record, path) -> str | None:
         if record.time is None:

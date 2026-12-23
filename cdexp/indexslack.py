@@ -100,20 +100,33 @@ def carve(block: bytes, start: int, end: int, segment: int, segments: int = 1 <<
         pos = block.find(needle, pos + 1, end)
 
 
-def scan_directory(fs, segment: int, segments: int = 1 << 48) -> list[Hit]:
+class Limit:
+    """How much of a directory's index a scan reads (`bytes`) and how many hits it keeps; `stopped`: it left some."""
+
+    def __init__(self, bytes: int, hits: int):
+        self.bytes, self.hits, self.read, self.stopped = bytes, hits, 0, False
+
+
+def scan_directory(fs, segment: int, segments: int = 1 << 48, limit: Limit | None = None) -> list[Hit]:
     """The Hits in one directory's $I30 slack (allocated blocks past their used length, and blocks the
-    index bitmap marks free), one per distinct entry (`copies` counts repeats)."""
+    index bitmap marks free), one per distinct entry (`copies` counts repeats).
+    With `limit`, only as far as it lets."""
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
     record = fs.mft.get(segment)
     try:
-        allocation = record.open("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ALLOCATION).read()
+        allocation = record.open("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ALLOCATION).read(-1 if limit is None else limit.bytes + 1)
     except Exception:
         return []  # small directories keep everything in $INDEX_ROOT: no blocks, no slack
+    if limit is not None:
+        limit.stopped = len(allocation) > limit.bytes
+        allocation = allocation[:limit.bytes]
+        limit.read = len(allocation)
     root = record.open("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ROOT).read(16)
     block_size = struct.unpack_from("<I", root, 8)[0] or 4096
     try:
-        bitmap = record.open("$I30", ATTRIBUTE_TYPE_CODE.BITMAP).read()
+        bitmap = record.open("$I30", ATTRIBUTE_TYPE_CODE.BITMAP).read(
+            -1 if limit is None else limit.bytes // 512 // 8 + 1)       # a bit for a block, of 512 bytes at least
     except Exception:
         bitmap = b""
     hits: dict[tuple, Hit] = {}
@@ -137,6 +150,9 @@ def scan_directory(fs, segment: int, segments: int = 1 << 48) -> list[Hit]:
                 if hits[same].ref is None:
                     hits[same].ref = ref
                 continue
+            if limit is not None and len(hits) >= limit.hits:
+                limit.stopped = True
+                return list(hits.values())
             hits[same] = Hit(segment, name, ref, parent_seq, times, size, alloc, flags, namespace,
                              number * block_size // fs.cluster_size, offset, not in_use)
     return list(hits.values())

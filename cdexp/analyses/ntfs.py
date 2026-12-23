@@ -125,10 +125,16 @@ def run_journal(session, opts, log) -> Result:
             if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"]))
 
     def bin_folders():
-        """(ID, path, sequence) of each folder the index has that holds a bin's items: a bin, the owners' folders in it,
-        and any folder a record file lies in. The ID is as the journal's records name a parent, (segment,), and the
-        sequence is its number now: None where the folder is deleted, so that only its segment is known. On ReFS the ID
-        is an object's, never used again."""
+        """(ID, path, sequences) of each folder the index has that holds a bin's items: a bin, the owners' folders in it,
+        and any folder a record file lies in. The ID is its MFT segment (on ReFS its object ID),
+        and the sequences are those its own records can have: its number now, or, for a deleted folder, that and the one
+        before, as freeing the record adds one. None where they are not known: the record is unreadable, or another
+        file's now."""
+        def sequences(ref, deleted):
+            now, in_use = paths._live(ref)
+            if now is None or deleted and in_use:
+                return None
+            return {now, (now - 2) % 0xFFFF + 1} if deleted else {now}      # it counts from 1 to 0xFFFF, never 0
         db = session.index.db
         found = bounded.Distinct(journalbin.MAX_FOLDERS)
         tops = [p for (p,) in db.execute("SELECT path FROM entries WHERE parent_path = '/' AND kind = 'dir'")
@@ -142,8 +148,7 @@ def run_journal(session, opts, log) -> Result:
         for path in found:
             for ref, deleted in db.execute("SELECT ref, deleted FROM entries WHERE path = ? AND kind = 'dir' AND "
                                            "ref IS NOT NULL LIMIT 64", (path,)):
-                yield ((ref >> 32, ref & 0xFFFFFFFF) if refs else (ref,), path,
-                       None if refs or deleted else paths._live_seq(ref))
+                yield (ref >> 32, path, {ref & 0xFFFFFFFF}) if refs else (ref, path, sequences(ref, deleted))
 
     bins = journalbin.Moves(bin_records, bin_folders, recyclebin.Reader(
         lambda row: files.stream(session.volume, session.disk, row)).read, _bin_item, show)

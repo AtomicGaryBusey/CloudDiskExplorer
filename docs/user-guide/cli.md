@@ -2631,6 +2631,9 @@ as much as for one that holds files. It starts with `no`, `yes` or `cannot be to
   bytes. Names the folder held at some time (its index's slack, deleted files' records) are given, but not when they
   left it. `$LogFile` never gives a `yes`: its older records have gaps.
 
+The work has limits, and an answer that one of them leaves open is `cannot be told`, with which one: 10,000 recycled
+folders and 200,000 files in them followed in the journal, a `$LogFile` of 128 MiB, and 4 MiB of one folder's index.
+
 It is empty for a file, and for an item nothing on the volume says was a folder. The journal is read a second time
 only for a folder the sizes and contents do not settle. On the Data Leakage PC all five recycled folders are `no` by
 their sizes. With the sizes and shadow copies set aside, the journal alone gives `no` for the four recorded on the
