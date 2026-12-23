@@ -12,6 +12,7 @@ import io
 import lzma
 import re
 import struct
+import time
 import zipfile
 import zlib
 
@@ -939,3 +940,168 @@ def test_a_cut_zip_over_the_start_of_a_gpt_disk_does_not_hide_its_partitions(tmp
         finally:
             disk.close()
     assert found[0] == found[1] and found[1][0][1] > 0
+
+
+# -- what hashes, compares and copies them ------------------------------------------------------------------------------
+
+def _cut_and_whole(tmp_path, kind: str):
+    """(the cut archive, the same one whole, the path of the file it is cut inside, what is there of that file)."""
+    data = _lines(9000)
+    if kind == "gz":
+        name, path, whole = "log.txt.gz", "/log.txt", gzip.compress(data)
+        cut = whole[:len(whole) // 2]
+    elif kind == "tar":
+        name, path, whole = "two.tar", "/b.txt", _tar(b"a.txt", b"whole") + _tar(b"b.txt", data) + END
+        cut = whole[:512 * 3 + 70_000]
+    else:
+        name, path, whole = "two.zip", "/b.txt", _pyzip({"a.txt": b"whole", "b.txt": data})
+        cut = whole[:_headers(whole)[1] + 20_000]
+    for folder, contents in (("cut", cut), ("whole", whole)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / name).write_bytes(contents)
+    fs = open_archive(io.BytesIO(cut), name_hint=name)
+    there = _reads(fs, fs.members()[-1])
+    assert data.startswith(there) and 0 < len(there) < len(data)
+    return tmp_path / "cut" / name, tmp_path / "whole" / name, path, there
+
+
+def _known_bad(tmp_path, part: bytes):
+    """A set of the hash of what is there of the file: a match would take the part for the file."""
+    import hashlib
+
+    path = tmp_path / "part.txt"
+    path.write_text(f"{hashlib.sha256(part).hexdigest()}  part\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("kind", ("gz", "tar", "zip"))
+def test_hashset_diff_and_cp_say_a_file_is_cut_short(tmp_path, capsysbinary, kind):
+    import hashlib
+    import json
+
+    cut, whole, path, part = _cut_and_whole(tmp_path, kind)
+    known = _known_bad(tmp_path, part)
+    digest = hashlib.sha256(part).hexdigest()
+
+    def run(*args):
+        cli.main([str(a) for a in args])
+        out, err = capsysbinary.readouterr()
+        return out.decode(), err.decode()
+
+    out, err = run("hashset", cut, "--known-bad", known, "--format", "json")
+    assert out == "" and "1 file(s) not hashed, so in no set: cut short, not the whole file" in err and path in err
+    row, = [r for r in map(json.loads, run("hashset", cut, "--known-bad", known, "--show", "all", "--format",
+                                           "json")[0].splitlines()) if r["path"] == path]
+    assert row["sha256"] is row["md5"] is row["verdict"] is None
+    assert re.fullmatch(rf"not hashed: cut short after {len(part)} bytes: .*(ends|here).*", row["note"])
+    assert run("cat", cut, path, "--length", str(len(part)))[0].encode() == part
+    with pytest.raises(SystemExit):                             # a range that goes past it
+        cli.main(["cat", str(cut), path, "--length", str(len(part) + 1)])
+    assert f"cut short after {len(part)} bytes of the range" in capsysbinary.readouterr()[1].decode()
+    out, err = run("hashset", whole, "--known-bad", known, "--format", "json")
+    assert "cut short" not in err
+
+    def changed(a, b, *options):
+        row, = json.loads(run("diff", a, b, "--json", *options)[0])
+        assert (row["change"], row["path"]) == ("modified", path)
+        return row
+
+    assert "cut short on side B" in changed(whole, cut)["detail"]        # though a tar's or zip's size is the whole's
+    assert "cut short on side A" in changed(cut, whole)["detail"]
+    row = changed(whole, cut, "--hash")
+    assert row["detail"].count("cut short on side B") == 1
+    assert row["hash"] == ("not hashed: sizes differ" if kind == "gz" else "cut short on side B")
+    assert changed(cut, cut, "--hash")["hash"] == "cut short on both sides"
+    assert json.loads(run("diff", cut, cut, "--json")[0]) == []
+
+    err = run("cp", cut, "/", "-r", "-o", tmp_path / "out")[1]
+    assert f"note: {path}: CUT SHORT, not the whole file: the size and the hashes are of the {len(part)} bytes" in err
+    assert "warning: 1 of them cut short, not the whole file(s)" in err and "True" not in err
+    manifest = (tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8")
+    assert manifest.count("CUT SHORT") == 1 and digest in manifest and "True" not in manifest
+    assert "cut short" not in run("cp", whole, "/", "-r", "-o", tmp_path / "out2")[1]
+
+
+@pytest.mark.parametrize("kind", ("gz", "tar", "zip"))
+def test_the_gui_jobs_say_a_file_is_cut_short(server, tmp_path, kind):  # noqa: F811
+    from cdexp import hashset
+    from test_gui import vol_url
+
+    cut, whole, path, part = _cut_and_whole(tmp_path, kind)
+    hashset.register(cli.CONFIG, "part", "known-bad", str(_known_bad(tmp_path, part)))
+    folder = tmp_path / "case"
+    case.open_case(cli.CONFIG, folder, "cut", "a test")
+
+    def run(disk, action, body):
+        job = server.json("POST", vol_url(disk, "0", action), body, expect=202)["job"]
+        job = server.wait_job(job["id"])
+        assert job["status"] == "done", job
+        return job
+
+    def rows(job):
+        return server.json("GET", f"/api/jobs/{job['id']}/result")
+
+    for name, source in (("cut", cut), ("whole", whole)):
+        server.json("POST", "/api/disks", {"name": name, "url": str(source)}, expect=201)
+        run(name, "index", {})
+    found = rows(run("cut", "analysis/hashset", {"sets": ["part"]}))
+    assert found["rows"] == [] and any("1 file(s) not hashed, so in no set: cut short" in n and path in n
+                                           for n in found["summary"]["notes"])
+    row, = [r for r in rows(run("cut", "analysis/hashset", {"sets": ["part"], "show": "all"}))["rows"]
+            if r["path"] == path]
+    assert row["sha256"] is None and row["note"].startswith(f"not hashed: cut short after {len(part)} bytes: ")
+
+    other = {"other_disk": "cut", "other_volume": "0"}
+    row, = rows(run("whole", "analysis/diff", other))["rows"]
+    assert row["path"] == path and "cut short on side B" in row["detail"]
+    row, = rows(run("whole", "analysis/diff", {**other, "hash": True}))["rows"]
+    assert row["hash"] == ("not hashed: sizes differ" if kind == "gz" else "cut short on side B")
+    row, = rows(run("cut", "analysis/diff", {**other, "hash": True}))["rows"]
+    assert row["hash"] == "cut short on both sides"
+
+    job = run("cut", "export", {"paths": [path], "output": str(tmp_path / "out")})
+    assert job["message"].startswith("Exported 1 of 1 file(s)") and job["errors"] == []
+    assert f"; 1 cut short, not the whole file(s) (first: {path}: CUT SHORT, not the whole file: " in job["message"]
+    said, = job["cut_short"]
+    assert f"are of the {len(part)} bytes that are there" in said and "True" not in said
+    job = run("whole", "export", {"paths": [path], "output": str(tmp_path / "out2")})
+    assert "cut_short" not in job and "cut short" not in job["message"]
+
+    with pytest.raises((http.client.HTTPException, OSError)):       # broken off, as the whole file's download is
+        server.request("GET", vol_url("cut", "0", "download", path=path, offset="0", length=str(len(part) + 1)))
+    response, raw = server.request("GET", vol_url("cut", "0", "download", path=path, offset="0",
+                                                  length=str(len(part))))
+    assert response.status == 200 and raw == part
+
+    # The examination record has the hash of what `view` sent: not as that of a file sent whole
+    for disk in ("cut", "whole"):
+        assert server.request("GET", vol_url(disk, "0", "view", path=path))[0].status == 200
+    deadline = time.monotonic() + 30
+    sent = []
+    while len(sent) < 4 and time.monotonic() < deadline:        # a line can come just after its answer
+        sent = [line["sent"] for line in case_lines(folder) if "sent" in line]
+    assert [s["complete"] for s in sent] == [False, True, False, True]          # the two downloads, the two views
+    assert sent[2]["size"] == len(part)
+
+
+def case_lines(folder) -> list[dict]:
+    import json
+
+    return [json.loads(line) for line in (folder / case.RECORD).read_text(encoding="utf-8").splitlines()]
+
+
+def test_diff_says_a_moved_file_is_cut_short(tmp_path, capsysbinary):
+    """Matched by its created time and size, which a tar records for the whole of it."""
+    import json
+
+    def moved(name, data):
+        return _pax((b"LIBARCHIVE.creationtime", b"1700000000.5")) + _tar(name, data, magic=USTAR)
+
+    data = _lines(2000)
+    (tmp_path / "a.tar").write_bytes(moved(b"old.txt", data) + END)
+    (tmp_path / "b.tar").write_bytes(moved(b"new.txt", data)[:-5000])
+    for options, hashed in ((), None), (("--hash",), "cut short on side B"):
+        cli.main(["diff", str(tmp_path / "a.tar"), str(tmp_path / "b.tar"), "--json", *options])
+        row, = json.loads(capsysbinary.readouterr()[0])
+        assert (row["change"], row["from"], row["path"], row.get("hash")) == ("moved", "/old.txt", "/new.txt", hashed)
+        assert row["detail"].count("cut short on side B") == 1

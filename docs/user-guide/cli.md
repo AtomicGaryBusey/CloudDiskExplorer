@@ -679,13 +679,16 @@ UTC, before its MS-DOS time, which is the writer's local clock: `stat` says whic
 description counts the members with only an MS-DOS time.
 
 A `.gz`, `.bz2`, `.xz` or `.zst` that is cut short (a copy that stopped, an image that ends inside it) is read as far
-as it goes, and marked as cut short, since what is there is not the whole file: its size in the listing is that of what
-is there (`ls -l` adds `[cut short]`, `tree` `(cut short)`), and `stat` has a `cut short` line. `cat` writes what there
-is and ends with an error, so a hash of its output is not taken for the file's; `cp` and the GUI's export keep the copy,
-with `CUT SHORT, not the whole file` in the manifest's notes beside its size and hashes; `hashset`, `bookmark --hash`
-and the other commands that hash give no hash; `check-archive` calls it `bad`. So with a member of a tar, plain or
-compressed, that is cut inside it, whose size is the one the tar records. A file cut exactly between two joined
-streams cannot be told from a whole one, by cdexp or by gzip.
+as it goes, and marked as cut short, since what is there is not the whole file: its size in the listing is that of
+what is there (`ls -l` adds `[cut short]`, `tree` `(cut short)`), and `stat` has a `cut short` line. `cat` writes what
+there is and ends with an error (with `--offset` and `--length` too, once the range goes past what is there), so a
+hash of its output is not taken for the file's; `cp` and the GUI's export keep the copy, with `CUT SHORT, not the
+whole file` in the manifest's notes beside its size and hashes, and say so in their log and their last lines;
+`hashset`, `bookmark --hash` and the other commands that hash give no hash, and `hashset` names in a note the files it
+could not hash for this; `diff` says `cut short on side A` (or `B`) and compares no contents of such a file;
+`check-archive` calls it `bad`. So with a member of a tar, plain or compressed, that is cut inside it, whose size is
+the one the tar records. A file cut exactly between two joined streams cannot be told from a whole one, by cdexp or by
+gzip.
 
 A zip has its list of members (the central directory) at its end, so one that is cut short, or whose end is written
 over, has lost it. Its members are then listed from the local header in front of each one's data, and the volume's
@@ -5187,7 +5190,8 @@ Behavior:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
   point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`; a member of an archive that is cut
-  short is not: its copy is kept, and the manifest says `CUT SHORT` (see [Archives](#archives)). A copy that
+  short is not: its copy is kept, and the manifest says `CUT SHORT`, as do its `  note:` line and a last `warning: N of
+  them cut short` (see [Archives](#archives)). A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
   left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
   and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
@@ -6830,7 +6834,10 @@ time, MFT segment or inode number, or set of streams differs, and with `--hash` 
 differ (SHA-256)`): a file rewritten with the same size and a forged timestamp shows up only with `--hash`.
 With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
-sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a file moved by its contents is
+sizes already say they differ), `unreadable on side A` (`B`, `both sides`), or `cut short on side A` (`B`, `both
+sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole. Without
+`--hash` too, a file cut short on one side only (or not at the same place on both) is **modified**, with that detail,
+though its size and time are those the archive records for the whole; a file moved by its contents is
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
 differ (SHA-256)` in its detail when they do: a file moved and then changed). Side A's copy is the file A had: for a
 file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file made after A and moved before B has none

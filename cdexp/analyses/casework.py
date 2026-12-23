@@ -303,11 +303,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             log(f"read {progress['done']} of {progress['total']} paths compared"
                 + (f", {progress['hashed']} bytes hashed" if hashing else ""))
 
-    def digest(session, row) -> str | None:
-        """SHA-256 of a file's contents (--hash), or None when they cannot be read."""
-        import hashlib
+    from .. import files
 
-        from .. import files
+    cut_rows: set = set()       # id() of each row whose contents end where its archive is cut short (digest)
+    archives = "archive" in (a.volume.fs_type, b.volume.fs_type)
+
+    def digest(session, row) -> str | None:
+        """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there."""
+        import hashlib
 
         found = hashlib.sha256()
         try:
@@ -315,9 +318,31 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 found.update(data)
                 progress["hashed"] += len(data)
                 tell()          # inside a large file too: a cancel need not wait for its end
+        except files.CutShort:
+            cut_rows.add(id(row))
+            return None
         except Exception:       # a cancel (jobs.Cancelled, a BaseException) goes through
             return None
         return found.hexdigest()
+
+    def not_read(before, first, after, second) -> str:
+        """Why two files' contents were not compared: `first` and `second` are their digests, None for what could
+        not be read, or is cut short: what there is of a file is never compared as if it were the whole."""
+        why = [None if mine is not None else "cut short" if id(row) in cut_rows else "unreadable"
+               for row, mine in ((before, first), (after, second))]
+        if why[0] == why[1]:
+            return f"{why[0]} on both sides"
+        return "; ".join(f"{said} on side {side}" for said, side in zip(why, "AB") if said)
+
+    def cut_apart(before, after) -> str | None:
+        """What the index alone says of a pair of files whose archives are cut short inside them, not alike. A tar's
+        cut member has the size and time the tar records for the whole, so nothing else would tell it from that."""
+        if not archives or before["kind"] != "file" or after["kind"] != "file":
+            return None
+        cut = files.cut_short(before), files.cut_short(after)
+        if cut[0] == cut[1]:
+            return None
+        return "cut short on " + ("both sides, not at the same place" if all(cut) else "side A" if cut[0] else "side B")
 
     old, new = entries(a, roots[0]), entries(b, roots[1])
     # A directory either index could not read (a remote read that kept failing, damage) holds entries one side does
@@ -428,14 +453,17 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     # The same size and times can hide new contents (a forged timestamp): compare them.
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
-                        side = "both sides" if first == second else "side A" if first is None else "side B"
-                        what.append("contents not readable on " + side)
-                        hashed[id(after)] = "unreadable on " + side
+                        hashed[id(after)] = said = not_read(before, first, after, second)
+                        what.append(f"contents not compared: {said}" if "cut short" in said else
+                                    f"contents not readable{said.removeprefix('unreadable')}")
                     elif first != second:
                         what.append("contents differ (SHA-256)")
                         hashed[id(after)] = "differs"
                     else:
                         hashed[id(after)] = "same"
+                cut = cut_apart(before, after)
+                if cut and "cut short" not in hashed.get(id(after), ""):
+                    what.append(cut)
                 if not what and before["atime"] is not None and after["atime"] is not None \
                         and not same_time(before["atime"], after["atime"]):
                     # its accessed time alone (the MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05,
@@ -538,12 +566,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             elif source is None:
                 hashed[id(arrived[1])] = "not on side A: made after A"
             elif first is None or second is None:
-                hashed[id(arrived[1])] = "unreadable on " + (
-                    "both sides" if first == second else "side A" if first is None else "side B")
+                hashed[id(arrived[1])] = not_read(source, first, arrived[1], second)
             else:
                 hashed[id(arrived[1])] = "same" if first == second else "differs"
                 if first != second:
                     how += "; contents differ (SHA-256)"
+        cut = cut_apart(in_a.get(id(gone[1]), gone[1]), arrived[1])
+        how += f"; {cut}" if cut else ""
         moved_ids.update((id(gone), id(arrived)))         # taken out once, below (each remove() was O(n))
         if gone[0] == "deleted":
             how += "; the old one is a deleted entry in B" + (
@@ -901,6 +930,9 @@ def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
     return ("md5-only", "md5") if equal else ("none", "")
 
 
+MAX_CUT_NAMED = 10       # files cut short named in hashset's note
+
+
 def run_hashset(session, opts, log) -> Result:
     """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets
     (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
@@ -935,6 +967,7 @@ def run_hashset(session, opts, log) -> Result:
     total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)
     log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
     hashed: list[dict] = []
+    cut: list[str] = []             # files not hashed because their archive is cut short inside them
     done = 0
     for n, row in enumerate(entries, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
@@ -961,6 +994,9 @@ def run_hashset(session, opts, log) -> Result:
                         f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most "
                         f"likely not the file's hash" if recovery[1] else
                         "deleted: its clusters are free now, so this is most likely the file's hash")
+            except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
+                item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
+                cut.append(row["path"])
             except Exception as exc:
                 item["note"] = f"not read: {_cli._printable(str(exc))[:200]}"
         hashed.append(item)
@@ -1015,6 +1051,10 @@ def run_hashset(session, opts, log) -> Result:
         if counts["conflicts"]:
             result.notes.append(f"{counts['conflicts']} file(s) share a weak hash (MD5 or SHA-1) with a set's row whose "
                                 f"other hashes differ: not the file the set names; look at them (verdict conflict)")
+        if cut:             # said whatever `show` lists: these can match nothing, so no row need name them
+            result.notes.append(f"{len(cut)} file(s) not hashed, so in no set: cut short, not the whole file, as their "
+                                f"archive ends inside them: " + ", ".join(_cli._printable(p) for p in cut[:MAX_CUT_NAMED])
+                                + (f", and {len(cut) - MAX_CUT_NAMED} more" if len(cut) > MAX_CUT_NAMED else ""))
         result.notes.extend(notes)
 
     result.rows = rows()
