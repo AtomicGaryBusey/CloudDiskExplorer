@@ -341,7 +341,9 @@ listing at a cleared slot. Deleted files: on QNX6, Power-Safe keeps the tree one
 superblock, and what that tree holds that the current one does not is listed as deleted (with its contents, read
 from that tree; `stat`'s `recovered` says how many of its blocks the current snapshot uses again, and where its inode
 is now when it was moved), as is an inode marked deleted that no name reaches, at the root as `(inode N)`; on QNX4, an
-entry not in use that still holds its name and extents. Only one snapshot back is kept, so a file made and deleted
+entry not in use that still holds its name and extents, its blocks looked up in the volume's bitmap (`/.bitmap`;
+`stat`'s `recovered` says how many are in use, or that it is not known: no bitmap, one that cannot be read, does not
+cover the blocks, or has its own blocks as free). Only one snapshot back is kept, so a file made and deleted
 before the last snapshot is gone. How QNX itself clears a deleted entry or inode was not seen on a volume it wrote:
 the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
 edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (every subvolume: those a folder leads to in place, the others, such as the top level when another is
@@ -5074,7 +5076,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
-| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; QNX4; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
+| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
 
 Manifests written by earlier versions have no `notes`, `tool_version`, `sha384` or `clusters` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an

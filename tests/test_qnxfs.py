@@ -396,12 +396,84 @@ def test_qnx4_entries_not_in_use_that_keep_their_names():
     assert ("/file.txt", False) not in got and ("/directory", False) not in got
     gone = got[("/file.txt", True)]
     assert fs.open(fs.entry(gone.ref)).read() == FILES["/file.txt"] and "status 0x00" in gone.note
-    assert fs.in_use_again(gone) == "unknown"                           # its bitmap is not read
     assert got[("/directory", True)].kind == "dir"
     inner = got[("/directory/another.txt", True)]
     assert fs.open(inner).read() == FILES["/directory/another.txt"] and "in a deleted folder" in inner.note
     refs = [e.ref for e in fs.entries()]
     assert len(refs) == len(set(refs))
+
+
+def _qnx4_deleted(edit=None) -> tuple[QnxFS, object]:
+    """The QNX4 image with /file.txt's entry not in use, `edit(data, its slot, /.bitmap's first byte)` applied."""
+    data = bytearray(_image("qnx4"))
+    at = _qnx4_slot(bytes(data), b"file.txt")
+    data[at + 63] = 0                                                    # di_status
+    if edit:
+        edit(data, at, 2 * 512)                                          # /.bitmap: block 3, counted from 1
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    return fs, next(e for e in fs.entries() if e.path == "/file.txt" and e.deleted)
+
+
+def test_qnx4_bitmap_marks_every_live_block_of_the_image_qnx_made():
+    """What the check rests on: bit b of /.bitmap (least significant first) is block b from 0. On QNX's own image
+    every live file's blocks are set, and the highest set bit is the highest of them."""
+    fs = QnxFS(io.BytesIO(_image("qnx4")))
+    entries = fs.entries()
+    bitmap = fs.open(next(e for e in entries if e.path == "/.bitmap")).read()
+    used = {b for e in entries for start, count in fs._runs(fs._inodes[e.ref]) for b in range(start, start + count)}
+    assert all(bitmap[b >> 3] >> (b & 7) & 1 for b in used)
+    assert max(b for b in range(len(bitmap) * 8) if bitmap[b >> 3] >> (b & 7) & 1) == max(used) == 52
+
+
+def test_qnx4_a_deleted_files_blocks_are_looked_up_in_the_bitmap():
+    """The image's /file.txt is block 43 (from 0), still set as the edit frees only its entry; with the bit cleared,
+    as a delete leaves it, the block is free."""
+    fs, gone = _qnx4_deleted()
+    assert fs.in_use_again(gone) == (1, 1) and "1 of its 1 block(s) are in use by /.bitmap" in gone.note
+    row = {"deleted": 1, "kind": "file", "ref": gone.ref, "size": gone.size, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) == (1, 1)
+
+    def freed(data, _slot, bitmap):
+        data[bitmap + 43 // 8] &= ~(1 << 43 % 8) & 0xFF
+
+    fs, gone = _qnx4_deleted(freed)
+    assert fs.in_use_again(gone) == (1, 0) and "its 1 block(s) are free by /.bitmap" in gone.note
+    assert not fs.problems
+
+
+@pytest.mark.parametrize("what", ["no bitmap", "short", "own block free", "outside", "no extents", "short of size",
+                                  "chain"])
+def test_qnx4_a_bitmap_that_cannot_tell_gives_unknown(what):
+    def edit(data, slot, bitmap):
+        entry = _qnx4_slot(bytes(data), b".bitmap")
+        if what == "no bitmap":
+            data[entry] = ord(",")                                       # renamed
+        elif what == "short":
+            struct.pack_into("<I", data, entry + 16, 5)                  # di_size: blocks 0 to 39, not 43
+        elif what == "own block free":
+            data[bitmap] &= ~(1 << 2) & 0xFF
+        elif what == "outside":
+            struct.pack_into("<I", data, entry + 20, 5000)               # its extent, past the 1024 blocks
+        elif what == "no extents":
+            struct.pack_into("<H", data, slot + 48, 0)                   # the deleted file: a size and no extents
+        elif what == "short of size":
+            struct.pack_into("<I", data, slot + 16, 4096)                # eight blocks' size, one block's extent
+        else:
+            struct.pack_into("<H", data, slot + 48, 3)                   # an extent chain that is not there
+
+    fs, gone = _qnx4_deleted(edit)
+    row = {"deleted": 1, "kind": "file", "ref": gone.ref, "size": gone.size, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) == "unknown"
+    assert " free by" not in gone.note and "in use by" not in gone.note
+
+
+def test_qnx4_a_crafted_bitmap_size_is_read_only_as_far_as_the_blocks_need():
+    def edit(data, _slot, _bitmap):
+        struct.pack_into("<I", data, _qnx4_slot(bytes(data), b".bitmap") + 16, 0xFFFFFFFF)
+        struct.pack_into("<I", data, _qnx4_slot(bytes(data), b".bitmap") + 24, 500)    # an extent of 500 blocks
+
+    fs, gone = _qnx4_deleted(edit)
+    assert len(fs._bitmap) == 1024 // 8 and fs.in_use_again(gone) == (1, 1)
 
 
 @pytest.mark.parametrize("name", IMAGES)
