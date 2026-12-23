@@ -454,11 +454,15 @@ def split(command: str) -> tuple[list[str], str | None, str | None, bool]:
 def raw_line(doc: str, line: int) -> str:
     """The example's whole line(s), redirections included."""
     lines = (ROOT / doc).read_text(encoding="utf-8").splitlines()
-    text = lines[line - 1].strip()
+
+    def code(at: int) -> str:
+        return re.sub(r"\s#.*$", "", lines[at - 1].strip())       # without its comment, as doc_examples reads it
+
+    text = code(line)
     while text.endswith(("\\", "`", "^")):
         line += 1
-        text = text[:-1].rstrip() + " " + lines[line - 1].strip()
-    return re.sub(r"\s#.*$", "", re.sub(r"^(?:\$ |PS> |> )", "", text))
+        text = text[:-1].rstrip() + " " + code(line)
+    return re.sub(r"^(?:\$ |PS> |> )", "", text)
 
 
 class _Out(io.TextIOWrapper):

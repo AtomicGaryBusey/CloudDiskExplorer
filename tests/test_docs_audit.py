@@ -346,39 +346,50 @@ PIPED = re.compile(r"^.*\|\s*cdexp ")               # another program's output p
 SHELL_OPERATORS = re.compile(r"\s(?:\|\|?|&&|>>?|<|2>&1|2>)\s.*$")
 
 
+def examples_in(text: str) -> list[tuple[int, str]]:
+    """(line, command) of each cdexp command in a Markdown text's code blocks, continuation lines joined, syntax
+    summaries left out."""
+    found = []
+    fence, joined, start = None, "", 0
+    for n, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fence = None if fence is not None else stripped[3:].strip()
+            continue
+        if fence is None or fence not in EXAMPLE_LANGS:
+            continue
+        # a comment goes first: one that ends in ` took the next line, an example of its own, into this command
+        stripped = re.sub(r"\s#.*$", "", stripped).rstrip()
+        if joined:
+            joined += " " + stripped
+        elif EXAMPLE_START.match(stripped) or PIPED.search(stripped):
+            joined, start = re.sub(r"^(?:\$ |PS> |> )", "", PIPED.sub("cdexp ", stripped)), n
+        else:
+            continue
+        if joined.endswith(("\\", "`", "^")):
+            joined = joined[:-1].rstrip()
+            continue
+        command, joined = joined, ""
+        command = SHELL_OPERATORS.sub("", command)            # what the shell does with the output
+        # in a block with no language, [optional], A|B and NAME are a usage summary; in a shell block,
+        # "..." stands for a value in a command that is meant to be typed
+        summary = EXAMPLE_SUMMARY if fence == "" else EXAMPLE_PLACEHOLDER
+        if not summary.search(command):
+            found.append((start, command))
+    return found
+
+
 def doc_examples() -> list[tuple[str, int, str]]:
     """Every cdexp command in a code block of a tracked Markdown file (CHANGELOG and TODO, which are history,
-    aside): (file, line, command), continuation lines joined, syntax summaries left out."""
-    found = []
-    for name in tracked():
-        if name.endswith(".md") and name not in ("CHANGELOG.md", "TODO.md"):
-            doc = ROOT / name
-            fence, joined, start = None, "", 0
-            for n, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
-                stripped = line.strip()
-                if stripped.startswith("```"):
-                    fence = None if fence is not None else stripped[3:].strip()
-                    continue
-                if fence is None or fence not in EXAMPLE_LANGS:
-                    continue
-                if joined:
-                    joined += " " + stripped
-                elif EXAMPLE_START.match(stripped) or PIPED.search(stripped):
-                    joined, start = re.sub(r"^(?:\$ |PS> |> )", "", PIPED.sub("cdexp ", stripped)), n
-                else:
-                    continue
-                if joined.endswith(("\\", "`", "^")):
-                    joined = joined[:-1].rstrip()
-                    continue
-                command, joined = joined, ""
-                command = re.sub(r"\s#.*$", "", command)              # a comment
-                command = SHELL_OPERATORS.sub("", command)            # what the shell does with the output
-                # in a block with no language, [optional], A|B and NAME are a usage summary; in a shell block,
-                # "..." stands for a value in a command that is meant to be typed
-                summary = EXAMPLE_SUMMARY if fence == "" else EXAMPLE_PLACEHOLDER
-                if not summary.search(command):
-                    found.append((str(doc.relative_to(ROOT)), start, command))
-    return found
+    aside): (file, line, command)."""
+    return [(str(Path(name)), line, command)
+            for name in tracked() if name.endswith(".md") and name not in ("CHANGELOG.md", "TODO.md")
+            for line, command in examples_in(read(name))]
+
+
+def test_a_comment_that_ends_like_a_continuation_takes_no_line():
+    text = "```sh\ncdexp info a   # as `cdexp info`\ncdexp info b\ncdexp ls a \\\n    /x   # the root's\n```\n"
+    assert examples_in(text) == [(2, "cdexp info a"), (3, "cdexp info b"), (4, "cdexp ls a /x")]
 
 
 def test_every_command_example_in_the_docs_parses():
