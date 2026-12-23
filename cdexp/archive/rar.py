@@ -351,7 +351,10 @@ class RarFS(ArchiveFS):
         except ArchiveError as exc:
             self.problems.append(f"listing stopped: {exc}")
         out = self._join_volumes(out)
-        self.link_targets(out)
+        targets = self.link_targets(out)
+        for m in out:
+            if m.hardlink and m.ref in targets:
+                m.size = targets[m.ref].size
         return out
 
     def _join_volumes(self, found: list[Member]) -> list[Member]:

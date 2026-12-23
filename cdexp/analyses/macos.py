@@ -7,6 +7,7 @@ from collections import Counter
 import json
 import re
 import uuid
+from .. import ops as _ops
 from ..ops import (BIOME_COLUMNS, DS_STORE_COLUMNS, DS_STORE_RECORD_COLUMNS, FSEVENTS_COLUMNS, QUARANTINE_COLUMNS, Result, SPOTLIGHT_COLUMNS, TCC_COLUMNS, UNIFIED_LOG_COLUMNS, UNIFIED_LOG_FOLDERS, _VOLUME_STORE, _ns_text, _simple_result)
 
 
@@ -588,6 +589,36 @@ def run_ds_store(session, opts, log) -> Result:
     return _simple_result("ds-store", DS_STORE_RECORD_COLUMNS if per_record else DS_STORE_COLUMNS, rows)
 
 
+def _no_page_files(session, folder: str) -> tuple[str, str]:
+    """(why there is no FSEvents page file to read in `folder`, which of ops.NO_ROWS that is): no such folder, one the
+    index could not list, and one that is there without page files are three facts."""
+    from .. import fsevents
+
+    index, shown = session.index, cli._printable(folder)
+    start = f"no FSEvents page files in {shown}"
+    if (above := index.unread_above(folder)) is not None:
+        return (f"{start} could be looked for: {cli._printable(above[0])} could not be read when the volume was indexed "
+                f"({cli._printable(str(above[1]))[:200]}), so whether it holds any is not known"), "not read"
+    there = [r for r in index.lookup_all(folder, case_insensitive=session.case_insensitive) if not r["deleted"]]
+    if not there:
+        return (f"{start}: there is no such folder on this volume (each volume macOS mounts keeps its own: open the Data "
+                f"volume for the user's files, or an external drive's volume)"
+                + (f"; {n} folder(s) of the volume that could not be read are not named, so it may be in one"
+                   if (n := index.unread_unnamed()) else "")), "not found"
+    if there[0]["kind"] != "dir":
+        return f"{start}: it is a {there[0]['kind']}, not a folder", "not found"
+    held = index.db.execute("SELECT name, deleted FROM entries WHERE parent_path = ?"
+                            + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)).fetchall()
+    gone = sum(1 for r in held if r["deleted"] and fsevents.NAME.match(r["name"]))
+    live = sorted(r["name"] for r in held if not r["deleted"])
+    return (f"{start}: the folder is there and holds "
+            + (", ".join(cli._printable(n)[:80] for n in live[:5]) + (f" and {len(live) - 5} more" if len(live) > 5 else "")
+               or "nothing")
+            + (f"; {gone} deleted page file(s) are listed there, and not read here (export them to read them)"
+               if gone else "")
+            + "; page files reach the disk when a page fills and at a clean shutdown"), "not found"
+
+
 def run_fsevents(session, opts, log) -> Result:
     """macOS FSEvents (fsevents.py): every record of the volume's /.fseventsd page files, in event ID order, each
     dated by the page files around it."""
@@ -604,18 +635,15 @@ def run_fsevents(session, opts, log) -> Result:
         "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?"
         + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)) if fsevents.NAME.match(r["name"])),
         key=lambda r: int(r["name"], 16))
-    none_here = (f"no FSEvents page files in {folder} (each volume macOS mounts keeps its own: open the Data volume "
-                 "for the user's files, or an external drive's volume)")
+    none_here, missing = _no_page_files(session, folder) if not pages else ("", "")
     # said as the run starts, in its first progress message, not only in the result's notes (the MCP server's
     # round r1203: agents ran it to learn the volume had none)
     log(none_here if not pages else f"reading {len(pages)} FSEvents page file(s) in {folder}")
 
     def rows(result):
         counts: Counter = Counter()
-        if not pages:
-            result.notes.append(none_here)
         notes, found = [], []
-        before = None
+        unread, damaged, before = 0, 0, None
         for row in pages:
             told: list = []
             try:
@@ -625,8 +653,13 @@ def run_fsevents(session, opts, log) -> Result:
                 for r in fsevents.records(data, told):
                     counts[r["version"]] += 1
                     found.append({**r, "page_file": row["name"], "after": before, "written": row["mtime"]})
+                damaged += bool(told)
+                if not data and row["size"] and not told:
+                    told.append(f"none of its {row['size']} bytes hold a page")
+                    damaged += 1
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {str(exc)[:200] or type(exc).__name__}")
+                unread += 1
             notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
             before = row["mtime"]
         found.sort(key=lambda r: r["event_id"])
@@ -650,6 +683,18 @@ def run_fsevents(session, opts, log) -> Result:
                      if r["kind"] == "file" and not r["deleted"]), None)
         result.summary.update(page_files=len(pages), records=len(found), shown=shown, renames_paired=len(pairs) // 2,
                               **{f"pages_{v}": counts[v] for v in sorted(counts)})
+        if not pages:
+            _ops.no_rows(result, [(missing, none_here)])
+        elif not found and (unread or damaged):
+            _ops.no_rows(result, [("not read", f"{len(pages)} FSEvents page file(s) found in {folder}, and no record could "
+                                   f"be read: {unread} not read, {damaged} damaged or cut short, "
+                                   f"{len(pages) - unread - damaged} read whole and empty")])
+        elif not found:
+            _ops.no_rows(result, [("empty", f"{len(pages)} FSEvents page file(s) in {folder} read whole, and they hold no "
+                                   f"record")])
+        elif not shown:
+            _ops.no_rows(result, [("left out", f"{len(found)} FSEvents record(s) read, none of them with the path text or "
+                                   f"the flags asked for")])
         if uuid is not None and (uuid["size"] or 0) <= 4096:
             text = b"".join(files.stream(session.volume, session.disk, uuid)).decode("ascii", "replace").strip()
             result.notes.append(f"fseventsd-uuid: {cli._printable(text)} (names the history these event IDs "

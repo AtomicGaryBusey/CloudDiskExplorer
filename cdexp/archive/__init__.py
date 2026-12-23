@@ -35,6 +35,8 @@ FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "x
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
+# why an encrypted member is refused whose compression only bsdtar or 7-Zip decompresses: they get no password
+UNDER_ENCRYPTION = "under encryption is not decompressed by cdexp: extract it with 7-Zip and its password"
 
 
 @dataclass
@@ -49,7 +51,6 @@ class Member:
     btime: int | None = None       # creation (zip NTFS extra, 7z, RAR)
     link: str | None = None        # symlink target, or the member a hard link names
     hardlink: bool = False
-    target: Member | None = field(default=None, repr=False, compare=False)   # whose contents a hard link has
     attributes: int | None = None  # Windows/DOS attributes, when the archive records them
     mode: int | None = None        # Unix mode, when the archive records it
     backslash: bool = False        # "\\" separates components too
@@ -130,6 +131,7 @@ class ArchiveFS:
         self._members: list[Member] | None = None
         self._entries: list[Member] | None = None
         self._by_ref: dict[int, Member] = {}
+        self._targets: dict[int, Member] | None = None     # link_targets
         self.problems: list[str] = []   # what stopped the listing early, and similar
         self.comment: str | None = None
         self.label = ""
@@ -192,36 +194,6 @@ class ArchiveFS:
             self._by_ref = {m.ref: m for m in self._members}
         return self._members
 
-    def link_targets(self, members: list[Member]) -> None:
-        """Tie each hard link to the member whose contents it has, as extraction does: the last one stored at that path
-        before the link (a path may be stored more than once, and "./a" is "a"), through a link to a link. A target
-        found only after the link, which extraction would not find, is used and said."""
-        def place(name, member):
-            return "/".join(split_name(name, member.backslash)[0])
-
-        latest: dict[str, Member] = {}
-        early = []
-        for m in members:
-            if m.hardlink and m.link is not None:
-                m.target = latest.get(place(m.link, m))
-                if m.target is None:
-                    early.append(m)
-                    continue
-                m.size = m.target.size
-            if m.kind != "dir":
-                latest[place(m.stored, m)] = m.target or m
-        if early:
-            first: dict[str, Member] = {}
-            for m in members:
-                if m.kind != "dir" and (m.target or not m.hardlink):
-                    first.setdefault(place(m.stored, m), m.target or m)
-            for m in early:
-                m.target = first.get(place(m.link, m))
-                if m.target is not None:
-                    m.size = m.target.size
-                    m.info.setdefault("note", "the member this hard link names is stored after it: extraction in order "
-                                              "would not find it")
-
     def entries(self) -> list[Member]:
         """The tree: every member with its path, plus directories implied by paths below them."""
         if self._entries is not None:
@@ -265,7 +237,8 @@ class ArchiveFS:
             out.append(Member(stored="", kind="dir", size=0, ref=None, path=path, name=name,
                               info={"note": "no entry of its own in the archive (implied by the paths below it)"}))
         for path in order:
-            ms = placed[path]
+            # a member after the archive's end mark (tar) is no copy an extraction would keep: before the others
+            ms = sorted(placed[path], key=lambda m: "_beyond" not in m.info)
             directories = [m for m in ms if m.kind == "dir"]
             others = [m for m in ms if m.kind != "dir"]
             if directories:
@@ -309,10 +282,8 @@ class ArchiveFS:
     def open(self, member: Member):
         if member.kind == "dir":
             return io.BytesIO(b"")
-        if member.hardlink and member.link is not None:
-            self.members()     # ties the links: `member` may have been read on its own (_member_at)
-            listed = self._by_ref.get(member.ref)
-            target = listed.target if listed is not None else None
+        if member.hardlink and member.link is not None and "_holds_data" not in member.info:
+            target = self.link_targets().get(member.ref)
             if target is None:
                 raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
             return self.open(target)
@@ -324,10 +295,42 @@ class ArchiveFS:
         with damage():
             return self._open(member)
 
+    def link_targets(self, members: list[Member] | None = None) -> dict[int, Member]:
+        """The member each hard link stands for, by the link's ref: the last one of that name before the link (an
+        extraction links to what is there when it comes to the link), through other links; when there is none, the
+        first after it. Names are compared as paths: "./a" is "a". `members`: the list, while _scan makes it."""
+        if self._targets is None:
+            targets: dict[int, Member] = {}
+            last: dict[tuple, Member] = {}
+            waiting: dict[tuple, list[Member]] = {}
+            for m in self.members() if members is None else members:
+                if m.kind == "dir":
+                    continue
+                own = tuple(split_name(m.stored, m.backslash)[0])
+                if m.hardlink and m.link is not None:
+                    named = tuple(split_name(m.link, m.backslash)[0])
+                    if named not in last:
+                        waiting.setdefault(named, []).append(m)
+                        continue
+                    targets[m.ref] = last[own] = last[named]
+                else:
+                    last[own] = m
+                    for link in waiting.pop(own, ()):
+                        targets[link.ref] = m
+                        link.info.setdefault("note", "the member this hard link names is stored after it: extraction "
+                                                     "in order would not find it")
+            self._targets = targets
+        return self._targets
+
     def volume_runs(self, member: Member) -> list[tuple[int, int]]:
         """(offset, length) ranges of the volume holding the member's bytes, after `open`: the data itself when
         stored, or its compressed bytes; [] when they are not the volume's own bytes."""
         return [(o, n) for o, n in member.runs if o is not None]
+
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        """The ranges volume_runs gives after `open`, found without opening the member, as that can decompress it; []
+        where only that tells (files.fetch_ranges)."""
+        return []
 
     def details(self, member: Member) -> list[tuple[str, str]]:
         """Archive facts about one member, for `stat` and the GUI."""

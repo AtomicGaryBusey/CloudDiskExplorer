@@ -268,6 +268,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         <Prop key={`folder-class-${c.key}`} name="Shows its folder as"
               value={`${c.name ?? "A CLSID cdexp has no name for"} (${c.key} {${c.clsid}})`} prose />
       ))}
+      {entry.entry_note && <Prop name="Note" value={entry.entry_note} prose />}
       {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
       {(entry.attribute_history ?? []).map((h, i) => (
         <Prop key={`attr-history-${i}`} name="Earlier attribute"

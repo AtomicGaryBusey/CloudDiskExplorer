@@ -14,7 +14,7 @@ import uuid
 import pytest
 
 import hivewriter as hw
-from cdexp import files, ops, registry, shellitems, shortcuts
+from cdexp import files, names, ops, registry, shellitems, shortcuts
 from cdexp.index import Index
 
 FT_CREATED = 132_000_000_000_000_000        # 2019-04-14 17:20:00 UTC
@@ -65,7 +65,7 @@ def file_item(short: str, long: str, folder=True, modified=_dos(2019, 4, 14, 10,
     ext += struct.pack("<H", 0)                       # localized name offset
     if version >= 8:
         ext += struct.pack("<I", 0)
-    ext += long.encode("utf-16-le") + b"\0\0"
+    ext += long.encode("utf-16-le", "surrogatepass") + b"\0\0"
     ext += struct.pack("<H", ext_start)               # the first extension block's offset
     ext = struct.pack("<HHI", len(ext) + 8, version, 0xBEEF0004) + ext
     return _item(body + ext)
@@ -97,6 +97,128 @@ def test_damaged_shell_items_do_not_raise(data):
 def test_a_huge_list_stops_at_the_cap():
     items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * 10_000))
     assert len(items) == shellitems.MAX_ITEMS
+
+
+def test_a_shell_item_whose_name_holds_half_a_surrogate_pair():
+    """Against the Shell's own SHGetNameFromIDList on Windows 11 (2026-12-23): such a name (Windows allows it) cost the
+    item its long name, created and accessed times and MFT reference, with no note; a UTF-16 primary name (type 0x35,
+    where the file system gave no short name) the whole item."""
+    (item,) = shellitems.parse_shell_item_list(file_item("A_B~1", "a\ud83db", reference=(3 << 48) | 4242))
+    assert item.name == "a\\uD83Db" and item.problem is None
+    assert item.creation_time == _epoch(2018, 1, 2, 3, 4, 6) and item.access_time == _epoch(2019, 4, 15, 0, 0, 0)
+    assert item.file_reference == (3 << 48) | 4242
+    (item,) = shellitems.parse_shell_item_list(_item(
+        b"\x35\0" + struct.pack("<IIH", 0, 0, 0x10) + "\udc00x".encode("utf-16-le", "surrogatepass") + b"\0\0"))
+    assert (item.kind, item.name, item.problem) == ("FILE_ENTRY (folder)", "\\uDC00x", None)
+
+
+def test_a_control_panel_file_or_a_stream_named_with_half_a_surrogate_pair(monkeypatch):
+    """As a volume's opening leaves cstruct (names.patch_wchar): the half was given raw, which no UTF-8 file can hold,
+    so -o for a CSV or JSON of it stopped."""
+    from dissect.cstruct.types.wchar import Wchar
+
+    for method in ("_read_array", "_read_0"):
+        monkeypatch.setattr(Wchar, method, Wchar.__dict__[method])          # as they were, after the test
+    monkeypatch.setattr(names, "_wchar_patched", False)
+    names.patch_wchar()
+    cpl = b"\0\0" + struct.pack("<IIIIHH", 0xFFFFFF38, 0, 0, 0, 0, 0) \
+        + "a\ud83d.cpl\0Name\0\0".encode("utf-16-le", "surrogatepass")
+    (item,) = shellitems.parse_shell_item_list(_item(cpl))
+    assert item.name == "<CONTROL_PANEL_CPL_FILE path=a\\uD83D.cpl name=Name comments=>"
+    cfb = make_cfb({"2x": make_lnk()}).replace("2x".encode("utf-16-le"), "2\udc00".encode("utf-16-le", "surrogatepass"))
+    assert [i.stream for i in shortcuts.read_automatic(cfb, [])[1]] == ["2\\uDC00"]
+
+
+def test_a_damaged_extension_block_is_said_and_a_clsid_block_gives_no_times():
+    good = file_item("SECRET~1", "Secret Plans", reference=(3 << 48) | 4242)
+    first = struct.unpack_from("<H", good, len(good) - 2)[0]
+    cut = bytearray(good)                                     # its size ends the block inside the long name
+    struct.pack_into("<H", cut, first, 50)
+    (item,) = shellitems.parse_shell_item_list(bytes(cut))
+    assert item.name == "SECRET~1" and item.creation_time == _epoch(2018, 1, 2, 3, 4, 6)
+    assert item.file_reference == (3 << 48) | 4242 and "BEEF0004" in item.problem
+    struct.pack_into("<H", cut, first, 12)                    # and before its second time
+    (item,) = shellitems.parse_shell_item_list(bytes(cut))
+    assert item.creation_time is None and "too short for its times" in item.problem
+    struct.pack_into("<H", cut, first, 0xFFFF)
+    (item,) = shellitems.parse_shell_item_list(bytes(cut))
+    assert item.creation_time is None and "does not fit the item" in item.problem
+    # 0xBEEF0003, a folder's CLSID: its first eight bytes were given as a created and an accessed time
+    body = b"\xb1\0" + struct.pack("<IIH", 0, _dos(2019, 4, 14, 10, 0, 0), 0x10) + b"JUNC\0\0"
+    clsid = struct.pack("<HHIII", 26, 3, 0xBEEF0003, _dos(2001, 1, 1, 1, 1, 2), _dos(2002, 2, 2, 2, 2, 2)) + bytes(8)
+    (item,) = shellitems.parse_shell_item_list(_item(body + clsid + struct.pack("<H", len(body) + 2)))
+    assert (item.creation_time, item.access_time, item.problem) == (None, None, None)
+    assert item.modification_time == _epoch(2019, 4, 14, 10, 0, 0)
+
+
+def test_an_ansi_name_is_read_in_windows_1252():
+    """Read as UTF-8 with its other bytes kept, "café" came out caf\\uDCE9, half a surrogate pair no file has. The
+    two file entries' names are what SHGetNameFromIDList gives on a Windows 11 whose code page is 1252."""
+    entry = struct.pack("<IIH", 0, 0, 0x10)
+    for data, name in ((b"\x31\0" + entry + b"caf\xe9\0\0", "café"), (b"\x32\0" + entry + b"\x80\x99z\0", "€™z"),
+                       (b"\xc3\x01\0" + b"\\\\srv\\donn\xe9es\0", "\\\\srv\\données"),
+                       (b"\x61\0\0\0" + bytes(2) + b"ftp://h/\xe9\0" + bytes(4), "ftp://h/é")):
+        (item,) = shellitems.parse_shell_item_list(_item(data))
+        assert item.name.rstrip("\0") == name and item.problem is None
+
+
+def test_an_ansi_name_in_another_code_page_keeps_its_bytes():
+    """Five bytes Windows-1252 does not define each became U+FFFD, so a Japanese name's own bytes were lost.
+    MultiByteToWideChar gives them as U+0081 and so on."""
+    name = "メモ帳ソ".encode("cp932")
+    assert b"\x81" in name
+    entry = b"\x32\0" + struct.pack("<IIH", 0, 0, 0x10) + name + b"\0\0"
+    (item,) = shellitems.parse_shell_item_list(_item(entry))
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(name)) + name, 0x4))
+    every = shellitems.ansi(bytes(range(256)))
+    assert len(set(every)) == 256 and "\ufffd" not in every and every[0x81] == "\x81" and every[0x80] == "€"
+    assert item.name == link.description == "".join(every[b] for b in name)
+
+
+@pytest.mark.parametrize("kind", [0xB1, 0xB2, 0xB5, 0xB6])
+def test_a_file_entry_with_a_clsid_is_one_whatever_else_it_is(kind):
+    name = "漢x".encode("utf-16-le") + b"\0\0" if kind & 4 else b"KX~1\0\0"
+    (item,) = shellitems.parse_shell_item_list(_item(bytes([kind, 0]) + struct.pack("<IIH", 0, 0, 0x10) + name))
+    assert (item.name, item.kind) == ("漢x" if kind & 4 else "KX~1", "FILE_ENTRY (folder)" if kind & 1 else
+                                      "FILE_ENTRY (file)")
+
+
+def _profile_item(entry: bytes, extension: bytes) -> bytes:
+    """A folder in the user's profile folder (0x74, CFSF), laid out as Windows 11 writes it; built here."""
+    data = struct.pack("<IH", 0x46534643, len(entry)) + entry + b"\0\0"
+    body = b"\x74\0" + struct.pack("<H", len(data)) + data + shellitems.DELEGATE_ITEM_IDENTIFIER + bytes(16)
+    return _item(body + extension + struct.pack("<H", len(body) + 2))
+
+
+def test_a_folder_in_the_users_profile_has_its_long_name():
+    """A shortcut's and a shellbag's "Users Files" folder came out by its short name (PROJEC~1), its long one in the
+    BEEF0004 block read and passed over."""
+    whole = file_item("PROJEC~1", "Project Data", reference=(3 << 48) | 4242)
+    first = struct.unpack_from("<H", whole, len(whole) - 2)[0]
+    item, extension = whole[2:first], whole[first:-2]
+    items = list(shellitems.parse_shell_item_list(root_item(uuid.UUID("59031a47-3f72-44a7-89c5-5595fe6b30ee"))
+                                                  + _profile_item(item, extension)))
+    assert shellitems.path_of(items) == "Users Files\\Project Data" and items[1].problem is None
+    assert items[1].file_reference == (3 << 48) | 4242
+    assert items[1].modification_time == _epoch(2019, 4, 14, 10, 0, 0)
+    (bare,) = shellitems.parse_shell_item_list(_profile_item(item, b""))
+    assert bare.name == "PROJEC~1"
+    wide = b"\x35" + item[1:12] + "漢字".encode("utf-16-le") + b"\0\0"
+    (bare,) = shellitems.parse_shell_item_list(_profile_item(wide, b""))
+    assert bare.name == "漢字"
+
+
+def test_a_profile_folders_utf16_name_with_no_end_does_not_raise():
+    """One of an odd length raised EOFError from the item's name: no row for that shortcut, and none after it for
+    shellbags; one with no NUL ran on into the bytes after the entry."""
+    entry = b"\x35\0" + struct.pack("<IIH", 0, 0, 0x10) + b"a\0b\0"
+    for name in (entry, entry + b"c"):
+        (item,) = shellitems.parse_shell_item_list(_item(b"\x74\0" + struct.pack("<HIH", len(name) + 6, 0x46534643,
+                                                                                 len(name)) + name))
+        assert item.name == "ab"
+    (item,) = shellitems.parse_shell_item_list(_item(b"\x74\0" + struct.pack("<HIH", len(entry) + 6, 0x46534643,
+                                                                             len(entry)) + entry + b"xyz\0\0"))
+    assert item.name == "ab"
 
 
 # -- shortcuts --------------------------------------------------------------------------------------------------
@@ -195,6 +317,147 @@ def test_a_block_list_that_never_ends_stops():
     assert link.target_path == "C:\\Users\\x\\secret.docx"
 
 
+def _raw_string(raw: bytes) -> bytes:
+    return struct.pack("<H", len(raw) // 2) + raw
+
+
+def _lnk_with(strings: bytes, flags: int, extra: bytes = b"\0\0\0\0") -> bytes:
+    """A shortcut with string data and extra data only."""
+    return struct.pack("<I16sIIQQQIiIHHII", 0x4C, shortcuts.LINK_CLSID, flags, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0) \
+        + strings + extra
+
+
+def test_string_data_is_utf16_whatever_it_holds():
+    """Against the Shell's own IShellLinkW on Windows 11 (2026-12-23): half a surrogate pair in one string lost every
+    string and the tracker block after them; a first character U+FEFF was dropped, and U+FFFE read the string with its
+    bytes swapped, each as if it were a byte order mark."""
+    strings = b"".join((_raw_string("a\ud83db".encode("utf-16-le", "surrogatepass")), _wstring("\ufeffC:\\x"),
+                        _wstring("\ufffe/c calc")))
+    link = shortcuts.parse_lnk(_lnk_with(strings, 0x4 | 0x10 | 0x20 | 0x80, _tracker() + b"\0\0\0\0"))
+    assert link.problems == []
+    assert link.description == "a\\uD83Db"                 # as the index writes such a name
+    assert (link.working_dir, link.arguments) == ("\ufeffC:\\x", "\ufffe/c calc")
+    assert link.machine_id == "desktop-7"
+
+
+def test_a_shortcut_cut_in_its_strings_keeps_what_it_has_and_says_so():
+    whole = _lnk_with(_wstring("described") + _wstring("C:\\work") + _wstring("/q now"), 0x4 | 0x10 | 0x20 | 0x80)
+    link = shortcuts.parse_lnk(whole[:-10])                      # 4 of the end mark's bytes, 3 of the 6 characters
+    assert (link.description, link.working_dir, link.arguments) == ("described", "C:\\work", "/q ")
+    assert link.problems == ["the file ends in its arguments (3 of 6 characters)"]
+    link = shortcuts.parse_lnk(whole[:-17])                      # inside the arguments' count
+    assert link.working_dir == "C:\\work" and link.arguments is None
+    assert link.problems == ["the file ends before its arguments"]
+    ansi = _lnk_with(struct.pack("<H", 4) + b"caf\xe9", 0x4)
+    assert shortcuts.parse_lnk(ansi).description == "café"
+
+
+def _environment(named: str) -> bytes:
+    return struct.pack("<II", 0x314, 0xA0000001) + named.encode("cp1252", "replace").ljust(
+        260, b"\0") + named.encode("utf-16-le").ljust(520, b"\0")
+
+
+def test_a_target_named_only_by_the_environment_block_is_given():
+    """IShellLinkW gives %windir%\\a.exe for this shortcut; target_path was empty, with no note."""
+    link = shortcuts.parse_lnk(_lnk_with(b"", 0x280, _environment("%windir%\\é漢.exe") + b"\0\0\0\0"))
+    assert (link.target_path, link.problems) == ("%windir%\\é漢.exe", [])
+    link = shortcuts.parse_lnk(_lnk_with(b"", 0x80, _environment("%windir%\\a.exe") + b"\0\0\0\0"))
+    assert link.target_path == "%windir%\\a.exe" and "flag for that block is not set" in link.problems[0]
+
+
+@pytest.mark.parametrize("named, same", [
+    ("C:\\Users\\Bob\\a.exe", True), ("C:\\users\\%USERNAME%\\a.exe", True), ("%HOMEDRIVE%%HOMEPATH%\\a.exe", True),
+    ("%ComSpec%", True), ("%a%\\%b%\\a.exe", True), ("a.exe", False), ("bob\\%x%\\a.exe", False),
+    ("C:\\Windows\\%USERNAME%\\a.exe", False),
+    ("%x%e", False), ("%a%\\bob\\%b%\\bob\\a.exe", False), ("D:\\Users\\bob\\a.exe", False), ("%x%" * 80 + "\\b.exe", False)])
+def test_an_environment_blocks_path_against_the_shell_items(named, same):
+    """With no LinkInfo the target is the shell items' path, which starts at My Computer: the same file was said to be
+    another, as one with a variable inside its path or two at its start was, and %x%e was taken for any .exe."""
+    ids = root_item() + volume_item() + b"".join(file_item(n.upper(), n) for n in ("Users", "bob", "a.exe")) + b"\0\0"
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(ids)) + ids, 0x281, _environment(named) + bytes(4)))
+    assert link.target_path == "My Computer\\C:\\Users\\bob\\a.exe"
+    assert link.problems == ([] if same else [f"its environment variable block names another target: {named}"])
+
+
+@pytest.mark.parametrize("named, note", [
+    ("%USERPROFILE%\\Secret.docx", None), ("C:\\users\\x\\secret.docx", None), ("%ProgramFiles%\\evil.exe", "another"),
+    ("D:\\users\\x\\secret.docx", "another")])
+def test_an_environment_block_that_names_another_target_is_said(named, note):
+    data = make_lnk(tracker=False)[:-4] + _environment(named) + _tracker() + b"\0\0\0\0"
+    link = shortcuts.parse_lnk(data)
+    assert link.target_path == "C:\\Users\\x\\secret.docx" and link.machine_id == "desktop-7"
+    assert link.problems == ([] if note is None else [
+        f"its environment variable block names another target: {named} (the header's flag for that block is not set)"])
+
+
+def test_a_shortcut_cut_anywhere_says_so():
+    """Cut between two blocks, a shortcut lost its tracker (machine_id, droid_mac) with no note."""
+    data = make_lnk()
+    for end in range(shortcuts.HEADER_SIZE, len(data)):
+        assert shortcuts.parse_lnk(data[:end]).problems, end
+    assert shortcuts.parse_lnk(data).problems == []
+
+
+@pytest.mark.parametrize("extra, said", [
+    (_tracker() + bytes(4) + b"MZ overlay", "10 byte(s) after its end mark"), (_tracker() + bytes(64), None),
+    (b"\x02\0\0\0" + _tracker() + bytes(4), "after its end mark"),
+    (struct.pack("<II", 12, 0x1234) + bytes(8), "of no known kind (0x00001234)"),
+    (struct.pack("<II", 12, 0xA0000042) + bytes(8), "of no known kind (0xA0000042)"),
+    (struct.pack("<II", 0x5C, 0xA0000003) + bytes(0x58), "tracker (machine_id, droid_mac) block at offset 76 is too"),
+    (struct.pack("<II", 0x310, 0xA0000001) + bytes(0x30C), "environment variable block at offset 76 is too short"),
+    (struct.pack("<II", 8, 0xA0000009) * 70 + _tracker() + bytes(4), "more than 64 extra data blocks")])
+def test_extra_data_that_is_not_read_is_said(extra, said):
+    problems = shortcuts.parse_lnk(_lnk_with(b"", 0x80, extra)).problems
+    assert problems == [] if said is None else len(problems) == 1 and said in problems[0]
+
+
+def _info(flags=1, volume_at=0x1C, base_at=0x35, network_at=0, suffix_at=0x3E, tail=b"") -> bytes:
+    """LinkInfo alone: a VolumeID at 0x1C ("EVIDENCE"), C:\\a.txt at 0x35, the suffix's NUL at 0x3E."""
+    body = struct.pack("<IIII", 25, 3, 0x1234ABCD, 0x10) + b"EVIDENCE\0" + b"C:\\a.txt\0" + b"\0" + tail
+    return struct.pack("<7I", 0x1C + len(body), 0x1C, flags, volume_at, base_at, network_at, suffix_at) + body
+
+
+@pytest.mark.parametrize("info, said", [
+    (_info(), []), (_info(volume_at=0x3B), ["VolumeID is outside it"]), (_info(volume_at=0), ["VolumeID is outside it"]),
+    (_info(base_at=0x400), ["local path is outside it (offset 1024 of 63)"]),
+    (_info(tail=b"no end", suffix_at=0x3F), ["path suffix runs past its end"]),
+    (_info(suffix_at=0), ["path suffix is given inside a header"]),
+    (_info(base_at=4), ["local path is given inside a header"]),
+    (_info(flags=2, network_at=0x3A), ["network share is outside it"]),
+    (_info(flags=0), ["names neither a volume nor a network share"])],
+    ids=["whole", "volume", "volume in the header", "path", "suffix", "suffix in the header", "path in the header",
+         "share", "neither"])
+def test_what_linkinfo_points_outside_itself_is_said(info, said):
+    """Each was left empty with no note: a shortcut with no volume serial looks the same as one that has none."""
+    problems = shortcuts.parse_lnk(_lnk_with(info, 0x2 | 0x80)).problems
+    assert len(problems) == len(said) and all(s in p for s, p in zip(said, problems)), problems
+
+
+def test_linkinfos_sizes_and_offsets_are_not_read_as_text():
+    """A path suffix at offset 0 put LinkInfo's own size on the end of target_path, as a character, with no note."""
+    link = shortcuts.parse_lnk(_lnk_with(_info(suffix_at=0), 0x2 | 0x80))
+    assert (link.target_path, link.volume_label) == ("C:\\a.txt", "EVIDENCE")
+    label = bytearray(_info())
+    struct.pack_into("<I", label, 0x1C + 12, 4)                   # the label's offset: the drive type's
+    link = shortcuts.parse_lnk(_lnk_with(bytes(label), 0x2 | 0x80))
+    assert link.volume_label == "" and "volume label is given inside a header" in link.problems[0]
+    share = struct.pack("<5I", 32, 3, 4, 8, 0x20000) + b"\\\\S\\x\0Z:\0\0\0"
+    info = struct.pack("<7I", 0x1C + len(share), 0x1C, 2, 0, 0, 0x1C, 0x1C + len(share) - 1) + share
+    link = shortcuts.parse_lnk(_lnk_with(info, 0x2 | 0x80))
+    assert (link.network_share, link.device, link.target_path) == (None, None, None)
+    assert ["network share" in p or "device name" in p for p in link.problems] == [True, True]
+
+
+def test_a_shell_item_list_not_read_to_its_end_is_said():
+    ids = root_item() + b"\0\0" + volume_item() + b"\0\0"
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(ids)) + ids, 0x1 | 0x80))
+    assert link.id_list_path == "My Computer" and "its shell items end at 20 of" in link.problems[0]
+    items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * (shellitems.MAX_ITEMS + 1)))
+    assert "more than 512 shell items" in items[-1].problem and items[-2].problem is None
+    items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * shellitems.MAX_ITEMS + b"\0\0"))
+    assert items[-1].problem is None
+
+
 # -- jump lists -------------------------------------------------------------------------------------------------
 
 def _dest_entry(version, number, path, filetime, pin=-1, count=3, host=b"desktop-7"):
@@ -232,6 +495,55 @@ def test_damaged_destlists_are_reported():
     data = data[:32 + 128] + b"\xff\xff" + data[32 + 130:]       # a path of 65,535 characters
     assert shortcuts.parse_destlist(data, problems)[1] == [] and problems
     assert shortcuts.parse_destlist(b"\x01\0", []) == (None, [])
+
+
+def _property_store(size=60, storages=1) -> bytes:
+    return (struct.pack("<I", size) + b"1SPS").ljust(size, b"\x41") * storages + bytes(4)
+
+
+def _with_store(entry: bytes, store: bytes, size: int | None = None) -> bytes:
+    return entry[:-4] + struct.pack("<I", len(store) if size is None else size) + store
+
+
+def test_a_version_6_destlist_with_property_stores_is_read_whole():
+    """Windows 11 build 28000: the 4 bytes after an entry's path are the size of a property store that follows. It was
+    read as the next entries: rows of its bytes in place of the real ones."""
+    store = _property_store()
+    one, two, three = (_dest_entry(6, n, f"C:\\{n}.txt", FT_CREATED + n) for n in (1, 2, 3))
+    head = destlist(6, [], count=3)
+    problems = []
+    data = head + _with_store(one, store) + two + _with_store(three, _property_store(storages=9))
+    version, entries = shortcuts.parse_destlist(data, problems)
+    assert (version, [(e.entry, e.path, e.last_access) for e in entries]) == \
+        (6, [(n, f"C:\\{n}.txt", _ns(FT_CREATED + n)) for n in (1, 2, 3)])
+    assert problems == ["DestList: the property stores of 2 entries are not decoded"]
+    for size in (len(store) + 1000, 0xFFFFFFFF):
+        problems = []
+        entries = shortcuts.parse_destlist(head + _with_store(one, store[:-4] + b"\x01\0\0\0", size) + two, problems)[1]
+        assert [e.entry for e in entries] == [1] and "runs past the stream" in problems[0]
+        assert "counts 3 entries; 1" in problems[-1]
+    problems = []                                                # a number there that is no store's size
+    entries = shortcuts.parse_destlist(destlist(3, [], count=2) + _with_store(one, b"", 7) + two, problems)[1]
+    assert [e.entry for e in entries] == [1, 2] and "not the size of a property store" in problems[0]
+
+
+def test_a_property_store_whose_size_does_not_fit_makes_no_entries_of_its_bytes():
+    """A store passed over by a wrong size gave a row made of its bytes, or of the next entry's, in the place of the
+    real one; a store with nothing in it (a size of 4) was taken for a number that is no store's."""
+    store = _property_store(storages=3)
+    one, two = (_dest_entry(6, n, f"C:\\{n}.txt", FT_CREATED + n) for n in (1, 2))
+    head = destlist(6, [], count=2)
+    for size in (1, 20, len(store) - 4, len(store) + 20, 0xFFFFFFFF):
+        problems = []
+        entries = shortcuts.parse_destlist(head + _with_store(one, store, size) + two, problems)[1]
+        assert [(e.entry, e.path) for e in entries] == [(1, "C:\\1.txt"), (2, "C:\\2.txt")]
+        assert len(problems) == 1 and f"ends after {len(store)} bytes, not the {size} its size says" in problems[0]
+    problems = []
+    entries = shortcuts.parse_destlist(head + _with_store(one, bytes(4)) + two, problems)[1]
+    assert [e.entry for e in entries] == [1, 2] and problems == []
+    broken = store[:60] + struct.pack("<I", 61) + store[64:]       # its second storage's size: its own size is used
+    entries = shortcuts.parse_destlist(head + _with_store(one, broken) + two, problems)[1]
+    assert [e.entry for e in entries] == [1, 2] and "property store is damaged" in problems[0]
 
 
 SECTOR = 512
@@ -286,6 +598,16 @@ def test_an_automatic_destinations_file():
     assert items[2].link is None and "no stream 9" in items[2].problem
 
 
+def test_a_version_6_lists_property_store_stream_is_no_entry():
+    lists = {"1": make_lnk(), "DestList": destlist(6, [(1, "C:\\a.txt", FT_CREATED)]), "DestListPropertyStore": bytes(4)}
+    problems = []
+    _, items = shortcuts.read_automatic(make_cfb(lists), problems)
+    assert [i.stream for i in items] == ["1"] and problems == []
+    lists["DestListPropertyStore"] = struct.pack("<I", 64) + _property_store()
+    _, items = shortcuts.read_automatic(make_cfb(lists), problems)
+    assert [i.stream for i in items] == ["1"] and "DestListPropertyStore stream (68 bytes)" in problems[0]
+
+
 def test_a_looping_ole_directory_and_damaged_compound_files():
     lnk = make_lnk()
     problems = []
@@ -306,15 +628,70 @@ def test_a_looping_ole_directory_and_damaged_compound_files():
         shortcuts.read_automatic(b"not ole" * 100, [])
 
 
+def test_a_compound_files_lost_streams_are_said():
+    """A directory sector of zeros (as a bad sector copies) gave no rows and no note; a stream whose sector chain ends
+    before its size was read short with none."""
+    lnk = _lnk_with(_wstring("x" * 400), 0x20 | 0x80)               # two sectors
+    good = make_cfb({"1": lnk, "DestList": destlist(3, [(1, "C:\\a", FT_CREATED)])})
+    problems = []
+    assert shortcuts.read_automatic(good[:1024] + bytes(512) + good[1536:], problems) == (None, [])
+    assert "OLE root entry is damaged" in problems[0]
+    problems = []                                                 # the first stream's entry alone, and so its siblings
+    assert shortcuts.read_automatic(good[:1152] + bytes(128) + good[1280:], problems) == (None, [])
+    assert problems[0].startswith("OLE directory entry 1 is damaged (type 0,")
+    cut = bytearray(good)
+    struct.pack_into("<I", cut, 512 + 4 * 2, END)                 # stream 1's first sector (2) is its last
+    problems = []
+    _, items = shortcuts.read_automatic(bytes(cut), problems)
+    assert len(items) == 1 and f"512 of its {len(lnk)} bytes" in problems[0]
+
+
 def test_a_custom_destinations_file():
     lnk = make_lnk()
-    data = struct.pack("<4i", 2, 0, 0, 2) + struct.pack("<i", 2) + shortcuts.LINK_CLSID + lnk \
+    data = struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", 2) + shortcuts.LINK_CLSID + lnk \
         + shortcuts.LINK_CLSID + lnk + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
     problems = []
     items = shortcuts.read_custom(data, problems)
     assert problems == [] and len(items) == 2 and items[0].link.machine_id == "desktop-7"
     problems = []
     assert shortcuts.read_custom(data[:200], problems) and any("footer" in p for p in problems)
+
+
+def _custom_list(*categories) -> bytes:
+    """(name, shortcuts) for a custom category, (None, shortcuts) for tasks, (1 or 2, []) for a known category."""
+    out = struct.pack("<3I", 2, len(categories), 0)
+    for name, links in categories:
+        if isinstance(name, int):
+            out += struct.pack("<2I", 1, name)
+        else:
+            out += struct.pack("<I", 2) if name is None else struct.pack("<I", 0) + _wstring(name)
+            out += struct.pack("<I", len(links)) + b"".join(shortcuts.LINK_CLSID + link for link in links)
+        out += struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+    return out
+
+
+def test_a_custom_list_says_when_it_holds_fewer_shortcuts_than_it_counts():
+    """A list cut where a category ends, or with a shortcut's header damaged, gave fewer rows and no note."""
+    lnk = make_lnk()
+    data = _custom_list(("Récents", [lnk, lnk]), (1, []), (None, [lnk]))
+    problems = []
+    assert len(shortcuts.read_custom(data, problems)) == 3 and problems == []
+    cut = data[:data.rindex(struct.pack("<2I", 2, 1))]           # before the last category: the footer is in place
+    assert len(shortcuts.read_custom(cut, problems)) == 2 and "cannot be followed" in problems[0]
+    problems = []                                                # bytes after its last category
+    assert len(shortcuts.read_custom(data + data[-4:], problems)) == 3 and "cannot be followed" in problems[0]
+    problems = []
+    broken = data.replace(b"\x4c\0\0\0" + shortcuts.LINK_CLSID, b"\x4d\0\0\0" + shortcuts.LINK_CLSID, 1)
+    assert len(shortcuts.read_custom(broken, problems)) == 2
+    assert problems == ["its categories count 3 shortcut(s); 2 were read"]
+    for end in range(20, len(data)):
+        problems = []
+        shortcuts.read_custom(data[:end], problems)
+        assert problems, end
+    problems = []
+    assert shortcuts.read_custom(_custom_list(), problems) == [] and problems == []     # Windows' own empty list
+    with pytest.raises(ValueError):
+        shortcuts.read_custom(b"", [])
 
 
 def test_app_ids():
@@ -521,7 +898,7 @@ def test_a_custom_lists_repeated_shortcuts_are_one_row_with_their_count(tmp_path
     one, other = make_lnk(), make_lnk(local=False)
 
     def custom(*links):
-        return struct.pack("<4i", 2, 0, 0, len(links)) + struct.pack("<i", len(links)) \
+        return struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", len(links)) \
             + b"".join(shortcuts.LINK_CLSID + link for link in links) + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
 
     contents = {f"{recent}/5d696d521de238c3.customDestinations-ms": custom(one, other, one, one),
@@ -586,6 +963,50 @@ def test_items_inside_a_zip_file_are_named():
     assert [(type(i).__name__, i.name) for i in items] == [("ZIP_CONTENT", "ppt"), ("ZIP_CONTENT", "slides")]
     assert items[1].inner_path == "ppt/slides"
     assert shellitems.path_of(items) == "ppt\\slides"
+
+
+def _zip_file_item(name: str, parent: str = "", when: str = "05/06/2019  07:08:10", first: int = 0x3A, number: int = 0,
+                   ends: bytes = b"\0\0") -> bytes:
+    """A file in a zip as Windows 11's Explorer names it (laid out as SHParseDisplayName gave it; built here)."""
+    head = bytearray(0x5C)
+    head[2] = first
+    struct.pack_into("<II", head, 0x08, 5, 0)
+    struct.pack_into("<I", head, 0x10, 5)
+    head[0x24:0x24 + 2 * len(when)] = when.encode("utf-16-le")
+    struct.pack_into("<III", head, 0x50, number, len(name), len(parent))
+    body = bytes(head) + name.encode("utf-16-le") + ends + parent.encode("utf-16-le") + ends + bytes(4)
+    return struct.pack("<H", len(body)) + body[2:]
+
+
+@pytest.mark.parametrize("first", [0x3A, 0x00, 0x1F, 0x31, 0x74, 0xB7])
+def test_a_file_inside_a_zip_is_named_whatever_its_third_byte(first):
+    """Only a folder in a zip was known (0xFFFF at 0x50, where a file has its number): a file was <UNKNOWN>, or, by its
+    left-over third byte, a root folder with a GUID of its own bytes or a folder with no name."""
+    (item,) = shellitems.parse_shell_item_list(_zip_file_item("ghij.txt", "dir1/dir2/", first=first, number=7))
+    assert (item.kind, item.name, item.inner_path) == ("ZIP_CONTENT", "ghij.txt", "dir1/dir2/ghij.txt")
+
+
+def test_an_item_that_only_resembles_a_zips_file_is_not_one():
+    for item in (_zip_file_item("a.txt", when="05-06-2019  07:08:10"), _zip_file_item("a.txt", ends=b"xx")):
+        assert next(shellitems.parse_shell_item_list(item)).kind == "UNKNOWN"
+    whole = _zip_file_item("a.txt", "b/")
+    for at in (0x5C + 10, 0x5C + 10 + 2 + 4):                 # the NUL of the name alone, then of the path alone
+        assert next(shellitems.parse_shell_item_list(whole[:at] + b"xx" + whole[at + 2:])).kind == "UNKNOWN"
+    for size in range(3, len(whole)):                         # cut anywhere: never raises
+        assert isinstance(next(shellitems.parse_shell_item_list(struct.pack("<H", size) + whole[2:size])).name, str)
+
+
+def test_an_installed_app_is_named_by_its_appusermodelid():
+    """SHGetNameFromIDList's parsing name for the item; it was <UNKNOWN0 0x53f>, in target_path too."""
+    applications = root_item(uuid.UUID("4234d49b-0245-4df3-b780-3893943456e1"))
+    app = "Example.App_8wekyb3d8bbwe!App"
+    # System.AppUserModel.ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
+    fmtid = uuid.UUID("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3").bytes_le
+    for store, name in ((_store(fmtid, 5, app), app), (b"", "<APPLICATION>")):
+        data = b"\0\0" + struct.pack("<H4sH", len(store) + 8, b"APPS", len(store)) + bytes(8) + store + bytes(4)
+        link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(applications + _item(data)) + 2) + applications
+                                             + _item(data) + b"\0\0", 0x1 | 0x80))
+        assert link.target_path == "Applications\\" + name and link.problems == []
 
 
 def test_library_items_get_their_names():
@@ -742,9 +1163,9 @@ def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, 
 
     recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
     session = _session(tmp_path, monkeypatch, {f"{recent}/secret.docx.lnk": make_lnk()})
-    usb_finding = {"devices": [{"serial": "4C530012450531101593", "friendly_name": "SanDisk Cruzer Fit USB Device"}],
+    usb_finding = {"devices": [{"key": "k", "serial": "4C530012450531101593", "friendly_name": "SanDisk Cruzer Fit USB Device"}],
                    "volume_names": [{"volume_serial": "1234-ABCD", "label": "Authorized USB",
-                                     "device_serial": "4C530012450531101593",
+                                     "device_serial": "4C530012450531101593", "device_key": "k",
                                      "paired_by": "time, not proven: EMDMgmt written 1.5 s from the device's first "
                                                   "install", "unpaired": None}]}
     monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [usb_finding])

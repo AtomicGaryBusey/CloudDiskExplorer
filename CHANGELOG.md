@@ -5,6 +5,90 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Linux volumes against Linux itself (2026-12-23)
+
+ext, XFS and Btrfs were compared with Linux 6.8 on hundreds of random volumes. No difference in live files is left on any
+volume tried. These volumes are indexed again when next opened.
+
+- **Fixed, can hide evidence:** one unreadable inode kept a whole ext or XFS volume from being indexed. Folder entries of ext
+  were left out, most with a note and some without one. ext4 volumes with bigalloc did not open.
+- **Fixed, can affect results:** times before 1970 (ext, XFS, Btrfs) and past 2038 (ext4) were wrong. Small ext4 files kept in
+  their inode were cut at 60 bytes. Some Btrfs files read short or with another extent's data.
+- **Fixed, can affect results:** `ext-deleted` gave the deletion's time as `modified` on most rows, and some names of an
+  earlier file. `modified_from` says where the time is from. Blocks that held other data since, and older states, are said.
+- **Fixed, can affect results:** `xfs-deleted` checks its names and blocks against the log. Some rows had other files' data.
+
+### Damaged file systems list what is left (2026-12-23)
+
+- **Fixed, can hide evidence:** on UDF, JFFS2, ReiserFS and EROFS, one damaged folder entry no longer hides other names, and
+  what was lost is said. JFFS2 names whose folder cannot be reached are listed under `/(inode N)`.
+- **Fixed, can hide evidence:** files named `.` or `..`, and second entries of one name, are listed with a note on UDF, JFFS2,
+  ReiserFS, EROFS, F2FS and QNX.
+- **Fixed:** these readers bound repeated blocks, long paths and shared runs, and say when a limit is reached.
+
+### Wrong clocks (2026-12-23)
+
+- **Fixed, can affect results:** `clock-changes` offered an estimated offset even where the order of the log's records rules it
+  out. Such a session now gets the most its clock can have been fast. Run a report again if it says "about N s fast" for a
+  session with no logged correction.
+- **Added:** `--clock-corrected` for `execution`, `explorer`, `jumplists`, `launched`, `shellbags`, `tasks`, `usb`, `accounts`,
+  `network` and `system`. `timeline` names a time that has only an estimate. Its prefix is now `(clock-corrected: ...)`.
+- **Added:** the verdict `after_correction` for a time written after the clock was set right.
+- **Fixed:** the GUI kept "no zone of record" until it was restarted, and an analysis ignored a zone set for the session only.
+
+### Windows artifacts and hashed comparisons (2026-12-23)
+
+- **Added:** `usb` ties each MountedDevices value to its device and says how. Devices that share a serial number are told
+  apart. With two Windows installations on a volume, each lists its own users.
+- **Added:** `explorer` estimates when each RecentDocs entry was last used, with bounds. It is never given as a recorded time.
+- **Added:** `browser-history --no-ad-hosts`, and a Tor Browser that was never used is said. `network` says when FileZilla's queue
+  is empty. `exif` tells photos and videos copied from a phone.
+- **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
+- **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
+
+### The Explorer tree and the systemd journal in the browser (2026-12-23)
+
+- **Added:** the systemd journal is in the Analyze menu, under Linux, with the command's options.
+- **Fixed:** Enter on a disk or a volume in the Explorer tree opens its tab, as a click does.
+- **Fixed:** a menu entry in the Explorer tree no longer also clicks its row: "Open in new tab" on a volume opened two tabs.
+
+### Command output and the documentation's examples (2026-12-23)
+
+- **Fixed:** on Windows, piping cdexp into a program that stops reading early (`| head`, `| Select-Object -First`) ends quietly.
+  On every platform, a reader that has gone no longer gives status 120 and "Exception ignored".
+- **Fixed:** output that cannot be written as a command ends is an error, and the examination record says so.
+- **Changed:** the documentation's command examples work in PowerShell and cmd where they can, and the tests run them.
+
+### Archives and Linux images against the tools that make them (2026-12-23)
+
+- **Fixed, can hide evidence:** a tar's listing goes on after a damaged header, and lists members stored after the
+  archive's end mark, each with a caution. Members of GNU tar's own types, and hard links that hold their file's
+  contents, are read.
+- **Added:** `check-archive` names zip members that the central directory does not list (some tools show them, others do
+  not), and bytes after the end of a zip, 7z or compressed tar.
+- **Fixed:** a hard link in an archive stands for the member an extraction would link it to. Zip times after January 2038,
+  Zip64 archives written to a pipe, UTF-8 comments and gzip names, and padded xz files are read correctly.
+- **Fixed:** data that needs a dictionary, a very large window or a password is refused with that reason, not called damaged.
+- **Fixed:** SquashFS images with 4 KiB blocks open with LZ4 and Zstandard, and a damaged inode no longer stops the disk
+  from opening. Damaged LZO data in a Btrfs or SquashFS volume is an error of that file, and the other files still read.
+
+### Times far in the past or future (2026-12-23)
+
+- **Fixed, can affect results:** a time before 1677 or after 2262 is read back exactly. NTFS can hold 1601 to 30828, and
+  tools that fake times set such dates: `stat` gave 9999-12-31T23:59:59 as 23:59:58.999986176. Two ReFS files whose
+  identifiers are past 2^63 are no longer taken for one. Volumes are indexed again when next opened (schema 22).
+
+### Shortcuts, jump lists and shellbags from current Windows 11 (2026-12-23)
+
+- **Fixed, can hide evidence:** `jumplists` reads the whole `DestList` that current Windows 11 writes (version 6). Its
+  property stores were read as entries, so later entries were wrong or missing.
+- **Fixed:** `lnk`, `jumplists`, `shellbags` and `explorer` give the long name of a folder in the user's profile, and
+  name files inside a zip and installed apps.
+- **Fixed:** what a damaged shortcut, shell item or jump list loses is said, and a crafted item no longer ends the
+  command. ANSI names keep every byte; they are read as Windows-1252, and the output says so.
+- **Added:** `lnk` reads the target in a shortcut's environment variable block, and says when it names another target
+  than the shell items do.
+
 ### Deleted FAT folders and fills outside the partitions (2026-12-23)
 
 - **Added:** `fat-orphans` lists folders left by an earlier format whose geometry is not known (`unplaced@BYTE`), with

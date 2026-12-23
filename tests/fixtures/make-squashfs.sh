@@ -26,6 +26,17 @@ for comp in ${COMPRESSORS:-gzip xz zstd lz4 lzo}; do
     echo "built squashfs-$comp.img.gz ($(wc -c < "$img") bytes uncompressed)"
 done
 
+# Data blocks of 4 KiB, smaller than a metadata block (8 KiB), and enough files to fill one: added 2026-12-23, made with
+# mksquashfs 4.6.1.
+many="$work/many/dir"
+mkdir -p "$many"
+for i in $(seq -w 0 249); do echo "file $i" > "$many/f$i.txt"; done
+for comp in zstd lz4; do
+    mksquashfs "$work/many" "$work/4k.img" -comp "$comp" -b 4096 -noappend -no-progress -all-root -no-xattrs \
+        -mkfs-time "$WHEN" -all-time "$WHEN" >/dev/null
+    gzip -9 -n -c "$work/4k.img" > "squashfs-4k-$comp.img.gz"
+done
+
 {
     echo "# SquashFS fixture contents (tests/fixtures/make-squashfs.sh). path | size | sha256(contents)"
     cd "$tree"

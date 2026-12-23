@@ -399,7 +399,7 @@ def readers_under(disk) -> list:
         if isinstance(one, RemoteDisk):
             found.append(one)
             continue
-        for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "extents", "members",
+        for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "disks", "extents", "members",
                      "children", "segments", "files"):
             value = getattr(one, name, None)
             if isinstance(value, (list, tuple)):
@@ -747,6 +747,32 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
     if isinstance(exc, requests.exceptions.SSLError):
         return f"the TLS connection to {host} failed (a proxy or certificate problem?)"
     return None
+
+
+_PLANNING = threading.local()
+
+
+@contextlib.contextmanager
+def planning(plan):
+    """While this holds in this thread, prefetch_ranges fetches nothing: each remote reader tells `plan` the pages it
+    would have fetched (plan.wanted(reader, spans)). Asked of a volume's disk, every layer over the reader (an image
+    format, a disk inside a file) maps the ranges to its source's as it does for a read, so the pages are the read's
+    own (diff --hash-estimate)."""
+    before = getattr(_PLANNING, "plan", None)
+    _PLANNING.plan = plan
+    try:
+        yield plan
+    finally:
+        _PLANNING.plan = before
+
+
+def not_mapped() -> int:
+    """What a layer returns from prefetch_ranges when it cannot say where in its source the ranges lie: told to a
+    plan, which then counts the file as one whose fetch is not known, never as one that fetches nothing."""
+    plan = getattr(_PLANNING, "plan", None)
+    if plan is not None:
+        plan.unmapped = True
+    return 0
 
 
 def _disjoint(ranges):
@@ -1314,6 +1340,10 @@ class RemoteDisk(io.RawIOBase):
                 spans[-1][1] = max(spans[-1][1], stop)
             else:
                 spans.append([first, stop])
+        plan = getattr(_PLANNING, "plan", None)
+        if plan is not None:
+            plan.wanted(self, spans)
+            return 0
         total = sum(stop - first for first, stop in spans)
         if total <= PREFETCH_BATCH:
             return self._ensure([p for first, stop in spans for p in range(first, stop)], parallel=True,

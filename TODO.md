@@ -17,15 +17,20 @@ and an order.
   Done 2026-12-22.
 - [x] (done 2026-12-23) Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
 - [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
-- [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
-- [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [x] (done 2026-12-23) Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
+- [x] (done 2026-12-23) Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
+  decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
 - [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
   opens as raw, unsaid); a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused; a split
   set whose last parts are gone says nothing.
+- [ ] From the same comparison: a disk of 4096-byte sectors with only an MBR is read in 512-byte sectors; a qcow version 1
+  image over a raw backing file is refused with a misleading message; qcow2 extended L2 entries, external data files and
+  internal snapshots are not read.
 - [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
 - [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
-- [ ] `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
+- [ ] (done 2026-12-23) `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 
@@ -255,8 +260,10 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
-- [ ] (found 2026-12-23) A time before 1677-09-21 or after 2262-04-11 loses digits in the index: it is stored as
-  decimal text, which SQLite turns into a float in an INTEGER column, so 9999-12-31T23:59:59 reads 23:59:58.99.
+- [x] (done 2026-12-23: the `exact` column) A time before 1677-09-21 or after 2262-04-11 loses digits in the index.
+- [ ] (found 2026-12-23) Queries that name time or ref columns still get the rounded value: `refs-mlog`'s folder map stops
+  at a crafted folder ID past 2^63, `journal` on ReFS misses such a folder's paths, and `check-times` misses a difference
+  under about 16 microseconds between two times out of range.
 - [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
   (at:OFFSET), opened and unlocked as one (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
@@ -369,6 +376,21 @@ text) had these already. Left:
 - [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; still open: the GUI's menu item
   has no such controls).
 
+## Left by the swarm's work of 2026-12-23
+
+- [ ] Clocks: `srum` has no `--clock-corrected`; the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
+  against the clock.
+- [ ] `diff --hash-estimate` in the GUI's dialog.
+- [ ] 0 rows without a reason: `launched`, `quarantine` say nothing; many others give only a count (`Index.unread_above` and
+  `ops.no_rows` would do for all).
+- [ ] `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when a `-wal`
+  was read in part though there are rows.
+- [ ] ReiserFS: count the objects no name reaches. QNX6: list an entry whose inode is past the table, and a cleared slot
+  whose name holds a slash.
+- [ ] `ext-deleted`: 1 to 2% of its rows have other contents than the file had, where nothing in the journal shows the reuse
+  (the row says its blocks may have been overwritten). `xfs-log`: blocks used and freed again since, and a freed entry's name.
+- [ ] A cut pipe gives status 0, and the examination record does not say that the output was cut.
+
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
 - [ ] clock-changes: (done 2026-12-22: `--check-time`, with a field in the GUI's form) which given times a wrong clock
@@ -383,7 +405,7 @@ text) had these already. Left:
   names_outside_bin) a hard_links column for deleted_as's long text; (done 2026-12-22) lifecycles under `under` following a
   parent folder's delete; (done 2026-12-22: linked_logon) duplicate 4624
   rows said;
-  RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures (repeat); Tor profile unused,
+  (done 2026-12-23) RecentDocs per-entry estimated times; USB pairing by MountedDevices signatures; Tor profile unused,
   FileZilla queue empty, MP4 location atoms, exif's MTP copies; an ad and tracker host filter for browser-history.
 - [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; (answered 2026-12-22: `writer_offsets` and `writers` are it) a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
   $R folder; (done 2026-12-22) a sent mail's attachments not stored,
@@ -637,7 +659,7 @@ Checked against the code on 2026-12-21: most were fixed in later rounds and neve
   can be done.
 - [ ] Left from the audit: the `[apple]`, `[zstd]`, `[gzip]` and `[yara]` wheels per platform are "check per
   release" by hand (what the locks tell is a test since 2026-12-23; which wheels exist, only PyPI says); README's timings and the reproduce
-  table are one-off measurements (dated in docs/benchmarks.md); the doc examples are parsed, not run.
+  table are one-off measurements (dated in docs/benchmarks.md); the doc examples that run offline are run by `tests/test_doc_examples.py`.
 - [ ] The GitHub workflow (manual only) has not run since 2026-10-13; its matrix now matches pyproject. Running it
   once costs Actions minutes: the owner's call.
 

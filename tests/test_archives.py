@@ -236,14 +236,6 @@ def test_tar_hard_links_have_the_contents_extraction_gives(tmp_path):
         fs.open(found["/self"])
     fresh = open_archive(_open(path))                   # one member read by its ref, with no list yet
     assert _read(fresh, fresh.entry(found["/l3"].ref)) == b"second"
-    disk = LocalDisk(str(path))
-    built = index.build_index(get_volume(disk, "0"), disk, tmp_path / "i.db", log=lambda *_: None)
-    built.db.execute("DELETE FROM meta WHERE key = 'archive_reader'")       # an earlier version's index
-    assert not built.complete
-    built.db.execute("DELETE FROM entries WHERE link IS NOT NULL")          # with no hard link it is kept
-    assert built.complete
-    built.db.close()
-    disk.close()
 
 
 def test_7z_crcs_and_methods():

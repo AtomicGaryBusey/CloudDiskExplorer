@@ -261,14 +261,18 @@ def _udf_of(data, path):
 
 
 def test_udf_stream_directory_must_be_one(windows_udf, tmp_path):
-    """A file entry naming, as its stream directory, an entry that is not one (file type 13) is refused."""
+    """A file entry naming, as its stream directory, an entry that is not one (file type 13) is refused, which costs
+    that file its streams and nothing else its place in the listing."""
     data = bytearray(windows_udf["201"].read_bytes())
     root = _udf_of(data, tmp_path / "ok.vhd").root
+    sound = {e.path: [s.name for s in e.streams] for e in _udf_of(data, tmp_path / "ok.vhd").entries()}
+    assert sound["/hello.txt"]
     at = _efe_of_size(data, 11)   # hello.txt
     struct.pack_into("<I", data, at + 156, root[1])   # its stream directory: the root directory's entry
     _retag(data, at)
-    with pytest.raises(UdfError, match="has file type 4, not 13"):
-        _udf_of(data, tmp_path / "bad.vhd").entries()
+    fs = _udf_of(data, tmp_path / "bad.vhd")
+    assert {e.path: [s.name for s in e.streams] for e in fs.entries()} == {**sound, "/hello.txt": []}
+    assert [p for p in fs.problems if "has file type 4, not 13" in p] == fs.problems != []
 
 
 def test_udf_stream_directory_named_by_two_files(windows_udf, tmp_path, monkeypatch):
@@ -363,8 +367,10 @@ def test_udf_resource_fork_attribute_must_fit(images, tmp_path):
     image = tmp_path / "bad.iso"
     image.write_bytes(data)
     fs = volumes(LocalDisk(str(image)))[0].fs
-    with pytest.raises(UdfError, match="resource fork of 4096 bytes in an attribute of 64"):
-        fs.entries()
+    streams = {e.path: [s.name for s in e.streams] for e in fs.entries()}
+    assert streams["/small.txt"] == [] and streams["/big.txt"] == ["rsrc"]      # it costs that file its fork alone
+    [said] = fs.problems
+    assert said.startswith("/small.txt: ") and "resource fork of 4096 bytes in an attribute of 64" in said
 
 
 def test_udf_problems_are_capped():
