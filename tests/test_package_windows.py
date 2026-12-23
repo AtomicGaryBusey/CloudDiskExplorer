@@ -367,11 +367,56 @@ def test_only_a_signed_release_is_signed(package, tmp_path):
             package.windows(tmp_path, signing=object(), **wrong)
 
 
+class Reached(Exception):
+    """Windows Installer would have been started."""
+
+
+@pytest.fixture
+def install_check(msi, tmp_path, monkeypatch):
+    """The install check, and a whole package for it, with no way to a real install: what would start Windows Installer
+    raises instead, and the check sees a computer without the package."""
+    tool = _tool("package_install_check_windows")
+
+    def reached(*args, **kwargs):
+        raise Reached
+
+    monkeypatch.setattr(tool, "msiexec", reached)
+    monkeypatch.setattr(tool, "installed", list)
+    monkeypatch.setattr(tool, "state", dict)
+    monkeypatch.setattr(tool, "environment", dict)
+    monkeypatch.setattr(tool, "HOME", tmp_path / "not installed")
+    monkeypatch.setattr(tool.tempfile, "tempdir", str(tmp_path))
+    return tool, msi.write(_home(tmp_path / "home"), _package(msi), tmp_path / "p.msi", tmp_path / "w")
+
+
 @windows_only
-def test_the_install_check_changes_nothing_until_it_is_told_to():
-    done = subprocess.run([sys.executable, str(ROOT / "tools" / "package_install_check_windows.py"), "no such.msi"],
-                          capture_output=True, text=True, encoding="utf-8")
-    assert done.returncode == 0 and "Nothing was changed" in done.stdout and "PATH" in done.stdout, done.stderr
+def test_the_install_check_installs_only_for_the_programs_name_typed(install_check, monkeypatch, capsys):
+    tool, package_file = install_check
+
+    def main(*options):
+        monkeypatch.setattr(tool.sys, "argv", ["check", str(package_file), *options])
+        return tool.main()
+
+    assert main() == 0
+    said = capsys.readouterr().out
+    assert "Nothing was changed" in said and "PATH" in said
+    for wrong in ("yes", "", "cloud disk explorer", "Cloud Disk Explorer "):
+        assert main("--install", wrong) == 2, wrong
+        assert "Nothing was changed" in capsys.readouterr().out
+    with pytest.raises(Reached):                # so the refusals above are what kept it from being reached
+        main("--install", "Cloud Disk Explorer")
+
+
+@windows_only
+def test_windows_installer_is_not_started_without_the_name_even_past_the_first_guard(monkeypatch, tmp_path):
+    tool = _tool("package_install_check_windows")
+    started = []
+    # the module's own name for it, so that nothing this test does can start a program
+    monkeypatch.setattr(tool, "subprocess", type("NoPrograms", (), {"run": staticmethod(lambda *a, **k: started.append(a))}))
+    for agreed in (None, "", "yes", True):
+        with pytest.raises(SystemExit, match="no one agreed"):
+            tool.msiexec(agreed, tmp_path / "log", "/i", tmp_path / "p.msi")
+    assert started == []
 
 
 def test_the_documents_give_the_folder_the_windows_package_installs():

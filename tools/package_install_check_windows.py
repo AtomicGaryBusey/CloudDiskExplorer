@@ -3,9 +3,11 @@ result as they would use it, removes it, and looks for anything left behind. For
 (.github/workflows/packages.yml), or one whose owner has agreed; it refuses one that already has the package.
 
     python tools/package_install_check_windows.py FILE.msi          says what it would change, and changes nothing
-    python tools/package_install_check_windows.py FILE.msi --install
+    python tools/package_install_check_windows.py FILE.msi --install "Cloud Disk Explorer"
 
-No administrator is needed, and it asks for none. The Python that runs it is not the package's.
+The program's name has to be typed, and it is looked at twice, where the options are read and where Windows Installer is
+started, so that no one changed line installs anything. No administrator is needed, and none is asked for. The Python
+that runs it is not the package's.
 """
 
 from __future__ import annotations
@@ -49,8 +51,11 @@ def fail(why: str) -> None:
     raise SystemExit(f"FAIL: {why}")
 
 
-def msiexec(log: Path, *args) -> int:
-    """Windows Installer with no window; its exit code. 3010 is a restart wanted, which is a failure here."""
+def msiexec(agreed: str | None, log: Path, *args) -> int:
+    """Windows Installer with no window; its exit code. 3010 is a restart wanted, which is a failure here. Nothing else
+    here starts it, and it is started only for someone who typed the program's name (`agreed`)."""
+    if agreed != NAME:
+        fail("Windows Installer is not started: no one agreed to it")
     done = subprocess.run([msi._system("msiexec.exe"), *map(str, args), "/qn", "/norestart", "/l*v", str(log)])
     return done.returncode
 
@@ -115,7 +120,7 @@ def older(work: Path, arch: str) -> Path:
     return msi.write(home, msi.Package(NAME, "0.0.1", "0.0.1", arch, package.UPGRADE_CODE, "bin"), work / "old.msi", work / "msi")
 
 
-def check(new: Path, work: Path) -> None:
+def check(new: Path, work: Path, agreed: str | None) -> None:
     properties = msi.unpacked(new, work / "unpacked", work / "unpack")
     with msi.Database(new) as db:
         arch = "arm64" if str(db.summary()[7]).startswith("Arm64") else "x64"
@@ -126,13 +131,13 @@ def check(new: Path, work: Path) -> None:
     image.write_bytes(gzip.decompress(IMAGE.read_bytes()))
 
     print("== an older version, with a file the new one does not have")
-    if code := msiexec(work / "1-old.log", "/i", old):
+    if code := msiexec(agreed, work / "1-old.log", "/i", old):
         fail(f"the older version did not install ({code}: {work / '1-old.log'})")
     if not (HOME / "only-in-the-old-version" / "deep" / "file.txt").exists():
         fail("the older version is not there")
 
     print("== the package, over it")
-    if code := msiexec(work / "2-new.log", "/i", new):
+    if code := msiexec(agreed, work / "2-new.log", "/i", new):
         fail(f"the package did not install ({code}: {work / '2-new.log'})")
     if installed() != [properties["ProductCode"]]:
         fail(f"Windows lists {len(installed())} versions, not the new one alone")
@@ -156,13 +161,13 @@ def check(new: Path, work: Path) -> None:
         fail("running cdexp changed the installed files")
 
     print("== the older version again, which the newer one refuses")
-    if msiexec(work / "3-older.log", "/i", old) != 1603:
+    if msiexec(agreed, work / "3-older.log", "/i", old) != 1603:
         fail("an older version was not refused")
     if installed() != [properties["ProductCode"]] or package.tree_digest(HOME) != package.tree_digest(work / "unpacked"):
         fail("the refused older version changed what is installed")
 
     print("== removed, as Settings > Apps does it")
-    if code := msiexec(work / "4-remove.log", "/x", properties["ProductCode"]):
+    if code := msiexec(agreed, work / "4-remove.log", "/x", properties["ProductCode"]):
         fail(f"the removal failed ({code}: {work / '4-remove.log'})")
     if HOME.exists():
         fail(f"{HOME} is still there: {[str(p.relative_to(HOME)) for p in HOME.rglob('*')][:5]}")
@@ -177,20 +182,20 @@ def check(new: Path, work: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("package", type=Path)
-    ap.add_argument("--install", action="store_true", help="do it: without this, only say what would change")
+    ap.add_argument("--install", metavar="NAME", help=f'do it, if NAME is "{NAME}": without this, only say what would change')
     args = ap.parse_args()
     print(CHANGES)
-    if not args.install:
-        print("Nothing was changed: --install does it.")
-        return 0
+    if args.install != NAME:
+        print(f'Nothing was changed: --install "{NAME}" does it.')
+        return 0 if args.install is None else 2
     if HOME.exists() or installed():
         fail(f"{NAME} is installed here already: not a clean computer")
     work = Path(tempfile.mkdtemp(prefix="cdexp-install-check-")).resolve()
     try:
-        check(args.package.resolve(), work)
+        check(args.package.resolve(), work, args.install)
     except BaseException:
         for code in installed():                # there was none before this began
-            msiexec(work / "undo.log", "/x", code)
+            msiexec(args.install, work / "undo.log", "/x", code)
         print(f"the logs, and this user's variables as they were: {work}", file=sys.stderr)
         raise
     shutil.rmtree(work)
