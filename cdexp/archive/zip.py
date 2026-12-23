@@ -379,6 +379,9 @@ class ZipFS(ArchiveFS):
 
     def _data_offset(self, member: Member) -> int:
         offset = member.info["offset"]
+        if offset < 0:          # the front of the archive is missing, or the end record's offsets are wrong
+            raise ArchiveError(f"the data of {member.stored!r} starts {-offset} bytes before the archive does: the "
+                               f"archive's beginning is missing")
         self.fh.seek(offset)
         head = self.fh.read(30)
         if head[:4] != b"PK\x03\x04":

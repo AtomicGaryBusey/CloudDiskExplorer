@@ -377,3 +377,15 @@ def test_zip_comments_are_read_as_names_are():
     assert {m.name: m.info["comment"] for m in fs.entries()} == {
         "plain": text, "flagged": text, "dos": dos, "field": text, "stale": dos + "!", "bad": "\\xff"}
     assert fs.comment == text and _open(_zip({"name": b"a"}, comment=raw)).comment == dos
+
+
+def test_a_zip_without_its_beginning_lists_and_reads_the_rest():
+    """The first member's data then starts before the file does: opening it raised a bare OSError, and check-archive
+    ended there."""
+    data = _zip({"name": b"a", "data": b"A" * 100}, {"name": b"b", "data": b"B"})
+    fs = _open(data[50:])
+    assert _read(fs, _tree(fs)["/b"]) == b"B"
+    with pytest.raises(archive.ArchiveError, match="starts 50 bytes before the archive does"):
+        fs.open(_tree(fs)["/a"])
+    rows = {r["path"]: r["status"] for r in check(_open(data[50:]))}
+    assert (rows["/a"], rows["/b"]) == ("bad", "ok")
