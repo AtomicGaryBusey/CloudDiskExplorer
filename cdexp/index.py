@@ -84,8 +84,9 @@ UDF_READER = "3"
 # inodes were said to have no name left)
 JFFS2_READER = "4"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
-# deleted, QNX4's entries not in use) listed, with their notes.
-QNX_READER = "1"
+# deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
+# are listed (they were left out).
+QNX_READER = "2"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
 UNIX_READER = "2"
