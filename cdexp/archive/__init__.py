@@ -35,6 +35,8 @@ FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "x
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
+# why an encrypted member is refused whose compression only bsdtar or 7-Zip decompresses: they get no password
+UNDER_ENCRYPTION = "under encryption is not decompressed by cdexp: extract it with 7-Zip and its password"
 
 
 @dataclass

@@ -20,7 +20,7 @@ import stat
 import struct
 import zlib
 
-from . import ArchiveError, ArchiveFS, Member, _visible, dos_time, filetime
+from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS, Member, _visible, dos_time, filetime
 from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz, zstd
 
 EOCD = b"PK\x05\x06"
@@ -530,7 +530,7 @@ class ZipFS(ArchiveFS):
             skip = 4 + props_size
             return Decompressed(source, start + skip, packed - skip, lzma_raw([lzma1_filter(props)]), size=member.size)
         if source is not self.fh:
-            raise ArchiveError(f"{member.info.get('method')} under encryption is not decompressed by cdexp itself")
+            raise ArchiveError(f"{member.info.get('method')} {UNDER_ENCRYPTION}")
         if not external:
             raise ArchiveError(f"{member.info.get('method')} is not decompressed by cdexp itself")
         return self._external(member, start)

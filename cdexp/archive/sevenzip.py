@@ -21,7 +21,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from ..names import escape_lone_surrogates
-from . import ArchiveError, ArchiveFS, Member, filetime
+from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS, Member, filetime
 from .stream import Decompressed, Filtered, _Copy, bzip2, deflate, lzma1_filter, lzma2_filter, lzma_raw, zstd
 
 SIGNATURE = b"7z\xbc\xaf\x27\x1c"
@@ -583,6 +583,9 @@ class SevenZipFS(ArchiveFS):
             try:
                 stream = self._folder_stream(self.streams, index)
             except ArchiveError as exc:
+                if "not decompressed by cdexp itself" in str(exc) and member.info.get("encrypted"):
+                    # bsdtar decrypts no 7z, and 7-Zip is given no password: both would call sound data damaged
+                    raise ArchiveError(f"{member.info.get('method')} {UNDER_ENCRYPTION}") from exc
                 if "not decompressed by cdexp itself" in str(exc) and external:
                     from .external import extract
 

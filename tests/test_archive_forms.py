@@ -435,3 +435,27 @@ def test_check_archive_says_what_follows_a_7z():
     assert _warnings(data) == []
     assert _warnings(data + bytes(5000)) == []
     assert _warnings(data + data) == [f"{len(data)} bytes after the end of the archive"]
+
+
+# a file "a", "hello " 20 times, by 7-Zip 23.01 with the password "pw"
+PPMD_AES_ZIP = (
+    'P)h>@KL7y$V*qn(mt6n=001ih004LZ000313jkpOnFjy@06|3qVgNYFPupOA;D3!&9grr9#TMNBaNg2)qIXE=Vc~*GE?6@O!_d<;'
+    'C}R26^iWFy0zU&k0097F0CQ}YT>t<804o3h0C)fZ0096m000000000WfV6=C0001C3IHGg000000RR{Ph9g3ZC6nC&0000000000'
+    '00000000000htE?0suip17ZMBO9ci1000010097A000100000000')
+PPMD_AES_7Z = (
+    'H+sCUCma9-Nd-z55C8xG00000Y5)KL00000mx_A#-'
+    'bKs`oNH9^lJKbJwp|aT0R#pB0SOQQ2MYlJ0wf0U2LTdO5A2;diQc`qG9w6Skgv(!g(Cw50R;vC0096201ORy00;^JFZ%dM000F68'
+    '4Caa000000000001*WMVE_OC6bb<Vh9g3ZC6nC&6$SwSAb_-i000')
+
+
+def test_encrypted_members_in_other_methods_are_unchecked_not_bad():
+    """PPMd or Deflate64 under AES is a method cdexp does not decompress: check-archive called such a sound member
+    "bad" and spoke of a wrong password or damaged data."""
+    import base64
+
+    for text in (PPMD_AES_ZIP, PPMD_AES_7Z):
+        fs = archive.open_archive(io.BytesIO(base64.b85decode(text)), password="pw")
+        with pytest.raises(archive.ArchiveError, match="PPMd under encryption is not decompressed by cdexp"):
+            fs.open(_tree(fs)["/a"])
+        row, = check(fs)
+        assert row["status"] == "unchecked" and "damaged" not in row["detail"]
