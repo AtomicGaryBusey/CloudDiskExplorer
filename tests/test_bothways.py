@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import bothways, disk, diskcheck
+from cdexp import bothways, disk, diskcheck, gptcheck
 from cdexp.archive import tail
 from tests.test_partsaid import LINUX, SECTORS, SIZE, Disk, P, Q, _ext4, _gpt, _image, _places, _record, _volumes
 
@@ -210,6 +210,23 @@ def test_a_gpt_no_entry_protects_is_listed_and_so_are_the_entries():
     vols = _volumes(_with_head(_gpt(GPT), _named(b"NTFS    ", P, (0x83, 1000, 50))))
     assert [v[:3] for v in vols] == [WHOLE, ("1", 64, 64), ("2", 200, 100), ("3", 1000, 50)]
     assert "the partitions of the GPT at byte 512 are listed after this volume" in vols[0][3]
+
+
+def test_an_earlier_gpt_under_a_file_system_is_named():
+    """Its boot code holds an EE where a type is: not a protective entry (it would start at LBA 1), so the backup GPT
+    of the disk's earlier use does not take the file system's place."""
+    code = _fat16((0xEE, 0x74736572, 0x0D747261, 0x6C))
+    image = _with_head(_gpt(GPT), code[0], {1: code[1] + bytes(508)})
+    assert gptcheck.check(image).sector0 == "mbr"
+    vols = _volumes(image)
+    assert [v[:3] for v in vols] == [WHOLE]
+    assert "lists 2 partitions, most likely from before this file system: at:OFFSET opens one, the first starts at " \
+           "byte 32768" in vols[0][3]
+
+
+def test_an_odd_protective_entry_still_protects_where_no_file_system_is():
+    image = _with_head(_gpt(GPT), _named(b"MSDOS5.0", (0xEE, 2, SECTORS - 2)))
+    assert gptcheck.check(image).sector0 == "protective"
 
 
 # --- the end of the image, and hostile bytes

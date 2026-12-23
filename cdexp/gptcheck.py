@@ -99,7 +99,13 @@ def _sector0(disk) -> str | None:
     raw = _read(disk, 0, SECTOR)
     if len(raw) < SECTOR or raw[510:] != b"\x55\xaa":
         return None
+    from .bothways import boot_sector_name, described_is_there
+
     kinds = {raw[450 + 16 * i] for i in range(4)} - {0}
+    protects = any(raw[at] in (0, 0x80) and raw[at + 4] == PROTECTIVE and struct.unpack_from("<I", raw, at + 8)[0] <= 1
+                   for at in range(446, 510, 16))
+    if PROTECTIVE in kinds and not protects and boot_sector_name(raw) and described_is_there(disk, raw, disk.size):
+        return "mbr"                    # a file system's boot code with that byte in it protects nothing
     return "protective" if PROTECTIVE in kinds else "mbr" if kinds else None
 
 
