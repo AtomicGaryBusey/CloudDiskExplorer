@@ -132,7 +132,8 @@ def _test_bit(bitmap: bytes, nr: int) -> bool:
 
 
 def _ns(seconds: int, nsec: int = 0) -> int | None:
-    return seconds * 1_000_000_000 + nsec if seconds else None
+    """`seconds` are signed (before 1970: below 0) and `nsec` counts up from them; both 0 is no time."""
+    return seconds * 1_000_000_000 + nsec if seconds or nsec else None
 
 
 class F2fsFS:
@@ -314,7 +315,7 @@ class F2fsFS:
 
     def parse_inode(self, nid: int, raw: bytes) -> dict:
         (mode, advise, inline, uid, gid, links, size, _blocks, atime, ctime, mtime, atime_ns, ctime_ns,
-         mtime_ns) = struct.unpack_from("<HBBIIIQQQQQIII", raw, 0)
+         mtime_ns) = struct.unpack_from("<HBBIIIQQqqqIII", raw, 0)
         generation, = struct.unpack_from("<I", raw, 68)
         flags, parent, name_length = struct.unpack_from("<3I", raw, 80)
         extra = btime = compression = None
@@ -323,7 +324,7 @@ class F2fsFS:
             extra, xattr_size = struct.unpack_from("<HH", raw, I_ADDR)
             extra_words = extra // 4
             if extra >= 24:
-                seconds, nsec = struct.unpack_from("<QI", raw, I_ADDR + 12)
+                seconds, nsec = struct.unpack_from("<qI", raw, I_ADDR + 12)
                 btime = _ns(seconds, nsec)
             if extra >= 36 and flags & COMPR_FL and self.sb["feature"] & FEATURE_COMPRESSION:
                 algorithm, log_cluster, compress_flag = struct.unpack_from("<BBH", raw, I_ADDR + 32)

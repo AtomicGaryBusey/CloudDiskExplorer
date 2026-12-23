@@ -622,3 +622,9 @@ def test_f2fs_two_copies_of_one_version_in_one_segment():
         data[at + 4084:at + 4092] = data[found["block"] * 4096 + 4084:found["block"] * 4096 + 4092]
     again = next(f for f in fs.history() if f["name"] == "a")
     assert len(older) >= 2 and again["block"] == max(found["block"], *(at // 4096 for at in older))
+
+
+def test_f2fs_times_before_1970_and_in_its_first_second(differences):
+    """Seconds were read as unsigned (a time before 1970 came out in the year 584 billion), and 0 seconds with some
+    nanoseconds as no time."""
+    assert of(differences("f2fs"), "mtime", "atime", "ctime", "btime", "no mtime", "no atime") == []
