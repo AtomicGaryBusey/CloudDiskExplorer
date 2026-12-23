@@ -252,3 +252,17 @@ def test_a_raid6_of_too_few_members_is_refused(env, disks, matches):
             f.write(struct.pack("<I", disks))
     with pytest.raises(SystemExit, match=matches):
         cli.open_any("md:" + "+".join(paths))
+
+
+def test_a_mirror_member_alone_says_it_may_be_the_older_one(env):
+    """A disk that dropped out of a mirror calls itself current: alone, nothing on it tells."""
+    old, new = members(env, "md-stale-raid1-first-1.2")
+    for path in (old, new):
+        assert re.search(r"last written 2026-12-\d\dT.*went on without it", opened("md:" + path)[1])
+    assert "went on without it" not in opened(f"md:{old}+{new}")[1]
+
+
+def test_a_member_whose_array_cannot_be_read_says_why(env):
+    path = members(env, "md-recovering-raid1")[2]
+    volume, = volumes(cli.open_any(path))
+    assert "its array not read" in volume.description and "still being rebuilt" in volume.description

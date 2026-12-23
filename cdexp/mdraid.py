@@ -4,7 +4,8 @@ partition table and file system on the array can be read. Opened by naming the m
 mirror is imaged); RAID0/4/5/6/10 need enough members to reconstruct.
 
 Member disks are also recognised in a volume listing and described (set name, level, member count). A RAID1
-member's array is listed beside it, read from that member alone ("LABEL:md", from 2026-12-03); for the other levels
+member's array is listed beside it, read from that member alone ("LABEL:md", from 2026-12-03), and what is inside
+it: its partitions ("LABEL:md:0") and LVM volumes ("LABEL:md:lvm:VG/LV"); for the other levels
 the examiner is told how to assemble the array from its members.
 """
 
@@ -15,6 +16,8 @@ import struct
 from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, RangeStream
+
+from .bounded import utc_text
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -77,21 +80,29 @@ def describe_member(fh: BinaryIO) -> str:
 
 
 def raid1_view(fh: BinaryIO):
-    """(stream, size, set name) of the RAID1 array `fh` is a member of, read from this member alone, as
-    ``md:DISK`` reads it; None for another level, or when it cannot be assembled from it. A volume listing shows it
-    beside the member, so a mirror's file system is browsed without naming the array (before 2026-12-03 the listing
-    only said how to open it)."""
+    """(stream, size, set name, what is to be said) of the RAID1 array `fh` is a member of, read from this member
+    alone, as ``md:DISK`` reads it; None for another level. An error says why it cannot be read from it. A volume
+    listing shows it beside the member, so a mirror's file system is browsed without naming the array (before
+    2026-12-03 the listing only said how to open it)."""
     info = member_info(fh)
     if info is None or info[1] != 1:
         return None
     from dissect.volume.md.md import MDPhysicalDisk
 
-    try:
-        vd, _ = assemble([MDPhysicalDisk(fh)])
-        stream, size = open_stream(vd), vd.size
-    except Exception:
-        return None
-    return stream, size, info[0]
+    pd = MDPhysicalDisk(fh)
+    vd, said = assemble([pd])
+    return open_stream(vd), vd.size, info[0], [*alone(pd), *said]
+
+
+def alone(pd) -> list[str]:
+    """What a mirror's member read without the others cannot tell: whether it was still in use when they were last
+    written. A disk that dropped out of the mirror keeps its old data and a superblock that calls it current."""
+    if pd.raid_disks < 2:
+        return []
+    seconds = pd.sb.utime & (1 << 40) - 1 if pd.sb.major_version == 1 else pd.sb.utime
+    return [f"this member's superblock was last written {utc_text(seconds)} (event {pd.events}); the array went on "
+            f"without it if another of its {pd.raid_disks} members has more events: name them all (md:DISK1+DISK2) to "
+            "read the current ones"]
 
 
 class MdDisk(io.RawIOBase):
@@ -729,6 +740,8 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
     try:
         if not ddf:
             vd, said = assemble(present)
+            if vd.level == 1 and len(present) == 1:
+                said = [*alone(present[0]), *said]
             present = len(vd.disk_map)
         stream = open_stream(vd)
     except MdError as exc:

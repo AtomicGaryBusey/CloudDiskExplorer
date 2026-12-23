@@ -828,23 +828,28 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
 
 def _md_volumes(member: "Volume", fresh) -> list:
     """The RAID1 array a volume is a member of, read from it alone ("LABEL:md"), through a handle of its own
-    (`fresh`), so reading the array never moves the member's. Other RAID levels need their other members: the member
-    is described with how to name them (md:DISK1+DISK2...)."""
+    (`fresh`), so reading the array never moves the member's, and what lies inside the array: its partitions
+    ("LABEL:md:0") and LVM volumes ("LABEL:md:lvm:VG/LV"). Other RAID levels need their other members: the member
+    is described with how to name them (md:DISK1+DISK2...). An array inside an array is not looked for: forged
+    superblocks could name each other without end."""
     from .mdraid import is_md, raid1_view
 
     try:
-        if not is_md(member.fh):
+        if getattr(fresh.parent, "cdexp_in_array", False) or not is_md(member.fh):
             return []
         view = raid1_view(fresh)
-    except Exception:
+    except Exception as exc:
+        member.description += f" (a Linux MD RAID1 member, its array not read: {exc})"
         return []
     finally:
         member.fh.seek(0)
     if view is None:
         return []
-    stream, size, name = view
-    return [Volume(f"{member.label}:md", None, size,
-                   f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads it)", stream)]
+    stream, size, name, said = view
+    label = f"{member.label}:md"
+    out = [Volume(label, None, size, f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads "
+                                     f"it){''.join(f'; {what}' for what in said)}", stream)]
+    return out
 
 
 def _zfs_volumes(container: "Volume") -> list:
