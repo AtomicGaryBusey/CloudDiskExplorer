@@ -306,8 +306,11 @@ The description says what is odd about one:
 
 | It says | What it means |
 |---|---|
+| `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
+| `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
 | `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
-| `an entry of type 0 ...` | The table marks the entry unused. `check-disk` still reports what is written there |
+| `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |
+| `an entry of type 0 ...`, `its type is all zeros ...` | The table marks the entry unused. `check-disk` still reports what is written there |
 | `its entry starts at LBA 0 ...` | No partition can start where the table is; the volume is what the entry says |
 | `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
 | `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |

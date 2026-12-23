@@ -333,3 +333,34 @@ def test_a_gpt_entry_that_starts_at_lba_0_is_listed_last():
     found = _volumes(_gpt([(LINUX, 0, 100, "at0"), (LINUX, 200, 300, "ok")]))
     assert [v[:3] for v in found] == [("0", 200, 101), ("1", 0, 101)]
     assert found[1][3].endswith("at0 (its entry starts at LBA 0, where the partition table itself is)")
+
+
+# --- what is odd about a partition that is listed
+
+def test_partitions_of_a_record_with_no_signature_are_marked():
+    image = _image({0: _record(P, (5, 2048, 4000)),
+                    2048: _record((0x83, 64, 128), (0x83, 512, 600), signature=False)})
+    found = _volumes(image)
+    assert [v[1] for v in found] == [64, 2112, 2560]
+    said = "(listed by an extended boot record with no 55 AA signature)"
+    assert [said in v[3] for v in found] == [False, True, True]
+
+
+def test_overlaps_and_ends_past_the_disk_are_said():
+    found = _volumes(_image({0: _record((0x83, 64, 1000), (0x07, 500, 1000), (0x0B, 600, 10), (0x83, 64, 1000))}))
+    assert [v[3].rsplit(") ", 1)[-1] for v in found[1:]] == ["(overlaps volume 0)", "(overlaps volume 1)",
+                                                             "(overlaps volume 0)"]
+    assert "overlaps" not in found[0][3]
+    found = _volumes(_image({0: _record(P, (0x07, 100, 50), (5, 100000, 1))}))          # volume 0 is the whole disk
+    assert found[2][0] == "2" and found[2][3].endswith("(overlaps volume 1)")
+    found = _volumes(_image({0: _record(P, (0x07, 4096, 100000), (0x07, 200000, 500))}))
+    assert found[1][3].endswith("(runs past the end of the disk, which holds 2097152 of its 51200000 bytes)")
+    assert found[2][3].endswith("(starts past the end of the disk)")
+    found = _volumes(_gpt([(LINUX, 40, 100, "a"), (LINUX, 6000, 7000, "tail")], size=4000 * 512))
+    assert found[1][3].endswith("tail (starts past the end of the disk)")
+
+
+def test_a_gpt_entry_whose_type_is_all_zeros_is_marked():
+    found = _volumes(_gpt([(uuid.UUID(int=0), 40, 100, "ghost"), (LINUX, 200, 300, "ok")]))
+    assert [v[:2] for v in found] == [("0", 40), ("1", 200)]
+    assert found[0][3].endswith("ghost (its type is all zeros, which marks an entry unused)")

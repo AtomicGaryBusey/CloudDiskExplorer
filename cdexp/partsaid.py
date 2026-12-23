@@ -65,6 +65,8 @@ def complete(disk, partitions: list, copies, sector: int, usable: int, first: in
     if len(added) > MAX_ADDED:
         notes.add(f"{len(added) - MAX_ADDED} more partitions the table names are not listed")
     numbered = list(enumerate(parts)) + list(enumerate(added[:MAX_ADDED], len(parts) or first))
+    if any(not isinstance(p.type, str) for _, p in numbered):       # an Apple map's types are words, and its
+        _odd(numbered, usable)                                      # entries cover the map itself
     return _done([p for _, p in numbered], notes.items + ([f"and {notes.dropped} more notes"] if notes.dropped else []))
 
 
@@ -178,6 +180,8 @@ def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped
             wanted.append(part)
         if entry.get("second_extended"):
             part.notes.append("in a second extended partition, which fdisk ignores")
+        if entry.get("no_signature"):
+            part.notes.append("listed by an extended boot record with no 55 AA signature")
     for part in left:                           # dissect.volume counts a second extended partition from the first
         part.notes.append("no entry of the table gives this place: read from what is not an extended boot record")
     if sector == SECTOR and not getattr(disk, "logical_sector", None):
@@ -280,6 +284,31 @@ def _slices(disk, partitions, parts, wanted, sector, usable) -> list:
                                      "holds a BSD disklabel that lists no partitions", *label.problems, *lost]))
         part.aside = bool(held)                 # what lies between its partitions is in none
     return out
+
+
+def _odd(numbered: list, usable: int) -> None:
+    """Note on each partition what its place says: past the disk's end, over another, or unused by its type."""
+    for _, part in numbered:
+        end = part.offset + part.size
+        if part.offset >= usable:
+            part.notes.append("starts past the end of the disk")
+        elif end > usable:
+            part.notes.append(f"runs past the end of the disk, which holds {usable - part.offset} of its {part.size} "
+                              "bytes")
+        if part.type == UUID(int=0):
+            part.notes.append("its type is all zeros, which marks an entry unused")
+            part.aside = True
+    reach = None                                # the partition that goes furthest of those before
+    for number, part in sorted(((n, p) for n, p in numbered if p.size > 0 and not p.aside),
+                               key=lambda x: (x[1].offset, x[0])):
+        if reach is not None and part.offset < reach[1].offset + reach[1].size:
+            (low, one), (high, two) = sorted((reach, (number, part)), key=lambda x: x[0])
+            hybrid = (one.offset, one.size) == (two.offset, two.size) and isinstance(one.type, UUID) != isinstance(
+                two.type, UUID)                 # a hybrid MBR names the GPT's own partitions again
+            if not hybrid:
+                two.notes.append(f"overlaps volume {low}")
+        if reach is None or part.offset + part.size > reach[1].offset + reach[1].size:
+            reach = number, part
 
 
 # (offset, bytes) of what marks a known file system or container
