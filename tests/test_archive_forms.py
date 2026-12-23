@@ -10,7 +10,9 @@ import gzip
 import http.client
 import io
 import lzma
+import re
 import struct
+import zipfile
 import zlib
 
 import pytest
@@ -619,3 +621,254 @@ def test_a_cut_file_is_marked_in_the_api(server, tmp_path):  # noqa: F811
     assert unquote(response.getheader("X-Cdexp-Cut-Short")) == said
     with pytest.raises((http.client.HTTPException, OSError)):       # a download is broken off: never a whole file
         server.request("GET", vol_url("cut", "0", "download", path="/log.txt"))
+
+
+# -- a zip without its own list ---------------------------------------------------------------------------------------
+
+class _Pipe(io.RawIOBase):
+    """Written to as a pipe is: no seeking back, so the writer puts CRC-32 and sizes in data descriptors."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, piece):
+        self.data += piece
+        return len(piece)
+
+
+def _pyzip(members: dict, piped: bool = False, zip64: bool = False, method: int = 8) -> bytes:
+    out = _Pipe() if piped else io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in members.items():
+            info = zipfile.ZipInfo(name, (2021, 2, 3, 4, 5, 6))
+            info.compress_type = method
+            with z.open(info, "w", force_zip64=zip64) as to:
+                to.write(data)
+    return bytes(out.data) if piped else out.getvalue()
+
+
+def _headers(data: bytes) -> list[int]:
+    return [m.start() for m in re.finditer(rb"PK\x03\x04", data)]
+
+
+def _reads(fs, member) -> bytes:
+    """What is given of a member, however it ends."""
+    with fs.open(member) as fh:
+        return fh.read()
+
+
+@pytest.mark.parametrize("method", (0, 8, 12, 14))
+@pytest.mark.parametrize("piped,zip64", ((False, False), (False, True), (True, False), (True, True)))
+def test_a_cut_zip_is_read_from_its_local_headers(method, piped, zip64):
+    """A zip cut anywhere was refused ("no zip central directory"). Its members are listed from their local headers,
+    and one whose data is cut is given as far as it goes and marked, its checksum never called good."""
+    files = {"a.txt": _lines(40), "empty": b"", "dir/b.txt": _lines(900), "c.txt": _lines(30)}
+    whole = _pyzip(files, piped, zip64, method)
+    starts, directory = _headers(whole), whole.index(b"PK\x01\x02")
+    for cut in sorted({*range(80, directory, 211), starts[2] + 80, starts[3] - 1, starts[3], directory - 1, directory}):
+        fs = _open(whole[:cut])
+        members = {m.stored: m for m in fs.members()}
+        due = [n for n, at in zip(files, starts) if at + 30 + len(n) + (20 if zip64 else 0) <= cut]
+        assert list(members) == due, cut
+        assert "with it its list of members" in fs.problems[0] and "deleted or replaced" in fs.problems[0]
+        assert "listed from their local headers" in fs.summary()
+        rows = {r["path"]: r for r in check(fs)}
+        for n, (name, m) in enumerate(members.items()):
+            assert m.info["note"].startswith("listed from its local header")
+            end = starts[n + 1] if n + 1 < len(starts) else directory
+            row = rows["/" + name]
+            if end <= cut:
+                assert "cut" not in m.info and _reads(fs, m) == files[name] and row["status"] == "ok", (cut, name)
+                continue
+            if "cut" in m.info:
+                assert "the archive ends inside it" in m.info["cut"]
+                assert row["status"] == "bad" and "cut short" in row["detail"]
+            else:                                       # only its data descriptor is cut: no checksum to compare with
+                assert piped and method and m.size == len(files[name]) and "CRC-32 is not known" in m.info["caution"]
+                assert row["status"] == "unchecked", row
+            try:
+                got = _reads(fs, m)
+            except archive.ArchiveError as exc:
+                assert method == 14 and "LZMA header" in str(exc)
+                continue
+            assert files[name].startswith(got) or piped and not method, (cut, name)
+            if cut - starts[n] > 3500 and method != 12:
+                assert got                              # bzip2 gives a block of up to 900 kB at a time
+
+
+def test_a_zip_that_lost_only_its_end_keeps_what_is_left_of_its_list():
+    files = {f"f{n}.txt": _lines(20 + n) for n in range(6)}
+    whole = _pyzip(files)
+    records = [m.start() for m in re.finditer(rb"PK\x01\x02", whole)]
+    end = whole.rindex(b"PK\x05\x06")
+    for data in (whole[:end], whole[:end + 21], whole[:end + 4] + bytes(18), whole[:end + 10] + bytes(12)):
+        fs = _open(data)
+        assert [m.stored for m in fs.members()] == list(files)
+        assert all(_reads(fs, m) == files[m.stored] for m in fs.members())
+        assert "but its list of members is there: 6" in fs.problems[0] and not fs.local_members
+    for data in (whole[:records[4] + 48], whole[:records[4] + 48] + bytes(len(whole) - records[4] - 48)):
+        fs = _open(data)                                # cut, or written over, inside a record: its name is not taken
+        assert sorted(m.stored for m in fs.members()) == list(files) and fs.local_members == 2
+        assert "4 members are left in its list; 2 more are listed from their local headers" in fs.problems[0]
+        assert len({m.ref for m in fs.members()}) == 6
+        assert any(r["status"] in ("bad", "warning") for r in check(fs))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(zipfile.ZipInfo("a.txt"), b"a")
+        z.filelist[0].comment = b"all of the comment"
+    member, = _open(out.getvalue()[:out.getvalue().index(b" the comment")]).members()
+    assert "comment" not in member.info and member.info["_local"]       # not the part of it that is there
+
+
+def test_a_whole_zip_with_much_behind_it_is_not_called_cut():
+    files = {"a.txt": _lines(20), "b.txt": _lines(30)}
+    for zip64 in (False, True):
+        fs = _open(_pyzip(files, zip64=zip64) + b"\x07" * 100_000)
+        assert {m.stored: _reads(fs, m) for m in fs.members()} == files
+        assert not fs.problems and "local header" not in fs.summary()
+        assert "followed by 100000 bytes that are not part of it" in fs.summary()
+        assert "100000 bytes after the end of the archive" in fs.unlisted()
+
+
+@pytest.mark.parametrize("piped", (False, True))
+def test_a_zip_stored_in_a_cut_zip_stays_one_member(piped):
+    """The local headers, the directory and the end record of a zip stored in another are not the outer one's."""
+    inner = _pyzip({"in1.txt": _lines(50), "in2.txt": _lines(60)}, method=0)
+    whole = _pyzip({"first.txt": _lines(9), "stored.zip": inner, "last.txt": _lines(8)}, piped, method=0)
+    start = whole.index(inner)
+    last = _headers(whole)[-1]
+    for cut in (start + 70, start + len(inner) - 30, start + len(inner) - 1, start + len(inner), last - 1,
+                last, last + 39, whole.index(b"PK\x01\x02", last)):
+        fs = _open(whole[:cut])
+        names = [m.stored for m in fs.members()]
+        assert names == ["first.txt", "stored.zip", "last.txt"][:2 + (cut >= last + 38)], cut
+        held = _reads(fs, fs.members()[1])
+        assert held == inner[:cut - start] and ("cut" in fs.members()[1].info) == (cut < start + len(inner) or
+                                                                                 piped and cut < last), cut
+    far = _pyzip({"old.zip": inner, "between": bytes(40_000), "stored.zip": inner}, piped, method=0)
+    assert [m.stored for m in _open(far[:far.rindex(inner) + len(inner)]).members()] == ["old.zip", "between", "stored.zip"]
+    broken = whole[:whole.index(b"stored.zip") - 30] + b"XX" + whole[whole.index(b"stored.zip") - 28:last + 39]
+    names = [m.stored for m in _open(broken).members()]     # its header damaged: its list does not end the outer one's
+    assert names == ["first.txt", "in1.txt", "in2.txt", "last.txt"]
+    two = _pyzip({"x.txt": b"1"}) + _pyzip({"y.txt": b"2"})     # `cat a.zip b.zip` is no zip cut short
+    assert [m.stored for m in _open(two).members()] == ["y.txt"]
+
+
+def _cut_encrypted(whole: bytes, name: str, password: str, data: bytes) -> None:
+    """Every cut of the member `name`, the last of `whole`: `data` as far as it goes, or no byte of it; never good."""
+    fs = open_archive(io.BytesIO(whole), "zip", password=password)
+    start = fs._data_offset(fs.lookup("/" + name))
+    packed, longest = fs.lookup("/" + name).info["packed"], 0
+    for here in sorted({0, 1, 11, 12, 13, 17, 18, 19, *range(20, packed, packed // 15), packed - 11, packed - 10,
+                        packed - 1}):
+        for given in (password, "wrong", None):
+            cut = open_archive(io.BytesIO(whole[:start + here]), "zip", password=given)
+            m = cut.members()[-1]
+            assert m.stored == name and f"only {here} of its {packed} encrypted bytes are here" in m.info["cut"]
+            row, = [r for r in check(cut) if r["path"] == "/" + name]
+            assert row["status"] == "bad" and "cut short" in row["detail"], (here, given)
+            assert "matches" not in row["detail"]
+        cut = open_archive(io.BytesIO(whole[:start + here]), "zip", password=password)
+        try:
+            got = _reads(cut, cut.members()[-1])
+        except archive.ArchiveError as exc:
+            assert here < 18 and "encryption header" in str(exc), here
+            continue
+        assert data.startswith(got), here
+        if "_aes" in cut.members()[-1].info and here >= packed - 10:     # its last 10 bytes are no data
+            assert got == data
+        longest = max(longest, len(got))
+    assert longest >= len(data) - 10
+
+
+def test_an_encrypted_member_of_a_cut_zip(tmp_path):
+    from test_secreview_terminal import _zipcrypto
+
+    _zipcrypto(tmp_path / "z.zip", "secret.txt", b"pw")
+    _cut_encrypted((tmp_path / "z.zip").read_bytes(), "secret.txt", "pw", b"hello world\n" * 10)
+
+
+def test_aes_members_of_a_cut_zip(tmp_path):
+    from test_archives import _encrypted_zips
+
+    for path in _encrypted_zips(tmp_path).values():
+        _cut_encrypted(path.read_bytes(), "notes.txt", "infected", b"".join(b"line %04d\n" % i for i in range(3000)))
+
+
+def test_a_member_without_a_data_descriptor_and_headers_that_may_be_contents():
+    """Stored data whose size only its data descriptor gives, and that is gone: where the member ends is not known,
+    so what follows is marked as perhaps its contents."""
+    whole = _pyzip({"a.txt": _lines(40), "b.txt": _lines(50)}, piped=True, method=0)
+    second = _headers(whole)[1]
+    data = whole[:second - 16] + b"\x01" * 16 + whole[second:whole.index(b"PK\x01\x02")]
+    fs = _open(data)
+    a, b = fs.members()
+    assert "no data descriptor says where its data ends" in a.info["caution"] and a.info["crc32"] is None
+    assert "may be from inside the contents of 'a.txt'" in b.info["caution"] and _reads(fs, b) == _lines(50)
+
+
+def test_signatures_and_descriptors_inside_contents_are_not_taken():
+    said = struct.pack("<IIII", 0x08074B50, 7, 20, 99)          # 20 bytes are before it, but it gives another size
+    data = b"x" * 20 + said + b"PK\x03\x04 is a signature" + bytes([3]) * 40 + b"the rest"
+    whole = _pyzip({"a.bin": data, "b.txt": b"b"}, piped=True, method=0)
+    fs = _open(whole[:whole.index(b"PK\x01\x02")])
+    assert {m.stored: _reads(fs, m) for m in fs.members()} == {"a.bin": data, "b.txt": b"b"}
+    other = _local(b"nam", method=0x3333)                       # no such method: no header, away from where one is due
+    assert [m.stored for m in _open(_local(b"a") + b"some bytes" + other + b"more").members()] == ["a"]
+
+
+def test_what_is_no_zip_is_refused_still():
+    head = b"PK\x03\x04"
+    for data in (head, head + bytes(200), head + b"\xff" * 5000, head * 3000, b"PK\x07\x08" + head + bytes(40)):
+        with pytest.raises(archive.ArchiveError, match="no local header of a member"):
+            _open(data).entries()
+    with pytest.raises(archive.ArchiveError, match="end record not found"):
+        archive.open_archive(io.BytesIO(bytes(3000)), "zip")
+
+
+class _Counting(io.BytesIO):
+    taken, most = 0, 1 << 40
+
+    def read(self, n=-1):
+        data = super().read(n)
+        self.taken += len(data)
+        assert self.taken < self.most, "read too much"      # here, not after it all: it could take hours
+        return data
+
+
+def _count_looks(monkeypatch) -> list:
+    """Grows by one at each look at the local header a directory record names."""
+    asked, real = [], zip_reader.ZipFS._names_a_member
+    monkeypatch.setattr(zip_reader.ZipFS, "_names_a_member", lambda *a: asked.append(1) or real(*a))
+    return asked
+
+
+def _local(name: bytes, flags: int = 0, method: int = 0, packed: int = 0) -> bytes:
+    return struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, flags, method, 0, 0x21, 0, packed, packed, len(name), 0) + name
+
+
+@pytest.mark.parametrize("what", ("signatures", "headers", "described", "apart", "deflate", "records",
+                                  "claims"))
+def test_crafted_local_headers_cost_no_more_than_the_file_several_times(monkeypatch, what):
+    """Each header with a data descriptor could have all that follows looked through for it."""
+    from cdexp.archive import ziplocal
+
+    monkeypatch.setattr(ziplocal, "WORK_FREE", 1 << 20)
+    record = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 7) + b"x"
+    asked = _count_looks(monkeypatch)
+    piece = {"signatures": b"PK\x03\x04", "headers": _local(b"n"), "described": _local(b"n", 8),
+             "apart": _local(b"n", 8) + b"zz",
+             "deflate": _local(b"n", 8, 8) + b"\0\xff\x7f\0\x80" + b"y" * 60, "records": record,
+             "claims": _local(b"n", 8, 0) + _local(b"m", 1 | 8, 8)}[what]
+    size = 2 << 20
+    data = _Counting(_local(b"first", 8) + b"zz" + piece * (size // len(piece)))
+    data.most = 12 * size
+    fs = archive.open_archive(data, "zip")
+    try:
+        fs.members()
+    except archive.ArchiveError:
+        pass
+    assert len(asked) <= ziplocal.RECORDS_TRIED + 2

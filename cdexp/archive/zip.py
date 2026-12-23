@@ -9,6 +9,9 @@ Times come from the NTFS extra field (0x000A: modified, accessed, created), the 
 UTC but the last: the MS-DOS time is the writer's local clock with no zone, shown as if UTC, and each member's `time`
 (in `stat`) and the archive's description say which.
 
+An archive that lost its end, and with it that directory, is listed from the header in front of each member's data
+(ziplocal.py).
+
 Stored members are read straight from their bytes; deflate, bzip2, LZMA (method 14) and xz (95) are
 decompressed here; other methods (Deflate64, Zstandard, PPMd, ...) go through libarchive's bsdtar when it is
 installed. Encrypted members (ZipCrypto, AES) are listed, not decrypted.
@@ -32,6 +35,8 @@ HOSTS = {0: "MS-DOS (FAT)", 1: "Amiga", 2: "OpenVMS", 3: "Unix", 6: "OS/2 (HPFS)
 
 PROBES = 16   # end-record candidates whose directory is looked for outside the tail already read
 PIECE = 4 << 20   # central directory bytes read at a time
+NOT_IN_THEM = ("which do not say which members were deleted or replaced, nor their attributes (a symbolic link is "
+               "listed as a file), comments or system")
 UNLISTED_NAMED = 20     # members outside the central directory named one by one (check-archive); the others counted
 ENCRYPTED_DIRECTORY_MAX = 1 << 30   # an encrypted central directory is decrypted whole: no larger than this
 
@@ -148,7 +153,10 @@ class ZipFS(ArchiveFS):
         self.disk_starts = [start for start, _ in bounds] if bounds else None
         end = find_end(fh)
         if end is None:
-            raise ArchiveError("no zip central directory (end record not found): a truncated or damaged zip")
+            if not self._starts_with_a_member():
+                raise ArchiveError("no zip central directory (end record not found): a truncated or damaged zip")
+            self._headers_only()
+            return
         self.end_offset, record = end
         disk, cd_disk, _, self.count, self.cd_size, cd_offset, comment_length = struct.unpack_from("<HHHHIIH", record, 4)
         self.comment_length = comment_length
@@ -210,6 +218,21 @@ class ZipFS(ArchiveFS):
                                    f"part {cd_disk + 1}: give all the parts, or put them beside it")
             self.problems.append(f"the last of the {disk + 1} parts of a split zip: only the members stored in it can be "
                                  f"read (give all the parts, or put them beside it)")
+        if self.shift and not self.split and self.cd_encryption is None:
+            fh.seek(self.cd_offset)
+            record, moved = fh.read(46 + 2 * 0xFFFF), self.shift
+            if not self._names_a_member(record, self.end_offset):
+                self.shift = 0
+                if self._names_a_member(record, self.end_offset):
+                    self.problems.append(f"the end record gives {cd_offset} as the directory's offset; it is at "
+                                         f"{self.cd_offset}")
+                else:
+                    self.shift = moved
+        nothing = not self.count and not self.cd_size and self.end_offset       # an end record partly written over
+        if not self.split and (nothing or self.shift > 0) and self._starts_with_a_member() and \
+                (nothing or self._is_stored_in_another()):
+            self._headers_only()
+            return
         if self.cd_encryption is not None:
             # an encrypted file list: read now (with the password, if given), as 7z and RAR do, so a volume
             # without it is reported locked rather than empty
@@ -217,10 +240,46 @@ class ZipFS(ArchiveFS):
             self.password = self.passwords[0] if self.passwords else None
             self._central = self._central_directory()
 
+    def _starts_with_a_member(self) -> bool:
+        self.fh.seek(0)
+        return self.fh.read(8).removeprefix(b"PK\x07\x08")[:4] == b"PK\x03\x04"     # as a split zip's first part
+
+    def _is_stored_in_another(self) -> bool:
+        """Whether the archive the end record is of is a member of the one that starts the file, which is cut short
+        after it: a local header is where the end record's archive starts, and no end record comes before that (as it
+        does where one zip was joined to another)."""
+        fh = self.fh
+        start = max(0, self.shift - 65557)
+        fh.seek(start)
+        before = fh.read(self.shift - start + 4)
+        at = before.rfind(EOCD)
+        while at >= 0:
+            if int.from_bytes(before[at + 20:at + 22], "little") == len(before) - 4 - at - 22:
+                return False
+            at = before.rfind(EOCD, 0, at)
+        return before[-4:] == b"PK\x03\x04"
+
+    def _headers_only(self) -> None:
+        """No end record says where the directory is: the listing starts from the local headers."""
+        self.from_headers, self.zip64, self.split, self.shift, self.parts = True, False, False, 0, 1
+        self.end_offset = self.cd_offset = self.fh.seek(0, 2)
+        self.count = self.cd_size = self.comment_length = 0
+        self.comment = None
+        self.problems.clear()
+
+    from_headers = False    # the end of the archive is missing: listed from the local headers
+    followed = 0            # bytes after the archive's end record, when they are more than find_end looks past
+    local_members = 0       # of those, how many the directory's remains do not list
     dos_times = 0           # members whose only time is the MS-DOS one (the writer's local clock)
 
     def summary(self) -> str:
         text = "zip archive" + (" (Zip64)" if self.zip64 else "")
+        if self.from_headers:
+            text += ", its end missing" + (f": {self.local_members} member(s) listed from their local headers"
+                                           if self.local_members else "" if self._members is not None else
+                                           ": listed from its members' local headers")
+        if self.followed:
+            text += f", followed by {self.followed} bytes that are not part of it"
         if self.dos_times:
             text += (f", {self.dos_times} member time(s) MS-DOS only: the writer's local clock, no zone, shown as if "
                      f"UTC")
@@ -280,8 +339,116 @@ class ZipFS(ArchiveFS):
         raise ArchiveError(f"wrong password for the encrypted file list ({problem})")
 
     def _scan(self) -> list[Member]:
-        data = getattr(self, "_central", None) or self._central_directory()
-        out, at = [], 0
+        if self.from_headers:
+            out = self._without_its_end()
+        else:
+            out, _, _ = self._records(getattr(self, "_central", None) or self._central_directory())
+            if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
+                self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
+        self.dos_times = sum(m.info["time"].startswith("MS-DOS") for m in out)
+        self._read_links([m for m in out if m.kind == "symlink" and (not m.info.get("encrypted") or self.password)
+                          and m.size < 4096])
+        return out
+
+    def _without_its_end(self) -> list[Member]:
+        """The members of an archive with no end record where it would be: from the local headers, and from what is
+        left of the directory behind them, which says more. An end record behind that is taken too: the archive is
+        whole then, and other data follows it."""
+        from .ziplocal import GAPS_KEPT, LocalHeaders
+
+        walk = LocalHeaders(self, 0, self.end_offset, self.end_offset)
+        found = list(walk.members())
+        records, whole, damaged = [], False, 0
+        if walk.directory is not None:
+            self.cd_offset, self.cd_size = walk.directory, self.end_offset - walk.directory
+            records, length, damaged = self._records(_Directory(self.fh, self.cd_offset, self.cd_size))
+            ended = self._end_record_at(self.cd_offset + length)
+            if records and not ended:               # its end may be cut, or written over from inside this record on
+                last, local = records[-1].info, {m.info["offset"]: m.info["_raw_name"] for m in found}
+                if local.get(last["offset"], b"\0" if b"\0" in last["_raw_name"] else last["_raw_name"]) != \
+                        last["_raw_name"]:
+                    records.pop()
+            names = {m.info["offset"] for m in records}
+            whole = not damaged and all(m.info["offset"] in names for m in found)
+            if ended:
+                self.cd_size = length
+                if not damaged and len(records) == self.count:
+                    self.followed = self.end_offset - ended
+                    self.end_offset, self.from_headers = ended - 22 - self.comment_length, False
+                    return records
+        if not found and not records:
+            raise ArchiveError("no zip central directory (end record not found), and no local header of a member that "
+                               "can be read: a truncated or damaged zip")
+        listed = {m.info["offset"] for m in records}
+        for m in found:
+            m.ref += self.cd_size                   # past every record's position in the directory
+        more = [m for m in found if m.info["offset"] not in listed]
+        self.local_members = len(more)
+        missing = "the end of the archive is missing (it was cut short, or its end was written over)"
+        if whole:
+            self.problems.append(f"{missing}, but its list of members is there: {len(records)}")
+        elif records:
+            self.problems.append(f"{missing}: {len(records)} members are left in its list; {len(more)} more are listed "
+                                 f"from their local headers, {NOT_IN_THEM}")
+        else:
+            self.problems.append(f"{missing}, and with it its list of members: {len(more)} are listed from their local "
+                                 f"headers, {NOT_IN_THEM}")
+        for start, end in walk.gaps[:GAPS_KEPT]:
+            self.problems.append(f"bytes {start} to {end} belong to no member that can be read" + (
+                ": it ends inside a local header" if end == self.end_offset and self._starts_a_header(start) else
+                " (a damaged local header?)"))
+        if len(walk.gaps) > GAPS_KEPT:
+            self.problems.append(f"{len(walk.gaps) - GAPS_KEPT} more stretches of bytes that belong to no member")
+        return records + more
+
+    def _starts_a_header(self, at: int) -> bool:
+        self.fh.seek(at)
+        head = self.fh.read(4)
+        return bool(head) and b"PK\x03\x04".startswith(head) or head == b"PK\x01\x02"
+
+    def _end_record_at(self, at: int) -> int | None:
+        """The offset after the end record that starts at `at`, or that Zip64's two records there come before; its
+        count and comment are then the archive's. None when there is none."""
+        self.fh.seek(at)
+        data, count = self.fh.read(56 + 20 + 22), None
+        if data[:4] == b"PK\x06\x06" and len(data) >= 56:
+            count, = struct.unpack_from("<Q", data, 32)
+            at += 12 + struct.unpack_from("<Q", data, 4)[0]
+            self.fh.seek(at)
+            data = self.fh.read(20 + 22)
+        if data[:4] == b"PK\x06\x07":
+            at, data = at + 20, data[20:]
+        if data[:4] != EOCD or len(data) < 22:
+            return None
+        entries, = struct.unpack_from("<H", data, 10)
+        length, = struct.unpack_from("<H", data, 20)
+        self.count, self.zip64, self.comment_length = entries if count is None else count, count is not None, length
+        self.fh.seek(at + 22)
+        self.comment = _name(self.fh.read(length), 0, None)[0] or None
+        return at + 22 + length
+
+    def _names_a_member(self, record: bytes, size: int) -> bool:
+        """Whether a directory record names the member whose local header is where it says."""
+        if len(record) < 46 or record[:4] != b"PK\x01\x02":
+            return False
+        nlen, elen = struct.unpack_from("<HH", record, 28)
+        packed, whole, offset = struct.unpack_from("<I", record, 20)[0], *struct.unpack_from("<I", record, 24), \
+            struct.unpack_from("<I", record, 42)[0]
+        if offset == 0xFFFFFFFF:                    # Zip64: after the sizes that do not fit either
+            z = _extras(record[46 + nlen:46 + nlen + elen]).get(1, b"")
+            pos = 8 * ((packed == 0xFFFFFFFF) + (whole == 0xFFFFFFFF))
+            offset, = struct.unpack_from("<Q", z, pos) if len(z) >= pos + 8 else (size,)
+        disk, = struct.unpack_from("<H", record, 34)
+        offset += self.disk_starts[disk] if self.disk_starts and disk < len(self.disk_starts) else self.shift
+        if not nlen or not 0 <= offset < size:
+            return False
+        self.fh.seek(offset)
+        head = self.fh.read(30 + nlen)
+        return head[:4] == b"PK\x03\x04" and head[30:] == record[46:46 + nlen]
+
+    def _records(self, data) -> tuple[list[Member], int, int]:
+        """(the members the directory lists, the length of what was read of it, the damaged stretches passed over)."""
+        out, at, end, damaged = [], 0, 0, 0
         while at + 46 <= data.size:
             head = data.get(at, 46)
             if len(head) < 46 or head[:4] != b"PK\x01\x02":
@@ -290,6 +457,8 @@ class ZipFS(ArchiveFS):
              offset) = struct.unpack_from("<HHHHHHIIIHHHHHII", head, 4)
             central = (crc, packed, size)   # as stored (before Zip64), to compare with the local header
             rest = data.get(at + 46, nlen + elen + clen)
+            if len(rest) < (nlen + elen + clen if self.from_headers else nlen):
+                break                   # the archive ends inside the record: its name would be cut too
             raw = rest[:nlen]
             extra = rest[nlen:nlen + elen]
             comment = rest[nlen + elen:nlen + elen + clen]
@@ -343,11 +512,8 @@ class ZipFS(ArchiveFS):
                 m.kind = "other"
             self._times(m, fields, time, date)
             out.append(m)
-        if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
-            self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
-        self._read_links([m for m in out if m.kind == "symlink" and (not m.info.get("encrypted") or self.password)
-                          and m.size < 4096])
-        return out
+            end = min(at, data.size)
+        return out, end, damaged
 
     @staticmethod
     def _encryption(info: dict, flags: int, method: int, fields: dict) -> None:
@@ -419,7 +585,7 @@ class ZipFS(ArchiveFS):
         record. A tool that reads a zip from its start (bsdtar from a pipe, a streaming unzipper) shows such members;
         one that goes by the directory, as cdexp and unzip do, does not. Reads each listed member's local header and
         all of the archive that belongs to none: for check-archive, which reads all of it anyway."""
-        if self.split or self.disk_starts or getattr(self, "masked_locals", False):
+        if self.split or self.disk_starts or self.from_headers or getattr(self, "masked_locals", False):
             return []           # offsets go by part, or the local headers are masked
         taken = []
         for m in self.members():
@@ -441,7 +607,9 @@ class ZipFS(ArchiveFS):
             found.append(f"{more} more local headers of members the central directory does not list")
         self.fh.seek(self.end_offset + 22 + self.comment_length)
         after = self.fh.read(0x10000)       # find_end looks no further back than this
-        if after.strip(b"\0"):              # zeros fill up the last block of a zip bsdtar writes to a pipe
+        if self.followed:
+            found.append(f"{self.followed} bytes after the end of the archive")
+        elif after.strip(b"\0"):            # zeros fill up the last block of a zip bsdtar writes to a pipe
             found.append(f"{len(after)} bytes after the end of the archive")
         return found
 
@@ -477,25 +645,28 @@ class ZipFS(ArchiveFS):
                     continue
             at += 4
 
-    def _decrypted(self, member: Member, start: int):
-        """(plaintext stream, the compression method under the encryption) of an encrypted member."""
+    def _decrypted(self, member: Member, start: int, here: int | None = None):
+        """(plaintext stream, the compression method under the encryption) of an encrypted member. `here`: how many
+        bytes of its data are there, when the archive is cut short inside it."""
         from .crypto import WinZipAesStream, ZipCryptoStream
 
         info = member.info
-        last = None
+        packed, last = info["packed"] if here is None else here, None
         for password in _password_bytes(self.passwords or ([self.password] if self.password else None)):
             try:
                 if "_aes" in info:
                     strength, inner, _ = info["_aes"]
-                    return WinZipAesStream(self.fh, start, info["packed"], password, strength), inner
+                    # what is cut is as a rule more than the 10 bytes of authentication code at the end
+                    length = packed if here is None else min(here + 10, max(here, info["packed"]))
+                    return WinZipAesStream(self.fh, start, length, password, strength), inner
                 if info["_flags"] & 0x40:
                     from .crypto import strong_stream
 
-                    stream, header = strong_stream(self.fh, start, info["packed"], password)
+                    stream, header = strong_stream(self.fh, start, packed, password)
                     info["encrypted"] = f"PKWARE strong encryption ({header['name']})"
                     return stream, info["_method"]
                 check = (info["_dostime"] >> 8) & 0xFF if info["_flags"] & 0x08 else (info["crc32"] >> 24) & 0xFF
-                return ZipCryptoStream(self.fh, start, info["packed"], password, check), info["_method"]
+                return ZipCryptoStream(self.fh, start, packed, password, check), info["_method"]
             except ArchiveError as exc:
                 last = exc
         raise last
@@ -514,6 +685,10 @@ class ZipFS(ArchiveFS):
 
         if member.info.get("split"):
             raise ArchiveError(member.info["split"])
+        if "cut" in member.info:
+            stream = self._open_what_is_there(member)
+            stream.cut = member.info["cut"]
+            return stream
         method, packed = member.info["_method"], member.info["packed"]
         start = self._data_offset(member)
         source = self.fh
@@ -545,6 +720,39 @@ class ZipFS(ArchiveFS):
         if not external:
             raise ArchiveError(f"{member.info.get('method')} is not decompressed by cdexp itself")
         return self._external(member, start)
+
+    def _open_what_is_there(self, member: Member):
+        """A member the archive ends inside, as far as it goes."""
+        from ..optical import RunStream
+
+        info = member.info
+        method, start, here = info["_method"], self._data_offset(member), info["_here"]
+        source, known = self.fh, "_unsized" not in info
+        if info.get("encrypted"):
+            head = {1: 8, 2: 12, 3: 16}.get(info["_aes"][0], 16) + 2 if "_aes" in info else 12
+            if here < head:
+                raise ArchiveError("the archive ends inside the member's encryption header: nothing of it can be read")
+            source, method = self._decrypted(member, start, here)
+            start, here = 0, max(0, source.size)
+        else:
+            member.runs = [(start, here)]
+        if method == 0:
+            return RunStream(source, [(start, here)], member.size if known else here)
+        skip, factory = 0, {8: deflate, 12: bzip2, 93: zstd, 95: xz}.get(method)
+        if method == 14 and here >= 9:
+            source.seek(start)
+            head = source.read(9)
+            skip = 4 + struct.unpack_from("<H", head, 2)[0]
+            factory = lzma_raw([lzma1_filter(head[4:])])
+        if method == 14 and factory is None:
+            raise ArchiveError("the archive ends inside the member's LZMA header: nothing of it can be read")
+        if factory is None:
+            raise ArchiveError(f"the archive ends inside the member, and cdexp does not decompress {info.get('method')} "
+                               f"itself: nothing of it can be read")
+        stream = Decompressed(source, start + skip, max(0, here - skip), factory, size=member.size if known else None,
+                              partial=True)
+        stream.weak_password = source is not self.fh and "_aes" not in info
+        return stream
 
     def _external(self, member: Member, start: int):
         """The member through bsdtar or 7-Zip, given to them alone: a one-entry zip made from its central directory

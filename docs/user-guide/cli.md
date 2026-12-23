@@ -686,6 +686,16 @@ and the other commands that hash give no hash; `check-archive` calls it `bad`. S
 compressed, that is cut inside it, whose size is the one the tar records. A file cut exactly between two joined
 streams cannot be told from a whole one, by cdexp or by gzip.
 
+A zip has its list of members (the central directory) at its end, so one that is cut short, or whose end is written
+over, has lost it. Its members are then listed from the local header in front of each one's data, and the volume's
+notes and `check-archive` say so, with what those headers cannot tell: which members were deleted or replaced before (an
+updated zip can still hold their data), attributes (a symbolic link is listed as a file), comments, and the system the
+zip was made on. `stat` has `listed from its local header` on each such member. What is left of the directory is used
+where it is there. The member the zip ends inside is marked `cut short` as above; when its size was only to come behind
+its data (a zip written to a pipe), the size shown is that of what is there. Members inside a zip stored in the cut one
+are not taken for its own; where that cannot be told, `stat` has a `caution`. bsdtar (from a pipe) and 7-Zip list a cut
+zip in the same way, `unzip` refuses it.
+
 A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
 as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
 header's name field holds. Up to 16 MiB of the archive are looked through for such headers. A member found that way,
@@ -5338,7 +5348,7 @@ name, method, CRC-32 or size that differs is a `warning`. Archive tools read one
 archive can show one name in a listing and extract another. A local header whose member the central directory does not
 list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
 the archive (a 7z's too) are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
-stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member the archive is cut short inside is
+stopped early, Zip64 counts that disagree, a zip whose own list is lost) are `bad` rows for `(archive)`. A member the archive is cut short inside is
 `bad` too, whatever it holds: no checksum is said to match. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
