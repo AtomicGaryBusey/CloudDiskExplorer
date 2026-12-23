@@ -82,8 +82,13 @@ def run_journal(session, opts, log) -> Result:
         raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
                          "system volumes, not always for data volumes) or it was deleted (fsutil usn "
                          "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
-    live = dict(session.index.db.execute(
-        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
+    from ..index import ref_paths
+
+    # ReFS, exact refs: a folder whose ID is past 2^63 was a float key here, so its records lost their paths (an MFT
+    # segment never passes 2^48)
+    where = "deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"
+    live = ref_paths(session.index.db, where) if refs else dict(session.index.db.execute(
+        f"SELECT ref, path FROM entries WHERE {where}"))
     paths = journal.RefsPaths(live) if refs else journal.Paths(session.volume.fs, live)
     reader = journal.read_refs if refs else journal.read
     show = (lambda ref: f"{ref[0]:#x}:{ref[1]:#x}") if refs else (lambda ref: f"{ref[0]}-{ref[1]}")
