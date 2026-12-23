@@ -5,6 +5,19 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### logins and packages, checked against Linux's own tools (2026-12-23)
+
+- **Fixed, can affect results:** `logins`, `system` and `text-logs` read the login records of 64-bit ARM Linux (400-byte
+  `utmp`, 296-byte `lastlog`). Every earlier build misread them without a warning: on one real `wtmp` of 703 records,
+  607 came out empty. **Read `wtmp`, `btmp` and `lastlog` of ARM64 systems again.** RISC-V and LoongArch are taken to
+  use the same records; that has not been checked. Feature `logins-arm64`.
+- **Fixed, can affect results:** `packages` keeps each architecture's own state (removing `libc6:i386` made
+  `libc6:amd64` read as not installed) and counts packages with pending triggers as installed. A form feed inside a
+  field of dpkg's status can no longer forge another field. Feature `packages-per-arch`.
+- **Added:** `packages` reads what an interrupted dpkg left in `/var/lib/dpkg/updates` (feature
+  `packages-dpkg-updates`), lists packages that disappeared, notes apt runs that ended with an error, reads apt history
+  lines up to 4 MiB, and counts lines it cannot read.
+
 ### Google Cloud: commands take turns (2026-12-23)
 
 - **Fixed:** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, in terminals and the GUI, so a

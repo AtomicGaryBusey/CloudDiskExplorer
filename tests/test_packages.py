@@ -341,6 +341,16 @@ def test_hostile_journal_files(tmp_path, monkeypatch):
     assert any("4 files; the first 3 read" in n for n in result.notes)
 
 
+def test_the_journal_files_are_bounded_together(tmp_path, monkeypatch):
+    size = len(_stanza("b"))
+    monkeypatch.setattr(packages, "MAX_UPDATES_BYTES", 2 * size)
+    contents = {"/var/lib/dpkg/status": _stanza("a").encode(),
+                **{f"/var/lib/dpkg/updates/000{n}": _stanza(p).encode() for n, p in enumerate("bcd")}}
+    result = ops.run_packages(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(), lambda m: None)
+    assert [r["package"] for r in result.rows] == ["a", "b", "c"]
+    assert any(f"more than {2 * size} bytes in all: /var/lib/dpkg/updates/0002 and later" in n for n in result.notes)
+
+
 def test_dpkgs_log_its_disappearances_and_what_is_not_read(tmp_path, monkeypatch):
     """The lines dpkg 1.22.6 wrote as a package took over all of another's files. "disappear" is how that other one
     left the system: it was not listed. A line cut short or damaged was skipped without a word."""

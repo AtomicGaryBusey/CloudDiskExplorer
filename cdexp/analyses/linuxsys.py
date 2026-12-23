@@ -1334,7 +1334,9 @@ def run_logins(session, opts, log) -> Result:
                        "uid": uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
                        "pid": rec.pid, "session": rec.session, "exit": rec.exit, "service": rec.service,
                        "note": rec.note}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            for t in told:          # which record size a file has is no problem of it
+                (result.notes if t.endswith(linuxlogs.WIDE_RECORDS) else problems).append(
+                    f"{cli._printable(path)}: {cli._printable(t)}")
         result.summary.update(counts, problems=len(problems))
         if remote:
             result.notes.append(f"--remote: {counts.get('local_left_out', 0)} record(s) with no remote host or address "

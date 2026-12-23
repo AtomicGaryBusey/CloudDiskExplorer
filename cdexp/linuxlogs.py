@@ -39,6 +39,7 @@ LASTLOG64 = struct.Struct("<q32s256s")
 LASTLOG64_SIZE = LASTLOG64.size      # 296
 UTMP_SHAPE = struct.Struct("<h342xi36x")        # ut_type and microseconds of a 384-byte record
 UTMP64_SHAPE = struct.Struct("<h334xqqq40x")    # ut_type, ut_session, seconds and microseconds of a 400-byte one
+WIDE_RECORDS = "-byte records with 64-bit times (glibc on 64-bit ARM, RISC-V and LoongArch)"   # told; no problem
 MAX_LOGIN_FILE = 512 << 20           # a login file larger than this is not read (1.4 million wtmp records)
 MAX_LASTLOG_ROWS = 100_000           # lastlog2 rows read at most
 UT_TYPES = {0: "EMPTY", 1: "RUN_LVL", 2: "BOOT_TIME", 3: "NEW_TIME", 4: "OLD_TIME", 5: "INIT_PROCESS",
@@ -110,7 +111,7 @@ def read_utmp(data: bytes, told: list[str] | None = None):
     wide = _utmp_is_64(data, told)
     shape, length = (UTMP64, UTMP64_SIZE) if wide else (UTMP, UTMP_SIZE)
     if wide:
-        told.append(f"read as {length}-byte records with 64-bit times (glibc on 64-bit ARM, RISC-V and LoongArch)")
+        told.append(f"read as {length}{WIDE_RECORDS}")
     whole, rest = divmod(len(data), length)
     if rest:
         told.append(f"the last {rest} bytes are a record cut short (not a multiple of {length}); not read")
@@ -158,7 +159,7 @@ def read_lastlog(data: bytes, told: list[str] | None = None):
                    (LASTLOG64_SIZE, _lastlog_fits(data, LASTLOG64)), told)
     shape, length = (LASTLOG64, LASTLOG64_SIZE) if wide else (LASTLOG, LASTLOG_SIZE)
     if wide:
-        told.append(f"read as {length}-byte records with 64-bit times (glibc on 64-bit ARM, RISC-V and LoongArch)")
+        told.append(f"read as {length}{WIDE_RECORDS}")
     whole, rest = divmod(len(data), length)
     if rest:
         told.append(f"the last {rest} bytes are a record cut short (not a multiple of {length}); not read")

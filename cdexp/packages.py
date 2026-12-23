@@ -25,6 +25,7 @@ MAX_ROWS = 2_000_000
 UPDATES = "/var/lib/dpkg/updates"
 MAX_UPDATES = 2000              # dpkg merges its journal after 250 files
 MAX_UPDATE = 1 << 20            # one package's stanza
+MAX_UPDATES_BYTES = 64 << 20    # all of them (a stanza is a few KiB, and dpkg leaves 250 at most)
 MAX_HEADER_ENTRIES = 4096
 # Tokens that cannot overlap (a package name holds no ":", spaces or brackets), so a line that does not match
 # fails at once instead of backtracking; and no line longer than MAX_LINE is matched at all
@@ -99,11 +100,16 @@ def dpkg_updates(volume, disk, index, notes: list) -> list[tuple[str, str]]:
                    if row["kind"] == "file" and re.fullmatch("[0-9]{1,16}", row["name"])), key=lambda r: r["name"])
     if len(rows) > MAX_UPDATES:
         notes.append(f"{UPDATES}: {len(rows)} files; the first {MAX_UPDATES} read")
-    found = []
+    found, held = [], 0
     for row in rows[:MAX_UPDATES]:
         try:
             if (row["size"] or 0) > MAX_UPDATE:
                 raise ValueError(f"{row['size']} bytes, larger than {MAX_UPDATE}")
+            held += row["size"] or 0
+            if held > MAX_UPDATES_BYTES:
+                notes.append(f"{UPDATES}: more than {MAX_UPDATES_BYTES} bytes in all: {row['path']} and later ones not "
+                             f"read")
+                break
             data = b"".join(files.stream(volume, disk, row))[:MAX_UPDATE]
             found.append((row["path"], data.decode("utf-8", "replace")))
         except Exception as exc:

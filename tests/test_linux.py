@@ -179,6 +179,15 @@ def _session(ix, fs_type="ext"):
                                  volume=types.SimpleNamespace(fs_type=fs_type, label="0"))
 
 
+def test_an_arm64_login_file_is_said_to_be_one_and_is_no_problem(tmp_path, monkeypatch):
+    contents = {"/var/log/wtmp": _utmp64(7, "alice", "pts/0", "203.0.113.9", sec=1_700_000_000)}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(_index(tmp_path, contents, dirs=("/var", "/var/log"))),
+                            types.SimpleNamespace(path=None), lambda m: None)
+    assert [r["user"] for r in result.rows] == ["alice"] and result.summary["problems"] == 0
+    assert any(n.startswith("/var/log/wtmp: read as 400-byte records") for n in result.notes)
+
+
 def test_the_logins_command_over_an_index(tmp_path, monkeypatch):
     wtmp = _utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_600_000_000, addr=bytes([203, 0, 113, 9]))
     contents = {"/var/log/wtmp": wtmp + b"\x01\x02",
