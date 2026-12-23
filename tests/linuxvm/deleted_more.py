@@ -32,6 +32,8 @@ def reiserfs_rows(session):
     fs = session.volume.fs
     found = {"/".join(map(str, i["object"])): i for i in fs.history()}
     for row in c.analysis("reiserfs-deleted", session)[0]:
+        if row["found_in"].endswith("not deleted"):
+            continue
         item, data, warned = found[row["object"]], None, bool(row["live_overlap"] or row.get("reused_by"))
         if row["size"]:
             pieces = fs._pieces(item["object"], row["size"], item["items"])

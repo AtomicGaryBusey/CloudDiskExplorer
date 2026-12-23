@@ -276,6 +276,16 @@ def reiserfs_moved(root, remount):
         remove(root, *(f"{n:02}" for n in range(start, 40, 4 if start != 1 else 2)))
 
 
+def reiserfs_cut(root, remount):
+    write(root + "/before", b"before")
+    write(root + "/gone", b"gone")
+    remount()                               # all of it in place
+    write(root + "/after", text("after", 5000))         # its fsync writes the journal; in place only later
+    write(root + "/small", text("small", 300))
+    os.unlink(root + "/gone")
+    write(root + "/small", text("small", 300))
+
+
 def f2fs_reused(root, remount):
     for n in range(8):
         write(f"{root}/old{n}", text(f"old{n}", 1 << 20))
@@ -398,5 +408,6 @@ RECIPES = {
                           erofs_compressed),
     "jffs2": ("jffs2", 2, JFFS2, jffs2),
     "reiserfs-moved": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_moved),
+    "reiserfs-cut": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_cut, "cut"),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }

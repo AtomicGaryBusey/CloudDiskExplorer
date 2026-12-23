@@ -252,7 +252,7 @@ def test_two_alike_direct_items_keep_their_own_places():
     from cdexp import reiserfs
 
     fs = reiserfs.ReiserFS.__new__(reiserfs.ReiserFS)
-    fs.block_size, fs.problems = 4096, []
+    fs.block_size, fs.problems, fs.pending, fs.tree_nodes = 4096, [], {}, set()
     fs.entries, fs.root_entry = (lambda: []), types.SimpleNamespace(ref=0)
     fs._gather = lambda: ({}, None, None)
     fs._stat = lambda v2, body: {}

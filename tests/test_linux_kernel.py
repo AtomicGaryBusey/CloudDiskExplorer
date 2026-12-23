@@ -716,3 +716,56 @@ def test_reiserfs_newer_items_come_first_and_older_ones_fill_what_they_leave():
     assert fs._pieces((2, 9), 4, [newer, older]) == [(0, 4, 7 * 4096, None)]
     assert fs._pieces((2, 9), 9000, [(0, TYPE_DIRECT, b"x", None), (1 << 60, TYPE_DIRECT, b"x", None),
                                      (1, TYPE_INDIRECT, b"\1\2", None)]) == []
+
+
+def reiserfs(name):
+    from cdexp.reiserfs import ReiserFS
+
+    data = bytearray(lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes()))
+    return data, ReiserFS(io.BytesIO(data))
+
+
+def test_reiserfs_files_only_in_a_journal_to_replay_are_said_and_not_called_deleted(differences, analysis):
+    """Taken while mounted. Nothing said that Linux shows other files, and reiserfs-deleted called the new ones deleted."""
+    assert differences("reiserfs-cut") == []            # as Linux shows it with no replay
+    _, fs = reiserfs("reiserfs-cut")
+    assert {"/before", "/gone"} == {e.path for e in fs.entries() if "reiserfs_priv" not in e.path}
+    said, = [p for p in fs.problems if "not in place yet" in p]
+    assert f"{len(fs.pending)} block(s)" in said
+    rows = {r["name"]: r for r in analysis("reiserfs-cut", "reiserfs-deleted")[0]}
+    assert {rows[n]["found_in"] for n in ("after", "small")} == {"journal, not replayed yet: not deleted"}
+    assert rows["after"]["sha256"] == hashlib.sha256(line("after", 5000)).hexdigest()
+
+
+@pytest.mark.parametrize("name", ["reiserfs", "reiserfs-moved", "reiserfs-reused"])
+def test_a_reiserfs_unmounted_has_nothing_to_replay(name):
+    _, fs = reiserfs(name)
+    fs.entries()
+    assert fs.pending == {} and fs.problems == []
+
+
+def test_reiserfs_journal_is_followed_only_while_its_transactions_go_on():
+    data, fs = reiserfs("reiserfs-cut")
+    fs.entries()
+    whole = len(fs.pending)
+    header = (fs.sb["journal_block"] + fs.sb["journal_size"]) * 4096
+    last, offset, mount = struct.unpack_from("<3I", data, header)
+    first = (fs.sb["journal_block"] + offset) * 4096
+    length, = struct.unpack_from("<I", data, first + 4)
+    assert whole and last and struct.unpack_from("<I", data, first)[0] == last + 1
+
+    def pending(*changes):
+        from cdexp.reiserfs import ReiserFS
+
+        changed = bytearray(data)
+        for at, value in changes:
+            struct.pack_into("<I", changed, at, value)
+        other = ReiserFS(io.BytesIO(changed))
+        other.entries()
+        other.history()
+        return len(other.pending)
+    for what in ((first, last + 9), (first + 4, 0), (first + 4, 0xFFFFFFFF), (first + 8, mount + 1),
+                 (first + 4096 * (length + 1), 7), (header, last + 1), (header + 8, mount + 1)):
+        assert pending(what) == 0, what
+    assert pending((first + 12, 0xFFFFFFFF)) <= whole           # a block outside the volume
+    assert pending((header, 0), (header + 4, 0), (header + 8, 0)) >= 0

@@ -5873,7 +5873,8 @@ no `created`, and `found_in`; `data_map` and `runs_complete` as `f2fs-deleted`'s
 
 When the tree shrinks (files deleted), the leaves it lets go of stay in their blocks until written over: the blocks
 the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
-(`found_in`: `journal` or `free space`; a free-space find has no `transaction`, and where both hold an object the
+(`found_in`: `journal` or `free space`, or, on a volume that was not unmounted, `journal, not replayed yet: not
+deleted` for a file Linux puts in the tree when it next mounts the volume, which indexing says too; a free-space find has no `transaction`, and where both hold an object the
 journal's newest copy is used). On a volume Linux wrote with 1,200 files deleted with their folder
 (`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
 identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are

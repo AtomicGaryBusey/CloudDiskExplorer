@@ -15,7 +15,7 @@ The whole tree is walked from the root, bounded (MAX_NODES nodes, MAX_ITEMS item
 and a damaged node is skipped with a note rather than ending the walk. The journal's committed transactions (a
 descriptor block ending "ReIsErLB", the logged blocks, a commit block with the same transaction ID and length) give
 earlier copies of leaves: `history` lists the objects whose stat data they hold and the live tree does not (deleted
-files). Not read yet: deleted items left in free blocks outside the journal, and 3.6's extended attributes (kept as
+files). Transactions Linux would replay at its next mount are not put in place here, but said (`_find_pending`). Not read yet: deleted items left in free blocks outside the journal, and 3.6's extended attributes (kept as
 files under a hidden .reiserfs_priv folder, which is listed as it is).
 """
 
@@ -87,13 +87,14 @@ def superblock(fh) -> dict | None:
         magic = raw[52:64].split(b"\0", 1)[0]
         if magic not in MAGICS:
             continue
-        (blocks, free, root, journal, _dev, journal_size, *_rest) = struct.unpack_from("<11I", raw, 0)
+        (blocks, free, root, journal, journal_device, journal_size, *_rest) = struct.unpack_from("<11I", raw, 0)
         block_size, oid_max, oid_cur, state = struct.unpack_from("<4H", raw, 44)
         hash_code, = struct.unpack_from("<I", raw, 64)
         height, bitmaps, version = struct.unpack_from("<3H", raw, 68)
         label = raw[100:116].split(b"\0", 1)[0].decode("utf-8", "replace") if len(raw) >= 116 else ""
         return {"offset": at, "magic": magic.decode(), "version": MAGICS[magic], "block_count": blocks,
                 "free_blocks": free, "root_block": root, "journal_block": journal, "journal_size": journal_size,
+                "journal_device": journal_device,
                 "block_size": block_size, "state": state, "hash": {1: "tea", 2: "yura (rupasov)", 3: "r5"}.get(
                     hash_code, f"unknown ({hash_code})"), "tree_height": height, "bitmaps": bitmaps,
                 "fs_version": version, "label": label if at == 0x10000 else ""}
@@ -158,6 +159,8 @@ class ReiserFS:
         self.unreadable: dict[str, str] = {}
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
+        self.pending: dict[int, int] = {}       # block -> the journal block of what a replay would put there
+        self._replayed = False                  # while reading the tree as a replay would leave it
         self.tree_nodes: set[int] = set()       # the blocks the live tree's nodes are in, once items() has read it
         self.root_entry = Entry("/", "", "dir", 0, ROOT[0] << 32 | ROOT[1])
 
@@ -169,6 +172,8 @@ class ReiserFS:
     def block(self, number: int) -> bytes:
         if not 0 <= number < self.sb["block_count"]:
             raise ReiserError(f"block {number} is outside the volume")
+        if self._replayed:
+            number = self.pending.get(number, number)
         self.fh.seek(number * self.block_size)
         data = self.fh.read(self.block_size)
         if len(data) < self.block_size:
@@ -179,7 +184,10 @@ class ReiserFS:
 
     def items(self):
         """(key, item version, entry count, body) of every item in every leaf the tree reaches."""
-        stack, seen, nodes, count = [(self.sb["root_block"], 0)], set(), 0, 0
+        root = self.sb["root_block"]
+        if self._replayed and self.sb["offset"] % self.block_size == 0:
+            root, = struct.unpack_from("<I", self.block(self.sb["offset"] // self.block_size), 8)
+        stack, seen, nodes, count = [(root, 0)], set(), 0, 0
         bs = self.block_size
         while stack:
             number, depth = stack.pop()
@@ -320,6 +328,7 @@ class ReiserFS:
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
+        self._find_pending()
         stats, dirs, data = self._gather()
         self._data = data
         out: list[Entry] = []
@@ -532,6 +541,43 @@ class ReiserFS:
                 except ReiserError:
                     continue
 
+    def _find_pending(self):
+        """Fills `pending` from the journal's transactions that Linux would replay when it mounts the volume: from where
+        the journal's header (the block after its last) says, each with the next ID and of the newest mount. Those whose
+        blocks are in place already change nothing, and are not said."""
+        bs, start, size = self.block_size, self.sb["journal_block"], self.sb["journal_size"]
+        if self.sb["journal_device"] or not 0 < size < self.sb["block_count"] - start:
+            return
+        half, found, count = (bs - 24) // 4, {}, 0
+        try:
+            last, offset, mount = struct.unpack_from("<3I", self.block(start + size), 0)
+            offset, trans = (offset, last + 1) if last and offset < size else (0, None)     # none was put in place yet
+            left = size
+            while left > 0:
+                desc = self.block(start + offset)
+                number, length, mounted = struct.unpack_from("<3I", desc, 0)
+                if desc[bs - 12:bs - 4] != b"ReIsErLB" or trans not in (None, number) or trans and mounted != mount or \
+                        not 0 < length <= min(2 * half, size - 2):
+                    break
+                commit = self.block(start + (offset + 1 + length) % size)
+                if struct.unpack_from("<II", commit, 0) != (number, length):
+                    break
+                for i in range(length):
+                    real, = struct.unpack_from("<I", desc if i < half else commit, 12 + 4 * i if i < half else
+                                               8 + 4 * (i - half))
+                    found[real] = start + (offset + 1 + i) % size
+                count, trans, mount = count + 1, number + 1, mounted
+                offset, left = (offset + length + 2) % size, left - length - 2
+            self.pending = {real: held for real, held in found.items()
+                            if real < self.sb["block_count"] and self.block(real) != self.block(held)}
+        except ReiserError as exc:
+            self.problems.append(f"the journal's transactions not checked for ones to replay ({exc})")
+        if self.pending:
+            self.problems.append(
+                f"the journal holds changes of {len(self.pending)} block(s), in its last {count} transaction(s), that are "
+                f"not in place yet: Linux puts them there when it mounts the volume. Listed as the volume has it now, so "
+                f"files changed last may be missing or as they were (reiserfs-deleted reads the journal)")
+
     def history(self, log=lambda m: None) -> list[dict]:
         """Objects whose stat data the journal's copies of leaves, or leaves left in free space, hold and the live
         tree does not: deleted files and folders, each from its newest copy (the journal's before free space's), with
@@ -541,9 +587,15 @@ class ReiserFS:
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
         noted, self.problems = self.problems, []        # entries() has said what is wrong in the live tree
+        nodes, coming = set(), {}
         try:
             stats, _, _ = self._gather()
+            nodes = self.tree_nodes
+            if self.pending:
+                self._replayed = True
+                coming, _, _ = self._gather()
         finally:
+            self.tree_nodes, self._replayed = nodes, False
             self.problems = noted
         found: dict = {}            # obj -> (trans, v2, body, journal block, real block)
         named: dict = {}            # obj -> (trans, parent obj, name)
@@ -599,7 +651,8 @@ class ReiserFS:
             parent_entry = live.get(parent[0] << 32 | parent[1]) if parent else None
             out.append({"object": obj, "stat": info, "transaction": trans if trans >= 0 else None,
                         "journal_block": where, "leaf": real, "name": text, "parent": parent,
-                        "found_in": "journal" if where is not None else "free space",
+                        "found_in": "journal, not replayed yet: not deleted" if obj in coming else
+                        "journal" if where is not None else "free space",
                         "parent_path": parent_entry.path if parent_entry is not None else None,
                         "blocks": self._blocks_named(items.get(obj, {})),
                         "items": [(o, k, b, w) for o, (_, k, b, w) in
