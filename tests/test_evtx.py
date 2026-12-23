@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 import evtxwriter as made
-from cdexp import cli, evtx, files, ops
+from cdexp import binxml, cli, evtx, files, ops
 from cdexp.index import Index
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1249,6 +1249,78 @@ def test_templates_in_templates_do_not_multiply_without_end():
     log.add([("EventData", [], [made.sub(4, made.BINXML)])], [value])
     records, problems = _read(_numbered(2, log)[0].bytes())
     assert [r.data for r in records] == [{"N": 2}, {"N": 3}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+def _calls(monkeypatch, owner, name):
+    """How often `name` is called, as a list of one number."""
+    count, real = [0], getattr(owner, name)
+
+    def counted(*args, **kwargs):
+        count[0] += 1
+        return real(*args, **kwargs)
+    monkeypatch.setattr(owner, name, counted)
+    return count
+
+
+def test_records_that_are_each_too_much_do_not_add_up(monkeypatch):
+    """A record that failed for its size was not counted against its chunk: each of a chunk's hundreds of records
+    could go through 50,000 values first."""
+    value = made.u32(1)
+    for level in range(20):
+        use = made.sub(0, value[0])
+        value = made.BINXML, (("Data", [("Name", "a")], [("X", [], [use]), ("Y", [], [use])]), [value], f"level{level}")
+    log = made.Log()
+    while not log.chunks or len(log.chunks[0]) < 62_000:
+        log.add([("EventData", [], [made.sub(4, made.BINXML)])], [value], template="t")
+    visited = _calls(monkeypatch, evtx, "_collect")
+    records, problems = _read(log.bytes())
+    assert records == [] and f"{log.next - 1} not decoded" in problems[0] and log.next > 60
+    assert visited[0] < binxml.MAX_CHUNK_NODES + 100 * log.next
+
+
+def test_a_long_name_used_over_and_over_has_a_limit():
+    """An element's name goes in the name of each value below it: 60 KB of names within names came to 120 MB."""
+    long = "N" * 20_000
+    element = (long, [], [(long, [], ["v"]) for _ in range(300)])
+    for _ in range(20):
+        element = (long, [], [element])
+    log = made.Log()
+    log.add([("EventData", [], [element])], [])
+    records, problems = _read(_numbered(1, log)[0].bytes())
+    assert [r.data for r in records] == [{"N": 2}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+@pytest.mark.parametrize("kind, raw", [(made.STRING, b"a\0" * 20_000), (made.ARRAY | made.INT8, b"a" * 40_000)],
+                         ids=["text", "array"])
+def test_a_long_value_used_over_and_over_has_a_limit(kind, raw):
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", made.sub(4, kind)) for _ in range(300)])], [(kind, raw)])
+    records, problems = _read(_numbered(1, log)[0].bytes())
+    assert [r.data for r in records] == [{"N": 2}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+def test_a_template_that_cannot_be_read_is_tried_once(monkeypatch):
+    """Each record that used it read it again up to its fault: a minute and more for one 64 KiB chunk."""
+    log = made.Log()
+    while not log.chunks or len(log.chunks[0]) < 60_000:
+        log.add([("EventData", [], [("b", [], ["c"]) for _ in range(1000)])], [], template="t")
+    log.chunks[0][log.chunks[0].rindex(b"\x05\x01\x01\x00c\0")] = 0x1F
+    read = _calls(monkeypatch, binxml.Reader, "read_token")
+    records, problems = _read(log.bytes())
+    assert records == [] and f"{log.next - 1} not decoded" in problems[0] and log.next > 100
+    assert read[0] < 5000
+
+
+def test_overlapping_names_and_tokens_have_a_limit(monkeypatch):
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", "x")])], [])
+    log = _numbered(3, log)[0].bytes()
+    assert len(_read(log)[0]) == 4
+    for limit in ("MAX_NAMES", "MAX_TOKENS"):
+        with monkeypatch.context() as patched:
+            patched.setattr(binxml, limit, 150)
+            records, problems = _read(log)
+            assert len(records) < 4 and evtx.UNDECODED_MARK in problems[0]
 
 
 def test_a_text_with_an_entity_in_it_is_one_value():

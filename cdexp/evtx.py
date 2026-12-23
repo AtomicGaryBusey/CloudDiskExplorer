@@ -462,6 +462,11 @@ class _Names(dict):
     event's own "a_1" beside two values named "a" would otherwise replace one of them."""
 
     def put(self, name: str, value) -> None:
+        size = len(value) + sum(len(v) for v in value if isinstance(v, (str, bytes))) if isinstance(value, list) else \
+            len(value) if isinstance(value, (str, bytes)) else 0
+        self.text += len(name) + size
+        if self.text > 10_000:
+            self.count()
         if name in self:
             number = self._again.get(name, 0) + 1
             while f"{name}_{number}" in self:
@@ -470,10 +475,15 @@ class _Names(dict):
             name = f"{name}_{number}"
         self[name] = value
 
-    def __init__(self) -> None:
+    def __init__(self, reader) -> None:
         super().__init__()
         self._again: dict[str, int] = {}
-        self.nodes = 0                      # what _collect went through for them
+        self.reader = reader                # which counts what is given ...
+        self.nodes = self.text = 0          # ... told of it now and then, by count()
+
+    def count(self) -> None:
+        nodes, text, self.nodes, self.text = self.nodes, self.text, 0, 0
+        self.reader.spend(nodes, text)
 
 
 def _collect(node, values: list, path: list, out: _Names) -> None:
@@ -483,8 +493,8 @@ def _collect(node, values: list, path: list, out: _Names) -> None:
     from . import binxml
 
     out.nodes += 1
-    if out.nodes > binxml.MAX_NODES:
-        raise ValueError(f"more than {binxml.MAX_NODES} elements and values")
+    if out.nodes > 1000:
+        out.count()
     if isinstance(node, binxml.Value):
         node = _given_value(node, values)
     if isinstance(node, binxml.Instance):
@@ -507,6 +517,10 @@ def _collect(node, values: list, path: list, out: _Names) -> None:
         tag = path[-1]
         parts = [v for v in _attribute(tag.attributes["Name"], values) if v is not None] \
             if tag.name == "Data" and "Name" in tag.attributes else []
+        if not parts:
+            out.text += sum(len(t.name) for t in path)
+            if out.text > 10_000:
+                out.count()                 # before they are put together
         out.put("".join(str(_value(v)) for v in parts) if parts else
                 "_".join(t.name for t in path[1:]) or tag.name, node)
 
@@ -534,12 +548,12 @@ def _given_value(node, values: list):
     return values[node.number]
 
 
-def _fields(event) -> tuple[_Names, _Names]:
+def _fields(event, reader) -> tuple[_Names, _Names]:
     """(the <System> element's values, the event's own) of a record's tree. They are kept apart: an event's own value
     may be named as a system field is (Version, Task, EventID, Level, Security_ID)."""
     from . import binxml
 
-    system, data = _Names(), _Names()
+    system, data = _Names(reader), _Names(reader)
     root, values = (event.element, event.values) if isinstance(event, binxml.Instance) else (event, [])
     seen = False
     for child in root.children:
@@ -551,6 +565,8 @@ def _fields(event) -> tuple[_Names, _Names]:
                 _collect(part, values if part is child else [], [], system)
             else:           # RenderingInfo's Message, Level and so on are the writer's words: named as such
                 _collect(part, values if part is child else [], [root] if name == "RenderingInfo" else [], data)
+    system.count()
+    data.count()
     return system, data
 
 
@@ -719,10 +735,7 @@ def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
 
 
 def _record(event, chunk: int, reader) -> Record:
-    system, own = _fields(event)
-    reader.nodes_left -= system.nodes + own.nodes
-    if reader.nodes_left < 0:
-        raise ValueError("too many elements and values in one chunk")
+    system, own = _fields(event, reader)
     get = system.get
     when = get("TimeCreated_SystemTime")
     if isinstance(when, str) and when.startswith(PAST_9999):

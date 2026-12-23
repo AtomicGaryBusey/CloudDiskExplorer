@@ -24,6 +24,10 @@ ARRAY = 0x80
 EVENT_XML = 0x23
 MAX_NODES = 50_000              # elements and values read of one record, each use of a template counted ...
 MAX_CHUNK_NODES = 1_000_000     # ... and of one 64 KiB chunk: templates in templates can multiply without end
+MAX_TEXT = 4_000_000            # characters and array items given of one record, names too: one long name or value ...
+MAX_CHUNK_TEXT = 16_000_000     # ... and of one chunk: can be used over and over
+MAX_TOKENS = 250_000            # tokens and values read of one chunk: more than twice what 64 KiB can hold once
+MAX_NAMES = 1 << 20             # bytes of names read of one chunk, which overlap where they are more than 64 KiB
 CDATA, PI_TARGET, PI_DATA = 0x07, 0x0A, 0x0B       # tokens dissect.eventlog does not know
 ENTITIES = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
 
@@ -73,20 +77,38 @@ class Reader(bxml.Bxml):
         self.stream, self.data_offset = stream, 0       # (the start of the record last read, past its header)
         self.templates: dict = {}               # offset -> its element
         self.checked_templates: dict = {}       # the same, read with `checked`
-        self.names: dict = {}                   # offset -> (hash, name)
+        self.names: dict = {}                   # offset -> (whether it has its own hash, its bytes' number, name)
+        self.name_bytes = 0
         self.checked = False
         self.unread = 0
-        self.nodes_left = MAX_CHUNK_NODES
+        self.tokens_left = MAX_TOKENS
+        self.nodes_left, self.text_left = MAX_CHUNK_NODES, MAX_CHUNK_TEXT       # of the chunk, and of the record:
+        self.record_nodes, self.record_text = MAX_NODES, MAX_TEXT
 
     def record(self, offset: int, size: int, checked: bool = False):
         """The tree of the record at `offset`; raises for one that cannot be read."""
         self.checked = checked
+        self.record_nodes, self.record_text = MAX_NODES, MAX_TEXT
         self.data_offset = offset + 24
         self.bxml_stream.seek(self.data_offset)
         out = self._fragment(offset + size - 4)
         if len(out) != 1 or not isinstance(out[0], (Instance, BxmlTag)):
             raise ValueError("not one event")
         return out[0]
+
+    def spend(self, nodes: int, text: int) -> None:
+        """Count what is given of a record, one that then fails as well; raises where it is too much."""
+        self.nodes_left -= nodes
+        self.record_nodes -= nodes
+        self.text_left -= text
+        self.record_text -= text
+        if self.record_nodes < 0 or self.record_text < 0 or self.nodes_left < 0 or self.text_left < 0:
+            raise ValueError("too many elements and values, or too much text, in one record or chunk")
+
+    def _read_some(self, count: int) -> None:
+        self.tokens_left -= count
+        if self.tokens_left < 0:
+            raise ValueError("too much binary XML for one chunk: its parts overlap")
 
     def _fragment(self, end: int) -> Fragment:
         out = Fragment()
@@ -103,6 +125,7 @@ class Reader(bxml.Bxml):
     # -- what dissect.eventlog's reader of elements calls -------------------------------------------------------------
 
     def read_token(self, template=None):
+        self._read_some(1)
         stream = self.bxml_stream
         first = stream.read(1)
         if not first:
@@ -170,12 +193,15 @@ class Reader(bxml.Bxml):
             raw = stream.read(2 * length)
             if len(raw) != 2 * length:
                 raise EOFError("a name past the end of the chunk")
-            self.names[offset] = told, raw
-        told, raw = self.names[offset]
-        if self.checked and told != _hash(raw):
+            self.name_bytes += len(raw)
+            if self.name_bytes > MAX_NAMES:
+                raise ValueError("too many bytes of names for one chunk")
+            self.names[offset] = told == _hash(raw), len(raw), text_of(raw)
+        sound, size, name = self.names[offset]
+        if self.checked and not sound:
             raise ValueError("a name written over")
-        stream.seek(here + 8 + len(raw) + 2 if offset == here else here)
-        return text_of(raw)
+        stream.seek(here + 8 + size + 2 if offset == here else here)
+        return name
 
     def substitute_token_and_add_to_template(self, template) -> Value:
         number, _kind = struct.unpack("<HB", self.bxml_stream.read(3))
@@ -199,15 +225,19 @@ class Reader(bxml.Bxml):
         # a template read for one record is read again for a checked one, whose names must be checked too
         held = self.checked_templates if self.checked else self.templates
         if offset not in held:
+            held[offset] = None                 # one that cannot be read, or holds itself
             elements = self._template()
             if len(elements) != 1 or not isinstance(elements[0], BxmlTag):
                 raise ValueError("not one element in a template")
             held[offset] = elements[0]
+        if held[offset] is None:
+            raise ValueError("a template that cannot be read")
         stream.seek(here + 24 + size if offset == here else here)
         count = struct.unpack("<I", stream.read(4))[0]
         kinds = stream.read(4 * count)
         if len(kinds) != 4 * count:
             raise EOFError("more values than the chunk holds")
+        self._read_some(count)
         return Instance(held[offset], [self._value(kind, size) for size, kind, _ in struct.iter_unpack("<HBB", kinds)])
 
     def _template(self) -> list:
