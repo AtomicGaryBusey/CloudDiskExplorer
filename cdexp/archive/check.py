@@ -198,7 +198,7 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             notes.append(local)
         row["detail"] = "; ".join(n for n in notes if n)
         yield row
-    if hasattr(fs, "unlisted"):         # zip: members only its local headers know of
+    if hasattr(fs, "unlisted"):         # zip: members only its local headers know of; zip and 7z: bytes after the end
         try:
             found = fs.unlisted()
         except ArchiveError as exc:

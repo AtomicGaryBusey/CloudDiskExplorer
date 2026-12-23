@@ -307,6 +307,7 @@ class SevenZipFS(ArchiveFS):
             self.problems.append("the start header fails its CRC")
         fh.seek(0, 2)
         total = fh.tell()
+        self.after = max(0, total - (32 + offset + size))       # bytes after the archive's end
         self._folder_streams: dict[int, Decompressed] = {}
         self.streams = Streams()
         self.files: list = []
@@ -476,6 +477,15 @@ class SevenZipFS(ArchiveFS):
         self._read_links([m for m in out if m.kind == "symlink" and m.size < 4096
                           and (not m.info.get("encrypted") or self.password)])
         return out
+
+    def unlisted(self) -> list[str]:
+        """What check-archive says of data the archive's own list does not cover."""
+        if self.after <= 0x10000:       # zeros may only fill up the last block, as in what bsdtar writes to a pipe
+            self.fh.seek(0, 2)
+            self.fh.seek(self.fh.tell() - self.after)
+            if not self.fh.read(self.after).strip(b"\0"):
+                return []
+        return [f"{self.after} bytes after the end of the archive"]
 
     def _pack_offset(self, streams: Streams, folder: Folder) -> int:
         return 32 + streams.pack_pos + sum(streams.pack_sizes[:folder.first_pack])

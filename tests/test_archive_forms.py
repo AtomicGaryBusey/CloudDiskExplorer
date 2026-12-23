@@ -423,3 +423,15 @@ def test_check_archive_names_zip_members_the_directory_does_not_list(monkeypatch
     assert _warnings(b"MZ" + b"PK\3\4" + b"\xff" * 100 + whole) == []
     monkeypatch.setattr(zip_reader, "UNLISTED_NAMED", 1)
     assert _warnings(listing(2))[1] == "1 more local headers of members the central directory does not list"
+
+
+# -- 7z -------------------------------------------------------------------------------------------------------------
+
+def test_check_archive_says_what_follows_a_7z():
+    """Data after a 7z's end (another 7z, say) is "Tail Size" to 7-Zip; check-archive said nothing of it."""
+    import pathlib
+
+    data = (pathlib.Path(__file__).parent / "fixtures" / "archives" / "copy.7z").read_bytes()
+    assert _warnings(data) == []
+    assert _warnings(data + bytes(5000)) == []
+    assert _warnings(data + data) == [f"{len(data)} bytes after the end of the archive"]
