@@ -909,6 +909,7 @@ def test_google_drives_cloud_rows_hold_no_bytes(tmp_path):
     assert row["doc_id"] == "id\ufffd" and row["shared"] is None and row["removed"] is None and row["name"] == "a"
     for said in ("shared is not a whole number here", "removed is not a whole number here", "acl_role is bytes here"):
         assert said in row["note"]
+    from cdexp import ops  # noqa: F401 - imports the analyses in their order
     from cdexp.analyses import winapps
 
     winapps._ns_text(row["modified"])                               # a time out of range ends nothing
@@ -1152,3 +1153,22 @@ def test_crafted_schema_rows_and_index_cells_are_bounded(monkeypatch):
     table = sqlitecarve.parse_create("CREATE TABLE t (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID", True)
     list(sqlitecarve.index_records(bytes(page), table, True, missed))
     assert len(tried) < 100 and missed[0] == count
+
+
+def test_google_drives_times_with_a_fraction_are_read(tmp_path):
+    """The MCP server, 2026-12-23: a `modified` of 1422636560.5520115 seconds, as the client writes some, was refused as
+    no whole number, and the row's time lost."""
+    from cdexp import gdrive
+
+    path = tmp_path / "snapshot.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE local_entry (inode_number INTEGER, filename TEXT, modified INTEGER, checksum TEXT, size INTEGER)")
+    con.executemany("INSERT INTO local_entry VALUES (?, 'a', ?, 'c', 9)",
+                    [(1, 1422636560.5520115), (2, 1422636560), (3, "soon"), (4, b"\x01"), (5, None)])
+    con.commit()
+    con.close()
+    rows = sorted(gdrive.database_rows("snapshot.db", path.read_bytes(), None, []), key=lambda r: r["ino"])
+    assert abs(rows[0]["modified"] - 1422636560552011500) < 1000 and rows[0]["note"] is None
+    assert rows[1]["modified"] == 1422636560 * 10**9 and rows[1]["note"] is None
+    assert [r["modified"] for r in rows[2:]] == [None] * 3 and rows[4]["note"] is None
+    assert all("modified is not a time here" in r["note"] for r in rows[2:4])

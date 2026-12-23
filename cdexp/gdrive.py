@@ -130,8 +130,8 @@ def log_events(text: str, notes: list):
             yield event
 
 
-NUMBERS = {"inode_number", "child_inode_number", "parent_inode_number", "modified", "created", "size",
-           "shared", "removed"}
+NUMBERS = {"inode_number", "child_inode_number", "parent_inode_number", "size", "shared", "removed"}
+TIMES = {"modified", "created"}         # seconds, whole or with a fraction: the client writes both
 TEXTS = {"filename", "doc_id", "checksum", "resource_type", "entry_key", "data_key", "data_value"}
 
 
@@ -141,7 +141,13 @@ def _as_expected(record) -> None:
     for column, value in record.values.items():
         if value is None:
             continue
-        if column in NUMBERS and not isinstance(value, int):
+        if column in TIMES:
+            if isinstance(value, bytes) or (not isinstance(value, (int, float)) and _ns(value) is None):
+                record.values[column] = None
+                record.notes.append(f"{column} is not a time here: {str(value)[:80]!r}")
+        elif column in NUMBERS and isinstance(value, float) and value.is_integer() and abs(value) < 2**63:
+            record.values[column] = int(value)
+        elif column in NUMBERS and not isinstance(value, int):
             record.values[column] = None
             record.notes.append(f"{column} is not a whole number here: {str(value)[:80]!r}")
         elif column in TEXTS and not isinstance(value, str):
