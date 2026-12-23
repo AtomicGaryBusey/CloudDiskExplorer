@@ -35,6 +35,8 @@ HOSTS = {0: "MS-DOS (FAT)", 1: "Amiga", 2: "OpenVMS", 3: "Unix", 6: "OS/2 (HPFS)
 
 PROBES = 16   # end-record candidates whose directory is looked for outside the tail already read
 PIECE = 4 << 20   # central directory bytes read at a time
+RECORDS_TRIED = 64              # records looked at closer after a damaged one, in one directory: each costs a read
+RECORD_SEARCHED = 1 << 20       # how far after a record the next one is looked for (one is under 200 KiB)
 NOT_IN_THEM = ("which do not say which members were deleted or replaced, nor their attributes (a symbolic link is "
                "listed as a file), comments or system")
 UNLISTED_NAMED = 20     # members outside the central directory named one by one (check-archive); the others counted
@@ -54,6 +56,8 @@ class _Directory:
     def get(self, at: int, n: int) -> bytes:
         """Directory bytes [at, at + n) (fewer at its end); `at` never goes back past an earlier call's."""
         end = min(at + n, self.size)
+        if not self.whole and at < self.base:       # after a damaged record
+            self.base, self.data = at, b""
         if not self.whole and self.base + len(self.data) < end:
             keep = self.data[at - self.base:] if at >= self.base else b""
             self.base = at
@@ -342,13 +346,28 @@ class ZipFS(ArchiveFS):
         if self.from_headers:
             out = self._without_its_end()
         else:
-            out, _, _ = self._records(getattr(self, "_central", None) or self._central_directory())
-            if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
-                self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
+            out, _, damaged = self._records(getattr(self, "_central", None) or self._central_directory())
+            if (len(out) != self.count or damaged) and not self.split and not getattr(self, "masked_locals", False):
+                problem = f"the end record counts {self.count} members; the directory holds {len(out)}"
+                if damaged:
+                    problem += f", and {damaged} damaged stretch{'es' if damaged > 1 else ''}"
+                more = self._from_local_headers(out) if (damaged or len(out) < self.count) and not self.disk_starts else []
+                if more:
+                    problem += f"; {len(more)} more are listed from their local headers, {NOT_IN_THEM}"
+                self.problems.append(problem)
+                out += more
         self.dos_times = sum(m.info["time"].startswith("MS-DOS") for m in out)
         self._read_links([m for m in out if m.kind == "symlink" and (not m.info.get("encrypted") or self.password)
                           and m.size < 4096])
         return out
+
+    def _from_local_headers(self, listed: list[Member]) -> list[Member]:
+        """The members in front of the directory that it does not list, for a directory that is damaged."""
+        from .ziplocal import LocalHeaders
+
+        end = min(max(0, self.cd_offset), self.end_offset)
+        known = {m.info["offset"]: m.info["packed"] for m in listed}
+        return list(LocalHeaders(self, max(0, self.shift), end, self.end_offset, known, ref=self.cd_size).members())
 
     def _without_its_end(self) -> list[Member]:
         """The members of an archive with no end record where it would be: from the local headers, and from what is
@@ -447,12 +466,32 @@ class ZipFS(ArchiveFS):
         return head[:4] == b"PK\x03\x04" and head[30:] == record[46:46 + nlen]
 
     def _records(self, data) -> tuple[list[Member], int, int]:
-        """(the members the directory lists, the length of what was read of it, the damaged stretches passed over)."""
-        out, at, end, damaged = [], 0, 0, 0
+        """(the members the directory lists, the length of what was read of it, the damaged stretches passed over).
+        After a record that is none, the listing goes on at the next one that names a member where it says."""
+        out, at, damaged, tries = [], 0, 0, RECORDS_TRIED
+        end = 0
         while at + 46 <= data.size:
             head = data.get(at, 46)
             if len(head) < 46 or head[:4] != b"PK\x01\x02":
-                break
+                if head[:4] in (EOCD, b"PK\x06\x06", b"PK\x05\x05") or getattr(self, "masked_locals", False) or \
+                        self.split:
+                    break
+                found, last = None, out[-1].ref + 46 if out else 4
+                while tries > 0 and found is None:
+                    window = data.get(last, RECORD_SEARCHED)
+                    hit = window.find(b"PK\x01\x02")
+                    if hit < 0:
+                        break
+                    tries -= 1
+                    if self._names_a_member(data.get(last + hit, 46 + 2 * 0xFFFF), self.end_offset):
+                        found = last + hit
+                    last += hit + 4
+                if found is None:
+                    break
+                if out and not self._names_a_member(data.get(out[-1].ref, 46 + 2 * 0xFFFF), self.end_offset):
+                    out.pop()           # the damage starts inside it: its name or its offset is no longer its own
+                at, damaged = found, damaged + 1
+                continue
             (made, _need, flags, method, time, date, crc, packed, size, nlen, elen, clen, disk, _iattr, eattr,
              offset) = struct.unpack_from("<HHHHHHIIIHHHHHII", head, 4)
             central = (crc, packed, size)   # as stored (before Zip64), to compare with the local header

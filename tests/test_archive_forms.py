@@ -798,6 +798,24 @@ def test_aes_members_of_a_cut_zip(tmp_path):
         _cut_encrypted(path.read_bytes(), "notes.txt", "infected", b"".join(b"line %04d\n" % i for i in range(3000)))
 
 
+def test_a_damaged_directory_record_hides_no_other_member():
+    """The listing ended at the first damaged record of the directory: the members after it were missing, and
+    check-archive named each of them as one the directory does not list."""
+    files = {f"f{n}.txt": _lines(20 + n) for n in range(30)}
+    whole = _pyzip(files)
+    records = [m.start() for m in re.finditer(rb"PK\x01\x02", whole)]
+    for at, bad in ((records[3], b"\0\0\0\0"), (records[3] + 28, b"\xff\xff"), (records[0], bytes(46)),
+                    (records[29], b"XX"), (records[5] + 10, bytes(100))):
+        data = whole[:at] + bad + whole[at + len(bad):]
+        fs = _open(data)
+        members = fs.members()
+        assert {m.stored: _reads(fs, m) for m in members} == files and len(members) == 30, at
+        assert "listed from their local headers" in fs.problems[0]
+        assert "listed from its local header" in " ".join(m.info.get("note", "") for m in members)
+        assert not fs.unlisted()                        # they are listed, and said to be: not named again
+        assert "bad" in [r["status"] for r in check(fs) if r["path"] == "(archive)"]
+
+
 def test_a_member_without_a_data_descriptor_and_headers_that_may_be_contents():
     """Stored data whose size only its data descriptor gives, and that is gone: where the member ends is not known,
     so what follows is marked as perhaps its contents."""
@@ -872,3 +890,12 @@ def test_crafted_local_headers_cost_no_more_than_the_file_several_times(monkeypa
     except archive.ArchiveError:
         pass
     assert len(asked) <= ziplocal.RECORDS_TRIED + 2
+
+
+def test_damaged_records_are_looked_for_a_bounded_number_of_times(monkeypatch):
+    asked = _count_looks(monkeypatch)
+    record = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0) + b"x"
+    directory = record + b"\0" * 9 + (record[:46] + b"z") * 40_000
+    data = _Counting(_local(b"x") + directory + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 9, 9, len(directory), 31, 0))
+    fs = archive.open_archive(data, "zip")
+    assert [m.stored for m in fs.members()] == ["x"] and len(asked) <= zip_reader.RECORDS_TRIED + 2
