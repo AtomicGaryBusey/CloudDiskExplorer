@@ -1120,6 +1120,10 @@ class Sweep:
                                     "e => e.parentElement.classList.add('tree-active')"))
             page.get_by_role("tab", name="meta : 0", exact=True).last.click()
             page.wait_for_timeout(500)
+            rows = shown.locator(".grid-row:not(.selected):not(.focused)")
+            away()
+            n, w, _ = changed(rows.nth(2), away, rows.nth(2).hover)
+            self.record("accessibility", f"{theme} shows the row under the pointer", n >= w, f"{n} pixels of {w:.0f} wide")
             self.shot(page, f"accessibility-contrast-{scheme}")
 
         def half_done(route):                       # a running job, 40% done: none here runs long enough to look at

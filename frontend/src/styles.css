@@ -1090,6 +1090,10 @@ body {
 
 /* Windows' contrast themes (and any forced-colours mode) drop backgrounds and shadows, which is all that marked these. */
 @media (forced-colors: active) {
+  .grid-row:hover {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
   .grid-row.selected {
     forced-color-adjust: none;
     background: Highlight;
