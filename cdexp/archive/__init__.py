@@ -49,6 +49,7 @@ class Member:
     btime: int | None = None       # creation (zip NTFS extra, 7z, RAR)
     link: str | None = None        # symlink target, or the member a hard link names
     hardlink: bool = False
+    target: Member | None = field(default=None, repr=False, compare=False)   # whose contents a hard link has
     attributes: int | None = None  # Windows/DOS attributes, when the archive records them
     mode: int | None = None        # Unix mode, when the archive records it
     backslash: bool = False        # "\\" separates components too
@@ -191,6 +192,36 @@ class ArchiveFS:
             self._by_ref = {m.ref: m for m in self._members}
         return self._members
 
+    def link_targets(self, members: list[Member]) -> None:
+        """Tie each hard link to the member whose contents it has, as extraction does: the last one stored at that path
+        before the link (a path may be stored more than once, and "./a" is "a"), through a link to a link. A target
+        found only after the link, which extraction would not find, is used and said."""
+        def place(name, member):
+            return "/".join(split_name(name, member.backslash)[0])
+
+        latest: dict[str, Member] = {}
+        early = []
+        for m in members:
+            if m.hardlink and m.link is not None:
+                m.target = latest.get(place(m.link, m))
+                if m.target is None:
+                    early.append(m)
+                    continue
+                m.size = m.target.size
+            if m.kind != "dir":
+                latest[place(m.stored, m)] = m.target or m
+        if early:
+            first: dict[str, Member] = {}
+            for m in members:
+                if m.kind != "dir" and (m.target or not m.hardlink):
+                    first.setdefault(place(m.stored, m), m.target or m)
+            for m in early:
+                m.target = first.get(place(m.link, m))
+                if m.target is not None:
+                    m.size = m.target.size
+                    m.info.setdefault("note", "the member this hard link names is stored after it: extraction in order "
+                                              "would not find it")
+
     def entries(self) -> list[Member]:
         """The tree: every member with its path, plus directories implied by paths below them."""
         if self._entries is not None:
@@ -279,8 +310,9 @@ class ArchiveFS:
         if member.kind == "dir":
             return io.BytesIO(b"")
         if member.hardlink and member.link is not None:
-            target = next((m for m in self.members() if m.stored.rstrip("/") == member.link.rstrip("/")
-                           and not m.hardlink and m.ref != member.ref), None)
+            self.members()     # ties the links: `member` may have been read on its own (_member_at)
+            listed = self._by_ref.get(member.ref)
+            target = listed.target if listed is not None else None
             if target is None:
                 raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
             return self.open(target)
