@@ -756,6 +756,8 @@ def test_an_earlier_file_of_the_inode_number_is_a_row_of_its_own():
     newer, earlier = rows
     assert newer["likely_name"] is None and newer["earlier_from"] is None    # the copy is not its data
     assert earlier["earlier_file"].startswith(f"an earlier file of inode {facts['inode']} (generation {generation})")
+    # a field of its own on both rows, which tells the inode number's files apart (round r1225)
+    assert (newer["generation"], earlier["generation"]) == (generation + 1, generation)
     assert earlier["likely_name"] == "notes.txt" and earlier["likely_basis"] == "live-while-held"
     assert earlier["created"].startswith("2019-10-16T") and earlier["size"] == len(facts["content"])
     assert earlier["recovery"].startswith("recoverable") and earlier["data_runs"]

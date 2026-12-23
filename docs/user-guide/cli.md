@@ -5926,6 +5926,10 @@ cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name 
                   [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
 ```
 
+A row is one file that held an inode number: `inode` with `generation`, the number ext4 gives an inode each time it is
+used for a new file, says which. An inode's last file comes first, then the earlier ones the journal still has a copy
+of (`earlier_file` says so).
+
 `--exclude GLOB` (repeatable) leaves out a deleted inode whose folder (`parent_dir`) or likely path matches, any
 case, with its earlier files, before any of its data is read: a service's churn, as PostgreSQL's
 `/var/lib/postgresql/*/main/pg_stat_tmp*` on the OSDFCon web server, where 15,835 rows were mostly that. A note counts

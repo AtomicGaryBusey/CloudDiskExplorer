@@ -5,8 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
-### Linux: web scripts by newest change (r1225, 2026-12-23)
+### Linux: web scripts by newest change, ext-deleted's generation (r1225, 2026-12-23)
 
+- **Added:** `ext-deleted`: a `generation` column, which with `inode` tells the files that held one inode number apart.
+  It was only in the text of `earlier_file`, and not given for an inode's last file.
 - **Changed:** `persistence` gives the web scripts of all web roots newest change first. They were ordered within each
   root, so a script changed last came after 25 untouched ones of a root earlier by path.
 

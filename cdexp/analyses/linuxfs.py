@@ -1427,6 +1427,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    if inline else None,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
                    "unread_bytes": unread_in_runs(session, runs) if runs else None, "held_now_by": holder,
+                   "generation": generation,
                    "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
                                     f"journal's copy of its inode; the row before is the inode's last file")}
 
@@ -1758,7 +1759,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "unread_bytes": unread_in_runs(session, runs) if runs else None, **kind, "sha256": digest,
                    "earlier_file": None,
                    "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
-                   if now_names.get(number) else None, "earlier_files_count": len(others), "held_now_by": holder}
+                   if now_names.get(number) else None, "earlier_files_count": len(others), "held_now_by": holder,
+                   # with the inode number, which file a row is (the MCP server's round r1225)
+                   "generation": now["generation"]}
             if others:      # the inodes with most earlier files, named in a note, so a churning path can be left out
                 churn.append((len(others), number, main.get("likely_name") or main.get("folder")))
             yield main

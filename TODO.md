@@ -330,7 +330,7 @@ text) had these already. Left:
   correction for lnk, journal and registry times: done 2026-12-23, `--clock-corrected`).
 - [x] A path given to lnk, jumplists and the like that is itself a symbolic link was passed by with no note (read in the
   code by the MCP server's session): done 2026-12-23, in 20 analyses.
-- [ ] Linux: ext-deleted by generation, not only by inode; (done 2026-12-23) persistence's web scripts by newest change.
+- [x] Linux: (done 2026-12-23: `generation`) ext-deleted by generation, not only by inode; (done 2026-12-23) persistence's web scripts by newest change.
 - [x] The NTFS journal: (done 2026-12-22: `path_now`, `path_before_delete`) a file's current path; the path before a
   POSIX delete; (done 2026-12-22: a note) why prefetch_first can be later than last_run.
 - [ ] Browser and shell lists: one row for each search by default; file: and outlook: hosts apart from web sites.
