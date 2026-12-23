@@ -743,3 +743,79 @@ def test_a_row_on_no_tables_page_says_its_table_is_a_guess(tmp_path):
     _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
     freed = [r for r in records if r.state == "deleted" and any("told by its columns alone" in n for n in r.notes)]
     assert len(freed) > 300 and all("'received'" in r.notes[-1] or "'sent'" in r.notes[-1] for r in freed)
+
+
+def test_an_earlier_copy_of_a_page_is_not_taken_for_its_present_owners(tmp_path):
+    """The commit security review of b63cdeb0: a page a dropped table had, used again by a wider one. Its earlier copy
+    in the -wal holds the dropped table's rows, which the present owner's extra columns also let in."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE secrets (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("CREATE TABLE twin (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("INSERT INTO secrets (who) VALUES ('the dropped row')")
+    con.commit()
+    con.execute("DROP TABLE secrets")
+    con.commit()
+    con.execute("CREATE TABLE wide (id INTEGER PRIMARY KEY, who TEXT, more TEXT)")
+    con.execute("INSERT INTO wide (who, more) VALUES ('new', 'x')")
+    con.commit()
+    data, wal = path.read_bytes(), (tmp_path / "a.db-wal").read_bytes()
+    con.close()
+    _, records = sqlitecarve.read(data, wal, "a.db", [])
+    old, = [r for r in records if r.values.get("who") == "the dropped row"]
+    assert old.state == "older copy" and old.table in ("secrets", "twin")
+    assert any("told by its columns alone" in n for n in old.notes)
+    assert [r.table for r in records if r.values.get("who") == "new"] == ["wide"]
+
+
+def test_a_crafted_schema_and_short_rows_are_bounded(tmp_path, monkeypatch):
+    parsed = []
+    real = sqlitecarve.parse_create
+    monkeypatch.setattr(sqlitecarve, "parse_create", lambda sql: parsed.append(sql) or real(sql))
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    names = [f"c{n}_" + "x" * 90 for n in range(20)]
+    con.execute("CREATE TABLE t (a TEXT)")
+    con.executemany("INSERT INTO t VALUES (?)", [(f"v{n}",) for n in range(50)])
+    for name in names:
+        con.execute(f"ALTER TABLE t ADD COLUMN {name} TEXT")
+    con.commit()
+    con.close()
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+    assert len(records) == 50 and len(parsed) == len(set(parsed)) and parsed      # each text once
+    assert "and 15 more" in records[0].notes[0] and len(records[0].notes[0]) < 600
+    assert records[0].notes[0] is records[49].notes[0]
+    monkeypatch.setattr(sqlitecarve, "MAX_VALUES", 21 * 10)
+    notes: list = []
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+    assert len(records) == 10 and any("210 values: the rest are not read" in n for n in notes)
+    # one cell named many times over is read once
+    cell = bytes((6, 1, 2, 19)) + b"one!"
+    page = bytearray(4096)
+    page[0:8] = struct.pack(">BHHHB", 0x0D, 0, 500, 3000, 0)
+    for n in range(500):
+        struct.pack_into(">H", page, 8 + 2 * n, 3000)
+    page[3000:3000 + len(cell)] = cell
+    table = sqlitecarve.Table("t", ["a"], ["text"])
+    assert sum(1 for r in sqlitecarve.page_records(bytes(page), 5, [table]) if r[3]) == 1
+
+
+def test_google_drives_rows_of_another_type_are_listed_and_said(tmp_path):
+    """A BLOB for a file's name in local_entry ended the listing of the whole folder, its log's events with it."""
+    from cdexp import gdrive
+
+    path = tmp_path / "snapshot.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE local_entry (inode_number INTEGER, filename TEXT, modified INTEGER, checksum TEXT, size INTEGER)")
+    con.execute("INSERT INTO local_entry VALUES (7, ?, 'soon', 5.5, ?)", (b"a\xff.txt", 1e300))
+    con.execute("INSERT INTO local_entry VALUES (8, 'b.txt', 1427000000, 'c', 9)")
+    con.commit()
+    con.close()
+    rows = list(gdrive.database_rows("snapshot.db", path.read_bytes(), None, []))
+    odd, plain = sorted(rows, key=lambda r: r["ino"])
+    assert odd["name"] == odd["path"] == "a\ufffd.txt" and odd["size"] is None and odd["modified"] is None
+    assert "filename is not text here (a bytes)" in odd["note"] and "size is not a whole number here" in odd["note"]
+    assert plain["name"] == "b.txt" and plain["size"] == 9 and plain["note"] is None

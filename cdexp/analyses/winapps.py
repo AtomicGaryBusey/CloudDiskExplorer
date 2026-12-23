@@ -534,7 +534,10 @@ def run_google_drive(session, opts, log) -> Result:
                         if data is not None and held is not None:
                             state["sqlite"] = data.startswith(sqlitecarve.HEADER)
                         wal = read(files.get(name + "-wal", (None, False))[0])
-                        events += list(gdrive.database_rows(name, data, wal, notes))
+                        try:            # one database's trouble does not lose the log's events or the other's rows
+                            events += list(gdrive.database_rows(name, data, wal, notes))
+                        except Exception as exc:
+                            notes.append(f"{name} not read: {type(exc).__name__}: {str(exc)[:200]}")
                 gdrive.match_lost_inos(events)
             except Exception as exc:
                 problems.append(f"{cli._printable(folder)}: {cli._printable(str(exc))[:300]}")

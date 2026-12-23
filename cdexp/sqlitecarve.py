@@ -23,6 +23,8 @@ MAX_SCHEMA_BYTES for the schema, MAX_TREE_STEPS pointers walked.
 
 from __future__ import annotations
 
+import functools
+import math
 import contextvars
 import re
 from collections import Counter
@@ -34,6 +36,7 @@ WAL_MAGIC = (0x377F0682, 0x377F0683)
 MAX_PAGES = 200_000             # pages and frames read from one database and its log
 MAX_RECORDS = 1_000_000
 MAX_COLUMNS = 128
+MAX_VALUES = 16_000_000         # values kept in all: a row of two bytes can stand for a table's 128 columns
 MAX_TABLES = 64                 # tables a schema gives that are carved for (the most columns first)
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
 MAX_HEADER_TRIES = 4_000_000    # tables tried on freeblock headers, per database (DECODE_COST for a full decode)
@@ -282,11 +285,18 @@ def _decode(page: bytes, at: int, table: Table, end: int, overflow: bool = False
         return None
     decoded = _decode_body(page, serials, at + length, table, end, overflow, own=own)
     if decoded is not None and len(serials) < len(table.columns):
-        later = table.columns[len(serials):]
+        later = tuple(table.columns[len(serials):])
         decoded[0].update(dict.fromkeys(later))
-        decoded[2].append(f"{', '.join(later)} not in the row: written before the column was added, so SQLite shows "
-                          f"the column's default")
+        decoded[2].append(_later_columns(later))
     return decoded
+
+
+@functools.lru_cache(maxsize=256)
+def _later_columns(later: tuple) -> str:
+    """The note of a row with fewer values than its table has columns: one string for all such rows, and short (a
+    crafted table's 128 long names in each of a million notes)."""
+    return (", ".join(c[:80] for c in later[:5]) + (f" and {len(later) - 5} more" if len(later) > 5 else "")
+            + " not in the row: written before the column was added, so SQLite shows the column's default")
 
 
 def _local_size(payload: int, usable: int) -> int:
@@ -349,6 +359,9 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
             value = raw.decode(TEXT_ENCODING.get(), "replace")
             notes.append(f"{name} is not valid text in the database's encoding")
         if own:
+            if isinstance(value, float) and not math.isfinite(value):
+                notes.append(f"{name} is not a finite number")      # never SQLite's own writing, and no JSON number
+                value = repr(value)
             values[name] = value
             body += size
             continue
@@ -561,10 +574,13 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     cells = struct.unpack_from(">H", page, base + 3)[0] if page[base] == 0x0D else 0
     if page[base] != 0x0D:
         base = header_offset - 8                # no pointer array: carved from the start
-    live_spans, found = [], 0
+    live_spans, found, pointers = [], 0, set()
     strangers: dict = {}            # cells in use that no table given reads: pointer -> (at, payload, local, cell_end)
     for k in range(min(cells, (len(page) - base - 8) // 2)):
         pointer = struct.unpack_from(">H", page, base + 8 + 2 * k)[0]
+        if pointer in pointers:                 # the same cell again: a crafted page's, read once
+            continue
+        pointers.add(pointer)
         try:
             payload, after = varint(page, pointer)
             rowid, at = varint(page, after)
@@ -572,9 +588,13 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
             continue
         local = _local_size(payload, len(page))
         cell_end = min(len(page), at + local + (4 if local < payload else 0))     # the overflow page's number
-        for table in (tables if owner is None or not current else [own] if own is not None else []):
-            decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=table is own,
-                              own=table is own and current)
+        # an earlier copy of the page may have been another table's: a table it fits whole comes before the present
+        # owner with columns left over
+        tried = [(own, True)] if own is not None and current else [] if owner is not None and current else \
+            [(t, False) for t in tables] + ([(own, True)] if own is not None else [])
+        for table, short in tried:
+            decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=short,
+                              own=short and current)
             if decoded is not None:
                 values, end, notes = decoded
                 if table.alias is not None:
@@ -852,6 +872,14 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     tables: dict[str, Table] = {}
     unread: dict[str, str] = {}             # a table with rows here that this reader does not read -> why
     schema_budget = [MAX_SCHEMA_BYTES]
+    parsing, known = [MAX_SCHEMA_BYTES], {}
+
+    def parse(sql: str) -> Table | None:
+        """parse_create, once for each text, within a budget: a crafted page can hold one text many times over."""
+        if sql not in known:
+            parsing[0] -= min(len(sql), MAX_SQL) + 64
+            known[sql] = parse_create(sql) if parsing[0] > 0 else None
+        return known[sql]
     for i in range(len(versions) - 1, -1, -1):
         number, page = versions[i][1], versions[i][2]
         for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0,
@@ -859,7 +887,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             if values.get("type") == "table" and values.get("name") and not values["name"].startswith("sqlite_") \
                     and values["name"] not in tables \
                     and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
-                parsed = parse_create(values.get("sql") or "")
+                parsed = parse(values.get("sql") or "")
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
                 elif parsed is None and len(unread) < MAX_UNREAD_NAMES:
@@ -870,7 +898,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 unread.setdefault(values["name"], "a virtual table: what it keeps here is in the tables named after it")
     for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
         for text in _create_texts(versions[i][2], schema_budget):
-            parsed = parse_create(text)
+            parsed = parse(text)
             if parsed and parsed.name not in tables and not parsed.name.startswith("sqlite_"):
                 tables[parsed.name] = parsed
     for reason in dict.fromkeys(unread.values()):       # one whose text was read after all is in `tables`
@@ -888,17 +916,19 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     for number in sorted(reached):                      # sqlite_master's live leaves: their records' only, no carving
         for values, _, _, live, _, _ in page_records(current[number], number, [MASTER],
                                                      header_offset=100 if number == 1 else 0, budget=[0]):
-            if live and isinstance(values.get("rootpage"), int) and values.get("type") == "table":
-                own = parse_create(str(values.get("sql") or ""))
+            if live and isinstance(values.get("rootpage"), int) and values.get("type") == "table" \
+                    and values["rootpage"] not in walked:
+                own = parse(str(values.get("sql") or ""))
                 name_of = str(values.get("name") or "")
                 if own is not None and own.name.startswith("sqlite_"):
                     own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
                 elif own is not None:
                     tables[own.name] = own              # as it is now, not as an earlier or carved schema had it
                 leaves = _leaves(current, [values["rootpage"]], walked, steps)
-                owners.update((leaf, (name_of, own)) for leaf in leaves - owners.keys())
+                for leaf in leaves:
+                    owners.setdefault(leaf, (name_of, own))
                 reached |= leaves
-    if schema_budget[0] <= 0 or steps[0] <= 0:
+    if schema_budget[0] <= 0 or steps[0] <= 0 or parsing[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
     if not tables:
@@ -914,7 +944,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     budget, tries = [MAX_CARVED], [MAX_HEADER_TRIES]
     passed_by: list = []
     records: list[Record] = []
-    seen = {}
+    seen, cells = {}, MAX_VALUES
     for i, (where, number, page) in enumerate(versions):
         for values, table, rowid, live, offset, cut in page_records(page, number, ordered,
                                                                     header_offset=100 if number == 1 else 0,
@@ -923,7 +953,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                                                                     owner=owners.get(number),
                                                                     current=newest[number] == i):
             twins = [t for t in alike.get((tuple(table.kinds), table.alias), ()) if t != table.name]
-            if twins and (number not in owners or owners[number][1] is not table):
+            if twins and (number not in owners or owners[number][1] is not table or newest[number] != i):
                 cut = cut + [f"its table is told by its columns alone: it may be of "
                              f"{', '.join(repr(t[:80]) for t in twins[:5])}{' or others' if len(twins) > 5 else ''}"]
             if not live or (newest[number] == i and number not in reached):
@@ -937,8 +967,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                     record = records[seen[key][1]]
                     record.state, record.where, record.offset, seen[key] = state, where, offset, (rank, seen[key][1])
                 continue
-            if len(records) >= MAX_RECORDS:
-                notes.append(f"more than {MAX_RECORDS} records: the rest are not read")
+            cells -= len(values)
+            if len(records) >= MAX_RECORDS or cells < 0:
+                notes.append(f"more than {MAX_RECORDS} records, or {MAX_VALUES} values: the rest are not read")
                 return list(tables.values()), records
             seen[key] = (rank, len(records))
             records.append(Record(table.name, values, rowid, state, where, offset, cut))

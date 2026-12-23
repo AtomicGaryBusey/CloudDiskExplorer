@@ -3512,7 +3512,8 @@ no table reaches any more), `where` (the page or the `-wal` frame), `values` (a 
 A row in use is told to be a table's by the page it is in, as SQLite tells it, with whatever types it holds. A row
 written before a column was added has no value for it: the value is null and the note says so, where SQLite shows the
 column's default. A deleted row on a table's page is tried as that table's first. One on a page no table reaches any
-more is told by its columns alone, and when several tables have the same, its note names the others it may be of.
+more (or in an earlier copy of a page, which may have been another table's) is told by its columns alone, and when
+several tables have the same, its note names the others it may be of.
 
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that

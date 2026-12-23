@@ -130,9 +130,29 @@ def log_events(text: str, notes: list):
             yield event
 
 
+NUMBERS = {"inode_number", "child_inode_number", "parent_inode_number", "modified", "created", "size"}
+TEXTS = {"filename", "doc_id", "checksum", "resource_type", "entry_key", "data_key", "data_value"}
+
+
+def _as_expected(record) -> None:
+    """SQLite keeps any type in any column: a value of another type than the client writes is made text, or (where a
+    number is meant) left out, and the record's note says so. One such row ended the whole folder's listing."""
+    for column, value in record.values.items():
+        if value is None:
+            continue
+        if column in NUMBERS and not isinstance(value, int):
+            record.values[column] = None
+            record.notes.append(f"{column} is not a whole number here: {str(value)[:80]!r}")
+        elif column in TEXTS and not isinstance(value, str):
+            record.values[column] = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
+            record.notes.append(f"{column} is not text here (a {type(value).__name__})")
+
+
 def database_rows(name: str, data: bytes | None, wal: bytes | None, notes: list):
     """The rows of snapshot.db or sync_config.db (live and deleted), as this command lists them."""
     _, records = sqlitecarve.read(data, wal, name, notes)
+    for r in records:
+        _as_expected(r)
     doc_of, parent_of, local = {}, {}, {}
     for r in records:
         v = r.values

@@ -25,8 +25,10 @@
 - **Fixed: rows in use that were not listed:** those written before a column was added to their table, and those with a
   value of a type the column does not declare.
 - **Added:** a deleted row on no table's page says when its table is a guess, and names the others it may be of.
-- Checked against SQLite itself on databases of two real images: 105 tables, 1,567 rows in use. The row count of 8
+- Checked against SQLite itself on databases of two real images: 152 tables, 2,460 rows in use. The row count of 12
   tables was wrong before; none is now.
+- **Fixed:** `google-drive` lists a row whose value has another type than the client writes, and says so. An error in one
+  database no longer loses the log's events.
 
 ### sqlite: tables not read are said, and no schema text among the deleted rows (r1225, 2026-12-23)
 
