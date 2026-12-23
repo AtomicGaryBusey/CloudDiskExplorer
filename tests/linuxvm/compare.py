@@ -356,7 +356,7 @@ def judge_name(report, gone, said, flagged, path):
     names = {p.rsplit("/", 1)[1] for p in gone["paths"]}
     name = said.rsplit("/", 1)[1]
     if said == true:
-        report.deleted[f"{report.tool}: name right"] += 1
+        report.deleted[f"{report.tool}: name right" + (", though flagged" if flagged else "")] += 1
     elif said in gone["paths"]:
         same = name == true.rsplit("/", 1)[1]
         report.deleted[f"{report.tool}: name right, its folder by another of its paths" if same else f"{report.tool}: name a former one"] += 1
@@ -386,9 +386,17 @@ def judge_time(report, path, name, said, true, note="", older=False):
 
 
 def prepared(result):
-    """The record of the deleted files, each with every path it had."""
+    """The record of the deleted files, each with every path it had, those of its other hard links too."""
+    links = collections.defaultdict(list)
+    for name in result["names_gone"]:
+        links[name["dev"], name["ino"]].append(name)
+    since: dict = {}                    # when the inode's file before this one was deleted
     for gone in result["deleted"]:
-        gone["paths"] = paths_over_time(gone["path"], gone["when"], result["renames"])
+        key, renames = (gone["dev"], gone["ino"]), result["renames"]
+        gone["paths"] = paths_over_time(gone["path"], gone["when"], renames).union(*(
+            paths_over_time(n["path"], n["when"], renames) for n in links[key]
+            if since.get(key, n["when"]) <= n["when"] <= gone["when"]))
+        since[key] = gone["when"]
     return result["deleted"]
 
 

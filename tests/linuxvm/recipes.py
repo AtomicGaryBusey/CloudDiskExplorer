@@ -4,6 +4,7 @@ the steps get the mounted root and `remount()`."""
 
 from __future__ import annotations
 
+import mmap
 import os
 import subprocess
 import time
@@ -223,6 +224,48 @@ def xfs_deleted(root, remount, grown=False):
         os.unlink(root + "/d/grown")
 
 
+def xfs_log(root, remount):
+    """What the log cannot say of a deleted file, and where a name or a block in it is another file's."""
+    os.mkdir(root + "/d")
+    for n in range(40):                             # a folder with a block: it keeps names that were deleted
+        write(f"{root}/d/a longer name {n}", b"")
+    remount()
+    for n in (12, 14, 13):                          # the last joins the two free regions: its own entry is not marked
+        os.unlink(f"{root}/d/a longer name {n}")
+        remount()
+    for n in range(3):                              # they take the three inodes
+        write(f"{root}/later{n}", b"later")
+    remount()
+    os.unlink(root + "/d/a longer name 15")         # and the block is logged again
+    remount()
+    write(root + "/grown", text("grown", 9000))
+    fd = os.open(root + "/grown", os.O_WRONLY | os.O_APPEND)
+    os.fsync(fd)
+    os.write(fd, text("more", 9000))
+    os.close(fd)
+    os.unlink(root + "/grown")                      # its last copy with data has 9,000 bytes
+    remount()
+    write(root + "/first", text("first", 9000))
+    write(root + "/victim", text("victim", 9000))
+    remount()
+    os.unlink(root + "/victim")
+    remount()
+    for n in range(20, 40):                         # attributes in a block each, on the blocks of "victim" too
+        os.setxattr(f"{root}/d/a longer name {n}", "user.long", text("value", 900))
+    remount()
+    for n in range(20, 40):
+        os.removexattr(f"{root}/d/a longer name {n}", "user.long")
+    remount()
+    os.unlink(root + "/first")
+    remount()
+    fd = os.open(root + "/second", os.O_CREAT | os.O_WRONLY | os.O_DIRECT)     # on the blocks of "first"
+    data = mmap.mmap(-1, 9216)
+    data.write(text("second", 9216))
+    os.write(fd, data)
+    os.close(fd)
+    os.unlink(root + "/second")                     # nothing of its data in the log
+
+
 def btrfs(root, remount):
     times(root, [-(1 << 40), *EDGES, 1 << 40])
     links(root, 60, 700)
@@ -273,5 +316,7 @@ RECIPES = {
                                 "-d", "agcount=1"], xfs_deleted),
     "xfs-grown": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                               "-d", "agcount=1"], lambda root, remount: xfs_deleted(root, remount, grown=True)),
+    "xfs-log": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                            "-d", "agcount=1"], xfs_log),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }
