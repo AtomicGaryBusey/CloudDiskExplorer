@@ -887,9 +887,10 @@ SHARED_CLAUSE_LEAD_WORDS = 6    # a shared clause's first words, kept in each ro
 
 
 def shared_clauses(notes: list) -> tuple[list, list]:
-    """Each note with its long clauses that recur across rows replaced by [N], and the legend [(text, rows)]. A note's
-    clauses are its "; " parts; a clause "WHERE: TEXT" whose WHERE differs row to row (a block number) shares its
-    TEXT. Nothing is dropped: every row's note with the legend's texts put back is the note it had."""
+    """Each note with its long clauses that recur across rows said once, and the legend [(text, rows)]. The first note
+    holding a clause keeps it whole, followed by its number [N]; each later one has "same as [N]" and the clause's first
+    words. A note's clauses are its "; " parts; a clause "WHERE: TEXT" whose WHERE differs row to row (a block number)
+    shares its TEXT. Nothing is dropped: every row's note with the legend's texts put back is the note it had."""
     def parts(note):
         out = []
         for clause in (note or "").split("; ") if note else []:
@@ -905,12 +906,17 @@ def shared_clauses(notes: list) -> tuple[list, list]:
     order = sorted(shared, key=lambda t: min(i for i, row in enumerate(split) if any(x == t for _, x in row)))
     number = {t: n for n, t in enumerate(order, 1)}
 
+    said: set = set()
+
     def ref(text: str) -> str:
-        # its number and its first words, so a row reads on its own (the MCP server's round r1221: "block 33 of
-        # partition 8192: [2]; [1]" was unclear until the summary was read)
+        # whole where it is first met, then pointed to in words: "[2]", and "[2: first words …]", read as a note cut
+        # short, its text only in the summary (the MCP server's rounds r1221, r1224 and r1225)
+        if text not in said:
+            said.add(text)
+            return f"{text} [{number[text]}]"
         words = text.split()
         lead = " ".join(words[:SHARED_CLAUSE_LEAD_WORDS])
-        return f"[{number[text]}: {lead}" + (" …]" if len(words) > SHARED_CLAUSE_LEAD_WORDS else "]")
+        return f"(same as [{number[text]}] above: {lead}" + (" …)" if len(words) > SHARED_CLAUSE_LEAD_WORDS else ")")
     out = []
     for note, row in zip(notes, split):
         if note is None:

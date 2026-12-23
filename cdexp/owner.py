@@ -18,12 +18,13 @@ import secrets
 import sqlite3
 from pathlib import Path
 
-from . import proclock
+from . import bounded, proclock
 from .winpath import io_path, sqlite_path
 
 TABLE_VERSION = "7"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
                             # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared)
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
+SHARED_NAMES = 5             # live entries named in a note about a byte they share
 BATCH = 5000
 
 SCHEMA = """
@@ -483,10 +484,25 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
     elif len({item['deleted'] for item in found}) == 2:
         note = ("a deleted entry's extent and a live one's: the clusters are now in the live file's runs, and the "
                 "deleted entry's record still lists them (reused after the deletion, or a stale run list)")
+    also = _shared_note(found)
+    if also:
+        note = f"{note}; {also}" if note else also
     if any(item["claimed"] for item in found):
         note = ", ".join(filter(None, [note, "a deleted entry's extent is its first cluster and size, contiguous: "
                                              "deleting it freed its FAT chain"]))
     return {"owners": found, "note": note}
+
+
+def _shared_note(found: list) -> str | None:
+    """Which live entries share the byte looked up, when more than one does: their rows stand apart and did not say so."""
+    live = bounded.Distinct(SHARED_NAMES)
+    for item in found:
+        if not item["deleted"]:
+            live.add(item["path"])
+    if len(live) < 2:
+        return None
+    return (f"shared: this byte is in the data of more than one live entry ({live.said()}), each with a row: names "
+            f"of one file (hard links), clones that share blocks, or cross-linked files")
 
 
 def live_spans(index, path: Path, lo: int, hi: int) -> list[tuple[int, int]]:

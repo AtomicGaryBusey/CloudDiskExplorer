@@ -5029,10 +5029,14 @@ tool, `check-disk` or a hex view.
 cdexp owner [-v LABEL] [--disk-offset | --cluster] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
 ```
 
-A long clause that at least three rows' notes share is said once: the rows give `[N: its first words …]` in its
-place, so a row still reads on its own, keeping what is their own (a block number, the nearest descriptor), and the
-notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16 offsets gave 16 notes that repeated the same
-two sentences.
+A long clause that at least three rows' notes share is said once: the first of those rows has it whole, followed
+by its number `[N]`; the later ones say `(same as [N] above: its first words …)`, keeping what is their own (a block
+number, the nearest descriptor), and the notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16
+offsets gave 16 notes that repeated the same two sentences.
+
+When more than one live entry's data covers an offset, each still has its row, and the note names them (`shared:
+this byte is in the data of more than one live entry (...)`): names of one file (hard links), clones that share
+blocks, or cross-linked files.
 
 Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`.
 On FAT and exFAT, `--cluster` takes cluster numbers instead (as `fat-orphans` and `exfat-deleted` give them, and the
