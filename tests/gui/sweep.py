@@ -149,6 +149,15 @@ class Sweep:
             shutil.copyfileobj(src, dst)       # tank9: datasets with ZFS native encryption (passphrase, raw, hex key)
         with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
             tar.extract("zlib.aff4", img, filter="data")
+        # a systemd journal (synthetic: journalmaker.py) in an archive, which reads as a volume
+        import journalmaker
+
+        maker = journalmaker.Maker()
+        for n, (unit, text) in enumerate((("ssh.service", "Accepted publickey"), ("ssh.service", "session opened"),
+                                          ("cron.service", "session opened"), ("ssh.service", "session closed"))):
+            maker.add([("MESSAGE", text), ("_SYSTEMD_UNIT", unit)], 1_790_000_000_000_000 + n * 1_000_000, 5_000 + n)
+        with zipfile.ZipFile(img / "journal.zip", "w") as z:
+            z.writestr("var/log/journal/0123/system.journal", maker.bytes())
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -178,7 +187,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "reused": str(img / "reused.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -235,7 +244,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -1887,6 +1896,46 @@ class Sweep:
         self.record("tree", "a disk menu's Refresh does not also open its overview tab",
                     count == before and expanded == was, f"{before} -> {count} tabs, expanded {was} -> {expanded}")
 
+    def step_systemd_journal(self, page):
+        """Analyze > Linux > systemd journal: its options go to the job as the command takes them."""
+        self.open_volume(page, "journal")
+        self.open_analyze(page)
+        self.submenu(page, "Linux")
+        item = page.get_by_role("menuitem", name="systemd journal…")
+        self.record("systemd_journal", "the Linux analyses offer the systemd journal", item.count() == 1)
+        if not item.count():
+            return
+        item.click()
+        dialog = page.get_by_role("dialog")
+
+        def box(label: str):
+            return dialog.get_by_role("textbox", name=label)
+
+        box("Units (--unit)").fill("ssh")
+        box("Messages matching (--grep)").fill("session|accepted")
+        box("After (--after)").fill("2026-01-01")
+        box("Before (--before)").fill("2027-01-01")
+        box("Stop after (--limit)").fill("none")
+        dialog.get_by_role("checkbox", name=re.compile(r"\(--fields\)")).check()
+        dialog.get_by_role("button", name="Run").click()
+        page.wait_for_timeout(500)
+        self.record("systemd_journal", "a limit that is no number is said in the dialog",
+                    dialog.get_by_text("The limit is a whole number of entries").count() == 1)
+        box("Stop after (--limit)").fill("2")
+        self.shot(page, "systemd-journal-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and "systemd-journal" in r.url) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        body = sent.value.post_data_json
+        want = {"unit": ["ssh"], "grep": "session|accepted", "after": "2026-01-01", "before": "2027-01-01", "limit": 2,
+                "fields": True}
+        self.record("systemd_journal", "every option goes to the job", all(body.get(k) == v for k, v in want.items()),
+                    json.dumps(body))
+        self.wait_jobs("systemd-journal")
+        page.wait_for_timeout(2000)
+        self.shot(page, "systemd-journal-results")
+        self.record("systemd_journal", "the job's rows are the entries asked for",
+                    page.get_by_text("Accepted publickey").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2285,7 +2334,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
