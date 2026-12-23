@@ -217,16 +217,17 @@ class Shortcut:
     problems: list[str] = field(default_factory=list)
 
 
-def _cstr(data: bytes, at: int, end: int) -> bytes:
-    if not 0 <= at < end:
-        return b""
-    return data[at:end].split(b"\0", 1)[0]
-
-
-def _wstr(data: bytes, at: int, end: int) -> str:
-    if not 0 <= at < end:
+def _info_text(info: bytes, at: int, wide: int | None, what: str, problems: list[str], end: int | None = None) -> str:
+    """A string of LinkInfo's: the UTF-16 one at `wide` where there is one, else the ANSI one at `at`. One that lies
+    outside, or has no NUL before the end, is said."""
+    start, end = wide or at, len(info) if end is None else min(end, len(info))
+    if not 0 <= start < end:
+        problems.append(f"LinkInfo's {what} is outside it (offset {start} of {end})")
         return ""
-    return _wide(data[at:end])
+    raw = bytes(info[start:end])
+    if b"\0" not in raw if not wide else all(raw[i:i + 2] != b"\0\0" for i in range(0, len(raw) - 1, 2)):
+        problems.append(f"LinkInfo's {what} runs past its end")
+    return _wide(raw) if wide else _ansi(raw)
 
 
 def _link_info(data: bytes, at: int, link: Shortcut) -> int:
@@ -242,31 +243,33 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
     base_w = suffix_w = None
     if header_size >= 0x24 and len(info) >= 36:
         base_w, suffix_w = struct.unpack_from("<II", info, 28)
+    said = link.problems
     if flags & 1:
-        if volume_at + 16 <= len(info):
+        if 28 <= volume_at <= len(info) - 16:
             v_size, drive, serial, label_at = struct.unpack_from("<4I", info, volume_at)
             v_end = min(volume_at + v_size, len(info))
             link.drive_type = DRIVE_TYPES.get(drive, f"type {drive}")
             link.volume_serial = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+            label_w = None
             if label_at == 0x14 and volume_at + 20 <= len(info):
-                label_w = struct.unpack_from("<I", info, volume_at + 16)[0]
-                link.volume_label = _wstr(info, volume_at + label_w, v_end)
-            else:
-                link.volume_label = _cstr(info, volume_at + label_at, v_end).decode(CODE_PAGE, "replace")
-        link.local_path = (_wstr(info, base_w, len(info)) if base_w else
-                           _cstr(info, base_at, len(info)).decode(CODE_PAGE, "replace")) or None
-    if flags & 2 and network_at + 20 <= len(info):
+                label_w = volume_at + struct.unpack_from("<I", info, volume_at + 16)[0]
+            link.volume_label = _info_text(info, volume_at + label_at, label_w, "volume label", said, v_end)
+        else:
+            said.append("LinkInfo's VolumeID is outside it: no drive type, volume serial or label")
+        link.local_path = _info_text(info, base_at, base_w, "local path", said) or None
+    if flags & 2 and not 28 <= network_at <= len(info) - 20:
+        said.append("LinkInfo's network share is outside it")
+    elif flags & 2:
         _n_size, n_flags, name_at, device_at, _provider = struct.unpack_from("<5I", info, network_at)
         name_w = device_w = None
         if name_at > 0x14 and network_at + 28 <= len(info):
-            name_w, device_w = struct.unpack_from("<II", info, network_at + 20)
-        link.network_share = (_wstr(info, network_at + name_w, len(info)) if name_w else
-                              _cstr(info, network_at + name_at, len(info)).decode(CODE_PAGE, "replace")) or None
+            name_w, device_w = (network_at + v if v else None for v in struct.unpack_from("<II", info, network_at + 20))
+        link.network_share = _info_text(info, network_at + name_at, name_w, "network share", said) or None
         if n_flags & 1:
-            link.device = (_wstr(info, network_at + device_w, len(info)) if device_w else
-                           _cstr(info, network_at + device_at, len(info)).decode(CODE_PAGE, "replace")) or None
-    suffix = (_wstr(info, suffix_w, len(info)) if suffix_w else
-              _cstr(info, suffix_at, len(info)).decode(CODE_PAGE, "replace"))
+            link.device = _info_text(info, network_at + device_at, device_w, "device name", said) or None
+    if not flags & 3:
+        said.append("LinkInfo names neither a volume nor a network share")
+    suffix = _info_text(info, suffix_at, suffix_w, "path suffix", said) if flags & 3 else ""
     if link.local_path:
         link.target_path = link.local_path + suffix
     elif link.network_share:
@@ -278,9 +281,10 @@ STRING_DATA = ((0x04, "description"), (0x08, "relative_path"), (0x10, "working_d
                (0x40, "icon"))
 
 
-def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int:
+def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int | None:
     """The string data at `at` (MS-SHLLINK 2.4: a character count, then the characters, for each of the header's flags)
-    into `link`; returns where it ends. What the file ends in is kept as far as it goes, and said."""
+    into `link`; returns where it ends, None when the file ends in it: that is kept
+    as far as it goes, and said."""
     width = 2 if flags & 0x80 else 1
     for flag, attr in STRING_DATA:
         if not flags & flag:
@@ -288,7 +292,7 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int:
         name = attr.replace("_", " ")
         if at + 2 > len(data):
             link.problems.append(f"the file ends before its {name}")
-            return len(data)
+            return None
         chars = struct.unpack_from("<H", data, at)[0]
         end = at + 2 + chars * width
         raw = bytes(data[at + 2:end])
@@ -297,19 +301,24 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int:
         # UTF-16LE whatever its first character is: the format has no byte order mark
         setattr(link, attr, decode_utf16(raw[:len(raw) & ~1]) if width == 2 else raw.decode(CODE_PAGE, "replace"))
         if end > len(data):
-            return len(data)
+            return None
         at = end
     return at
 
 
-def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
+def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> None:
     """The extra data blocks from `at`: the TrackerDataBlock and the EnvironmentVariableDataBlock are decoded."""
     for _ in range(MAX_EXTRA_BLOCKS):
         if at + 4 > len(data):
+            link.problems.append("the file ends before the end mark of its extra data: a block may be missing (the "
+                                 "tracker's machine_id and droid_mac)")
             return
         size = struct.unpack_from("<I", data, at)[0]
-        if size < 4:
-            return     # the terminal block
+        if size < 4:   # the terminal block
+            rest = bytes(data[at + 4:]) if whole else b""
+            if rest.strip(b"\0"):
+                link.problems.append(f"{len(rest)} byte(s) after its end mark (offset {at}), not read")
+            return
         if size < 8 or at + size > len(data):
             link.problems.append(f"an extra data block at offset {at} runs past the end of the file")
             return
@@ -323,12 +332,15 @@ def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
         elif signature == ENVIRONMENT_SIGNATURE and size >= 0x314:
             block = data[at + 8:at + size]                      # 260 ANSI characters, then 260 in UTF-16
             link.environment_path = _wide(block[260:780]) or _ansi(bytes(block[:260])) or None
+        elif signature >> 8 != 0xA00000:                        # MS-SHLLINK's are 0xA0000001 to 0xA000000C
+            link.problems.append(f"an extra data block at offset {at} of no known kind (0x{signature:08X})")
         at += size
+    link.problems.append(f"more than {MAX_EXTRA_BLOCKS} extra data blocks; the rest were not read")
 
 
-def parse_lnk(data: bytes) -> Shortcut:
-    """A shortcut from its bytes (trailing bytes are ignored). Raises ValueError when it is not one; damage after the
-    header is reported in `problems`."""
+def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
+    """A shortcut from its bytes: all of them its own when `whole` (what follows its end is reported), else with
+    whatever follows it. Raises ValueError when it is not one; damage after the header is reported in `problems`."""
     from dissect.shellitem.lnk.c_lnk import c_lnk
 
     data = bytes(data[:MAX_LNK])
@@ -348,6 +360,9 @@ def parse_lnk(data: bytes) -> Shortcut:
         items = list(shellitems.parse_shell_item_list(data[at + 2:at + 2 + size]))
         link.id_list_path = shellitems.path_of(items) or None
         link.problems.extend(i.problem for i in items if i.problem)
+        read = sum(len(i.buf) for i in items)
+        if len(items) < shellitems.MAX_ITEMS and data[at + 2 + read:at + 2 + size].strip(b"\0"):
+            link.problems.append(f"its shell items end at {read} of the list's {size} bytes, and more follows")
         if at + 2 + size > len(data):
             link.problems.append("the file ends in its LinkTargetIDList")
             return link
@@ -356,7 +371,8 @@ def parse_lnk(data: bytes) -> Shortcut:
         at += _link_info(data, at, link)
     if flags & 0x7C:    # string data (description, relative path, working folder, arguments, icon)
         at = _string_data(data, at, flags, link)
-    _extra_data(data, at, link)
+    if at is not None:
+        _extra_data(data, at, link, whole)
     if link.target_path is None:
         link.target_path = link.id_list_path
     named = link.environment_path
@@ -555,7 +571,7 @@ def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
             at += 16
             continue
         try:
-            link = parse_lnk(view[at + 16:at + 16 + MAX_LNK])
+            link = parse_lnk(view[at + 16:at + 16 + MAX_LNK], whole=False)
         except ValueError:
             at += 16
             continue

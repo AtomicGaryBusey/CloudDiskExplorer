@@ -331,6 +331,53 @@ def test_an_environment_block_that_names_another_target_is_said(named, note):
         f"its environment variable block names another target: {named} (the header's flag for that block is not set)"])
 
 
+def test_a_shortcut_cut_anywhere_says_so():
+    """Cut between two blocks, a shortcut lost its tracker (machine_id, droid_mac) with no note."""
+    data = make_lnk()
+    for end in range(shortcuts.HEADER_SIZE, len(data)):
+        assert shortcuts.parse_lnk(data[:end]).problems, end
+    assert shortcuts.parse_lnk(data).problems == []
+
+
+@pytest.mark.parametrize("extra, said", [
+    (_tracker() + bytes(4) + b"MZ overlay", "10 byte(s) after its end mark"), (_tracker() + bytes(64), None),
+    (b"\x02\0\0\0" + _tracker() + bytes(4), "after its end mark"),
+    (struct.pack("<II", 12, 0x1234) + bytes(8), "of no known kind (0x00001234)"),
+    (struct.pack("<II", 8, 0xA0000009) * 70 + _tracker() + bytes(4), "more than 64 extra data blocks")])
+def test_extra_data_that_is_not_read_is_said(extra, said):
+    problems = shortcuts.parse_lnk(_lnk_with(b"", 0x80, extra)).problems
+    assert problems == [] if said is None else len(problems) == 1 and said in problems[0]
+
+
+def _info(flags=1, volume_at=0x1C, base_at=0x35, network_at=0, suffix_at=0x3E, tail=b"") -> bytes:
+    """LinkInfo alone: a VolumeID at 0x1C ("EVIDENCE"), C:\\a.txt at 0x35, the suffix's NUL at 0x3E."""
+    body = struct.pack("<IIII", 25, 3, 0x1234ABCD, 0x10) + b"EVIDENCE\0" + b"C:\\a.txt\0" + b"\0" + tail
+    return struct.pack("<7I", 0x1C + len(body), 0x1C, flags, volume_at, base_at, network_at, suffix_at) + body
+
+
+@pytest.mark.parametrize("info, said", [
+    (_info(), []), (_info(volume_at=0x3B), ["VolumeID is outside it"]), (_info(volume_at=0), ["VolumeID is outside it"]),
+    (_info(base_at=0x400), ["local path is outside it (offset 1024 of 63)"]),
+    (_info(tail=b"no end", suffix_at=0x3F), ["path suffix runs past its end"]),
+    (_info(flags=2, network_at=0x3A), ["network share is outside it"]),
+    (_info(flags=0), ["names neither a volume nor a network share"])],
+    ids=["whole", "volume", "volume in the header", "path", "suffix", "share", "neither"])
+def test_what_linkinfo_points_outside_itself_is_said(info, said):
+    """Each was left empty with no note: a shortcut with no volume serial looks the same as one that has none."""
+    problems = shortcuts.parse_lnk(_lnk_with(info, 0x2 | 0x80)).problems
+    assert len(problems) == len(said) and all(s in p for s, p in zip(said, problems)), problems
+
+
+def test_a_shell_item_list_not_read_to_its_end_is_said():
+    ids = root_item() + b"\0\0" + volume_item() + b"\0\0"
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(ids)) + ids, 0x1 | 0x80))
+    assert link.id_list_path == "My Computer" and "its shell items end at 20 of" in link.problems[0]
+    items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * (shellitems.MAX_ITEMS + 1)))
+    assert "more than 512 shell items" in items[-1].problem and items[-2].problem is None
+    items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * shellitems.MAX_ITEMS + b"\0\0"))
+    assert items[-1].problem is None
+
+
 # -- jump lists -------------------------------------------------------------------------------------------------
 
 def _dest_entry(version, number, path, filetime, pin=-1, count=3, host=b"desktop-7"):

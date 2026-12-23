@@ -932,6 +932,9 @@ def parse_shell_item_list(buf: bytes):
         _extensions(entry, item_buf, size)
         count += 1
         offset += size
+        if count == MAX_ITEMS and int.from_bytes(list_buf[offset:offset + 2], "little"):
+            entry.problem = "; ".join(filter(None, [entry.problem, f"more than {MAX_ITEMS} shell items; the rest were "
+                                                    f"not read"]))
         yield entry
 
 
