@@ -3,8 +3,10 @@ records what Linux reads. A name is LAYER-WHAT; `names()` lists them all. Passph
 
 from __future__ import annotations
 
+import json
 import os
 import signal
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -395,6 +397,27 @@ def on_partition(g, *sizes):
     return out
 
 
+def delayed(g, part, ms, name="slowpv"):
+    """Partition 1 of a disk, each write to it held `ms` milliseconds so that a copy can be stopped on the way. Its own
+    node is taken away: LVM would see the physical volume twice. Called again, it changes the time."""
+    disk = part.removesuffix("p1")
+    known = f"/dev/mapper/{name}"
+    size = g.size(known if Path(known).exists() else part)
+    table = f"0 {size // 512} delay {disk} 2048 0 {disk} 2048 {ms}"
+    if Path(known).exists():
+        g.sh(f"dmsetup reload {name} --table '{table}' && dmsetup resume {name}")
+    else:
+        g.sh(f"partx -d --nr 1 {disk}")
+        g.sh(f"dmsetup create {name} --table '{table}'")
+    return known
+
+
+def pull_plug(g, *devs):
+    g.sh("for d in " + " ".join(devs) + "; do dmsetup suspend --noflush --nolockfs $d & done; wait")
+    g.freeze(sync=False)
+    g.sh("for d in " + " ".join(devs) + "; do dmsetup resume $d; done")
+
+
 def lv(g, name, size, extra="", vg="vg0", fill=True, on=""):
     g.sh(f"lvcreate -y -Wn -Zn -n {name} -L {size}m {extra} {vg} {on}")
     if fill:
@@ -645,21 +668,35 @@ def _(g):
 @case("lvm-snapshot-merging")
 def _(g):
     """lvconvert --merge of a snapshot whose origin is in use: begun at the next activation, stopped part way."""
-    pvs(g, on_partition(g, 120))
-    lv(g, "base", 32)
-    g.sh("lvcreate -y -s -c 4k -L 40m -n snap vg0/base")
+    part, = on_partition(g, 60)
+    slow = delayed(g, part, 0)
+    pvs(g, [slow])
+    lv(g, "base", 12)
+    g.sh("lvcreate -y -s -c 4k -L 14m -n snap vg0/base")
     g.write("/dev/vg0/base", "late")
-    held = open("/dev/vg0/base", "rb")
-    g.sh("lvconvert --merge vg0/snap")
-    held.close()
-    g.volume("vg0/base", "/dev/vg0/base", layer="lvm", before_merge=True)
-    g.volumes.clear()
+    g.scatter("/dev/vg0/snap", "insnap", 15, 100)
+    with open("/dev/vg0/base", "rb"):
+        g.sh("lvconvert --merge vg0/snap")
     g.sh("vgchange -an vg0")
+    delayed(g, part, 60)
     g.sh("vgchange -ay vg0", ok=None)
-    time.sleep(0.3)
+    time.sleep(0.5)
     g.info["dmsetup"] = g.sh("dmsetup status")
+    pull_plug(g, slow)
+    delayed(g, part, 0)
     g.lv("vg0", "base")
-    g.freeze()
+
+
+def heat(g, name, places, size):
+    """The same places written over and over until dm-cache has taken them in (it looks once a second)."""
+    for _ in range(150):
+        for at in places:
+            g.write(f"/dev/vg0/{name}", "hot", at, size)
+        status = g.sh("dmsetup status vg0-" + name)
+        if int(status.split()[6].split("/")[0]) >= len(places) // 2:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("nothing went into the cache: " + status)
 
 
 def lvm_cache(name, mode, pool=True):
@@ -672,10 +709,9 @@ def lvm_cache(name, mode, pool=True):
         else:
             g.sh("lvcreate -y -L 12m -n fast vg0")
             g.sh(f"lvconvert -y --type cache --cachevol vg0/fast --cachemode {mode} vg0/slow")
-        for _ in range(6):
-            g.scatter("/dev/vg0/slow", "hot", 40, 60)
-            for at in range(0, 4):
-                g.write("/dev/vg0/slow", "hot2", at * 65536, 65536)
+        g.scatter("/dev/vg0/slow", "hot", 40, 60)
+        heat(g, "slow", [at * 65536 * 7 for at in range(24)], 65536)
+        g.scatter("/dev/vg0/slow", "last", 40, 60)
         g.info["dmsetup"] = g.sh("dmsetup status")
         g.lv("vg0", "slow")
         g.freeze()
@@ -730,23 +766,22 @@ def _(g):
 @case("lvm-pvmove-halfway")
 def _(g):
     """The plug pulled in the middle of a pvmove, writes going on."""
-    disks = on_partition(g, 90, 90)
-    pvs(g, disks)
-    lv(g, "one", 60, on=disks[0])
-    g.write(disks[1], "old", 8 << 20, 70 << 20)
-    Path("/sys/module/dm_mirror/parameters/raid1_resync_throttle").write_text("1")
-    try:
-        mover = subprocess.Popen(f"pvmove -i1 {disks[0]} {disks[1]}", shell=True, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
-        time.sleep(1.5)
-        g.scatter("/dev/vg0/one", "during", 20)
-        g.info["dmsetup"] = g.sh("dmsetup status")
-        g.volume("vg0/one", "/dev/vg0/one", layer="lvm")
-        g.freeze()
-        g.info["dmsetup2"] = g.sh("dmsetup status")
-        mover.send_signal(signal.SIGKILL)
-    finally:
-        Path("/sys/module/dm_mirror/parameters/raid1_resync_throttle").write_text("100")
+    disks = on_partition(g, 40, 40)
+    slow = delayed(g, disks[1], 0)
+    pvs(g, [disks[0], slow])
+    lv(g, "one", 24, on=disks[0])
+    lv(g, "two", 6, on=disks[0])
+    g.write(slow, "old", 8 << 20, 28 << 20)
+    delayed(g, disks[1], 150)
+    mover = subprocess.Popen(f"pvmove -i1 {disks[0]} {slow}", shell=True, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    time.sleep(1.5)
+    g.scatter("/dev/vg0/one", "during", 5)
+    g.info["dmsetup"] = g.sh("dmsetup status")
+    g.volume("vg0/one", "/dev/vg0/one", layer="lvm")
+    g.volume("vg0/two", "/dev/vg0/two", layer="lvm")
+    pull_plug(g, slow)
+    mover.send_signal(signal.SIGKILL)
 
 
 @case("lvm-metadata-wrap")
@@ -853,6 +888,7 @@ def _(g):
     g.fill("/dev/vg0/onlyb", "ONLYB")
     for name in ("root", "onlyb"):
         g.volume(f"vg0/{name}", f"/dev/vg0/{name}", layer="lvm", disk=1)
+    g.info["lvs"]["vg0"] = json.loads(g.sh(f"vgs --reportformat json -o vg_uuid {hide} vg0"))["report"][0]["vg"]
     g.sh(f"vgchange -an {hide} vg0")
 
 
@@ -885,6 +921,159 @@ def _(g):
     g.sh(f"vgcreate -s 2m vg1 {part}")
     lv(g, "new", 6, vg="vg1")
     g.lv("vg1", "new")
+
+
+def small(name):
+    """A small case for the fixtures of tests/test_volume_layers.py."""
+    return case("lvm-small-" + name)
+
+
+@small("striped")
+def _(g):
+    pvs(g, on_partition(g, 9, 9), extent="256k")
+    lv(g, "str", 2, "-i 2 -I 16k")
+    lv(g, "lin", 1)
+    g.sh("lvextend -y -L 3m vg0/str")
+    g.fill("/dev/vg0/str", "S")
+    g.lv("vg0", "str", "lin")
+
+
+@small("raid5")
+def _(g):
+    pvs(g, on_partition(g, 10, 10, 10), extent="256k")
+    lv(g, "plain", 1)
+    g.sh("lvcreate -y -Wn -n r --type raid5_ls -i2 -I16k -L 2m vg0")
+    time.sleep(2)
+    g.fill("/dev/vg0/r", "R")
+    g.lv("vg0", "plain", "r")
+
+
+@small("raid1-stale")
+def _(g):
+    disks = on_partition(g, 10, 10)
+    pvs(g, disks, extent="256k")
+    g.sh("lvcreate -y -Wn -n r --type raid1 -m1 -L 2m vg0")
+    time.sleep(2)
+    g.fill("/dev/vg0/r", "R")
+    g.sh("vgchange -an vg0")
+    hide = """--config 'devices { filter=["r|%s|","a|.*|"] global_filter=["r|%s|","a|.*|"] }'""" % (disks[0], disks[0])
+    g.sh(f"vgchange -ay --activationmode degraded {hide} vg0")
+    g.scatter("/dev/vg0/r", "late", 20, 100)
+    g.volume("vg0/r", "/dev/vg0/r", layer="lvm")
+    g.sh(f"vgchange -an {hide} vg0")
+
+
+@small("thin")
+def _(g):
+    pvs(g, on_partition(g, 14), extent="256k")
+    g.sh("lvcreate -y --type thin-pool --chunksize 64k --poolmetadatasize 2m -L 6m -n pool vg0")
+    g.sh("lvcreate -y -V 4m -T vg0/pool -n t")
+    g.scatter("/dev/vg0/t", "t", 8, 200)
+    g.sh("lvcreate -y -s -n s vg0/t")
+    g.sh("lvchange -ay -K vg0/s")
+    g.scatter("/dev/vg0/t", "after", 5, 100)
+    g.lv("vg0", "t", "s")
+
+
+@small("thin-external")
+def _(g):
+    pvs(g, on_partition(g, 14), extent="256k")
+    lv(g, "base", 2)
+    g.sh("lvchange -an vg0/base")
+    g.sh("lvchange -pr vg0/base")
+    g.sh("lvcreate -y --type thin-pool --chunksize 64k --poolmetadatasize 2m -L 3m -n pool vg0")
+    g.sh("lvcreate -y -s --thinpool vg0/pool -n over vg0/base")
+    g.sh("lvchange -ay -K vg0/over")
+    g.scatter("/dev/vg0/over", "over", 6, 100)
+    g.sh("lvextend -y -L 3m vg0/over")
+    g.lv("vg0", "over")
+
+
+@small("snapshot")
+def _(g):
+    pvs(g, on_partition(g, 14), extent="256k")
+    lv(g, "base", 2)
+    g.sh("lvcreate -y -s -c 4k -L 3m -n snap vg0/base")
+    g.sh("lvcreate -y -s -c 4k -L 256k -n full vg0/base")
+    g.scatter("/dev/vg0/base", "late", 15, 200)
+    g.scatter("/dev/vg0/snap", "insnap", 6, 100)
+    g.info["dmsetup"] = g.sh("dmsetup status")
+    g.lv("vg0", "base", "snap")
+
+
+@small("cache")
+def _(g):
+    pvs(g, on_partition(g, 22), extent="256k")
+    lv(g, "slow", 4)
+    g.sh("lvcreate -y --type cache-pool -L 2m --chunksize 32k --poolmetadatasize 2m -n fast vg0")
+    g.sh("lvconvert -y --type cache --cachepool vg0/fast --cachemode writeback vg0/slow")
+    heat(g, "slow", [at * 98304 for at in range(12)], 32768)
+    for at in range(12):
+        g.write("/dev/vg0/slow", "newer", at * 98304, 16384)
+    g.info["dmsetup"] = g.sh("dmsetup status")
+    g.lv("vg0", "slow")
+    g.freeze()
+
+
+@small("writecache")
+def _(g):
+    pvs(g, on_partition(g, 16), extent="256k")
+    lv(g, "slow", 2)
+    g.sh("lvcreate -y -L 2m -n fast vg0")
+    g.sh("lvchange -an vg0/slow vg0/fast")
+    g.sh("lvconvert -y --type writecache --cachevol vg0/fast vg0/slow")
+    g.sh("lvchange -ay vg0/slow")
+    g.scatter("/dev/vg0/slow", "hot", 20, 6, step=4096)
+    g.lv("vg0", "slow")
+    g.freeze()
+
+
+@small("stale-pv")
+def _(g):
+    """One PV away while the group was changed."""
+    disks = on_partition(g, 9, 9)
+    pvs(g, disks, extent="256k")
+    lv(g, "keep", 1, on=disks[0])
+    lv(g, "moved", 1, on=disks[1])
+    lv(g, "tail", 1, on=disks[1])
+    g.sh("vgchange -an vg0")
+    with open(disks[0], "rb") as f:
+        old = f.read(1 << 20)
+    g.sh("vgchange -ay vg0")
+    g.sh("lvextend -L 2m vg0/moved %s" % disks[1])
+    lv(g, "new", 1, on=disks[1])
+    g.fill("/dev/vg0/moved", "M")
+    g.lv("vg0", "keep", "moved", "tail", "new")
+    g.sh("vgchange -an vg0")
+    with open(disks[0], "r+b") as f:
+        f.write(old)
+
+
+@small("mda-none")
+def _(g):
+    disks = on_partition(g, 9, 9)
+    g.sh(f"pvcreate -ff -y --metadatacopies 0 {disks[0]}")
+    g.sh(f"pvcreate -ff -y {disks[1]}")
+    g.sh(f"rm -rf /dev/vg0; vgcreate -s 256k vg0 {' '.join(disks)}")
+    lv(g, "one", 2, on=disks[0])
+    g.lv("vg0", "one")
+
+
+@small("pvmove")
+def _(g):
+    disks = on_partition(g, 9, 9)
+    slow = delayed(g, disks[1], 0)
+    pvs(g, [disks[0], slow], extent="256k")
+    lv(g, "one", 4, on=disks[0])
+    g.write(slow, "old", 2 << 20, 3 << 20)
+    delayed(g, disks[1], 400)
+    mover = subprocess.Popen(f"pvmove -i1 {disks[0]} {slow}", shell=True, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    g.info["dmsetup"] = g.sh("dmsetup status")
+    g.volume("vg0/one", "/dev/vg0/one", layer="lvm")
+    pull_plug(g, slow)
+    mover.send_signal(signal.SIGKILL)
 
 
 def lvm_random(seed):
@@ -1089,24 +1278,47 @@ def _wipe_json(f):
 
 luks_damaged("primary-wiped", _wipe_magic)
 luks_damaged("primary-json-damaged", _wipe_json)
+luks_damaged("secondary-wiped", lambda f: (f.seek(16384), f.write(b"\0" * 4096)))
+luks_damaged("secondary-json-damaged", lambda f: (f.seek(16384 + 4096 + 200), f.write(b"#" * 64)))
 
 
-@case("luks2-primary-older")
+def luks_older(name, at):
+    def run(g):
+        """One header copy newer than the other (the plug pulled between the two writes): Linux uses the newer."""
+        dev, = g.disks(24)
+        luks_format(g, dev, 2)
+        plain = luks_open(g, dev)
+        g.fill(plain, "L")
+        g.volume("plain", plain, layer="luks", key="new key", bad=[PASS])
+        g.sh("cryptsetup close plain")
+        with open(dev, "rb") as f:
+            f.seek(at)
+            old = f.read(16384)
+        Path("/run/old").write_bytes(PASS.encode())
+        Path("/run/new").write_bytes(b"new key")
+        g.sh(f"cryptsetup luksAddKey -q {KDF['pbkdf2']} --key-file /run/old {dev} /run/new")
+        g.sh(f"cryptsetup luksRemoveKey -q {dev} /run/old")
+        with open(dev, "r+b") as f:
+            f.seek(at)
+            f.write(old)
+    CASES[f"luks2-{name}"] = run
+
+
+luks_older("primary-older", 0)
+luks_older("secondary-older", 16384)
+
+
+@case("luks2-small")
 def _(g):
-    """The second header copy newer than the first (the plug pulled between the two writes): Linux uses the newer."""
-    dev, = g.disks(24)
-    luks_format(g, dev, 2)
+    """For the fixtures: a 192-bit cipher under 512-bit key slots, a big-endian IV, and an unbound key in the first slot."""
+    dev, = g.disks(0.75)
+    Path("/run/old").write_bytes(PASS.encode())
+    luks_format(g, dev, 2, "--cipher aes-cbc-plain64be --key-size 192 --keyslot-cipher aes-xts-plain64 "
+                "--keyslot-key-size 512 --luks2-metadata-size 16k --luks2-keyslots-size 512k --key-slot 3")
+    g.sh(f"cryptsetup luksAddKey -q {KDF['pbkdf2']} --unbound --key-size 128 --key-slot 1 {dev} /run/old")
     plain = luks_open(g, dev)
     g.fill(plain, "L")
-    g.volume("plain", plain, layer="luks", key="new key", bad=[PASS])
-    g.sh("cryptsetup close plain")
-    with open(dev, "rb") as f:
-        old = f.read(16384)
-    Path("/run/old").write_bytes(PASS.encode())
-    Path("/run/new").write_bytes(b"new key")
-    g.sh(f"cryptsetup luksChangeKey -q {KDF['pbkdf2']} --key-file /run/old {dev} /run/new")
-    with open(dev, "r+b") as f:
-        f.write(old)
+    g.volume("plain", plain, layer="luks", key=PASS)
 
 
 def luks_reencrypt(name, extra, first=True, version=2, mb=70):

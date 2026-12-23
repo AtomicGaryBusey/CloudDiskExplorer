@@ -279,8 +279,14 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
                 report.add("REFUSED", what, vol.description)
             else:
                 report.compare(what, vol.fh, getattr(vol.fh, "size", vol.size), folder / v["file"], vol.description)
-        if not md and v["layer"] == "lvm" and not name.startswith("stack-lvm-on-luks"):
-            report.opened(f"vg: {v['name']}" + (f" (disk {v['disk']} first)" if "disk" in v else ""),
+        if "disk" in v:                     # two groups of one name: by its disk alone, and by its id among both
+            row = case["info"]["lvs"]["vg0"][0]
+            report.opened(f"vg: {v['name']} by its disk", f"vg:{paths[v['disk']]}#{v['name']}", folder / v["file"])
+            if v["disk"] == 1:
+                report.opened(f"vg: {v['name']} by the group's id", "vg:" + "+".join(paths) + "#" + row["vg_uuid"] +
+                              "/" + v["name"].split("/")[1], folder / v["file"])
+        elif not md and v["layer"] == "lvm" and not name.startswith("stack-lvm-on-luks"):
+            report.opened(f"vg: {v['name']}",
                           "vg:" + "+".join(paths) + "#" + v["name"], folder / v["file"])
             if len(paths) > 1:
                 report.opened(f"vg: other order {v['name']}", "vg:" + "+".join(reversed(paths)) + "#" + v["name"],

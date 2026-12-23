@@ -19,7 +19,7 @@ import re
 import struct
 import zlib
 from bisect import bisect_right
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -311,6 +311,13 @@ class Group:
             return self._raid(name, kind, segment, size, depth, said)
         if kind == "thin":
             return self._thin_volume(name, segment, size, depth, said)
+        if kind == "cache":
+            return self._cache(segment, size, depth, said)
+        if kind == "writecache":
+            origin = self._open(_text(segment, "origin"), depth, said)
+            stream = WriteCacheStream(origin, self._open(_text(segment, "writecache"), depth, said), size)
+            said.append(f"what its write cache {segment['writecache']} holds is read from there")
+            return stream
         if kind == "integrity":
             if "meta_dev" not in segment:
                 raise LvmError("its integrity data lies among its own: this layout is not read")
@@ -458,6 +465,27 @@ class Group:
             said.append(f"the thin snapshot {segment['merge']} takes its place the next time it is activated: this is "
                         "the volume before that")
         return ThinStream(pool, _number(segment, "device_id"), size, behind)
+
+    # -- cache
+
+    def _cache(self, segment: dict, size: int, depth: int, said: list[str]):
+        pool = _text(segment, "cache_pool")
+        if pool not in self.lvs:
+            raise LvmError(f"its cache {pool} is not in the group")
+        origin = self._open(_text(segment, "origin"), depth, said)
+        if "metadata_start" in segment:             # --cachevol: both parts in one volume
+            whole = self._open(pool, depth, said)
+            meta, data = (RangeStream(whole, _number(segment, f"{part}_start") * SECTOR,
+                                      _number(segment, f"{part}_len") * SECTOR) for part in ("metadata", "data"))
+        else:
+            inner = next((s for s in self.segments(pool) if _kind(s) == "cache-pool"), None)
+            if inner is None:
+                raise LvmError(f"{pool} is no cache pool")
+            meta, data = (self._open(_text(inner, part), depth, said) for part in ("metadata", "data"))
+        stream = CacheStream(origin, meta, data, size)
+        said.append(f"what its cache {pool} holds is read from there")
+        return stream
+
 
 def _kind(segment: dict) -> str:
     return str(segment.get("type", "")).split("+", 1)[0]
@@ -662,6 +690,21 @@ class _Blocks:
             root = int.from_bytes(value, "little")
         raise LvmError("a metadata tree is too deep")
 
+    def items(self, root: int, seen: set | None = None):
+        """Every (key, value) of a tree."""
+        seen = set() if seen is None else seen
+        if root in seen:
+            raise LvmError("a metadata tree goes in circles")
+        seen.add(root)
+        leaf, keys, values, size = self.node(root)
+        for n, key in enumerate(keys):
+            value = values[n * size:(n + 1) * size]
+            if leaf:
+                yield key, value
+            else:
+                yield from self.items(int.from_bytes(value, "little"), seen)
+
+
 class ThinPool:
     """A thin pool's metadata (thin_disk_superblock, dm-thin-metadata.c) and data."""
 
@@ -720,6 +763,83 @@ class _Padded:
         inside = max(0, min(length, self.fh.size - self.at))
         data = _read_at(self.fh, self.at, inside) if inside else b""
         return data + bytes(length - inside) if len(data) == inside else data
+
+
+class CacheStream(_BlockStream):
+    """dm-cache: every block the metadata maps is read from the cache, which holds it as new as the origin or newer
+    (cache_disk_superblock and unpack_value, dm-cache-metadata.c)."""
+
+    MAGIC = 0o6142003                   # written as an octal number in dm-cache-metadata.c
+
+    def __init__(self, origin, meta, data, size: int):
+        self.blocks = _Blocks(meta)
+        head = self.blocks.block(0)
+        if struct.unpack_from("<Q", head, 32)[0] != self.MAGIC:
+            raise LvmError("the cache's metadata has no superblock")
+        self.root = struct.unpack_from("<Q", head, 192)[0]
+        sectors, meta_sectors, self.count = struct.unpack_from("<III", head, 232)
+        if not 64 <= sectors <= 1 << 21 or sectors % 64 or meta_sectors != 8:
+            raise LvmError(f"the cache has blocks of {sectors} sectors")
+        self.block, self.origin, self.data = sectors * SECTOR, origin, data
+        super().__init__(size)
+
+    @cached_property
+    def where(self) -> dict[int, int]:
+        """{block of the volume: block of the cache}, read when first needed: it can be large."""
+        found: dict[int, int] = {}
+        for index, place in self.blocks.items(self.root):   # an array (dm-array.c): a tree of blocks of values
+            number = int.from_bytes(place, "little")
+            array = self.blocks.block(number)
+            _, most, entries, each, own = struct.unpack_from("<IIIIQ", array)
+            if own != number or each != 8 or entries > most or 24 + most * 8 > self.blocks.SIZE:
+                raise LvmError(f"metadata block {number} is no array block")
+            for n, value in enumerate(struct.unpack_from(f"<{entries}Q", array, 24)):
+                at = index * most + n
+                if value & 1 and at < self.count:   # M_VALID
+                    if value >> 16 in found:
+                        raise LvmError(f"the cache's metadata maps block {value >> 16} twice")
+                    found[value >> 16] = at
+        return found
+
+    def _from(self, number: int):
+        at = self.where.get(number)
+        return (self.origin, number * self.block) if at is None else (self.data, at * self.block)
+
+
+class WriteCacheStream(_BlockStream):
+    """dm-writecache on a disk: a table of (sector of the volume, sequence number), one for each cached block. An
+    entry not yet committed (its number not below the superblock's) is not there; of two, the later one counts."""
+
+    MAGIC, NONE = 0x23489321, 0xFFFFFFFFFFFFFFFF
+
+    def __init__(self, origin, cache, size: int):
+        magic, version, block, _, count, sequence = struct.unpack("<IIIIQQ", _read_at(cache, 0, 32).ljust(32, b"\0"))
+        if magic != self.MAGIC or version != 1:
+            raise LvmError("the write cache has no superblock")
+        if block not in (512, 1024, 2048, 4096) or 64 + count * 16 > cache.size:
+            raise LvmError(f"the write cache has {count} blocks of {block} bytes")
+        self.block, self.origin, self.cache = block, origin, cache
+        self.start = -(-(64 + count * 16) // block) * block
+        self.count, self.sequence = count, sequence
+        super().__init__(size)
+
+    @cached_property
+    def where(self) -> dict[int, int]:
+        """{block of the volume: block of the cache}, read when first needed."""
+        table = _read_at(self.cache, 64, self.count * 16)
+        newest: dict[int, tuple[int, int]] = {}
+        for n in range(len(table) // 16):
+            sector, number = struct.unpack_from("<QQ", table, n * 16)
+            if sector == self.NONE or number >= self.sequence or sector * SECTOR % self.block:
+                continue
+            at = sector * SECTOR // self.block
+            if at not in newest or number > newest[at][0]:
+                newest[at] = (number, n)
+        return {at: n for at, (_, n) in newest.items()}
+
+    def _from(self, number: int):
+        at = self.where.get(number)
+        return (self.origin, number * self.block) if at is None else (self.cache, self.start + at * self.block)
 
 
 def _dm_raid_super(fh) -> SimpleNamespace | None:

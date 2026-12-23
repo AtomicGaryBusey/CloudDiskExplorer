@@ -253,3 +253,54 @@ def test_a_snapshot_store_that_is_damaged_is_refused_and_a_full_one_ends():
     data = SnapshotStream(origin, io.BytesIO(store + b"n" * 4096), 8)
     assert data.read() == bytes(3 * 4096) + b"n" * 4096 + bytes(4 * 4096)
     assert SnapshotStream(origin, io.BytesIO(bytes(8192)), 8).read() == bytes(8 * 4096)     # never activated
+
+
+# ---------------------------------------------------------------- caches
+
+@pytest.mark.parametrize("case, words", [("lvm-small-cache", "what its cache"),
+                                         ("lvm-small-writecache", "what its write cache")])
+def test_a_cached_volume_is_read_through_its_cache(env, case, words):  # noqa: F811
+    """dm-cache in writeback mode and dm-writecache hold blocks newer than the volume behind them."""
+    path, = members(env, case)
+    every_volume([path], case)
+    assert words in listed(path)["lvm:vg0/slow"][1]
+
+
+def test_damaged_cache_metadata_is_refused():
+    from cdexp.lvmread import CacheStream, WriteCacheStream, _Blocks
+
+    size = 1 << 16
+    head = bytearray(4096)
+    struct.pack_into("<Q", head, 32, 0o6142003)
+    struct.pack_into("<Q", head, 192, 1)
+    struct.pack_into("<III", head, 232, 64, 8, 4)
+
+    def node(own, flags, pairs, each=8):
+        data = struct.pack("<IIQIIII", 0, flags, own, len(pairs), 8, each, 0)
+        return (data + b"".join(struct.pack("<Q", k) for k, _ in pairs).ljust(64, b"\0")
+                + b"".join(struct.pack("<Q", v) for _, v in pairs)).ljust(4096, b"\0")
+
+    def blank(*blocks):
+        fh = io.BytesIO(b"".join(blocks))
+        fh.size = len(fh.getvalue())
+        return fh
+
+    origin, data = blank(b"o" * size), blank(b"c" * size * 2)
+    array = struct.pack("<IIIIQ", 0, 8, 3, 8, 2) + struct.pack("<3Q", 1 << 16 | 1, 0, 0 << 16 | 2)
+    good = CacheStream(origin, blank(head, node(1, 2, [(0, 2)]), array.ljust(4096, b"\0")), data, size)
+    assert good.where == {1: 0} and good.read() == b"o" * 32768 + b"c" * 32768
+    twice = struct.pack("<IIIIQ", 0, 8, 2, 8, 2) + struct.pack("<2Q", 1, 1)
+    for blocks in ((b"",), (bytes(4096),), (head,), (head, bytes(4096)), (head, node(1, 1, [(0, 1)])),
+                   (head, node(1, 2, [(0, 9)])), (head, node(1, 2, [(0, 2)]), bytes(4096)),
+                   (head, node(1, 2, [(0, 2)]), twice.ljust(4096, b"\0"))):
+        with pytest.raises(LvmError):
+            CacheStream(origin, blank(*blocks), data, size).where
+    circle = _Blocks(blank(bytes(4096), node(1, 1, [(0, 1), (9, 1)])))
+    with pytest.raises(LvmError, match="too deep"):
+        circle.lookup(1, 5)
+    with pytest.raises(LvmError, match="in circles"):
+        list(circle.items(1))
+    for bad in (b"", bytes(64), struct.pack("<IIIIQQ", 0x23489321, 1, 4096, 0, 1 << 40, 1).ljust(4096, b"\0"),
+                struct.pack("<IIIIQQ", 0x23489321, 1, 0, 0, 1, 1).ljust(4096, b"\0")):
+        with pytest.raises(LvmError):
+            WriteCacheStream(origin, blank(bad), size)
