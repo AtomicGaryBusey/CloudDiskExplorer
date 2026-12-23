@@ -275,6 +275,7 @@ one.
 |---|---|
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. |
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
@@ -638,6 +639,13 @@ A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) 
 the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
 CRC counts, since self-extractor programs often contain the signature themselves. `check-archive` reads every
 member and checks it against the archive's CRC-32s and checksums ([check-archive](#check-archive)).
+
+A ZIP is found from its end, so a file near the end of a disk with no partition table looks like a self-extracting
+one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
+RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
+without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
+never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. On a disk with partitions or optical
+trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
 solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:

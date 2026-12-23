@@ -1153,7 +1153,7 @@ class DiskState:
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
-                    "image": cli.image_format(disk),
+                    "image": cli.image_format(view),
                     "evidence": [{"key": k, "value": v} for k, v in cli.evidence_lines(disk)]
                     + [{"key": "source version", "value": line} for line in _not_pinned(self.source, disk)],
                     "written_bytes": written,

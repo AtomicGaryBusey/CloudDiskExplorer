@@ -938,6 +938,16 @@ def image_format(disk) -> str | None:
     if found is None:
         return container
     kind, at = found
+    if kind == "zip":
+        from .archive.tail import tail_zip
+
+        zipped = tail_zip(disk)     # found from its end only: the image's format when its volumes say so
+        if zipped:
+            vols = volumes(disk, detect=False)
+            if any(zipped.said in v.description for v in vols):
+                return container
+            if not any(v.tree == "archive:zip" for v in vols):
+                return f"{container or 'disk image'}; {zipped.said}: {zipped.copy_out}"
     what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else \
         FORMAT_NAMES[kind] if kind in ("adf", "d64") else f"{FORMAT_NAMES[kind]} archive"
     what += f", self-extracting ({at} bytes of program before it)" if at else ""

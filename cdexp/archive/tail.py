@@ -1,0 +1,114 @@
+"""A ZIP archive known only from its end: other bytes start the image. A ZIP's directory is at its end, so a
+self-extracting ZIP looks the same from there as a ZIP or an Office document that is a file in the last 64 KiB of a file
+system. What the image starts with decides (disk.volumes): a volume there is listed as it would be without the ZIP, and
+the ZIP beside it as volume ZIP_LABEL, so that neither hides the other.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+
+ZIP_LABEL = "0:zip"
+STARTS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+
+
+@dataclass
+class TailZip:
+    start: int      # where its directory says it starts
+    end: int        # the byte after its end record and comment
+    whole: bool     # a ZIP does start there; else it is in pieces (a fragmented file) or partly written over
+
+    @property
+    def said(self) -> str:
+        return f"a ZIP archive ends near the end of the image, at byte {self.end}"
+
+    @property
+    def copy_out(self) -> str:
+        """How to reach it where it is no volume (a disk with partitions)."""
+        if self.whole:
+            return f"`cdexp read DISK {self.start} {self.end - self.start}` copies it out"
+        return "it is not in one piece: if it is a file, open that file (inner:DISK#VOLUME:PATH)"
+
+
+def tail_zip(fh) -> TailZip | None:
+    """The ZIP `fh` ends with, when it is not what `fh` starts with; None when there is none, or it starts `fh`."""
+    from . import ArchiveError
+    from .zip import ZipFS, find_end
+
+    fh.seek(0)
+    if fh.read(4) in STARTS:
+        return None
+    found = find_end(fh)
+    if found is None:
+        return None
+    at, record = found
+    end = at + 22 + struct.unpack_from("<H", record, 20)[0]
+    try:
+        zipped = ZipFS(fh)          # its end records only (Zip64's too): the directory is not read here
+        start = 0 if zipped.split else max(0, zipped.shift)
+    except (ArchiveError, OSError, struct.error):
+        start = 0                   # a file list that is encrypted, or records that do not add up
+    fh.seek(start)
+    return TailZip(start, end, fh.read(4) in STARTS)
+
+
+def volume_at_start(fh) -> tuple[bool, str | None]:
+    """(whether `fh` starts with something cdexp opens or names as a volume, what it is when no reader opens it and none
+    says why). Only what would have accepted or named the volume without the ZIP is asked, and then the signatures of
+    file systems whose readers refuse a damaged one without a word. Asked only when a ZIP is found from its end alone:
+    over a remote disk each probe can be a request."""
+    from .. import lvmvg, mdraid, spaces
+    from ..apple import is_apfs_container
+    from ..disk import describe_swap, detect_encryption, detect_filesystem
+    from ..zfs.volume import looks_like_zfs
+
+    if detect_encryption(fh) or _raw_cd(fh):
+        return True, None
+    if detect_filesystem(fh)[0] or getattr(fh, "cdexp_unreadable", None):
+        return True, None
+    if is_apfs_container(fh) or looks_like_zfs(fh) or spaces.is_member(fh) or mdraid.is_md(fh) \
+            or mdraid.is_ddf(fh) or lvmvg.is_pv(fh) or describe_swap(fh):
+        return True, None
+    damaged = _signature(fh)
+    return damaged is not None, damaged
+
+
+def _raw_cd(fh) -> bool:
+    from ..optical import trees
+    from ..rawcd import CookedStream, SessionView, detect, nrg_tracks
+
+    try:                            # as disk.volumes looks for one
+        tracks = [t for t in (nrg_tracks(fh) or []) if t.mode != "audio"]
+        track = tracks[0] if tracks else detect(fh)
+        if track is None:
+            return False
+        cooked = CookedStream(fh, track)
+        if track.lba > 0:
+            cooked = SessionView(cooked, track.lba)
+        return cooked.size >= 64 * 2048 and bool(trees(cooked))
+    except Exception:
+        return False
+
+
+def _signature(fh) -> str | None:
+    """A file system whose first structure is there but which its reader did not open."""
+    from ..diskcheck import boot_sector
+
+    fh.seek(0)
+    head = fh.read(2048)
+    if len(head) < 2048:
+        return None
+    boot = boot_sector(head[:512])
+    if boot is not None:
+        return f"{boot['fs']}, recognised by its boot sector but not read"
+    if head[:4] == b"XFSB":
+        return "XFS, recognised by its superblock but not read"
+    inodes, blocks = struct.unpack_from("<II", head, 1024)
+    magic, state = struct.unpack_from("<HH", head, 1024 + 56)
+    log_block, = struct.unpack_from("<I", head, 1024 + 24)
+    if magic == 0xEF53 and inodes and blocks and log_block <= 6 and state <= 7:
+        return "ext2, ext3 or ext4, recognised by its superblock but not read"
+    if head[1024:1026] in (b"H+", b"HX") and struct.unpack_from(">H", head, 1026)[0] in (4, 5):
+        return "HFS+, recognised by its volume header but not read"
+    return None

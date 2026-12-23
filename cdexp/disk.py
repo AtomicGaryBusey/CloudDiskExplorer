@@ -685,7 +685,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol = Volume(label, 0, usable, f"{TREE_NAMES[tree]} tree of the optical image", SubFile(disk, 0, usable))
         vol.tree = tree
         result.append(vol)
-    archive = None
+    archive = zipped = unread = None
     if not partitions and not found_trees:
         # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
         from .archive.retro import rdb_partitions
@@ -700,8 +700,14 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
+        from .archive.tail import tail_zip, volume_at_start
 
         found = locate(SubFile(disk, 0, usable))
+        if found and found[0] == "zip":
+            zipped = tail_zip(SubFile(disk, 0, usable))
+            if zipped:      # found from its end only: a volume at the start is not hidden by it
+                holds, unread = volume_at_start(SubFile(disk, 0, usable))
+                found, zipped = (None, zipped) if holds else (found, None)
         if found:
             archive, at = found
             what = f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz", "zstd", "adf", "d64",
@@ -741,6 +747,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.extend(_apfs_volumes(result[-1]))
             result.extend(_zfs_volumes(result[-1]))
             result.extend(_md_volumes(result[-1], SubFile(disk, 0, usable)))
+    if zipped:
+        from .archive.tail import ZIP_LABEL
+
+        result[0].description += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
+        result.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
+                             "zip archive near the end of the image: a file of volume 0, or what is left of one",
+                             SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip"))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
@@ -1446,7 +1459,10 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         return vol
 
     if label == "auto":
+        from .archive.tail import ZIP_LABEL
         from .blob import FAILED_REQUESTS
+
+        vols = [v for v in vols if v.label != ZIP_LABEL]        # opened by its name, never picked for the disk
 
         failed_before = FAILED_REQUESTS.count
         if not all(known.get(v.label) for v in vols):

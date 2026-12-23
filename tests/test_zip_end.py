@@ -1,0 +1,312 @@
+"""A ZIP archive known only from its end, in an image without a partition table. A ZIP's directory is at its end, so a
+self-extracting ZIP behind a program is one, and so was a whole file system with a ZIP or an Office document in its
+last 64 KiB: `info` listed that ZIP as the only volume and said nothing of the file system (reported 2026-12-23 on
+UFS2). What the image starts with decides (cdexp/archive/tail.py); the ZIP is named on that volume and opens as "0:zip".
+
+The file systems are the committed fixtures, each with a small ZIP written 8 KiB before the end of the image, where a
+file near the end of a full stick lies; the APFS container, the raw CD and the swap area are made from them here."""
+
+import io
+import re
+import struct
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import fixturecopy
+from cdexp import cli, disk as diskmod
+from cdexp.archive import tail
+from cdexp.gui.state import DiskState
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SAID = "a ZIP archive ends near the end of the image, at byte "
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def _zip(comment: bytes = b"") -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("inside.txt", b"in the zip")
+        z.comment = comment
+    return out.getvalue()
+
+
+def _with_zip(source: Path, before_end: int = 8192) -> tuple[Path, int]:
+    """(a copy of `source` with a ZIP `before_end` bytes before its end, where the ZIP starts)."""
+    out = source.with_name("with-zip.img")
+    fixturecopy.copy(source, out)
+    at = source.stat().st_size - before_end
+    with open(out, "r+b") as fh:
+        fh.truncate(source.stat().st_size)
+        fh.seek(at)
+        fh.write(_zip())
+    return out, at
+
+
+def _raw(folder: Path, name: str) -> Path:
+    out = folder / "raw.img"
+    fixturecopy.unpack(FIXTURES / name, out)
+    if name.startswith("squashfs"):         # smaller than the 8 KiB: a partition larger than its file system
+        with open(out, "r+b") as fh:
+            fh.truncate(1 << 20)
+    return out
+
+
+def _apfs(folder: Path) -> Path:
+    """The disk image's APFS partition on its own: a plain volume and one FileVault encrypts."""
+    with tarfile.open(FIXTURES / "apfs-encrypted.tar.xz") as tar:
+        tar.extractall(folder, filter="data")
+    disk = cli.open_any(str(folder / "apfs-encrypted.sparseimage"))
+    part = next(v for v in diskmod.volumes(disk, detect=False) if "APFS container" in v.description)
+    plain = folder / "raw.img"
+    with open(plain, "wb") as out:
+        part.fh.seek(0)
+        fixturecopy.copyfileobj(part.fh, out)
+        out.truncate(part.size)
+    disk.close()
+    return plain
+
+
+def _rows(path: Path) -> list[tuple]:
+    disk = cli.open_any(str(path))
+    try:
+        return [(v.label, v.fs_type, v.offset, v.size, v.tree, diskmod.detect_encryption(v.fh) if not v.fs_type else None,
+                 getattr(v.fh, "cdexp_unreadable", None), v.description) for v in diskmod.volumes(disk)]
+    finally:
+        disk.close()
+
+
+def _same_but_for_the_zip(plain: Path, zipped: Path, at: int) -> list[tuple]:
+    """The volumes are those of the image without the ZIP, but for the ZIP named on the first and listed last."""
+    before, after = _rows(plain), _rows(zipped)
+    end = at + len(_zip())
+    note = f" ({SAID}{end}: volume 0:zip)"
+    assert note in after[0][-1]
+    assert after[-1][:5] == ("0:zip", "archive", at, end - at, "archive:zip")
+    assert [r[:-1] + (r[-1].replace(note, ""),) for r in after[:-1]] == before
+    return after
+
+
+@pytest.mark.parametrize("name,fs_type", [
+    ("linux-ext4.img.gz", "ext"), ("floppy-1440.img.gz", "fat"), ("exfat-macos.img.gz", "exfat"),
+    ("ntfs-slack.img.gz", "ntfs"), ("xfs-log-clean.img.xz", "xfs"), ("ufs2.img.gz", "ufs"), ("ufs1.img.gz", "ufs"),
+    ("reiserfs-3.6.img.gz", "reiserfs"), ("btrfs-plain.img.gz", "btrfs"), ("squashfs-gzip.img.gz", "squashfs"),
+    ("f2fs-default.img.gz", "f2fs"), ("qnx4.bin.gz", "qnx"), ("retro/atari.st.gz", "fat"),
+    ("luks2.img.gz", None), ("md/fs-raid5-0.img.gz", None), ("md/fs-raid1-0.img.gz", None),
+    ("md/ddf-raid5-0.img.gz", None), ("zfs/tank12-e1.img.xz", None), ("lvm.bin.gz", None)])
+def test_a_zip_near_the_end_does_not_hide_the_file_system(env, name, fs_type):
+    plain = _raw(env, name)
+    zipped, at = _with_zip(plain)
+    rows = _same_but_for_the_zip(plain, zipped, at)
+    assert rows[0][1] == fs_type
+    if name == "luks2.img.gz":
+        assert rows[0][5] == "luks"
+
+
+def test_an_apfs_container_with_a_filevault_volume(env):
+    plain = _apfs(env)
+    zipped, at = _with_zip(plain)
+    rows = _same_but_for_the_zip(plain, zipped, at)
+    assert [r for r in rows if (r[4] or "").startswith("apfs:") and "encrypted (FileVault)" in r[-1]]
+
+
+def test_bitlocker_swap_and_a_file_system_only_named(env):
+    """Made up: the signature alone, which is all `info` goes by for these."""
+    for at, magic in ((3, b"-FVE-FS-"), (4086, b"SWAPSPACE2"), (0, b"UBI#")):
+        plain = env / "raw.img"
+        data = bytearray(1 << 20)
+        data[at:at + len(magic)] = magic
+        plain.write_bytes(data)
+        zipped, start = _with_zip(plain)
+        assert _same_but_for_the_zip(plain, zipped, start)[0][4] is None
+
+
+def test_a_raw_cd_image(env):
+    fixturecopy.unpack(FIXTURES / "optical-xorriso.iso.gz", env / "cd.iso")
+    iso = (env / "cd.iso").read_bytes()
+    sectors = bytearray()
+    for n in range(0, len(iso), 2048):
+        m, rest = divmod(n // 2048 + 150, 75 * 60)
+        head = bytes(int(str(x), 16) for x in (m, rest // 75, rest % 75))
+        sectors += b"\0" + b"\xff" * 10 + b"\0" + head + b"\1" + iso[n:n + 2048] + bytes(288)
+    plain = env / "raw.img"
+    plain.write_bytes(sectors + bytes(2352 * 8))
+    zipped, at = _with_zip(plain)
+    rows = _same_but_for_the_zip(plain, zipped, at)
+    assert "tree of the raw CD image" in rows[0][-1] and rows[0][1] == "iso9660"
+
+
+def test_info_and_the_api_say_it(env, capsys):
+    zipped, at = _with_zip(_raw(env, "linux-ext4.img.gz"))
+    cli.main(["info", str(zipped)])
+    out = capsys.readouterr().out
+    assert re.search(r"^  \[0\] .* ext +whole disk \(" + SAID, out, re.M) and "vhd:      no footer (raw image)" in out
+    assert "\nimage:" not in out and re.search(r"^  \[0:zip\] .* archive zip archive near the end", out, re.M)
+    disk = cli.open_any(str(zipped))
+    layout = DiskState("t", str(zipped), disk).layout()
+    disk.close()
+    assert layout["image"] is None
+    assert [(v["label"], v["fs_type"]) for v in layout["volumes"]] == [("0", "ext"), ("0:zip", "archive")]
+    assert SAID in layout["volumes"][0]["description"]
+
+
+def _command(capsysbinary, *args) -> bytes:
+    capsysbinary.readouterr()
+    cli.main(list(args))
+    return capsysbinary.readouterr().out
+
+
+def test_both_open(env, capsysbinary):
+    """Each by its label, and without -v the file system."""
+    zipped = str(_with_zip(_raw(env, "linux-ext4.img.gz"))[0])
+    assert _command(capsysbinary, "cat", zipped, "-v", "0:zip", "/inside.txt") == b"in the zip"
+    assert b"lost+found" in _command(capsysbinary, "ls", zipped, "-v", "0", "/")
+    chosen = _command(capsysbinary, "ls", zipped, "/")
+    assert b"lost+found" in chosen and b"inside.txt" not in chosen
+
+
+def test_an_encrypted_zip_opens_with_its_password(env, capsysbinary):
+    zipped = str(_with_zip(_raw(env, "linux-ext4.img.gz"))[0])
+    alone = FIXTURES / "archives" / "securezip" / "lorem-secure-aes128.zip"
+    with open(zipped, "r+b") as fh:
+        fh.seek(-8192, io.SEEK_END)
+        fh.write(alone.read_bytes())
+    (env / "password").write_text("lorem.txt")
+    read = []
+    for source, label in ((zipped, "0:zip"), (str(alone), "0")):
+        _command(capsysbinary, "unlock", source, "-v", label, "--password-file", str(env / "password"))
+        read.append(_command(capsysbinary, "cat", source, "-v", label, "/lorem.txt"))
+    assert read[0] == read[1] and read[0]
+
+
+def test_a_locked_volume_is_not_passed_over_for_the_zip(env):
+    """Without -v, the disk is its volume, locked or not: the ZIP is not opened in its place."""
+    zipped = _with_zip(_raw(env, "luks2.img.gz"))[0]
+    disk = cli.open_any(str(zipped))
+    vol = diskmod.get_volume(disk, "auto")
+    assert (vol.label, vol.encryption, vol.unlocked) == ("0", "luks", False)
+    disk.close()
+
+
+@pytest.mark.parametrize("name,at,data,said", [
+    ("ntfs-slack.img.gz", 0x30, bytes(16), "NTFS"),             # $MFT and $MFTMirr's places
+    ("floppy-1440.img.gz", 0, b"\0", "FAT12"),                  # its jump instruction
+    ("linux-ext4.img.gz", 1024 + 32, bytes(4), "ext2, ext3 or ext4"),   # blocks per group: no descriptors
+    ("xfs-log-clean.img.xz", 4, bytes(4), "XFS")])              # its block size
+def test_a_damaged_file_system_is_said(env, name, at, data, said):
+    """Its reader refuses it without a word: the ZIP is not then the disk's one volume."""
+    plain = _raw(env, name)
+    with open(plain, "r+b") as fh:
+        fh.seek(at)
+        fh.write(data)
+    assert _rows(plain)[0][1] is None, "the damage must stop the reader, or this tests nothing"
+    rows = _rows(_with_zip(plain)[0])
+    assert [(r[0], r[1]) for r in rows] == [("0", None), ("0:zip", "archive")]
+    assert re.search(rf"whole disk.* \({said}, recognised by its .* but not read\) \({SAID}", rows[0][-1])
+
+
+def test_a_partitioned_disk_is_not_called_a_zip(env, capsys, fat_image):
+    """Its volumes were right; the image line said "zip archive"."""
+    plain = env / "raw.img"
+    fixturecopy.copy(fat_image, plain)
+    zipped, _at = _with_zip(plain)
+    cli.main(["info", str(zipped)])
+    out = capsys.readouterr().out
+    assert f"image:    disk image; {SAID}" in out and " fat " in out and "0:zip" not in out
+    start, length = re.search(r"`cdexp read DISK (\d+) (\d+)` copies it out", out).groups()
+    capsys.readouterr()
+    disk = cli.open_any(str(zipped))
+    disk.seek(int(start))
+    assert disk.read(int(length)) == _zip()
+    disk.close()
+
+
+PROGRAM = b"MZ" + bytes(range(256)) * 40
+
+
+@pytest.mark.parametrize("data", [
+    PROGRAM + _zip(), b"\x7fELF" + PROGRAM + _zip(), b"no file system in these bytes " * 400 + _zip(),
+    bytes(70000) + _zip(), _zip(b"a comment"), PROGRAM + _zip(b"a comment")],
+    ids=["windows-program", "elf-program", "other-bytes", "zeros", "comment", "program-and-comment"])
+def test_a_zip_with_no_file_system_before_it_is_one_still(env, data):
+    path = env / "x.zip"
+    path.write_bytes(data)
+    (row,) = _rows(path)
+    assert row[:3] == ("0", "archive", 0) and row[4] == "archive:zip" and row[-1] == "zip archive"
+    disk = cli.open_any(str(path))
+    assert cli.image_format(disk) == "zip archive"
+    disk.close()
+
+
+def test_a_zip_from_the_first_byte_is_one_whatever_a_member_looks_like(env):
+    """A stored member that puts ext4's superblock where a file system's would be: the ZIP starts the image, and what
+    follows is not asked."""
+    fixturecopy.unpack(FIXTURES / "linux-ext4.img.gz", env / "ext.img")
+    ext = (env / "ext.img").read_bytes()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("a", ext[31:])       # its data starts at byte 31: every byte of the volume in its own place
+    path = env / "x.zip"
+    path.write_bytes(out.getvalue())
+    assert diskmod.detect_filesystem(io.BytesIO(out.getvalue()))[0] == "ext"
+    assert [r[4] for r in _rows(path)] == ["archive:zip"]
+
+
+def test_split_zips_and_aff4_logical_images_are_as_they_were(env):
+    split = FIXTURES / "archives" / "split"
+    assert [r[4] for r in _rows(split / "set.zip")] == ["archive:zip"]
+    with tarfile.open(FIXTURES / "aff4-logical.tar.gz") as tar:
+        tar.extractall(env, filter="data")
+    assert [r[4] for r in _rows(env / "plain.aff4")] == ["archive:aff4l"]
+
+
+def test_an_image_without_a_zip_is_not_probed_more(env, monkeypatch):
+    """Over a remote disk each probe is a request: only a ZIP found from its end alone asks for them."""
+    def asked(*_args):
+        raise AssertionError("probed")
+
+    monkeypatch.setattr(tail, "volume_at_start", asked)
+    monkeypatch.setattr(tail, "_raw_cd", asked)
+    assert _rows(_raw(env, "linux-ext4.img.gz"))[0][1] == "ext"
+    assert _rows(FIXTURES / "archives" / "basic.zip")[0][1] == "archive"
+
+
+def test_damaged_end_records():
+    """The end record's numbers are the image's to write: the ZIP starts where one does, or is said not to."""
+    good = _zip()
+    at = good.rfind(b"PK\x05\x06")
+    for value in (0xFFFFFFF0, 1, 0xFFFFFFFF, 0):
+        bad = bytearray(bytes(4096) + good)
+        struct.pack_into("<I", bad, 4096 + at + 16, value)
+        found = tail.tail_zip(io.BytesIO(bytes(bad)))
+        assert found is None or (not found.whole and 0 <= found.start < found.end == len(bad))
+        assert found is None or "cdexp read" not in found.copy_out
+    assert tail.tail_zip(io.BytesIO(bytes(4096) + good)) == tail.TailZip(4096, 4096 + len(good), True)
+    for cut in range(1, 22):
+        assert tail.tail_zip(io.BytesIO(bytes(4096) + good[:-cut])) is None
+    assert tail.tail_zip(io.BytesIO(b"")) is None and tail.tail_zip(io.BytesIO(good)) is None
+
+
+def test_a_zip_in_pieces_is_listed_still(env):
+    """A fragmented file: its last piece holds the directory, its first is elsewhere. What it holds is listed."""
+    plain = _raw(env, "linux-ext4.img.gz")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("big.bin", bytes(range(256)) * 64)
+    zipped = env / "with-zip.img"
+    data = bytearray(plain.read_bytes())
+    data[-8192:-8192 + 4096] = out.getvalue()[-4096:]
+    zipped.write_bytes(data)
+    rows = _rows(zipped)
+    assert [(r[0], r[1]) for r in rows] == [("0", "ext"), ("0:zip", "archive")]
+    disk = cli.open_any(str(zipped))
+    assert [m.stored for m in diskmod.get_volume(disk, "0:zip").fs.members()] == ["big.bin"]
+    disk.close()
