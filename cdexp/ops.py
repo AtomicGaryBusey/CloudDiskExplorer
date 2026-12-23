@@ -582,6 +582,10 @@ PROGRAM_FOLDER = re.compile(
 # the folders programs are installed to as a rule; one elsewhere (a drive's other folders) is matched as an inference
 STANDARD_PROGRAM_FOLDER = re.compile(
     r"\\(?:program files(?: \(x86\))?\\(?!common files(?:\\|$))|users\\[^\\]+\\appdata\\local\\programs\\)[^\\]+(?:\\.+)?")
+# a file an uninstall command or icon names, by its drive's path, quoted or not (C:\\PROGRA~1\\Agent\\UNWISE.EXE
+# C:\\PROGRA~1\\Agent\\INSTALL.LOG); no colon inside, so a search never passes the next drive
+COMMAND_FILE = re.compile(r"[a-z]:\\[^\"<>|?*:]*?\.(?:exe|com|dll|ini|log|ico|msi|dat|bat|cmd)(?=$|[\s\",])", re.IGNORECASE)
+MAX_UNINSTALL_COMMAND = 4096    # characters of one looked at
 DEVICE_PREFIX = re.compile(r"^\\(?:device\\harddiskvolume\d+|volume\{[0-9a-f-]+\})(?=\\|$)")
 
 
@@ -1805,5 +1809,5 @@ from .analyses.checks import (_duration, run_check_archive, run_check_disk, run_
 from .analyses.ntfs import (_deleted_as, _lifecycles, _lifecycles_with, _refs_index_slack, _replacement, run_dedup, run_index_slack, run_journal, run_logfile, run_mlog)  # noqa: E402,F401
 from .analyses.volumes import (run_free_search, run_nonzero_map, run_pageranges, run_zfs_history)  # noqa: E402,F401
 from .analyses.casework import (_diff_by_folder, _diff_category, _diff_into_images, _diff_root, run_collect_dry, run_diff, run_hashset, run_timeline)  # noqa: E402,F401
-from .analyses.winruns import (_clock_sessions, _count_after, _uninstall_of, run_clock_changes, run_launched, run_ps_history)  # noqa: E402,F401
+from .analyses.winruns import (_clock_sessions, _command_folders, _count_after, _uninstall_of, run_clock_changes, run_launched, run_ps_history)  # noqa: E402,F401
 from .analyses.inventory import (run_crypto_inventory, run_explorer, run_owner, run_sqlite)  # noqa: E402,F401

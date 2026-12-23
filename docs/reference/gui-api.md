@@ -983,6 +983,8 @@ where that volume has no SOFTWARE hive at the path; the same volume is a `400`),
  "control_set": 1, "shutdown_key": "ControlSet001\\Control\\Windows", "shutdown_time": 1093621593109216400,
  "programs": [{"name": "WinPcap 3.01 alpha", "version": null, "publisher": "Politecnico di Torino",
                "install_date": "08/27/2004", "install_location": "C:\\Program Files\\WinPcap",
+               "uninstall_command": "\"C:\\Program Files\\WinPcap\\Uninstall.exe\" \"C:\\Program Files\\WinPcap\\install.log\"",
+               "display_icon": null,
                "written": 1093619719121321000, "wow64": false,
                "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"}]}
 ```
@@ -991,7 +993,8 @@ The values in the first block come from `key` in the SOFTWARE hive, `shutdown_ti
 SYSTEM hive; a value that is missing, or not of the type Windows writes, is `null` (a note says so for the times).
 `install_date` is `InstallDate` and `install_time` is `InstallTime` (Windows 10 and later), both ns since 1970, UTC.
 A program's `install_date` is the string its installer wrote, as written (usually `YYYYMMDD`); `written` is the key's
-last-write time; `wow64` is true for programs under `WOW6432Node`. Subkeys with no `DisplayName` (updates,
+last-write time; `uninstall_command` and `display_icon` are its `UninstallString` and `DisplayIcon` as written (feature
+`system-uninstall-command`); `wow64` is true for programs under `WOW6432Node`. Subkeys with no `DisplayName` (updates,
 components) are not listed: `programs_unnamed` counts them, and `notes` says so per key; at most 10,000 programs are listed, with a note when there were more.
 
 A SYSTEM hive that cannot be read gives `system_error`; the SOFTWARE hive's findings are still shown. Without one,

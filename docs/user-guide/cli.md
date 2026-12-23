@@ -2076,7 +2076,8 @@ keeps no load times: on the Hacking Case laptop Mr. Evil's key was written at 15
 shutdown. Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
 Windows, `WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` (marked `[32-bit]`): each subkey's `DisplayName`,
 `DisplayVersion`, `Publisher`, `InstallDate` (as the installer wrote it: usually `YYYYMMDD`, sometimes not),
-`InstallLocation`, the key's last-write time and its path, for [`reg`](#reg). Subkeys with no `DisplayName` (updates,
+`InstallLocation`, the key's last-write time and its path, for [`reg`](#reg); the JSON adds its uninstaller's command
+and icon (`uninstall_command`, `display_icon`). Subkeys with no `DisplayName` (updates,
 components) are counted in a note, not listed, as Windows' own list leaves them out. At most 10,000 programs are
 listed. Times are UTC.
 
@@ -4824,7 +4825,8 @@ run, and none of the others records one),
 its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
 Prefetch kept), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
 `paths`, and `uninstall_entry` and `uninstall_match`: the installed programs (Uninstall keys) whose InstallLocation
-holds its path, the most specific first, the drives compared where both are known (a path in BAM's device form
+holds its path (with no InstallLocation, as on most of Windows XP's, the folder a file of its UninstallString or
+DisplayIcon is in, said as an inference: `PROGRA~1` is read as Program Files), the most specific first, the drives compared where both are known (a path in BAM's device form
 matches, said as volume not checked); an InstallLocation counts only where one program can own it (one level below
 Program Files, Program Files (x86) or a profile's AppData\Local\Programs, or two below a drive's root outside the
 system's folders), as anyone can write it; else, by name, an entry whose first word is the file name's (an

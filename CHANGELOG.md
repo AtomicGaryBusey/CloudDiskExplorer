@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### launched: an Uninstall entry found by its uninstaller's folder (2026-12-22)
+
+- **Fixed:** a program whose Uninstall entry gives no InstallLocation (most on Windows XP) was matched by name only, so many
+  were listed as ran with no Uninstall key. The folder its UninstallString or DisplayIcon names is used now, said as an inference.
+- **Added:** `system`'s programs give `uninstall_command` and `display_icon` (feature `system-uninstall-command`).
+
 ### text-logs --address: one address across every Linux log (2026-12-22)
 
 - **Added:** `text-logs --address ADDRESS` (GUI API `address`, feature `text-logs-address`, and a field in the GUI's form) lists

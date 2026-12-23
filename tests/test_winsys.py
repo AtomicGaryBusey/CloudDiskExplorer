@@ -434,6 +434,7 @@ def test_system_summary_shutdown_and_programs():
     pcap = programs["WinPcap 3.01 alpha"]
     assert (pcap["publisher"], pcap["install_date"], pcap["install_location"], pcap["written"], pcap["wow64"]) == \
         ("Politecnico di Torino", "08/27/2004", "C:\\Program Files\\WinPcap", 1093619303474473600, False)
+    assert "uninstall_command" in pcap and "display_icon" in pcap
     assert pcap["key"] == "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"
     assert programs["WebFldrs XP"]["version"] == "9.50.5318" and programs["WebFldrs XP"]["install_date"] == "20040819"
     zip_ = programs["7-Zip 9.20"]

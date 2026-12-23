@@ -317,13 +317,14 @@ text) had these already. Left:
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
 - [ ] clock-changes: (done 2026-12-22: `--check-time`, with a field in the GUI's form) which given times a wrong clock
-  wrote; (done 2026-12-22: most were records written late) boot-time unlogged steps; a line per activity window; an
-  opt-in apply of the estimated offset where no correction is logged; (done 2026-12-22: summary.guest_clock) system's guest_clock reconciled with it.
+  wrote; (done 2026-12-22: most were records written late) boot-time unlogged steps; (answered 2026-12-22: summary.sessions
+  gives a verdict per boot session) a line per activity window; (answered 2026-12-22: offered, never applied, as it was not
+  measured in that session) an opt-in apply of the estimated offset where no correction is logged; (done 2026-12-22: summary.guest_clock) system's guest_clock reconciled with it.
 - [ ] ext/Linux: (done 2026-12-22: held_now_by) a deleted inode's blocks now held by a live file, flagged; (done
   2026-12-22: data_runs of inline data) an inode with sha256 and no data_runs; (answered 2026-12-22: a symlink's target, both
   readings right; shown better on the MCP side) inline data against read_file's overlay whiteout; a per-name generations summary; (done 2026-12-22: --address) text-logs
   per address across access.log, auth.log, btmp and wtmp; (done 2026-12-21: --no-kernel) kernel boot lines left out by an option.
-- [ ] Windows: SDelete renames in lifecycles (repeat); programs that ran with no Uninstall key; (done 2026-12-22:
+- [ ] Windows: SDelete renames in lifecycles (repeat); (answered 2026-12-22: launched's summary.ran_not_installed, which system's note names) programs that ran with no Uninstall key; (done 2026-12-22:
   names_outside_bin) a hard_links column for deleted_as's long text; (done 2026-12-22) lifecycles under `under` following a
   parent folder's delete; (done 2026-12-22: linked_logon) duplicate 4624
   rows said;
@@ -336,7 +337,7 @@ text) had these already. Left:
   file went with its folder; owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
-- [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail and uninstall_entry; (done 2026-12-21) mail news and mail counted
+- [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail (per_path has it since r1218) and (done 2026-12-22: by the uninstaller's folder) uninstall_entry; (done 2026-12-21) mail news and mail counted
   apart in the headline; chat_identities listing nicks; browser-history account IDs from query strings.
 
 ## Asked by the MCP server, queued (r1222 scored: open now)

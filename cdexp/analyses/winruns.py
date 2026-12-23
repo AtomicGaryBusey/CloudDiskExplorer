@@ -8,8 +8,9 @@ from .. import cli
 from collections import Counter
 import itertools
 import bisect
+import functools
 import re
-from ..ops import (BEFORE_FIRST_BOOT, BOOT_EVENTS_NS, BOOT_START_WITHIN, CHANGE_RECORD_WITHIN, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
+from ..ops import (BEFORE_FIRST_BOOT, BOOT_EVENTS_NS, BOOT_START_WITHIN, CHANGE_RECORD_WITHIN, CLOCK_COLUMNS, CLOCK_JUMP, CLOCK_SAME_NS, COMMAND_FILE, DEVICE_PREFIX, EVTX_DEFAULT, KNOWN_FOLDERS, LAUNCHED_COLUMNS, LAUNCHED_SHARES, MAX_CLOCK_SESSIONS, MAX_EVENTS_SHOWN, MAX_LAUNCHED_PATHS, MAX_RAN_NOT_INSTALLED, MAX_UNINSTALL_COMMAND, PROGRAM_FOLDER, PS_HISTORY_COLUMNS, Result, SERVICE_START_RECORDS, SESSION_OFFSET_AGREE_NS, SET_AT_BOOT_NS, SLOW_START_OFF_NS, SLOW_START_WITHIN_NS, STANDARD_PROGRAM_FOLDER, STARTS, STOPS, STEP_BESIDE_NS, UNLOGGED_STEP_NS, WINDOW_EVENTS, WRITTEN_LATE, _csv_line, _jsonl, _ns_text, _simple_result)
 
 SECOND_RECORD = "logon, second record"     # of a logon with two sessions (evtx.second_of_logon)
 
@@ -35,30 +36,56 @@ def _windows_path(path: str | None) -> tuple[str | None, str] | None:
     return None
 
 
+@functools.lru_cache(maxsize=16_384)
+def _command_folders(command: str | None, icon: str | None) -> tuple:
+    """The folders of the files an Uninstall entry's UninstallString and DisplayIcon name, as (drive, path), each one a
+    program can own (PROGRAM_FOLDER): an entry with no InstallLocation, as most are on Windows XP, still says where
+    its program is by where its uninstaller is. PROGRA~1 and PROGRA~2 are read as Program Files and Program Files
+    (x86), their short names as a rule; no other short name is."""
+    folders = []
+    for text in (command, icon):
+        for found in COMMAND_FILE.finditer((text or "")[:MAX_UNINSTALL_COMMAND]):
+            drive, path = _windows_path(found.group())
+            path = re.sub(r"^\\progra~([12])(?=\\)", lambda m: "\\program files" + (" (x86)" if m[1] == "2" else ""), path)
+            folder = path.rpartition("\\")[0]
+            if PROGRAM_FOLDER.fullmatch(folder) and (drive, folder) not in folders:
+                folders.append((drive, folder))
+    return tuple(folders)
+
+
 def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, str | None]:
     """(the Uninstall entries that name a program run, how): every entry whose InstallLocation (a program's folder,
-    PROGRAM_FOLDER) holds one of its paths, the most specific first, the drives compared where both are known; else
+    PROGRAM_FOLDER), or with none the folder its uninstaller is in (_command_folders), holds one of its paths, the
+    most specific first, the drives compared where both are known; else
     every entry whose name's first word is the file name's (an inference), but not one whose InstallLocation holds
     none of its paths. (None, None) where none does."""
     runs = [p for p in (_windows_path(x) for x in paths) if p]
     held, unchecked = [], False
     for program in programs:
-        place = _windows_path(program.get("install_location"))
-        if place is None or place[0] is None or not PROGRAM_FOLDER.fullmatch(place[1]):
-            continue                    # no drive letter, or not a folder one program can own
-        for drive, path in runs:
-            if path.startswith(place[1] + "\\") and (drive is None or drive == place[0]):
-                held.append((len(place[1]), program, bool(STANDARD_PROGRAM_FOLDER.fullmatch(place[1]))))
-                unchecked |= drive is None
-                break
+        if program.get("install_location"):
+            place = _windows_path(program["install_location"])
+            # no drive letter, or not a folder one program can own: claims nothing
+            places = () if place is None or place[0] is None or not PROGRAM_FOLDER.fullmatch(place[1]) else (place,)
+            shown = f"InstallLocation {program['install_location']}"
+        else:
+            places, shown = _command_folders(program.get("uninstall_command"), program.get("display_icon")), None
+        hits = [(place, drive) for place in places for drive, path in runs
+                if path.startswith(place[1] + "\\") and (drive is None or drive == place[0])]
+        if hits:
+            place, drive = max(hits, key=lambda hit: (len(hit[0][1]), hit[1] is not None))
+            held.append((len(place[1]), program, bool(STANDARD_PROGRAM_FOLDER.fullmatch(place[1])),
+                         shown or f"{place[0].upper()}:{place[1]}, where its UninstallString or DisplayIcon has a file "
+                                  f"(it gives no InstallLocation): an inference", shown is None))
+            unchecked |= drive is None
     if held:
         held.sort(key=lambda item: -item[0])
         standard = all(item[2] for item in held)
         names = [item[1]["name"] for item in held]
         shown = " | ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-        how = (f"its folder: InstallLocation {held[0][1]['install_location']}" if len(held) == 1 else
+        how = (f"its folder: {held[0][3]}" if len(held) == 1 else
                f"its folder, held by {len(held)} entries' InstallLocations, the most specific first "
-               f"({held[0][1]['install_location']})")
+               f"({held[0][1]['install_location']})" if not any(item[4] for item in held) else
+               f"its folder, held by {len(held)} entries, the most specific first ({held[0][3]})")
         if not standard:
             how += ("; a folder outside the standard program folders (Program Files, AppData\\Local\\Programs): "
                     "an inference, as anyone can name any folder there")
@@ -315,7 +342,7 @@ def run_launched(session, opts, log) -> Result:
             "last run, UserAssist's and BAM's; prefetch_first is the earliest prefetch file's creation, as a rule "
             "the first run Prefetch kept. Times are UTC. A program run and since cleared from all five leaves no "
             "row: this is what they hold, not every program ever run. uninstall_entry names the installed program "
-            "(an Uninstall key) whose folder holds it, or whose name begins its file name (an inference, said in "
+            "(an Uninstall key) whose folder holds it (its InstallLocation, or with none where its uninstaller is), or whose name begins its file name (an inference, said in "
             "uninstall_match); none where no Uninstall key does: a program that ran with none was removed after, "
             "is portable (never installed), or keeps no folder there"
             + (f"; left out, not .exe files: {dict(left_out)} (shortcuts, folders, GUIDs in UserAssist)"

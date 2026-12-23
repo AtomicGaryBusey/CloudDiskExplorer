@@ -463,6 +463,8 @@ def _programs(software) -> tuple[list[dict], list[str], int]:
                              "publisher": _text(values, "Publisher"),
                              "install_date": date.strip("\0") or None if isinstance(date, str) else None,
                              "install_location": _text(values, "InstallLocation"),
+                             "uninstall_command": _text(values, "UninstallString"),
+                             "display_icon": _text(values, "DisplayIcon"),
                              "written": registry.key_written_ns(sub), "key": f"{base}\\{sub.name}",
                              "wow64": base.startswith("WOW6432Node")})
         if unnamed:

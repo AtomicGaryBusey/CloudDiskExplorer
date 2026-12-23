@@ -849,6 +849,30 @@ def test_launched_names_the_uninstall_entry_or_none():
                                                            eraser)[1]
     old = [{"name": "Old", "install_location": "C:\\Windows.old\\Program Files"}]
     assert ops._uninstall_of(["C:\\Windows.old\\Program Files\\x.exe"], "zz.exe", old) == (None, None)
+    # with no InstallLocation, the folder its uninstaller or icon is in (the MCP server's round r1224: agent.exe on a
+    # Windows XP disk, whose entry has only UninstallString, was given none)
+    agent = {"name": "Fort\u00e9 Agent", "install_location": None, "uninstall_command":
+             'C:\\PROGRA~1\\Agent\\UNWISE.EXE C:\\PROGRA~1\\Agent\\INSTALL.LOG "Uninstall Fort\u00e9 Agent"'}
+    ran = ["UEME_RUNPATH:C:\\Program Files\\Agent\\agent.exe", "\\??\\C:\\Program Files\\Agent\\agent.exe"]
+    entry, how = ops._uninstall_of(ran, "agent.exe", [agent])
+    assert entry == "Fort\u00e9 Agent" and "UninstallString" in how and "an inference" in how
+    assert ops._uninstall_of(["D:\\Program Files\\Agent\\agent.exe"], "agent.exe", [agent]) == (None, None)
+    for command, icon, path in (
+            ('C:\\WINDOWS\\iun6002.exe "C:\\Program Files\\Look@LAN\\irunin.ini"', None, "C:\\Program Files\\Look@LAN\\x.exe"),
+            ('"C:\\Program Files (x86)\\Nmap\\uninstall.exe"', None, "C:\\Program Files (x86)\\Nmap\\x.exe"),
+            ("C:\\PROGRA~2\\Nmap\\uninstall.exe", None, "C:\\Program Files (x86)\\Nmap\\x.exe"),
+            ("MsiExec.exe /X{G}", "C:\\Program Files\\Faber Toys\\Faber Toys.exe,0", "C:\\Program Files\\Faber Toys\\x.exe")):
+        entry = {"name": "P", "install_location": "", "uninstall_command": command, "display_icon": icon}
+        assert ops._uninstall_of([path], "x.exe", [entry])[0] == "P", command
+        assert ops._uninstall_of([path], "x.exe", [{**entry, "install_location": "C:\\Other\\P"}]) == (None, None)
+    # the same allowlist: an uninstaller in Windows, Common Files or Program Files itself claims nothing there
+    for folder in ("C:\\Windows\\Tool", "C:\\Program Files\\Common Files\\Tool", "C:\\Program Files"):
+        assert ops._uninstall_of([folder + "\\x.exe"], "x.exe", [
+            {"name": "P", "install_location": None, "uninstall_command": folder + "\\un.exe"}]) == (None, None)
+    both = [{"name": "Located", "install_location": "C:\\Program Files\\Agent"}, agent]
+    assert ops._uninstall_of(ran, "agent.exe", both)[0] == "Located | Fort\u00e9 Agent"      # each holder named
+    ops._command_folders.cache_clear()
+    assert ops._command_folders("c:\\" * 500_000, None) == ()                             # a long one is not searched whole
     # by name, an entry whose InstallLocation holds none of its paths is not taken, and several are named
     elsewhere = [{"name": "Tool", "install_location": "D:\\Apps\\Tool"}]
     assert ops._uninstall_of(["C:\\Program Files\\Other\\tool.exe"], "tool.exe", elsewhere) == (None, None)
