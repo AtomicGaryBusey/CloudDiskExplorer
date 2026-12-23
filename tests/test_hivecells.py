@@ -245,6 +245,16 @@ def test_data_in_a_cell_that_is_free_or_none_is_said():
     assert value["data"] == "" and "its length is 0, but it names a data cell" in value["note"]
 
 
+def test_a_key_not_found_is_said_with_what_was_lost(monkeypatch):
+    raw, beta = _family(), _record(b"nk", b"Beta")
+    with pytest.raises(SystemExit) as missing:
+        _reg(monkeypatch, raw, "Alpha/None")
+    assert str(missing.value) == "/SYSTEM: no key Alpha\\None"
+    with pytest.raises(SystemExit) as missing:
+        _reg(monkeypatch, raw.replace(beta, b"XX" + beta[2:]), "Beta")
+    assert "no key Beta (key 'ROOT': 1 of its subkeys cannot be read" in str(missing.value)
+
+
 def test_the_reg_command_says_what_a_line_leaves_out(monkeypatch, capsys):
     root = hw.Key("ROOT")
     root.value("", hw.REG_SZ, "the default").value("(Default)", hw.REG_SZ, "named so")
@@ -278,3 +288,17 @@ def test_damaged_hives_never_raise_past_their_keys():
                 registry.values(registry.open_path(hive, path))
             except KeyError:
                 pass
+
+
+def test_a_listing_that_stops_at_its_limit_says_so():
+    """At most 10,000 subkeys and values are listed; nothing in the answer said that there are more."""
+    root = hw.Key("ROOT")
+    for i in range(5):
+        root.key(f"k{i}")
+        root.value(f"v{i}", hw.REG_DWORD, i)
+    hive, _ = registry.open_hive(hw.hive(root))
+    found = registry.key_json(hive, "", limit=3)
+    assert len(found["subkeys"]) == len(found["values"]) == 3
+    assert "only the first 3 subkeys are listed: the key's record counts 5" in found["notes"]
+    assert "only the first 3 values are listed: the key's record counts 5" in found["notes"]
+    assert registry.key_json(hive, "", limit=5)["notes"] == []

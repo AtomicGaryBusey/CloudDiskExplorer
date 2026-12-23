@@ -1974,7 +1974,10 @@ class App:
         try:
             key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
         except KeyError:
-            raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
+            parts = segments if segments is not None else registry.path_parts(str(query.get("key", "")))
+            lost = registry.lost_beside(hive, parts)
+            raise ApiError(404, f"no key {chr(92).join(parts)!r} in {row['path']}" + (f" ({lost})" if lost else ""),
+                           "no_key") from None
         if self._clock_asked(query):
             from .. import ops
 

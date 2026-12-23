@@ -5166,7 +5166,10 @@ def cmd_reg(args):
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
-        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
+        parts = getattr(args, "segments", None) or registry.path_parts(args.key or "")
+        lost = registry.lost_beside(hive, parts)
+        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(chr(92).join(parts))}"
+                         + (f" ({_printable(lost)})" if lost else ""))
     replayed.notes[:0] = log_notes
     if used:
         replayed.notes.append("logs read: " + "; ".join(f"{_printable(u['path'])} (ref {u['ref']}"

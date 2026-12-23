@@ -1071,7 +1071,7 @@ case, with `notes` naming the others when several match (feature `registry-case-
 not hold all the value's bytes say (bytes after a string's NUL, half a surrogate pair) or there is an `error`,
 `data_hex` has the bytes; `note` gives the reason, or how much of the data a damaged hive has lost. The key's default
 value has the name `(Default)` and `"default": true`; a value really named so has no `default`. At most 10,000 subkeys
-and 10,000 values are returned, and `notes` says what of a damaged key could not be read.
+and 10,000 values are returned, and `notes` says when there are more, and what of a damaged key could not be read.
 
 Errors: common volume errors, `409 not_indexed`, `400 bad_request` (no `hive`, or not a file), `404 not_found`,
 `404 no_key`, `422 unreadable`.

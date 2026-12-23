@@ -599,6 +599,18 @@ def value(key, name: str, notes: list | None = None):
     return found[name]
 
 
+def lost_beside(hive, parts: list[str]) -> str:
+    """For a key that was not found: what could not be read of the last key above it that was, as one text (the key
+    may be among it), or ""."""
+    key = hive.root()
+    try:
+        for name in parts:
+            key = _child(key, name, name, None, exact_first=True)
+    except Exception:
+        pass
+    return "; ".join(f"key {key.name!r}: {text}" for text in key.problems)
+
+
 def _case_duplicates(items: list[dict]) -> None:
     seen: dict = {}
     for item in items:
@@ -607,6 +619,11 @@ def _case_duplicates(items: list[dict]) -> None:
         if len(group) > 1:
             for item in group:
                 item["case_duplicate"] = True
+
+
+def path_parts(path: str) -> list[str]:
+    """The key names of a path as typed, with backslashes or slashes."""
+    return [p for p in path.replace("/", "\\").split("\\") if p]
 
 
 def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = None) -> dict:
@@ -620,7 +637,7 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
             raise KeyError("/".join(segments[:3]))
         parts = [str(s) for s in segments]
     else:
-        parts = [p for p in path.replace("/", "\\").split("\\") if p]
+        parts = path_parts(path)
     try:
         key, notes = open_key(hive, parts, exact_first=True)
     except Exception:
@@ -628,10 +645,14 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
     subkeys, values = [], []
     for sub in key.subkeys():
         if len(subkeys) >= limit:
+            notes.append(f"only the first {limit} subkeys are listed: the key's record counts "
+                         f"{key.cell.SubKeyCounts[0]}")
             break
         subkeys.append({"name": sub.name, "written": key_written_ns(sub)})
     for value in key.values():
         if len(values) >= limit:
+            notes.append(f"only the first {limit} values are listed: the key's record counts "
+                         f"{key.cell.ValueList.Count}")
             break
         values.append(value_json(value))
     notes.extend(key.problems)
