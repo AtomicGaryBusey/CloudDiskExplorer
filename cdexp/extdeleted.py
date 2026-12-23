@@ -28,6 +28,7 @@ BG_INODE_UNINIT = 0x1
 BG_BLOCK_UNINIT = 0x2
 RO_GDT_CSUM, RO_METADATA_CSUM = 0x10, 0x400
 INCOMPAT_FILETYPE, INCOMPAT_64BIT, INCOMPAT_META_BG = 0x2, 0x80, 0x10
+INCOMPAT_EXTENTS = 0x40
 MAX_GROUPS = 1 << 20
 KEEP_DESC = 64                 # bytes of each group descriptor kept: every field read is in them
 MAX_INODES_SCANNED = 1 << 27      # inode slots read, at most (32 GiB of 256-byte inodes)
@@ -195,6 +196,28 @@ def _extent_node(buf, read_block, level, found, notes, seen):
                 continue
             seen.add(child)
             _extent_node(read_block(child) or b"", read_block, level + 1, found, notes, seen)
+
+
+def listed_blocks(data: bytes, layout) -> list[tuple[int, int]]:
+    """(first block, count) of the blocks a leaf of an extent tree gives its file, or an indirect block does on a
+    volume without extents (one has no mark: every number in it must be a block of the volume); [] for any other."""
+    header = extent_header(data)
+    if header is not None:
+        found: list = []
+        if header[1] == 0:
+            _extent_node(data, None, 0, found, [], set())
+        return [(block, count) for _, block, count, _ in found]
+    if layout.incompat & INCOMPAT_EXTENTS:
+        return []
+    runs: list = []
+    for (n,) in struct.iter_unpack("<I", data[:len(data) - len(data) % 4]):
+        if n >= layout.block_count:
+            return []
+        if n and runs and runs[-1][0] + runs[-1][1] == n:
+            runs[-1][1] += 1
+        elif n:
+            runs.append([n, 1])
+    return [(start, count) for start, count in runs]
 
 
 def _block_map(inode, read_block, notes) -> list:

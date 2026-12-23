@@ -6060,7 +6060,10 @@ many in `/tmp/update-extraction-2fab6b0a/...`, unpacked and removed); a part it 
 latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
-in use now, `partly reallocated` or `reallocated` otherwise. A recoverable file gets `data_runs` (volume byte
+in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
+file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were.
+A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
+file`, with the size the later copy of its inode gives. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
 `sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are

@@ -270,3 +270,23 @@ def test_ext_deleted_folder_of_a_name_is_the_one_it_was_in_then(analysis, volume
     rows, _ = analysis(volume, "ext-deleted")
     assert {r["likely_name"]: r["parent_dir"] for r in rows if (r.get("likely_name") or "").startswith("in-")} == {
         "in-one.txt": "/one", "in-two.txt": "/two"}
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_blocks_that_held_another_file_since(analysis, volume):
+    """Every block was free again, so all were called recoverable: /kept/long-link gave the text of taker.bin, a later
+    file that is deleted too, as its target. The journal shows who had the blocks since."""
+    rows, _ = analysis(volume, "ext-deleted")
+    link = next(r for r in rows if r.get("likely_name") == "long-link")
+    assert link["recovery"].startswith("overwritten: 1 of 1 blocks held other data since") and not link["link_target"]
+    kept = next(r for r in rows if r.get("likely_name") == "in-two.txt")
+    assert kept["recovery"].startswith("recoverable")
+
+
+@pytest.mark.parametrize("volume", ["ext4-reused", "ext4-reused-128"])
+def test_ext_deleted_older_state_of_a_file(differences, analysis, volume):
+    """/kept/grows.bin was given as it was before its list of blocks grew out of the inode: 7,168 bytes, of 15,360."""
+    rows, _ = analysis(volume, "ext-deleted")
+    grown = next(r for r in rows if r.get("likely_name") == "grows.bin")
+    assert grown["earlier_size"] == 15_360 or grown["recovery"].startswith("an older state of the file: ")
+    assert [d for d in differences(volume) if d[0].startswith("SILENT")] == []

@@ -10,6 +10,7 @@ from collections import Counter
 import bisect
 import collections
 import fnmatch
+import itertools
 import json
 import struct
 import uuid
@@ -1283,6 +1284,11 @@ def run_ext_deleted(session, opts, log) -> Result:
     dir_blocks: dict = collections.defaultdict(list)        # a block: (order, the directory inode that held it)
     dir_up: dict = collections.defaultdict(list)            # a directory inode: (order, its parent, by "..")
     dir_name: dict = collections.defaultdict(list)          # and (order, its name, the block naming it, that one's ".")
+    # Which blocks the journal gives to which file, and when: a block free now may have held another file's data since
+    claims: list = []               # (first block, end block, order, inode or None, generation or the block listing it)
+    held: dict = {}                 # an inode number's last such ranges: [generation, ranges, order]
+    nodes: dict = collections.defaultdict(list)     # a block of a list of blocks (or of data): (order, its tag)
+    logged_last: dict = {}          # a block outside the fixed structures: the last transaction that logged it
     room = {"left": _ops.MAX_PARENT_RANGES, "blocks": 1 << 24}
 
     def remember(history, order, *what):
@@ -1291,6 +1297,20 @@ def run_ext_deleted(session, opts, log) -> Result:
             room["left"] -= 1
             return True
         return False
+
+    def claim(runs, order, inode, generation):
+        for start, count in runs[:max(0, _ops.MAX_BLOCK_CLAIMS - len(claims))]:
+            claims.append((start, start + count, order, inode, generation))
+
+    def claimed_by_inode(number, inode, order):
+        runs = [(b, n) for _, b, n, _ in extdeleted.extents(inode)] if inode["links"] else []
+        last = held.get(number)
+        if last and last[:2] == [inode["generation"], runs]:
+            last[2] = order
+            return
+        if last:
+            claim(last[1], last[2], number, last[0])
+        held[number] = [inode["generation"], runs, order]
 
     def upto(history, order):
         """The last item of `history` from transaction `order` or before, or None."""
@@ -1301,10 +1321,16 @@ def run_ext_deleted(session, opts, log) -> Result:
         if journal is not None:
             in_journal = _journal_places(fs, journal)
             for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
+                if tx.intact and kind in jbd2.FILE_BLOCKS:
+                    logged_last[tag.fs_block] = tx.order
+                    if kind != "directory" and kind != "xattr block":
+                        nodes[tag.fs_block].append((tx.order, tag))
+                        claim(extdeleted.listed_blocks(journal.logged(tag), layout), tx.order, None, tag.fs_block)
                 if kind == "inode table":
                     place = in_journal(tag.journal_block)
                     for number, inode in decoded:
                         if inode and tx.intact:
+                            claimed_by_inode(number, inode, tx.order)
                             remember(generations[number], tx.order, inode["generation"])
                             if inode["kind"] == "directory" and inode["links"]:
                                 runs = tuple((b, b + min(n, MAX_PARENT_RUNS)) for _, b, n, _ in
@@ -1336,6 +1362,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                         e["folder"] = own
                         if e["type"] == "directory" and e["state"] == "live" and e["name"] not in (b".", b".."):
                             remember(dir_name[e["inode"]], tx.order, e["name"], tag.fs_block, own)
+    for number, (generation, runs, order) in held.items():
+        claim(runs, order, number, generation)
+    if len(claims) >= _ops.MAX_BLOCK_CLAIMS:
+        notes.append(f"more than {_ops.MAX_BLOCK_CLAIMS} block ranges in the journal: blocks used again since are looked "
+                     f"for in the first only")
+    claims.sort(key=lambda c: c[:3])
+    claim_starts = [c[0] for c in claims]
+    claim_ends = list(itertools.accumulate((c[1] for c in claims), max))    # the furthest end up to each
+    by_order = {tx.order: tx for tx in txs}
     bs = layout.block_size
     # Names on the volume now: deleted entries left in the slack of the live directories' blocks, naming a deleted
     # inode (the cdexp MCP server's round 14). Read through the index's directories, whose blocks indexing read.
@@ -1456,14 +1491,55 @@ def run_ext_deleted(session, opts, log) -> Result:
         return ([n for n in names.get(number, ()) if n[2]["name"] not in others and not (
             n[2]["state"] == "live" and held_by(number, n[0], generation) is False)], bool(others))
 
+    def used_since(start, count, order, number, generation, own):
+        """[(first, end, transaction, inode or None)]: the parts of a block range the journal gives to another file
+        after transaction `order`. `own`: the blocks of the file's own list of blocks."""
+        import bisect
+
+        out, at = [], bisect.bisect_left(claim_starts, start + count) - 1
+        while at >= 0 and claim_ends[at] > start and budget["checks"] > 0:
+            budget["checks"] -= 1
+            first, end, then, inode, whose = claims[at]
+            if end > start and then > order and (inode, whose) != (number, generation) and not (
+                    inode is None and whose in own):
+                out.append((max(first, start), min(end, start + count), by_order[then], inode))
+            at -= 1
+        return sorted(out, key=lambda x: x[:2])
+
+    def node_reader(order, tree_notes, own):
+        """Reads a block of a file's list of blocks (an extent tree's or an indirect one) as it was at transaction
+        `order`: the journal's copy where it has one (Linux empties the list as it deletes the file), else the volume's."""
+        def read(block):
+            own.add(block)
+            logged = upto(nodes.get(block), order) if order is not None else None
+            if logged:
+                return journal.logged(logged[1])
+            if order is not None and logged_last.get(block, order) > order:
+                tree_notes.append(f"block {block} of its list of blocks was written since that copy")
+            return layout.read_block(block)
+        read.__self__ = layout      # where _block_map finds the block size
+        return read
+
+    found_earlier: dict = {}
+
     def earlier(number, now):
-        """The latest intact journal copy of the same file (same generation and type) that still gives its data."""
-        for tx, inode in reversed(copies.get(number, [])):
-            if (tx.intact and inode["generation"] == now["generation"]
-                    and statmod.S_IFMT(inode["mode"]) == statmod.S_IFMT(now["mode"])
-                    and inode["size"] and (extdeleted.inline_data(inode) or extdeleted.extents(inode))):
-                return tx, inode
-        return None, None
+        """(transaction, inode, a later copy's transaction, that copy): the latest intact journal copy of the same
+        file (same generation and type) that still gives its data, and the latest one with a name where that is
+        another, whose data is lost: what the first gives is then an older state of the file."""
+        if number not in found_earlier:
+            found_earlier[number] = None, None, None, None
+            later = None, None
+            for tx, inode in reversed(copies.get(number, [])):
+                if not (tx.intact and inode["generation"] == now["generation"]
+                        and statmod.S_IFMT(inode["mode"]) == statmod.S_IFMT(now["mode"])):
+                    continue
+                if inode["size"] and (extdeleted.inline_data(inode) or extdeleted.extents(
+                        inode, node_reader(tx.order, [], set()))):
+                    found_earlier[number] = tx, inode, *later
+                    break
+                if inode["links"] and later[0] is None:
+                    later = tx, inode
+        return found_earlier[number]
 
     def own_modified(number, inode):
         """(the file's own modification time, where it is from or None for the inode itself). Linux sets a deleted
@@ -1523,7 +1599,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
                 runs = inline_runs(inode, inode.get("at"), inline)
             elif inode["size"] and extdeleted.extents(inode):
-                recovery, runs, _, holder = recover(inode, [])
+                recovery, runs, _, holder = recover(inode, [], tx.order, number)
             modified, modified_from = own_modified(number, inode)
             size = inode["size"]
             if size == 0 and not inline and statmod.S_ISREG(inode["mode"]) and not extdeleted.extents(inode):
@@ -1594,17 +1670,21 @@ def run_ext_deleted(session, opts, log) -> Result:
         return (f"; block {block}, its first in use, is no live file's the index has (the file system's own "
                 f"structures, a directory, or an unindexed file)"), None
 
-    def recover(inode, tree_notes):
-        """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous, the
+    def recover(inode, tree_notes, order, number):
+        """`order`: the transaction of the copy `inode` is, or for the volume's own the last before its deletion; None
+        where that is not known. (recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous, the
         extents, the live file holding the first of its blocks in use now, or None)."""
-        extents = extdeleted.extents(inode, layout.read_block, tree_notes)
+        own: set = set()
+        extents = extdeleted.extents(inode, node_reader(order, tree_notes, own), tree_notes)
         size = inode["size"]
+        again, whose = 0, None          # blocks free now that held something else since, and one such use
         runs, position, whole = [], 0, True
         in_use = checked = total = 0
         first_used = None               # the first block in use now: whose it is, named below
         for logical, block, count, uninit in extents:
             if logical * bs != position or uninit:
                 whole = False
+            others = used_since(block, count, order, number, inode["generation"], own) if order is not None else []
             for b in range(block, block + count):
                 if checked >= MAX_BITMAP_CHECKS or budget["checks"] <= 0:
                     break
@@ -1614,6 +1694,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                     in_use += 1
                     if first_used is None:
                         first_used = b
+                    continue
+                while others and others[0][1] <= b:
+                    others.pop(0)
+                if others and others[0][0] <= b:
+                    again += 1
+                    whose = whose or ((f"inode {others[0][3]}'s" if others[0][3] else "another file's"), others[0][2])
+                elif order is not None and logged_last.get(b, order) > order and inode["kind"] != "directory":
+                    again += 1
+                    whose = whose or ("a folder's or another structure's", by_order[logged_last[b]])
             total += count
             length = min(count * bs, max(0, size - logical * bs))
             if length:
@@ -1626,11 +1715,16 @@ def run_ext_deleted(session, opts, log) -> Result:
             whole = False
         if checked < total:
             text = f"{total} blocks: only the first {checked} checked against the block bitmap"
+        elif in_use == 0 and again:
+            text = (f"overwritten: {again} of {total} blocks held other data since, though none is in use now "
+                    f"({whose[0]}, by {_tx_text(whose[1])})")
         elif in_use == 0:
             text = "recoverable: the journal gives its blocks and none is in use now (they may still have been " \
                    "overwritten while free)"
         elif in_use < total:
             text = f"partly reallocated: {in_use} of {total} blocks are in use now"
+            if again:
+                text += f", and {again} more held other data since"
         else:
             text = f"reallocated: all {total} blocks are in use now"
         holder = None
@@ -1800,7 +1894,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             heard = [f"{extdeleted.name_text(name)}{' [likely its name when deleted]' if name == likely else ''} "
                      f"(dir block {block}, {how}, {seen_in(txs)})"
                      for (name, block, how), txs in heard.items()]
-            tx, then = earlier(number, now)
+            tx, then, later_tx, later = earlier(number, now)
             recovery, runs, digest, earlier_extents, holder = None, None, None, None, None
             kind = {"file_type": None, "type_mismatch": None}
             # the name a file type is judged against: the likely one, where there is one (not the first heard)
@@ -1815,10 +1909,12 @@ def run_ext_deleted(session, opts, log) -> Result:
                 kind = filetype.describe(name, lambda o, n: data[o:o + n], len(data))
                 digest = hashlib.sha256(data).hexdigest() if hashing else None
             elif current:
-                recovery, runs, _, holder = recover(now, [])
+                order = max((t.order for t in txs if t.commit_ns is not None and t.commit_ns <= deleted_ns),
+                            default=min(by_order, default=0) - 1) if deleted_ns is not None else None
+                recovery, runs, _, holder = recover(now, [], order, number)
                 recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks")
             elif then is not None:
-                recovery, runs, found_extents, holder = recover(then, [])
+                recovery, runs, found_extents, holder = recover(then, [], tx.order, number)
                 earlier_extents = extdeleted.extents_text(found_extents)
             elif now["kind"] == "symlink":
                 recovery = ("no target left: the inode holds none (zeroed) and the journal holds no copy of it"
@@ -1830,6 +1926,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                 recovery = "not recoverable from the journal: no intact copy of the same file gives its blocks"
             else:
                 recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
+            if later is not None and not inline and not current:
+                recovery = (f"an older state of the file: a later copy of its inode ({_tx_text(later_tx)}) gives "
+                            f"{later['size']} bytes and its data is lost; the older one is {recovery}")
             size = then["size"] if then is not None and not current else now["size"]
             if size == 0 and not data and not current and then is None and statmod.S_ISREG(now["mode"]):
                 # ext3 and ext4 clear a deleted inode's size with its block map: 0 here is not "an empty file" (the
