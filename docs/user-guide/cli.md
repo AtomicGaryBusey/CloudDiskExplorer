@@ -3921,10 +3921,10 @@ root from 192.168.210.131, 1,298 times.
 
 | File | What it holds | Format |
 |---|---|---|
-| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | 384-byte glibc `struct utmp` records (x86_64, and 32-bit x86) |
+| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | glibc `struct utmp` records: 384 bytes (x86_64, and 32-bit x86), or 400 (64-bit ARM, RISC-V, LoongArch) |
 | `btmp` | Failed logins (`lastb`) | the same |
 | `utmp` | Who was logged in when the system stopped (on `/run`, a tmpfs, so seldom on a disk image) | the same |
-| `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records |
+| `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records, or 296 (64-bit ARM, RISC-V, LoongArch) |
 | `lastlog2.db` | The same, from util-linux 2.40 on | SQLite, read through dissect.database |
 
 One row per record: `file`, `record` (its number in the file; lastlog: the uid), `type` (`EMPTY`, `RUN_LVL`,
@@ -3936,7 +3936,8 @@ the name `/etc/passwd` gives that uid now), `uid`, `line` (the terminal: `pts/0`
 `ssh:notty`), `host`, `address` (IPv4 or IPv6, from `ut_addr_v6`), `id`, `pid`, `session`, `exit`
 (`termination/exit` status of a `DEAD_PROCESS`), `service` (lastlog2's PAM service) and `note`. All-zero slots are
 skipped and counted in the notes; a record cut short at the end of a file (a copy taken while it was written) is
-reported in the notes, never an error. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
+reported in the notes, never an error. Nothing in a file says which record size it has: the size whose records make
+sense is used, and a note says so when it is the 64-bit ARM one, or when both fit. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
 record on the same `line`.
 
 ### evtx

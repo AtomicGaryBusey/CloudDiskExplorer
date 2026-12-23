@@ -580,8 +580,9 @@ def run_text_logs(session, opts, log) -> Result:
                 continue
             for rec in linuxlogs.read("utmp", data, []):
                 if rec.type == "BOOT_TIME" and rec.time_ns is not None and zone is not None:
-                    utc = bounded.utc(rec.time_ns / 1e9)
-                    boots.append((utc.astimezone(zone).replace(tzinfo=None), cli._time_full(rec.time_ns)))
+                    at, _why = bounded.local_time(rec.time_ns, zone)    # None: a 64-bit time past year 9999
+                    if at is not None:
+                        boots.append((at.replace(tzinfo=None), cli._time_full(rec.time_ns)))
     log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
     problems = []

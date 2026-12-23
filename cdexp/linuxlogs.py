@@ -9,8 +9,13 @@ utmp (/run/utmp: who is logged in now), wtmp (/var/log/wtmp: every login, logout
     ut_exit (termination and exit status, 2 + 2), ut_session (4), ut_tv (seconds and microseconds, 4 + 4, UTC),
     ut_addr_v6 (16: an IPv4 address in the first 4 bytes and zeros after, or an IPv6 address), and 20 unused bytes.
 
+On 64-bit ARM (and RISC-V and LoongArch), which never had 32-bit programs to agree with, glibc keeps ut_session and
+both halves of ut_tv in 8 bytes each, and the record is 400 bytes. Nothing in a file says which it is: _layout tells
+them apart by the records themselves.
+
 lastlog (/var/log/lastlog) is a sparse file of 292-byte records indexed by uid: ll_time (4, UTC), ll_line (32),
-ll_host (256); an account that never logged in reads as zeros. lastlog2 (/var/lib/lastlog/lastlog2.db, util-linux
+ll_host (256); an account that never logged in reads as zeros. Where utmp's record is 400 bytes, ll_time is 8 and the
+record 296. lastlog2 (/var/lib/lastlog/lastlog2.db, util-linux
 2.40 on) is SQLite: table Lastlog2 (Name, Time, TTY, RemoteHost, Service).
 
 A trailing record cut short (a file copied while being written, or truncated) is reported, never raised. Read from
@@ -26,8 +31,14 @@ from dataclasses import dataclass
 
 UTMP = struct.Struct("<hxxi32s4s32s256shhiii16s20x")
 UTMP_SIZE = UTMP.size                # 384
+UTMP64 = struct.Struct("<hxxi32s4s32s256shhqqq16s24x")
+UTMP64_SIZE = UTMP64.size            # 400
 LASTLOG = struct.Struct("<i32s256s")
 LASTLOG_SIZE = LASTLOG.size          # 292
+LASTLOG64 = struct.Struct("<q32s256s")
+LASTLOG64_SIZE = LASTLOG64.size      # 296
+UTMP_SHAPE = struct.Struct("<h342xi36x")        # ut_type and microseconds of a 384-byte record
+UTMP64_SHAPE = struct.Struct("<h334xqqq40x")    # ut_type, ut_session, seconds and microseconds of a 400-byte one
 MAX_LOGIN_FILE = 512 << 20           # a login file larger than this is not read (1.4 million wtmp records)
 MAX_LASTLOG_ROWS = 100_000           # lastlog2 rows read at most
 UT_TYPES = {0: "EMPTY", 1: "RUN_LVL", 2: "BOOT_TIME", 3: "NEW_TIME", 4: "OLD_TIME", 5: "INIT_PROCESS",
@@ -68,28 +79,58 @@ def _address(raw: bytes) -> str | None:
     return str(ipaddress.IPv6Address(raw))
 
 
+def _layout(size: int, short: tuple[int, int], long: tuple[int, int], told: list[str]) -> bool:
+    """Whether a file of `size` bytes holds the 64-bit-time records: short and long are each layout's record size and
+    how many of the file's records make sense read so. Read in the wrong one, a record's fields fall on another's
+    bytes, and all but a few in a whole file make none. A tie goes to the size the file is a multiple of, then to the
+    common layout, and is said."""
+    if short[1] != long[1]:
+        return long[1] > short[1]
+    wide = size % long[0] == 0 and size % short[0] != 0
+    if short[1]:
+        told.append(f"the records fit {short[0]} bytes (x86) and {long[0]} (64-bit ARM) equally well: read as "
+                    f"{long[0] if wide else short[0]}")
+    return wide
+
+
+def _utmp_is_64(data: bytes, told: list[str]) -> bool:
+    view = memoryview(data)
+    short = sum(1 <= kind <= 9 and 0 <= usec < 1_000_000
+                for kind, usec in UTMP_SHAPE.iter_unpack(view[:len(data) // UTMP_SIZE * UTMP_SIZE]))
+    long = sum(1 <= kind <= 9 and 0 <= usec < 1_000_000 and -1 << 31 <= session < 1 << 31
+               for kind, session, _sec, usec in
+               UTMP64_SHAPE.iter_unpack(view[:len(data) // UTMP64_SIZE * UTMP64_SIZE]))
+    return _layout(len(data), (UTMP_SIZE, short), (UTMP64_SIZE, long), told)
+
+
 def read_utmp(data: bytes, told: list[str] | None = None):
-    """Login records from a utmp, wtmp or btmp file's bytes. All-zero records (unused slots) are skipped; a short
-    trailing record is reported in `told`."""
+    """Login records from a utmp, wtmp or btmp file's bytes, of either size (384 or 400 bytes). All-zero records
+    (unused slots) are skipped; a short trailing record is reported in `told`."""
     told = told if told is not None else []
-    whole, rest = divmod(len(data), UTMP_SIZE)
+    wide = _utmp_is_64(data, told)
+    shape, length = (UTMP64, UTMP64_SIZE) if wide else (UTMP, UTMP_SIZE)
+    if wide:
+        told.append(f"read as {length}-byte records with 64-bit times (glibc on 64-bit ARM, RISC-V and LoongArch)")
+    whole, rest = divmod(len(data), length)
     if rest:
-        told.append(f"the last {rest} bytes are a record cut short (not a multiple of {UTMP_SIZE}); not read")
+        told.append(f"the last {rest} bytes are a record cut short (not a multiple of {length}); not read")
     empty = 0
     for number in range(whole):
-        raw = data[number * UTMP_SIZE:(number + 1) * UTMP_SIZE]
+        raw = data[number * length:(number + 1) * length]
         if not any(raw):
             empty += 1
             continue
-        (ut_type, pid, line, ut_id, user, host, termination, status, session, sec, usec, addr) = UTMP.unpack(raw)
+        (ut_type, pid, line, ut_id, user, host, termination, status, session, sec, usec, addr) = shape.unpack(raw)
         note = None
         if ut_type not in UT_TYPES:
             note = f"unknown record type {ut_type}: not a glibc utmp record of this layout"
         if not 0 <= usec < 1_000_000:
             note = ", ".join(filter(None, [note, f"microseconds out of range ({usec})"]))
             usec = 0
+        if not wide:
+            sec &= 0xFFFFFFFF       # 32 bits, counted from 1970 to 2106 (glibc 2.40 made the field unsigned)
         yield Login(record=number, type=UT_TYPES.get(ut_type, str(ut_type)),
-                    time_ns=(sec & 0xFFFFFFFF) * 1_000_000_000 + usec * 1000 if sec or usec else None,
+                    time_ns=sec * 1_000_000_000 + usec * 1000 if sec or usec else None,
                     user=_text(user), line=_text(line), id=_text(ut_id), host=_text(host), address=_address(addr),
                     pid=pid, session=session,
                     exit=f"{termination}/{status}" if termination or status else None, note=note)
@@ -97,20 +138,39 @@ def read_utmp(data: bytes, told: list[str] | None = None):
         told.append(f"{empty} empty record(s) (all zeros) skipped")
 
 
+def _lastlog_fits(data: bytes, shape: struct.Struct) -> int:
+    """How many records make sense read so: a time from 1901 to 2106, and nothing after the NUL that ends each text."""
+    zeros, fits = bytes(shape.size), 0
+    for at in range(0, len(data) - shape.size + 1, shape.size):
+        raw = data[at:at + shape.size]
+        if raw != zeros:
+            sec, line, host = shape.unpack(raw)
+            fits += sec != 0 and -1 << 31 <= sec < 1 << 32 and not any(
+                text.partition(b"\0")[2].strip(b"\0") for text in (line, host))
+    return fits
+
+
 def read_lastlog(data: bytes, told: list[str] | None = None):
-    """Each account's last login from a lastlog file's bytes: the record's index is the uid; zero records (accounts
+    """Each account's last login from a lastlog file's bytes, of either record size (292 or 296 bytes): the record's index is the uid; zero records (accounts
     that never logged in, and the holes of the sparse file) are skipped."""
     told = told if told is not None else []
-    whole, rest = divmod(len(data), LASTLOG_SIZE)
+    wide = _layout(len(data), (LASTLOG_SIZE, _lastlog_fits(data, LASTLOG)),
+                   (LASTLOG64_SIZE, _lastlog_fits(data, LASTLOG64)), told)
+    shape, length = (LASTLOG64, LASTLOG64_SIZE) if wide else (LASTLOG, LASTLOG_SIZE)
+    if wide:
+        told.append(f"read as {length}-byte records with 64-bit times (glibc on 64-bit ARM, RISC-V and LoongArch)")
+    whole, rest = divmod(len(data), length)
     if rest:
-        told.append(f"the last {rest} bytes are a record cut short (not a multiple of {LASTLOG_SIZE}); not read")
+        told.append(f"the last {rest} bytes are a record cut short (not a multiple of {length}); not read")
     for uid in range(whole):
-        raw = data[uid * LASTLOG_SIZE:(uid + 1) * LASTLOG_SIZE]
+        raw = data[uid * length:(uid + 1) * length]
         if not any(raw):
             continue
-        sec, line, host = LASTLOG.unpack(raw)
+        sec, line, host = shape.unpack(raw)
+        if not wide:
+            sec &= 0xFFFFFFFF
         yield Login(record=uid, type="LASTLOG", uid=uid,
-                    time_ns=(sec & 0xFFFFFFFF) * 1_000_000_000 if sec else None, line=_text(line), host=_text(host))
+                    time_ns=sec * 1_000_000_000 if sec else None, line=_text(line), host=_text(host))
 
 
 def read_lastlog2(data: bytes, told: list[str] | None = None):

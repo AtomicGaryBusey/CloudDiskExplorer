@@ -806,6 +806,29 @@ def test_an_apache_error_lines_client_is_its_remote_host():
     assert [ln.fields.get("address") for ln in lines] == ["10.0.0.5", "10.0.0.6", None, None]
 
 
+def test_a_boot_at_a_time_no_clock_holds_does_not_stop_the_logs(tmp_path, monkeypatch):
+    """A 64-bit ARM wtmp keeps 64-bit times: a forged one past year 9999 raised OverflowError before any line."""
+    from cdexp import timezone
+
+    contents = {"/var/log/syslog": b"Oct  5 11:00:10 web cron[1]: x\n",
+                "/var/log/wtmp": linuxlogs.UTMP64.pack(2, 0, b"~", b"~~", b"reboot", b"6.8", 0, 0, 0, 2 ** 62, 0, b"")}
+    rows = [("/", None, "", "dir", 0, 1, 0), ("/var", "/", "var", "dir", 0, 2, 0),
+            ("/var/log", "/var", "log", "dir", 0, 3, 0)]
+    rows += [(p, "/var/log", p.rpartition("/")[2], "file", len(c), 10 + i, 0) for i, (p, c) in
+             enumerate(contents.items())]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix.db.execute("UPDATE entries SET mtime = ?", (1570273200 * 1_000_000_000,))
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    monkeypatch.setattr(timezone, "unix", lambda *a: {"name": "UTC"})
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert [r["time"][:19] for r in result.rows] == ["2019-10-05T11:00:10"]
+
+
 def test_one_address_across_the_logs_in_time_order(tmp_path, monkeypatch):
     """--address (the MCP server's round r1224): one attacker's events took three jobs and a merge by hand. Lines of
     auth.log and Apache's access log and wtmp's and btmp's records, in time order; a line that only names the address
