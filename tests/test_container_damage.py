@@ -1,6 +1,6 @@
 """Damaged disk image containers: an error or a note, never zeros or another place's bytes read as the disk's. Each
 image is made here (dynamic_vhd and vhdx_image are tests/test_secreview_containers.py's builders) and damaged in the one
-place under test; what qemu-img does with the same damage is given where it was tried (7.2 or later, 2026-12-23)."""
+place under test; what qemu-img does with the same damage is given where it was tried (11.1.3, 2026-12-23)."""
 
 import io
 import plistlib
@@ -66,7 +66,7 @@ def _edited(name) -> bytes:
     elif name == "a partition table":               # the 55 AA of an MBR, and an entry
         image[446:462], image[510:512] = b"\0\0\0\0\x83\0\0\0" + struct.pack("<II", 8, 100), b"\x55\xaa"
     elif name == "header offset":
-        struct.pack_into(">Q", image, 16, 1 << 40)
+        struct.pack_into(">Q", image, 16, 1 << 63)
     elif name == "header signature":
         image[512] ^= 1
         _vhd_checksum(memoryview(image)[512:1536], 36)

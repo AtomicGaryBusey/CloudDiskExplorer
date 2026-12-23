@@ -130,6 +130,9 @@ def test_a_backup_from_an_earlier_partitioning_does_not_replace_what_is_there(tm
     image[512:3 * 512] = bytes(1024)
     assert [v[1:3] for v in _volumes(tmp_path, image)] == [(63 * 512, 1000 * 512)]
     assert _table(tmp_path, image)["scheme"] == "mbr"
+    opened = _open(tmp_path, image)
+    assert gptcheck.check(opened).backup is None
+    opened.close()
     image = _gpt()
     fat = gzip.open(FIXTURES / "floppy-1440.img.gz").read()
     image[:len(fat)] = fat
@@ -275,6 +278,11 @@ def test_check_disk_does_not_claim_the_end_of_a_disk_with_no_backup_there(tmp_pa
     image = _gpt()
     image[-33 * 512:] = b"\x37" + bytes(32 * 512) + b"\x37" * 511
     assert [r[0] for r in _survey(tmp_path, image)] == [len(image) - 33 * 512, len(image) - 512]
+    from cdexp import diskcheck
+
+    opened = _open(tmp_path, image)
+    assert not any(r.kind.startswith("backup GPT") for r in diskcheck.survey(opened)["regions"])
+    opened.close()
 
 
 def test_a_partition_at_an_lba_no_disk_has_does_not_stop_check_disk(tmp_path):
@@ -303,7 +311,8 @@ def test_check_disk_reports_every_entry_the_volume_list_leaves_out(tmp_path):
     listed = [v[:2] for v in _volumes(tmp_path, image)]
     assert len(listed) == 4 and listed[3] == ("3", 5100 * 512)
     image[512 + 40] ^= 1
-    assert [v[:2] for v in _volumes(tmp_path, image)] == listed
+    from_backup = _volumes(tmp_path, image)
+    assert [v[:2] for v in from_backup] == listed and from_backup[3][2] == 0
 
 
 def test_check_disk_reports_a_damaged_copys_entries_that_differ(tmp_path):

@@ -139,12 +139,12 @@ class VhdxDisk(io.RawIOBase):
             entries = -(-blocks // self.chunk_ratio) * (self.chunk_ratio + 1)
         else:                # up to the last payload block
             entries = blocks + (blocks - 1) // self.chunk_ratio
-        length = entries * 8
-        if bat_length < length:         # the blocks past it would read as zeros
-            raise VhdxError(f"the BAT region is {bat_length} bytes, and a disk of {self.size} bytes needs {length}")
+        length = min(bat_length, entries * 8)
         fh.seek(0, io.SEEK_END)
         if bat_offset + length > fh.tell():
             raise VhdxError(f"the BAT ({length} bytes at byte {bat_offset}) runs past the end of the file")
+        if bat_length < entries * 8:    # the blocks past it would read as zeros
+            raise VhdxError(f"the BAT region is {bat_length} bytes, and a disk of {self.size} bytes needs {entries * 8}")
         self.bat = array("Q", self.overlay.read_at(bat_offset, length // 8 * 8))   # 8 bytes an entry, not an int
         if sys.byteorder == "big":
             self.bat.byteswap()
