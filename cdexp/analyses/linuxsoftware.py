@@ -114,11 +114,18 @@ def run_packages(session, opts, log) -> Result:
                 data = _ops._read_capped(session, row, packages.MAX_LOG)
                 if name == "status":
                     was = bool(row["deleted"])          # a deleted status: what it said, never what is installed now
+                    updates = [] if was else packages.dpkg_updates(session.volume, session.disk, index, problems)
+                    if updates:
+                        problems.append(f"{packages.UPDATES}: {len(updates)} change(s) an interrupted dpkg left, read "
+                                        f"over status as dpkg reads them; their rows name the file")
                     found = ({"action": ("installed when this deleted status was written" if was else "installed now")
                               if packages.is_installed(status) else f"listed ({status})",
                               "package": pkg, "arch": arch, "version": version, "status": status,
-                              **({"note": "from a deleted dpkg status (no live one is on the volume)"} if was else {})}
-                             for pkg, arch, version, status in packages.dpkg_status(data.decode("utf-8", "replace")))
+                              **({"note": "from a deleted dpkg status (no live one is on the volume)"} if was else {}),
+                              **({"source": update, "note": "from dpkg's journal: dpkg was interrupted before it put "
+                                                            f"this in status, which says {before}"} if update else {})}
+                             for pkg, arch, version, status, update, before in
+                             packages.dpkg_database(data.decode("utf-8", "replace"), updates))
                 elif name == "rpmdb.sqlite":
                     found = packages.rpm_sqlite(data, problems)
                 elif name.startswith("dpkg.log"):
@@ -166,7 +173,7 @@ def run_packages(session, opts, log) -> Result:
                     now = (True if name == "rpmdb.sqlite" or path.endswith("/rpm/Packages") else
                            packages.is_installed(packages.state_of(in_status.get(pkg, {}), item.get("arch")))
                            if live_dpkg and pkg else None)
-                    yield {"source": path, "time": packages.utc_text(item.get("time")),
+                    yield {"source": item.get("source") or path, "time": packages.utc_text(item.get("time")),
                            "time_local": item.get("time_local"), "action": item.get("action"),
                            "package": pkg, "arch": item.get("arch"), "version": item.get("version"),
                            "old_version": item.get("old_version"), "status": item.get("status"),

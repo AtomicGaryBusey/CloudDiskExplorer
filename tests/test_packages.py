@@ -293,3 +293,48 @@ def test_each_architecture_of_a_package_has_its_own_state(tmp_path, monkeypatch)
     from cdexp import webapps
     found, _notes = webapps.find(session.volume, None, session.index)
     assert [r["application"] for r in found] == ["nginx"]
+
+
+def _stanza(name, status="install ok installed", arch="amd64", version="1", more=""):
+    return f"Package: {name}\nStatus: {status}\nArchitecture: {arch}\nVersion: {version}\n{more}\n"
+
+
+def test_what_an_interrupted_dpkg_left_in_its_journal(tmp_path, monkeypatch):
+    """/var/lib/dpkg/updates holds each change until dpkg merges them into status: status alone gave the state before
+    the interrupted run. dpkg-query 1.22.6 reads these files as asserted here."""
+    same = "Multi-Arch: same\n"
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": (_stanza("nginx") + _stanza("m", more=same) + _stanza("cross")
+                                 + _stanza("still")).encode(),
+        "/var/lib/dpkg/updates/0000": _stanza("nginx", "install ok half-installed", version="2").encode(),
+        "/var/lib/dpkg/updates/0001": _stanza("nginx", "deinstall ok config-files", version="2").encode(),
+        "/var/lib/dpkg/updates/0002": _stanza("m", arch="i386", more=same).encode(),
+        "/var/lib/dpkg/updates/0003": _stanza("cross", arch="i386", version="3").encode(),
+        "/var/lib/dpkg/updates/0004": _stanza("apache2").encode(),
+        "/var/lib/dpkg/updates/tmp.i": _stanza("unfinished").encode()})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["package"], r["arch"], r["version"], r["status"], r["source"].rpartition("/")[2]) for r in rows] == [
+        ("nginx", "amd64", "2", "deinstall ok config-files", "0001"), ("m", "amd64", "1", "install ok installed", "status"),
+        ("m", "i386", "1", "install ok installed", "0002"), ("cross", "i386", "3", "install ok installed", "0003"),
+        ("still", "amd64", "1", "install ok installed", "status"),
+        ("apache2", "amd64", "1", "install ok installed", "0004")]
+    assert rows[0]["installed_now"] is False and rows[0]["note"].endswith(
+        "which says install ok installed, version 1"), rows[0]["note"]
+    assert rows[-1]["note"].endswith("which says nothing of it") and rows[1]["note"] is None
+    assert any("5 change(s) an interrupted dpkg left" in n for n in result.notes)
+    from cdexp import webapps
+    found, _notes = webapps.find(session.volume, None, session.index)
+    assert [r["application"] for r in found] == ["apache2"]
+
+
+def test_hostile_journal_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(packages, "MAX_UPDATE", 100)
+    monkeypatch.setattr(packages, "MAX_UPDATES", 3)
+    contents = {"/var/lib/dpkg/status": _stanza("a").encode(), "/var/lib/dpkg/updates/0000": b"\xff\0" * 20,
+                "/var/lib/dpkg/updates/0001": b"P" * 101, "/var/lib/dpkg/updates/0002": b"Package: b\nStatus",
+                "/var/lib/dpkg/updates/0003": _stanza("c").encode()}
+    result = ops.run_packages(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(), lambda m: None)
+    assert [(r["package"], r["action"]) for r in result.rows] == [("a", "installed now"), ("b", "listed (None)")]
+    assert any("0001: not read: 101 bytes" in n for n in result.notes)
+    assert any("4 files; the first 3 read" in n for n in result.notes)

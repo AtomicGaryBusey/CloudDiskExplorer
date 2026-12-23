@@ -1,7 +1,7 @@
 """Linux packages: what is installed, and when each was installed, upgraded or removed.
 
-- Debian and Ubuntu: /var/lib/dpkg/status (each package's stanza: Package, Status, Version, Architecture), what is
-  installed now; /var/log/dpkg.log and its rotated copies (a line per action: "2016-05-04 17:44:59 install
+- Debian and Ubuntu: /var/lib/dpkg/status (each package's stanza: Package, Status, Version, Architecture) and
+  the changes in /var/lib/dpkg/updates an interrupted dpkg left, what is installed now; /var/log/dpkg.log and its rotated copies (a line per action: "2016-05-04 17:44:59 install
   eggdrop:i386 <none> 1.6.19-1.2ubuntu7", in the system's local time); /var/log/apt/history.log and its rotated copies
   (a block per apt run: Start-Date, Commandline, Requested-By, then Install, Upgrade, Remove, Purge lists).
 - Red Hat and its kind: /var/lib/rpm/rpmdb.sqlite (RHEL 9, Fedora 33 on): each package's header, read for its name,
@@ -22,6 +22,9 @@ from . import seeking
 
 MAX_LOG = 256 << 20
 MAX_ROWS = 2_000_000
+UPDATES = "/var/lib/dpkg/updates"
+MAX_UPDATES = 2000              # dpkg merges its journal after 250 files
+MAX_UPDATE = 1 << 20            # one package's stanza
 MAX_HEADER_ENTRIES = 4096
 # Tokens that cannot overlap (a package name holds no ":", spaces or brackets), so a line that does not match
 # fails at once instead of backtracking; and no line longer than MAX_LINE is matched at all
@@ -81,6 +84,63 @@ def dpkg_status(text: str):
             status = fields.get("status")
             yield (fields["package"], fields.get("architecture"), fields.get("version"),
                    " ".join(status.split()) if status is not None else None)
+
+
+def dpkg_updates(volume, disk, index, notes: list) -> list[tuple[str, str]]:
+    """(path, text) of dpkg's journal, /var/lib/dpkg/updates, in its order. dpkg writes each change of a package
+    there (a file of one stanza, named by a number) and merges them into status as it ends; interrupted, it leaves
+    them, and dpkg and dpkg-query read them over status."""
+    from . import files
+
+    rows = sorted((row for row in index.children(UPDATES, include_deleted=False)
+                   if row["kind"] == "file" and re.fullmatch("[0-9]{1,16}", row["name"])), key=lambda r: r["name"])
+    if len(rows) > MAX_UPDATES:
+        notes.append(f"{UPDATES}: {len(rows)} files; the first {MAX_UPDATES} read")
+    found = []
+    for row in rows[:MAX_UPDATES]:
+        try:
+            if (row["size"] or 0) > MAX_UPDATE:
+                raise ValueError(f"{row['size']} bytes, larger than {MAX_UPDATE}")
+            data = b"".join(files.stream(volume, disk, row))[:MAX_UPDATE]
+            found.append((row["path"], data.decode("utf-8", "replace")))
+        except Exception as exc:
+            notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
+    return found
+
+
+def dpkg_database(text: str, updates=()):
+    """(package, architecture, version, status, journal file, what status said) of each package: status's stanzas,
+    with those of dpkg_updates over them. A package's stanza replaces its earlier one, also one of another
+    architecture unless both are Multi-Arch: same, the only ones dpkg installs side by side. The last two are None
+    where the journal has nothing on it."""
+    if not updates:
+        yield from ((*fields, None, None) for fields in dpkg_status(text))
+        return
+    held: dict = {}             # package -> {architecture: (version, status, Multi-Arch, journal file, said)}
+
+    def put(text, path):
+        for fields in dpkg_stanzas(text):
+            if not fields.get("package"):
+                continue
+            arches, arch = held.setdefault(fields["package"], {}), fields.get("architecture")
+            same = (fields.get("multi-arch") or "").lower() == "same"
+            before = None
+            if path is not None:
+                gone = [a for a, old in arches.items() if a == arch or not (same and old[2])]
+                for a in gone:
+                    version, status, _, earlier, said = arches.pop(a)
+                    before = said if earlier else f"{status}, version {version}"
+                before = before or "nothing of it"
+            status = fields.get("status")
+            arches[arch] = (fields.get("version"), " ".join(status.split()) if status is not None else None, same,
+                            path, before)
+
+    put(text, None)
+    for path, update in updates:
+        put(update, path)
+    for package, arches in held.items():
+        for arch, (version, status, _, path, before) in arches.items():
+            yield package, arch, version, status, path, before
 
 
 def is_installed(status: str | None) -> bool:

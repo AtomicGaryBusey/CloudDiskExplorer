@@ -416,6 +416,12 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
                         f"begins a request's path)" + (f"; {other} request(s) under no row's URL" if other else ""))
 
 
+def _dpkg_rows(reader: Reader, text: str):
+    updates = packages.dpkg_updates(reader.volume, reader.disk, reader.index, reader.notes)
+    return ((name, arch, version, status) for name, arch, version, status, _, _ in
+            packages.dpkg_database(text, updates))
+
+
 def _dpkg(reader: Reader) -> dict:
     """package -> (Status, Version) from dpkg's status, {} where there is none."""
     row = reader.live("/var/lib/dpkg/status")
@@ -430,7 +436,7 @@ def _dpkg(reader: Reader) -> dict:
         reader.notes.append(f"/var/lib/dpkg/status: not read: {str(exc)[:200]}")
         return {}
     found: dict = {}
-    for name, _, version, status in packages.dpkg_status(text):
+    for name, _, version, status in _dpkg_rows(reader, text):
         # one instance per architecture: a removed one never hides the installed one
         if name not in found or not packages.is_installed(found[name][0]):
             found[name] = (status or "", version)

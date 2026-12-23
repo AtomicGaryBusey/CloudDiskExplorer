@@ -3385,7 +3385,8 @@ One row per record: `source`, `time` (UTC), `time_local`, `action`, `package`, `
 `status`, `installed_now` (whether dpkg's status has that package, of that architecture, installed; an "all"
 package apt logs under the system's own architecture is found too), `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
 the installer's own, empty where no command line was recorded), `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
-now`, a package with triggers still to run too, or `listed (deinstall ok config-files)` and the like); from `/var/log/dpkg.log` and its rotated and `.gz`
+now`, a package with triggers still to run too, or `listed (deinstall ok config-files)` and the like), with the changes an interrupted dpkg left
+in `/var/lib/dpkg/updates` read over it, as dpkg does (`source` names the file, `note` what status says); from `/var/log/dpkg.log` and its rotated and `.gz`
 copies, each `install`, `upgrade`, `remove` and `purge`; from `/var/log/apt/history.log` and its copies, each package
 of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic`; from
 `/var/lib/rpm/rpmdb.sqlite` (RHEL 9, Fedora 33 and later), each package's header: name, version and release,
