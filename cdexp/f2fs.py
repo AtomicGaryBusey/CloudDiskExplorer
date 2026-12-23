@@ -59,6 +59,8 @@ INLINE_XATTR, INLINE_DATA, INLINE_DENTRY, EXTRA_ATTR = 0x01, 0x02, 0x04, 0x20
 FEATURE_ENCRYPT, FEATURE_EXTRA_ATTR, FEATURE_FLEXIBLE_INLINE_XATTR = 0x1, 0x8, 0x40
 FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
 CP_COMPACT_SUM, CP_LARGE_NAT_BITMAP = 0x4, 0x400
+SUM_SIZE, SUM_FOOTER, SUM_JOURNAL = 7, 5, 507      # a segment summary's entry, its footer and its journal
+SUM_KEPT = 64                               # segment summaries kept in memory
 FADVISE_ENCRYPT = 0x04
 DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
 NOKEY_BYTES = 149                           # fscrypt_nokey_name: the encrypted name's bytes kept whole, up to this
@@ -151,6 +153,8 @@ class F2fsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self._nodes_read = 0
+        self._places: list | None = None        # while a deleted file is mapped: (node ID, its addresses) of each node used
+        self._summaries: dict[int, bytes] = {}
         self._checkpoint()
         self.root_entry = Entry("/", "", "dir", 0, sb["root_ino"])
         features = sb["feature"]
@@ -220,6 +224,58 @@ class F2fsFS:
         for i in range(min(count, (507 - 2) // 13)):
             nid, _version, _ino, address = struct.unpack_from("<IBII", summary, at + 2 + 13 * i)
             self.nat_journal[nid] = address
+        # The current segments: where each is written up to, and the data ones' summaries, which the pack holds (the
+        # summary area has a segment's from the last time it was full)
+        raw = self.block(self.cp["start"])
+        segments = struct.unpack_from("<3I", raw, 36) + struct.unpack_from("<3I", raw, 84)
+        ends = struct.unpack_from("<3H", raw, 68) + struct.unpack_from("<3H", raw, 116)
+        reused = [raw[176 + i] == 1 for i in (0, 1, 2, 8, 9, 10)]       # SSR: written in the holes of a full segment
+        self.current_segments = {segment: self.blocks_per_seg if ssr else min(end, self.blocks_per_seg)
+                                 for segment, end, ssr in zip(segments, ends, reused)}
+        self.current_nodes = set(segments[:3])
+        self.current_summaries: dict[int, bytes] = {}
+        block, at = self.cp["start"] + self.cp["start_sum"], 2 * SUM_JOURNAL
+        try:
+            for i, segment in enumerate(segments[3:]):
+                if not self.cp["flags"] & CP_COMPACT_SUM:
+                    self.current_summaries[segment] = self.block(block + i)[:SUM_SIZE * self.blocks_per_seg]
+                    continue
+                out = bytearray()
+                for _ in range(self.current_segments[segment]):
+                    if at + SUM_SIZE > BLOCK - SUM_FOOTER:
+                        block, at = block + 1, 0
+                        summary = self.block(block)
+                    out += summary[at:at + SUM_SIZE]
+                    at += SUM_SIZE
+                self.current_summaries[segment] = bytes(out)
+        except F2fsError as exc:
+            self.problems.append(f"the checkpoint's segment summaries not read ({exc})")
+
+    def block_owner(self, number: int) -> tuple[int, int] | str | None:
+        """What a main-area block was last written as, by its segment's summary: (node ID, index of the address in that
+        node) of data, "node" for a node block, None where the summary does not say."""
+        segment, index = divmod(number - self.sb["main_blkaddr"], self.blocks_per_seg)
+        if not 0 <= segment < self.sb["segment_count_main"]:
+            return None
+        if index < self.current_segments.get(segment, 0):
+            if segment in self.current_nodes:
+                return "node"
+            raw = self.current_summaries.get(segment, b"")
+        else:
+            if segment not in self._summaries:
+                if len(self._summaries) >= SUM_KEPT:
+                    del self._summaries[next(iter(self._summaries))]
+                try:
+                    self._summaries[segment] = self.block(self.sb["ssa_blkaddr"] + segment)
+                except F2fsError:
+                    self._summaries[segment] = b""
+            raw = self._summaries[segment]
+            if raw and raw[BLOCK - SUM_FOOTER] == 1:            # SUM_TYPE_NODE
+                return "node"
+        if len(raw) < SUM_SIZE * (index + 1):
+            return None
+        nid, _version, offset = struct.unpack_from("<IBH", raw, SUM_SIZE * index)
+        return (nid, offset) if nid else None
 
     def node_address(self, nid: int) -> int:
         if nid in self.nat_journal:
@@ -297,7 +353,10 @@ class F2fsFS:
         only for a hole (address 0), so a missing node is one step however much of the file it would have held."""
         raw = ino["raw"]
         here = min(count, ino["addrs"])
-        yield from ((a, 1) for a in struct.unpack_from(f"<{here}I", raw, ino["first"]))
+        own = struct.unpack_from(f"<{here}I", raw, ino["first"])
+        if self._places is not None:
+            self._places.append((ino["nid"], own))
+        yield from ((a, 1) for a in own)
         left = count - here
         nids = struct.unpack_from("<5I", raw, I_NID)
         seen: set[int] = set()      # each node once in a file's tree: so the work is the nodes there are, at most
@@ -325,6 +384,8 @@ class F2fsFS:
             return
         entries = struct.unpack_from(f"<{ADDRS_PER_BLOCK}I", raw, 0)
         if depth == 0:
+            if self._places is not None:
+                self._places.append((nid, entries[:count]))
             yield from ((a, 1) for a in entries[:count])
             return
         span = ADDRS_PER_BLOCK ** depth
@@ -691,9 +752,12 @@ class F2fsFS:
 
     def history_pieces(self, found: dict) -> tuple[list, list[str]]:
         """A found copy's data: its inline bytes, or the blocks its own addresses name, with the nodes that still
-        belong to it (a deleted file's nodes are usually freed: their part of the data is unknown)."""
+        belong to it (a deleted file's nodes are usually freed: their part of the data is unknown). found["others"] is
+        then what block_owner gives of the first of those blocks that was written again as something else, or None."""
         ino_info = found["inode"]
         kept, self.problems = self.problems, []
+        self._places = []
+        found["others"] = None
         try:
             size = ino_info["size"] if statmod.S_ISREG(ino_info["mode"]) or statmod.S_ISLNK(ino_info["mode"]) else 0
             return self._pieces(found["nid"], size, ino_info), self.problems
@@ -701,6 +765,31 @@ class F2fsFS:
             return [], self.problems + [str(exc)]
         finally:
             self.problems = kept
+            places, self._places = self._places, None
+            found["others"] = next((owner for nid, addresses in places for i, address in enumerate(addresses)
+                                    if address not in (NULL_ADDR, NEW_ADDR, COMPRESS_ADDR)
+                                    and (owner := self.block_owner(address)) not in (None, (nid, i))), None)
+
+    def later_with_its_number(self, found: list[dict]) -> dict[tuple[int, int], dict]:
+        """(node ID, generation) of each found file whose own blocks (those its inode names) a later found file with the
+        same node ID names too -> that file: the segment summaries, which know node IDs only, cannot tell the two apart."""
+        by_nid: dict[int, list[dict]] = {}
+        for item in found:
+            by_nid.setdefault(item["nid"], []).append(item)
+        out = {}
+        for items in by_nid.values():
+            taken: dict[int, dict] = {}
+            for item in sorted(items, key=lambda f: -(f["cp_version"] & 0xFFFFFFFF)) if len(items) > 1 else ():
+                ino_info = item["inode"]
+                if ino_info["inline"] & INLINE_DATA or not statmod.S_ISREG(ino_info["mode"]):
+                    continue
+                held = struct.unpack_from(f"<{ino_info['addrs']}I", ino_info["raw"], ino_info["first"])
+                for address in held:
+                    if address in (NULL_ADDR, NEW_ADDR, COMPRESS_ADDR):
+                        continue
+                    if taken.setdefault(address, item)["inode"]["generation"] != ino_info["generation"]:
+                        out[item["nid"], ino_info["generation"]] = taken[address]
+        return out
 
     def read_pieces(self, pieces, size: int, chunk: int = 1 << 20):
         """The bytes of `pieces` (from _pieces or history_pieces), holes as zeros, in chunks."""

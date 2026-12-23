@@ -1,6 +1,6 @@
 """Small file systems made step by step, each for faults found with the random ones: `fixtures.py` makes
-tests/fixtures/kernel-*.img.xz from them, for tests that need no VM. A recipe is (file system, MB, mkfs command, steps);
-the steps get the mounted root and `remount()`."""
+tests/fixtures/kernel-*.img.xz from them, for tests that need no VM. A recipe is (file system, MB, mkfs command, steps,
+mount options if any); the steps get the mounted root and `remount()`."""
 
 from __future__ import annotations
 
@@ -249,6 +249,44 @@ def btrfs(root, remount):
     subprocess.run(["btrfs", "subvolume", "sync", root], check=True, stdout=subprocess.DEVNULL)
 
 
+def remove(root, *names):
+    for name in names:
+        os.unlink(f"{root}/{name}")
+    os.sync()
+
+
+def reiserfs_reused(root, remount):
+    write(root + "/a1", b"A" * 12_288)
+    write(root + "/a2", b"C" * 40_960)
+    os.sync()
+    remove(root, "a1", "a2")
+    write(root + "/b", b"B" * 53_248)       # in the blocks of both
+    os.sync()
+    remove(root, "b")
+
+
+def f2fs_reused(root, remount):
+    for n in range(8):
+        write(f"{root}/old{n}", text(f"old{n}", 1 << 20))
+    os.sync()
+    remove(root, *(f"old{n}" for n in range(8)))
+    for n in range(40):                     # round the volume's log and over the old ones, each deleted again
+        write(f"{root}/new{n}", text(f"new{n}", 1 << 20))
+        os.sync()
+        remove(root, f"new{n}")
+    write(root + "/last", text("last", 300_000))
+    os.sync()
+    remove(root, "last")
+
+
+def f2fs_copies(root, remount):
+    for version in range(1, 9):
+        for name in "abcdefgh":
+            write(f"{root}/{name}", text(f"{name}{version}", 6000 * version))
+        os.sync()
+    remove(root, *"abcdefgh")
+
+
 INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
 RECIPES = {
     "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
@@ -273,5 +311,8 @@ RECIPES = {
                                 "-d", "agcount=1"], xfs_deleted),
     "xfs-grown": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                               "-d", "agcount=1"], lambda root, remount: xfs_deleted(root, remount, grown=True)),
+    "f2fs-reused": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_reused, "nodiscard"),
+    "f2fs-copies": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_copies, "nodiscard"),
+    "reiserfs-reused": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_reused),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }

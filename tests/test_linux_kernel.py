@@ -484,3 +484,80 @@ def test_xfs_deleted_file_longer_than_its_extents_is_said(analysis):
     said = {r["names"]: r["note"] or "" for r in rows}
     assert "gives 50000 bytes, more than these extents reach" in said["/d/grown"]
     assert not any("more than these extents reach" in note for name, note in said.items() if name != "/d/grown")
+
+
+def line(name, size):
+    """What recipes.py's text() writes."""
+    said = f"{name} ".encode()
+    return (said * (size // len(said) + 1))[:size]
+
+
+def test_reiserfs_deleted_says_whose_blocks_were_written_again_by_a_file_deleted_too(analysis):
+    """"b" was written in the blocks of "a2" and deleted: "a2" was given with the bytes of "b" and nothing said."""
+    rows = {r["name"]: r for r in analysis("reiserfs-reused", "reiserfs-deleted")[0]}
+    assert rows["b"]["sha256"] == hashlib.sha256(b"B" * 53_248).hexdigest() and rows["b"]["reused_by"] is None
+    assert rows["a2"]["sha256"] == hashlib.sha256(b"B" * 40_960).hexdigest() and rows["a2"]["live_overlap"] is False
+    assert rows["a2"]["reused_by"] == f"object {rows['b']['object']} (b), deleted too"
+
+
+def test_f2fs_deleted_says_whose_blocks_were_written_again(analysis):
+    """49 files written round a small volume's log, each deleted: 39 were given with the bytes of a later one."""
+    rows = analysis("f2fs-reused", "f2fs-deleted")[0]
+    sizes = {"o": 1 << 20, "n": 1 << 20, "l": 300_000}
+    whole = {r["name"]: r["sha256"] == hashlib.sha256(line(r["name"], sizes[r["name"][0]])).hexdigest() for r in rows}
+    assert len(rows) == 49 and sum(whole.values()) == 10
+    assert whole == {r["name"]: r["reused_by"] is None for r in rows}
+    said = {r["name"]: r["reused_by"] for r in rows}
+    nodes = {r["name"]: r["node_id"] for r in rows}
+    assert said["old2"] == said["new2"] == f"node {nodes['new38']} (new38, deleted too)"
+
+
+def f2fs(name):
+    from cdexp.f2fs import F2fsFS
+
+    data = bytearray(lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes()))
+    return data, F2fsFS(io.BytesIO(data))
+
+
+def test_f2fs_block_owners_from_the_summaries_and_the_checkpoint():
+    data, fs = f2fs("f2fs-reused")
+    found = {f["name"]: f for f in fs.history()}
+    last = found["last"]
+    held = struct.unpack_from("<74I", last["inode"]["raw"], last["inode"]["first"])
+    assert [fs.block_owner(b) for b in held] == [(last["nid"], i) for i in range(74)]
+    assert fs.block_owner(last["block"]) == "node"
+    assert fs.block_owner(0) is None and fs.block_owner(fs.sb["block_count"] + 5) is None
+    # a summary of zeros, or one past the volume's end, says nothing
+    segment = (struct.unpack_from("<I", found["old7"]["inode"]["raw"], found["old7"]["inode"]["first"])[0]
+               - fs.sb["main_blkaddr"]) // 512
+    at = (fs.sb["ssa_blkaddr"] + segment) * 4096
+    data[at:at + 4096] = bytes(4096)
+    _, blank = f2fs("f2fs-reused")
+    blank.fh = io.BytesIO(data)
+    assert blank.block_owner(fs.sb["main_blkaddr"] + segment * 512) is None
+    blank.sb = {**blank.sb, "ssa_blkaddr": fs.sb["block_count"]}
+    blank._summaries.clear()
+    assert blank.block_owner(fs.sb["main_blkaddr"] + segment * 512) is None
+
+
+def test_f2fs_files_that_had_one_inode_number_after_the_other_are_told_apart():
+    """The summaries know node numbers only: blocks that two found files of one number both name are the later one's."""
+    _, fs = f2fs("f2fs-reused")
+    first = next(f for f in fs.history() if f["name"] == "last")
+    second = {**first, "name": "later", "cp_version": first["cp_version"] + 1,
+              "inode": {**first["inode"], "generation": first["inode"]["generation"] + 1}}
+    key = (first["nid"], first["inode"]["generation"])
+    assert fs.later_with_its_number([first, second]) == {key: second}
+    assert fs.later_with_its_number([first]) == {}
+
+
+def test_a_reiserfs_journal_copy_counts_as_a_node_only_when_it_is_one():
+    from cdexp.reiserfs import ReiserFS
+
+    fs = ReiserFS(io.BytesIO(lzma.decompress((FIXTURES / "kernel-reiserfs-reused.img.xz").read_bytes())))
+    fs.history()
+    root = fs.block(fs.sb["root_block"])
+    assert fs._is_node(root) and fs.node_copies and fs.tree_nodes
+    assert not fs._is_node(b"A" * 4096) and not fs._is_node(bytes(4096))
+    assert not fs._is_node(struct.pack("<3H", 2, 3, 0) + bytes(4090))       # children of block 0
+    assert not fs._is_node(struct.pack("<3H", 1, 100, 0) + b"\xff" * 4090)  # items outside it

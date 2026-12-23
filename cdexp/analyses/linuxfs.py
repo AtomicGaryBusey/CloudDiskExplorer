@@ -833,6 +833,47 @@ class _XfsLogClaims:
         return self.left < 0
 
 
+class _BlockClaims(_XfsLogClaims):
+    """The same lookup with plain block numbers: who is given which blocks, and since when."""
+
+    def __init__(self):
+        super().__init__(None)
+
+    def block(self, number: int) -> int:
+        return number
+
+
+def _reiserfs_reused(fs, found: list[dict]) -> tuple[list, bool]:
+    """([what is known to have had some of a deleted object's blocks after it, or None, for each], whether the lookups
+    were all done). The deleted objects are compared with each other and with the tree's nodes, live and as copied:
+    a block one item names and a later copy gives to another was written again (or may have been)."""
+    claims = _BlockClaims()
+    for item in found:
+        for first, count, trans in item["blocks"]:
+            claims.add(trans, item["object"], [(0, first, count, 0)])
+    now = 1 << 33                       # after every transaction: their numbers are 32 bits
+    for trans, number in fs.node_copies:
+        claims.add(trans, "node", [(0, number, 1, 0)])
+    for number in fs.tree_nodes:
+        claims.add(now, "node", [(0, number, 1, 0)])
+    claims.done()
+    names = {item["object"]: item["name"] for item in found}
+    out = []
+    for item in found:
+        said = None
+        for first, count, trans in item["blocks"]:
+            # a copy of the same time counts too: it cannot be told which of the two is right
+            by = claims.reused([(0, first, count, 0)], trans - 1, item["object"])
+            if by is not None:
+                said = ("the file system's own tree" if by == "node" else
+                        f"object {by[0]}/{by[1]}" + (f" ({names[by]})" if names[by] else "") + ", deleted too")
+                if trans < 0:
+                    said += " (before or after: free space does not say)"
+                break
+        out.append(said)
+    return out, not claims.exhausted
+
+
 def _xfs_block_owner(fs, daddr: int) -> int | None:
     """The owner of the v5 directory block now at `daddr` (512-byte units) of the volume, if it is one."""
     try:
@@ -927,11 +968,12 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
     found = fs.history(log)
     hashing = not getattr(opts, "no_hash", False)
     overlaps = _live_overlap(fs.entries())
+    reused, compared = _reiserfs_reused(fs, found)
     result = Result("reiserfs-deleted", [(c, c.replace("_", " ")) for c in REISERFS_DELETED_COLUMNS], [], {})
     budget = {"bytes": _ops.MAX_TOTAL_HASHED}
 
     def rows():
-        for item in found:
+        for item, reused_by in zip(found, reused):
             info = item["stat"]
             mode = info.get("mode")
             kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
@@ -967,8 +1009,8 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                    "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
                    "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "data_map": data_map, "runs_complete": complete,
-                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
-                   "sha256": digest, "found_in": item["found_in"]}
+                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, "reused_by": reused_by,
+                   **kinds, "sha256": digest, "found_in": item["found_in"]}
         result.summary.update(found=len(found), free_space=sum(i["found_in"] == "free space" for i in found))
         result.notes.append(f"{len(found)} file(s) and folder(s) the journal's copies of leaves, or leaves left in "
                             f"free space, hold and the live tree does not (deleted, or made and removed between "
@@ -977,10 +1019,15 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                             f"written over (found_in says which; a free-space find has no transaction, and the "
                             f"journal's copy wins where both hold one). A direct "
                             f"item's bytes are read from that copy; an indirect item's blocks may have "
-                            f"been reused since (live_overlap: a live file holds some now). data_runs are volume "
+                            f"been reused since (live_overlap: a live file holds some now; reused_by: the tree or another "
+                            f"deleted object had some later, so the bytes there are not this file's. A file of "
+                            f"which no copy is left cannot be seen to have had them). data_runs are volume "
                             f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; data_map gives each "
                             f"run's place in the file (FILEOFF@VOLOFF+LEN), and runs_complete is false when part of "
                             f"the file has no run")
+        if not compared:
+            result.notes.append("too many blocks to compare every deleted object's with the others': reused_by may be "
+                                "empty where they were reused")
 
     def as_csv(rows, _summary):
         yield _csv_line(REISERFS_DELETED_COLUMNS)
@@ -1012,6 +1059,21 @@ def run_f2fs_deleted(session, opts, log) -> Result:
     found = fs.history(log, earlier=bool(getattr(opts, "earlier", False)))
     hashing = not getattr(opts, "no_hash", False)
     overlaps = _live_overlap(fs.entries())
+    again = fs.later_with_its_number(found)
+    named = {e.ref: e.path for e in fs.entries()}
+    for item in found:
+        named.setdefault(item["nid"], item["name"] + ", deleted too")
+
+    def reused_by(item) -> str | None:
+        others = item["others"]
+        if others == "node":
+            return "the file system's own nodes"
+        if others is not None and others[0] == item["nid"]:
+            return "another part of this file"
+        if others is not None:
+            return f"node {others[0]}" + (f" ({named[others[0]]})" if others[0] in named else "")
+        later = again.get((item["nid"], item["inode"]["generation"]))
+        return f"node {item['nid']} ({later['name']}, a later file of the same number)" if later else None
     result = Result("f2fs-deleted", [(c, c.replace("_", " ")) for c in F2FS_DELETED_COLUMNS], [], {})
     budget = {"bytes": _ops.MAX_TOTAL_HASHED}
 
@@ -1058,8 +1120,8 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                    "data": data, "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
                    "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "data_map": data_map, "runs_complete": complete,
-                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
-                   "sha256": digest}
+                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None,
+                   "reused_by": reused_by(item) if runs else None, **kinds, "sha256": digest}
         deleted = sum(1 for f in found if f["state"].startswith("deleted"))
         result.summary.update(found=len(found), deleted=deleted)
         result.notes.append(f"{len(found)} file(s) found in older inode copies ({deleted} deleted). F2FS writes "
@@ -1067,7 +1129,9 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                             f"segment, with its own name and folder, until the segment is cleaned. Its data is "
                             f"what that copy names: inline bytes, the inode's own addresses, and nodes still its "
                             f"own; live_overlap says a live file holds some of those blocks now (its data was "
-                            f"written over); data_runs are volume byte OFFSET+LENGTH ranges, read with "
+                            f"written over); reused_by says what the volume's segment summaries give a block of "
+                            f"them to now, also when that was deleted since: the bytes there are not this file's; "
+                            f"data_runs are volume byte OFFSET+LENGTH ranges, read with "
                             f"{rawread.how_to_read()}; data_map gives each run's place in the file "
                             f"(FILEOFF@VOLOFF+LEN), and runs_complete is false when part of the file has no run")
         if unknown:

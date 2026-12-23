@@ -5865,7 +5865,7 @@ ReiserFS's journal logs whole blocks, leaves of the tree among them, so a leaf a
 often still there. This reads the journal's committed transactions (a descriptor and a commit block that agree) and
 lists every file and folder whose stat data a logged leaf holds and the live tree does not, from its newest copy:
 its name and folder from a logged directory entry, its times, and the data its logged items name (a direct item's
-bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`). The journal
+bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`, `reused_by`). The journal
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
 `object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
 `leaf_block` (the block it was a copy of) in place of `state`, `node_id`, `parent_inode`, `copies` and `inode_block`,
@@ -5902,6 +5902,7 @@ node ID is free`, or `deleted: its node ID is another file's now` (a different g
 | `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
 | `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
+| `reused_by` | what else was given some of those blocks later, though it may be deleted too: the bytes there are not this file's. On F2FS it is from the segment summaries, which say what each block was last written as (as of the checkpoint); on ReiserFS from the tree and from the other copies found, so a later file of which no copy is left is not seen. Empty: no reuse is known |
 | `file_type`, `type_mismatch`, `sha256` | from the data as named (no SHA-256 with `--no-hash`) |
 
 On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy). On

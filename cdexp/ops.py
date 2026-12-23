@@ -944,14 +944,14 @@ def shared_clauses(notes: list) -> tuple[list, list]:
 
 F2FS_DELETED_COLUMNS = ["path", "name", "kind", "size", "state", "node_id", "parent_inode", "copies", "inode_block",
                         "modified", "changed", "accessed", "created", "data", "data_runs", "unread_bytes", "data_map",
-                        "runs_complete", "live_overlap",
+                        "runs_complete", "live_overlap", "reused_by",
                         "file_type", "type_mismatch", "sha256"]
 
 
 REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",
                             "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs", "unread_bytes",
-                            "data_map", "runs_complete", "live_overlap", "file_type", "type_mismatch", "sha256",
-                            "found_in"]
+                            "data_map", "runs_complete", "live_overlap", "reused_by", "file_type", "type_mismatch",
+                            "sha256", "found_in"]
 
 
 def _run_columns(pieces, size: int) -> tuple[list[tuple[int, int]], str | None, bool | None]:

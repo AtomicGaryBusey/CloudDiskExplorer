@@ -129,6 +129,7 @@ class ReiserFS:
         self.unreadable: dict[str, str] = {}
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
+        self.tree_nodes: set[int] = set()       # the blocks the live tree's nodes are in, once items() has read it
         self.root_entry = Entry("/", "", "dir", 0, ROOT[0] << 32 | ROOT[1])
 
     def describe(self) -> str:
@@ -156,6 +157,7 @@ class ReiserFS:
             if number in seen or depth > MAX_DEPTH:
                 continue
             seen.add(number)
+            self.tree_nodes = seen
             nodes += 1
             if nodes > MAX_NODES:
                 self.problems.append(f"more than {MAX_NODES} tree nodes: the rest are not read")
@@ -183,6 +185,17 @@ class ReiserFS:
                     self.problems.append(f"more than {MAX_ITEMS} items: the rest are not read")
                     return
                 yield item
+
+    def _is_node(self, raw: bytes) -> bool:
+        """Whether `raw` is a whole tree node: a leaf whose every item is inside it, or an internal node whose every child
+        is a block of the volume. (With data=journal the journal holds copies of file data too.)"""
+        level, nr = struct.unpack_from("<2H", raw, 0)
+        if level == 1:
+            return nr > 0 and sum(1 for _ in self._leaf_items(raw, 0, None)) == nr
+        if not 1 < level <= MAX_DEPTH or not nr or 24 + 16 * nr + 8 * (nr + 1) > len(raw):
+            return False
+        return all(0 < struct.unpack_from("<I", raw, 24 + 16 * nr + 8 * i)[0] < self.sb["block_count"]
+                   for i in range(nr + 1))
 
     def _leaf_items(self, node: bytes, number: int, problems: list | None):
         """(key, v2, entry count or free space, body, volume offset of the body) of each item of leaf `node`, which
@@ -473,7 +486,9 @@ class ReiserFS:
     def history(self, log=lambda m: None) -> list[dict]:
         """Objects whose stat data the journal's copies of leaves, or leaves left in free space, hold and the live
         tree does not: deleted files and folders, each from its newest copy (the journal's before free space's), with
-        the name and folder a directory entry there gave it, and the data its items there name."""
+        the name and folder a directory entry there gave it, and the data its items there name. "blocks": the runs of
+        blocks its indirect items name, (first, count, the item's transaction or -1 for free space). `self.node_copies`
+        is then (transaction or -1, block) of the copies of tree nodes seen: what those blocks held at that time."""
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
         noted, self.problems = self.problems, []        # entries() has said what is wrong in the live tree
@@ -486,12 +501,15 @@ class ReiserFS:
         items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
         leaves = read = 0
         full = False
+        self.node_copies: list[tuple[int, int]] = []
         def sources():                  # the journal's copies first; then leaves left in free space, ranked below
             for trans, real, where, raw in self.journal_copies():
                 yield trans, real, where, raw
             for block, raw in self.free_leaves(log):
                 yield -1, block, None, raw
         for trans, real, where, raw in sources():
+            if len(self.node_copies) < MAX_NODES and self._is_node(raw):
+                self.node_copies.append((trans, real))
             level, nr = struct.unpack_from("<2H", raw, 0)
             if level != 1 or not nr:
                 continue
@@ -534,8 +552,23 @@ class ReiserFS:
                         "journal_block": where, "leaf": real, "name": text, "parent": parent,
                         "found_in": "journal" if where is not None else "free space",
                         "parent_path": parent_entry.path if parent_entry is not None else None,
+                        "blocks": self._blocks_named(items.get(obj, {})),
                         "items": [(o, k, b, w) for o, (_, k, b, w) in items.get(obj, {}).items()]})
         out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -(f["transaction"] or -1)))
+        return out
+
+    def _blocks_named(self, held: dict) -> list[tuple[int, int, int]]:
+        out: list = []
+        for trans, kind, body, _ in held.values():
+            if kind != TYPE_INDIRECT:
+                continue
+            for number, in struct.iter_unpack("<I", body[:len(body) & ~3]):
+                if not 0 < number < self.sb["block_count"]:
+                    continue
+                if out and out[-1][2] == trans and out[-1][0] + out[-1][1] == number:
+                    out[-1] = (out[-1][0], out[-1][1] + 1, trans)
+                else:
+                    out.append((number, 1, trans))
         return out
 
     def open(self, entry: Entry):

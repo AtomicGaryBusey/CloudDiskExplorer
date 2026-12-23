@@ -817,7 +817,7 @@ def run_recipe(case):
     import recipes
 
     fs = filesystems.FILESYSTEMS[case["fs"]]()
-    _, _, command, steps = recipes.RECIPES[case["recipe"]]
+    _, _, command, steps, *more = recipes.RECIPES[case["recipe"]]
     disk = disk_of(case["lun"])
     time.clock_settime(time.CLOCK_REALTIME, 1_790_000_000)
     if fs.module:
@@ -825,7 +825,7 @@ def run_recipe(case):
     run(*command, disk, env=getattr(fs, "environment", None))
     out = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"], "mkfs": [" ".join(command)],
            "ending": "unmounted", "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
-    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], "noatime")
+    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], ",".join(["noatime", *more]))
 
     def remount():
         umount(MNT)
