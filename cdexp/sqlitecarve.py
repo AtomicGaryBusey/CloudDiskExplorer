@@ -44,6 +44,7 @@ MAX_TABLES = 64                 # tables a schema gives that are carved for (the
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
 MAX_HEADER_TRIES = 4_000_000    # tables tried on freeblock headers, per database (DECODE_COST for a full decode)
 DECODE_COST = 16
+MAX_OLDER_DECODES = 400_000     # records tried as rows from before a column was added, per database
 INTERNAL = {"sqlite_sequence": ["name", "seq"], "sqlite_stat1": ["tbl", "idx", "stat"],         # SQLite's own tables
             "sqlite_stat2": ["tbl", "idx", "sampleno", "sample"],
             "sqlite_stat3": ["tbl", "idx", "neq", "nlt", "ndlt", "sample"],
@@ -501,21 +502,30 @@ def _shorter_ones(table: Table) -> list:
     return [_shorter(table, count) for count in range(len(table.columns) - 1, least - 1, -1)]
 
 
-def _older_row(page: bytes, at: int, count: int, tables: list[Table], end: int, own: Table | None, tries: list,
+def _older_row(page: bytes, at: int, count: int, tables: list[Table], end: int, own: Table | None, left: list,
                overflow: bool = False) -> tuple[Table, dict, int, list] | None:
     """The record at `at`, of `count` values, as a row one of `tables` had before columns were added to it: (table,
     values, the offset after it, notes), or None. Where the page is not known to be that table's (`own`), a guess;
-    never a record of the schema (an index's fits a table of a text, a text, a text and a number: autofill)."""
+    never a record of the schema (an index's fits a table of a text, a text, a text and a number: autofill). `left`:
+    [decodes left], this search's own; a table the serial types rule out costs none."""
     if count == len(MASTER.columns) and _plain_schema(_decode(page, at, MASTER, end, overflow)):
         return None
-    for table in tables:
-        if len(table.columns) <= count or (table.alias is not None and table.alias >= count):
-            continue
-        if tries[0] <= 0:
+    serials, cursor = [], at + 1                # a one-byte header length, and as many types as _serial_count found
+    while len(serials) < count and cursor < len(page):
+        try:
+            serial, cursor = varint(page, cursor)
+        except IndexError:
             return None
-        tries[0] -= DECODE_COST
+        serials.append(serial)
+    for table in tables:
+        if len(table.columns) <= count or (table.alias is not None and table.alias >= count) \
+                or "text" not in table.kinds[:count] or not all(map(_allowed, table.kinds, serials)):
+            continue
+        if left[0] <= 0:
+            return None
+        left[0] -= 1
         short = _shorter(table, count)
-        decoded = _decode(page, at, short, end, overflow) if "text" in short.kinds else None
+        decoded = _decode(page, at, short, end, overflow)
         if decoded is None or not _plausible(decoded[0], short):
             continue
         values, notes = _grown(decoded[0], table, decoded[2])
@@ -653,6 +663,8 @@ def _rowid_before(page: bytes, at: int, record_end: int) -> int | None:
 def _serial_count(page: bytes, at: int, widest: int) -> int | None:
     """How many serial types a record header at `at` holds, or None when it is no header (cheap: read once per
     offset, before any table is tried)."""
+    if at >= len(page):
+        return None                             # a crafted cell pointer, its lengths ending at the page's end
     length = page[at]
     if not 2 <= length <= min(127, 1 + 9 * widest) or at + length > len(page):
         return None                             # a one-byte header length: what a record of up to 126 types has
@@ -711,7 +723,7 @@ def _whole_record(page: bytes, at: int, payload: int, end: int, left: list | Non
 
 def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
                  tries: list | None = None, passed_by: list | None = None, schema_page: bool = False,
-                 owner: tuple | None = None, current: bool = True):
+                 owner: tuple | None = None, current: bool = True, older: list | None = None):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
     cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
     other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
@@ -726,6 +738,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         tables = [own] + [t for t in tables if t is not own]
     if tries is None:
         tries = [MAX_HEADER_TRIES]
+    older = [MAX_OLDER_DECODES] if older is None else older
     base = header_offset
     if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
         return
@@ -764,7 +777,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         else:
             # a page no table has now, or an earlier copy: its cells may be older than a column of their table
             count = _serial_count(page, at, MAX_COLUMNS) if (owner is None or not current) and not schema_page else None
-            hit = _older_row(page, at, count, tables, min(len(page), at + local), None, tries, local < payload) \
+            hit = _older_row(page, at, count, tables, min(len(page), at + local), None, older, local < payload) \
                 if count and _record_end(page, at) == at + payload else None
             if hit is None:
                 strangers[pointer] = (at, payload, local, cell_end)
@@ -855,9 +868,9 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         else:
             # a row from before a column was added: of the page's own table, or on a page no table has, of any with
             # more columns. Only a cell whose own lengths agree
-            end = _record_end(page, at) if count and count < widest and tries[0] > 0 else None
+            end = _record_end(page, at) if count and count < widest and older[0] > 0 else None
             rowid = _rowid_before(page, at, end) if end is not None else None
-            hit = _older_row(page, at, count, [own] if own is not None else tables, len(page), own, tries) \
+            hit = _older_row(page, at, count, [own] if own is not None else tables, len(page), own, older) \
                 if rowid is not None else None
             if hit is not None:
                 table, values, _, notes = hit
@@ -1313,14 +1326,14 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     alike: dict = {}                    # tables whose rows look the same: which one a stray row is of is a guess
     for table in ordered:
         alike.setdefault((tuple(table.kinds), table.alias), []).append(table.name)
-    budget, tries = [MAX_CARVED], [MAX_HEADER_TRIES]
+    budget, tries, older = [MAX_CARVED], [MAX_HEADER_TRIES], [MAX_OLDER_DECODES]
     passed_by: list = []
     records: list[Record] = []
     seen, cells, missed = {}, MAX_VALUES, [0]
     for i, (where, number, page) in enumerate(versions):
         found = page_records(page, number, ordered, header_offset=100 if number == 1 else 0, budget=budget, tries=tries,
                              passed_by=passed_by, schema_page=number in schema_leaves, owner=owners.get(number),
-                             current=newest[number] == i)
+                             current=newest[number] == i, older=older)
         if number in index_owners:
             found = itertools.chain(found, index_records(page, index_owners[number], newest[number] == i, missed))
         for values, table, rowid, live, offset, cut in found:
@@ -1361,6 +1374,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if tries[0] <= 0:
         notes.append(f"{name}: free space that looks like freed cells over and over: after {MAX_HEADER_TRIES} tries, deleted "
                      f"records whose own header SQLite wrote over were no longer looked for")
+    if older[0] <= 0:
+        notes.append(f"{name}: after {MAX_OLDER_DECODES} tries, rows with fewer values than their table has columns were no "
+                     f"longer looked for")
     if budget[0] <= 0:
         notes.append(f"{name}: more than {MAX_CARVED >> 20} MiB of free space; the rest was not searched for deleted "
                      f"records")

@@ -1404,3 +1404,45 @@ def test_deleted_rows_of_a_grown_table_are_found_and_few_are_wrong(tmp_path):
         found += len(right)
         wrong += sum(1 for r in gone if (r.values["who"], r.values["n"], r.values["body"]) not in written)
     assert deleted > 1500 and found > 0.95 * deleted and wrong < 0.01 * deleted, (deleted, found, wrong)
+
+
+def test_a_cell_pointer_at_a_pages_end_ends_nothing():
+    """The commit security review of f8629521: a cell whose lengths end at the page's end was read past it."""
+    table = sqlitecarve.Table("t", ["a", "b"], ["text", "text"])
+    whole = bytes((6, 1, 2, 19)) + b"one!"
+    for back in (1, 2, 3):
+        page = _leaf({3000: bytes((10, 1, 3, 19, 21)) + b"onefour", 4096 - back: bytes(back)}, 3000)
+        assert [r[0] for r in sqlitecarve.page_records(page, 5, [table]) if r[3]] == [{"a": "one", "b": "four"}]
+    assert sqlitecarve._serial_count(whole, len(whole), 5) is None
+
+
+def test_the_searches_for_deleted_rows_do_not_starve_each_other(tmp_path, monkeypatch):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, who TEXT, body TEXT)")
+    con.executemany("INSERT INTO t (who, body) VALUES (?, ?)", [(f"who {n}", "words " * 9) for n in range(300)])
+    con.execute("ALTER TABLE t ADD COLUMN later TEXT")
+    con.executemany("INSERT INTO t (who, body, later) VALUES (?, ?, 'x')", [(f"new {n}", "words " * 9) for n in range(300)])
+    con.commit()
+    con.execute("DELETE FROM t")
+    con.commit()
+    con.close()
+
+    def count(notes):
+        _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+        kinds = Counter(r.values["who"][:3] for r in records if r.values.get("who") and r.state == "deleted")
+        return kinds["who"], kinds["new"]
+    who, new = count([])
+    assert who > 200 and new > 200
+    monkeypatch.setattr(sqlitecarve, "MAX_OLDER_DECODES", 5)
+    notes: list = []
+    fewer, same = count(notes)
+    assert fewer < who and same == new and any("after 5 tries, rows with fewer values" in n for n in notes)
+    monkeypatch.undo()
+    # tables the types rule out cost nothing
+    numbers = [sqlitecarve.Table(f"n{n}", ["a", "b", "c"], ["integer", "integer", "integer"]) for n in range(50)]
+    left = [3]
+    row = bytes((3, 19, 21)) + b"onefour"
+    held = sqlitecarve.Table("t", ["a", "b", "c"], ["text", "text", "text"])
+    assert sqlitecarve._older_row(row, 0, 2, [*numbers, held], len(row), held, left)[0] is held and left == [2]
