@@ -7,7 +7,8 @@
   (gzip's CRC-32 and size, bzip2's block and stream CRCs, xz's check of each block). An xz stream made with
   --check=none, or a Zstandard frame without its content checksum, has no check of its data: "unchecked".
 - zip: the member's local header against its central directory entry (a name or size that differs is a sign of an
-  edited archive, or of a reader being shown something else).
+  edited archive, or of a reader being shown something else), and local headers of members the directory does not
+  list.
 - tar keeps no checksum of the data (only of each header, checked when it is listed).
 
 Every member's bytes are read once, so the whole archive is read (and, when remote, downloaded).
@@ -197,3 +198,11 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             notes.append(local)
         row["detail"] = "; ".join(n for n in notes if n)
         yield row
+    if hasattr(fs, "unlisted"):         # zip: members only its local headers know of
+        try:
+            found = fs.unlisted()
+        except ArchiveError as exc:
+            found = [f"not looked through for members its directory does not list: {exc}"]
+        for text in found:
+            yield {"path": "(archive)", "status": "warning", "method": "", "size": None, "stored_crc": "",
+                   "read_crc": "", "detail": text}

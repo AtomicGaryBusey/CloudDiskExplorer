@@ -5210,7 +5210,9 @@ which have no row (an archive's description counts every member).
 
 zip also compares each member's local header (the copy before its data) with its central directory entry: a
 name, method, CRC-32 or size that differs is a `warning`. Archive tools read one or the other, so an edited
-archive can show one name in a listing and extract another. Problems met while listing (a listing that
+archive can show one name in a listing and extract another. A local header whose member the central directory does not
+list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
+the archive are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
 stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
