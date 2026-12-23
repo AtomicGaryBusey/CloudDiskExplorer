@@ -67,14 +67,14 @@ def current(config: Path) -> dict | None:
 
 
 def _save(config: Path, state: dict | None) -> None:
+    from . import private
+
     path = state_file(config)
     if state is None:
         path.unlink(missing_ok=True)
         return
     config.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    private.write_text(path, json.dumps(state, indent=1), restricted=False)
 
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")

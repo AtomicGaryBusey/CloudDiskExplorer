@@ -314,6 +314,15 @@ text) had these already. Left:
   write-ahead log is not applied and shell items give short names for long ones. More fail behind these: 41 of 259 in
   the FAT, APFS, XFS, EWF, AD1 and DMG tests after the first three.
 
+## cdexp processes at the same time (2026-12-22)
+
+- [ ] **The disk list, a change lost:** `add`, `rename` and the like read the whole list, change it and save it, with no
+  lock between. Two at once each save a whole list, and the second drops the first's change. Hold a lock from the
+  read to the save.
+- [ ] **The extent table (`cdexp owner`), built twice at once:** owner.build makes it in one file, `*.partial`, and removes
+  one already there: a second process building the same volume's takes the first's away. Build under a lock; the second
+  waits and uses the first's.
+
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
 - [ ] clock-changes: (done 2026-12-22: `--check-time`, with a field in the GUI's form) which given times a wrong clock

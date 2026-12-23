@@ -13,7 +13,9 @@
   process's own list of pages. On Linux, in a narrow race seen in a stress test (about 1 process in 70 left a page or
   two so). On Windows, the same: one process of
   160 left two pages so. Local images were not
-  affected, nor was a disk only one process read at a time.
+  affected. One cdexp was enough where it read a remote disk and, at the same time, an image inside that disk.
+  This happened in practice: 11 of our own saved caches held 267 blanked pages. Every file hash made from them (63)
+  was right all the same; not every other result was compared.
   Pages are now written under a lock and one map is shared, and a cached page of zeros is believed only if it was
   stored as zeros: older caches are adopted, and theirs are read again, which repairs a blanked page.
   **What to do:** restart every running cdexp (GUI, MCP server) after updating. An index or a result made while two
@@ -26,6 +28,12 @@
 - **Fixed, all platforms:** two processes that opened a disk at the same instant could fail on one temporary file's
   name. While looking for an E01's next segment, that read as "segment 9 is missing"; a failure of this computer's
   cache (a full disk, too) is now said to be one.
+
+### Two cdexp processes saving a setting at once (2026-12-22)
+
+- **Fixed:** the disk list, a saved SAS address, the open case and the time-stamp service were each written through one
+  fixed temporary name, so two cdexp processes saving at the same moment could fail with "No such file or directory".
+  Each save now has a temporary file of its own, removed if the save fails.
 
 ### ext-deleted: the paths deleted more than once (2026-12-22)
 

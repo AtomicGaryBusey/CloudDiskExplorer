@@ -171,11 +171,7 @@ def write_secret(path: Path, value: str) -> None:
     from . import private
 
     private.mkdir(path.parent)
-    tmp = path.with_suffix(".tmp")
-    fd = private.open_fresh(tmp)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(value + "\n")
-    os.replace(tmp, path)
+    private.write_text(path, value + "\n")
 
 
 # -- tenants, storage accounts, containers and blobs (the Explorer tree; `azure tenants`, `azure blobs`) --

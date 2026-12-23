@@ -124,12 +124,7 @@ def check_disk_name(name: str) -> None:
 
 def _save_sources(sources: dict) -> None:
     private.mkdir(CONFIG)
-    path = _sources_file()
-    tmp = path.with_suffix(".tmp")
-    fd = private.open_fresh(tmp)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(sources, f, indent=2)
-    os.replace(tmp, path)
+    private.write_text(_sources_file(), json.dumps(sources, indent=2))
 
 
 def _created_by_us(entry: dict) -> bool:

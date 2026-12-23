@@ -234,13 +234,7 @@ def set_timestamp_service(config: Path, url: str | None) -> None:
         raise SealError("a timestamp service is an https:// (or http://) URL")
     path = Path(config) / SETTINGS
     private.mkdir(Path(config))
-    tmp = path.with_name(SETTINGS + ".new")
-    if os.path.lexists(tmp):
-        os.unlink(tmp)
-    fd = private.open_new(tmp, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"timestamp_service": url} if url else {}, f)
-    os.replace(tmp, path)
+    private.write_text(path, json.dumps({"timestamp_service": url} if url else {}))
 
 
 def timestamp_digest(signatures: dict) -> bytes:

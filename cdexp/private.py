@@ -262,15 +262,39 @@ def open_new(path, flags: int) -> int:
                           "NTFS")
 
 
-def open_fresh(path) -> int:
-    """A private file at `path` made anew for writing, never through a link: whatever is there (a stale copy, or a link
-    planted in its place) is removed first, the link itself and never what it names, and the file is made
-    exclusively (O_EXCL, and O_NOFOLLOW where there is one; CREATE_NEW on Windows, which fails on a reparse point
-    there). A secret's or the disk list's temporary file was opened with O_TRUNC and followed a link (the engineering
-    review's D-309; planting one needs write access to the private config folder)."""
-    if os.path.lexists(path):
-        os.unlink(path)
-    return open_new(path, os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0))
+def write_text(path, text: str, restricted: bool = True) -> None:
+    """`text` as the whole content of the file at `path`, put in place in one step: a reader sees the old file or the
+    new one. The temporary file beside it has a name of its own (one shared name failed when two cdexp processes saved
+    at once: the second took the first's file away), is made anew, never through a link (O_EXCL), and is removed if
+    the write fails. restricted False: a file that is no secret, written on a volume without access lists too."""
+    import secrets
+    import time
+
+    path = Path(path)
+    tmp = path.with_name(f".cdexp-{secrets.token_hex(8)}.tmp")       # not the target's name, which can be 255 long
+    target = path
+    flags = os.O_WRONLY | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    if sys.platform == "win32":
+        tmp, target = _long(tmp), _long(path)
+    fd = open_new(tmp, flags) if restricted else os.open(tmp, flags | os.O_CREAT, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        for attempt in range(50):
+            try:
+                os.replace(tmp, target)
+                break
+            except PermissionError:
+                # Windows refuses while another process has the target open, or replaces it at the same moment
+                if sys.platform != "win32" or attempt == 49:
+                    raise
+                time.sleep(0.02)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def create(path):

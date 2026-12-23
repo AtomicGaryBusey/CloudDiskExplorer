@@ -995,7 +995,8 @@ def test_a_reader_that_does_not_call_the_base_constructor_keeps_its_reads():
 def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_path, monkeypatch):
     """The engineering review's D-309 (2026-12-15): azure.write_secret and cli._save_sources opened their temporary
     file with O_TRUNC, following a link planted in its place: the secret (a SAS URL) or the disk list was written to
-    the link's target. The link is removed, the target untouched, and the temporary file made exclusively."""
+    the link's target. The temporary file is made exclusively, under a name nobody can know beforehand (2026-12-22):
+    a link at the old name is not looked at, and one planted at the new name is refused, never followed."""
     import json
 
     from cdexp import azure, cli
@@ -1009,7 +1010,12 @@ def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_
     portable.symlink(secret.with_suffix(".tmp"), target)
     azure.write_secret(secret, "https://acct.blob.core.windows.net/c/b?sig=SECRET")
     assert target.read_text() == "not to be overwritten" and "SECRET" in secret.read_text()
-    assert not secret.with_suffix(".tmp").exists()
+    with monkeypatch.context() as known:
+        known.setattr("secrets.token_hex", lambda n: "00")
+        portable.symlink(secret.with_name(".cdexp-00.tmp"), target)
+        with pytest.raises(FileExistsError):
+            azure.write_secret(secret, "https://acct.blob.core.windows.net/c/b?sig=OTHER")
+    assert target.read_text() == "not to be overwritten" and "SECRET" in secret.read_text()
 
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     sources = cli._sources_file()
