@@ -20,7 +20,7 @@ import stat
 import struct
 import zlib
 
-from . import ArchiveError, ArchiveFS, Member, dos_time, filetime
+from . import ArchiveError, ArchiveFS, Member, _visible, dos_time, filetime
 from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz, zstd
 
 EOCD = b"PK\x05\x06"
@@ -150,7 +150,7 @@ class ZipFS(ArchiveFS):
             raise ArchiveError("no zip central directory (end record not found): a truncated or damaged zip")
         self.end_offset, record = end
         disk, cd_disk, _, self.count, self.cd_size, cd_offset, comment_length = struct.unpack_from("<HHHHIIH", record, 4)
-        self.comment = record[22:22 + comment_length].decode("cp437") or None
+        self.comment = _name(record[22:22 + comment_length], 0, None)[0] or None
         self.zip64 = False
         full = cd_offset == 0xFFFFFFFF or self.cd_size == 0xFFFFFFFF
         fh.seek(max(0, self.end_offset - 20))
@@ -320,7 +320,7 @@ class ZipFS(ArchiveFS):
             if how:
                 info["note"] = how
             if comment:
-                info["comment"] = comment.decode("utf-8" if flags & 0x800 else "cp437", "replace")
+                info["comment"] = _visible(_name(comment, flags, fields.get(0x6375))[0])
             if flags & 1:
                 strength = ""
                 if method == 99 and 0x9901 in fields and len(fields[0x9901]) >= 7:
@@ -559,6 +559,8 @@ def _ntfs_times(data: bytes):
 
 
 def _name(raw: bytes, flags: int, unicode_extra: bytes | None) -> tuple[str, str | None]:
+    """A name's or a comment's text, and a note on it. `unicode_extra`: its Info-ZIP Unicode field (0x7075, 0x6375),
+    good only while its CRC-32 is that of the bytes it stands for."""
     if unicode_extra and len(unicode_extra) > 5 and unicode_extra[0] == 1:
         import zlib
 
