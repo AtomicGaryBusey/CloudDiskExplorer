@@ -429,7 +429,12 @@ def _dpkg(reader: Reader) -> dict:
     except Exception as exc:
         reader.notes.append(f"/var/lib/dpkg/status: not read: {str(exc)[:200]}")
         return {}
-    return {name: (status or "", version) for name, _, version, status in packages.dpkg_status(text)}
+    found: dict = {}
+    for name, _, version, status in packages.dpkg_status(text):
+        # one instance per architecture: a removed one never hides the installed one
+        if name not in found or not packages.is_installed(found[name][0]):
+            found[name] = (status or "", version)
+    return found
 
 
 def files_time(ns) -> str | None:

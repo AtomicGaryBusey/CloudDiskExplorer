@@ -89,6 +89,18 @@ def is_installed(status: str | None) -> bool:
     return (status or "").rpartition(" ")[2] in ("installed", "triggers-pending", "triggers-awaited")
 
 
+def state_of(states: dict, arch: str | None) -> str | None:
+    """The Status of one package's instance for `arch`, from its {architecture: Status}; None where it has none.
+    Multi-Arch packages have one each (libc6:amd64 and libc6:i386). apt's history names an "all" package by the
+    system's own architecture, and dpkg's old logs name none: for those, the one there is, an installed one first."""
+    for key in (arch, "all", None):
+        if key in states:
+            return states[key]
+    if arch in ("all", None):
+        return next((s for s in states.values() if is_installed(s)), next(iter(states.values()), None))
+    return None
+
+
 def dpkg_log(text: str, zone, notes: set):
     for line in text.splitlines():
         if len(line) > MAX_LINE:

@@ -261,3 +261,35 @@ def test_a_package_with_triggers_to_run_is_installed(tmp_path, monkeypatch):
     from cdexp import webapps
     found, _notes = webapps.find(session.volume, None, session.index)
     assert [(r["application"], r["version"]) for r in found] == [("nginx", "2")]
+
+
+def test_each_architecture_of_a_package_has_its_own_state(tmp_path, monkeypatch):
+    """Multi-Arch packages have one stanza per architecture: the last one's Status was taken for all of them, so with
+    libc6:i386 removed, libc6:amd64 read as not installed now (or the removed one as installed)."""
+    def stanza(name, arch, status):
+        return f"Package: {name}\nStatus: {status}\nArchitecture: {arch}\nVersion: 2\n\n"
+
+    status = (stanza("libc6", "amd64", "install ok installed") + stanza("libc6", "i386", "deinstall ok config-files")
+              + stanza("nginx", "amd64", "install ok installed") + stanza("nginx", "i386", "deinstall ok config-files")
+              + stanza("data", "all", "install ok installed"))
+    log = "".join(f"2026-01-02 03:04:{n:02} {line}\n" for n, line in enumerate((
+        "install libc6:amd64 <none> 2", "install libc6:i386 <none> 2", "install data:all <none> 2",
+        "install gone:all <none> 2", "install zlib:amd64 <none> 2", "install zlib:i386 <none> 2",
+        "remove zlib:i386 2 <none>", "install libc6 <none> 1")))
+    apt = "Start-Date: 2026-01-02  03:04:01\nInstall: data:amd64 (2), gone:amd64 (2)\n"
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": status.encode(), "/etc/timezone": b"UTC\n", "/var/log/dpkg.log": log.encode(),
+        "/var/log/apt/history.log": apt.encode()})
+    rows = list(ops.run_packages(session, types.SimpleNamespace(), lambda m: None).rows)
+    now = {(r["package"], r["arch"], r["installed_now"]) for r in rows if r["source"].startswith("/var/log")}
+    assert now == {("libc6", "amd64", True), ("libc6", "i386", False), ("libc6", None, True), ("data", "all", True),
+                   ("data", "amd64", True), ("gone", "all", False), ("gone", "amd64", False), ("zlib", "amd64", False),
+                   ("zlib", "i386", False)}
+    state = [(r["package"], r["arch"], r["note"].split(" (")[0]) for r in rows if r["action"].startswith("state now")]
+    assert state == [("gone", "all", "the logs' last record of it: install"),
+                     ("libc6", "i386", "the logs' last record of it: install"),
+                     ("zlib", "amd64", "the logs' last record of it: install"),
+                     ("zlib", "i386", "the logs' last record of it: remove")]
+    from cdexp import webapps
+    found, _notes = webapps.find(session.volume, None, session.index)
+    assert [r["application"] for r in found] == ["nginx"]

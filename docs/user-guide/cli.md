@@ -3382,7 +3382,8 @@ cdexp packages [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
 One row per record: `source`, `time` (UTC), `time_local`, `action`, `package`, `arch`, `version`, `old_version`,
-`status`, `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
+`status`, `installed_now` (whether dpkg's status has that package, of that architecture, installed; an "all"
+package apt logs under the system's own architecture is found too), `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
 the installer's own, empty where no command line was recorded), `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
 now`, a package with triggers still to run too, or `listed (deinstall ok config-files)` and the like); from `/var/log/dpkg.log` and its rotated and `.gz`
 copies, each `install`, `upgrade`, `remove` and `purge`; from `/var/log/apt/history.log` and its copies, each package
@@ -3402,7 +3403,7 @@ counts them). On the webserver image the last three, 31 days after the installer
 IRC server and an IRC bot, among 2,066 rows.
 
 **Packages not installed now.** Each package dpkg's log or apt's history shows that dpkg's status does not list as
-installed gets one more row, `source` `(dpkg's status and the logs)`, `action` `state now: ...`: `removed, its
+installed gets one more row for each architecture of it, `source` `(dpkg's status and the logs)`, `action` `state now: ...`: `removed, its
 configuration files kept`, `purged`, or `not in dpkg's status (purged, or its record lost)`, with `time`, `version`
 and `note` from the logs' last record of it (`summary.not_installed_now` counts them). So a package installed and
 later removed reads as such, not as one that was never there.
