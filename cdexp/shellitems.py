@@ -379,6 +379,16 @@ def dos_ns(value: int) -> int | None:
     return calendar.timegm((year, month, day, hour, minute, second)) * 1_000_000_000
 
 
+def ansi(raw: bytes) -> str:
+    """An ANSI string in CODE_PAGE, the five bytes it does not define (0x81, 0x8D, 0x8F, 0x90, 0x9D) as the control
+    characters of the same numbers, as Windows reads them: every byte can be told from the text, so a name written in
+    another code page can be read again in that one."""
+    try:
+        return raw.decode(CODE_PAGE)
+    except UnicodeDecodeError:
+        return "".join(bytes([b]).decode(CODE_PAGE, "ignore") or chr(b) for b in raw)
+
+
 def _wide(fh) -> str:
     """A UTF-16LE string up to its NUL, lone surrogates escaped as the index escapes them (names.py). Raises EOFError
     where it has no NUL."""
@@ -493,7 +503,7 @@ class VOLUME(SHITEM):
         if self.type == 0x2E:
             self.identifier = uuid.UUID(bytes_le=bytes(buf[4:20]))
         else:
-            self.volume_name = self.fh.read(20).split(b"\x00", 1)[0].decode(CODE_PAGE, "replace")
+            self.volume_name = ansi(self.fh.read(20).split(b"\x00", 1)[0])
             if self.size >= 41:
                 self.identifier = uuid.UUID(bytes_le=bytes(buf[25:41]))
 
@@ -515,7 +525,7 @@ class FILE_ENTRY(SHITEM):
             self.primary_name = _wide(self.fh)
             self.is_unicode = True
         else:
-            self.primary_name = c_bag.char[None](self.fh).decode(CODE_PAGE, "replace")
+            self.primary_name = ansi(c_bag.char[None](self.fh))
             self.is_unicode = False
 
     @property
@@ -543,7 +553,7 @@ class NETWORK(SHITEM):
 
     @property
     def name(self) -> str:
-        return self.item.location.decode(CODE_PAGE, "replace")
+        return ansi(self.item.location)
 
 
 class COMPRESSED_FOLDER(SHITEM):
@@ -568,7 +578,7 @@ class URI(SHITEM):
             if self.item.flags & 0x80:
                 self.uri = _wide(self.fh)
             else:
-                self.uri = c_bag.char[None](self.fh).decode(CODE_PAGE, "replace")
+                self.uri = ansi(c_bag.char[None](self.fh))
 
     @property
     def name(self) -> str:
@@ -773,7 +783,7 @@ class UNKNOWN_0x74(SHITEM):
         if self.subitem and self.subitem.type & 0x4:            # UTF-16, where there is no short name
             raw = bytes(self.buf[0x18:0x0C + self.item.subitem_size])      # the file entry's own bytes, no further
             return _wide(io.BytesIO(raw[:len(raw) & ~1] + b"\0\0"))
-        return self.subitem.primary_name.decode(CODE_PAGE, "replace") if self.subitem else "<UNKNOWN_0x74>"
+        return ansi(self.subitem.primary_name) if self.subitem else "<UNKNOWN_0x74>"
 
     @property
     def modification_time(self) -> int | None:

@@ -57,7 +57,6 @@ TRACKER_SIGNATURE = 0xA0000003
 ENVIRONMENT_SIGNATURE = 0xA0000001
 DRIVE_TYPES = {0: "unknown", 1: "no root directory", 2: "removable", 3: "fixed", 4: "remote", 5: "CD-ROM",
                6: "RAM disk"}
-CODE_PAGE = shellitems.CODE_PAGE
 
 # Common AppIDs (the CRC-64 of the application's path or explicit AppUserModelID), from Eric Zimmerman's AppIDs.txt
 # (https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Resources/AppIDs.txt) as dissect.target's
@@ -103,7 +102,7 @@ def filetime_ns(value: int) -> int | None:
 
 
 def _ansi(raw: bytes) -> str:
-    return raw.split(b"\0", 1)[0].decode(CODE_PAGE, "replace")
+    return shellitems.ansi(raw.split(b"\0", 1)[0])
 
 
 def _wide(raw: bytes) -> str:
@@ -308,7 +307,7 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int | None
         if end > len(data):
             link.problems.append(f"the file ends in its {name} ({len(raw) // width} of {chars} characters)")
         # UTF-16LE whatever its first character is: the format has no byte order mark
-        setattr(link, attr, decode_utf16(raw[:len(raw) & ~1]) if width == 2 else raw.decode(CODE_PAGE, "replace"))
+        setattr(link, attr, decode_utf16(raw[:len(raw) & ~1]) if width == 2 else shellitems.ansi(raw))
         if end > len(data):
             return None
         at = end

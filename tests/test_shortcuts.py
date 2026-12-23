@@ -145,6 +145,19 @@ def test_an_ansi_name_is_read_in_windows_1252():
         assert item.name.rstrip("\0") == name and item.problem is None
 
 
+def test_an_ansi_name_in_another_code_page_keeps_its_bytes():
+    """Five bytes Windows-1252 does not define each became U+FFFD, so a Japanese name's own bytes were lost.
+    MultiByteToWideChar gives them as U+0081 and so on."""
+    name = "メモ帳ソ".encode("cp932")
+    assert b"\x81" in name
+    entry = b"\x32\0" + struct.pack("<IIH", 0, 0, 0x10) + name + b"\0\0"
+    (item,) = shellitems.parse_shell_item_list(_item(entry))
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(name)) + name, 0x4))
+    every = shellitems.ansi(bytes(range(256)))
+    assert len(set(every)) == 256 and "\ufffd" not in every and every[0x81] == "\x81" and every[0x80] == "€"
+    assert item.name == link.description == "".join(every[b] for b in name)
+
+
 @pytest.mark.parametrize("kind", [0xB1, 0xB2, 0xB5, 0xB6])
 def test_a_file_entry_with_a_clsid_is_one_whatever_else_it_is(kind):
     name = "漢x".encode("utf-16-le") + b"\0\0" if kind & 4 else b"KX~1\0\0"

@@ -3734,7 +3734,9 @@ recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, 
   made in Recent.
 - `OpenSavePidlMRU` (`OpenSaveMRU` on Windows XP): the files chosen in Open and Save dialogs, per extension, as
   paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`
-  (Windows XP's `LastVisitedMRU` keeps the folder as text, read as text; later Windows' as shell items).
+  (Windows XP's `LastVisitedMRU` keeps the folder as text, read as text; later Windows' as shell items). What a
+  damaged shell item could not be read for is in `note`; a name it keeps only in ANSI is read as Windows-1252, an
+  assumption, as [`lnk`](#lnk) says.
 - `CD Burning`: `DefaultToMastered`, how Windows burns a disc unless asked (0 like a USB flash drive, the Live File
   System; 1 with a CD/DVD player, mastered), and `CD Recorder Drive`, the writer.
 - `Office File MRU (APP VERSION)` and `Office Place MRU (APP VERSION)` (`Software\Microsoft\Office\VERSION\APP`, and
@@ -4586,7 +4588,10 @@ matched, in a few words of its own: `by serial, with a device`, `by serial, no d
 proven` (no EMDMgmt record; the one Windows Portable Devices volume with the shortcut's label) or `this volume's own
 serial`. A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
 (as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
-the bytes may not be the shortcut's own. Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
+the bytes may not be the shortcut's own. Times are UTC. ANSI strings are read as Windows-1252, an assumption:
+the code page they were written in is not recorded, so a name written on a Windows with another (Japanese, Russian, ...)
+comes out as other letters. The bytes 0x81, 0x8D, 0x8F, 0x90 and 0x9D, which Windows-1252 does not define, are given as
+the control characters of those numbers, as Windows does, so no byte is lost.
 
 The header is read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
 (with its Unicode fields), the string data, the extra data blocks and the shell items are read by cdexp, which keeps
@@ -4711,7 +4716,8 @@ converted to UTC by the machine's zone when Windows read them; a modified time b
 ("LG Q7"), and it and every folder on it carry `device`, `USB\VID_xxxx&PID_xxxx\SERIAL` from its interface path:
 the serial `usb` gives its portable device (on the Africa DFIR 2021 Windows 10 image, LMQ725K2C1B72A). Shell items
 cdexp does not decode (some URI, delegate and property-view items) are named
-`<UNKNOWN size=... type=...>`.
+`<UNKNOWN size=... type=...>`. A name an item keeps only in ANSI (a share's, a drive's, a folder's with no long name) is
+read as Windows-1252, an assumption, as [`lnk`](#lnk) says.
 
 The walk and the shell item parser are lifted from dissect.target's `regf/shellbags.py`, with dissect.target's records
 replaced by these rows; a damaged item is kept with a note, and nesting deeper than 64 levels is cut short with one.

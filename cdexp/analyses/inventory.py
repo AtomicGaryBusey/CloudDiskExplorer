@@ -121,7 +121,7 @@ def run_explorer(session, opts, log) -> Result:
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
                             f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "
-                            f"when it was added or moved to the front; target is the shell items' path where a value holds them; opened (UTC) is when Office "
+                            f"when it was added or moved to the front; target is the shell items' path where a value holds them (an ANSI name in it read as Windows-1252); opened (UTC) is when Office "
                             f"last opened the item, as its File MRU or Place MRU value records it")
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
