@@ -155,11 +155,11 @@ def test_xfs_deleted_checks_what_the_inode_kept_against_the_log(analysis):
 
 
 def test_xfs_deleted_says_when_the_log_cannot_be_read(analysis, monkeypatch):
-    from cdexp.analyses import linuxfs
+    from cdexp import ops
 
     def refuse(*_):
         raise SystemExit("this XFS volume's log is on another device")
-    monkeypatch.setattr(linuxfs, "run_xfs_log", refuse)
+    monkeypatch.setattr(ops, "run_xfs_log", refuse)
     rows, _ = analysis("xfs-deleted", "xfs-deleted")
     listed = [r for r in rows if r.get("extents")]
     assert len(listed) == 3 and all("may be older than the file's end" in r["note"] for r in listed)
