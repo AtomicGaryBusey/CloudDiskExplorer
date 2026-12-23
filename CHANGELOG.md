@@ -5,6 +5,16 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A ZIP near the end of a disk no longer hides its file system (2026-12-23)
+
+- **Fixed, can hide evidence:** when a disk or volume image without a partition table (a USB stick's, a single
+  volume's) had a ZIP or an Office document in its last 64 KiB, every earlier build showed only that archive and not
+  the file system. Both are listed now: the volume as it is, and the ZIP as `0:zip`. **Open such images again if one
+  showed only "zip archive".** An index built from the ZIP is not reused. Feature `zip-beside-volume`.
+- **Fixed:** a disk whose last file is a DMG or a VHD opens as the disk it is: it was refused, or read at the VHD's size.
+  Amiga and Commodore disk images with a ZIP near their end open as what they are.
+- **Changed:** a damaged NTFS, FAT, ext, XFS or HFS+ volume beside such a ZIP is named, though it cannot be read.
+
 ### systemd's journal (2026-12-23)
 
 - **Added:** `cdexp systemd-journal` lists the entries of `/var/log/journal` and `/run/log/journal`: UTC time, monotonic
