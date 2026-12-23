@@ -882,7 +882,8 @@ def test_launched_names_the_uninstall_entry_or_none(monkeypatch):
         assert not ops.COMMAND_FILE.search(crafted)
         assert ops._command_folders(crafted, crafted) == ()
         monkeypatch.setattr(winruns, "COMMAND_FILE", re.compile(".+"))
-        assert ops._command_folders(crafted + " ", None) == ()          # nor where the pattern lets one through
+        # nor where the pattern lets one through (the Kelvin sign's lower case is k itself, which is a drive's)
+        assert ops._command_folders(crafted + " ", None) == ((("k", "\\a\\b"),) if letter == "\u212a" else ())
         monkeypatch.undo()
     ops._command_folders.cache_clear()
     assert ops._command_folders("c:\\" * 500_000, None) == ()                             # a long one is not searched whole
