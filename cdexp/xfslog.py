@@ -614,7 +614,9 @@ def directory_entries(chunks: dict, geo) -> tuple[int | None, list[dict]]:
     """The owner (from a v5 header, if logged) and the entries found in a directory buffer's logged chunks: {offset,
     name, inode, state: live or freed (then inode is its low 32 bits only, unless whole), ftype: its file type (v5,
     kept when it is freed), else None}. An entry is taken only
-    where its tag (its last two bytes) is its own offset and it lies wholly in logged bytes."""
+    where its tag (its last two bytes) is its own offset and it lies wholly in logged bytes. When free regions are
+    joined, only the first one's start is marked, and the last two bytes of the whole give that start: an entry
+    inside looks live by itself, and is freed (`whole`: with its inode number as it was)."""
     owner = None
     first = chunks.get(0)
     if first and first[:4] in (b"XDB3", b"XDD3"):
@@ -628,15 +630,40 @@ def directory_entries(chunks: dict, geo) -> tuple[int | None, list[dict]]:
         if start - BLF_CHUNK in chunks:
             continue                                   # inside a run begun earlier
         run = b"".join(chunks[o] for o in range(start, run_end, BLF_CHUNK))
-        q = max(start, head)
+        q, free_to, here = max(start, head), 0, len(out)
         while q + 16 <= run_end:
             found = _entry(run, q - start, q, geo)
+            if run[q - start:q - start + 2] == b"\xff\xff":
+                free_to = max(free_to, q + struct.unpack_from(">H", run, q - start + 2)[0])
             if found:
+                if found["state"] == "live" and q < free_to:
+                    found.update(state="freed", whole=True)
                 out.append(found)
                 q += found.pop("size")
-            else:
-                q += 8
+                continue
+            if head <= _region_start(run, q - start, geo) < start:      # a free region begun before the logged bytes
+                for entry in out[here:]:
+                    if entry["state"] == "live":
+                        entry.update(state="freed", whole=True)
+            q += 8
     return owner, out
+
+
+def _region_start(run: bytes, rel: int, geo) -> int:
+    """The start the last two bytes of what looks like an entry give, where they are not its own offset: that of the
+    free region it is the end of; -1 when it does not look like one."""
+    if run[rel:rel + 2] == b"\xff\xff":
+        size, = struct.unpack_from(">H", run, rel + 2)
+    else:
+        namelen = run[rel + 8]
+        size = (8 + 1 + namelen + (1 if geo.ftype else 0) + 2 + 7) // 8 * 8
+        name = run[rel + 9:rel + 9 + namelen]
+        if not namelen or b"\0" in name or b"/" in name or not geo.inode_valid(struct.unpack_from(">Q", run, rel)[0]):
+            return -1
+    if size < 16 or size % 8 or rel + size > len(run):
+        return -1
+    tag, = struct.unpack_from(">H", run, rel + size - 2)
+    return -1 if tag % 8 else tag
 
 
 def _entry(run: bytes, rel: int, offset: int, geo) -> dict | None:

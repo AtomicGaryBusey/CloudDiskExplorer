@@ -370,6 +370,59 @@ def test_directory_entries_from_logged_chunks():
     assert [(e["name"], e["inode"]) for e in L.shortform_entries(sf, True)] == [(b"..", 128), (b"f1.txt", 134)]
 
 
+def _folder_block(*names):
+    """A v5 directory block of these entries from byte 64, and the offset of each."""
+    block, at, offsets = bytearray(4096), 64, []
+    block[0:4] = b"XDD3"
+    struct.pack_into(">Q", block, 40, 262272)
+    for n, name in enumerate(names):
+        entry = struct.pack(">Q", 262333 + n) + bytes([len(name)]) + name + b"\x01"
+        entry += bytes((-len(entry) - 2) % 8) + struct.pack(">H", at)
+        block[at:at + len(entry)] = entry
+        offsets.append(at)
+        at += len(entry)
+    return block, [*offsets, at]
+
+
+def _free(block, start, end):
+    struct.pack_into(">HH", block, start, 0xFFFF, end - start)
+    struct.pack_into(">H", block, end - 2, start)
+
+
+def test_an_entry_inside_a_joined_free_region_is_not_live():
+    """Linux joins free regions by their first start and last two bytes only: an entry between keeps its own tag."""
+    block, at = _folder_block(b"kept", b"one", b"two", b"three", b"last")
+    _free(block, at[1], at[2])
+    _free(block, at[3], at[4])
+    _free(block, at[1], at[4])                              # "two" deleted last
+    _, found = L.directory_entries({o: bytes(block[o:o + 128]) for o in (0, 128)}, GEO)
+    assert [(e["name"], e["state"], e.get("whole"), e["inode"]) for e in found] == [
+        (b"kept", "live", None, 262333), (b"one", "freed", None, 262334), (b"two", "freed", True, 262335),
+        (b"last", "live", None, 262337)]
+
+    # the region's start in bytes that were not logged: its last two bytes still give it
+    names = [b"name number %02d" % n for n in range(12)]    # 32 bytes each, four to a chunk of 128
+    block, at = _folder_block(*names)
+    _free(block, at[1], at[2])
+    _free(block, at[5], at[6])
+    _free(block, at[1], at[6])
+    _, found = L.directory_entries({128: bytes(block[128:256])}, GEO)
+    assert {e["name"]: e["state"] for e in found} == {names[2]: "freed", names[3]: "freed", names[4]: "freed"}
+    _, found = L.directory_entries({256: bytes(block[256:384])}, GEO)
+    assert {e["state"] for e in found} == {"live"} and len(found) == 4
+
+
+@pytest.mark.parametrize("size", [0, 2, 8, 15, 0xFFF8, 0xFFFF])
+def test_free_regions_of_impossible_lengths(size):
+    block, at = _folder_block(b"one", b"two", b"three")
+    struct.pack_into(">HH", block, at[0], 0xFFFF, size)
+    for chunks in ({0: bytes(block[0:128])}, {128: b"\xff" * 128}, {128: bytes(128)}):
+        _, found = L.directory_entries(chunks, GEO)
+        assert all(e["name"] in (b"one", b"two", b"three") for e in found)
+    for cut in range(0, 24):                                # nothing read past the end of the logged bytes
+        assert L._region_start(bytes(block[at[1]:at[1] + 9 + cut]).ljust(9, b"\0"), 0, GEO) == -1 or cut >= 7
+
+
 def test_reuse_lookups_share_a_budget(monkeypatch):
     monkeypatch.setattr(ops._XfsLogClaims, "BUDGET", 30)
     geo = type("G", (), {"agblklog": 15, "agblocks": 20480})()
@@ -504,21 +557,30 @@ def test_a_deleted_folder_keeps_its_own_path_after_its_inode_is_used_again(image
 def test_a_freed_entry_of_another_type_is_not_a_name_of_the_file_with_its_inode(images, tmp_path, monkeypatch):
     """block/wasfile.txt was deleted and a symbolic link given its inode in the same checkpoint, so the log's only
     copy of the inode with the folder block is the link's. The file's freed entry keeps its type (a file), so it is
-    not taken for the link's own name (on a RHEL 9 volume, a deleted file's name was given to the folder that had
-    its inode next, and so to every path under it); it is still shown, flagged, as the type is on the volume and
-    can be edited. A renamed file's old name, freed, is the same type and kept."""
+    not taken for the link's own name, and is shown there, flagged, only where the log does not say whose it was (on
+    a RHEL 9 volume, a deleted file's name was given to the folder that had its inode next, and so to every path
+    under it)."""
     retyped = MANIFEST["retyped"]
     assert retyped["link"] == retyped["inode"]               # the fixture shows the reuse
     rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
     copies = _copies(rows, retyped["inode"])
     assert [(r["kind"], r["names"]) for r in copies] == [
         ("file", "/block/wasfile.txt"),
-        ("symlink", "/block/a-symbolic-link-with-a-long-name | /block/wasfile.txt (a freed entry of a file: perhaps "
-                    "an earlier file with this number)")]
+        ("symlink", "/block/a-symbolic-link-with-a-long-name")]     # the log has the entry live too: it was the file's
     blocks = [r for r in rows if r["item"] == "directory block" and r["directory"] == "/block"]
     assert any(f"wasfile.txt -> {retyped['inode']} (freed" in r["entries"] for r in blocks)   # still shown there
     renamed = next(r for r in _copies(rows, retyped["renamed"]) if r["kind"] == "file")
-    assert renamed["names"] == "/block/.tmp-rename-XYZ123 | /block/renamed.txt"
+    # renamed before the log was written: the old name is there as a freed entry only
+    assert renamed["names"] == "/block/renamed.txt | /block/.tmp-rename-XYZ123 (a freed entry: perhaps an earlier " \
+                               "file with this number)"
+
+    real = L.directory_entries                              # with the entry's live copies gone from the log
+    monkeypatch.setattr(L, "directory_entries", lambda chunks, geo: (lambda owner, entries: (owner, [
+        e for e in entries if e["name"] != b"wasfile.txt" or e["state"] == "freed"]))(*real(chunks, geo)))
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    assert _copies(rows, retyped["inode"])[1]["names"] == \
+        "/block/a-symbolic-link-with-a-long-name | /block/wasfile.txt (a freed entry of a file: perhaps an earlier " \
+        "file with this number)"
 
 
 def test_a_freed_copy_is_the_generation_before_it(images, tmp_path, monkeypatch):

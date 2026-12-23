@@ -365,6 +365,8 @@ def run_xfs_log(session, opts, log) -> Result:
     # generation and type; a freed copy's generation less one (XFS adds one when it frees an inode, and keeps the
     # number when it gives the inode to a new file) and type 0, so each is the generation of the file it was
     copies: dict = {}
+    created: dict = {}          # inode -> when the file of its first copy was made (v5), if that is a used one
+    changed: dict = {}          # (transaction ordinal, folder's inode) -> when the folder was changed, as of then
     low_inodes: dict = {}       # low 32 bits -> inode numbers over 32 bits seen (a freed entry keeps the low ones)
     owners: dict = {}           # daddr -> directory inode, from any copy whose header was logged
     entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state, file type)
@@ -375,12 +377,16 @@ def run_xfs_log(session, opts, log) -> Result:
         if kind == "inode":
             seen = copies.get(found["inode"])
             if seen is None:
+                if found["mode"]:
+                    created[found["inode"]] = found["created"]
                 seen = copies[found["inode"]] = (array.array("q"), array.array("q"), array.array("Q"),
                                                  array.array("I"))
             seen[0].append(i), seen[1].append(t_index)
             seen[2].append(found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF)
             seen[3].append(found["mode"] & 0o170000)
             if found["mode"]:
+                if found["mode"] & 0o170000 == 0o040000:
+                    changed[t_index, found["inode"]] = found["changed"]
                 if found["inode"] > 0xFFFFFFFF:
                     low_inodes.setdefault(found["inode"] & 0xFFFFFFFF, set()).add(found["inode"])
                 if "btree_root" in found:
@@ -395,7 +401,7 @@ def run_xfs_log(session, opts, log) -> Result:
             for e in found["entries"]:
                 if e["name"] not in (b".", b".."):
                     entry_facts.append((i, t_index, found["owner"], found["daddr"], e["inode"], e["name"],
-                                        e["state"], e.get("ftype")))
+                                        "freed, whole" if e.get("whole") else e["state"], e.get("ftype")))
     for i, t_index, found in deferred:
         claims.add(i, (found["inode"], found["generation"]), forks(found, t_index).get("extents") or ())
     del deferred
@@ -422,7 +428,7 @@ def run_xfs_log(session, opts, log) -> Result:
     # (inode, generation) -> (directory inode, its generation, name), or a set of them when more than one. A folder
     # is a generation too: an inode number freed and used again for another folder must not lend it its path.
     names: dict = {}
-    other_type: dict = {}       # the same with the entry's type, for freed entries of another type: shown, flagged
+    freed_names: dict = {}      # the same for freed entries the log never has live, with the type where another
     block_owner: dict = {}
 
     def add(table, key, pair):
@@ -434,6 +440,8 @@ def run_xfs_log(session, opts, log) -> Result:
         elif have != pair:
             table[key] = {have, pair}
 
+    # (inode, name) of each live entry: a freed entry with both is that file's, which its live entry named already
+    live = {(ino, name) for *_, ino, name, state, _ in entry_facts if state == "live"}
     for i, t_index, owner, daddr, ino, name, state, ftype in entry_facts:
         if owner is None:
             if daddr not in block_owner:
@@ -443,13 +451,22 @@ def run_xfs_log(session, opts, log) -> Result:
         targets = (ino, *low_inodes.get(ino, ())) if state == "freed" else (ino,)
         for target in targets:
             k = copy_at(target, i, t_index)
-            # a freed entry can be older than every copy of the inode in the log: the name of a file that had the
-            # number before (deleted before the log begins, or within the same checkpoint). The file type it keeps
-            # (v5) tells it from a name of this copy's file, as a rename's old name is. The type is on the volume
-            # and can be edited, so such a name is still shown, flagged; it only builds no folder's path.
-            if k is not None and state == "freed" and ftype in XFS_FTYPE_MODES and copies[target][3][k] \
-                    and XFS_FTYPE_MODES[ftype] != copies[target][3][k]:
-                add(other_type, (target, copies[target][2][k]), (owner, owner_generation, name, ftype))
+            # A freed entry is of a file deleted (or renamed) by then, and the inode number may have been given to
+            # another since: the copy at that time is not its file's. Its generation is known where the log has the
+            # entry live, too. Else its name is shown, flagged, and builds no folder's path; the file type it keeps
+            # (v5) can say more: it is on the volume and can be edited, so it only words the flag.
+            if state != "live":
+                if (target, name) not in live and k is not None:
+                    other = ftype if ftype in XFS_FTYPE_MODES and copies[target][3][k] and \
+                        XFS_FTYPE_MODES[ftype] != copies[target][3][k] else None
+                    add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, other))
+                continue
+            # A live entry from before the inode's first copy in the log: it is that copy's file's if the file was
+            # made by the time the folder was last changed then (v5), or if the copy is of its being freed. Else the
+            # number can have been another file's.
+            if k is not None and copies[target][3][k] and copies[target][0][k] > i and copies[target][1][k] != t_index and not (
+                    created.get(target) is not None and created[target] <= changed.get((t_index, owner), -1 << 70)):
+                add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, None))
                 continue
             add(names, (target, None if k is None else copies[target][2][k]), (owner, owner_generation, name))
     del entry_facts
@@ -492,11 +509,12 @@ def run_xfs_log(session, opts, log) -> Result:
                        for d, g, n in pairs})
 
     def flagged(pairs):
-        """Names from freed entries of another type than the copy, each with that type."""
+        """Names from freed entries whose file is not known, each with its type where the copy's is another."""
         out = set()
         for d, g, name, ftype in pairs:
             out.add(path_of(d, g).rstrip("/") + "/" + cli._printable(name.decode("utf-8", "surrogateescape"))
-                    + f" (a freed entry of a {XFS_FTYPE_NAMES[ftype]}: perhaps an earlier file with this number)")
+                    + f" (a freed entry{f' of a {XFS_FTYPE_NAMES[ftype]}' if ftype else ''}: perhaps an earlier file "
+                      f"with this number)")
         return sorted(out)
 
     now: dict = {}
@@ -554,7 +572,7 @@ def run_xfs_log(session, opts, log) -> Result:
                            modified=_ns_text(found["modified"]), accessed=_ns_text(found["accessed"]),
                            changed=_ns_text(found["changed"]), created=_ns_text(found["created"]),
                            names=" | ".join(joined(pairs_of(names, (ino, generation)))
-                                            + flagged(pairs_of(other_type, (ino, generation)))) or None)
+                                            + flagged(pairs_of(freed_names, (ino, generation)))) or None)
                 if extents:
                     row["extents"] = "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
                                                for fb, fsb, c, u in extents)
@@ -629,8 +647,9 @@ def run_xfs_log(session, opts, log) -> Result:
                 entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
                             "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
                 row["entries"] = " | ".join(
-                    f"{e['name']} -> {e['inode']}{' (freed: low 32 bits)' if e['state'] == 'freed' else ''}"
-                    for e in entries) or None
+                    f"{e['name']} -> {e['inode']}"
+                    + ("" if e["state"] != "freed" else " (freed)" if f.get("whole") else " (freed: low 32 bits)")
+                    for e, f in zip(entries, found["entries"])) or None
                 row["entries_json"] = json.dumps(entries, ensure_ascii=False)
             else:
                 row["extents"] = "; ".join(f"0+{c}@{geo.fsb_to_byte(fsb)}" for fsb, c in found) or None
@@ -650,8 +669,9 @@ def run_xfs_log(session, opts, log) -> Result:
             "what those blocks hold now, which is the file's only if nothing else was written there while they were "
             "free, and the log does not show every such use (a file made and deleted between two commits leaves "
             "nothing); a copy is the file as it was then: changes made just before its deletion may not be logged; "
-            "names come from the directory entries in the log (a freed entry keeps only the low 32 bits of its "
-            "inode number); every record is read, those the volume no longer needs too, so a file made and deleted "
+            "names come from the directory entries in the log, a folder that was renamed by one of its paths; a freed "
+            "entry (most keep only the low 32 bits of the inode number) can be of an earlier file that had the number, "
+            "said where the log does not show whose it was; every record is read, those the volume no longer needs too, so a file made and deleted "
             "between two writes of its inode in place can be here and nowhere else")
         if clean:
             result.notes.append("the log ends with an unmount record: the volume was unmounted cleanly")

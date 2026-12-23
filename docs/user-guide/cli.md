@@ -6089,7 +6089,10 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   target in `link`, a short-form directory's `entries`, `attributes` (extended attributes, `NAMESPACE.NAME=VALUE`, a
   value as text or `0x` and its hex; all of them, uncut, in `attributes_json`), and `names`, from the directory entries in the log that point at this inode and
   generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
-  now is named from its own entries in the log, not given the new folder's path. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
+  now is named from its own entries in the log, not given the new folder's path; a folder that was renamed is given by
+  one of its paths. A name the log does not tie to this very file has `(a freed entry: perhaps an earlier file with
+  this number)` after it: the entry was of a file deleted or renamed by then, and the inode number may have been
+  another file's before. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
   another file (generation N: PATH)` (the live file that holds the number now, from the volume's index), `free`, or `no inode there on the volume (its chunk not written in place)`.
   A file of many extents keeps them in a B+tree, whose root is in the inode and whose other blocks are logged on
   their own: they are read from the log's copies as they were by that inode copy's transaction, and from the volume
@@ -6098,7 +6101,8 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   hold a later file's tree. Attributes kept in blocks of their own are read the same way (`attributes_from`): every
   leaf, with its local values and the remote values' blocks.
 - `directory block`: the directory entries found in the logged parts of a directory block, as
-  `name -> inode`; a freed entry is marked and keeps only the low 32 bits of its inode number.
+  `name -> inode`; a freed entry is marked, and most keep only the low 32 bits of the inode number (`(freed: low 32
+  bits)`). One inside a larger free region is marked `(freed)`: it has its whole number, and looks live by itself.
 - `extents freed`: an extent free intent, the blocks a transaction was about to free.
 
 For an inode copy of a file no longer there, `blocks_state` says whether its blocks are `free now (they may still have
