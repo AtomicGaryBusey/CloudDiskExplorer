@@ -294,12 +294,12 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         history = _ntfs_extra(row).get("attribute_history")
         if history:
             found["attribute_history"] = history
-    if row["deleted"] and fs_type in RECOVERY_NOTE_FS:   # what a deleted entry was read from, as its reader says
+    if fs_type in RECOVERY_NOTE_FS:   # what a deleted entry was read from, or what is odd in a live one: its reader's
         from ..cli import _ntfs_extra
 
         note = _ntfs_extra(row).get("recovery_note")
         if note:
-            found["recovery_note"] = note
+            found["recovery_note" if row["deleted"] else "entry_note"] = note
     if fs_type == "exfat" and row["deleted"]:   # a deleted exFAT entry: what can be said of its contents
         from ..cli import _ntfs_extra
 

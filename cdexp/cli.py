@@ -3017,8 +3017,8 @@ def cmd_stat(args):
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
-    if row["deleted"] and _ntfs_extra(row).get("recovery_note"):     # JFFS2: what a deleted entry was read from
-        fields.append(("recovered", _ntfs_extra(row)["recovery_note"]))
+    if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
+        fields.append(("recovered" if row["deleted"] else "note", _ntfs_extra(row)["recovery_note"]))
     for earlier in _ntfs_extra(row).get("attribute_history") or ():  # JFFS2: attributes since removed or replaced
         fields.append(("earlier attribute", f"{_printable(earlier['name'] or '?')}="
                                             f"{_printable(earlier['value'] if earlier['value'] is not None else '?')} "

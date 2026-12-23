@@ -326,7 +326,8 @@ from what the flash still holds: a deleted name with the inode it named, read fr
 `recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
 under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
 `(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
-listed as a name whose note gives the live file's path; extended attributes are listed as the file's streams
+listed as a name whose note gives the live file's path; names whose folder nothing on the flash reaches any more are
+listed under `/(inode N)`, not as deleted, since that is not known; extended attributes are listed as the file's streams
 (`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
 since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
 (the API's `attribute_history`); a deleted file whose nodes garbage collection partly erased says which bytes no node left covers (they read as
@@ -509,6 +510,11 @@ Members can be VHD or VHDX files as well as disks.
 These images read like disks, locally or remotely (a blob SAS URL or any HTTPS server with range
 requests): only the directories and files you open are fetched.
 
+**Damaged folders and odd names.** On UDF, JFFS2, ReiserFS, EROFS, F2FS and QNX volumes a damaged folder entry costs only its
+own name, and the notes say what was lost. An entry named `.` or `..` that is not the folder itself or its parent is
+listed as `\x2E` or `\x2E\x2E`, one with no name as `\(empty)`, and a second entry of a name already in the folder is
+listed as well; `stat`'s `note` says so for each. No system writes such names, and most tools pass them by.
+
 **ISO and UDF images.** Each directory tree an image carries is its own volume, because the trees can
 disagree (a file left out of one, or named differently in each):
 
@@ -532,7 +538,9 @@ Windows writes for alternate data streams) are listed and read as on NTFS (`cat 
 `cp`), on files, directories and the root directory; a stream removed in Windows leaves a deleted identifier,
 which is not listed. A Macintosh resource fork that macOS wrote to UDF (as an extended attribute) is listed as a
 stream named `rsrc` (`cat FILE:rsrc`, `FILE[rsrc]` in `cp`). A UDF volume in a hard disk partition (Windows'
-`format /FS:UDF`, 512-byte blocks) is found like any other.
+`format /FS:UDF`, 512-byte blocks) is found like any other. A damaged identifier or file entry costs only itself: the
+names after it are listed, a file whose file entry cannot be read is listed by its name alone (`cat` and `cp` say why they
+cannot read it, and never give an empty file), and the notes, `stat`'s `note` and `check-volume` say what was damaged.
 
 **Raw CD images** hold 2352-byte sectors (sometimes 2448 or 2368, with subchannel data), modes 1 and 2
 form 1. A single data track is recognized from its sector sync patterns, so a `.bin`, `.mdf` or `.img`
