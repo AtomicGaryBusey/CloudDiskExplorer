@@ -607,6 +607,11 @@ Details: [cli.md](cli.md#encase-images-e01) and [`check-image`](cli.md#check-ima
 
 ## Analyzing a volume
 
+On an NTFS volume the dialogs of Change journal, Event logs, Shortcuts, Jump lists, Shellbags, Explorer history,
+Programs run, Prefetch, Execution evidence and Scheduled tasks offer **Correct times by the logged clock changes**
+(`--clock-corrected`, as Timeline and Browser history do). The correction is an inference: the results keep each
+recorded time as it was and add the corrected one in `time_corrected`, with `clock_note` saying why.
+
 ![The check-volume results](../screenshots/22-check-volume-results.png)
 
 The **Analyze** menu (in the folder view's command bar, and in a volume's `...` menu in the tree)

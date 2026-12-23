@@ -2021,6 +2021,31 @@ class Sweep:
                     json.dumps(body))
         self.wait_jobs("analysis")
 
+    def step_clock_corrected(self, page):
+        """An analysis's times corrected by the logged clock changes, in columns beside the recorded ones."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Event logs…").click()
+        dialog = page.get_by_role("dialog")
+        box = dialog.get_by_role("checkbox", name=re.compile(r"\(--clock-corrected\)"))
+        self.record("clock_corrected", "Event logs offers correcting times by the clock changes", box.count() == 1)
+        if not box.count():
+            return
+        box.focus()
+        page.keyboard.press("Space")
+        box.scroll_into_view_if_needed()
+        self.shot(page, "clock-corrected-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/evtx")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        self.record("clock_corrected", "it goes to the job",
+                    sent.value.post_data_json.get("clock_corrected") is True, sent.value.post_data or "")
+        job = sent.value.response().json()["job"]["id"]
+        self.wait_jobs("analysis")
+        columns = [c["key"] for c in self.api("GET", f"/api/jobs/{job}/result")[1].get("columns", [])]
+        self.record("clock_corrected", "the corrected time is a column of its own, beside the recorded one",
+                    {"time_created", "time_corrected", "clock_note"} <= set(columns), ", ".join(columns))
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2419,7 +2444,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

@@ -123,6 +123,10 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "nonzero-map": "Non-zero map",
 };
 
+// Those that take --clock-corrected and give it in columns of its own (timeline and browser-history have their own box)
+const CLOCK_KINDS: AnalysisKind[] = ["journal", "evtx", "lnk", "jumplists", "shellbags", "explorer", "launched", "prefetch",
+                                     "execution", "tasks"];
+
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-volume": ["ntfs", "refs", "fat", "exfat", "udf"],
@@ -866,8 +870,11 @@ export function AnalysisDialog({
   }
 
   const submit = async () => {
-    const b = body();
+    let b = body();
     if (typeof b === "string") return setError(b);
+    // not with the journal's summary, which has no time of each record to correct
+    if (clockCorrected && CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && !(kind === "journal" && summary))
+      b = { ...b, clock_corrected: true };
     setBusy(true);
     setError(null);
     try {
@@ -1811,6 +1818,12 @@ export function AnalysisDialog({
                     </>
                   )}
                 </>
+              )}
+
+              {CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && (
+                <Checkbox checked={clockCorrected} disabled={kind === "journal" && summary}
+                          onChange={(_, d) => setClockCorrected(!!d.checked)}
+                          label="Correct times by the logged clock changes (--clock-corrected): an inference, given in time_corrected and clock_note columns; the recorded times stay as they are" />
               )}
 
               {kind === "pageranges" && (
