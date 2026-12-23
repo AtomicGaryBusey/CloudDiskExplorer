@@ -496,7 +496,7 @@ def _whole_record(page: bytes, at: int, payload: int, end: int) -> bool:
     try:
         size, cursor = varint(page, at)
         stop, total = at + size, size
-        if size < 2 or stop > end:
+        if size < 2 or stop > end or size > 9 + 9 * MAX_COLUMNS:
             return False
         while cursor < stop:
             serial, cursor = varint(page, cursor)
@@ -510,11 +510,11 @@ def _whole_record(page: bytes, at: int, payload: int, end: int) -> bool:
 
 
 def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
-                 tries: list | None = None):
+                 tries: list | None = None, passed_by: list | None = None):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
     cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
     other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
-    first byte."""
+    first byte. `passed_by` gets (page, bytes) of each cell in use of no table known, not searched for deleted rows."""
     base = header_offset
     if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
         return
@@ -522,6 +522,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     if page[base] != 0x0D:
         base = header_offset - 8                # no pointer array: carved from the start
     live_spans, found = [], 0
+    strangers: dict = {}            # cells in use that no table given reads: pointer -> (at, payload, local, cell_end)
     for k in range(min(cells, (len(page) - base - 8) // 2)):
         pointer = struct.unpack_from(">H", page, base + 8 + 2 * k)[0]
         try:
@@ -541,9 +542,8 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 yield values, table, rowid, True, pointer, notes
                 found += 1
                 break
-        else:                       # of no table given, but whole and in use: nothing deleted is inside it
-            if _whole_record(page, at, payload, min(len(page), at + local)):
-                live_spans.append((pointer, cell_end))
+        else:
+            strangers[pointer] = (at, payload, local, cell_end)
     pointers_end = base + 8 + 2 * cells
     at = pointers_end
     if budget is not None:                      # [bytes left]: the free space carved, across all pages
@@ -562,9 +562,34 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         # where the cells begin; from the pointer array to there is unallocated. A cell deleted beside it joins it,
         # and SQLite (3.40.1 does, 3.51.0 does not) first writes a freeblock header over its first four bytes
         content = min(struct.unpack_from(">H", page, header_offset + 5)[0] or 65536, len(page))
+    # A whole record in use, of a table not known here: nothing deleted is inside it. The bytes are the evidence's, so
+    # it must lie as SQLite lays a cell, in the content area and over no freeblock or other cell, and one that is not
+    # plainly a schema record is told of (the commit security review of dca6589b). Cells that do not overlap hold a
+    # page's bytes at most, which bounds the headers read
+    if strangers and content >= pointers_end:
+        taken = sorted(live_spans + freed)
+        reach, k = 0, 0
+        for pointer in sorted(strangers):
+            at_record, payload, local, cell_end = strangers[pointer]
+            while k < len(taken) and taken[k][0] <= pointer:
+                reach, k = max(reach, taken[k][1]), k + 1
+            if pointer < max(content, reach) or (k < len(taken) and taken[k][0] < cell_end) \
+                    or not _whole_record(page, at_record, payload, min(len(page), at_record + local)):
+                reach = max(reach, pointer + 1)
+                continue
+            reach = cell_end
+            live_spans.append((pointer, cell_end))
+            schema = _decode(page, at_record, MASTER, min(len(page), at_record + local), local < payload)
+            if passed_by is not None and (schema is None or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "".join(
+                    v for v in schema[0].values() if isinstance(v, str)))):
+                passed_by.append((number, cell_end - pointer))
+    live_spans.sort()
+    span = 0                                    # `at` only grows: each span is looked at once
     while at < len(page) - 2:
-        if any(start <= at < end for start, end in live_spans):
-            at = next(end for start, end in live_spans if start <= at < end)
+        while span < len(live_spans) and live_spans[span][1] <= at:
+            span += 1
+        if span < len(live_spans) and live_spans[span][0] <= at:
+            at = live_spans[span][1]
             continue
         inside = next((end for start, end in freed if start <= at < end), None) if freed else None
         # a freeblock header by its own four bytes, on the page's chain or left in unallocated space: looked at once
@@ -833,12 +858,13 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         notes.append(f"{len(ordered)} tables: the {MAX_TABLES} with the most columns are read")
         ordered = ordered[:MAX_TABLES]
     budget, tries = [MAX_CARVED], [MAX_HEADER_TRIES]
+    passed_by: list = []
     records: list[Record] = []
     seen = {}
     for i, (where, number, page) in enumerate(versions):
         for values, table, rowid, live, offset, cut in page_records(page, number, ordered,
                                                                     header_offset=100 if number == 1 else 0,
-                                                                    budget=budget, tries=tries):
+                                                                    budget=budget, tries=tries, passed_by=passed_by):
             if not live or (newest[number] == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
@@ -855,6 +881,11 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 return list(tables.values()), records
             seen[key] = (rank, len(records))
             records.append(Record(table.name, values, rowid, state, where, offset, cut))
+    if passed_by:
+        pages = list(dict.fromkeys(n for n, _ in passed_by))
+        notes.append(f"{name}: {len(passed_by)} record(s) in use of no table read here ({sum(b for _, b in passed_by)} "
+                     f"bytes, on page(s) {', '.join(map(str, pages[:20]))}{' and more' if len(pages) > 20 else ''}): not "
+                     f"given, and not searched for deleted rows inside them")
     if tries[0] <= 0:
         notes.append(f"{name}: free space that looks like freed cells over and over: after {MAX_HEADER_TRIES} tries, deleted "
                      f"records whose own header SQLite wrote over were no longer looked for")

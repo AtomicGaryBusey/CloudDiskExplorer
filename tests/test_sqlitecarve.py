@@ -5,6 +5,7 @@ and written over, its -wal still held the deleted cloud_entry, local_entry and m
 import random
 import shutil
 import sqlite3
+import struct
 
 import pytest
 
@@ -612,3 +613,49 @@ def test_a_cell_in_use_is_not_carved_for_deleted_rows(tmp_path):
     assert sqlitecarve._whole_record(whole, 0, 5, 5)
     assert not sqlitecarve._whole_record(whole, 0, 6, 5) and not sqlitecarve._whole_record(whole, 0, 5, 1)
     assert not sqlitecarve._whole_record(b"", 0, 5, 5) and not sqlitecarve._whole_record(bytes((0, 19)), 0, 5, 5)
+
+
+def _leaf(cells: dict, content: int, freeblock: tuple | None = None, size: int = 4096) -> bytes:
+    """A table-leaf page: `cells` (offset -> bytes) in its pointer array, a freeblock (offset, bytes) on its chain."""
+    page = bytearray(size)
+    page[0:8] = struct.pack(">BHHHB", 0x0D, freeblock[0] if freeblock else 0, len(cells), content, 0)
+    for n, (at, raw) in enumerate(cells.items()):
+        struct.pack_into(">H", page, 8 + 2 * n, at)
+        page[at:at + len(raw)] = raw
+    if freeblock:
+        at, raw = freeblock
+        page[at:at + len(raw)] = raw
+    return bytes(page)
+
+
+def test_a_crafted_cell_hides_no_deleted_row():
+    """The commit security review of dca6589b: the bytes that say a cell is in use are the evidence's. A cell laid over
+    a freeblock, over another cell or outside the content area is still searched, one passed by that is no plain
+    schema record is told of, and the work is bounded by the page's size."""
+    import time
+
+    notes = sqlitecarve.Table("notes", ["a", "b"], ["text", "text"])
+    gone = bytes((3, 13 + 2 * 12, 13 + 2 * 12)) + b"deleted text" + b"second value"       # a two-column record
+    cell = bytes((30 + len(gone), 1)) + bytes((2, 12 + 2 * (28 + len(gone)))) + bytes(28) + gone       # inside a blob
+    carved = lambda page, told: [r[0] for r in sqlitecarve.page_records(      # noqa: E731
+        page, 5, [notes], passed_by=told)]
+    row = {"a": "deleted text", "b": "second value"}
+    told: list = []
+    assert carved(_leaf({3000: cell}, 3000), told) == [] and told == [(5, len(cell))]       # in use: said, not given
+    told = []
+    assert carved(_leaf({3000: cell}, 3500), told) == [row] and not told           # outside the content area
+    inner = 3000 + cell.index(gone)
+    block = struct.pack(">HH", 0, len(gone) + 8) + bytes(4) + gone                  # a freeblock under the cell
+    page = bytearray(_leaf({3000: cell}, 3000))
+    struct.pack_into(">H", page, 1, inner - 8)
+    page[inner - 8:inner - 8 + len(block)] = block
+    told = []
+    assert row in carved(bytes(page), told) and not told
+    # every pointer of a page into long headers: within a second or so, not the hours of pointers times headers
+    page = bytearray(b"\x7f" * 65536)
+    page[0:8] = struct.pack(">BHHHB", 0x0D, 0, 32000, 0, 0)
+    for n in range(20000):
+        struct.pack_into(">H", page, 8 + 2 * n, 45000 + n)
+    begun = time.monotonic()
+    list(sqlitecarve.page_records(bytes(page), 5, [notes], passed_by=[]))
+    assert time.monotonic() - begun < 20

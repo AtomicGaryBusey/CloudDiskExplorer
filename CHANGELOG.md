@@ -10,7 +10,7 @@
 - **Fixed:** a `WITHOUT ROWID` table was listed among the tables read, with none of its rows and no word of it. It is
   named as not read now, as are virtual tables and ones whose `CREATE TABLE` is not parsed.
 - **Fixed:** a piece of a `CREATE TABLE` statement could come back as a deleted row of a table with a text column. A
-  whole record in use is no longer searched for deleted ones: on 25 databases of two real images, 6 of 2,813 rows went,
+  whole record in use is no longer searched for deleted ones (a note counts those of no table read): on 25 databases of two real images, 6 of 2,813 rows went,
   each such a piece, and no other row changed. `google-drive` uses the same reader.
 - **Added:** notes say why there are no rows: no such table, a table with no record, or records left out by a filter.
   `--table` ignores case.
