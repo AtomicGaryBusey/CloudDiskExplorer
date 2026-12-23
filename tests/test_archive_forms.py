@@ -350,6 +350,14 @@ def test_a_zip_of_65535_members_needs_no_zip64_record():
     assert len(fs.members()) == 65535 and not fs.problems and not fs.zip64
 
 
+def test_a_zip_whose_directory_offset_is_left_out():
+    """Info-ZIP's `zip -fz` to a pipe writes FFFFFFFF as the directory's offset and no Zip64 record that would give
+    it; the directory ends where the end record starts, and unzip and 7-Zip read the zip."""
+    data = _zip({"name": b"a", "data": b"A"}, {"name": b"b", "data": b"B"})
+    fs = _open(data[:-6] + b"\xff" * 4 + data[-2:])
+    assert {p: _read(fs, m) for p, m in _tree(fs).items()} == {"/a": b"A", "/b": b"B"} and not fs.problems
+
+
 def test_zip_unix_times_after_2038():
     """zip, 7-Zip and bsdtar store a time after January 2038 in the 32 bits they have: a file of 2096 was shown as of
     1960. The MS-DOS date beside it tells the two apart."""
