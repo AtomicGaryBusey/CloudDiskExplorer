@@ -697,16 +697,26 @@ class USERS_PROPERTY_VIEW(SHITEM):
 
 class ZIP_CONTENT(SHITEM):
     """A folder or file inside a zip file, as Explorer's compressed-folder view records it. Its third byte is not a
-    class type (0x34, 0x00 and 0x1a in one Windows 7 list). Laid out as on the CFReDS Data Leakage PC: at 0x20 the
-    byte length of a UTF-16 date string ("N/A" there) that follows; at 0x50 0xFFFF; at 0x54 and 0x58 the character
-    counts of the name and of the path inside the zip; the two UTF-16 strings, each ended by a NUL, from 0x5C."""
+    class type (0x34, 0x00 and 0x1a in one Windows 7 list; left-over bytes, so it can be any other item's too). Laid
+    out as on the CFReDS Data Leakage PC, and as Windows 11 makes them (28000, 2026-12-23): from 0x24 the entry's own
+    time as text ("05/06/2019  07:08:10", in no zone; "N/A" for a folder); at 0x50 a folder's 0xFFFF, a file's number
+    in the zip; at 0x54 and 0x58 the character counts of the name and of the path inside the zip; the two UTF-16
+    strings, each ended by a NUL, from 0x5C."""
+    FILE_TIME = re.compile(rb"(?:[0-9]\0){2}/\0(?:[0-9]\0){2}/\0(?:[0-9]\0){4}(?: \0){1,2}(?:[0-9]\0){2}:\0")
 
     @staticmethod
     def matches(buf, size: int) -> bool:
-        if size < 0x62 or bytes(buf[0x50:0x54]) != b"\xff\xff\x00\x00":
+        if size < 0x62:
             return False
         name, parent = int.from_bytes(buf[0x54:0x58], "little"), int.from_bytes(buf[0x58:0x5C], "little")
-        return 1 <= name <= 512 and parent <= 2048 and 0x5C + 2 * (name + 1) + 2 * (parent + 1) <= size
+        if not (1 <= name <= 512 and parent <= 2048 and 0x5C + 2 * (name + 1) + 2 * (parent + 1) <= size):
+            return False
+        if bytes(buf[0x50:0x54]) == b"\xff\xff\x00\x00":
+            return True
+        # a file: its number says nothing, so its time's text and the strings' ends must be there
+        end = 0x5C + 2 * name
+        return bool(ZIP_CONTENT.FILE_TIME.match(bytes(buf[0x24:0x4C]))) and bytes(buf[end:end + 2]) == b"\0\0" \
+            and bytes(buf[end + 2 + 2 * parent:end + 4 + 2 * parent]) == b"\0\0"
 
     def _strings(self) -> tuple[str, str]:
         buf = bytes(self.buf)

@@ -658,6 +658,35 @@ def test_items_inside_a_zip_file_are_named():
     assert shellitems.path_of(items) == "ppt\\slides"
 
 
+def _zip_file_item(name: str, parent: str = "", when: str = "05/06/2019  07:08:10", first: int = 0x3A, number: int = 0,
+                   ends: bytes = b"\0\0") -> bytes:
+    """A file in a zip as Windows 11's Explorer names it (laid out as SHParseDisplayName gave it; built here)."""
+    head = bytearray(0x5C)
+    head[2] = first
+    struct.pack_into("<II", head, 0x08, 5, 0)
+    struct.pack_into("<I", head, 0x10, 5)
+    head[0x24:0x24 + 2 * len(when)] = when.encode("utf-16-le")
+    struct.pack_into("<III", head, 0x50, number, len(name), len(parent))
+    body = bytes(head) + name.encode("utf-16-le") + ends + parent.encode("utf-16-le") + ends + bytes(4)
+    return struct.pack("<H", len(body)) + body[2:]
+
+
+@pytest.mark.parametrize("first", [0x3A, 0x00, 0x1F, 0x31, 0x74, 0xB7])
+def test_a_file_inside_a_zip_is_named_whatever_its_third_byte(first):
+    """Only a folder in a zip was known (0xFFFF at 0x50, where a file has its number): a file was <UNKNOWN>, or, by its
+    left-over third byte, a root folder with a GUID of its own bytes or a folder with no name."""
+    (item,) = shellitems.parse_shell_item_list(_zip_file_item("ghij.txt", "dir1/dir2/", first=first, number=7))
+    assert (item.kind, item.name, item.inner_path) == ("ZIP_CONTENT", "ghij.txt", "dir1/dir2/ghij.txt")
+
+
+def test_an_item_that_only_resembles_a_zips_file_is_not_one():
+    for item in (_zip_file_item("a.txt", when="05-06-2019  07:08:10"), _zip_file_item("a.txt", ends=b"xx")):
+        assert next(shellitems.parse_shell_item_list(item)).kind == "UNKNOWN"
+    whole = _zip_file_item("a.txt", "b/")
+    for size in range(3, len(whole)):                         # cut anywhere: never raises
+        assert isinstance(next(shellitems.parse_shell_item_list(struct.pack("<H", size) + whole[2:size])).name, str)
+
+
 def test_library_items_get_their_names():
     library = uuid.UUID("491e922f-5643-4af4-a7eb-4e7a138d8174").bytes_le     # FOLDERID_VideosLibrary
     head = struct.pack("<HBBHIHH", 0, 0, 0, 0, 0x23FEBBEE, 0, 16) + library
