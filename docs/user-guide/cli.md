@@ -7297,6 +7297,19 @@ cdexp gcp disks [--project PROJECT]
 
 `--project` defaults to gcloud's (`gcloud config set project ID`).
 
+A disk or snapshot encrypted with a customer's own key has a line under it, starting with `!`, that says what reading
+it takes:
+
+- **customer-supplied (CSEK)**: Google keeps only the key's SHA-256, and `gcp open` cannot give it the key, so it
+  cannot be opened;
+- **customer-managed (CMEK)**: the Cloud KMS key's name. It opens only if the key is enabled and Compute Engine's
+  service agent (or the service account set for the key) may decrypt with it, which the listing does not say;
+- a customer's key of a kind Google's answer does not name, or a snapshot that names no key although its source disk
+  had one: whether it opens is not known.
+
+No line means Google's own keys, which it undoes as the disk is read. BitLocker or LUKS inside the guest is separate
+and not listed: once open, `cdexp info` shows it and `cdexp unlock` takes its key.
+
 ### gcp open
 
 Google Cloud has no API that reads snapshot data. `gcp open` therefore creates a **reader VM**: an

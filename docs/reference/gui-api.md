@@ -1629,8 +1629,12 @@ digits or `-`; `400 bad_request`).
 
 - `GET /api/gcp/projects`: `{"projects": [{"id", "name", "number"}], "default"}`.
 - `GET /api/gcp/resources?project=ID`: `{"project", "resources": [{"kind": "disk"|"snapshot", "name", "zone",
-  "sizeGb", "state", "instance", "source", "encrypted", "created_by_cdexp"}]}`; snapshots also have `id`,
-  `sourceZone` and `created`. Reader disks are left out. `400 bad_request` when no project is given and
+  "sizeGb", "state", "instance", "source", "encrypted", "customer_key", "kms_key",
+  "source_customer_key", "warning", "created_by_cdexp"}]}`; snapshots also have `id`,
+  `sourceZone` and `created`. `encrypted` is `true` for a customer's own key, and `customer_key` its kind:
+  `"managed"` (CMEK, with the Cloud KMS key's name in `kms_key`), `"supplied"` (CSEK), `"unknown"`, or null;
+  `source_customer_key` is the same for a snapshot's source disk. `warning` is a sentence on what reading it takes, or
+  null. Reader disks are left out. `400 bad_request` when no project is given and
   gcloud has no default.
 - `GET /api/gcp/opened`: `{"NAME": {"project", "zone", "snapshot", "vm", "disk", "created_by_cdexp", "started"}}`.
 - `POST /api/gcp/open` `{"target", "name", "snapshot": bool, "project", "zone", "hours", "spot": bool,

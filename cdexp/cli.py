@@ -7066,6 +7066,8 @@ def cmd_gcp_disks(args):
             where = f"from={r['source']} " + where
         _out(f"{r['kind']:8} {r['name']:<44} {(r['zone'] or '-'):<16} {r['sizeGb']:>5}G {(r['state'] or '-'):<9} "
               f"{where}".rstrip())
+        if r["warning"]:
+            _out(f"         ! {r['warning']}")
 
 
 @_gcp

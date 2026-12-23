@@ -104,6 +104,44 @@ def instances(project: str) -> list[dict]:
             for i in gcloud("compute", "instances", "list", project=project) or []]
 
 
+def customer_key(key) -> str | None:
+    """Whose key a disk's `diskEncryptionKey` or a snapshot's `snapshotEncryptionKey` names: "managed" (CMEK: a Cloud
+    KMS key, by its name), "supplied" (CSEK: Google keeps only the key's SHA-256), "unknown" (neither is given), or None
+    when there is no such field (Google's own keys)."""
+    if key is None:
+        return None
+    if isinstance(key, dict) and key.get("kmsKeyName"):
+        return "managed"
+    return "supplied" if isinstance(key, dict) and key.get("sha256") else "unknown"
+
+
+def readability_warning(resource: dict) -> str | None:
+    """What has to be true before a listed disk or snapshot can be read, as azure.readability_warning says it. Only
+    what the listing proves; a supplied key's SHA-256 is not shown."""
+    key = resource.get("customer_key")
+    if key == "supplied":
+        return ("encrypted with a customer-supplied key (CSEK), which Google does not keep: `gcp open` cannot give "
+                "Google that key, so it cannot open this")
+    if key == "managed":
+        return (f"encrypted with the customer's Cloud KMS key {resource.get('kms_key')} (CMEK): it opens only if that "
+                f"key is enabled and Compute Engine's service agent (or the service account set for the key) may decrypt "
+                f"with it, which the listing does not say")
+    if key:
+        return "encrypted with a customer's key; Google does not say which kind, so whether this opens is not known"
+    if resource.get("source_customer_key"):
+        return ("its source disk was encrypted with a customer's key, but the snapshot names no key of its own: whether "
+                "it opens is not known")
+    return None
+
+
+def _key_fields(key, source_key=None) -> dict:
+    kind = customer_key(key)
+    fields = {"encrypted": kind is not None, "customer_key": kind,
+              "kms_key": key["kmsKeyName"] if kind == "managed" else None,
+              "source_customer_key": customer_key(source_key)}
+    return {**fields, "warning": readability_warning(fields)}
+
+
 def resources(project: str) -> list[dict]:
     """Disks and snapshots of a project (`gcp disks`), each with the VM using the disk."""
     found = []
@@ -113,7 +151,7 @@ def resources(project: str) -> list[dict]:
                       "region": _short(d.get("region")), "sizeGb": int(d.get("sizeGb", 0)),
                       "state": d.get("status"), "instance": _short((d.get("users") or [None])[0]),
                       "source": _short(d.get("sourceSnapshot") or d.get("sourceImage")),
-                      "encrypted": "diskEncryptionKey" in d, "reader": labels.get("cdexp-role") == "reader",
+                      **_key_fields(d.get("diskEncryptionKey")), "reader": labels.get("cdexp-role") == "reader",
                       "created_by_cdexp": labels.get(LABEL_KEY) == LABEL_VALUE})
     by_disk = {(r["name"]): r for r in found}
     for s in gcloud("compute", "snapshots", "list", project=project) or []:
@@ -124,7 +162,8 @@ def resources(project: str) -> list[dict]:
                       "region": None, "sizeGb": int(s.get("diskSizeGb", 0)), "state": s.get("status"),
                       "instance": disk["instance"] if disk else None, "source": source,
                       "sourceZone": _short(s.get("sourceDisk", "").split("/disks/")[0]) if s.get("sourceDisk") else None,
-                      "created": s.get("creationTimestamp"), "encrypted": "snapshotEncryptionKey" in s,
+                      "created": s.get("creationTimestamp"),
+                      **_key_fields(s.get("snapshotEncryptionKey"), s.get("sourceDiskEncryptionKey")),
                       "reader": False, "created_by_cdexp": labels.get(LABEL_KEY) == LABEL_VALUE})
     return [r for r in found if not r["reader"]]
 

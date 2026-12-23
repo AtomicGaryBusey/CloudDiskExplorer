@@ -334,3 +334,49 @@ def test_the_cloud_clis_run_with_no_stdin_and_a_time_limit(monkeypatch):
     with pytest.raises(azure.AzureError, match="gave no answer in 30 minutes"):
         azure.az("account", "show")
     assert seen == [(subprocess.DEVNULL, 1800), (subprocess.DEVNULL, 1800)]
+
+
+CMEK = "projects/case-42/locations/europe-west1/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1"
+SHA = "mAaoU6zvyVIOGmZmeCkYvLUZxkbMNMHk1Xk2pSg+TzA="
+
+
+@pytest.mark.parametrize("key, kind, said", [
+    (None, None, None),
+    ({"kmsKeyName": CMEK}, "managed", f"key {CMEK} \\(CMEK\\).*does not say"),
+    ({"kmsKeyName": CMEK, "sha256": SHA}, "managed", "CMEK"),
+    ({"sha256": SHA}, "supplied", "CSEK.*cannot open"),
+    ({}, "unknown", "not known"), ("odd", "unknown", "not known"), ([], "unknown", "not known"),
+    ({"kmsKeyName": "", "sha256": None}, "unknown", "not known"),
+])
+def test_the_listing_says_whose_key_and_what_it_takes(monkeypatch, capsys, key, kind, said):
+    """gcloud's lists as the Compute API gives them (disks.diskEncryptionKey, snapshots.snapshotEncryptionKey)."""
+    import re
+    from types import SimpleNamespace
+
+    disk = {"name": "d", "zone": f"zones/{ZONE}", "sizeGb": "10", "status": "READY"}
+    snap = {"name": "s", "id": "1", "diskSizeGb": "10", "status": "READY"}
+    if key is not None:
+        disk["diskEncryptionKey"] = snap["snapshotEncryptionKey"] = key
+    asked = []
+
+    def fake(*args, project=None, json_out=True):
+        asked.append(args)
+        return {"disks": [disk], "snapshots": [snap]}[args[1]]
+
+    monkeypatch.setattr(gcp, "gcloud", fake)
+    rows = gcp.resources(PROJECT)
+    assert [(r["customer_key"], r["encrypted"]) for r in rows] == [(kind, kind is not None)] * 2
+    assert all(r["kms_key"] == (CMEK if kind == "managed" else None) for r in rows)
+    assert all((r["warning"] is None) if said is None else re.search(said, r["warning"]) for r in rows)
+    assert SHA not in json.dumps(rows)
+    assert asked == [("compute", "disks", "list"), ("compute", "snapshots", "list")]      # no call added
+    cli.cmd_gcp_disks(SimpleNamespace(project=PROJECT))
+    assert capsys.readouterr().out.count("         ! ") == (0 if said is None else 2)
+
+
+def test_a_snapshot_whose_source_disk_had_a_customers_key_is_not_called_readable(monkeypatch):
+    snap = {"name": "s", "diskSizeGb": "10", "status": "READY", "sourceDiskEncryptionKey": {"sha256": SHA}}
+    monkeypatch.setattr(gcp, "gcloud", lambda *a, **k: [snap] if a[1] == "snapshots" else [])
+    row, = gcp.resources(PROJECT)
+    assert (row["encrypted"], row["customer_key"], row["source_customer_key"]) == (False, None, "supplied")
+    assert "not known" in row["warning"]
