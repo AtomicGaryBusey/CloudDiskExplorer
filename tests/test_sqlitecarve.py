@@ -740,6 +740,14 @@ def test_empty_is_not_said_of_a_database_whose_list_was_edited(tmp_path):
     assert why(_vacant(tmp_path, "PRAGMA auto_vacuum = 1", *held), None)[0] == "empty"
 
 
+def test_every_tree_taken_up_is_charged(tmp_path, monkeypatch):
+    data = _vacant(tmp_path, "PRAGMA page_size = 65536", *(f"CREATE TABLE t{n} (a TEXT)" for n in range(120)))
+    assert sqlitecarve.why_no_records(data, None)[0] == "empty"
+    monkeypatch.setattr(sqlitecarve, "MAX_TREE_STEPS", 60)
+    what, said = sqlitecarve.why_no_records(data, None)
+    assert what == "not read" and "more pages than this reader follows" in said
+
+
 def test_a_tree_of_pages_that_name_each_other_is_bounded(monkeypatch):
     """The same review: pages were pushed without regard to those seen, and passing by one was not charged."""
     size, count = 512, 60
@@ -762,6 +770,10 @@ def test_a_tree_of_pages_that_name_each_other_is_bounded(monkeypatch):
     assert what == "not read" and "more pages than this reader follows" in said
     one = bytes(interior(1, [2]))                                # an empty table read whole, with the budget just spent
     monkeypatch.setattr(sqlitecarve, "MAX_TREE_STEPS", 1)
+    # every child named is charged (without that, 7500 is enough), and none is put off twice (with that, 9500 is not)
+    for budget, words in ((7500, "more pages than this reader follows"), (9500, "could not be read whole")):
+        monkeypatch.setattr(sqlitecarve, "MAX_TREE_STEPS", budget)
+        assert words in sqlitecarve.why_no_records(data, None)[1], budget
     data = sqlitecarve.HEADER + struct.pack(">H", size) + bytes(82) + one[100:]
     assert sqlitecarve.why_no_records(data, None)[0] == "not read"
 

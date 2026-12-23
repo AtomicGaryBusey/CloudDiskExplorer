@@ -149,6 +149,35 @@ def test_an_image_that_does_not_open_is_not_estimated_and_said(tmp_path, own_cac
     assert rows[-1]["fetch_both"] is None and "no remote source was found" in said
 
 
+def test_an_image_whose_comparison_fails_part_way_is_left_out(tmp_path, own_cache, capsys, monkeypatch):
+    """What was counted of it before the failure is not what a run would read."""
+    sources = []
+    for name, vhd, year in zip(("a.zip", "b.zip"), _moves(tmp_path), (2024, 2025)):
+        with zipfile.ZipFile(tmp_path / name, "w", zipfile.ZIP_STORED) as z:
+            z.writestr(zipfile.ZipInfo("disk.vhd", date_time=(year, 1, 1, 0, 0, 0)), vhd.read_bytes())
+        sources.append(str(tmp_path / name))
+    real = hashplan.Place.finish
+
+    def finish(place):
+        if place.where == "/disk.vhd":
+            assert sum(map(sum, place.counts))
+            raise OSError("bad sector")
+        real(place)
+    monkeypatch.setattr(hashplan.Place, "finish", finish)
+    rows, said = _run(capsys, *sources, "--into-images", "--hash-estimate")
+    assert {r["where"] for r in rows} == {"(volumes)"} and "not estimated: OSError: bad sector" in said
+
+
+def test_the_remote_parts_of_a_split_image_are_found(range_server, tmp_path):
+    from cdexp import parts
+
+    path = tmp_path / "d"
+    path.write_bytes(bytes(1000))
+    remote = [blob.RemoteDisk(range_server(path), None) for _ in range(2)]
+    found = blob.readers_under(parts.ConcatDisk(remote, ["a", "b"]))
+    assert {id(r) for r in found} == {id(r) for r in remote}
+
+
 def _estimate(a, b, **opts):
     result = ops.run_diff(a, b, argparse.Namespace(only=None, hash_estimate=True, **opts))
     return list(result.rows), result
