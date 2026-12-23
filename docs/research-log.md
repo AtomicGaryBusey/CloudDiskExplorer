@@ -1839,6 +1839,39 @@ with a note naming the others; `reg` opens the one named exactly, for the examin
 the first. Not checked: a list where the duplicate sorts first, `lh` lists (Windows 10 and later's other kind),
 and whether Windows' own load check removed the hidden key or only left it out of the listing.
 
+### The registry reader against the registry API (2026-12-23)
+
+On Windows 11 (build 28000, ARM64), hives of random keys and values were written through the registry API into private
+hive files (`RegLoadAppKeyW`, which needs no elevation), and the closed file was read by cdexp and, loaded again, by the
+API: every key's name, class, last-write time and subkeys in order, and every value's name, type and bytes. They hold
+each value type and unknown ones, sizes around 4 and 16,344 bytes and up to 100,001, every kind of subkey list, names
+of control characters, NULs and half surrogate pairs, and 1.3, 1.5 and 1.6 hives. Over eight seeds (31,300 keys, 20,920
+values) every raw byte and time agreed from the start; what cdexp showed of them did not (1,525 differences in the
+first four seeds, none after the fixes):
+
+- **Strings.** dissect.regf takes a string whose second byte is not 0 as 8-bit text, so `日本` was shown as `åe,g`.
+  It also dropped half surrogate pairs and what follows a NUL, and ended a `REG_MULTI_SZ` at its first empty string.
+- **Names.** An 8-bit name was tried as UTF-8 first (`Ã©` became `é`); one with half a surrogate pair became a Python
+  bytes literal, and a class name with one ended its parent's whole listing.
+- **Numbers.** An empty `REG_DWORD` was 0, and a longer one its first four bytes.
+- **Upper case.** Python's table treats 244 characters differently from Windows'. For each of 1,190 pairs that either
+  table joins, the kernel kept one key or two, and one value or two, exactly as `RtlUpcaseUnicodeChar` says.
+
+**Transaction logs.** Windows loaded a hive's older primary with its newer logs, in 23 arrangements. cdexp gave the same
+keys for a whole log in either file, one split over both, a damaged or missing later entry, a cut log, a primary partly
+written, and a wrong base block checksum. Windows differs, and cdexp now says so, for a clean hive (it does not look at
+the logs, even when they follow on) and for a dirty one whose logs start later (it applies them). It takes a zeroed base
+block from the log; cdexp now does too. With no usable log it refuses a dirty hive (error 1009).
+
+**Damage.** 2,700 copies, each damaged in one place (cut, a page zeroed, a cell's size, a pointer, a loop, a count, a
+signature, a bit), were read by both. cdexp raised nothing, and refused two whose root key was gone. Where it showed
+something else than the undamaged hive with no note, Windows showed the very same in all but three cases, in which a
+changed offset named another record's cell as a value's data or a key's value list: Windows drops the value, cdexp shows
+it. Windows also drops a key that is out of its list's order. That answers the question above: of two names equal but
+for case the second is out of order, and is removed from the file as the hive is loaded (`lf` and `lh` lists alike).
+
+Not compared: old-format (`DIRT`) logs, which this Windows does not write.
+
 ## 90. Zips over 4 GiB from real tools (2026-11-09)
 
 The Zip64 reader had been checked on zips cdexp's tests write and on Python's `zipfile`; this checks it on what the

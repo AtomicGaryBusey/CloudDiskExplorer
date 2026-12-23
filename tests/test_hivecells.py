@@ -302,3 +302,45 @@ def test_a_listing_that_stops_at_its_limit_says_so():
     assert "only the first 3 subkeys are listed: the key's record counts 5" in found["notes"]
     assert "only the first 3 values are listed: the key's record counts 5" in found["notes"]
     assert registry.key_json(hive, "", limit=5)["notes"] == []
+
+
+def _logged(sequence: int, primary: bytes) -> bytes:
+    """A log whose one entry makes Beta's value "the data of BETA". As Windows' do, it starts with the hive's
+    base block."""
+    page = next(p for p in range(len(primary) // 512) if "the data of Beta".encode(U16) in
+                primary[4096 + 512 * p:4096 + 512 * (p + 1)])
+    data = primary[4096 + 512 * page:4096 + 512 * (page + 1)].replace("Beta".encode(U16), "BETA".encode(U16))
+    log = hw.new_log(sequence, [[(512 * page, data)]], len(primary) - 4096)
+    root, = struct.unpack_from("<I", primary, 36)
+    return hw.base_block(sequence, sequence, root, len(primary) - 4096)[:512] + log[512:]
+
+
+def _beta(hive) -> str:
+    return registry.value(registry.open_path(hive, "Beta"), "v")
+
+
+def test_a_hives_damaged_base_block_is_taken_from_its_log():
+    """Windows 11 loads a hive whose base block is zeroed from the copy its transaction log starts with."""
+    primary = _family()
+    log = _logged(1, primary)
+    hive, report = registry.open_hive(bytes(4096) + primary[4096:], [log])
+    assert report.dirty and report.applied == 1 and _beta(hive) == "the data of BETA"
+    assert any("base block is damaged: the copy in its transaction log" in n for n in report.notes)
+    with pytest.raises(registry.HiveError):
+        registry.open_hive(bytes(4096) + primary[4096:])
+    with pytest.raises(registry.HiveError):
+        registry.open_hive(bytes(len(primary)), [log])
+
+
+def test_a_replay_says_when_windows_would_do_otherwise():
+    primary = _family()
+    hive, report = registry.open_hive(primary, [_logged(1, primary)])       # sequence numbers 1 and 1: clean
+    assert _beta(hive) == "the data of BETA"
+    assert any("Windows would load it without its logs" in n for n in report.notes)
+    dirty = hw.base_block(2, 1, struct.unpack_from("<I", primary, 36)[0], len(primary) - 4096) + primary[4096:]
+    hive, report = registry.open_hive(dirty, [_logged(1, primary)])
+    assert _beta(hive) == "the data of BETA" and report.notes == []         # as Windows recovers it
+    _, report = registry.open_hive(dirty)
+    assert any("no log applied here completes it" in n for n in report.notes)
+    _, report = registry.open_hive(dirty, [_logged(5, primary)])
+    assert any("Windows itself does apply such entries" in n for n in report.notes)

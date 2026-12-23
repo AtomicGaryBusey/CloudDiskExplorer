@@ -1852,6 +1852,11 @@ so the newest data can be only in a log. cdexp replays the logs in memory (the e
 - the new format (Windows 8.1 and later) from the hive's secondary sequence number on, entry by entry, each only if
   both of its Marvin32 hashes check, stopping at the first that does not follow.
 
+A note says when Windows would do otherwise as it loads the hive (checked on Windows 11): a hive whose sequence numbers
+match is loaded without its logs, though cdexp applies the entries that follow it; one whose numbers differ is loaded
+with the logs' entries even where they do not follow it. A dirty hive that no log completes is noted, and a hive whose
+base block is damaged is read with the copy its log starts with, as Windows does.
+
 Log entries that do not continue the hive's sequence are reported, not applied. On a real Windows image (Magnet
 Virtual Summit 2023, a dirty SYSTEM hive whose logs hold entries 3024 to 3059 against the hive's 2804), applying the
 logs anyway would have made the hive's newest key 14 minutes older (17:14 to 17:00 UTC): the logs were older than the

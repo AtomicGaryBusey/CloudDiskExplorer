@@ -102,26 +102,46 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
     """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
     empty ones are ignored), and what was done. `out_of_sequence`: new-format entries that do not follow the hive's
     secondary sequence number are applied too, from the first of them, and the report says so."""
+    logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
+    rebuilt = None
+    if BASE_BLOCK < len(primary) <= MAX_HIVE and primary[:4] != b"regf" and primary[BASE_BLOCK:BASE_BLOCK + 4] == b"hbin":
+        rebuilt = next((log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE" and _base_block_ok(log)
+                        and _sequences(log)[1] == struct.unpack_from("<I", log, LOG_HEADER + 12)[0]), None)
+    if rebuilt is not None:
+        primary = rebuilt[:LOG_HEADER].ljust(BASE_BLOCK, b"\0") + primary[BASE_BLOCK:]
     if len(primary) < BASE_BLOCK or len(primary) > MAX_HIVE or primary[:4] != b"regf":
         raise HiveError("not a registry hive (no regf base block)")
     seq1, seq2 = _sequences(primary)
     report = Replay(dirty=seq1 != seq2, sequence=(seq1, seq2))
-    if not _base_block_ok(primary):
+    if rebuilt is not None:
+        report.dirty = True
+        report.notes.append("the hive's base block is damaged: the copy in its transaction log is used in its place, "
+                            "as Windows does")
+    base_ok = _base_block_ok(primary)
+    if not base_ok:
         report.notes.append("the hive's base block checksum does not match")
-    logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
     new = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE"]
     old = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"DIRT"]
     # A hive grows in a replay only by pages its logs carry: never allocate more than the hive and its logs hold,
     # however large a (crafted) log says the hive bins area is.
     limit = min(MAX_HIVE, len(primary) + sum(len(log) for log in logs))
+    data: bytes | bytearray = primary
     if new:
-        return _replay_new(primary, new, report, limit, out_of_sequence)
-    if old and report.dirty:
-        return _replay_old(primary, old, report, limit)
-    if old:
+        data, report = _replay_new(primary, new, report, limit, out_of_sequence)
+        if report.applied and not report.dirty and base_ok and not report.out_of_sequence:
+            # a copy whose hive was read before its logs, or a hive Windows had not marked yet
+            report.notes.append(f"the hive's sequence numbers match, so Windows would load it without its logs, but "
+                                f"their {report.applied} entries follow on from it and are applied: what is shown is "
+                                f"newer than the hive file alone")
+    elif old and report.dirty:
+        data, report = _replay_old(primary, old, report, limit)
+    elif old:
         report.format = "old"
         report.notes.append("the hive's last write finished; its log was not needed")
-    return primary, report
+    if report.dirty and not report.applied:
+        report.notes.append(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), and no log "
+                            f"applied here completes it: its newest changes are missing, and it can be inconsistent")
+    return data, report
 
 
 def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
@@ -174,7 +194,9 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
         report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
                             f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
                             f"rewritten the hive since (applying them anyway can roll it back; `reg "
-                            f"--apply-unordered-logs`, or the API's out_of_sequence, does, flagged as unverified)")
+                            f"--apply-unordered-logs`, or the API's out_of_sequence, does, flagged as unverified)"
+                            + ("; Windows itself does apply such entries when it loads a hive whose last write did "
+                               "not finish, as this one's" if report.dirty else ""))
     elif later:
         report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
                             f"or damaged")
