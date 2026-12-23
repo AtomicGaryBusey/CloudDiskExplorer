@@ -74,7 +74,7 @@ ADAPT = [
                              "@115912": "/invoice.pdf"}),
     (r":Zone\.Identifier\"", {"web01": "traps", "1": "0",
                              "/Users/alice/Downloads/invoice.pdf:Zone.Identifier": "/names/a:b:realstream",
-                             "/Users/alice/Downloads/invoice.pdf": "/names/a:b:realstream"}),
+                             "/Users/alice/Downloads/invoice.pdf": "/names/a:b"}),
     (r"@115912", {"web01": "meta", "1": "0", "@115912": "/invoice.pdf"}),
     (r"^cdexp (index|collect|timeline|volinfo) .*web01", {"1": "0"}),
     (r"^cdexp read web01", {"1": "0", "at:32256": "at:65536"}),
@@ -161,7 +161,8 @@ SHOWN = [
      ["D /$Orphan/g1.txt   (not in A: made and deleted between them)", "M /$MFT   (size 262144 -> 2621440)",
       "+ /late.txt", "+ /mid.txt"]),
     (CLI, "cdexp info mac", ["[0:apfs1]", "apfs (locked) APFS volume 'ENC', encrypted (FileVault), password hint '"]),
-    (CLI, "cdexp mail cfreds_2015_data_leakage_pc.E01", ["store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subject,sender,from,"]),
+    (CLI, "cdexp mail cfreds_2015_data_leakage_pc.E01", ["store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subject,sender,from,",
+                                                     ",False,,mail,,"]),
     (CLI, "cdexp check-volume web01", ["mftmirr: 4 records compared", "boot: match (",
                                        "badclus: 0 bad cluster(s)", "dirdata: ", " directories with an unnamed $DATA "
                                        "attribute", "allocation: ", "used cluster(s) no file owns", "$Boot 8192 bytes; "
@@ -318,6 +319,7 @@ def desk(tmp_path_factory):
     with zipfile.ZipFile(desk / "evidence.zip", "w", zipfile.ZIP_DEFLATED) as z:
         z.write(work / "web01.vhdx", "images/web01.vhdx")
     with zipfile.ZipFile(desk / "mail.zip", "w") as z:
+        z.writestr("Users/alice/AppData/Roaming/Thunderbird/Profiles/a.default/Mail/Local Folders/Inbox.msf", "")
         z.writestr("Users/alice/AppData/Roaming/Thunderbird/Profiles/a.default/Mail/Local Folders/Inbox", "From a@example.com Mon Jan  1 00:00:00 2024\n"
                    "From: a@example.com\nTo: b@example.com\nSubject: hello\n\nbody\n\n")
     (desk / "home" / "rules").mkdir(parents=True)
