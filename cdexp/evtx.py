@@ -48,6 +48,11 @@ BEYOND_NOTE = "record(s) the file header does not account for"       # more was 
 LEFT_NOTE = "record(s) found past the end of a chunk's records"      # an earlier use's, not the log's own
 
 
+EARLIER_USE = ("left from an earlier use of the chunk; its time and record number may be another's, which Windows began "
+               "to write over it")
+NEWER = "its number is after every other record's of the log, so the chunk's header may be behind"
+
+
 def read_in_part(notes: list[str]) -> bool:
     """Whether read()'s notes say something of the log was not read, or not soundly. A header behind its chunks (the
     log of a machine imaged while it ran) is no such thing: the records past it were read. Nor is what an earlier use
@@ -587,7 +592,14 @@ class Left:
 
     def __init__(self, log: bytes = b"") -> None:
         self._log, self._own = log, None
-        self.copies = self.given = self.lost = self.mixed = 0
+        self.copies = self.given = self.mixed = 0
+        self.lost: list = []                # the record header numbers of those that could not be decoded
+        self.highest = -1                   # the log's own highest record header number
+        # each chunk's first record header number: a chunk's records go on only with one that starts no other
+        self.starts = {struct.unpack_from("<Q", log, at + CHUNK_HEADER + 8)[0]
+                       for at in range(4096, len(log) - CHUNK_HEADER - 28, CHUNK_SIZE)
+                       if log[at:at + 8] == CHUNK_MAGIC and _end(log[at:at + CHUNK_HEADER]) > CHUNK_HEADER
+                       and log[at + CHUNK_HEADER:at + CHUNK_HEADER + 4] == RECORD_SIGNATURE}
         self.firsts: set = set()            # (EventRecordID, time) of each chunk's first own record
         self.held: list = []
 
@@ -597,8 +609,10 @@ class Left:
             if (rec.record, rec.time_created) in self.firsts:
                 self.given -= 1
                 self.mixed += 1
-            else:
-                yield rec
+                continue
+            if rec.number > self.highest:       # no earlier use's: it is the log's newest
+                rec.recovered = rec.recovered.replace(EARLIER_USE, NEWER)
+            yield rec
 
     def is_copy(self, offset: int, record: bytes) -> bool:
         """Whether the log's own records have this one, at the same place in a chunk."""
@@ -612,11 +626,16 @@ class Left:
         return (offset, hashlib.sha256(record).digest()) in self._own
 
     def tell(self, problems: list[str]) -> None:
-        found = self.copies + self.given + self.lost + self.mixed
+        newer = [n for n in self.lost if n > self.highest]
+        if newer:
+            problems.append(f"{len(newer)} record(s) past the end of a chunk's records, numbered after every other "
+                            f"record of the log, could not be decoded: record header number {_first_of(newer)}")
+        lost = len(self.lost) - len(newer)
+        found = self.copies + self.given + lost + self.mixed
         if found:
             problems.append(f"{found} {LEFT_NOTE}: {self.copies} are copies of records the log has, left out; "
                             f"{self.mixed} have the time and number of a record the log has written over another's "
-                            f"data, left out; {self.given} are given, and say so in `recovered`; {self.lost} could "
+                            f"data, left out; {self.given} are given, and say so in `recovered`; {lost} could "
                             f"not be decoded (what they need was written over)")
 
 
@@ -653,19 +672,26 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
                 left.copies += 1
                 continue
             unread = reader.unread
+            follows = newest is not None and header_number == newest + 1 and header_number not in left.starts
+            newest = header_number if follows else None
             try:
                 rec = _record(reader.record(offset, size, checked=True), number, reader)
-            except Exception:
-                left.lost += 1
+            except Exception as exc:
                 reader.unread = unread
+                if follows:                 # a record of the log's own, so its loss is said as one
+                    left.highest = max(left.highest, header_number)
+                    failed.append(header_number)
+                    why = why or type(exc).__name__
+                    _after_failed(reader, chunk, checked)
+                else:
+                    left.lost.append(header_number)
                 continue
-            follows = newest is not None and header_number == newest + 1
             rec.number, rec.left = header_number, not follows
             rec.recovered = f"past the end of its chunk's records (byte {end} of it): " + (
                 "it follows on from them, so the chunk's header may be behind" if follows else
-                "left from an earlier use of the chunk; its time and record number may be another's, which Windows "
-                "began to write over it")
-            newest = header_number if follows else None
+                EARLIER_USE)
+            if follows:
+                left.highest = max(left.highest, header_number)
             left.given += rec.left
             yield rec
             continue
@@ -674,6 +700,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
                 _distrust(reader, *gap)
         told = len(gaps)
         newest = header_number
+        left.highest = max(left.highest, header_number)
         try:
             rec = _record(reader.record(offset, size), number, reader)
         except Exception as exc:

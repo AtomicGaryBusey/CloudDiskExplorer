@@ -1437,6 +1437,49 @@ def test_a_record_the_chunk_header_does_not_count_yet_is_marked():
     assert all("the chunk's header may be behind" in r.recovered for r in records[7:])
 
 
+def test_a_live_record_the_chunk_header_does_not_count_is_lost_with_a_word():
+    """One that could not be decoded was counted with what an earlier use left, "written over", as no loss."""
+    log, starts = _numbered(9)
+    log.chunks[0][starts[7] + 24 + 4] = 0x1F
+    late = bytes(log.chunks[0])
+    del log.chunks[0][starts[6]:]
+    log.next = 7
+    records, problems = _read(log.bytes(under={0: late}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 6, 7, 9]
+    assert evtx.read_in_part(problems) and "1 not decoded in this one 64 KiB chunk (record header number 8)" in problems[0]
+    assert all("the chunk's header may be behind" in r.recovered for r in records[6:])
+
+
+def test_a_chunk_whose_header_counts_no_record_yet():
+    """Its records are the log's newest, not "left from an earlier use"."""
+    log, _ = _numbered(4)
+    log.new_chunk()
+    log, starts = _numbered(3, log)
+    late = bytearray(log.chunks[1])
+    del log.chunks[1][512:]
+    log.next = 5
+    records, problems = _read(log.bytes(under={1: bytes(late)}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 6, 7]
+    assert all(evtx.NEWER in r.recovered and evtx.EARLIER_USE not in r.recovered for r in records[4:])
+    late[starts[1] + 24 + 4] = 0x1F
+    records, problems = _read(log.bytes(under={1: bytes(late)}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 7]
+    assert evtx.read_in_part(problems) and any("could not be decoded: record header number 6" in p for p in problems)
+
+
+def test_a_record_begun_after_a_chunks_last_that_went_to_the_next_one_is_not_given():
+    """As the next one, with its record header's number written too: it is the next chunk's first, not one more."""
+    log, starts = _numbered(4)
+    late = bytes(log.chunks[0])
+    del log.chunks[0][starts[3]:]
+    log.next = 4
+    log.new_chunk()
+    _event_data(("Other", *made.u32(7)), log=log)
+    records, problems = _read(log.bytes(under={0: late}))
+    assert [r.record for r in records] == [1, 2, 3, 4] and records[3].data == {"Other": 7}
+    assert any("1 have the time and number of a record the log has" in p for p in problems)
+
+
 def test_a_record_begun_over_an_old_ones_bytes_is_not_given():
     """A record that did not fit in its chunk had its time and number written over an old record's there before it
     went to the next chunk: cdexp gave the old one's message with the new one's time."""
