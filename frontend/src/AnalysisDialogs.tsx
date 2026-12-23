@@ -387,6 +387,7 @@ export function AnalysisDialog({
   const [byTime, setByTime] = useState(false);
   const [carveFree, setCarveFree] = useState(false);
   const [historyKinds, setHistoryKinds] = useState<string[]>([]);
+  const [searchUrls, setSearchUrls] = useState(false);
   const [bodies, setBodies] = useState(false);
   const [clockCorrected, setClockCorrected] = useState(false);
   const [byContent, setByContent] = useState(false);
@@ -472,6 +473,7 @@ export function AnalysisDialog({
     setProviders("");
     setByTime(false);
     setHistoryKinds([]);
+    setSearchUrls(false);
     setBodies(false);
     setClockCorrected(false);
     setByContent(false);
@@ -721,6 +723,7 @@ export function AnalysisDialog({
       }
       case "browser-history":
         return { ...withPaths(), ...(historyKinds.length ? { kinds: historyKinds } : {}), ...times(),
+                 ...(searchUrls ? { search_urls: true } : {}),
                  ...(clockCorrected && request?.fsType === "ntfs" ? { clock_corrected: true } : {}) };
       case "mail":
         return { ...withPaths(), ...(bodies ? { bodies: true } : {}) };
@@ -1151,6 +1154,10 @@ export function AnalysisDialog({
                     ))}
                   </div>
                 </Field>
+              )}
+              {kind === "browser-history" && (
+                <Checkbox checked={searchUrls} onChange={(_, d) => setSearchUrls(!!d.checked)}
+                          label="A row for every visit of a search's URL, not one for each search (--search-urls)" />
               )}
               {kind === "browser-history" && request?.fsType === "ntfs" && (
                 <Checkbox

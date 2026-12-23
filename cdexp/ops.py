@@ -245,9 +245,9 @@ MAX_PCAP_AGENTS = 50            # distinct User-Agents in pcap's summary, by con
 _MSHIST_DATES = re.compile(r"(?i)MSHist01(\d{8})(\d{8})\b")   # an MSHist container's days: from, to (not held)
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
-                   "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
+                   "search_engine", "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time",
-                   "url_accounts", "url_kind"]
+                   "search_url_count", "search_copies", "url_accounts", "url_kind"]
 MAX_ACCOUNTS_COUNTED = 1000          # accounts URLs name, in the summary
 
 

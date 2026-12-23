@@ -4252,7 +4252,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--visits-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-urls | --search-once] [--visits-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -4265,10 +4265,40 @@ Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`
 a note counts them. Each PATH is a database, or a folder for every one of these under it.
 `--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
 are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
-unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,
-within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and `last_time` (the
-latest of their times), in place of one per page load of the results, which lists the address bar's search and the
-results page's, and every reload, as near-duplicates. A search made again days later is merged into the first too:
+unless they say otherwise.
+
+**One row per search.** One search on a web search engine leaves several URLs: the address bar's and the results page
+it became, further pages of results, the same terms among images or videos, reloads, going back. By default they are
+one `search` row. Rows are one search when all of these hold:
+
+- the terms are the same, upper and lower case alike and runs of spaces as one. Terms that differ are never put
+  together, even where one is the start of the other: `red shoes` and `red shoes size 9` are two searches.
+- the engine (`search_engine`) is the same: `Bing`, `Google` (its sites in every country), `Yahoo`, `DuckDuckGo`,
+  `MSN and Live Search`, `Ask`, `Baidu` or `Yandex`. For any other site whose search Chromium recorded, such as
+  YouTube, it is the site's host.
+- the browser and its profile are the same (its database; all of a user's `History.IE5` folders are one profile).
+- each visit is at most 30 minutes after the one before. So the same terms a day later are another search, and so are the
+  same terms 31 minutes after their last visit.
+
+The row is the first visit's, with `last_time` (the last visit's time), `times_seen` (how many visits it stands for),
+`search_url_count` (how many different URLs) and `search_copies` (Internet Explorer's copies of those visits, which
+`same_as` marks, over and above `times_seen`). `times_seen` is not how often the person searched: one search typed in
+Chrome's address bar is often two visits, a second apart. `state` says when the first visit was a reload or a step
+back (the search itself may be an earlier one), and when other visits have another state or another source of the
+terms than the first. A row with no time or no terms is never put with another. `--after` and `--before` are applied
+first, so a search that began before `--after` starts at its first visit in range. Of `index.dat` files, the search
+rows come after the last file's other rows, as one search can be in several. At most 200,000 search rows of a database are put
+together; more are listed singly, and a note says so. `summary.search_rows` and `summary.searches` count the rows
+before and after.
+
+`--search-urls` lists every visit's row instead, as versions before this option did. To see what one search
+stands for, give it with `--kind search`, `--after` the row's `time` and `--before` just past its `last_time`. On the four real
+images tested, 8 rows are 4 searches (the Hacking Case), 66 are 36 (the Data Leakage PC), 69 are 32 (a Windows 10 PC)
+and 18 are 3 (a Windows 7 PC).
+
+`--search-once` gives one search row per terms in each database, however far apart and whatever the engine (compared
+casefolded, within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and
+`last_time` (the latest of their times). A search made again days later is merged into the first too:
 `times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
 `index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out. `--visits-once`
 lists each Internet Explorer visit once: the copies its daily and weekly MSHist files (or a WebCache's MSHist
@@ -4289,7 +4319,7 @@ guest: a field to sort and filter by, in whole seconds, as an estimate holds to 
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
-its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
+its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_engine`, `search_from` (where a search's terms come from: `the
 browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
 in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
 `from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
@@ -4313,8 +4343,8 @@ counts them, and a note names those that are not web sites.
   (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is
   its visit type (`LINK`, `TYPED`, `BOOKMARK`, `REDIRECT_PERMANENT`, ...). Safari's `history_visits` with
   `history_items`; `from_visit` is the visit that redirected to it.
-- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, one row per visit of the
-  search's URL, at that visit's time. The others keep no search table, so a visit to a search engine's results page
+- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, from each visit of the
+  search's URL, at that visit's time (one row per search, unless `--search-urls`: above). The others keep no search table, so a visit to a search engine's results page
   (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row too, with the terms
   decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`. A
   URL's fragment is read before its query string: Google Instant keeps the search actually run there

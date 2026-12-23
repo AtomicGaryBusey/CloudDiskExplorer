@@ -145,7 +145,7 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
 | `timeline --clock-corrected` | the corrected times (`clock-corrected estimate` in the name) | `wrong_since`, on the inference that each change set the clock right |
 | `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
-| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
+| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms`, `search_url_count`, `search_copies` | copies of a visit within a second; search URLs parsed; visits of the same terms, engine and profile within 30 minutes of each other taken as one search |
 | `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |
 | `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now`, `wipe_renames` | a name reused in the same folder within 60 seconds; the name's suffix; quick renames to names of one length |
 | `recycle-bin` | `purged`, `removed`, `removed_how`, `user` | the change journal matched on the bin's names; the bin folder's SID |

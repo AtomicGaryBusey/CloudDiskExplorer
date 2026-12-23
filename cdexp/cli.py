@@ -8530,9 +8530,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
-    p.add_argument("--search-once", action="store_true", help="one search row per terms in each database, at the "
-                                                              "first time, with times_seen and last_time, instead of "
-                                                              "one per page load of the results")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--search-urls", action="store_true",
+                       help="one search row per visit of a search's URL (address bar, results page, further pages, "
+                            "reloads), instead of one per search made: the same terms, engine and browser profile, each "
+                            "visit within 30 minutes of the one before")
+    group.add_argument("--search-once", action="store_true",
+                       help="one search row per terms in each database, however far apart, at the first time, with "
+                            "times_seen and last_time")
     p.add_argument("--visits-once", action="store_true",
                    help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
                         "keep of a visit listed first (same_as) are left out, and counted in a note")

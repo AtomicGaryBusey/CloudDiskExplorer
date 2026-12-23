@@ -631,7 +631,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
 | Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
 | Windows artifacts ▸ Shortcuts…, Jump lists…, Shellbags… | `lnk`, `jumplists`, `shellbags`: paths | CSV, JSON |
-| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before` | CSV, JSON |
+| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before`, `--search-urls` | CSV, JSON |
 | Windows artifacts ▸ Scheduled tasks… | `tasks` | CSV, JSON |
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
