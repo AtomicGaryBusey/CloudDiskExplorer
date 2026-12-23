@@ -1100,6 +1100,10 @@ class Sweep:
             view = page.locator(".activitybar .active")
             self.record("accessibility", f"{theme} shows the focus on the open view's button", *focus_shows(view))
             self.record("accessibility", f"{theme} marks the open view's button", *mark_shows(view, unclass, reclass))
+            tab = page.locator(".tab.active")
+            self.record("accessibility", f"{theme} shows the focus on the open tab",
+                        *focus_shows(tab.locator(".tab-button")))
+            self.record("accessibility", f"{theme} marks the open tab", *mark_shows(tab, unclass, reclass))
             self.shot(page, f"accessibility-contrast-{scheme}")
 
         page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
