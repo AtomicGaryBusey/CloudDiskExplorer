@@ -48,7 +48,7 @@ cdexp azure close web01 --delete-snapshot           # revoke; delete the snapsho
 az snapshot create -g RG -n case42-web01 --source DISK_ID --incremental true
 az snapshot grant-access -g RG -n case42-web01 --access-level Read \
     --duration-in-seconds 14400 --query accessSAS -o tsv > web01.sas
-cdexp add web01 @web01.sas
+cdexp add web01 "@web01.sas"
 ```
 
 The output key is **`accessSAS`**, with uppercase "SAS". JMESPath is case-sensitive, so

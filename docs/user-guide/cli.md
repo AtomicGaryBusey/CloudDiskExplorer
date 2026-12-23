@@ -87,6 +87,20 @@ Windows, **write output files with `-o FILE`**, in any shell: every command that
 with OUTPUT.provenance.json beside them. `cmd.exe`'s `>` and pipes also pass the bytes through unchanged. (Checked on
 Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes, as did PowerShell 7.7.1's `>`.)
 
+**The examples' shell syntax.** They are written for a POSIX shell (macOS, Linux) and quote with double quotes, which
+PowerShell and `cmd.exe` read the same way. On Windows:
+
+- **Keep the quotes around `@...` in PowerShell** (`"@115912"`, `"@web01.sas"`). Bare, `@disk.sas` is a parse error,
+  and `@115912` or `@at:104861696` is **dropped without a message**: `cp ... /a.txt @115912` then copies `/a.txt`
+  alone and reports success.
+- In `cmd.exe` use double quotes only. It passes single quotes to cdexp as part of the word, so `find web01
+  '*.evtx'` finds nothing, and does not take `#` as the start of a comment: leave the examples' comments off.
+- A name holding `$`, such as `$Recycle.Bin` or `$MFT`, goes in single quotes in a POSIX shell and PowerShell (inside
+  double quotes both replace `$...`), and in double quotes or none in `cmd.exe`.
+- PowerShell has no `< FILE`: write `Get-Content pw.txt | cdexp unlock ... --password-stdin`, or use
+  `--password-file pw.txt`. The programs some examples pipe into (`less`, `plutil`, `mactime`) are not Windows'
+  own, and `rm -r` there is `Remove-Item -Recurse` (PowerShell) or `rmdir /s` (cmd).
+
 ## Command summary
 
 | Command | What it does | Needs the index |
@@ -227,11 +241,11 @@ flat into one folder opens as it is. Only that file name is taken from an absolu
 the machine the disk came from. If the parents are in another folder, name it, or name the chain:
 
 ```sh
-cdexp add vm 'parents:/cases/42/vms#checkpoint.avhdx'          # look there too (each parent and grandparent)
-cdexp add vm 'parents:/cases/42/vms+/cases/42/old#checkpoint.avhdx'   # several folders, tried in order
-cdexp add vm 'parents:https://acct.blob.core.windows.net/vms/?SAS#child-blob'   # a URL's folder, its query kept
-cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'                  # paths, URLs or saved names, child first
-cdexp add vm 'chain:child-blob+parent-blob'
+cdexp add vm "parents:/cases/42/vms#checkpoint.avhdx"          # look there too (each parent and grandparent)
+cdexp add vm "parents:/cases/42/vms+/cases/42/old#checkpoint.avhdx"   # several folders, tried in order
+cdexp add vm "parents:https://acct.blob.core.windows.net/vms/?SAS#child-blob"   # a URL's folder, its query kept
+cdexp add vm "chain:checkpoint.avhdx+vm.vhdx"                  # paths, URLs or saved names, child first
+cdexp add vm "chain:child-blob+parent-blob"
 ```
 
 A parent found this way is checked as any other: it must be the child's parent by identity (below).
@@ -481,9 +495,9 @@ A Windows Storage Spaces pool spreads a virtual disk over several physical disks
 are data disks of one VM, so take a snapshot of every member disk, save each one, and combine them:
 
 ```sh
-cdexp add data1 @data1.sas
-cdexp add data2 @data2.sas
-cdexp add pool 'spaces:data1+data2#SqlData'
+cdexp add data1 "@data1.sas"
+cdexp add data2 "@data2.sas"
+cdexp add pool "spaces:data1+data2#SqlData"
 cdexp info pool
 ```
 
@@ -501,7 +515,7 @@ copy only, to see both versions:
 
 ```sh
 cdexp check-disk pool                                          # "mirror copies: 1 range(s) differ"
-cdexp add pool-c1 'spaces:data1+data2+data3+data4#SqlData,copy=1'
+cdexp add pool-c1 "spaces:data1+data2+data3+data4#SqlData,copy=1"
 ```
 
 A mirror imaged while Windows repairs it (a member brought back, or the space moved onto a new disk) holds marked
@@ -567,10 +581,10 @@ opens on its own, as does a Nero `.nrg`, which carries its track table at its en
 several tracks, give the descriptor too:
 
 ```sh
-cdexp add game 'optical:game.bin+game.cue'          # CDRWIN cue sheet
-cdexp add disc 'optical:disc.mdf+disc.mds'          # Alcohol 120%
-cdexp add clone 'optical:disc.img+disc.ccd'         # CloneCD
-cdexp add second 'optical:disc.mdf+disc.mds#2'      # track 2 instead of the first data track
+cdexp add game "optical:game.bin+game.cue"          # CDRWIN cue sheet
+cdexp add disc "optical:disc.mdf+disc.mds"          # Alcohol 120%
+cdexp add clone "optical:disc.img+disc.ccd"         # CloneCD
+cdexp add second "optical:disc.mdf+disc.mds#2"      # track 2 instead of the first data track
 ```
 
 Each part is a saved name, URL or path; in Azure, each blob needs its own SAS. A data track in a later
@@ -954,9 +968,9 @@ the same way, by the file name it gives, beside the child in the same source: an
 differencing VHDX in an archive. Nothing named inside evidence is looked for on this computer.
 
 ```sh
-cdexp info 'inner:evidence.zip#/images/web01.vhdx'         # a VHDX in a zip
-cdexp ls 'inner:web01#1:/Users/bob/Downloads/loot.7z' /    # a 7z on volume 1 of a saved disk
-cdexp add web01-in-zip 'inner:https://acct.blob.core.windows.net/case/evidence.zip?sv=...#/images/web01.vhdx'
+cdexp info "inner:evidence.zip#/images/web01.vhdx"         # a VHDX in a zip
+cdexp ls "inner:web01#1:/Users/bob/Downloads/loot.7z" /    # a 7z on volume 1 of a saved disk
+cdexp add web01-in-zip "inner:https://acct.blob.core.windows.net/case/evidence.zip?sv=...#/images/web01.vhdx"
 ```
 
 A file stored unchanged in the outer source (a stored member, any file of a file system) is read straight
@@ -1310,7 +1324,7 @@ evidence under that name; they are not used`). On success, stderr shows `saved N
 query string, `URL in FILE`, or the image path.
 
 ```sh
-cdexp add web01 @./web01.sas
+cdexp add web01 "@./web01.sas"
 az snapshot grant-access ... --query accessSAS -o tsv | cdexp add web01 -
 cdexp add lab ./images/lab.vhd
 ```
@@ -2264,8 +2278,8 @@ shown as if it were UTC. macOS writes the offset with its sign inverted (see [ti
 UTC-04:00 shows as `UTC+04:00`.
 
 ```sh
-cdexp find web01 '*.evtx'
-cdexp find web01 'ConsoleHost_history.txt'
+cdexp find web01 "*.evtx"
+cdexp find web01 "ConsoleHost_history.txt"
 ```
 
 ### stat
@@ -2433,8 +2447,8 @@ are refused. The network statistics line goes to stderr.
 
 ```sh
 cdexp cat web01 /Windows/System32/drivers/etc/hosts
-cdexp cat web01 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
-cdexp cat web01 @115912 > invoice.pdf
+cdexp cat web01 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
+cdexp cat web01 "@115912" > invoice.pdf
 ```
 
 For evidence you intend to keep, use `cp`, which also records hashes.
@@ -5897,7 +5911,7 @@ the browser. `include` is refused there, as an API client never names a file on 
 holds at most 1 MiB of rules; for larger sets, use the command line.
 
 ```sh
-cdexp yara webserver --rules ~/rules/ --under /var/www --exclude '*/node_modules/*'
+cdexp yara webserver --rules ~/rules/ --under /var/www --exclude "*/node_modules/*"
 ```
 
 Columns not named above: `note`.
@@ -8135,10 +8149,10 @@ This downloads the filesystem metadata once. Later commands are local except for
 
 ```sh
 cdexp ls web01 -v 1 /Users -l
-cdexp find web01 -v 1 '*.ps1'
-cdexp tree web01 -v 1 /ProgramData/Microsoft/Windows/Start\ Menu -d 3
+cdexp find web01 -v 1 "*.ps1"
+cdexp tree web01 -v 1 "/ProgramData/Microsoft/Windows/Start Menu" -d 3
 cdexp stat web01 -v 1 /Users/alice/Downloads/invoice.pdf
-cdexp cat web01 -v 1 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+cdexp cat web01 -v 1 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
 ```
 
 Look for `x` flags (deleted) and `/$Orphan`. Compare `created` with `$FILE_NAME created` in `stat`.
@@ -8153,8 +8167,8 @@ cdexp collect web01 -v 1 -o ./case42
 **8. Extract anything else of interest.** Address deleted or same-path entries by number.
 
 ```sh
-cdexp cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
-cdexp cp web01 -v 1 -o ./case42 --deleted @115912
+cdexp cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
+cdexp cp web01 -v 1 -o ./case42 --deleted "@115912"
 ```
 
 **9. Build a timeline.**
