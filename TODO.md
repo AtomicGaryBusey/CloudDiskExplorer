@@ -246,8 +246,8 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
-- [ ] An encrypted APFS or ZFS volume found at an offset (at:OFFSET), opened and unlocked as one: today at:OFFSET
-  gets no file-system tree, so the CLI and GUI unlock it as BitLocker or LUKS only (from D-817, 2026-12-20).
+- [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
+  (at:OFFSET), opened and unlocked as one (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
 - [x] (done 2026-12-21: the viewer offers it by the first bytes, inner.openable_as) Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
   command line's `inner:`. A content check (file-types) could offer it for any file.

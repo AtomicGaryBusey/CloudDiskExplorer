@@ -267,7 +267,7 @@ def test_a_merged_mac_volume_is_unlocked_by_its_data_volumes_password(places, en
     monkeypatch.setattr(apple, "apfs_groups", lambda fh: [(0, 1)])
     server.json("POST", "/api/disks", {"name": "d", "url": str(places.path)}, expect=201)
     merged, data = f"at:{places.apfs}:apfs0+apfs1", f"at:{places.apfs}:apfs1"
-    with pytest.raises(SystemExit, match="unlock it first with"):
+    with pytest.raises(SystemExit, match=f"unlock it first with `cdexp unlock d -v {data} "):     # whose key it is
         cli.main(["ls", "d", "-v", merged, "/"])
     assert server.json("GET", vol_url("d", merged, "metadata"), expect=423)["code"] == "locked"
     body = {"password": APFS_ENC["password"], "save": False}

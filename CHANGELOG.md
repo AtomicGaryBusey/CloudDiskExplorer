@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### APFS and ZFS at an offset, encrypted ones too (2026-12-23)
+
+- **Added:** an APFS container or a ZFS pool the partition table does not list opens with its volumes:
+  `at:OFFSET[:SIZE]:apfsN` and `at:OFFSET[:SIZE]:zfsID` (`@snapN` and `@txgN` too), unlocked as a listed one's are.
+  `cdexp info DISK -v at:OFFSET` lists them, and so does the API's volume `metadata` (`volumes`). Feature
+  `volume-at-containers`.
+- **Changed:** an APFS container whose volumes cannot be listed (a failed checksum), or that is longer than its
+  partition, says so.
+- **Fixed, API:** a locked volume at an offset answers 423 `locked` (was 404 `no_volume`); a listed ZFS dataset's
+  `LABEL@txgN` opens (was 404); a merged Mac volume (`apfsN+apfsM`) is unlocked by its own label.
+
 ### logins and packages, checked against Linux's own tools (2026-12-23)
 
 - **Fixed, can affect results:** `logins`, `system` and `text-logs` read the login records of 64-bit ARM Linux (400-byte
