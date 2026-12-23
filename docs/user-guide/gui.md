@@ -724,7 +724,7 @@ stores no credentials.
   `aws login --profile PROFILE` in a terminal, then refresh.
   Snapshots another account shared with this one are listed too, marked "shared by ACCOUNT"; public
   snapshots are not. "encrypted" is EBS encryption at rest, with a KMS key: the snapshot reads as usual if the
-  sign-in may use the key (`kms:Decrypt`). BitLocker or LUKS inside the guest is separate, is not in the list, and
+  sign-in may use the key (`kms:Decrypt`; an encrypted row says so below it). BitLocker or LUKS inside the guest is separate, is not in the list, and
   is unlocked after opening. If EBS cannot use the key, opening fails and the error gives the next step.
 - **Open…** (`aws open`): a name. A snapshot is saved as an `ebs://` source, read block by block with
   the EBS direct APIs; snapshots that are not `completed` cannot be opened. A volume can be opened only
@@ -755,7 +755,8 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
 - **Project** (`--project`): the projects gcloud can see. The view opens on the project last chosen in this
   browser, else gcloud's default, passing over a project without Compute Engine enabled (a note says which). **Disks and
   snapshots** (`gcp disks`) lists them by VM instance, with zone, size, state, a snapshot's source disk,
-  and whether a customer's own key encrypts it ("customer-managed key", also shown for a customer-supplied one). One
+  and whose key encrypts it, when not Google's: "customer-managed key", "customer-supplied key", or "customer's
+  key, kind not known". A row says below it what reading such a disk takes. One
   under a customer-supplied key (CSEK) cannot be opened: the job fails, with the reason, before anything is created.
 - **Open…** (`gcp open`): a name, and:
   - **Zone** (`--zone`): empty uses the source disk's zone;

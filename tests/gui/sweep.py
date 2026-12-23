@@ -2166,6 +2166,30 @@ class Sweep:
                               ("**/api/gcp/resources?*", {"project": "test-project", "resources": gcp}),
                               ("**/api/gcp/leftovers?*", [])):
             page.route(pattern, answer(body))
+        # what a listing says about a key: the kind named, and the warning shown in its row and described on Open
+        aws[0].update(encrypted=True, warning="encrypted at rest with KMS key test-key: EBS decrypts it as it is read")
+        gcp[0].update(encrypted=True, customer_key="supplied", warning="encrypted with a customer-supplied key (CSEK)")
+        gcp[1].update(encrypted=True, customer_key="managed", warning="encrypted with the customer's Cloud KMS key k")
+        gcp[2].update(encrypted=True, customer_key="unknown", warning=None)
+        for panel, rows in (("AWS", aws[:1]), ("Google Cloud", gcp)):
+            page.get_by_role("button", name=panel, exact=True).first.click()
+            nav = page.get_by_role("navigation", name=panel, exact=True)
+            nav.get_by_role("searchbox").wait_for(timeout=20000)
+            for r in rows:
+                row = nav.locator(".azure-row").filter(has=page.get_by_text(re.compile(rf"^{r['name']}(\s|$)")))
+                meta = row.locator(".meta").inner_text()
+                if panel == "Google Cloud":
+                    kind = {"managed": "customer-managed key", "supplied": "customer-supplied key",
+                            "unknown": "customer's key, kind not known"}[r["customer_key"]]
+                    self.record("cloud_search", f"{panel}: {r['name']}'s key is named {kind!r}", kind in meta, meta)
+                said = row.get_by_role("button", name="Open…").evaluate(
+                    "b => (b.getAttribute('aria-describedby') && document.getElementById(b.getAttribute('aria-describedby'))"
+                    "?.textContent) || ''")
+                want = f"⚠ {r['warning']}" if r["warning"] else ""
+                shown = row.locator(".warn").all_inner_texts()
+                self.record("cloud_search", f"{panel}: {r['name']}'s warning is in its row and described on Open",
+                            said == want and shown == ([want] if want else []), f"{said!r} {shown}")
+            self.shot(page, f"cloud-keys-{panel.lower().replace(' ', '-')}")
         for panel, typed, left, total in (("AWS", "SERVER", ["web-server-backup (snap-0aaa1111)"], 3),
                                           ("AWS", "0bbb", ["db-data (vol-0bbb2222)"], 3),
                                           ("Azure", "FINANCE", ["Finance-OS-disk", "finance-snap-0412"], 3),
