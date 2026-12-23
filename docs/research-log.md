@@ -1875,16 +1875,25 @@ the older of two logs that follow on, whichever file holds it, and the newer one
 cdexp took the first file's, and lost the older entries. It now gives the same keys in all 21. None of 63,096 keys, some
 emptied through the API, had a count of 0 beside a list.
 
-**8-bit text in string values.** Programs write it, and Windows then shows other characters. A search for the text finds
-only the text, so the value is given as ASCII where its bytes leave little doubt, with Windows' reading in a note. Of the
-3,755 characters of GB 2312's first level, 954 (25.4%) are two printable ASCII bytes in UTF-16, and of the 2,965 kanji of
-JIS level 1, about 27%: 8 such bytes alone would misread one four-character Chinese text in 240, 16 bytes one of eight
-characters in 58,000. So 8 are enough only where the value does not end as UTF-16 does. 62 of
-the 83 hiragana are such bytes too, so one hiragana text of eight characters in ten would pass 16; and a list with
-`用户 公用 打印机` in it did, its spaces taken for the ends of strings. The 16 therefore count only pairs that would be neither
-kana nor a Latin letter. Common words are not random characters: `用户`, `公用` and `打印机` are such bytes throughout,
-and a text of eight or more characters made of such words is still taken for ASCII. The note then has the right text. This is worked out from the
-character tables, not from real hives.
+**8-bit text in string values.** Programs can write it, and Windows then shows other characters. It is rare: in 77 real
+hives of Windows XP and 7, with 1,063,362 text values, none held any. Real UTF-16 that looks like it is not: of the 3,755
+characters of GB 2312's first level, 954 (25.4%) are two printable ASCII bytes in UTF-16, of the 2,965 kanji of JIS level
+1, 793 (26.7%), and of the 83 hiragana, 62; `用户`, `公用` and `打印机` are such bytes throughout. So the rule is made not to
+harm UTF-16: an even length with a UTF-16 NUL is UTF-16 whatever its bytes. A value is given as ASCII, with Windows'
+reading in a note, only where it is printable ASCII throughout and has either 8 bytes and an end that does not fit UTF-16
+(a NUL but no UTF-16 one, or an odd length), or 16 and an end that may (an even length and no NUL, or a UTF-16 NUL and one
+odd zero byte), kana not counted among the 16. If characters were random, one Chinese text of four in 240 would be 8 such
+bytes, and one of eight in 58,000 would be 16.
+
+The same hives gave the shapes the tests hold: 1,876 `REG_SZ` with no terminator; 94 with data after it; `大正_大_Taisho_T`,
+whose first five bytes are ASCII and the sixth zero, so that "ASCII up to the first zero byte" is no test;
+Winlogon's `ParseAutoexec`, `1`, its NUL and one stray byte; a text that starts with U+200E; and the default values under
+the SAM's `Aliases\Members`, whose type is the count of the group numbers they hold, so that one number says `REG_SZ`.
+
+What is still misread: UTF-16 whose characters are all such bytes, four or more of them, cut in the middle of its
+terminator, or with no terminator and one Latin letter or digit at the end; and eight or more with no terminator at all.
+The note then has the right text. The other way, 8-bit text of an even length with a UTF-16 NUL (padded with zeros, say)
+is shown as Windows shows it, mostly with nothing said.
 
 Not compared: old-format (`DIRT`) logs, which this Windows does not write.
 
