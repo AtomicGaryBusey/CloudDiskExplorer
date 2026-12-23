@@ -280,7 +280,7 @@ one.
 | Label | Meaning |
 |---|---|
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
-| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
+| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole, or whose sector also reads as a file system's boot sector (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
@@ -302,6 +302,12 @@ are its own partitions), and an entry that says it is unused but still gives a p
 followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
 volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
 
+Sector 0 can also read both ways, as a partition table and as the boot sector of a file system on the whole disk: both
+end in the same two bytes, and the file system's name is eight bytes anyone can write. Volume `0` is then the whole
+disk, and the entries are listed after it when a known file system, container or extended boot record starts where one
+of them says, or when every entry fits the disk, none overlaps another, and the file system sector 0 describes is not
+where it says. Boot code that only happens to read as entries is not listed.
+
 The description says what is odd about one:
 
 | It says | What it means |
@@ -315,6 +321,10 @@ The description says what is odd about one:
 | `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
 | `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
 | `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
+| `sector 0 reads both ways: as a FAT boot sector and as a partition table ...` | The partitions follow volume `0`. With `whose file system is not where it says`, the name in sector 0 is most likely all there is of that file system |
+| `sector 0 also reads as a partition table, but nothing known starts where its entries do: at:N, ...` | Not settled, so not listed: `at:OFFSET` opens what is at each place |
+| `(MBR, slot N) makes no sense as a partition ...` | An entry of such a sector 0 with an impossible boot flag or place; the others are listed |
+| `a GPT at byte N lists M partitions, most likely from before this file system` | The file system on the whole disk is there, and so is a GPT that nothing in sector 0 points to |
 | `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key

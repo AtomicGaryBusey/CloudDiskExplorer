@@ -103,11 +103,12 @@ def _sector0(disk) -> str | None:
     return "protective" if PROTECTIVE in kinds else "mbr" if kinds else None
 
 
-def check(disk, sizes=(SECTOR, 4096), usable: int | None = None) -> Checked:
+def check(disk, sizes=(SECTOR, 4096), usable: int | None = None, ignore_sector0: bool = False) -> Checked:
     """Both copies of the disk's GPT, its LBAs of one of `sizes` bytes (the first at which a copy is found). `usable`:
-    where the disk ends, before a fixed VHD's footer. The backup is read only when the primary does not pass."""
+    where the disk ends, before a fixed VHD's footer. `ignore_sector0`: look for the backup whatever sector 0 says.
+    The backup is read only when the primary does not pass."""
     size = disk.size if usable is None else usable
-    sector0 = _sector0(disk)
+    sector0 = None if ignore_sector0 else _sector0(disk)
     primary = next((t for t in (_table(disk, s, s, size) for s in sizes) if t is not None), None)
     if primary is not None and not primary.problems:
         return Checked(sector0, primary, None)
