@@ -33,20 +33,139 @@ import re
 import struct
 
 from . import registry, shellitems
+from .bounded import Capped
+from .names import decode_utf16
 
 EXPLORER = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
 MAX_ENTRIES = 10_000
 MAX_KEYS = 512
+MAX_HELD = 32 << 20           # bytes of value data read from one hive's lists (a whole NTUSER.DAT is a few MiB)
+MAX_NAME = 32_767             # characters of one name or path: the longest path Windows takes
+MAX_ITEMS = 1 << 16           # bytes of one value read as shell items
 RECENT_DOCS = f"{EXPLORER}\\RecentDocs"
 SAME_USE = 1_000_000_000      # ns: Windows writes a list and the shortcut of one use this close together (within 11 ms
 #                               on the four Windows XP, 7 and 10 images checked)
 
 
-def _key(hive, path, notes: list | None = None):
-    try:
-        return registry.open_path(hive, path, notes)
-    except Exception:
-        return None
+class _Reader:
+    """One hive's keys and values, bounded: many keys can point at one large value cell, and a list can name a slot
+    again and again, so rows are no measure of memory (the commit security review of 5b25c54f; a 76 KiB hive of 1,200
+    such rows held 20 MiB). Value data is charged to one budget for the hive, a slot is taken once a list, and a name past
+    MAX_NAME is cut. What a bound left out goes to `notes`."""
+
+    def __init__(self, hive, notes: list):
+        self.hive, self.notes = hive, notes
+        self.left = MAX_HELD
+        self.last: tuple | None = None        # the last key and its values: each list asks for several
+        self.unread = 0                       # keys not read, the budget being spent
+        self.repeated = Capped(8)             # lists that name a slot again
+        self.cut = 0                          # names and paths cut
+
+    def key(self, path: str):
+        try:
+            return registry.open_path(self.hive, path)
+        except Exception:
+            return None
+
+    def values(self, key):
+        if self.last is None or self.last[0] is not key:
+            if self.left <= 0:
+                self.unread += 1
+                self.last = key, {}
+                return {}
+            try:
+                found = registry.values(key, self.notes, max_bytes=self.left)
+            except Exception:
+                found = {}
+            self.left -= sum(registry.held_bytes(data) for data in found.values())
+            self.last = key, found
+        return self.last[1]
+
+    def value(self, key, name: str):
+        return self.values(key).get(name)
+
+    def subkeys(self, key, path: str) -> list:
+        found = []
+        try:
+            for sub in key.subkeys():
+                if len(found) == MAX_KEYS:
+                    self.notes.append(f"{path}: more than {MAX_KEYS} subkeys, the rest not read")
+                    break
+                found.append(sub)
+        except Exception:
+            pass
+        return found
+
+    def mru(self, key) -> list[str]:
+        """The slots of a list in their order: MRUListEx's 32-bit numbers, or MRUList's letters."""
+        raw = self.value(key, "MRUListEx")
+        if isinstance(raw, (bytes, bytearray)):
+            slots = [v for (v,) in struct.iter_unpack("<I", bytes(raw[:len(raw) // 4 * 4]))]
+            return [str(s) for s in (slots[:slots.index(0xFFFFFFFF)] if 0xFFFFFFFF in slots else slots)]
+        return list(str(self.value(key, "MRUList") or ""))
+
+    def ordered(self, path: str, key, order):
+        """(position, slot, data) of each slot the order names and the key holds, each once, at its first place."""
+        found = self.values(key)
+        seen, again = set(), 0
+        for position, name in enumerate(order):
+            if name in seen:
+                again += 1
+                continue
+            seen.add(name)
+            raw = found.get(name)
+            if raw is not None:
+                yield position, name, raw
+        if again:
+            self.repeated.add(f"{path} ({again} times)")
+
+    def text(self, raw) -> tuple[str | None, bytes, str | None]:
+        """A UTF-16 string ended by a NUL at the start of `raw`, what follows it, and a note where it is cut."""
+        raw = bytes(raw)
+        end = raw.find(b"\0\0")
+        while end >= 0 and end % 2:
+            end = raw.find(b"\0\0", end + 1)
+        name, rest = (raw, b"") if end < 0 else (raw[:end], raw[end + 2:])
+        text, note = self.short(decode_utf16(name[:min(len(name) // 2, MAX_NAME) * 2]), len(name) // 2)
+        return text or None, rest, note
+
+    def short(self, text: str, whole: int | None = None) -> tuple[str, str | None]:
+        """`text`, cut at MAX_NAME characters, and the note that says so; `whole`: its length before."""
+        whole = len(text) if whole is None else whole
+        if whole <= MAX_NAME:
+            return text, None
+        self.cut += 1
+        return text[:MAX_NAME], f"{whole} characters long, longer than any name Windows writes: cut to {MAX_NAME}"
+
+    def items(self, raw, most: int = MAX_ITEMS) -> tuple[str | None, str | None]:
+        """The path a shell item list spells, and a note: what its items could not be read for, and where it is cut."""
+        try:
+            items = list(shellitems.parse_shell_item_list(bytes(raw[:most])))
+            text, cut = self.short(shellitems.path_of(items) or "")
+        except Exception as exc:
+            return None, f"its shell items could not be read ({type(exc).__name__})"
+        problems = Capped(4)            # a crafted list has many, and an item's can be long
+        for item in items:
+            if item.problem:
+                problems.add(item.problem[:255])
+        unread = f"{len(raw)} bytes of shell items, only the first {most} read" if len(raw) > most else None
+        note = _both(cut, unread, problems.said("; ") if len(problems) else None)
+        self.left -= registry.held_bytes(text) + registry.held_bytes(note or "")   # 3 bytes can be spelled in 15 characters
+        return text or None, note
+
+    def finish(self) -> None:
+        if self.unread:
+            self.notes.append(f"{self.unread} key(s) not read: what was read before them holds more than {MAX_HELD} bytes, "
+                              f"which no user's lists do")
+        if self.repeated.items:
+            self.notes.append(f"a slot named more than once in one list's order, which Windows does not write; each is "
+                              f"given once, at its first place: {self.repeated.said()}")
+        if self.cut:
+            self.notes.append(f"{self.cut} name(s) or path(s) longer than {MAX_NAME} characters are cut")
+
+
+def _both(*notes) -> str | None:
+    return "; ".join(n for n in notes if n) or None
 
 
 def _written(key):
@@ -58,51 +177,25 @@ def _written(key):
         return None
 
 
-def _value(key, name):
+def _utf16(raw) -> bool:
     try:
-        return registry.value(key, name)
-    except Exception:
-        return None
+        raw.decode("utf-16-le")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
-def _mru_ex(key) -> list[str]:
-    raw = _value(key, "MRUListEx")
-    if not isinstance(raw, (bytes, bytearray)):
-        return []
-    slots = [v for (v,) in struct.iter_unpack("<I", bytes(raw[:len(raw) // 4 * 4]))]
-    return [str(s) for s in (slots[:slots.index(0xFFFFFFFF)] if 0xFFFFFFFF in slots else slots)][:MAX_ENTRIES]
-
-
-def _utf16_prefix(raw) -> tuple[str | None, bytes]:
-    """A UTF-16 string ended by a NUL at the start of `raw`, and what follows it."""
-    raw = bytes(raw)
-    for at in range(0, len(raw) - 1, 2):
-        if raw[at:at + 2] == b"\x00\x00":
-            return raw[:at].decode("utf-16-le", "replace") or None, raw[at + 2:]
-    return raw.decode("utf-16-le", "replace") or None, b""
-
-
-def _items_path(raw) -> tuple[str | None, str | None]:
-    """(a shell item list's path, what its items could not be read for)"""
-    try:
-        items = list(shellitems.parse_shell_item_list(bytes(raw)))
-        return shellitems.path_of(items) or None, "; ".join(i.problem for i in items if i.problem) or None
-    except Exception as exc:
-        return None, f"its shell items could not be read ({type(exc).__name__})"
-
-
-def _folder(list_name: str, rest: bytes) -> tuple[str | None, str | None]:
-    """The folder after the program in a LastVisited list, and a note on it: Windows XP's LastVisitedMRU keeps it as a
-    UTF-16 string
+def _folder(reader, list_name: str, rest: bytes) -> tuple[str | None, str | None]:
+    """The folder after the program in a LastVisited list: Windows XP's LastVisitedMRU keeps it as a UTF-16 string
     ("C:\\Documents and Settings\\Mr. Evil\\Desktop" on the Hacking Case, read as shell items before, which gave
     "<UNKNOWN ... type=0x3a>": the 0x3A was the string's colon), LastVisitedPidlMRU as a shell item list. A string
     is taken where the value has one, ended by a NUL with nothing but padding after it and no control character in
-    it; else the bytes are read as shell items."""
+    it; else the bytes are read as shell items. With it, a note where it is cut."""
     if list_name == "LastVisitedMRU":
-        text, after = _utf16_prefix(rest)
-        if text and not after.strip(b"\x00") and not any(ord(c) < 32 or c == "\ufffd" for c in text):
-            return text, None
-    return _items_path(rest)
+        text, after, note = reader.text(rest)
+        if text and not after.strip(b"\x00") and not any(ord(c) < 32 for c in text) and _utf16(rest[:len(rest) - len(after)]):
+            return text, note
+    return reader.items(rest)
 
 
 def _row(list_name, key_path, key, position, value_name, text, target=None, note=None, opened=None):
@@ -111,86 +204,80 @@ def _row(list_name, key_path, key, position, value_name, text, target=None, note
             "used_not_before": None, "used_not_after": None, "used_basis": None}
 
 
-def _ordered(key, order):
-    try:
-        found = registry.values(key)      # read once, not once a slot (the commit security review of a0143b3)
-    except Exception:
-        return
-    for position, name in enumerate(order):
-        raw = found.get(name)
-        if raw is not None:
-            yield position, name, raw
-
-
-def entries(hive, shortcut_written=None):
+def entries(hive, shortcut_written=None, notes: list | None = None):
     """Each entry of each list the hive holds, as a dict (list, key, position, value, text, target, key_written,
-    note)."""
+    note); what a bound left out goes to `notes`."""
     count = 0
+    notes = [] if notes is None else notes
+    reader = _Reader(hive, notes)
 
     def bounded(rows):
         nonlocal count
         for row in rows:
             count += 1
             if count > MAX_ENTRIES:
+                if count == MAX_ENTRIES + 1:
+                    notes.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
                 return
             yield row
 
     path = f"{EXPLORER}\\WordWheelQuery"
-    key = _key(hive, path)
+    key = reader.key(path)
     if key is not None:
-        yield from bounded(_row("WordWheelQuery", path, key, p, n, _utf16_prefix(raw)[0] if isinstance(raw, bytes)
-                                else str(raw))
-                           for p, n, raw in _ordered(key, _mru_ex(key)))
+        yield from bounded(_named(reader, "WordWheelQuery", path, key, p, n, raw)
+                           for p, n, raw in reader.ordered(path, key, reader.mru(key)))
     for list_name, path in (("TypedPaths", f"{EXPLORER}\\TypedPaths"),
                             ("TypedURLs", "Software\\Microsoft\\Internet Explorer\\TypedURLs")):
-        key = _key(hive, path)
+        key = reader.key(path)
         if key is not None:
             names = [f"url{i}" for i in range(1, 51)]
-            yield from bounded(_row(list_name, path, key, p, n, str(raw))
-                               for p, n, raw in _ordered(key, names) if isinstance(raw, str))
+            yield from bounded(_named(reader, list_name, path, key, p, n, raw)
+                               for p, n, raw in reader.ordered(path, key, names) if isinstance(raw, str))
     path = f"{EXPLORER}\\RunMRU"
-    key = _key(hive, path)
+    key = reader.key(path)
     if key is not None:
-        order = list(str(_value(key, "MRUList") or ""))[:MAX_ENTRIES]
-        yield from bounded(_row("RunMRU", path, key, p, n, str(raw)[:-2] if str(raw).endswith("\\1") else str(raw))
-                           for p, n, raw in _ordered(key, order))
-    docs = list(itertools.islice(_recent_docs(hive), MAX_ENTRIES))
+        yield from bounded(_named(reader, "RunMRU", path, key, p, n, str(raw).removesuffix("\\1"))
+                           for p, n, raw in reader.ordered(path, key, reader.mru(key)))
+    docs = list(itertools.islice(_recent_docs(reader), MAX_ENTRIES))
     _date_recent_docs(docs, shortcut_written or (lambda name: None))
     yield from bounded(docs)
-    yield from bounded(_dialogs(hive))
-    yield from bounded(_office(hive))
+    yield from bounded(_dialogs(reader))
+    yield from bounded(_office(reader))
     path = f"{EXPLORER}\\CD Burning"
-    key = _key(hive, path)
+    key = reader.key(path)
     if key is not None:
-        mastered = _value(key, "DefaultToMastered")
+        mastered = reader.value(key, "DefaultToMastered")
         if isinstance(mastered, int):
             text = {1: "with a CD/DVD player (mastered)", 0: "like a USB flash drive (Live File System)"}.get(
                 mastered, f"unknown ({mastered})")
             yield _row("CD Burning", path, key, None, "DefaultToMastered", f"burn {text}", None,
                        "how Windows burns a disc unless asked; key_written is when a value of the key was last written")
-        drive = _value(key, "CD Recorder Drive")
+        drive = reader.value(key, "CD Recorder Drive")
         if isinstance(drive, str):
             yield _row("CD Burning", path, key, None, "CD Recorder Drive", drive, None, 
                        "the disc writer Windows is set to burn with (a setting, not a record that it burned)")
+    reader.finish()
 
 
-def _recent_docs(hive):
+def _named(reader, list_name, path, key, position, name, raw):
+    """A row whose value is only a name: text, or UTF-16 bytes."""
+    text, note = (reader.text(raw)[::2] if isinstance(raw, (bytes, bytearray)) else reader.short(str(raw)))
+    return _row(list_name, path, key, position, name, text, None, note)
+
+
+def _recent_docs(reader):
     base = RECENT_DOCS
-    root = _key(hive, base)
+    root = reader.key(base)
     if root is None:
         return
-    keys = [(base, root)]
-    try:
-        for sub in list(root.subkeys())[:MAX_KEYS]:
-            keys.append((f"{base}\\{sub.name}", sub))
-    except Exception:
-        pass
+    keys = [(base, root)] + [(f"{base}\\{sub.name}", sub) for sub in reader.subkeys(root, base)]
     for path, key in keys:
-        for position, name, raw in _ordered(key, _mru_ex(key)):
+        for position, name, raw in reader.ordered(path, key, reader.mru(key)):
             if not isinstance(raw, (bytes, bytearray)):
                 continue
-            text, rest = _utf16_prefix(raw)
-            yield _row("RecentDocs", path, key, position, name, text, *(_items_path(rest[:4096]) if rest else ()))
+            text, rest, note = reader.text(raw)
+            target, target_note = reader.items(rest, 4096) if rest else (None, None)
+            yield _row("RecentDocs", path, key, position, name, text, target, _both(note, target_note))
 
 
 def _date_recent_docs(rows: list[dict], shortcut_written) -> None:
@@ -273,37 +360,29 @@ def _add_note(row: dict, text: str) -> None:
     row["note"] = f"{row['note']}; {text}" if row["note"] else text
 
 
-def _dialogs(hive):
+def _dialogs(reader):
     base = f"{EXPLORER}\\ComDlg32"
     for list_name in ("OpenSavePidlMRU", "OpenSaveMRU"):
-        root = _key(hive, f"{base}\\{list_name}")
+        folder = f"{base}\\{list_name}"
+        root = reader.key(folder)
         if root is None:
             continue
-        keys = []
-        try:
-            keys = [(f"{base}\\{list_name}\\{sub.name}", sub) for sub in list(root.subkeys())[:MAX_KEYS]]
-        except Exception:
-            pass
-        for path, key in keys:
-            order = _mru_ex(key) or list(str(_value(key, "MRUList") or ""))
-            for position, name, raw in _ordered(key, order):
-                if isinstance(raw, (bytes, bytearray)):
-                    text, note = _items_path(raw)
-                    yield _row(list_name, path, key, position, name, text, note=note)
-                else:
-                    yield _row(list_name, path, key, position, name, str(raw))
+        for path, key in [(f"{folder}\\{sub.name}", sub) for sub in reader.subkeys(root, folder)]:
+            for position, name, raw in reader.ordered(path, key, reader.mru(key)):
+                text, note = reader.items(raw) if isinstance(raw, (bytes, bytearray)) else reader.short(str(raw))
+                yield _row(list_name, path, key, position, name, text, None, note)
     for list_name in ("LastVisitedPidlMRU", "LastVisitedMRU"):
         path = f"{base}\\{list_name}"
-        key = _key(hive, path)
+        key = reader.key(path)
         if key is None:
             continue
-        order = _mru_ex(key) or list(str(_value(key, "MRUList") or ""))
-        for position, name, raw in _ordered(key, order):
+        for position, name, raw in reader.ordered(path, key, reader.mru(key)):
             if isinstance(raw, (bytes, bytearray)):
-                program, rest = _utf16_prefix(raw)
-                yield _row(list_name, path, key, position, name, program, *(_folder(list_name, rest) if rest else ()))
+                program, rest, note = reader.text(raw)
+                folder, folder_note = _folder(reader, list_name, rest) if rest else (None, None)
+                yield _row(list_name, path, key, position, name, program, folder, _both(note, folder_note))
             else:
-                yield _row(list_name, path, key, position, name, str(raw))
+                yield _named(reader, list_name, path, key, position, name, raw)
 
 
 OFFICE = "Software\\Microsoft\\Office"
@@ -327,47 +406,33 @@ def office_item(raw: str) -> tuple[str, int | None, str | None]:
     return path, opened, fields or None
 
 
-def _office_lists(hive):
+def _office_lists(reader):
     """(list name, key path, key) of each Office File MRU and Place MRU the hive holds."""
-    root = _key(hive, OFFICE)
+    root = reader.key(OFFICE)
     if root is None:
         return
-    try:
-        versions = list(root.subkeys())[:MAX_KEYS]
-    except Exception:
-        return
-    for version in versions:
+    for version in reader.subkeys(root, OFFICE):
         if not re.fullmatch(r"\d+\.\d+", version.name):
             continue
-        try:
-            apps = list(version.subkeys())[:MAX_KEYS]
-        except Exception:
-            continue
-        for app in apps:
+        for app in reader.subkeys(version, f"{OFFICE}\\{version.name}"):
             base = f"{OFFICE}\\{version.name}\\{app.name}"
             places = [(base, app)]
-            users = _key(hive, f"{base}\\User MRU")
+            users = reader.key(f"{base}\\User MRU")
             if users is not None:
-                try:
-                    places += [(f"{base}\\User MRU\\{u.name}", u) for u in list(users.subkeys())[:MAX_KEYS]]
-                except Exception:
-                    pass
+                places += [(f"{base}\\User MRU\\{u.name}", u) for u in reader.subkeys(users, f"{base}\\User MRU")]
             for where, _ in places:
                 for kind in ("File MRU", "Place MRU"):
-                    key = _key(hive, f"{where}\\{kind}")
+                    key = reader.key(f"{where}\\{kind}")
                     if key is not None:
                         account = where.rsplit("\\", 1)[1] if "\\User MRU\\" in where else None
                         name = f"Office {kind} ({app.name} {version.name}" + (f", {account})" if account else ")")
                         yield name, f"{where}\\{kind}", key
 
 
-def _office(hive):
+def _office(reader):
     """Office's File MRU and Place MRU entries, Item 1 (the most recent) at position 0."""
-    for list_name, path, key in _office_lists(hive):
-        try:
-            found = registry.values(key)
-        except Exception:
-            continue
+    for list_name, path, key in _office_lists(reader):
+        found = reader.values(key)
         items = sorted((int(m.group(1)), name) for name in found
                        if (m := re.fullmatch(r"Item (\d{1,6})", name, re.I)))[:MAX_OFFICE_ITEMS]
         for number, name in items:
@@ -375,5 +440,6 @@ def _office(hive):
             if not isinstance(raw, str):
                 continue
             text, opened, fields = office_item(raw)
-            yield _row(list_name, path, key, number - 1, name, text, None,
-                       f"recorded as {fields}" if fields else None, opened)
+            text, note = reader.short(text)
+            said = "; ".join(n for n in (fields and f"recorded as {reader.short(fields)[0]}", note) if n)
+            yield _row(list_name, path, key, number - 1, name, text, None, said or None, opened)

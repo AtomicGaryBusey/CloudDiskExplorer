@@ -115,7 +115,8 @@ def run_explorer(session, opts, log) -> Result:
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
                 continue
-            for entry in explorermru.entries(hive, recent_shortcuts(path)):
+            left_out: list = []
+            for entry in explorermru.entries(hive, recent_shortcuts(path), left_out):
                 listed += 1
                 if entry["list"] == "RecentDocs":
                     dated["entries"] += 1
@@ -124,7 +125,8 @@ def run_explorer(session, opts, log) -> Result:
                 yield {"hive": path, "user": shortcuts.user_of(path), **entry,
                        **{k: _ns_text(entry[k]) for k in ("key_written", "opened", "used_estimate", "used_not_before",
                                                           "used_not_after")}}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}"
+                            for n in left_out + registry.lookup_notes(hive))
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
                             f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "

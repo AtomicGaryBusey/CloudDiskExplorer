@@ -3766,6 +3766,10 @@ An entry with none of these has its bounds alone. On four Windows XP, 7 and 10 i
 estimate; where a list and a shortcut both date an entry, they agree within 11 milliseconds. A clock that was wrong
 moves them all (`clock-changes`).
 
+A slot that a list names more than once, which Windows does not write, is given once, and a note says how many times it
+was named. At most 32 MiB of value data is read from one hive's lists, and a name longer than 32,767 characters is cut;
+a note says when either limit was reached.
+
 On the Data
 Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`
 holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.

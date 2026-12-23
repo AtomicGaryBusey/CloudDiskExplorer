@@ -3,6 +3,7 @@ check was the Data Leakage PC: informant's one search ("secret", its key written
 dialog's \\\\10.11.11.128\\secured_drive, and DefaultToMastered 0 in a CD Burning key written 2015-03-24 20:53:16 UTC."""
 
 import struct
+import tracemalloc
 import types
 
 import hivewriter as hw
@@ -265,3 +266,70 @@ def test_the_command_finds_the_shortcuts_beside_each_hive(tmp_path, monkeypatch)
         assert result.summary["recent_docs"] == {"entries": 10, "estimated": estimates, "bounds_only": 10 - estimates}
         assert any("RecentDocs keeps no time" in n and ("local time" in n) == (fs_type == "fat") for n in result.notes)
     assert found[0]["used_estimate"].endswith("Z")
+
+
+def _crafted(monkeypatch, lists: dict) -> bytes:
+    """An NTUSER.DAT of RecentDocs lists {name: (slots in order, {slot: data})} whose equal values share one cell, as a
+    crafted hive's can."""
+    cells: dict = {}
+    plain = hw._Bins.cell
+
+    def cell(self, payload):
+        if len(payload) < 200:
+            return plain(self, payload)
+        if payload not in cells:
+            cells[payload] = plain(self, payload)
+        return cells[payload]
+    monkeypatch.setattr(hw._Bins, "cell", cell)
+    root = hw.Key("NTUSER")
+    docs = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RecentDocs")
+    for name, (order, values) in lists.items():
+        key = docs.key(name) if name else docs
+        key.value("MRUListEx", hw.REG_BINARY, _mru(*order))
+        for slot, data in values.items():
+            key.value(str(slot), hw.REG_BINARY, data)
+    return hw.hive(root)
+
+
+LONG = "\u4e00".encode("utf-16-le") * 8000 + b"\0\0"             # 16 KB: about the most one plain cell holds
+
+
+def test_a_slot_named_again_is_given_once_and_said(monkeypatch):
+    """The commit security review of 5b25c54f: MRUListEx can name one slot thousands of times, and each made a row
+    with its own copy of the name."""
+    hive, _ = registry.open_hive(_crafted(monkeypatch, {"": ([0, 1] + [0] * 3000, {0: LONG, 1: b"b\0\0\0"})}))
+    notes = []
+    rows = list(explorermru.entries(hive, None, notes))
+    assert [(r["position"], r["value"]) for r in rows] == [(0, "0"), (1, "1")]
+    assert len(notes) == 1 and "named more than once" in notes[0] and "RecentDocs (3000 times)" in notes[0]
+
+
+def test_values_that_share_a_cell_are_charged_each_time(monkeypatch):
+    """Many keys, or many values, pointing at one large cell: rows are few, their text is not."""
+    monkeypatch.setattr(explorermru, "MAX_HELD", 1 << 20)
+    data = _crafted(monkeypatch, {f".{n}": (range(20), dict.fromkeys(range(20), LONG)) for n in range(40)})
+    assert len(data) < 1 << 17                                       # the hive itself is small
+    hive, _ = registry.open_hive(data)
+    notes = []
+    tracemalloc.start()
+    try:
+        rows = list(explorermru.entries(hive, None, notes))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert 40 < len(rows) < 80 and peak < 4 << 20                    # 800 rows and 13 MB without the budget
+    assert any("not read" in n and "its values hold more than" in n for n in notes)
+    assert any("36 key(s) not read" in n for n in notes)
+
+
+def test_a_name_longer_than_windows_writes_is_cut_and_said(monkeypatch):
+    monkeypatch.setattr(explorermru, "MAX_NAME", 300)
+    link = file_item("X.LNK", "x.lnk", folder=False) + b"\0\0"
+    hive, _ = registry.open_hive(_crafted(monkeypatch, {"": ([0, 1], {0: LONG + link, 1: b"b\0\0\0"})}))
+    notes = []
+    long, short = explorermru.entries(hive, None, notes)
+    assert long["text"] == "\u4e00" * 300 and long["target"] == "x.lnk"      # what follows the name is still read
+    assert long["note"].startswith("8000 characters long") and short["note"] is None
+    assert notes == ["1 name(s) or path(s) longer than 300 characters are cut"]
+    # an odd-placed pair of zero bytes is not the end of a UTF-16 name
+    assert explorermru._Reader(hive, []).text(b"a\0\0\x01b\0\0\0c")[:2] == ("a\u0100b", b"c")

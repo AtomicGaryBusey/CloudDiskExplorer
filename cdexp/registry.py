@@ -449,15 +449,30 @@ class Values(dict):
         return super().__contains__(self._key(name))
 
 
-def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES) -> Values:
+def held_bytes(data) -> int:
+    """About how much memory a value's data holds: bytes as they are, text as UTF-16."""
+    if isinstance(data, (list, tuple)):
+        return sum(held_bytes(item) for item in data)
+    return 2 * len(data) if isinstance(data, str) else len(data) if isinstance(data, (bytes, bytearray)) else 8
+
+
+def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES,
+           max_bytes: int | None = None) -> Values:
     """{name: data} of a key's values, as Windows reads them by name: of several whose names differ only in case
     (Windows writes none; a crafted hive can), the first in the key's value list, as Windows' search goes, with a
     note naming the others. Before, readers here took the first or the last, depending on the reader. A value that
-    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name."""
+    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name. With `max_bytes`
+    no more values are read once their data has passed it, with a note: values can share one cell, so their sum is not
+    bounded by the hive's size."""
     found, first, others = Values(), {}, {}
+    held = 0
     for i, value in enumerate(key.values()):
         if i >= limit:
             _note(key, notes, f"key {key.name!r}: more than {limit} values, the rest not read")
+            break
+        if max_bytes is not None and held > max_bytes:
+            _note(key, notes, f"key {key.name!r}: its values hold more than {max_bytes} bytes, those after the first "
+                              f"{i} not read")
             break
         name = value.name or ""
         folded = fold(name)
@@ -466,7 +481,9 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
             continue
         first[folded] = name
         try:
-            found._put(name, value.value)
+            data = value.value
+            found._put(name, data)
+            held += held_bytes(data) if max_bytes is not None else 0
         except Exception:
             if unreadable is not None:
                 unreadable.append(name)
