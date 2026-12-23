@@ -49,6 +49,7 @@ def test_the_interpreter_is_the_pinned_one_or_none(package, tmp_path):
 def test_the_repositorys_pins_are_whole(package):
     pinned = json.loads(package.PINS.read_text(encoding="utf-8"))
     assert pinned["source"].startswith("https://github.com/astral-sh/python-build-standalone/releases/download/")
+    assert set(pinned["files"]) == {"macos-arm64", "linux-x86_64", "linux-aarch64", "windows-arm64", "windows-x64"}
     for target, entry in pinned["files"].items():
         assert re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]), target
         assert entry["file"].startswith(f"cpython-{pinned['python']}+"), target

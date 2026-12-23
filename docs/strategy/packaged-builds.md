@@ -4,8 +4,8 @@ A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are li
 
 **Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
 arm64), the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64), and the
-code for the Windows package (`tools/package.py windows --out DIR`; "The Windows package", below), which waits for its
-Python to be pinned: so far it has been built only with a stand-in, on ARM64, and not installed. The macOS signing and notarization is written and has not been run. No package is published.
+Windows package (`tools/package.py windows --out DIR`; "The Windows package", below), made on ARM64, not yet for x64,
+and not yet installed anywhere. The macOS signing and notarization is written and has not been run. No package is published.
  It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
 from the sources listed; check them again before buying.
 
@@ -18,7 +18,7 @@ Python and its own locked libraries. The user needs no Python, no venv, no pip a
 |---|---|---|---|
 | macOS (arm64; not x86_64: `cryptography` has no build for it since June 2026, docs/platforms.md) | python-build-standalone | a `.pkg` installing an app folder, with `cdexp` on the PATH | the owner's Apple Developer ID (Installer and Application), notarized and stapled |
 | Windows x64 | python-build-standalone (its OpenSSL is the faster one on x64) | an MSI (WiX) or MSIX | see "Windows signing", below |
-| Windows ARM64 | python.org's embeddable package (the fast OpenSSL on ARM64: SHA-256 423 against 125 MB/s) | as x64 | as x64 |
+| Windows ARM64 | python-build-standalone, from the same release as the others (its OpenSSL is the slow one on ARM64: SHA-256 125 MB/s against 423 for python.org's, whose embeddable package for 3.13.18 was not there to download on 2026-12-23) | as x64 | as x64 |
 | Linux (x86_64, aarch64) | python-build-standalone | a `.tar.gz` to unpack anywhere; a distribution package later if asked for | the release's SSH signature, as today |
 
 Inside each: the interpreter; the wheels `requirements.lock` pins, installed from wheels only with their hashes
@@ -209,9 +209,9 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 - **What it runs with:** a `python313._pth` file, Python's own list of the only folders it loads from: no folder a
   Python variable, the registry or the user's own packages name, nor the current one. Python still reads its other
   variables (`PYTHONPYCACHEPREFIX` would make it run compiled files from elsewhere), so the launchers start cdexp again
-  without any `PYTHON*` variable when one is set. Two limits. `python.exe` started by hand has no such guard, nor have
-  the first modules of a Python whose library is a folder and not a zip (x64's, not built yet). And OpenSSL, in Python
-  and in the cryptography library, reads the file `OPENSSL_CONF` names, or else
+  without any `PYTHON*` variable when one is set. Python's own library is one zip, compiled: Python loads some of it before the launcher's own
+  code runs, and never takes a zip's modules from elsewhere. Two limits. `python.exe` started by hand has no such guard.
+  And OpenSSL, in Python and in the cryptography library, reads the file `OPENSSL_CONF` names, or else
   `C:\Program Files\Common Files\SSL\openssl.cnf`: one that names a provider loads that library into cdexp.
 - **What the tool checks:** what it checks on macOS and Linux, and that every library a running cdexp has loaded is
   the package's or Windows', that every program is built for the package's processor, and that the finished package
@@ -221,8 +221,7 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
   `--install "Cloud Disk Explorer"`, the name typed in full, it installs a made-up older version, the package over
   it, uses it, removes it, and looks for anything left.
 - **Not done yet:** the licence texts of two parts that bring none (uv's launchers; yara-x, whose wheel holds only its
-  name, in the macOS and Linux packages too), the pins (python.org's embeddable package for ARM64, python-build-standalone for x64), a run of
-  the install check, a build on x64, the signing, and SmartScreen on a downloaded file.
+  name, in the macOS and Linux packages too), a run of the install check, a build for x64, the signing, and SmartScreen on a downloaded file.
 
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
 and cache stay in their own folders.

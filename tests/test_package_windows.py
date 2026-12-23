@@ -52,29 +52,28 @@ def test_the_libraries_are_windows_builds_for_the_packages_processor(package):
     assert package.built_for("windows-x64") == ["--python-platform", "x86_64-pc-windows-msvc"]
 
 
-@pytest.mark.parametrize("layout", ["embeddable", "standalone"])
-def test_the_windows_folder_is_assembled_from_locked_wheels_and_loads_only_itself(package, tmp_path, monkeypatch, layout):
-    """The whole assembly, for both interpreters' layouts, the interpreter a stand-in and the programs it runs recorded."""
+def _interpreter(tmp_path, **more) -> Path:
     import io
     import tarfile
 
-    names = ["python.exe", "pythonw.exe", "python3.dll", "python313.dll"]
-    if layout == "embeddable":
-        made = tmp_path / "python.zip"
-        with zipfile.ZipFile(made, "w") as z:
-            for name in [*names, "python313.zip", "_ssl.pyd"]:
-                z.writestr(name, "x")
-            z.writestr("vcruntime140.dll", _pe())
-            z.writestr("vcruntime140_1.dll", _pe(0x8664))           # as python.org's ARM64 Python has it: left out
-            z.writestr("python313._pth", "python313.zip\n.\n")
-    else:
-        made = tmp_path / "python.tar.gz"
-        with tarfile.open(made, "w:gz") as tar:
-            for name in [*names, "Lib/os.py", "Lib/tkinter/__init__.py", "Lib/ensurepip/__init__.py", "DLLs/_ssl.pyd",
-                         "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "Lib/site-packages/pip/__init__.py", "include/Python.h"]:
-                info = tarfile.TarInfo("python/" + name)
-                info.size = 1
-                tar.addfile(info, io.BytesIO(b"\n"))
+    files = {"python.exe": b"x", "pythonw.exe": b"x", "python3.dll": b"x", "python313.dll": b"x", "LICENSE.txt": b"x",
+             "vcruntime140.dll": _pe(), "Lib/os.py": b"\n", "Lib/encodings/__init__.py": b"\n", "Lib/tkinter/__init__.py": b"\n",
+             "Lib/venv/scripts/nt/venvlauncher.exe": _pe(), "Lib/ensurepip/__init__.py": b"\n", "DLLs/_ssl.pyd": b"x",
+             "DLLs/_tkinter.pyd": b"x", "DLLs/tcl86t.dll": b"x", "DLLs/zlib1.dll": b"x", "Lib/site-packages/pip/__init__.py": b"\n",
+             "include/Python.h": b"\n"} | more
+    with tarfile.open(tmp_path / "python.tar.gz", "w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo("python/" + name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return tmp_path / "python.tar.gz"
+
+
+@pytest.mark.parametrize(("target", "machine", "stays"), [("windows-arm64", 0xAA64, False), ("windows-x64", 0x8664, True)])
+def test_the_windows_folder_is_assembled_from_locked_wheels_and_loads_only_itself(package, tmp_path, monkeypatch, target, machine, stays):
+    """The whole assembly, for both processors, the interpreter a stand-in and the programs it runs recorded."""
+    made = _interpreter(tmp_path, **{"vcruntime140.dll": _pe(machine), "Lib/venv/scripts/nt/venvlauncher.exe": _pe(machine),
+                                     "vcruntime140_1.dll": _pe(0x8664)})        # x64 in both; ARM64's uses none
     monkeypatch.setattr(package, "interpreter", lambda target: made)
     calls, launchers = [], []
 
@@ -87,37 +86,72 @@ def test_the_windows_folder_is_assembled_from_locked_wheels_and_loads_only_itsel
                 (site / "bin" / name).write_bytes(b"MZ")
             (site / "cdexp").mkdir()
             (site / "cdexp" / "cli.py").write_text("\n", encoding="utf-8")
+        if "compileall" in calls[-1]:
+            library = tmp_path / "home" / "python" / "Lib"
+            for source in [*library.glob("*.py"), library / "site-packages" / "cdexp" / "cli.py"]:
+                (source.parent / "__pycache__").mkdir(exist_ok=True)
+                (source.parent / "__pycache__" / f"{source.stem}.cpython-313.pyc").write_bytes(b"compiled")
         return ""
 
     monkeypatch.setattr(package, "run", run)
     monkeypatch.setattr(package, "set_launcher", lambda exe, python, main: launchers.append((exe.name, python, main)))
     home = tmp_path / "home"
-    package.assemble_windows(home, "windows-arm64", tmp_path / "cdexp.whl")
+    package.assemble_windows(home, target, tmp_path / "cdexp.whl")
     locked = next(a for a in calls if "-r" in a)
-    assert locked[locked.index("--python-platform") + 1] == "aarch64-pc-windows-msvc"
+    assert locked[locked.index("--python-platform") + 1] == package.built_for(target)[1]
     assert "--require-hashes" in locked and locked[locked.index("--only-binary") + 1] == ":all:"
     assert "--offline" in next(a for a in calls if a[-1].endswith("cdexp.whl"))
+    assert next(a for a in calls if "compileall" in a)[1:3] == ["-I", "-B"]         # no ._pth file is there yet
     assert [(n, p) for n, p, _ in launchers] == [("cdexp.exe", r"..\python\python.exe"), ("CloudDiskExplorer.exe", r"..\python\python.exe")]
     assert "import main\n" in launchers[0][2] and "import launcher\n" in launchers[1][2]
     left = {p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()}
-    rest = {"python/python313.zip", "python/_ssl.pyd", "python/vcruntime140.dll"} if layout == "embeddable" else {"python/Lib/os.py", "python/DLLs/_ssl.pyd"}
-    assert left == {"LICENSE", "bin/cdexp.exe", "bin/CloudDiskExplorer.exe", "python/python.exe", "python/python3.dll",
-                    "python/python313.dll", "python/python313._pth", "python/Lib/site-packages/cdexp/cli.py"} | rest
-    listed = (home / "python" / "python313._pth").read_text(encoding="utf-8").split("\n")
-    assert listed == (["python313.zip", ".", "Lib", r"Lib\site-packages", ""] if layout == "embeddable" and os.name == "nt" else
-                      ["python313.zip", ".", "Lib", ""] if layout == "embeddable" else
-                      [".", "DLLs", "Lib", r"Lib\site-packages", ""] if os.name == "nt" else [".", "DLLs", "Lib", ""])
+    assert left == {"LICENSE", "bin/cdexp.exe", "bin/CloudDiskExplorer.exe", "python/python.exe", "python/python3.dll", "python/LICENSE.txt",
+                    "python/python313.dll", "python/python313._pth", "python/python313.zip", "python/vcruntime140.dll", "python/DLLs/_ssl.pyd",
+                    "python/Lib/site-packages/cdexp/cli.py", "python/Lib/site-packages/cdexp/__pycache__/cli.cpython-313.pyc",
+                    } | ({"python/vcruntime140_1.dll"} if stays else set())
+    with zipfile.ZipFile(home / "python" / "python313.zip") as z:
+        assert {i.filename: (z.read(i), i.date_time[0], i.compress_type) for i in z.infolist()} == {
+            "os.pyc": (b"compiled", 1980, 0), "encodings/__init__.py": (b"\n", 1980, 0)}
+    assert (home / "python" / "python313._pth").read_bytes() == b"python313.zip\nDLLs\nLib\\site-packages\n"
 
 
 def test_a_program_for_another_processor_stops_the_build(package, tmp_path, monkeypatch):
-    made = tmp_path / "python.zip"
-    with zipfile.ZipFile(made, "w") as z:
-        z.writestr("python313.dll", _pe(0x8664))
+    made = _interpreter(tmp_path, **{"python313.dll": _pe(0x8664)})
     monkeypatch.setattr(package, "interpreter", lambda target: made)
     monkeypatch.setattr(package, "WINDOWS_LAUNCHERS", {})
     monkeypatch.setattr(package, "run", lambda *a, **k: "")
     with pytest.raises(SystemExit, match="not built for windows-arm64:\\n +python.python313.dll"):
         package.assemble_windows(tmp_path / "home", "windows-arm64", tmp_path / "cdexp.whl")
+
+
+@windows_only
+def test_pythons_own_first_modules_come_from_the_package_alone(package, tmp_path):
+    """Python loads its encodings before it runs anything of the package's: from a folder, the compiled file that
+    PYTHONPYCACHEPREFIX leads to is run instead. A zip's modules are taken from the zip."""
+    base, python = Path(sys.base_prefix), tmp_path / "python"
+    python.mkdir()
+    library = f"python3{sys.version_info[1]}"
+    for name in ("python.exe", "python3.dll", f"{library}.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        if (base / name).exists():
+            shutil.copyfile(base / name, python / name)
+    if not (python / f"{library}.dll").exists():
+        pytest.skip("this Python keeps its library elsewhere")
+    shutil.copytree(base / "Lib" / "encodings", python / "Lib" / "encodings", ignore=shutil.ignore_patterns("__pycache__"))
+    (python / "Lib" / "site-packages").mkdir()
+
+    def started(*folders):
+        (python / f"{library}._pth").write_text("".join(f"{f}\n" for f in (*folders, base / "DLLs", base / "Lib")), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")} | {"PYTHONPYCACHEPREFIX": str(tmp_path / "other")}
+        return subprocess.run([str(python / "python.exe"), "-c", "import encodings; print(encodings.__file__)"], env=env, cwd=tmp_path,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+    subprocess.run([sys.executable, "-I", "-c", package.PLANT, str(python / "Lib"), str(tmp_path / "other")], check=True, timeout=60)
+    folder = started("Lib")
+    assert (folder.returncode, folder.stderr) == (99, "code from outside the package")          # what this is about
+    packed = package.zip_library(python)
+    assert [p.name for p in (python / "Lib").iterdir()] == ["site-packages"]
+    done = started(packed.name)
+    assert done.returncode == 0 and str(packed).lower() in done.stdout.lower(), done.stderr
 
 
 def test_what_the_installer_noted_of_the_build_is_taken_out(package, tmp_path):

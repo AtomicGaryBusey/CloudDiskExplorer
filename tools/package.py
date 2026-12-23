@@ -83,10 +83,10 @@ LAUNCHERS = {"cdexp": "-m cdexp", "CloudDiskExplorer": "-c 'from cdexp.cli impor
 # Windows. The code that names cdexp in every version of its package: a new version replaces the one installed
 UPGRADE_CODE = "{4E305456-4764-484F-AFA2-F8C50A1DC7CF}"
 WINDOWS_ARCHES = {"win-arm64": "arm64", "win-amd64": "x64"}          # by the Python this runs on
-# The same for python-build-standalone's Windows layout; python.org's embeddable one has few of these to begin with
+# The same for the interpreter's Windows layout. zlib1.dll is Tk's; venv holds programs, which nothing signs inside a zip
 UNUSED_WINDOWS = ("include", "libs", "tcl", "Scripts", "Doc", "NEWS.txt", "pythonw.exe", "*.pdb", "DLLs/_tkinter*", "DLLs/tcl*",
-                  "DLLs/tk*", "DLLs/_test*", "DLLs/_ctypes_test*", "DLLs/*.ico", "Lib/EXTERNALLY-MANAGED", "Lib/ensurepip",
-                  "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo", "Lib/turtle.py", "Lib/test", "Lib/site-packages/pip",
+                  "DLLs/tk*", "DLLs/zlib1.dll", "DLLs/_test*", "DLLs/_ctypes_test*", "DLLs/*.ico", "Lib/EXTERNALLY-MANAGED", "Lib/ensurepip",
+                  "Lib/idlelib", "Lib/venv", "Lib/tkinter", "Lib/turtledemo", "Lib/turtle.py", "Lib/test", "Lib/site-packages/pip",
                   "Lib/site-packages/pip-*", "Lib/site-packages/bin", "Lib/site-packages/.lock")
 # The longest name inside the package: %LOCALAPPDATA%\Programs\CloudDiskExplorer is up to 64 characters for a user name of
 # 20 (Windows' longest for a local account), and a path of 260 or more fails in Windows' ordinary calls
@@ -141,7 +141,7 @@ def interpreter(target: str, downloads: Path = DOWNLOADS, pins: Path = PINS) -> 
     downloads.mkdir(parents=True, exist_ok=True)
     kept = downloads / entry["file"]
     if not kept.exists():
-        url = entry.get("source", pinned["source"]) + urllib.parse.quote(entry["file"], safe="")
+        url = pinned["source"] + urllib.parse.quote(entry["file"], safe="")
         with tempfile.NamedTemporaryFile(dir=downloads, delete=False) as part, urllib.request.urlopen(url, timeout=60) as got:
             shutil.copyfileobj(got, part)
         os.replace(part.name, kept)
@@ -223,13 +223,8 @@ def assemble_windows(home: Path, target: str, wheel: Path) -> None:
     """The same for Windows: home/python, home/bin (two .exe launchers), home/LICENSE."""
     home.mkdir(parents=True)
     python = home / "python"
-    archive = interpreter(target)
-    if archive.suffix == ".zip":                        # python.org's embeddable package: its files, in no folder
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(python)
-    else:
-        with tarfile.open(archive) as tar:
-            tar.extractall(home, filter="data")
+    with tarfile.open(interpreter(target)) as tar:
+        tar.extractall(home, filter="data")
     exe, site = python / "python.exe", python / "Lib" / "site-packages"
     into = ["uv", "pip", "install", "--quiet", "--python", exe, "--target", site, "--no-deps", "--link-mode", "copy"]
     run(*into, "--only-binary", ":all:", "--require-hashes", *built_for(target), "-r", ROOT / "requirements.lock")
@@ -243,25 +238,44 @@ def assemble_windows(home: Path, target: str, wheel: Path) -> None:
             shutil.rmtree(path) if path.is_dir() else path.unlink()
     forget_the_build(site)
     machine = {"windows-arm64": 0xAA64, "windows-x64": 0x8664}[target]
-    stray = python / "vcruntime140_1.dll"               # python.org's ARM64 Python carries the x64 one, which nothing there uses
+    stray = python / "vcruntime140_1.dll"               # the ARM64 Python carries the x64 one, which nothing there uses
     if target == "windows-arm64" and stray.exists() and stray in pe_files(home) and pe_machine(stray) != machine:
         stray.unlink()
     if wrong := [str(p.relative_to(home)) for p in pe_files(home) if pe_machine(p) != machine]:
         raise SystemExit(f"not built for {target}:\n  " + "\n  ".join(wrong))
-    # The one list of folders this Python loads from. With it there, Python takes no folder from PYTHON* variables, the
-    # registry, the current folder or a user's own packages, in the processes cdexp starts too (WINDOWS_MAIN: the rest)
-    pth = next(python.glob("python3??.dll")).with_suffix("._pth")
-    pth.write_text("".join(f"{name}\n" for name in (f"{pth.stem}.zip", ".", "DLLs", "Lib", "Lib\\site-packages")
-                           if (python / name).exists()), encoding="utf-8", newline="\n")
     shutil.copy2(ROOT / "LICENSE", home / "LICENSE")
     for old in python.rglob("__pycache__"):
         shutil.rmtree(old)
     # as on the others; the folder is known only when it is installed, so a traceback names files from the package's own
-    run(exe, "-m", "compileall", "-f", "-q", "-j", "4", "--invalidation-mode", "unchecked-hash", "-s", home, "-p", FOLDER,
+    run(exe, "-I", "-B", "-m", "compileall", "-f", "-q", "-j", "4", "--invalidation-mode", "unchecked-hash", "-s", home, "-p", FOLDER,
         python / "Lib", "-x", r"[\\/](test|tests|lib2to3)[\\/]")
+    library = zip_library(python)
+    # The one list of folders this Python loads from. With it there, Python takes no folder from PYTHON* variables, the
+    # registry, the current folder or a user's own packages, in the processes cdexp starts too (WINDOWS_MAIN: the rest)
+    library.with_suffix("._pth").write_text(f"{library.name}\nDLLs\nLib\\site-packages\n", encoding="utf-8", newline="\n")
     for folder in sorted((p for p in home.rglob("*") if p.is_dir()), reverse=True):
         if not any(folder.iterdir()):                   # a Windows package holds files, not empty folders
             folder.rmdir()
+
+
+def zip_library(python: Path) -> Path:
+    """Python's own library as one python3XX.zip, compiled, in the place of its folder; as python.org's embeddable
+    Python has it. Python loads some of it before any code of the package runs, and from a folder it would take those
+    modules' compiled files from wherever PYTHONPYCACHEPREFIX says. It never looks elsewhere for a zip's."""
+    library = python / "Lib"
+    packed = next(python.glob("python3??.dll")).with_suffix(".zip")
+    top = [p for p in library.iterdir() if p.name != "site-packages"]
+    with zipfile.ZipFile(packed, "w") as z:             # not compressed: the package around it is, and it loads faster
+        for path in in_order(library):
+            name = path.relative_to(library)
+            if path.is_dir() or name.parts[0] == "site-packages" or "__pycache__" in name.parts:
+                continue
+            compiled = next((path.parent / "__pycache__").glob(f"{path.stem}.cpython-3??.pyc"), None) if path.suffix == ".py" else None
+            entry = zipfile.ZipInfo((name.with_suffix(".pyc") if compiled else name).as_posix())
+            z.writestr(entry, (compiled or path).read_bytes())
+    for path in top:
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    return packed
 
 
 WORK = "cdexp-package-"           # what the folder of one build is called, with a random end
@@ -403,7 +417,9 @@ def check(home: Path, version: str, stamp: dict, work: Path) -> None:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CDEXP_", "PYTHON"))}
     env |= {"CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache"), "PYTHONPATH": str(ROOT)}
     if sys.platform == "win32":
+        run(python, "-I", "-c", PLANT, python / "Lib", work / "planted")
         env |= {"PYTHONHOME": sys.base_prefix, "PYTHONUSERBASE": str(ROOT)}
+    unplanted, env = env, env | ({"PYTHONPYCACHEPREFIX": str(work / "planted")} if sys.platform == "win32" else {})
     said = run(link, "--version", env=env, cwd=ROOT).strip()       # ROOT and PYTHONPATH hold another cdexp: not used
     wanted = f"{version}+g{stamp['commit'][:8]}" if stamp else version
     if wanted not in said:
@@ -412,7 +428,7 @@ def check(home: Path, version: str, stamp: dict, work: Path) -> None:
     if not Path(where).is_relative_to(home):
         raise SystemExit(f"the packaged Python loads cdexp from {where}, not from the package")
     if sys.platform == "win32":
-        loaded = json.loads(run(python, "-c", LOADED, env=env, cwd=ROOT))
+        loaded = json.loads(run(python, "-c", LOADED, env=unplanted, cwd=ROOT))
         windows = Path(os.environ["SystemRoot"])
         if outside := [p for p in loaded if not Path(p).is_relative_to(home) and not Path(p).is_relative_to(windows)]:
             raise SystemExit("the packaged cdexp loads what is not in the package:\n  " + "\n  ".join(outside[:20]))
@@ -420,6 +436,19 @@ def check(home: Path, version: str, stamp: dict, work: Path) -> None:
     print(doctor.strip().splitlines()[-1])
     print(run(sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", ROOT / "tests" / "blackbox", cwd=ROOT,
               env={**env, "CDEXP_TEST_COMMAND": str(link)}).strip().splitlines()[-1])
+
+
+# Another compiled file for every module of the package that is a file, where PYTHONPYCACHEPREFIX makes Python look first
+PLANT = """
+import importlib.util, marshal, os, pathlib, sys
+sys.pycache_prefix = sys.argv[2]
+code = marshal.dumps(compile("import os; os.write(2, b'code from outside the package'); os._exit(99)", "planted", "exec"))
+for source in pathlib.Path(sys.argv[1]).rglob("*.py"):
+    planted = importlib.util.cache_from_source(str(source))
+    os.makedirs(os.path.dirname("\\\\\\\\?\\\\" + planted), exist_ok=True)
+    with open("\\\\\\\\?\\\\" + planted, "wb") as fh:
+        fh.write(importlib.util.MAGIC_NUMBER + (1).to_bytes(4, "little") + bytes(8) + code)
+"""
 
 
 # What a running cdexp has loaded, and would search: Python's folders, its modules, and the process's libraries
