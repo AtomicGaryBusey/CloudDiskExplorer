@@ -7,8 +7,8 @@ last record numbers, where its free space starts, a CRC32 of its records and a C
 binary XML, with templates and names kept in the chunk. Windows writes a chunk's records before the file header, so
 a log that was not closed cleanly (the dirty flag set) can hold chunks and records the file header does not count yet.
 
-A record's binary XML is decoded by dissect.eventlog (Fox-IT, AGPL-3.0-or-later), most value types by this module's
-own readers. dissect's reader of whole logs checks no checksum, skips a torn record silently, loses the rest of a chunk
+A record's binary XML is decoded by binxml.py, on dissect.eventlog's reader of elements (Fox-IT, AGPL-3.0-or-later),
+most value types by this module's own readers. dissect's reader of whole logs checks no checksum, skips a torn record silently, loses the rest of a chunk
 at the first record it cannot decode, and stops at the end of the last whole chunk, so this module goes through the
 chunks and their records itself: it checks both checksums of each chunk, says which of the records its header counts
 were not read, marks records the file header does not account for, and reads a trailing partial chunk (a truncated
@@ -20,12 +20,10 @@ Read from the evidence as bytes; nothing here writes.
 from __future__ import annotations
 
 import datetime
-import io
 import itertools
 import math
 import re
 import struct
-import types
 import uuid
 import zlib
 from dataclasses import dataclass, field
@@ -82,9 +80,7 @@ class Header:
 UNDECODED_MARK = "a record could not be decoded"
 
 def _value(value):
-    """A decoded value as plain JSON: sub-values resolved, bytes as hex, times as ISO text."""
-    if hasattr(value, "sub_id") and hasattr(value, "get"):    # dissect.eventlog's BxmlSub: a template's value
-        value = value.get()
+    """A decoded value as plain JSON: binary data as hex, times as ISO text."""
     if isinstance(value, (bytes, bytearray)):   # an ANSI string: binary data is hex text already (_binary)
         return _ansi(bytes(value))
     if isinstance(value, FileTime):           # every 100 ns of a FILETIME, as Windows shows it
@@ -176,6 +172,7 @@ class FileTime(datetime.datetime):
     ns: int
 
 
+PAST_9999 = "past the year 9999: FILETIME "
 _FILETIME_1601 = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc)
 
 
@@ -183,14 +180,11 @@ def _exact_filetime(stream):
     """dissect.eventlog's FILETIME reader, without its float: dissect.util's wintimestamp gives 1 µs too little for
     many present-day times (2 of 5 TimeCreated values in dissect's own test log, 8 of 20 in a Windows 11 one), and
     drops the 100 ns digit."""
-    from dissect.eventlog.bxml import bxml_struct
-    from dissect.util.ts import wintimestamp
-
-    raw = bxml_struct.uint64(stream)
+    raw, = struct.unpack("<Q", stream.read(8))
     try:
         when = _FILETIME_1601 + datetime.timedelta(microseconds=raw // 10)
     except OverflowError:
-        return wintimestamp(raw)            # past 9999: as dissect.eventlog does (it raises as before)
+        return f"{PAST_9999}{raw}"          # as 0x7fffffffffffffff, "never", is (Windows shows year 0828 for it)
     out = FileTime(when.year, when.month, when.day, when.hour, when.minute, when.second, when.microsecond,
                    tzinfo=datetime.timezone.utc)
     out.ns = (raw - FILETIME_EPOCH) * 100
@@ -414,19 +408,21 @@ def header_sound(chunk: bytes) -> bool:
 
 def _distrust(reader, at: int, end: int) -> None:
     """Let nothing be read of the chunk's bytes from `at` to `end`, for the records that use what they hold."""
-    reader.templates = {offset: t for offset, t in reader.templates.items() if not at <= offset < end}
+    for held in (reader.templates, getattr(reader, "names", {})):       # those read already, by their offsets
+        for offset in [offset for offset in held if at <= offset < end]:
+            del held[offset]
     reader.stream.seek(at)
     reader.stream.write(b"\xff" * (end - at))    # a name read from here is longer than the chunk, which is an error
 
 
 def _after_failed(reader, chunk: bytes, checked: int) -> bool:
-    """Set dissect's chunk `reader` to go on after the record it could not decode; False where it cannot.
+    """Set the chunk's `reader` to go on after the record it could not decode; False where it cannot.
 
     A record's header gives its size, and the next is only read where that leads to another header whose closing size
     copy agrees, as always. A record also uses templates and names that earlier ones hold, though, and what the
     failed one holds may be the damaged part: a record that needs any of it is not decoded, rather than decoded
     with field names that may be wrong. `checked` is up to where the chunk's records pass their checksum: a failed
-    record in that part is as Windows wrote it (dissect cannot read it), so its templates and names stand."""
+    record in that part is as Windows wrote it (cdexp cannot read it), so its templates and names stand."""
     at = reader.data_offset - 24
     if at < CHUNK_HEADER:
         return False
@@ -436,9 +432,6 @@ def _after_failed(reader, chunk: bytes, checked: int) -> bool:
         return False
     if end > checked:
         _distrust(reader, at, end)
-    for template in reader.templates.values():      # its values are the last record's: not left to show in another's
-        for sub in template.subs.values():
-            sub.set(None)
     reader.stream.seek(end)
     return True
 
@@ -459,65 +452,70 @@ class _Names(dict):
     def __init__(self) -> None:
         super().__init__()
         self._again: dict[str, int] = {}
+        self.nodes = 0                      # what _collect went through for them
 
 
-def _collect(node, path: list, out: _Names) -> None:
-    """Every value under `node` (an element, a template's or a value) into `out`: a <Data Name="x"> by its Name, any
-    other by its path below EventData or UserData ("EventXML_Param"), an attribute as ELEMENT_ATTRIBUTE."""
-    from dissect.eventlog.bxml import BxmlSub, BxmlTag, Template
+def _collect(node, values: list, path: list, out: _Names) -> None:
+    """Every value under `node` (an element, a template's use or a value; `values` are those of the template it is in)
+    into `out`: a <Data Name="x"> by its Name, any other by its path below EventData or UserData ("EventXML_Param"),
+    an attribute as ELEMENT_ATTRIBUTE."""
+    from . import binxml
 
-    if isinstance(node, Template):
-        node = node.element
-    elif isinstance(node, BxmlSub):
-        return _collect(node.get(), path, out)
-    if isinstance(node, BxmlTag):
-        for child in node.children:
-            _collect(child, [*path, node], out)
+    out.nodes += 1
+    if out.nodes > binxml.MAX_NODES:
+        raise ValueError(f"more than {binxml.MAX_NODES} elements and values")
+    if isinstance(node, binxml.Value):
+        node = _given_value(node, values)
+    if isinstance(node, binxml.Instance):
+        node, values = node.element, node.values
+    if isinstance(node, binxml.Fragment):
+        for part in node:
+            _collect(part, [], path, out)
+    elif isinstance(node, binxml.BxmlTag):
+        for text, group in itertools.groupby(node.children, lambda child: isinstance(child, str)):
+            for child in ["".join(group)] if text else group:       # a text with an entity in it is in pieces
+                _collect(child, values, [*path, node], out)
         for key, value in node.attributes.items():
             if (node.name, key) != ("Data", "Name"):
-                out.put(f"{node.name}_{key}", value)
-        return None
-    if not path:
-        out.put("Event", node)          # text straight under the root element
-        return None
-    tag = path[-1]
-    out.put(str(tag.attributes["Name"]) if tag.name == "Data" and "Name" in tag.attributes else
-            "_".join(t.name for t in path[1:]) or tag.name, node)
-    return None
+                out.nodes += 1
+                out.put(f"{node.name}_{key}", _given_value(value, values))
+    elif not path:
+        out.put("Event", node)              # text straight under the root element
+    else:
+        tag = path[-1]
+        name = _given_value(tag.attributes.get("Name"), values) if tag.name == "Data" else None
+        out.put(str(name) if name is not None else "_".join(t.name for t in path[1:]) or tag.name, node)
+
+
+def _given_value(node, values: list):
+    """`node`, or where it is a value's place in a template, that value."""
+    from . import binxml
+
+    if not isinstance(node, binxml.Value):
+        return node
+    if node.number >= len(values):          # (Windows leaves such an event out, with no word)
+        raise ValueError("a template's value the record does not have")
+    return values[node.number]
 
 
 def _fields(event) -> tuple[_Names, _Names]:
     """(the <System> element's values, the event's own) of a record's tree. They are kept apart: an event's own value
     may be named as a system field is (Version, Task, EventID, Level, Security_ID)."""
-    from dissect.eventlog.bxml import BxmlTag, Template
+    from . import binxml
 
     system, data = _Names(), _Names()
-    root = event.element if isinstance(event, Template) else event
-    if not isinstance(root, BxmlTag):
-        raise ValueError("no element")
+    root, values = (event.element, event.values) if isinstance(event, binxml.Instance) else (event, [])
     seen = False
-    for part in root.children:
-        if isinstance(part, BxmlTag) and part.name == "System" and not seen:
-            seen = True
-            _collect(part, [], system)
-        else:
-            _collect(part, [], data)
+    for child in root.children:
+        child = _given_value(child, values)
+        for part in child if isinstance(child, binxml.Fragment) else [child]:
+            name = getattr(part.element if isinstance(part, binxml.Instance) else part, "name", None)
+            if name == "System" and not seen:
+                seen = True
+                _collect(part, values, [], system)
+            else:           # RenderingInfo's Message, Level and so on are the writer's words: named as such
+                _collect(part, values, [root] if name == "RenderingInfo" else [], data)
     return system, data
-
-
-def _decoded(chunk: bytes, reader, offset: int, size: int):
-    """The record at `offset` as a tree, as dissect.eventlog reads its binary XML; `reader` has the whole chunk's
-    stream and templates, for those the record uses. Raises for one it cannot read."""
-    from dissect.eventlog import bxml
-
-    record = bxml.Bxml(io.BytesIO(chunk[offset + 24:offset + size - 4]), reader.stream)
-    reader.data_offset = offset + 24
-    record.data_offset, record.templates, record.template = offset + 24, reader.templates, None
-    record.set_name_reader(bxml.EvtxNameReader(record))
-    event = record.read_token()
-    while event == bxml.BxmlToken.BXML_FRAGMENT_HEADER:
-        event = record.read_token()
-    return event
 
 
 def _first_of(numbers) -> str:
@@ -529,6 +527,8 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`. A record
     that cannot be decoded, or whose header is written over, loses no other record but those that need what it holds
     (see _after_failed)."""
+    from . import binxml
+
     _use_own_readers()
 
     first, last = struct.unpack_from("<QQ", chunk, 8)
@@ -540,15 +540,14 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and not checked:
         problems.append(f"{where}: its records fail their checksum")
     end = free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE
-    reader = types.SimpleNamespace(stream=io.BytesIO(chunk), templates={}, data_offset=0)
-    gaps, failed, why, read, told = [], [], None, set(), 0
+    reader, gaps, failed, why, read, told = binxml.Reader(chunk), [], [], None, set(), 0
     for offset, size, header_number in _records(chunk, end, gaps):
         for gap in gaps[told:]:
             if gap[1] > checked:            # as a record that cannot be decoded: its template may be the damaged part
                 _distrust(reader, *gap)
         told = len(gaps)
         try:
-            rec = _record(_decoded(chunk, reader, offset, size), number)
+            rec = _record(reader.record(offset, size), number, reader)
         except Exception as exc:
             if offset < end:
                 failed.append(header_number)
@@ -565,6 +564,9 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
         problems.append(f"{where}: {UNDECODED_MARK} ({why}); {len(failed)} not decoded in this one 64 KiB chunk (record "
                         f"header number {_first_of(failed)}): that one, and any after it that use its template or names "
                         f"or are damaged too. The chunk's other records are read, and the log's other chunks are")
+    if reader.unread:
+        problems.append(f"{where}: {reader.unread} value(s) could not be read as their type: each is given as "
+                        f"<not read: ...> with its bytes")
     if gaps:
         problems.append(f"{where}: no whole record in " + _first_of(f"bytes {a} to {b}" for a, b in gaps) +
                         " of it, inside its records: what was there is lost")
@@ -600,12 +602,16 @@ def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
         problems.append(f"{bad} chunk signature(s) in free space whose header fails its checksum: fragments, not read")
 
 
-def _record(event, chunk: int) -> Record:
+def _record(event, chunk: int, reader) -> Record:
     system, own = _fields(event)
+    reader.nodes_left -= system.nodes + own.nodes
+    if reader.nodes_left < 0:
+        raise ValueError("too many elements and values in one chunk")
     get = system.get
     when = get("TimeCreated_SystemTime")
-    when = when.get() if hasattr(when, "sub_id") else when
-    if not isinstance(when, datetime.datetime):
+    if isinstance(when, str) and when.startswith(PAST_9999):
+        when = None
+    elif not isinstance(when, datetime.datetime):
         raise ValueError("no time")         # every record has one: its System element is damaged
     data = {k: v for k, v in ((k, _value(v)) for k, v in own.items()) if v is not None}
     sid = _value(get("Security_UserID"))

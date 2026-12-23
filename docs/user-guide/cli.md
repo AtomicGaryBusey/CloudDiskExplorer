@@ -4227,7 +4227,8 @@ fields (also what found it, and an error only where its code is not 0), checked 
 protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Those logon events (4624, 4625, 4634, 4647, 4648) also fill `account` (DOMAIN\\user: logged on, off or failed; for 4648 the account whose credentials were used), `logon_type` and `logon_address`, empty for every other event, so a filter on the account need not search `decoded`'s text: on the Windows 10 image, 643 of 741 logons are SYSTEM's service logons. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `linked_logon` (Windows can give one logon two sessions, one elevated and one not, as it does an administrator's, and logs a 4624 for each, so the logon has two rows: this names the other one's logon ID and record. Windows 10 and later write the other's ID in the event; on older Windows it is told from the next record having the same time, account, type and process, and the text says `likely`. Count such a pair as one logon; `summary.linked_logons` counts the rows shown that are in one. With a logon ID and no record, no record beside it matched: look for that logon ID first; `summary.linked_logons_unmatched` counts those), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
-Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
+Records are decoded on [dissect.eventlog](https://github.com/fox-it/dissect.eventlog)'s reader of their binary XML's
+elements; cdexp reads the templates and values itself. Every chunk in the file is
 read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:
 
 - a record in a chunk past the ones the file header counts, or whose record header is numbered at or past its next
@@ -4314,7 +4315,8 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 name used again in the event gets `_1`, `_2` and so on, and an array's values are a list. A value the event leaves
 null is not listed. A name is the event's own even where a system field has the same one (`Version`, `Task`,
 `Level`): earlier versions called these `Version_1` and so on, and left out those whose names begin with `Security_`,
-`Provider_`, `Execution_`, `Correlation_` or `TimeCreated_`. A value is written as Windows does (`wevtutil qe
+`Provider_`, `Execution_`, `Correlation_` or `TimeCreated_`. Where the writer kept the event's message with it, that
+is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A value is written as Windows does (`wevtutil qe
 /lf:true`) unless this says otherwise:
 
 - a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
@@ -4328,6 +4330,11 @@ null is not listed. A name is the event's own even where a system field has the 
 - a true or false value as its number, 1 or 0 (Windows writes `true` and `false`), and a float with every digit
   that tells it from the next one (Windows rounds to 6 or 15); one that is no number as the text `nan`, `inf` or
   `-inf`.
+- a FILETIME past the year 9999 (the largest one is often written for "never") as `past the year 9999: FILETIME N`;
+  Windows shows a year such as 0828 for it. Half a surrogate pair in a text, which is no character, as `\uD800`
+  (Windows: `_`), and control characters as they are (Windows: `_`), as is text after a NUL, which Windows leaves out.
+- a value that cannot be read as its type (too few bytes, a type not known) as `<not read: type 0x08, bytes 0102>`,
+  counted in a note. An event whose template names a value the record does not have is not read, and said so.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

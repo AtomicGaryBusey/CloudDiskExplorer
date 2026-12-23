@@ -1,0 +1,200 @@
+"""The binary XML of a Windows event log's (.evtx) records, as a tree of elements, templates and values.
+
+dissect.eventlog (Fox-IT, AGPL-3.0-or-later) reads the elements. The rest is read here, as its own way loses or mixes
+values in a chunk Windows reads: it keeps one template object for all the records that use it, with one place for each
+value, so a value a template uses twice was given once, a value one record lacks was the record's before it, and an
+event holding two parts of one template had the last one's values twice; it finds a template only where an earlier
+record it could read holds it; and a value of a type it does not know shifted every value after it.
+
+A template and a name are read from the chunk at the offset a record gives, wherever that is. In what an earlier use
+of the chunk left (`checked`), that place may since have been written over, so a name must have its own hash.
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+
+from dissect.eventlog import bxml
+from dissect.eventlog.bxml import BxmlTag, BxmlToken, BxmlType
+
+from .names import escape_lone_surrogates
+
+ARRAY = 0x80
+EVENT_XML = 0x23
+MAX_NODES = 50_000              # elements and values read of one record, each use of a template counted ...
+MAX_CHUNK_NODES = 1_000_000     # ... and of one 64 KiB chunk: templates in templates can multiply without end
+ENTITIES = {"lt": "<", "gt": ">", "amp": "&", "quot": '"', "apos": "'"}
+
+
+class Value:
+    """The place in a template of the value `number`."""
+
+    __slots__ = ("number",)
+
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+
+class Instance:
+    """One use of a template: its element, and this use's own values."""
+
+    __slots__ = ("element", "values")
+
+    def __init__(self, element, values: list) -> None:
+        self.element, self.values = element, values
+
+
+class Fragment(list):
+    """The elements of a value that is itself binary XML."""
+
+
+def text_of(raw: bytes) -> str:
+    """UTF-16 text; half a surrogate pair, which is no character, as \\uD800 (a backslash and its number)."""
+    return escape_lone_surrogates(raw.decode("utf-16-le", "surrogatepass"))
+
+
+class Reader(bxml.Bxml):
+    """The records of one chunk. `unread` counts the values given as their bytes (see _value)."""
+
+    def __init__(self, chunk: bytes) -> None:
+        stream = io.BytesIO(chunk)
+        super().__init__(stream, stream)        # offsets in a record are the chunk's: one stream for both
+        self.stream, self.data_offset = stream, 0       # (the start of the record last read, past its header)
+        self.templates: dict = {}               # offset -> its element
+        self.checked_templates: dict = {}       # the same, read with `checked`
+        self.names: dict = {}                   # offset -> (hash, name)
+        self.checked = False
+        self.unread = 0
+        self.nodes_left = MAX_CHUNK_NODES
+
+    def record(self, offset: int, size: int, checked: bool = False):
+        """The tree of the record at `offset`; raises for one that cannot be read."""
+        self.checked = checked
+        self.data_offset = offset + 24
+        self.bxml_stream.seek(self.data_offset)
+        out = self._fragment(offset + size - 4)
+        if len(out) != 1 or not isinstance(out[0], (Instance, BxmlTag)):
+            raise ValueError("not one event")
+        return out[0]
+
+    def _fragment(self, end: int) -> Fragment:
+        out = Fragment()
+        while self.bxml_stream.tell() < end:
+            token = self.read_token()
+            if token == BxmlToken.BXML_END:
+                break
+            if token != BxmlToken.BXML_FRAGMENT_HEADER:
+                out.append(token)
+        if self.bxml_stream.tell() > end:
+            raise ValueError("binary XML past the end of its record or value")
+        return out
+
+    # -- what dissect.eventlog's reader of elements calls -------------------------------------------------------------
+
+    def read_name_from_stream(self) -> str:
+        stream = self.bxml_stream
+        offset = struct.unpack("<I", stream.read(4))[0]
+        here = stream.tell()
+        if offset not in self.names:
+            stream.seek(offset)
+            _next, told, length = struct.unpack("<IHH", stream.read(8))
+            raw = stream.read(2 * length)
+            if len(raw) != 2 * length:
+                raise EOFError("a name past the end of the chunk")
+            self.names[offset] = told, raw
+        told, raw = self.names[offset]
+        if self.checked and told != _hash(raw):
+            raise ValueError("a name written over")
+        stream.seek(here + 8 + len(raw) + 2 if offset == here else here)
+        return text_of(raw)
+
+    def substitute_token_and_add_to_template(self, template) -> Value:
+        number, _kind = struct.unpack("<HB", self.bxml_stream.read(3))
+        return Value(number)
+
+    def read_entity_reference(self, flag_more: bool, template) -> str:
+        name = self.read_name_from_stream()
+        return ENTITIES.get(name, f"&{name};")
+
+    def read_char_reference(self) -> str:
+        return text_of(self.bxml_stream.read(2))
+
+    def read_template_instance(self) -> Instance:
+        stream = self.bxml_stream
+        _one, ident, offset = struct.unpack("<B4sI", stream.read(9))
+        here = stream.tell()
+        stream.seek(offset)
+        _next, guid, size = struct.unpack("<I16sI", stream.read(24))
+        if guid[:4] != ident:
+            raise ValueError("another template where the record's should be")
+        # a template read for one record is read again for a checked one, whose names must be checked too
+        held = self.checked_templates if self.checked else self.templates
+        if offset not in held:
+            elements = [t for t in self._template() if isinstance(t, BxmlTag)]
+            if len(elements) != 1:
+                raise ValueError("not one element in a template")
+            held[offset] = elements[0]
+        stream.seek(here + 24 + size if offset == here else here)
+        count = struct.unpack("<I", stream.read(4))[0]
+        kinds = stream.read(4 * count)
+        if len(kinds) != 4 * count:
+            raise EOFError("more values than the chunk holds")
+        return Instance(held[offset], [self._value(kind, size) for size, kind, _ in struct.iter_unpack("<HBB", kinds)])
+
+    def _template(self) -> list:
+        out = []
+        while (token := self.read_token(True)) != BxmlToken.BXML_END:       # (True: an element in a template)
+            out.append(token)
+        return out
+
+    # -- values -------------------------------------------------------------------------------------------------------
+
+    def _value(self, kind: int, size: int):
+        """A value, None for null. One that cannot be read as its type (a type not known, too few bytes) is given as
+        text that names the type and has its bytes, and counted: the values after it are where their sizes say."""
+        stream = self.bxml_stream
+        at = stream.tell()
+        if kind == BxmlType.BINXML:
+            out = self._fragment(at + size) if size else None
+            stream.seek(at + size)
+            return out
+        raw = stream.read(size)
+        if len(raw) != size:
+            raise EOFError("a value past the end of the chunk")
+        if kind == BxmlType.NULL or not raw and kind not in (BxmlType.STRING, BxmlType.ANSITRING, BxmlType.BINARY):
+            return [] if kind & ARRAY else None
+        try:
+            return self._array(kind & ~ARRAY, raw) if kind & ARRAY else self._one(kind, raw)
+        except (EOFError, KeyError, ValueError, struct.error):
+            self.unread += 1
+            return f"<not read: type {kind:#04x}, bytes {raw.hex()}>"
+
+    @staticmethod
+    def _one(kind: int, raw: bytes):
+        if kind in (BxmlType.STRING, EVENT_XML):
+            return text_of(raw).rstrip("\0")
+        if kind == BxmlType.ANSITRING:
+            return raw.rstrip(b"\0")
+        return bxml.TYPE_READERS[kind](io.BytesIO(raw))
+
+    @staticmethod
+    def _array(kind: int, raw: bytes) -> list:
+        if kind in (BxmlType.STRING, BxmlType.ANSITRING):       # each ends with a NUL
+            parts = raw.decode("utf-16-le", "surrogatepass").split("\0") if kind == BxmlType.STRING else raw.split(b"\0")
+            parts = parts if parts[-1] else parts[:-1]
+            return [escape_lone_surrogates(p) for p in parts] if kind == BxmlType.STRING else parts
+        if kind in (BxmlType.NULL, BxmlType.BINARY):
+            raise ValueError("no array of these: an item has no size")
+        read, stream, out = bxml.TYPE_READERS[kind], io.BytesIO(raw), []
+        while stream.tell() < len(raw):
+            out.append(read(stream))
+        return out
+
+
+def _hash(raw: bytes) -> int:
+    """A name's hash, as Windows writes it beside the name."""
+    total = 0
+    for unit in struct.unpack(f"<{len(raw) // 2}H", raw):
+        total = (total * 65599 + unit) & 0xFFFFFFFF
+    return total & 0xFFFF

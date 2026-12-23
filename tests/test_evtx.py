@@ -1170,3 +1170,107 @@ def test_names_in_user_data_are_paths():
     records, problems = _read(log.bytes())
     assert problems == [] and records[0].level == 4 and records[0].data == {
         "Ev_P": 1, "Ev_P_1": 2, "Ev_Q_R": 3, "Q_n": "1", "Ev_Lit": "x", "Ev_kind": 0, "Level": "2"}
+
+
+def _shared(*given):
+    """Records of one template, whose EventData is <Data Name="a">value 4</Data><Data Name="b">value 5</Data>."""
+    log = made.Log()
+    for values in given:
+        log.add([("EventData", [], [made.data("a", made.sub(4, made.UINT32)), made.data("b", made.sub(5, made.UINT32))])],
+                values, template="t")
+    return log
+
+
+def test_each_record_of_a_template_has_its_own_values():
+    """dissect.eventlog keeps one place for a template's values, whichever record they are of: a value a record does
+    not have was the one of the record before it."""
+    null = (made.UINT32, None)
+    records, problems = _read(_shared([made.u32(1), made.u32(2)], [null, made.u32(4)], [made.u32(5)]).bytes())
+    assert [r.data for r in records] == [{"a": 1, "b": 2}, {"b": 4}]     # Windows, too, does not give the third
+    assert len(problems) == 1 and "(record header number 3)" in problems[0]
+
+
+def test_a_value_a_template_uses_twice_is_given_twice():
+    log = made.Log()
+    log.add([("EventData", [], [made.data(name, made.sub(4, made.UINT32)) for name in "ab"])], [made.u32(9)])
+    assert _read(log.bytes())[0][0].data == {"a": 9, "b": 9}
+
+
+def test_a_template_is_read_where_the_record_says():
+    """The record a template was first written in may be one that cannot be read: where the chunk passes its checksum,
+    so that it is as it was written, the later ones that use the template are read all the same."""
+    log = _shared(*[[made.u32(n), made.u32(n)] for n in (1, 2, 3)])
+    log.chunks[0][512 + 4] ^= 0xFF                      # the first record's size
+    records, problems = _read(log.bytes())
+    assert [r.data for r in records] == [{"a": 2, "b": 2}, {"a": 3, "b": 3}] and "are not read: 1" in problems[-1]
+    log = _shared(*[[made.u32(n), made.u32(n)] for n in (1, 2)])
+    log.chunks[0][512 + 24 + 14 + 4] ^= 0xFF           # the template's GUID: it is not the one the records name
+    records, problems = _read(log.bytes())
+    assert records == [] and "2 not decoded" in problems[0]
+
+
+def test_every_element_of_a_value_that_is_xml_is_read():
+    """An event's second part, RenderingInfo (its message as text), was left out."""
+    log = made.Log()
+    log.add([made.sub(4, made.BINXML)], [(made.BINXML, [
+        ("EventData", [], [made.data("a", "x")]),
+        ("RenderingInfo", [("Culture", "en-US")], [("Message", [], ["It began"]), ("Level", [], ["Info"])])])])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].level == 4 and records[0].data == {
+        "a": "x", "RenderingInfo_Message": "It began", "RenderingInfo_Level": "Info", "RenderingInfo_Culture": "en-US"}
+
+
+def test_a_value_that_cannot_be_read_moves_no_other():
+    """A value of a type dissect.eventlog does not know was not passed over, so each value after it was read from the
+    wrong place; an array of nulls never ended; half a surrogate pair, too few bytes, or a time past the year 9999
+    ("never" is often written as the largest) lost the chunk's later records."""
+    log = _event_data(("Handle", 0x20, bytes(8)), ("Nulls", made.ARRAY, b"\1\2"), ("Short", made.UINT32, b"\1\2"),
+                      ("Odd", made.STRING, b"a\0b"), ("Xml", made.EVTXML, "<x/>".encode("utf-16-le")),
+                      ("Half", *made.text("x\ud800y")), ("Never", made.FILETIME, struct.pack("<Q", 2 ** 63 - 1)),
+                      ("NoNumber", made.UINT32, b""), ("After", *made.u32(5)))
+    records, problems = _read(_numbered(1, log)[0].bytes())
+    assert records[0].data == {
+        "Handle": "<not read: type 0x20, bytes 0000000000000000>", "Nulls": "<not read: type 0x80, bytes 0102>",
+        "Short": "<not read: type 0x08, bytes 0102>", "Odd": "<not read: type 0x01, bytes 610062>", "Xml": "<x/>",
+        "Half": "x\\uD800y", "Never": f"past the year 9999: FILETIME {2 ** 63 - 1}", "After": 5}
+    assert records[1].data == {"N": 2}
+    assert len(problems) == 1 and "4 value(s) could not be read as their type" in problems[0]
+    json.dumps(records[0].data, ensure_ascii=False).encode()
+
+
+def test_templates_in_templates_do_not_multiply_without_end():
+    """Each level uses the one below twice: 60 levels in one record of a few KiB would be 2^60 values."""
+    value = made.u32(1)
+    for level in range(60):
+        use = made.sub(0, value[0])
+        value = made.BINXML, (("Data", [("Name", "a")], [("X", [], [use]), ("Y", [], [use])]), [value], f"level{level}")
+    log = made.Log()
+    log.add([("EventData", [], [made.sub(4, made.BINXML)])], [value])
+    records, problems = _read(_numbered(2, log)[0].bytes())
+    assert [r.data for r in records] == [{"N": 2}, {"N": 3}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+def test_a_text_with_an_entity_in_it_is_one_value():
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", "x ", ("entity", "amp"), " y", ("char", 0x263A))])], [])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].data == {"a": "x & y\u263a"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
+def test_windows_reads_the_same_values(tmp_path):
+    """One record for each kind of value, as text the way Windows writes it."""
+    import re
+
+    log = made.Log()
+    for kind, raw in ((made.INT8, b"\xff"), (made.UINT8, b"\xff"), (made.INT16, b"\xfb\xff"), (made.INT64, b"\xff" * 8),
+                      (made.UINT64, b"\xff" * 8), (made.SIZET, bytes(range(8))), (made.HEX32, bytes(range(4))),
+                      (made.HEX64, bytes(8)), (made.FILETIME, struct.pack("<Q", made.WRITTEN + 1)), (made.DOUBLE, struct.pack("<d", 0.1)),
+                      (made.SYSTEMTIME, struct.pack("<8H", 2024, 2, 4, 29, 13, 14, 15, 16)), made.text("  a b "),
+                      (made.ANSI, b"ansi"), (made.SID, b"\1\1\0\0\0\0\1\x2c\7\0\0\0"),
+                      (made.ARRAY | made.STRING, "a\0\0b\0".encode("utf-16-le"))):
+        _event_data(("V", kind, raw), ("W", kind, raw), log=log)
+    shown = [re.findall("<Data Name='[VW]'>([^<]*)</Data>", event) for event in _windows_events(tmp_path, log.bytes())]
+    ours = [[str(v) for name in "VW" for v in (r.data[name] if isinstance(r.data[name], list) else [r.data[name]])]
+            for r in _read(log.bytes())[0]]
+    assert ours == shown and len(ours) == 15

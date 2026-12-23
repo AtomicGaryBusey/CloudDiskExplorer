@@ -36,10 +36,11 @@ def u32(value: int) -> tuple[int, bytes]:
 
 
 class _Element:
-    """Tokens written at `base`, an offset in the chunk: a name is written where it is first used."""
+    """Tokens written at `base`, an offset in the chunk: a name is written where it is first used. An element that is
+    not in a template (`plain`) says nothing of what it depends on."""
 
-    def __init__(self, names: dict, base: int):
-        self.names, self.base, self.out = names, base, bytearray()
+    def __init__(self, names: dict, base: int, plain: bool = False):
+        self.names, self.base, self.out, self.plain = names, base, bytearray(), plain
 
     def name(self, name: str) -> None:
         at = self.base + len(self.out) + 4
@@ -69,7 +70,9 @@ class _Element:
     def element(self, name: str, attributes, children) -> None:
         # an element whose one content is a value is left out when that is null, and repeated for an array's items
         depends = children[0][1] if len(children) == 1 and children[0][0] == "sub" else 0xFFFF
-        self.out += struct.pack("<BH", 0x41 if attributes else 0x01, depends)
+        self.out += struct.pack("<B", 0x41 if attributes else 0x01)
+        if not self.plain:
+            self.out += struct.pack("<H", depends)
         size_at = len(self.out)
         self.out += bytes(4)
         self.name(name)
@@ -120,7 +123,8 @@ class Log:
 
     def add(self, elements: list, values: list, template=None) -> int:
         """A record: `elements` after System, `values` as (type, bytes or None for null) from number FIRST.
-        Records of one chunk with the same `template` (a name) share the first one's."""
+        Records of one chunk with the same `template` (a name) share the first one's. A BINXML value is given as its
+        elements, a list, or as a template's use of its own, (element, values, template)."""
         if not self.chunks:
             self.new_chunk()
         number, self.next = self.next, self.next + 1
@@ -128,27 +132,41 @@ class Log:
         start = len(chunk)
         written = WRITTEN + (number - 1) * 12_345_678
         given = [(FILETIME, struct.pack("<Q", written)), (UINT64, struct.pack("<Q", number)), u32(11), u32(22), *values]
-        guid = uuid.uuid5(uuid.NAMESPACE_DNS, str(number if template is None else template)).bytes_le
-        out = bytearray(b"\x0f\x01\x01\x00\x0c\x01" + guid[:4])
-        if template is not None and template in self._templates:
-            out += struct.pack("<I", self._templates[template])
-        else:
-            at = start + 24 + len(out) + 4
-            self._templates[template] = at
-            body = _Element(self._names, at + 24 + 4)
-            body.element("Event", [("xmlns", "http://schemas.microsoft.com/win/2004/08/events/event")],
-                         [_system(), *elements])
-            out += struct.pack("<II16sI", at, 0, guid, len(body.out) + 5) + b"\x0f\x01\x01\x00" + body.out + b"\0"
-        out += struct.pack("<I", len(given))
-        for kind, value in given:
-            out += struct.pack("<HBB", len(value or b""), kind if value is not None else 0, 0)
-        out += b"".join(value or b"" for _, value in given) + b"\0"
+        event = ("Event", [("xmlns", "http://schemas.microsoft.com/win/2004/08/events/event")],
+                 [_system(), *elements])
+        out = self._use(start + 24, event, given, number if template is None else template) + b"\0"
         out += bytes(-(len(out) + 28) % 8)
         size = len(out) + 28
         self.last_at[-1] = start
         chunk += struct.pack("<IIQQ", 0x2A2A, size, number, written) + out + struct.pack("<I", size)
         assert len(chunk) <= 0x10000, "call new_chunk() before a chunk is full"
         return number
+
+    def _use(self, base: int, element: tuple, values: list, template) -> bytearray:
+        """A template's use, written at `base` in the chunk."""
+        guid = uuid.uuid5(uuid.NAMESPACE_DNS, str(template)).bytes_le
+        out = bytearray(b"\x0f\x01\x01\x00\x0c\x01" + guid[:4])
+        if template in self._templates:
+            out += struct.pack("<I", self._templates[template])
+        else:
+            at = self._templates[template] = base + len(out) + 4
+            body = _Element(self._names, at + 24 + 4)
+            body.element(*element)
+            out += struct.pack("<II16sI", at, 0, guid, len(body.out) + 5) + b"\x0f\x01\x01\x00" + body.out + b"\0"
+        kinds, written = struct.pack("<I", len(values)), b""
+        base += len(out) + 4 + 4 * len(values)
+        for kind, value in values:
+            if isinstance(value, tuple):
+                value = bytes(self._use(base + len(written), *value)) + b"\0"
+            elif isinstance(value, list):
+                body = _Element(self._names, base + len(written), plain=True)
+                body.out += b"\x0f\x01\x01\x00"
+                for element in value:
+                    body.element(*element)
+                value = bytes(body.out) + b"\0"
+            kinds += struct.pack("<HBB", len(value or b""), kind if value is not None else 0, 0)
+            written += value or b""
+        return out + kinds + written
 
     def bytes(self, under: dict | None = None) -> bytes:
         """The log. `under` maps a chunk's number to an older chunk's bytes, left past the end of its records."""
