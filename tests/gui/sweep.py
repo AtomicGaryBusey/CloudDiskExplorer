@@ -1970,6 +1970,57 @@ class Sweep:
         self.record("check_sample", "the results say a sample is not a verification",
                     page.get_by_text(re.compile("A SAMPLE, NOT A VERIFICATION")).count() > 0)
 
+    def step_diff_estimate(self, page):
+        """Compare with: what hashing would read, shown in the dialog before it is run."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="Compare with…").click()
+        dialog = page.get_by_role("dialog")
+        button = dialog.get_by_role("button", name=re.compile(r"\(--hash-estimate\)"))
+        self.record("diff_estimate", "the diff offers an estimate of what hashing would read", button.count() == 1)
+        if not button.count():
+            return
+        dialog.get_by_role("combobox", name="Disk B").click()
+        page.get_by_role("option", name="history", exact=True).click()
+        page.wait_for_timeout(1500)
+        dialog.get_by_role("combobox", name="Volume B").click()
+        page.get_by_role("option", name=re.compile(r"^0@vss1")).click()
+        cap = dialog.get_by_role("textbox", name=re.compile(r"\(--hash-max-size\)"))
+        status = dialog.locator(".diff-estimate [role=status]")
+        cap.fill("x")
+        button.click()
+        page.wait_for_timeout(300)
+        self.record("diff_estimate", "a size that is no number is said", "whole number of MiB" in status.inner_text(),
+                    status.inner_text())
+        cap.fill("1")
+        button.focus()
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
+            page.keyboard.press("Enter")
+        body = sent.value.post_data_json
+        self.record("diff_estimate", "Enter on the button asks for an estimate only, with the size limit",
+                    body.get("hash_estimate") is True and body.get("hash_max_size") == 1048576 and "hash" not in body,
+                    json.dumps(body))
+        self.wait_jobs("analysis")
+        page.wait_for_timeout(1500)
+        said = status.inner_text()
+        table = dialog.get_by_role("table")
+        table.scroll_into_view_if_needed()
+        self.shot(page, "diff-estimate")
+        self.record("diff_estimate", "the dialog says what would be read, with a row for each size",
+                    "would read" in said and table.locator("tbody tr").count() >= 1, said)
+        dialog.get_by_role("checkbox", name=re.compile(r"\(--hash:")).check()
+        page.wait_for_timeout(300)
+        self.record("diff_estimate", "an estimate of other options is not left standing",
+                    "options have changed" in status.inner_text() and not dialog.get_by_role("table").count())
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        body = sent.value.post_data_json
+        self.record("diff_estimate", "the run takes the size limit",
+                    body.get("hash") is True and body.get("hash_max_size") == 1048576 and "hash_estimate" not in body,
+                    json.dumps(body))
+        self.wait_jobs("analysis")
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2368,7 +2419,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

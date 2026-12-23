@@ -39,6 +39,7 @@ import {
 import { api, isLocked, type AnalysisKind, type CollectTarget, type DiskInfo, type Job } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { stampedFolder } from "./format";
+import { DiffEstimate } from "./DiffEstimate";
 
 export interface AnalysisRequest {
   disk: string;
@@ -377,6 +378,7 @@ export function AnalysisDialog({
   const [diffExclude, setDiffExclude] = useState("");
   const [diffDeleted, setDiffDeleted] = useState(false);
   const [diffHash, setDiffHash] = useState(false);
+  const [diffHashMiB, setDiffHashMiB] = useState("");
   const [diffInto, setDiffInto] = useState(false);
   const [diffQuiet, setDiffQuiet] = useState(false);
   const [labelA, setLabelA] = useState("");
@@ -524,6 +526,7 @@ export function AnalysisDialog({
     setAllRegions(false);
     setCarveFree(false);
     setDiffQuiet(false);
+    setDiffHashMiB("");
     setDiskOffset(false);
     setExtractDeleted(false);
     setFreeCase(false);
@@ -662,9 +665,11 @@ export function AnalysisDialog({
         else b.output = folder.trim();
         return b;
       }
-      case "diff":
+      case "diff": {
         if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
-        return { other_disk: otherDisk, other_volume: otherVolume, ...(diffOnly.length ? { only: diffOnly } : {}),
+        const cap = diffHash ? hashCap() : {};
+        if (typeof cap === "string") return cap;
+        return { other_disk: otherDisk, other_volume: otherVolume, ...cap, ...(diffOnly.length ? { only: diffOnly } : {}),
                  ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}),
                  ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
                  ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
@@ -672,6 +677,7 @@ export function AnalysisDialog({
                  ...(diffInto ? { into_images: true } : {}),
                  ...(diffQuiet ? { noise: "exclude" } : {}),
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
+      }
       case "pageranges":
         return {};
       case "clock-changes":
@@ -842,6 +848,19 @@ export function AnalysisDialog({
     const list = lines(paths);
     return list.length ? { path: list } : {};
   }
+  // diff's --hash-max-size as typed: nothing for no limit, or what is wrong with it
+  function hashCap(): { hash_max_size?: number } | string {
+    const mib = diffHashMiB.trim();
+    if (!mib) return {};
+    return /^0*[1-9]\d*$/.test(mib) ? { hash_max_size: Number(mib) * 1048576 } : "The largest file to hash is a whole number of MiB, 1 or more.";
+  }
+
+  // the diff as --hash-estimate takes it: the dialog's options, the size limit whether or not contents are ticked
+  function estimateOptions(): Record<string, unknown> | string {
+    const diff = body(), cap = hashCap();
+    return typeof diff === "string" ? diff : typeof cap === "string" ? cap : { ...diff, ...cap };
+  }
+
   function times(): Record<string, unknown> {
     return { ...(after.trim() ? { after: after.trim() } : {}), ...(before.trim() ? { before: before.trim() } : {}) };
   }
@@ -1716,6 +1735,10 @@ export function AnalysisDialog({
                             label="Include deleted entries: what was deleted in B, and what was made and deleted between them (--deleted)" />
                   <Checkbox checked={diffHash} onChange={(_, d) => setDiffHash(!!d.checked)}
                             label="Compare contents where size and times match, and find moved copies by contents (--hash: reads those files)" />
+                  <Field label="Largest file to hash, in MiB (--hash-max-size)" hint="With --hash: larger files are not read. Empty: no limit.">
+                    <Input className="mono" value={diffHashMiB} inputMode="numeric" onChange={(_, d) => setDiffHashMiB(d.value)} />
+                  </Field>
+                  <DiffEstimate disk={request.disk} volume={request.volume} options={estimateOptions()} />
                   <Checkbox checked={diffInto} onChange={(_, d) => setDiffInto(!!d.checked)}
                             label="Compare inside disk images that changed (VHD, VMDK, E01, …): their largest file system, one level deep, up to 8 (--into-images)" />
                   <Checkbox checked={diffQuiet} onChange={(_, d) => setDiffQuiet(!!d.checked)}
