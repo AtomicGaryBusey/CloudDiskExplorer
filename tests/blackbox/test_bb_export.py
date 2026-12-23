@@ -17,7 +17,8 @@ from conftest import FIXTURES
 
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
 COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime",
-           "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version", "sha384"]
+           "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version", "sha384", "clusters",
+           "clusters_in_use"]
 
 
 def rows(out_dir):
