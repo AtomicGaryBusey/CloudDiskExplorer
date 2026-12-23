@@ -91,6 +91,65 @@ def is_deleted(inode: dict | None) -> bool:
     return bool(inode) and inode["mode"] != 0 and (inode["dtime"] is not None or inode["links"] == 0)
 
 
+def files_of_number(copies, now: dict, inodes_count: int) -> tuple[list[list], int]:
+    """An inode number is used again for new files, and the journal holds many copies of each. (files, own): the
+    journal's copies of the number split into the files they are of, in journal order, and which of them `now` (the
+    deleted inode on the volume) is; own's list is empty when the journal has no copy of it. `copies`: (transaction,
+    inode) pairs; only intact copies of a used slot say which file they are of.
+
+    One file keeps its generation, creation time and type, so another of any of these is another file. Generation 0
+    (mke2fs -d, debugfs and some tools write it) says nothing, and ext3 records no creation time, so a copy that is
+    alive after one that was deleted (no links and a deletion time) starts another file too."""
+    files: list = []             # (identity, copies)
+    dead = False
+    for tx, inode in sorted((c for c in copies if c[0].intact and c[1].get("mode")), key=lambda c: c[0].order):
+        identity = file_identity(inode)
+        if not files or files[-1][0] != identity or (dead and inode["links"]):
+            files.append((identity, []))
+        files[-1][1].append((tx, inode))
+        dtime = inode["dtime"]
+        # at or under the inode count, i_dtime is the orphan list's link to the next orphan, not a deletion
+        dead = not inode["links"] and bool(dtime) and dtime > inodes_count
+    # the latest of the same identity: a journal not yet replayed can hold a newer file than the volume does
+    identity = file_identity(now)
+    own = next((i for i in range(len(files) - 1, -1, -1) if files[i][0] == identity), None)
+    if own is None:
+        files.append((identity, []))
+        own = len(files) - 1
+    return [group for _, group in files], own
+
+
+def file_identity(inode: dict) -> tuple:
+    """What a file keeps as long as it is that file: (generation, creation time or None, type)."""
+    return inode["generation"], inode.get("crtime"), statmod.S_IFMT(inode["mode"])
+
+
+def file_keys(number: int, generations: list[int], dated: bool) -> list[tuple[str, str | None]]:
+    """(key, note) of each file files_of_number told apart, `generations` theirs in order: INODE-GENERATION, with -N
+    (first, second ... in journal order) where that alone would name two files or the generation is 0. The note
+    says what the key cannot."""
+    total: dict = {}
+    for generation in generations:
+        total[generation] = total.get(generation, 0) + 1
+    seen: dict = {}
+    keys = []
+    for generation in generations:
+        seen[generation] = seen.get(generation, 0) + 1
+        if generation and total[generation] == 1:
+            keys.append((f"{number}-{generation}", None))
+            continue
+        if not generation:
+            note = ("generation 0 does not tell one file of this number from another: told apart by creation time, "
+                    "type and deletion" if dated else
+                    "generation 0, and no creation time: files that had this number one after another can be taken "
+                    "for one unless their type differs or the journal shows one deleted")
+        else:
+            note = (f"{total[generation]} different files of this number have generation {generation}: told apart by "
+                    f"creation time, type or deletion")
+        keys.append((f"{number}-{generation}-{seen[generation]}", note))
+    return keys
+
+
 def inline_data(inode: dict) -> bytes | None:
     """A file's data held in the inode itself: inline data (the 60 bytes of i_block, then the system.data extended
     attribute in the inode's extra space), or a fast symlink's target. None when it has none."""

@@ -6116,9 +6116,17 @@ cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name 
                   [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
 ```
 
-A row is one file that held an inode number: `inode` with `generation`, the number ext4 gives an inode each time it is
-used for a new file, says which. An inode's last file comes first, then the earlier ones the journal still has a copy
-of (`earlier_file` says so).
+A row is one file that held an inode number. The journal holds many copies of one inode, and a number is used again
+for new files: the copies of one file (the same generation, the number ext4 gives an inode each time it is used for a
+new file; the same creation time and type) are one row, which counts them in `file_copies`, while `journal_copies`
+counts the copies of the number, whichever file's. `file_key` names the file, to group rows by (across `--name` or
+`--uid` runs of one disk): `INODE-GENERATION`, or `INODE-GENERATION-N` (N counts in journal order) where that would name
+two files or the generation is 0, `file_key_note` then saying what it cannot tell. Generation 0 (images written by
+`mke2fs -d`, `debugfs` and some tools) and ext3, which records no creation time, leave less to tell files apart by: a
+copy that is alive after one that was deleted starts another file, but two files that had the number one after another
+with no deleted copy between them can be taken for one. An inode's last file comes first, then the earlier ones the
+journal still has a copy of (`earlier_file` says so). The summary's `rows` and `files` (distinct `file_key`s, the same:
+one row a file) stand beside `inode_numbers`, the numbers they had. In the API: feature `ext-deleted-file-key`.
 
 `--exclude GLOB` (repeatable) leaves out a deleted inode whose folder (`parent_dir`) or likely path matches, any
 case, with its earlier files, before any of its data is read: a service's churn, as PostgreSQL's
@@ -6242,7 +6250,8 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
   `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
   name stays until it is overwritten). `entries_changed` keeps only those that are not `live, still`: what that
   copy of the block held differently from the volume now.
-- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "changes": [...]}]`)
+- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "generation", "changes": [...]}]`: the generation is the copy's, so which file of that
+  number it is)
   and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
 - Volumes with `meta_bg` (as resize2fs leaves a volume grown past its reserved descriptor blocks) are read with each metadata group's own descriptors, which dissect.extfs does not find (`cdexp/extfix.py`): every command, not only these.
