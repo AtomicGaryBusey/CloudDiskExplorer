@@ -2353,9 +2353,9 @@ names and values are decoded as Windows' registry API gives them, compared key b
 - At most 10,000 subkeys and 10,000 values are listed; a note says when there are more.
 
 A damaged hive gives what can be read, and notes count the rest: subkeys and values whose records are lost, counts that
-do not agree with the lists, data shorter than its value says, cells marked free, a list that names another key's
+do not agree with the lists (a count of 0 beside a list too), data shorter than its value says, cells marked free, a list that names another key's
 subkey (a loop), a hive cut short, and pages in no valid hive bin. A subkey out of its list's order is listed with a
-note: Windows drops such a key as it loads the hive. Where a key is not found, the message gives those notes too.
+note: Windows 11 drops such a key as it loads the hive. A crafted key lists no more than the hive has room for. Where a key is not found, the message gives those notes too.
 
 A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
 list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two

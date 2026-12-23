@@ -1870,6 +1870,12 @@ changed offset named another record's cell as a value's data or a key's value li
 it. Windows also drops a key that is out of its list's order. That answers the question above: of two names equal but
 for case the second is out of order, and is removed from the file as the hive is loaded (`lf` and `lh` lists alike).
 
+A second reader's check added seven arrangements of logs beside a hive with no base block (three seeds). Windows takes
+the older of two logs that follow on, whichever file holds it, and the newer one where entries between are missing;
+cdexp took the first file's, and lost the older entries. It now gives the same keys in all 21. None of 63,096 keys, some
+emptied through the API, had a count of 0 beside a list. A string written as 8-bit text is shown as Windows shows it, and
+a note gives the text.
+
 Not compared: old-format (`DIRT`) logs, which this Windows does not write.
 
 ## 90. Zips over 4 GiB from real tools (2026-11-09)
