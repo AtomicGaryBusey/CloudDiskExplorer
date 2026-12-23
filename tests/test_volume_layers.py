@@ -233,6 +233,16 @@ def test_an_array_being_reshaped_in_place_is_refused(env):
         cli.open_any("md:" + "+".join(paths))
 
 
+def test_a_dirty_array_short_of_a_member_says_so(env):
+    paths = members(env, "md-small-raid6-la")[1:]
+    assert "not shut down cleanly" not in opened("md:" + "+".join(paths))[1]
+    for path in paths:
+        with open(path, "r+b") as f:
+            f.seek(4096 + 208)                  # resync_offset
+            f.write(bytes(8))
+    assert "not shut down cleanly" in opened("md:" + "+".join(paths))[1]
+
+
 @pytest.mark.parametrize("disks, matches", [(0, "of 0 members"), (2, "of 2 members")])
 def test_a_raid6_of_too_few_members_is_refused(env, disks, matches):
     paths = members(env, "md-small-raid6-la")

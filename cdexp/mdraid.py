@@ -553,6 +553,10 @@ def assemble(disks: list):
             said.append("its members differ in size and its superblock does not say which of Linux's two RAID0 "
                         "layouts it has: read as kernels from 3.14 on write it; what lies past the first "
                         f"{zones[0][0]} bytes may be out of order")
+    if vd.level in (4, 5, 6) and len(members) < vd.num_disks and newest.sb.major_version == 1 \
+            and newest.sb.resync_offset != _ALL:
+        said.append("it was not shut down cleanly and a member is missing: where a write was under way, its parity "
+                    "can be wrong, and so what is rebuilt from it (Linux does not start such an array unless forced)")
     if newest.sb.major_version == 1 and newest.sb.feature_map & _JOURNAL:
         said.append("the array has a write journal, which is not replayed: writes only it holds are missing here")
     return vd, said
