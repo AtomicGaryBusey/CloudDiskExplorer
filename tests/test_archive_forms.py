@@ -147,3 +147,15 @@ def test_tar_sparse_member_with_a_pax_size():
         tree = _tree(fs)
         assert _read(fs, tree["/disk.img"]) == bytes(50000) + b"xyz" + bytes(49997)
         assert _read(fs, tree["/after"]) == b"it" and not fs.problems
+
+
+def test_tar_hard_link_that_holds_the_files_contents():
+    """POSIX lets a pax archive store a hard link with the file's contents: the listing took
+    the contents for the next header and stopped. An old tar gives the size and stores nothing: still read so."""
+    for contents, size in ((b"new" * 300, None), (b"", 900)):
+        fs = _open(_tar(b"f", b"old" * 300) + _tar(b"h", contents, b"1", link=b"f", magic=USTAR, size=size)
+                   + _tar(b"after", b"it") + END)
+        tree = _tree(fs)
+        assert list(tree) == ["/f", "/h", "/after"] and not fs.problems
+        assert tree["/h"].hardlink and tree["/h"].link == "f"
+        assert _read(fs, tree["/h"]) == (contents or b"old" * 300)
