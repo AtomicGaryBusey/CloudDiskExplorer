@@ -297,6 +297,11 @@ class ArchiveFS:
         stored, or its compressed bytes; [] when they are not the volume's own bytes."""
         return [(o, n) for o, n in member.runs if o is not None]
 
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        """The ranges volume_runs gives after `open`, found without opening the member, as that can decompress it; []
+        where only that tells (files.fetch_ranges)."""
+        return []
+
     def details(self, member: Member) -> list[tuple[str, str]]:
         """Archive facts about one member, for `stat` and the GUI."""
         out = []

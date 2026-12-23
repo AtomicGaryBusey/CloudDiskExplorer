@@ -1147,6 +1147,9 @@ TM_TIME_SLACK = 2000   # ns
 DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
 DIFF_FOLDER_DEPTH = 3       # levels below the root compared that diff's by-folder summary groups changes at
 MAX_DIFF_FOLDERS = 100      # folders the summary lists, those with the most changes first
+# diff --hash-estimate: what --hash would read under each maximum size, for the volumes and each image inside them
+DIFF_ESTIMATE_COLUMNS = ["where", "max_size", "files_a", "bytes_a", "files_b", "bytes_b", "possible_files",
+                         "possible_bytes", "fetch_a", "fetch_b", "fetch_both", "fetch_unknown_files", "fetch_unknown_bytes"]
 
 
 # File systems whose record numbers stay with a file when it moves (an MFT segment, an inode, a catalog ID); on FAT and

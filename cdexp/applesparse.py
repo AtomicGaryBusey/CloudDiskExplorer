@@ -33,7 +33,7 @@ from bisect import bisect_left
 from collections import OrderedDict
 
 from . import plists
-from .blob import RemoteError
+from .blob import RemoteError, not_mapped
 
 SECTOR = 512
 HEADER = 4096
@@ -126,7 +126,7 @@ class _BandDisk(io.RawIOBase):
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """Nothing fetched ahead (a sparse bundle's bands are separate files); every disk has this, callers rely
         on it (an HFS+ volume's file reads did not have it before 2026-10-18)."""
-        return 0
+        return not_mapped()
 
 
 class SparseImageDisk(_BandDisk):

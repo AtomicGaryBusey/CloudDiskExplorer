@@ -419,6 +419,12 @@ class ZipFS(ArchiveFS):
         return (True, "the WinZip AES authentication code matches") if stream.authentic() else \
             (False, "the WinZip AES authentication code does not match (altered, or a wrong password)")
 
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        info = member.info
+        if info.get("split") or info.get("encrypted") or info["_method"] not in (0, 8, 12, 93, 95):    # as _open's
+            return []
+        return [(self._data_offset(member), info["packed"])]        # its local header is read, not its data
+
     def _open(self, member: Member, external: bool = True):
         """`external`: False refuses a method only bsdtar or 7-Zip read (listing does not run them)."""
         from ..optical import RunStream

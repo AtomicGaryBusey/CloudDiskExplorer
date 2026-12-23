@@ -6595,7 +6595,8 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
+           [--hash-estimate] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--json] DISK_A DISK_B
 ```
 
@@ -6646,6 +6647,43 @@ counts each image's changes, or says why one could not be opened, and the rest o
 the inner disks for certain (an inner disk shows a moment no later than its image's acquisition), with
 `images_older` (which image was acquired first) and, where the contents suggest it, `likely_older`, an inference.
 
+#### What a hashed diff would read
+
+`--hash` reads whole files on both sides, and with `--into-images` inside each changed image too: hours, or money, for
+large files on a cloud disk. `--hash-estimate` (API `hash_estimate`) says how much before it is run. Give it the options
+the run will have (`--into-images`, `--deleted`, `--under`, `--exclude`, ...); `--hash` itself is not needed. It reads no
+file's contents. It opens and indexes the images inside as the run would, reading their file systems' tables, and the run
+then uses the same indexes.
+
+```sh
+$ cdexp diff before.vhd after.vhd --deleted --hash-estimate
+max_size  files_a  bytes_a  files_b  bytes_b  possible_files  possible_bytes  where
+    4096       15     9565       15     9565               7            2602  (volumes)
+   65536       17    83293       17    83293               7            2602  (volumes)
+ 1048576       19   476509       19   476509               7            2602  (volumes)
+ 4194304       22  6767965       22  6767965               7            2602  (volumes)
+no limit       22  6767965       22  6767965               7            2602  (volumes)
+```
+
+Each row is what a `--hash-max-size` of `max_size` would read, smaller files included, so choose the limit by looking
+down the table. A limit given with `--hash-max-size` gets a row of its own, and the notes speak of it. `--json` gives the
+rows as a list.
+
+| Column | Meaning |
+|---|---|
+| `where` | `(volumes)`: the two volumes compared; an image's path: the files inside it; `(all)`: these together, when there are images |
+| `max_size` | The limit in bytes; `no limit` (null in JSON) for a run without one |
+| `files_a`, `bytes_a`, `files_b`, `bytes_b` | What is certainly read on each side: files of one size at one path, and files matched as moved by record or created time |
+| `possible_files`, `possible_bytes` | The most that is read beside them, both sides together: files that left one path and files of the same size that appeared at another, which `--hash` matches by contents. How many of them are read depends on those contents |
+| `fetch_a`, `fetch_b`, `fetch_both` | For a remote source (a cloud disk, a URL), the bytes that would be fetched for these files, the possible ones included: whole pages of cdexp's cache, less what it holds already and what the disk never wrote. `fetch_both` counts a page both sides need once. Empty for a side where no file's place is known, and on a local source |
+| `fetch_unknown_files`, `fetch_unknown_bytes` | Files not in the `fetch` columns, as where they lie on the disk is not known: those of a shadow copy, of an unlocked volume whose sectors do not map to the disk one to one, inside a RAR, 7z or compressed tar, on some file systems |
+
+What it cannot know: a file's own metadata and the reader's read-ahead (up to 1 MiB, where it reads a file without
+knowing its place) can add to the fetch; a file that turns out unreadable is read less far; and a disk image of the same
+size and times on both sides is looked inside only if its contents turn out to differ, which a note says, naming the
+first 5. Its files are then not in the table. On a source with no strong version marker nothing read is kept, so a page
+several files share is fetched for each (a note says so).
+
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and
 counts the entries (`not_compared` and `unread_directories` in the JSON summary).
@@ -6662,6 +6700,7 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--deleted` | Include deleted entries (see below) |
 | `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
 | `--hash-max-size BYTES` | With `--hash`, read no file larger than this: its `hash` column says `not hashed: larger than BYTES bytes (--hash-max-size)`, and no move is matched by its contents |
+| `--hash-estimate` | Read no file's contents and compare nothing: print what `--hash` would read under each maximum size (see [below](#what-a-hashed-diff-would-read)) |
 | `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
 | `--older-first-likely` | As `--older-first`, and also when only the sides' own file times say B is likely the earlier (`sides_order`'s `likely_older`, an inference): the summary's `swapped_on` and a note say so |
 | `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |

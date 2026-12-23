@@ -910,6 +910,39 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
         yield data
 
 
+def fetch_ranges(volume: Volume, entry) -> list[tuple[int, int]] | None:
+    """The disk ranges stream() reads for a file's whole contents, from its runs alone: no contents are read. [] when
+    its bytes are in its own record, read with it; None where the ranges are not known (a reader that gives no runs, a
+    volume not on the disk in one piece, contents that cannot be opened). An archive's members are not opened, as
+    opening one can decompress it: only a ZIP's and a plain tar's are known (ArchiveFS.placed)."""
+    size = entry["size"] or 0
+    if not size:
+        return []
+    if not volume.is_contiguous:
+        return None
+    try:
+        if volume.fs_type == "archive":
+            runs = volume.fs.placed(volume.fs.entry(entry["ref"]))
+            return list(_disk_ranges(volume, runs, 1, 0, sum(count for _, count in runs))) or None
+        fh, runs, unit = open_entry(volume, entry)
+        if volume.fs_type == "fat":     # runs of the data area, not of the volume, as owner.py turns them into bytes
+            from . import fatdeleted
+
+            base, cluster = fatdeleted.cluster_offset(volume.fs, 2), volume.fs.cluster_size
+            runs, unit = [(base + start * cluster, count * cluster)
+                          for start, count in getattr(fh, "runlist", None) or []], 1
+    except Exception:       # noqa: BLE001 - damaged or refused: its fetch is not known, and the caller says so
+        return None
+    if isinstance(fh, io.BytesIO) or volume.fs_type == "ntfs" and not runs and type(fh).__name__ == "RangeStream":
+        return []           # (what dissect.ntfs opens a resident attribute as: a range of the record)
+    if not runs or getattr(fh, "cdexp_unaligned_bytes", 0):     # or a piece of it no run describes
+        return None
+    end = getattr(fh, "prefetch_size", None)        # WOF: the runs describe the compressed stream
+    if end is None:
+        end = min(size, fh.valid) if isinstance(getattr(fh, "valid", None), int) else size
+    return list(_disk_ranges(volume, runs, unit, 0, end))
+
+
 def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:
     """Prefetch the contents of many files in parallel batches before copying them one by one.
 

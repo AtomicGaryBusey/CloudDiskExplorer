@@ -7852,6 +7852,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "(reads those files on both sides)")
     p.add_argument("--hash-max-size", type=int, metavar="BYTES",
                    help="with --hash, do not read files larger than this; their hash column says so")
+    p.add_argument("--hash-estimate", action="store_true",
+                   help="read no file's contents and compare nothing: print how many files and bytes --hash would read "
+                        "under each maximum size, on each side and (with --into-images) inside each image, and for a "
+                        "remote source how many bytes would be fetched")
     p.add_argument("--atime", action="store_true",
                    help="list a file whose only change is its accessed time as modified (counted in the summary's "
                         "accessed_only either way: reading a file sets it, so they are many)")
