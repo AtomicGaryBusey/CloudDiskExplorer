@@ -5003,9 +5003,6 @@ def cmd_reg(args):
     from . import registry
 
     session = Session(args)
-    corrected = getattr(args, "clock_corrected", False)
-    if corrected and session.volume.fs_type != "ntfs":
-        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     row = session.entry(args.hive)
     if row["kind"] != "file":
         raise SystemExit(f"{_printable(args.hive)} is a {row['kind']}, not a hive file")
@@ -5043,7 +5040,7 @@ def cmd_reg(args):
             return f"  (corrected {_time_full(item['written_corrected'])}: {item['clock_note'].removeprefix('written ')})"
         return f"  (clock note {clock_notes.setdefault(item['clock_note'], len(clock_notes) + 1)})"
 
-    if corrected:
+    if getattr(args, "clock_corrected", False):          # refuses a volume that is not NTFS itself
         _reg_clock(session, key)
     if args.json:
         print(json.dumps(key, indent=2, default=str))
