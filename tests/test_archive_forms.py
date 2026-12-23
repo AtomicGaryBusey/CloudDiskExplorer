@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 
+from cdexp import archive
 from cdexp.archive import open_archive
 
 
@@ -71,3 +72,19 @@ def test_gnu_incremental_members_keep_their_names_and_times():
     assert (passwd.atime, passwd.ctime) == (1_700_000_000 * 10**9, 1_700_000_005 * 10**9)
     assert tree["/etc/group"].atime is None and tree["/pre/fix/n"].atime is None
     assert fs._member_at(passwd.ref).stored == "etc/passwd"         # one member, without the list
+
+
+def test_gnu_tar_members_of_other_types():
+    """GNU tar's own member types: an incremental archive's directories (D), a multi-volume archive's continued file
+    (M), a volume label (V); and a type nobody knows, which POSIX says is an ordinary file. All were listed with no
+    size and no contents, and the directories as something else than directories."""
+    fs = _open(_tar(b"My label", kind=b"V", mode=0) + _tar(b"d/", b"Yf\0\0", b"D", mode=0o755) + _tar(b"d/f", b"in d")
+               + _tar(b"rest", b"of it", b"M", at_369=b"%011o\0" % 5000) + _tar(b"odd", b"kept", b"Q")
+               + _tar(b"./", b"\0", b"D") + END)
+    tree = _tree(fs)
+    assert {p: m.kind for p, m in tree.items()} == {"/My label": "other", "/d": "dir", "/d/f": "file",
+                                                    "/rest": "file", "/odd": "file"}
+    assert fs.label == "My label" and "label" in tree["/My label"].info["note"]
+    assert tree["/d"].ref is not None and tree["/d"].mode == 0o40755
+    assert _read(fs, tree["/rest"]) == b"of it" and "from its byte 5000" in tree["/rest"].info["note"]
+    assert _read(fs, tree["/odd"]) == b"kept" and "b'Q'" in tree["/odd"].info["note"]

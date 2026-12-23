@@ -14,14 +14,19 @@ bsdtar), with their fractions of a second.
 from __future__ import annotations
 
 import io
+import stat
 import tarfile
 
 from . import ArchiveError, ArchiveFS, Member, source_name
 from .. import seeking
 
-KINDS = {tarfile.DIRTYPE: "dir", tarfile.SYMTYPE: "symlink", tarfile.LNKTYPE: "file"}
+DUMPDIR, CONTINUED, VOLUME = b"D", b"M", b"V"       # GNU tar's incremental, multi-volume and label members
+KINDS = {tarfile.DIRTYPE: "dir", tarfile.SYMTYPE: "symlink", tarfile.LNKTYPE: "file", DUMPDIR: "dir"}
 TYPE_NAMES = {tarfile.CHRTYPE: "character device", tarfile.BLKTYPE: "block device", tarfile.FIFOTYPE: "FIFO",
-              tarfile.CONTTYPE: "contiguous file"}
+              tarfile.CONTTYPE: "contiguous file", VOLUME: "volume label, not a file",
+              DUMPDIR: "directory of an incremental archive (its list of names is stored with it)"}
+MODE_TYPES = {"dir": stat.S_IFDIR, "symlink": stat.S_IFLNK, "file": stat.S_IFREG}
+SPECIAL_MODES = {tarfile.CHRTYPE: stat.S_IFCHR, tarfile.BLKTYPE: stat.S_IFBLK, tarfile.FIFOTYPE: stat.S_IFIFO}
 
 
 def is_tar(block: bytes) -> bool:
@@ -184,15 +189,16 @@ class TarFS(ArchiveFS):
         return text
 
     def _member(self, info: tarfile.TarInfo) -> Member:
-        kind = KINDS.get(info.type, "file" if info.isreg() else "other")
-        m = Member(stored=info.name + ("/" if info.isdir() else ""), kind=kind,
+        # a type tar does not know is an ordinary file, as POSIX has it and the tar programs extract it
+        kind = KINDS.get(info.type, "other" if info.type in SPECIAL_MODES or info.type == VOLUME else "file")
+        m = Member(stored=info.name.rstrip("/") + "/" if kind == "dir" else info.name, kind=kind,
                    size=info.size if kind == "file" and not info.islnk() else 0, ref=info.offset)
         pax = info.pax_headers or {}
         m.mtime = _ns(pax.get("mtime", info.mtime))
         m.atime = _ns(pax.get("atime")) if "atime" in pax else _header_time(info, 345)
         m.ctime = _ns(pax.get("ctime")) if "ctime" in pax else _header_time(info, 357)
         m.btime = _ns(pax.get("LIBARCHIVE.creationtime"))
-        m.mode = info.mode | {"dir": 0o040000, "symlink": 0o120000}.get(kind, 0o100000 if kind == "file" else 0)
+        m.mode = info.mode | MODE_TYPES.get(kind, 0)
         m.info["mode"] = m.mode
         owner = info.uname or str(info.uid)
         group = info.gname or str(info.gid)
@@ -204,6 +210,14 @@ class TarFS(ArchiveFS):
             m.link, m.hardlink = info.linkname, True
         if info.type in TYPE_NAMES:
             m.info["note"] = TYPE_NAMES[info.type] + (f" {info.devmajor},{info.devminor}" if info.ischr() or info.isblk() else "")
+        elif info.type == CONTINUED:
+            m.info["note"] = "the rest of a file that starts in an earlier volume of a multi-volume archive"
+            try:
+                m.info["note"] += f": from its byte {tarfile.nti(info.header[369:381])}"
+            except tarfile.HeaderError:
+                pass
+        elif kind == "file" and not info.isreg() and not info.islnk():
+            m.info["note"] = f"member type {info.type!r}, unknown to cdexp: read as an ordinary file"
         if info.sparse:
             m.info["method"] = f"sparse ({len(info.sparse)} data runs)"
             m.runs, at = [], info.offset_data
@@ -238,6 +252,8 @@ class TarFS(ArchiveFS):
                 self.problems.append(f"listing stopped at tar offset {info.offset}: a header with a negative size")
                 tar.offset = info.offset
                 break
+            if info.type == VOLUME:
+                self.label = self.label or info.name
             out.append(self._member(info))
         tar.members = []   # not kept twice
         self._check_end(tar.offset)
