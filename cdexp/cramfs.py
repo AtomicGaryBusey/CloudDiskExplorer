@@ -14,11 +14,18 @@ images util-linux's ``mkfs.cramfs`` made, in both byte orders (tests/fixtures/ma
   then its name. A folder's offset is its first child's inode and its size the bytes of its children's inodes; a
   file's or link's offset is an array of block pointers (each the end of its block), then the blocks, each 4 KiB
   of data compressed with zlib, stored as it is (bit 31) or, where flagged, a hole (an empty block).
+- With the superblock's flag 0x800 (cramfs-tools' extension, in Linux's own format: images made to be run in place),
+  a pointer with bit 30 set says where its block starts, its other 30 bits times 4: a stored block is 4 KiB there (a
+  file's last: what is left of the size), a compressed one its length in 2 bytes, then its data. A pointer without
+  the bit still ends its block, which starts where the block before it ended. Read as the header
+  ``include/uapi/linux/cramfs_fs.h`` gives the flags and as the kernel's ``cramfs_read_folio`` reads them (its code
+  in Linux 7.0.0-1028's cramfs module); checked only on images cdexp's tests make: mkfs.cramfs writes none.
 - There are no times (the kernel shows 1970; cdexp leaves them empty rather than invent one), no hard links (mkfs.cramfs stores identical files once, so two entries
   can share their data), and gid keeps only its low 8 bits.
 
-Not read: block pointers marked direct (cramfs-tools' extension), and the LZO, XZ and LZ4 compression that
-patched kernels used (each said so, not guessed at).
+Not read: a direct, stored last block of a file whose size is a whole number of blocks (Linux reads it as zeros
+though the pointer names data: said, with where it is), and the LZO, XZ and LZ4 compression that patched kernels
+used (said so, not guessed at).
 """
 
 from __future__ import annotations
@@ -240,18 +247,21 @@ class CramFS:
         pointers = struct.unpack(f"{self.order}{count}I", self._read(entry.data, 4 * count))
         out = bytearray()
         start = entry.data + 4 * count
+        extended = self.flags & FLAG_EXT_BLOCK_POINTERS
         for i, pointer in enumerate(pointers):
-            if pointer & DIRECT and self.flags & FLAG_EXT_BLOCK_POINTERS:
-                raise CramfsError("direct block pointers (cramfs-tools' extension) are not read")
-            end = pointer & ~(UNCOMPRESSED | DIRECT) if self.flags & FLAG_EXT_BLOCK_POINTERS else pointer
             want = min(BLOCK, size - i * BLOCK)
+            stored = extended and pointer & UNCOMPRESSED
+            if extended and pointer & DIRECT:
+                start, end = self._direct(i, pointer, size, stored)
+            else:
+                end = pointer & ~(UNCOMPRESSED | DIRECT) if extended else pointer
             if end == start:                       # an empty block: a hole, zeros
                 out += bytes(want)
                 continue
             if not start < end <= self.size or end - start > 2 * BLOCK:
                 raise CramfsError(f"block {i} ({start} to {end}) lies outside the image")
             raw = self._read(start, end - start)
-            if pointer & UNCOMPRESSED and self.flags & FLAG_EXT_BLOCK_POINTERS:
+            if stored:
                 block = raw
             else:
                 # whole, so its Adler-32 is checked: at most 8 KiB in, so at most about 8 MiB out
@@ -261,6 +271,19 @@ class CramFS:
             out += block
             start = end
         return bytes(out)
+
+    def _direct(self, i: int, pointer: int, size: int, stored: int) -> tuple[int, int]:
+        """(start, end) of block `i`, whose pointer says where it starts (see the module's notes)."""
+        at = (pointer & ~(UNCOMPRESSED | DIRECT)) << 2
+        if not self.base + SUPER <= at <= self.size - 2:
+            raise CramfsError(f"block {i} (direct, at {at}) lies outside the image")
+        if not stored:
+            return at + 2, at + 2 + struct.unpack(self.order + "H", self._read(at, 2))[0]
+        if (i + 1) * BLOCK == size:
+            raise CramfsError(f"its last block is direct and stored, and its size a whole number of blocks: Linux "
+                              f"reads that block as zeros, though {BLOCK} bytes are named at {at}; which are the "
+                              f"file's is not known")
+        return at, at + min(BLOCK, size - i * BLOCK)
 
     def open(self, entry: Entry):
         if entry.kind == "dir" or entry.kind == "other":

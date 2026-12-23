@@ -333,7 +333,9 @@ since changed or an attribute since removed, which JFFS2 leaves on the flash, is
 zeros); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
-keeps none; group IDs only to 8 bits). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
+keeps none; group IDs only to 8 bits; images made to be run in place, whose block pointers say where a block
+starts, are read too, except a file's stored last block of that kind when its size is a whole number of 4 KiB
+blocks, which Linux reads as zeros: `cat` says where the named bytes are). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
 units, industrial and medical controllers), are read too (`qnxfs.py`, with `dissect.qnxfs`'s structures): files,
 folders, times, owner, mode, symlinks and long names, QNX6 in either byte order. cdexp walks their extent chains,
 block trees and directories itself, as dissect.qnxfs 1.2 reads no QNX4 file of more than one extent and ends a QNX6
