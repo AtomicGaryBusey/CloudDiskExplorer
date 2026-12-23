@@ -1314,3 +1314,65 @@ def test_hfs_finder_information_and_date_added(hfs_finder):
             assert told.hex() == want["finder"], path
         assert row["added"] == want["added"], path
     assert sum(1 for w in HFS_FINDER.values() if w["finder"]) == 3
+
+
+def _finder_edited(tmp_path, was: bytes, new: bytes):
+    """({path: {stream: contents}}, the reader's problems) of the fixture with every `was` written as `new`."""
+    image = fixturecopy.gunzip("hfs-finder.img.gz", tmp_path / "edited.img")
+    data = image.read_bytes()
+    assert was in data and len(was) == len(new)
+    image.write_bytes(data.replace(was, new))
+    disk = cli.open_any(str(image))
+    try:
+        volume = next(v for v in volumes(disk) if v.fs_type == "hfs")
+        index.build_index(volume, disk, tmp_path / "i.db", log=lambda *_: None).db.close()
+        idx = index.open_index(tmp_path / "i.db")
+        rows = {r["path"]: dict(r) for r in idx.db.execute("SELECT * FROM entries")}
+        idx.db.close()
+        found = {path: {name: b"".join(files.stream(volume, disk, row, size=size, ads=name))
+                        for name, size in json.loads(row["streams"] or "{}").items()} for path, row in rows.items()}
+        return found, list(volume.fs.problems)
+    finally:
+        disk.close()
+
+
+def test_an_attribute_named_as_the_finder_information_is_listed_beside_it(tmp_path):
+    """macOS never writes com.apple.FinderInfo to the attributes file. A crafted one neither hides the catalog's nor is
+    hidden by it (com.apple.provenance, which each file here has, renamed in the attributes file)."""
+    finder = "com.apple.FinderInfo"
+    plain, _ = _finder_edited(tmp_path, b"TEXTttxt", b"TEXTttxt")
+    found, problems = _finder_edited(tmp_path, "com.apple.provenance".encode("utf-16-be"), finder.encode("utf-16-be"))
+    want = bytes.fromhex(HFS_FINDER["/typed.txt"]["finder"])
+    assert found["/typed.txt"] == {finder: want, finder + "\\attributes-file": plain["/typed.txt"]["com.apple.provenance"]}
+    assert plain["/typed.txt"]["com.apple.provenance"] not in (b"", want)
+    assert list(found["/old.txt"]) == [finder + "\\attributes-file"]       # with no Finder information of its own too
+    assert any("/typed.txt: the attributes file holds an attribute named com.apple.FinderInfo" in p for p in problems) \
+        or problems[-1] == "more problems not listed"
+
+
+def test_a_symlinks_type_and_creator_on_a_regular_file_are_shown(tmp_path):
+    found, _ = _finder_edited(tmp_path, b"TEXTttxt", b"slnkrhap")
+    assert found["/typed.txt"]["com.apple.FinderInfo"] == b"slnkrhap" + bytes(24)
+    assert "com.apple.FinderInfo" not in found["/link"]         # a symlink's own: macOS leaves them out
+
+
+def test_attributes_of_one_name_are_each_listed():
+    """Names libfshfs would give from a crafted attributes file: none hides another, and a compressed file's second
+    decmpfs attribute is not hidden with its first."""
+    import types
+
+    from cdexp import apple
+
+    attributes = [types.SimpleNamespace(name=n, size=i + 1) for i, n in enumerate(
+        ["com.apple.decmpfs", "com.apple.decmpfs", "a", "a", "a", "a\\attributes-file", "com.apple.ResourceFork"])]
+    fe = types.SimpleNamespace(number_of_extended_attributes=len(attributes), get_extended_attribute=attributes.__getitem__,
+                               identifier=20, has_resource_fork=lambda: True,
+                               get_resource_fork=lambda: types.SimpleNamespace(size=99))
+    fs = apple.HfsFS.__new__(apple.HfsFS)
+    fs._finder, fs.problems, fs.compressed = {}, [], {20}
+    assert [(s.name, s.size) for s in fs._xattrs(fe, "/x")] == [
+        ("com.apple.decmpfs", 2), ("a", 3), ("a\\attributes-file", 4), ("a\\attributes-file-2", 5),
+        ("a\\x5cattributes-file", 6), ("com.apple.ResourceFork\\attributes-file", 7)]
+    fs.compressed = set()
+    listed = {s.name: s.size for s in fs._xattrs(fe, "/x")}
+    assert len(listed) == 8 and listed["com.apple.ResourceFork"] == 99

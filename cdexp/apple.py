@@ -147,6 +147,16 @@ FINDER_INFO = "com.apple.FinderInfo"
 HAS_DATE_ADDED = 0x0080       # a catalog record's flag (kHFSHasDateAddedMask)
 
 
+def _beside(name: str, taken: set[str]) -> str:
+    """A name to list an attribute under where its own is another stream's. No attribute's listed name holds a
+    backslash followed by "attributes-file" (_xattr_name escapes each backslash), so it is never a third one's."""
+    listed, n = f"{name}\\attributes-file", 1
+    while listed in taken:
+        n += 1
+        listed = f"{name}\\attributes-file-{n}"
+    return listed
+
+
 def _finder_facts(record: bytes) -> tuple[bytes, int | None] | None:
     """The Finder information of a catalog file or folder record (type and creator codes, the invisible flag, the label
     colour) as macOS gives it in com.apple.FinderInfo, b"" when nothing is set, with the time its name was put in its
@@ -155,8 +165,9 @@ def _finder_facts(record: bytes) -> tuple[bytes, int | None] | None:
     info = bytearray(record[48:80])
     flags, = struct.unpack_from(">H", record, 2)
     added, = struct.unpack_from(">I", info, 20)
-    if info[:8] == b"slnkrhap":
-        info[:8] = bytes(8)
+    mode, = struct.unpack_from(">H", record, 42)
+    if record[:2] == b"\0\2" and stat.S_ISLNK(mode) and info[:8] == b"slnkrhap":
+        info[:8] = bytes(8)     # a symlink's own, on each one; on any other record these bytes were put there, and stay
     info[16:24], info[28:32] = bytes(8), bytes(4)
     kept = bytes(info) if any(info) else b""
     when = added * 1_000_000_000 if flags & HAS_DATE_ADDED and added else None
@@ -324,6 +335,7 @@ class XattrStream:
     size: int
     deleted: bool = False
     slot: int | None = None   # HFS+: its position in libfshfs's list (None: the resource fork, or Finder information)
+    stored: str | None = None   # HFS+: the attribute's name where it is listed under another (_beside)
 
 
 @dataclass
@@ -481,8 +493,20 @@ class HfsFS:
             compressed = self.compressed is not None and fe.identifier in self.compressed
             if not compressed and entry is not None and any(name == DECMPFS for name, _, _ in names):
                 entry.size, entry.embedded = 0, b""
-            out += [XattrStream(_xattr_name(name), size, slot=i) for name, size, i in names
-                    if not (compressed and name == DECMPFS)]
+            # The names of the catalog's own two are never written to the attributes file by macOS: an attribute there
+            # under one would hide it, or be hidden, so it is listed beside it (as a second one of any name is)
+            taken, hidden = {FINDER_INFO, RESOURCE_FORK}, False
+            for name, size, i in names:
+                if compressed and name == DECMPFS and not hidden:
+                    hidden = True
+                    continue
+                listed, stored = _xattr_name(name), None
+                if listed in taken:
+                    listed, stored = _beside(listed, taken), listed
+                    _note(self.problems, f"{path}: the attributes file holds an attribute named {stored}, which "
+                                         f"macOS keeps elsewhere, or a second one of that name: listed as {listed}")
+                taken.add(listed)
+                out.append(XattrStream(listed, size, slot=i, stored=stored))
             if forks and not compressed and fe.has_resource_fork():
                 fork = fe.get_resource_fork()
                 if fork.size:
@@ -660,7 +684,7 @@ class HfsFS:
                 stream = fe.get_resource_fork() if fe.has_resource_fork() else None
             else:
                 stream = fe.get_extended_attribute(found.slot)
-                if _xattr_name(stream.name or "") != name:
+                if _xattr_name(stream.name or "") != (found.stored or name):
                     stream = None
         except Exception as exc:
             raise AppleError(f"extended attribute {name!r} unreadable: {exc}") from None
