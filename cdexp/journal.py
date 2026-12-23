@@ -179,6 +179,10 @@ def read_refs(volume, disk, log, counts: Counter):
         position += size
 
 
+DELETED_FOLDER = "/$Extend/$Deleted"
+MAX_UNLINKED = 1_000_000        # files deleted through $Extend\$Deleted whose earlier name is kept
+
+
 class RefsPaths:
     """Paths for ReFS journal records: a directory's ID is (its object ID, 0); object IDs are never reused, so a
     directory the index still has is the same directory. Names the journal itself gives win (as for NTFS)."""
@@ -216,6 +220,10 @@ class RefsPaths:
         return f"{self.directory(record.parent)}/{record.name}"
 
     @staticmethod
+    def before_delete(record) -> None:
+        return None
+
+    @staticmethod
     def file_now(ref) -> None:
         return None                 # ReFS object IDs are not reused; not looked up here
 
@@ -232,6 +240,10 @@ class Paths:
 
     def __init__(self, fs, live: dict[int, str]):
         self.fs, self.live = fs, live
+        # Windows 10 and later delete a file at once (a POSIX delete) by renaming it into $Extend\$Deleted, under a
+        # name made of its file ID, before its FILE_DELETE record: file -> (its folder, its name) before that
+        self.unlinked: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
+        self._old: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
         self.names: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
         self.ahead: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
         self._seq: dict[int, int | None] = {}
@@ -243,10 +255,27 @@ class Paths:
     def learn_ahead(self, record: Record) -> None:
         if self._names(record) and record.ref not in self.ahead:
             self.ahead[record.ref] = (record.parent, record.name)
+        ref = tuple(record.ref)
+        if record.reason & 0x1000:              # RENAME_OLD_NAME
+            if len(self._old) < MAX_UNLINKED:
+                self._old[ref] = (tuple(record.parent), record.name)
+        elif record.reason & 0x2000:            # RENAME_NEW_NAME
+            old = self._old.pop(ref, None)
+            if old and len(self.unlinked) < MAX_UNLINKED and self.directory(record.parent) == DELETED_FOLDER:
+                self.unlinked[ref] = old
 
     def learn(self, record: Record) -> None:
         if self._names(record):
             self.names[record.ref] = (record.parent, record.name)
+
+    def before_delete(self, record: Record) -> str | None:
+        """Where a record's file was before a POSIX delete, when its path is in $Extend\\$Deleted: its own folder and
+        name, or its folder's when that was deleted first. None elsewhere, and where the journal lacks the rename."""
+        if not self.path(record).startswith(DELETED_FOLDER + "/"):
+            return None
+        parent, name = self.unlinked.get(tuple(record.ref), (tuple(record.parent), record.name))
+        path = f"{self.directory(parent, before=True)}/{name}"
+        return None if path.startswith(DELETED_FOLDER + "/") else path
 
     def _live(self, segment: int) -> tuple[int | None, bool]:
         """(sequence number, in use) of the volume's MFT record `segment` now, read once."""
@@ -273,13 +302,14 @@ class Paths:
         return (f"deleted; its MFT record now holds another file (sequence {seq})" if in_use else
                 f"deleted; its MFT record was used again since (sequence {seq}) and is free")
 
-    def directory(self, ref: tuple[int, int], depth: int = 0) -> str:
+    def directory(self, ref: tuple[int, int], depth: int = 0, before: bool = False) -> str:
+        """`before`: a folder deleted into $Extend\\$Deleted under the name it had before."""
         if ref[0] == 5:
             return ""
-        known = self.names.get(ref) or self.ahead.get(ref)
+        known = (self.unlinked.get(ref) if before else None) or self.names.get(ref) or self.ahead.get(ref)
         if known and depth < 64:
             parent, name = known
-            return f"{self.directory(parent, depth + 1)}/{name}"
+            return f"{self.directory(parent, depth + 1, before)}/{name}"
         if ref[0] in self.live and self._live_seq(ref[0]) == ref[1]:
             return "" if self.live[ref[0]] == "/" else self.live[ref[0]]
         return f"<parent {ref[0]}-{ref[1]}>"

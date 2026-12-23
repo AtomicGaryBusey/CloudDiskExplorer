@@ -37,6 +37,17 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### journal: where a deleted file was, and where a file is now (2026-12-22)
+
+- **Fixed:** `journal --under FOLDER` left out the delete records of files that Windows 10 and later deleted from it:
+  they are renamed into `/$Extend/$Deleted` first, and only that path was compared (on the DFIR CTF 2021 Windows 10
+  image, 981 of the 16,371 under one user's folder). (`--lifecycles --under` followed
+  most of them already.) A lifecycle's `deleted_as` now goes by the path before that rename too, so such a browser
+  download or file in a Recycle Bin is not a plain `deleted`, and a file deleted from the bin that way is not said to
+  have been moved out of it (restored).
+- **Added:** columns `path_before_delete` and `path_now`, on records and lifecycles. API features
+  `journal-path-before-delete` and `journal-path-now`.
+
 ### launched and packages: the CSV ended with an error (2026-12-22)
 
 - **Fixed:** `launched` printed as CSV, the default, ended with `KeyError: 'per_path'` and no rows where a jump list's

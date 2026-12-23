@@ -116,7 +116,8 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 # -- journal ----------------------------------------------------------------------------------------
 
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
-                   "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by"]
+                   "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
+                   "path_before_delete", "path_now"]
 MAX_NAMED_FILES = 1_000_000     # files a journal name filter follows through their other names
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass
@@ -124,7 +125,7 @@ MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held b
 
 LIFECYCLE_COLUMNS = ["file", "path", "names", "name_times", "first", "last", "created", "deleted", "deleted_as",
                      "records", "closes", "reasons", "took_name_of", "name_taken_by", "file_now", "hard_links", "names_outside_bin",
-                     "wipe_renames"]
+                     "wipe_renames", "path_before_delete", "path_now"]
 WIPE_RENAMES, WIPE_SECONDS = 5, 2       # renames one after another, each at most this long after the one before
 # The names browsers give a download while it is under way (Chromium's, Firefox's, Internet Explorer's and old Edge's,
 # Safari's): a file deleted under one is a download given up or failed, or its placeholder, not one the user deleted

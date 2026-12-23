@@ -11,6 +11,7 @@ from pathlib import Path
 import dataclasses
 import io
 import json
+import functools
 import struct
 from ..ops import (DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons, WIPE_RENAMES, WIPE_SECONDS)
 
@@ -101,6 +102,20 @@ def run_journal(session, opts, log) -> Result:
         result.notes.append("only CLOSE records: one row per change, its reasons all those of the change "
                             "(RENAME_NEW_NAME rows still name the old path in renamed_from); a change still open "
                             "when the disk was copied has no CLOSE record and is not listed")
+    posix = [0, 0]                 # rows listed whose path is in $Extend\$Deleted, and those traced back
+
+    @functools.lru_cache(maxsize=100_000)
+    def held_at(number) -> list:
+        """The paths the volume's index has for an MFT segment now: more than one for hard links."""
+        return [path for (path,) in session.index.db.execute(
+            "SELECT DISTINCT path FROM entries WHERE ref = ? AND deleted = 0 AND kind IN ('file', 'dir') "
+            "ORDER BY path LIMIT 64", (number,))]
+
+    def path_now(record, file_now):
+        if refs or file_now != "on the volume":
+            return None
+        held = held_at(record.ref[0])
+        return record.path if record.path in held else held[0] if held else None
     pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
     # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
     unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
@@ -161,7 +176,8 @@ def run_journal(session, opts, log) -> Result:
                         # [its path in the bin, when, when deleted from it, where it was moved out to, when]: a
                         # file recycled again after a restore starts afresh
                         recycled[show(record.ref)] = [into, when, None, None, None, {}]
-                    elif from_bin and not RECYCLE_BIN.match(into):
+                    elif from_bin and not RECYCLE_BIN.match(into) and \
+                            not into.startswith(journal.DELETED_FOLDER + "/"):      # that is its deletion there
                         # moved out of the bin (restored, or dragged out): it is not in it any more, and a delete
                         # of it later, wherever it is, is not one from the bin (the adversarial review of
                         # 2026-11-12: a restored file, and one deleted an hour after its restore, read "recycled")
@@ -176,13 +192,13 @@ def run_journal(session, opts, log) -> Result:
                 if recycled:
                     held = recycled.get(show(record.ref))
                     elsewhere = paths.path(record) if held is not None and held[2] is None else None
-                    if elsewhere and not RECYCLE_BIN.match(elsewhere) and \
+                    if elsewhere and not RECYCLE_BIN.match(paths.before_delete(record) or elsewhere) and \
                             (elsewhere in held[5] or len(held[5]) < MAX_OTHER_NAMES):
                         held[5][elsewhere] = cli._time_full(record.time) if record.time is not None else None
                 if record.reason & 0x200 and recycled:      # FILE_DELETE: one of those deleted from the bin after
                     gone = recycled.get(show(record.ref))
                     if gone is not None and gone[2] is None and gone[3] is None and \
-                            RECYCLE_BIN.match(paths.path(record) or ""):
+                            RECYCLE_BIN.match(paths.before_delete(record) or paths.path(record) or ""):
                         gone[2] = cli._time_full(record.time) if record.time is not None else "an unknown time"
                 if follow and tuple(record.ref) not in followed and \
                         _before_bin(paths.path(record) or "", origins).casefold().startswith(inside):
@@ -207,7 +223,9 @@ def run_journal(session, opts, log) -> Result:
                 if closes_only and not record.reason & 0x80000000:
                     continue
                 record.path = paths.path(record)
+                before = paths.before_delete(record)
                 if inside and not (record.path or "").casefold().startswith(inside) and \
+                        not (before or "").casefold().startswith(inside) and \
                         tuple(record.ref) not in followed and not (
                         keep_unresolved and (record.path or "").startswith(journal.UNRESOLVED)):
                     continue
@@ -225,6 +243,10 @@ def run_journal(session, opts, log) -> Result:
                 if opts.summary:
                     continue
                 listed += 1
+                if not refs and (record.path or "").startswith(journal.DELETED_FOLDER + "/"):
+                    posix[0] += 1
+                    posix[1] += before is not None
+                file_now = paths.file_now(tuple(record.ref))
                 yield {"usn": record.usn, "time": cli._time_full(record.time),
                        "reasons": journal.flag_names(record.reason, journal.REASONS),
                        "file": show(record.ref), "parent": show(record.parent),
@@ -232,7 +254,7 @@ def run_journal(session, opts, log) -> Result:
                        "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
                        "source": journal.flag_names(record.source, journal.SOURCES),
                        "security_id": record.security_id, "version": record.version, "renamed_from": renamed_from,
-                       "file_now": paths.file_now(tuple(record.ref)),
+                       "file_now": file_now, "path_before_delete": before, "path_now": path_now(record, file_now),
                        "took_name_of": replacements.get((tuple(record.ref), (tuple(record.parent), (
                            record.name or "").lower()), "took")) if record.reason & (0x100 | 0x2000) else None,
                        "name_taken_by": replacements.get((tuple(record.ref), (tuple(record.parent), (
@@ -278,6 +300,14 @@ def run_journal(session, opts, log) -> Result:
                 + (": no file was made in it, renamed into or out of it, or deleted from it while the journal kept "
                    "the records it has now, as far as these filters show" if by_ref["folder"] and not
                    by_ref["children"] else ""))
+        if posix[0]:
+            # the MCP server's round r1225: such rows named no file an examiner would know
+            result.summary["deleted_folder_rows"] = {"rows": posix[0], "path_before_delete": posix[1]}
+            result.notes.append(f"{posix[0]} row(s) have a path in /$Extend/$Deleted: Windows 10 and later delete a "
+                                f"file by renaming it there first, under a name of digits. path_before_delete gives "
+                                f"where the file was"
+                                + (f", for {posix[1]} of them; for the others the journal no longer has that rename, "
+                                   f"or its folder's" if posix[1] < posix[0] else ""))
         # as fields, not only words (the MCP server's list of notes it matched by their words, 2026-12-19, item 5)
         result.summary["journal_records"] = sum(versions[v] for v in (2, 3))
         if not opts.summary:
@@ -300,7 +330,7 @@ def run_journal(session, opts, log) -> Result:
             yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
                              row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
                              row["security_id"], row["version"], row["renamed_from"], row["file_now"],
-                             row["took_name_of"], row["name_taken_by"]]
+                             row["took_name_of"], row["name_taken_by"], row["path_before_delete"], row["path_now"]]
                             + (["|".join(row["rules"])] if rules else []))
 
     def as_bodyfile(rows, _summary):
@@ -465,7 +495,7 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
                                  "last": row["time"],
                                  "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
                                  "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": [],
-                                 "_run": None, "_wiped": None}
+                                 "path_before_delete": None, "path_now": None, "_run": None, "_wiped": None}
             order.append(key)
         life["records"] += 1
         parents[key] = row.get("_parent")
@@ -473,6 +503,8 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
         life["last"] = row["time"]
         life["reasons"] |= reasons
         life["file_now"] = row.get("file_now") or life["file_now"]
+        life["path_before_delete"] = row.get("path_before_delete") or life["path_before_delete"]
+        life["path_now"] = row.get("path_now") or life["path_now"]
         # What the journal's first pass over every record found, before the listing's filters: a lifecycle of the
         # records listed alone misses a replacement whose other file's records were filtered out (the MCP server's
         # round r1110c, item 2: with only the delete records listed, Chrome's placeholders for download.jpg,
@@ -627,13 +659,13 @@ def _deleted_as(life, recycled=None) -> str | None:
                     f"time range, under, exclude, reasons), or was never written: the journal was off, deleted or "
                     f"reset then, or the volume was changed outside Windows" + lay)
         return None
-    name = (life["path"] or "").rsplit("/", 1)[-1].lower()
+    path = life.get("path_before_delete") or life["path"] or ""     # not the $Extend\$Deleted name of a POSIX delete
+    name = path.rsplit("/", 1)[-1].lower()
     for suffix, browser in DOWNLOAD_SUFFIXES.items():
         if name.endswith(suffix) and len(name) > len(suffix):
             return f"download placeholder: deleted under {browser}'s partial-download name ({suffix})"
     if life["name_taken_by"]:
         return f"replaced: its name was taken by {life['name_taken_by']}"
-    path = life["path"] or ""
     if RECYCLE_BIN.match(path):
         # Deleted where it lay in a Recycle Bin, with no rename of its own into the bin among the records: a file
         # inside a folder that was recycled (the folder is renamed, its files are not), or an item whose move into

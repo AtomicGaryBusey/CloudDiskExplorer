@@ -377,6 +377,9 @@ def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_exclu
         def path(self, record):
             return f"{where[record.parent]}/{record.name}"
 
+        def before_delete(self, record):
+            return None
+
         def file_now(self, ref):
             return None
 
@@ -623,6 +626,9 @@ def test_a_replacement_is_seen_though_the_other_files_records_are_filtered_out(m
         def path(self, record):
             return f"/Users/u/Downloads/{record.name}"
 
+        def before_delete(self, record):
+            return None
+
         def file_now(self, ref):
             return None
 
@@ -663,6 +669,9 @@ def test_a_file_restored_from_the_bin_is_not_recycled(monkeypatch):
 
         def path(self, record):
             return f"{where[record.parent]}/{record.name}"
+
+        def before_delete(self, record):
+            return None
 
         def file_now(self, ref):
             return "on the volume" if ref == (50, 1) else None
@@ -865,7 +874,8 @@ def test_lifecycles_under_a_folder_follow_its_files_out_of_it(monkeypatch):
     header = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=1, Flags=1))
     session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
         mft=types.SimpleNamespace(get=lambda path: header))), disk=None,
-        index=types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *a: live)))
+        index=types.SimpleNamespace(db=types.SimpleNamespace(
+            execute=lambda sql, *a: [] if "ref = ?" in sql else live)))
 
     def lives(under, lifecycles=True):
         opts = types.SimpleNamespace(rules=None, ref=None, name=None, reason=None, since=None, until=None,
@@ -892,3 +902,71 @@ def test_lifecycles_under_a_folder_follow_its_files_out_of_it(monkeypatch):
     plain, result = lives("/Users/a/Documents", lifecycles=False)
     assert all(r["path"].startswith("/Users/a/Documents/") for r in plain)
     assert not any("followed from then on" in n for n in result.notes)
+
+
+def test_a_posix_delete_says_where_the_file_was_and_a_record_where_its_file_is(monkeypatch):
+    """The MCP server's round r1225: Windows 10 deletes a file by renaming it into $Extend\\$Deleted under a name of
+    digits, so its last records named no file an examiner would know, --under its folder lost them, and deleted_as
+    judged the digits. And a file still there had its path of then, not today's."""
+    from cdexp import ops
+
+    live = [(30, "/Users/a/Documents"), (31, "/$Recycle.Bin/S-1-5-21-1-2-3-1001"), (11, "/$Extend"),
+            (28, "/$Extend/$Deleted")]
+    now = {60: ["/Users/a/Documents/new.txt"], 61: ["/A/link.txt", "/Users/a/Documents/same.txt"]}
+    folder, close = journal.DIRECTORY, 0x80000000
+
+    def rec(reason, ref, parent, name, second, attributes=0):
+        return journal.Record(second, 1_793_000_000_000_000_000 + second * 10 ** 9, reason, ref, parent, name,
+                              attributes, 0, 0, 2)
+
+    def unlink(ref, parent, name, second, attributes=0):
+        digits = f"0001{ref[0]:020X}"
+        return [rec(0x1000, ref, parent, name, second, attributes), rec(0x2000, ref, gone, digits, second, attributes),
+                rec(0x2200 | close, ref, gone, digits, second, attributes)]
+    docs, binned, gone, sub = (30, 1), (31, 1), (28, 1), (50, 1)
+    records = [
+        *unlink((40, 1), docs, "a.txt", 1), *unlink((41, 1), docs, "big.iso.crdownload", 2),
+        *unlink((42, 1), binned, "$RAB12CD.txt", 3),                                    # its move there: before the journal
+        *unlink((43, 1), sub, "inside.txt", 4),                                         # its folder deleted first: below
+        rec(0x200 | close, (44, 1), sub, "kept-name.txt", 5), *unlink(sub, docs, "sub", 6, folder),
+        rec(0x2200 | close, (45, 1), gone, "0001000000000000000000FF", 7),              # the rename is lost
+        rec(0x1, (60, 1), docs, "old.txt", 8), rec(0x1, (61, 1), docs, "same.txt", 9),
+        rec(0x1000, (46, 1), docs, "c.txt", 10), rec(0x2000 | close, (46, 1), binned, "$RCCCCCC.txt", 10),
+        *unlink((46, 1), binned, "$RCCCCCC.txt", 11)]                                   # recycled, then the bin emptied
+    monkeypatch.setattr(journal, "read", lambda volume, disk, log, counts: iter(records))
+    header = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=1, Flags=1))
+    free = types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=2, Flags=0))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(
+        mft=types.SimpleNamespace(get=lambda at: free if at in range(40, 60) else header))), disk=None,
+        index=types.SimpleNamespace(db=types.SimpleNamespace(
+            execute=lambda sql, *a: [(p,) for p in now.get(a[0][0], [])] if "ref = ?" in sql else live)))
+
+    def run(**given):
+        opts = types.SimpleNamespace(**{**dict(rules=None, ref=None, name=None, reason=None, since=None, until=None,
+                                               summary=False, lifecycles=False, under=None), **given})
+        result = ops.run_journal(session, opts, lambda m: None)
+        return list(result.rows), result
+
+    rows, result = run()
+    last = {r["file"]: r for r in rows}
+    was = {ref: r["path_before_delete"] for ref, r in last.items()}
+    d = "/Users/a/Documents"
+    assert was == {"40-1": f"{d}/a.txt", "41-1": f"{d}/big.iso.crdownload", "43-1": f"{d}/sub/inside.txt",
+                   "42-1": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RAB12CD.txt", "50-1": f"{d}/sub", "45-1": None,
+                   "44-1": f"{d}/sub/kept-name.txt" if last["44-1"]["path"].startswith("/$Extend") else None,
+                   "46-1": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$RCCCCCC.txt", "60-1": None, "61-1": None}
+    assert last["40-1"]["path"].startswith("/$Extend/$Deleted/0001") and rows[0]["path_before_delete"] is None
+    counts = result.summary["deleted_folder_rows"]
+    assert counts["rows"] - counts["path_before_delete"] == 1
+    assert any("path_before_delete gives where the file was, for" in n for n in result.notes)
+    # where the file is now, the record's own path when it still has that name; none for a deleted file
+    assert last["60-1"]["path_now"] == f"{d}/new.txt" and last["61-1"]["path_now"] == f"{d}/same.txt"
+    assert last["40-1"]["path_now"] is None
+    # its delete is a record of the folder it was in
+    assert {r["file"] for r in run(under=d)[0] if "FILE_DELETE" in r["reasons"]} >= {"40-1", "41-1", "43-1", "50-1"}
+    lives = {r["file"]: r for r in run(lifecycles=True)[0]}
+    assert lives["40-1"]["path_before_delete"] == f"{d}/a.txt" and lives["60-1"]["path_now"] == f"{d}/new.txt"
+    assert lives["41-1"]["deleted_as"].startswith("download placeholder")
+    assert lives["42-1"]["deleted_as"].startswith("recycled: deleted from inside a Recycle Bin, at /$Recycle.Bin/")
+    emptied = lives["46-1"]
+    assert "then deleted from it at" in emptied["deleted_as"] and emptied["names_outside_bin"] is None
