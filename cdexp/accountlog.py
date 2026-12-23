@@ -13,6 +13,7 @@ Read from the evidence as files; nothing here writes.
 from __future__ import annotations
 
 import bz2
+import gzip
 import io
 import lzma
 import re
@@ -22,7 +23,9 @@ from . import bounded, files, linuxlogs, seeking, textlogs, timezone
 
 LOG_NAME = re.compile(r"(?i)^(?:auth\.log|secure)(?:[.-]\d{1,8})?(?:\.(?:gz|bz2|xz|zst|lz4|zip))?$")
 MAX_LOG_FILES = 100
-MAX_LOG_BYTES = 256 << 20       # decompressed, over all the files
+MAX_LOG_BYTES = 256 << 20       # decompressed, over all the files (one file: at most half)
+MAX_WTMP_FILES = 50
+MAX_WTMP_BYTES = 256 << 20      # decompressed, over all of them
 MAX_EVENTS = 100_000
 MAX_PER_NAME = 50               # lines linked to one account or group
 MAX_LOG_ONLY = 200              # names the logs hold that passwd and group do not
@@ -123,36 +126,69 @@ def _clean(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text[:MAX_VALUE])
 
 
-def _decompress(data: bytes, name: str, limit: int) -> bytes:
+class _Counted:
+    """A decompressing reader that counts what it gave, so a log that fails part way is charged for it."""
+
+    def __init__(self, fh):
+        self.fh, self.given = fh, 0
+
+    def read(self, n):
+        piece = self.fh.read(n)
+        self.given += len(piece)
+        return piece
+
+
+def _decompress(data: bytes, name: str, limit: int, spent: list) -> bytes:
+    """`data` decompressed, at most `limit` bytes: no more than that is ever made. spent[0] gets the bytes made (or
+    read), whether or not it succeeds."""
     low = name.lower()
-    if low.endswith((".bz2", ".xz")):
-        opener = bz2.BZ2File if low.endswith(".bz2") else lzma.LZMAFile
+    spent[0] = len(data)
+    opener = {".gz": lambda b: gzip.GzipFile(fileobj=b), ".bz2": bz2.BZ2File, ".xz": lzma.LZMAFile}.get(
+        low[low.rfind("."):])
+    if opener is not None:
         with opener(io.BytesIO(data)) as fh:
-            out = seeking.read_at_most(fh, limit + 1)
+            counted = _Counted(fh)
+            try:
+                out = seeking.read_at_most(counted, limit + 1)
+            finally:
+                spent[0] = max(spent[0], counted.given)
     elif low.endswith((".zst", ".lz4", ".zip")):
         raise ValueError("this compression is not read here (export it and read it with its own tool)")
     else:
-        out = textlogs.decompress(data, name)
+        out = data
     if len(out) > limit:
-        raise ValueError(f"more than {limit} bytes of logs in all")
+        raise ValueError(f"more than {limit} bytes uncompressed")
     return out
 
 
-def boots_local(volume, disk, index, zone) -> list:
-    """wtmp's boots as (local time, their UTC time as text): what gives a syslog line its year."""
-    boots = []
-    for row in index.children("/var/log", include_deleted=False):
-        if row["kind"] == "file" and row["name"].lower().startswith("wtmp") and \
-                (row["size"] or 0) <= linuxlogs.MAX_LOGIN_FILE:
-            try:
-                data = textlogs.decompress(b"".join(files.stream(volume, disk, row)), row["name"])
-            except Exception:       # noqa: BLE001 - a damaged wtmp gives no years; the logs are read without
-                continue
+def boots_local(volume, disk, index, zone, notes: list | None = None) -> list:
+    """wtmp's boots as (local time, their UTC time as text): what gives a syslog line its year. At most
+    MAX_WTMP_FILES files and MAX_WTMP_BYTES of them, the last written first; `notes` gets what was left out."""
+    rows = [r for r in index.children("/var/log", include_deleted=False)
+            if r["kind"] == "file" and r["name"].lower().startswith("wtmp")]
+    rows.sort(key=lambda r: (r["mtime"] or 0, r["path"]), reverse=True)
+    left = MAX_WTMP_BYTES
+    boots, skipped = [], max(0, len(rows) - MAX_WTMP_FILES)
+    for row in rows[:MAX_WTMP_FILES]:
+        if (row["size"] or 0) > min(left, linuxlogs.MAX_LOGIN_FILE):
+            skipped += 1
+            continue
+        spent = [0]
+        try:
+            data = _decompress(b"".join(files.stream(volume, disk, row)), row["name"],
+                               min(left, linuxlogs.MAX_LOGIN_FILE), spent)
             for rec in linuxlogs.read("utmp", data, []):
                 if rec.type == "BOOT_TIME" and rec.time_ns is not None and zone is not None:
                     at, _why = bounded.local_time(rec.time_ns, zone)    # None: a 64-bit time past year 9999
-                    if at is not None:
-                        boots.append((at.replace(tzinfo=None), _utc(rec.time_ns)))
+                    label = _utc(rec.time_ns)
+                    if at is not None and label is not None:
+                        boots.append((at.replace(tzinfo=None), label))
+        except Exception:       # noqa: BLE001 - a damaged wtmp gives no years; the logs are read without
+            skipped += 1
+        left = max(0, left - spent[0])
+    if skipped and notes is not None:
+        notes.append(f"{skipped} wtmp file(s) not read for the boot times that date syslog lines (damaged, or past "
+                     f"{MAX_WTMP_FILES} files or {MAX_WTMP_BYTES >> 20} MiB in all)")
     return boots
 
 
@@ -184,45 +220,22 @@ def read(volume, disk, index, notes: list[str]) -> dict:
         zone = zoneinfo.ZoneInfo(finding["name"]) if finding and finding.get("name") else None
     except Exception:           # noqa: BLE001 - no zone: local times only, said below
         zone = None
-    boots = boots_local(volume, disk, index, zone)
+    boots = boots_local(volume, disk, index, zone, notes)
     events = bounded.Capped(MAX_EVENTS)
     left = MAX_LOG_BYTES
     for row in rows:
         path = row["path"]
-        try:
-            if (row["size"] or 0) > left:
-                raise ValueError(f"more than {MAX_LOG_BYTES} bytes of logs in all")
-            data = _decompress(b"".join(files.stream(volume, disk, row)), row["name"], left)
-        except Exception as exc:        # noqa: BLE001 - one damaged log must not end the others
-            notes.append(f"{path}: not read: {str(exc)[:200]}")
-            continue
-        left -= len(data)
-        lines = textlogs.parse(data.decode("utf-8", "replace"))
-        said: set = set()
-
-        def local_of(ns):
-            at = bounded.local_time(ns, zone)[0] if ns is not None else None
-            return at.replace(tzinfo=None) if at is not None else None
-
-        textlogs.assign_years(lines, boots, local_of(row["mtime"]), said, created_local=local_of(row["btime"]))
-        textlogs.resolve(lines, zone, said)
-        times = [ln.time_ns for ln in lines if ln.time_ns is not None]
-        count = 0
-        for ln in lines:
-            f = ln.fields or {}
-            found = event(f.get("program") or "", f.get("message") or "")
-            if found is None:
-                continue
-            count += 1
-            events.add({"file": path, "line": ln.number, "time": _utc(ln.time_ns), "time_local": ln.time_local,
-                        "time_ns": ln.time_ns, "year_from": ln.year_from,
-                        "program": f["program"], **found})
-        out["files"].append({"path": path, "lines": len(lines), "events": count,
-                             "first": _utc(min(times)) if times else None,
-                             "last": _utc(max(times)) if times else None})
-        if times:
-            out["first"] = min(times) if out["first"] is None else min(out["first"], min(times))
-            out["last"] = max(times) if out["last"] is None else max(out["last"], max(times))
+        limit = min(left, MAX_LOG_BYTES // 2)       # one crafted file cannot use up what the others need
+        spent = [0]
+        try:        # everything that depends on the file's bytes and times: one damaged log must not end the others
+            if (row["size"] or 0) > limit:
+                raise ValueError(f"more than {limit} bytes of logs")
+            data = _decompress(b"".join(files.stream(volume, disk, row)), row["name"], limit, spent)
+            _read_one(out, events, row, data, zone, boots)
+        except Exception as exc:        # noqa: BLE001
+            notes.append(f"{path}: not read in full: {type(exc).__name__}: {str(exc)[:200]}")
+        finally:
+            left = max(0, left - spent[0])
     if events.dropped:
         notes.append(f"more than {MAX_EVENTS} account lines in the logs: {events.dropped} not linked")
     if zone is None:
@@ -231,6 +244,36 @@ def read(volume, disk, index, notes: list[str]) -> dict:
     out["files"].sort(key=lambda f: f["path"])
     out["events"] = sorted(events, key=lambda e: (e["time_ns"] is None, e["time_ns"] or 0, e["file"], e["line"]))
     return out
+
+
+def _read_one(out: dict, events, row, data: bytes, zone, boots: list) -> None:
+    """One log's account lines into `events`, and the file and its first and last times into `out`."""
+    path = row["path"]
+    lines = textlogs.parse(data.decode("utf-8", "replace"))
+    said: set = set()
+
+    def local_of(ns):
+        at = bounded.local_time(ns, zone)[0] if ns is not None else None
+        return at.replace(tzinfo=None) if at is not None else None
+
+    textlogs.assign_years(lines, boots, local_of(row["mtime"]), said, created_local=local_of(row["btime"]))
+    textlogs.resolve(lines, zone, said)
+    times = [ln.time_ns for ln in lines if ln.time_ns is not None]
+    count = 0
+    for ln in lines:
+        f = ln.fields or {}
+        found = event(f.get("program") or "", f.get("message") or "")
+        if found is None:
+            continue
+        count += 1
+        events.add({"file": path, "line": ln.number, "time": _utc(ln.time_ns), "time_local": ln.time_local,
+                    "time_ns": ln.time_ns, "year_from": ln.year_from, "program": f["program"], **found})
+    out["files"].append({"path": path, "lines": len(lines), "events": count,
+                         "first": _utc(min(times)) if times else None,
+                         "last": _utc(max(times)) if times else None})
+    if times:
+        out["first"] = min(times) if out["first"] is None else min(out["first"], min(times))
+        out["last"] = max(times) if out["last"] is None else max(out["last"], max(times))
 
 
 def _shown(event_: dict, basis: list[str]) -> dict:
@@ -287,7 +330,7 @@ def link(finding: dict, volume, disk, index) -> None:
         if e["action"] == "account created":
             by_uid.setdefault(e["uid"], []).append(e)
     first = logs["first"]
-    first_day = _utc(first)[:10] if first is not None and _utc(first) else None
+    first_day = (_utc(first) or "")[:10] or None
 
     def of_user(name, uid, changed_day):
         found = []
@@ -348,7 +391,7 @@ def link(finding: dict, volume, disk, index) -> None:
         notes.append(f"{len(absent)} names in the log lines are in neither passwd nor group: {len(log_only)} listed, "
                      f"the last logged first")
     begins = None
-    if first is not None:
+    if _utc(first) and _utc(logs["last"]):
         begins = (f"the logs read go from {_utc(first)} to {_utc(logs['last'])}: a change before that is not in them "
                   f"(rotated away, or never logged)")
         written_backup = backup.get("passwd_backup_written")

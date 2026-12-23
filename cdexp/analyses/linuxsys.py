@@ -571,10 +571,10 @@ def run_text_logs(session, opts, log) -> Result:
         zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
     except Exception:
         zone = None
-    boots = accountlog.boots_local(session.volume, session.disk, index, zone)
+    problems = []
+    boots = accountlog.boots_local(session.volume, session.disk, index, zone, problems)
     log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
-    problems = []
     record_zone = [...]
 
     def mirc_utc(lines):

@@ -1965,6 +1965,10 @@ away, and a name or uid is used again. No line is shown as written: each entry i
 a password or hash on a command line is never repeated. A machine that logs only to systemd's journal has no such file
 (a note says so; see [`systemd-journal`](#systemd-journal)). Feature `linux-account-logs`.
 
+The logs are read up to 256 MiB decompressed in all, one file at most half of that, and wtmp's boot times (which date
+syslog lines) from at most 50 files and 256 MiB; a note says what was left out. A log that cannot be read or dated is
+named in a note and the others are still read; where the linking itself fails, the accounts are listed all the same.
+
 **macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
 In `--json` a macOS finding has `system` `macos`, `artifact` (the local directory), `users`, `groups` and
 `deleted_records`; each user `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`,

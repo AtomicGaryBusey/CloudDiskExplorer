@@ -628,7 +628,11 @@ def find_accounts(volume, disk, index) -> list[dict]:
              "sudoers_times": [{"path": path, "modified": _when(_row(index, path)),
                                 "changed": _when(_row(index, path), "ctime")} for path in sudoers],
              "notes": notes}
-    accountlog.link(finding, volume, disk, index)
+    try:
+        accountlog.link(finding, volume, disk, index)
+    except Exception as exc:        # noqa: BLE001 - the logs are beside the accounts: never lose those for them
+        finding["notes"].append(f"the account changes in auth.log and secure could not be linked ({type(exc).__name__}: "
+                                f"{str(exc)[:200]}): log_lines are missing or partial; read the logs with text-logs")
     return [finding]
 
 

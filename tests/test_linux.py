@@ -832,3 +832,69 @@ def test_accounts_say_when_there_is_no_auth_log(tmp_path, monkeypatch):
     finding = _logged(tmp_path, monkeypatch, {})
     assert finding["account_logs"]["files"] == [] and finding["users"][0]["log_lines"] == []
     assert any("no auth.log or secure" in n for n in finding["account_logs"]["notes"])
+
+
+def test_a_log_that_cannot_be_dated_or_read_loses_neither_the_accounts_nor_the_other_logs(tmp_path, monkeypatch):
+    from cdexp import accountlog, textlogs
+
+    far = "0001-01-01T00:00:00+23:00 host useradd[1]: new user: name=old, UID=5, GID=5\n" + \
+        "9999-12-31T23:59:59-23:00 host useradd[1]: new user: name=new, UID=6, GID=6\n"
+    lines = textlogs.parse(far)                     # no UTC time, and no error
+    assert [ln.time_ns for ln in lines] == [None, None]
+    real = textlogs.resolve
+    calls = []
+
+    def resolve(found, zone, said):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OverflowError("a time past the calendar")
+        return real(found, zone, said)
+
+    monkeypatch.setattr(textlogs, "resolve", resolve)
+    finding = _logged(tmp_path, monkeypatch, {"/var/log/auth.log": AUTH.encode(),
+                                              "/var/log/auth.log.1": OLDER.encode()})
+    notes = finding["account_logs"]["notes"]
+    assert any("not read in full: OverflowError" in n for n in notes)
+    assert len(finding["account_logs"]["files"]) == 1 and finding["users"]
+    monkeypatch.setattr(accountlog, "read", lambda *a: 1 / 0)
+    (tmp_path / "b").mkdir()
+    finding = _logged(tmp_path / "b", monkeypatch, {"/var/log/auth.log": AUTH.encode()})
+    assert {u["name"] for u in finding["users"]} >= {"root", "dave"}
+    assert any("could not be linked (ZeroDivisionError" in n for n in finding["notes"])
+
+
+def test_compressed_logs_and_wtmp_are_not_made_past_the_budget(tmp_path, monkeypatch):
+    from cdexp import accountlog, seeking
+
+    asked, real = [], seeking.read_at_most
+    monkeypatch.setattr(seeking, "read_at_most", lambda fh, limit, *a: asked.append(limit) or real(fh, limit, *a))
+    spent = [0]
+    with pytest.raises(ValueError, match="more than 1000 bytes"):
+        accountlog._decompress(gzip.compress(bytes(100_000)), "auth.log.1.gz", 1000, spent)
+    assert asked == [1001] and spent == [1001]
+    cut = gzip.compress(bytes(3 << 20))[:-12]       # fails part way: what was made is charged
+    with pytest.raises(EOFError):
+        accountlog._decompress(cut, "auth.log.1.gz", 8 << 20, spent)
+    assert spent[0] >= 1 << 20
+    # two bombs: each is held to half the total, and the second is charged after the first
+    monkeypatch.setattr(accountlog, "MAX_LOG_BYTES", 4000)
+    asked.clear()
+    finding = _logged(tmp_path, monkeypatch, {f"/var/log/auth.log.{n}.gz": gzip.compress(bytes(50_000))
+                                              for n in (1, 2, 3)})
+    assert asked == [2001, 2000]                  # the third: nothing left, not opened
+    assert sum("not read in full" in n for n in finding["account_logs"]["notes"]) == 3
+
+    monkeypatch.setattr(accountlog, "MAX_WTMP_FILES", 2)
+    notes: list = []
+    rows = [{"kind": "file", "name": f"wtmp.{n}", "path": f"/var/log/wtmp.{n}", "size": 4, "mtime": n}
+            for n in range(5)]
+    read = []
+    monkeypatch.setattr(accountlog.files, "stream", lambda v, d, row: read.append(row["name"]) or iter([b"xxxx"]))
+    index = types.SimpleNamespace(children=lambda *a, **k: rows)
+    accountlog.boots_local(None, None, index, None, notes)
+    assert read == ["wtmp.4", "wtmp.3"] and notes[0].startswith("3 wtmp file(s) not read")
+    monkeypatch.setattr(accountlog, "MAX_WTMP_BYTES", 6)
+    read.clear()
+    notes.clear()
+    accountlog.boots_local(None, None, index, None, notes)
+    assert read == ["wtmp.4"] and notes[0].startswith("4 wtmp file(s) not read")
