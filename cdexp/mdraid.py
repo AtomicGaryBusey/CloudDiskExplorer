@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, RangeStream
 
+from .blob import RemoteError
 from .bounded import utc_text
 
 if TYPE_CHECKING:
@@ -70,6 +71,8 @@ def is_md(fh: BinaryIO) -> bool:
     try:
         fh.seek(0)
         return mdmod.find_super_block(fh)[0] is not None
+    except RemoteError:
+        raise                               # a failed request says nothing of what is there
     except (OSError, ValueError, struct.error, EOFError):
         return False
 

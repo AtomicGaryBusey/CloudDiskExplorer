@@ -679,6 +679,10 @@ def _whole_disk_use(found: list) -> str | None:
     kind = detect_filesystem(whole.fh)[0] or detect_encryption(whole.fh) or describe_swap(whole.fh)
     if kind or getattr(whole.fh, "cdexp_unreadable", None):
         return f"{kind or 'a file system'} on the whole disk"
+    from .mdraid import is_md
+
+    if is_md(whole.fh):
+        return "a Linux MD RAID member"
     whole.fh.seek(0)
     head = whole.fh.read(4 * 512)
     return "an LVM physical volume" if any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512)) else None

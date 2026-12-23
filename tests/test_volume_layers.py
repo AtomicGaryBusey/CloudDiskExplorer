@@ -289,6 +289,31 @@ def test_a_physical_volume_on_the_mirror_itself_and_an_array_in_an_array(env):
     assert [v.label for v in volumes(cli.open_any(path))] == ["0", "0:md"]
 
 
+def test_a_member_on_a_disk_partitioned_before_is_not_read_by_the_old_partitions(env):
+    """mdadm writes over a disk's first sectors, and the backup GPT of an earlier partitioning stays at its end."""
+    from test_gptcheck import _gpt
+
+    path = members(env, "md-small-raid6-la")[0]
+    with open(path, "r+b") as f:
+        f.seek(-33 * 512, io.SEEK_END)
+        f.write(_gpt(sectors=(4 << 20) // 512)[-33 * 512:])
+    (whole,) = volumes(cli.open_any(path))
+    assert (whole.label, whole.size) == ("0", 4 << 20)
+    assert "a GPT lists 3 partitions, and this is a Linux MD RAID member: most likely an earlier" in whole.description
+
+
+def test_a_failed_request_is_not_read_as_no_member():
+    from cdexp.blob import RemoteError
+    from cdexp.mdraid import is_md
+
+    class Gone(io.BytesIO):
+        def read(self, *_):
+            raise RemoteError("the disk's source answered 503")
+
+    with pytest.raises(RemoteError):
+        is_md(Gone(bytes(1 << 20)))
+
+
 def test_a_mirror_member_alone_says_it_may_be_the_older_one(env):
     """A disk that dropped out of a mirror calls itself current: alone, nothing on it tells."""
     old, new = members(env, "md-stale-raid1-first-1.2")
