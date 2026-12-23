@@ -906,6 +906,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   FAT, DIFAT and directory entries), PKWARE's ZIP application note, ECMA-376 (Office Open XML package names) and the
   OASIS OpenDocument specification (its `mimetype` member), ISO/IEC 14496-12 (MP4 `ftyp` boxes), and each other
   format's published signature.
+- systemd's journal files (`cdexp/systemdjournal.py`, written from it): systemd's
+  [Journal File Format](https://systemd.io/JOURNAL_FILE_FORMAT/). Checked against its `journalctl`.
 - XFS deleted files (`cdexp/xfsdeleted.py`, written from it): XFS Algorithms & Data Structures (the on-disk inode,
   the inode and free space B+trees, directory data blocks and their free regions). Its test image is made by
   xfsprogs (`mkfs.xfs`, `xfs_bmap`) and deleted from by Linux, in a Debian container
