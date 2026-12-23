@@ -287,9 +287,38 @@ MAX_LOOKUP_NOTES = 1000      # notes kept on a hive (lookup_notes)
 MAX_INDEXED = 1_000_000      # subkeys indexed and kept per hive, all keys together (least recently used go)
 
 
+# Windows' upper-case table, as runs FIRST:LAST:STEP:DELTA (hexadecimal, UTF-16 units). Python's has 244 characters
+# more or other: it takes U+0131 (dotless i) for I and U+017F (long s) for S, which Windows keeps apart, so a hive can
+# hold both names. Read from RtlUpcaseUnicodeChar on Windows 11 (build 28000), whose kernel took each of the 1190
+# pairs either table joins as one name or two just as this one does (docs/research-log.md).
+_UPCASE_RUNS = (
+    "61:7a:1:-20 e0:f6:1:-20 f8:fe:1:-20 ff:ff:1:+79 101:12f:2:-1 133:137:2:-1 13a:148:2:-1 14b:177:2:-1 "
+    "17a:17e:2:-1 180:180:1:+c3 183:185:2:-1 188:188:1:-1 18c:18c:1:-1 192:192:1:-1 195:195:1:+61 199:199:1:-1 "
+    "19a:19a:1:+a3 19e:19e:1:+82 1a1:1a5:2:-1 1a8:1a8:1:-1 1ad:1ad:1:-1 1b0:1b0:1:-1 1b4:1b6:2:-1 1b9:1b9:1:-1 "
+    "1bd:1bd:1:-1 1bf:1bf:1:+38 1c6:1c6:1:-2 1c9:1c9:1:-2 1cc:1cc:1:-2 1ce:1dc:2:-1 1dd:1dd:1:-4f 1df:1ef:2:-1 "
+    "1f3:1f3:1:-2 1f5:1f5:1:-1 1f9:21f:2:-1 223:233:2:-1 23c:23c:1:-1 242:242:1:-1 247:24f:2:-1 250:250:1:+2a1f "
+    "251:251:1:+2a1c 253:253:1:-d2 254:254:1:-ce 256:257:1:-cd 259:259:1:-ca 25b:25b:1:-cb 260:260:1:-cd "
+    "263:263:1:-cf 268:268:1:-d1 269:269:1:-d3 26b:26b:1:+29f7 26f:26f:1:-d3 271:271:1:+29fd 272:272:1:-d5 "
+    "275:275:1:-d6 27d:27d:1:+29e7 280:280:1:-da 283:283:1:-da 288:288:1:-da 289:289:1:-45 28a:28b:1:-d9 "
+    "28c:28c:1:-47 292:292:1:-db 371:373:2:-1 377:377:1:-1 37b:37d:1:+82 3ac:3ac:1:-26 3ad:3af:1:-25 3b1:3c1:1:-20 "
+    "3c3:3cb:1:-20 3cc:3cc:1:-40 3cd:3ce:1:-3f 3d7:3d7:1:-8 3d9:3ef:2:-1 3f2:3f2:1:+7 3f8:3f8:1:-1 3fb:3fb:1:-1 "
+    "430:44f:1:-20 450:45f:1:-50 461:481:2:-1 48b:4bf:2:-1 4c2:4ce:2:-1 4cf:4cf:1:-f 4d1:523:2:-1 561:586:1:-30 "
+    "1d79:1d79:1:+8a04 1d7d:1d7d:1:+ee6 1e01:1e95:2:-1 1ea1:1eff:2:-1 1f00:1f07:1:+8 1f10:1f15:1:+8 1f20:1f27:1:+8 "
+    "1f30:1f37:1:+8 1f40:1f45:1:+8 1f51:1f57:2:+8 1f60:1f67:1:+8 1f70:1f71:1:+4a 1f72:1f75:1:+56 1f76:1f77:1:+64 "
+    "1f78:1f79:1:+80 1f7a:1f7b:1:+70 1f7c:1f7d:1:+7e 1f80:1f87:1:+8 1f90:1f97:1:+8 1fa0:1fa7:1:+8 1fb0:1fb1:1:+8 "
+    "1fb3:1fb3:1:+9 1fc3:1fc3:1:+9 1fd0:1fd1:1:+8 1fe0:1fe1:1:+8 1fe5:1fe5:1:+7 1ff3:1ff3:1:+9 214e:214e:1:-1c "
+    "2170:217f:1:-10 2184:2184:1:-1 24d0:24e9:1:-1a 2c30:2c5e:1:-30 2c61:2c61:1:-1 2c65:2c65:1:-2a2b "
+    "2c66:2c66:1:-2a28 2c68:2c6c:2:-1 2c73:2c73:1:-1 2c76:2c76:1:-1 2c81:2ce3:2:-1 2d00:2d25:1:-1c60 a641:a65f:2:-1 "
+    "a663:a66d:2:-1 a681:a697:2:-1 a723:a72f:2:-1 a733:a76f:2:-1 a77a:a77c:2:-1 a77f:a787:2:-1 a78c:a78c:1:-1 "
+    "ff41:ff5a:1:-20")
+_UPCASE = {c: c + int(delta, 16) for first, last, step, delta in (run.split(":") for run in _UPCASE_RUNS.split())
+           for c in range(int(first, 16), int(last, 16) + 1, int(step))}
+
+
 def fold(name: str) -> str:
-    """A key or value name as Windows compares them: each character upper-cased on its own (no "ß" to "SS")."""
-    return "".join(u if len(u := c.upper()) == 1 else c for c in name)
+    """A key or value name as Windows compares them: each UTF-16 unit upper-cased on its own by Windows' own table (no
+    "ß" to "SS", and nothing past U+FFFF)."""
+    return name.translate(_UPCASE)
 
 
 def _names(key) -> tuple[dict, dict, bool]:
