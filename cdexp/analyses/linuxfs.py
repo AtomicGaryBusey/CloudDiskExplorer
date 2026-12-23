@@ -17,6 +17,13 @@ import uuid
 from ..ops import (COMPAT_HAS_JOURNAL, EXT_DELETED_COLUMNS, EXT_JOURNAL_COLUMNS, F2FS_DELETED_COLUMNS, JOURNAL_DEV, MAX_BITMAP_CHECKS, MAX_DIR_READ, MAX_HOLDER_LOOKUPS, MAX_NOW_NAME_BYTES, MAX_PARENT_DIRS, MAX_PARENT_RUNS, REISERFS_DELETED_COLUMNS, Result, XFS_ATTRIBUTE_BYTES, XFS_DELETED_COLUMNS, XFS_FTYPE_MODES, XFS_FTYPE_NAMES, XFS_HASH_MAX, XFS_LOG_COLUMNS, _counting_unread, _csv_line, _ext_layout, _jsonl, _ns_text, _run_columns, _simple_result, unread_in_runs, xfs_file_bytes)
 
 
+# What ext-deleted, xfs-deleted and xfs-log say of the blocks of a deleted file that are free now. The first two are
+# given with a SHA-256, which is of what the blocks hold now; blocks another file had since, or has now, get none.
+WHILE_FREE = "(they may still have been overwritten while free)"
+FREE_NOW = f"free now {WHILE_FREE}"
+FREE_USED_AGAIN = "free now, but used again later in the "         # log or journal (as metadata: ...)
+
+
 def run_xfs_deleted(session, opts, log) -> Result:
     """XFS: deleted files from free inodes that still hold their extent records (xfsdeleted.py), named from the
     entries left in directory blocks; each with its times, old extents, whether those blocks are still free, and for
@@ -109,17 +116,21 @@ def run_xfs_deleted(session, opts, log) -> Result:
                 said.append(f"the log's last copy of the file gives {last['size']} bytes, more than these extents reach: "
                             f"the rest was a hole, or in extents not found")
             state = X.block_state(info["extents"], geo, free)
+            counts[state if not reused or state != "free" else "used again"] += 1
             if state != "free":
                 said.append("some or all of its blocks were reused: what is there now may be another file's")
             elif reused:
-                state = "free, but reused before"
-                said.append(f"its blocks are free now, but were {reused}: what is there may be that file's")
+                state = reused
+                said.append("its blocks are free now, but the log shows another use of them after this file: what is there "
+                            "may be of that")
+            else:
+                state = FREE_NOW
             these = names.get(number, []) + low_names.get(number & 0xFFFFFFFF, [])
             if len(set(these)) > 1:
                 said.append(f"{len(set(these))} names for this inode number: some may be of earlier files that had it")
             matched.add(number)
             file_type = digest = None
-            if state == "free":
+            if state.startswith("free now"):
                 read = data_reader(info["extents"])
                 try:
                     found_type = filetype.identify(read, span * geo.block_size)
@@ -128,7 +139,6 @@ def run_xfs_deleted(session, opts, log) -> Result:
                         digest = hashlib.sha256(read(0, span * geo.block_size)).hexdigest()
                 except Exception as exc:
                     notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
-            counts[state] += 1
             counts["named"] += bool(these)
             yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
                    "modified": _ns_text(info["modified"]), "accessed": _ns_text(info["accessed"]),
@@ -149,10 +159,11 @@ def run_xfs_deleted(session, opts, log) -> Result:
             "times are UTC; deleted is the inode's change time (XFS records no deletion time: this is the last change it recorded, "
             "near the removal of its last name or the inode's free; which of them is not checked here); the size is gone "
             "(size_up_to is its blocks'); extents are FILE_BLOCK+COUNT@VOLUME_BYTE: read a free one with "
-            "export_range or `cdexp read`; blocks_state is the free space B+tree's: free blocks were not reused "
-            "since (or were, and freed again: said where the log shows it); blocks_sha256 is of the file's bytes up to its last block (size_up_to), "
-            "its blocks at their own offsets and holes and unwritten extents as zeros, as the file read (the size, and "
-            "so the file's own hash, is gone); names come from the entries left in block, leaf and node "
+            "export_range or `cdexp read`; blocks_state is the free space B+tree's, and says where the "
+            "log shows a later use; blocks_sha256 is of what those blocks hold now, which may not be the file's (it is only "
+            "if nothing else was written there while they were free, less likely where they were used again as "
+            "metadata), up to its last block (size_up_to), blocks at their own offsets and holes and unwritten "
+            "extents as zeros, as the file read (the size, and so the file's own hash, is gone); names come from the entries left in block, leaf and node "
             "directories (a short-form directory keeps none), matched to the inode by number")
         result.notes.extend(notes)
 
@@ -178,14 +189,11 @@ def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
             if row["extents"]:
                 seen["extents"] = row["extents"]
                 state = row["blocks_state"] or ""
-                seen["reused"] = state if state.startswith("used again later") else None
+                seen["reused"] = state if "used again later in the log" in state else None
         return out
     except (SystemExit, Exception) as exc:      # noqa: BLE001 - an external or damaged log: said, not fatal
         notes.append(f"the log was not read, so the extents were not checked against it ({str(exc)[:200]})")
         return None
-
-
-XFS_FREE_NOW = "free now (they may still have been overwritten while free)"      # as ext-deleted says it
 
 
 def run_xfs_log(session, opts, log) -> Result:
@@ -627,10 +635,10 @@ def run_xfs_log(session, opts, log) -> Result:
                     elif row["blocks_state"] == "free":
                         # a file's data is never logged as metadata, as a folder's own blocks are
                         later = as_metadata.reused(extents, trans.ordinal, None) if row["kind"] == "file" else None
-                        row["blocks_state"] = XFS_FREE_NOW if later is None else \
-                            f"used again later in the log (as metadata: {L.BLFT_NAMES.get(later, 'its kind not logged')})"
+                        row["blocks_state"] = FREE_NOW if later is None else \
+                            f"{FREE_USED_AGAIN}log (as metadata: {L.BLFT_NAMES.get(later, 'its kind not logged')})"
                     key = (tuple(extents), found["size"])
-                    if hashing and row["blocks_state"] == XFS_FREE_NOW and 0 <= found["size"] <= XFS_HASH_MAX:
+                    if hashing and row["blocks_state"].startswith("free now") and 0 <= found["size"] <= XFS_HASH_MAX:
                         if key not in hashed:
                             try:
                                 hashed[key] = hashlib.sha256(L.read_extents(fs.fh, geo, extents,
@@ -666,8 +674,8 @@ def run_xfs_log(session, opts, log) -> Result:
             "lsn is CYCLE:BLOCK, the log's own order; times are UTC; extents are FILE_BLOCK+COUNT@VOLUME_BYTE; "
             "inode_now compares the copy with the inode on the volume by generation; blocks_state (free space "
             "B+tree) and sha256 (of SIZE bytes, holes as zeros) are given for a copy of a file no longer there: of "
-            "what those blocks hold now, which is the file's only if nothing else was written there while they were "
-            "free, and the log does not show every such use (a file made and deleted between two commits leaves "
+            "what those blocks hold now, which may not be the file's: it is only if nothing else was written there "
+            "while they were free, less likely where they were used again as metadata (blocks_state), and the log does not show every such use (a file made and deleted between two commits leaves "
             "nothing); a copy is the file as it was then: changes made just before its deletion may not be logged; "
             "names come from the directory entries in the log, a folder that was renamed by one of its paths; a freed "
             "entry (most keep only the low 32 bits of the inode number) can be of an earlier file that had the number, "
@@ -1672,7 +1680,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(data_tx)})"
                 runs = inline_runs(data, data.get("at"), inline)
             elif data["size"] and data is not inode or extdeleted.extents(data):
-                recovery, runs, _, holder = recover(data, [], data_tx.order, number)
+                recovery, runs, _, holder, _ = recover(data, [], data_tx.order, number)
             if later is not None and recovery:
                 recovery = older_state(later_tx, later, recovery)
             modified, modified_from = own_modified(number, inode)
@@ -1748,12 +1756,15 @@ def run_ext_deleted(session, opts, log) -> Result:
     def recover(inode, tree_notes, order, number):
         """`order`: the transaction of the copy `inode` is, or for the volume's own the last before its deletion; None
         where that is not known. (recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous, the
-        extents, the live file holding the first of its blocks in use now, or None)."""
+        extents, the live file holding the first of its blocks in use now, or None, how many blocks are in use now or
+        were another file's since, and are not read from the journal)."""
         own: set = set()
         extents = extdeleted.extents(inode, node_reader(order, tree_notes, own), tree_notes)
         size = inode["size"]
         from_journal = 0
         again, whose = 0, None          # blocks free now that held something else since, and one such use
+        as_metadata = True              # whether each such use the journal shows was as metadata
+        taken = 0                       # blocks in use now, or another file's since, whose data the journal does not hold
         runs, position, whole = [], 0, True
         in_use = checked = total = 0
         first_used = None               # the first block in use now: whose it is, named below
@@ -1773,6 +1784,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 budget["checks"] -= 1
                 if layout.block_in_use(b) is not False:
                     in_use += 1
+                    taken += b not in places
                     if first_used is None:
                         first_used = b
                     continue
@@ -1780,6 +1792,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                     others.pop(0)
                 if others and others[0][0] <= b:
                     again += 1
+                    as_metadata = False
+                    taken += b not in places
                     whose = whose or ((f"inode {others[0][3]}'s" if others[0][3] else "another file's"), others[0][2])
                 elif order is not None and logged_last.get(b, order) > order and inode["kind"] != "directory":
                     again += 1
@@ -1800,12 +1814,14 @@ def run_ext_deleted(session, opts, log) -> Result:
             whole = False
         if checked < total:
             text = f"{total} blocks: only the first {checked} checked against the block bitmap"
+        elif in_use == 0 and again and as_metadata:
+            text = (f"{FREE_USED_AGAIN}journal (as metadata: {whose[0]}, by {_tx_text(whose[1])}): {again} of {total} "
+                    f"blocks")
         elif in_use == 0 and again:
             text = (f"overwritten: {again} of {total} blocks held other data since, though none is in use now "
                     f"({whose[0]}, by {_tx_text(whose[1])})")
         elif in_use == 0:
-            text = "recoverable: the journal gives its blocks and none is in use now (they may still have been " \
-                   "overwritten while free)"
+            text = f"recoverable: the journal gives its blocks and none is in use now {WHILE_FREE}"
         elif in_use < total:
             text = f"partly reallocated: {in_use} of {total} blocks are in use now"
             if again:
@@ -1823,7 +1839,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             text += "; sparse, uninitialized or cut short, so data_runs do not give the file byte for byte"
         if tree_notes:
             text += "; " + "; ".join(dict.fromkeys(tree_notes))
-        return text, runs if whole else None, extents, holder
+        return text, runs if whole else None, extents, holder, taken
 
     def rows():
         for number, now in found.items():
@@ -1984,7 +2000,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                      for (name, block, how), txs in heard.items()]
             tx, then, later_tx, later = earlier(number, now)
             recovery, runs, digest, earlier_extents, holder = None, None, None, None, None
-            kind = {"file_type": None, "type_mismatch": None}
+            kind, taken = {"file_type": None, "type_mismatch": None}, 0
             # the name a file type is judged against: the likely one, where there is one (not the first heard)
             name = (likely if likely is not None else names[number][0][2]["name"] if names.get(number) else b""
                     ).decode("utf-8", "surrogateescape")
@@ -1999,10 +2015,10 @@ def run_ext_deleted(session, opts, log) -> Result:
             elif current:
                 order = max((t.order for t in txs if t.commit_ns is not None and t.commit_ns <= deleted_ns),
                             default=min(by_order, default=0) - 1) if deleted_ns is not None else None
-                recovery, runs, _, holder = recover(now, [], order, number)
+                recovery, runs, _, holder, _ = recover(now, [], order, number)      # in use: its own blocks still
                 recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks")
             elif then is not None:
-                recovery, runs, found_extents, holder = recover(then, [], tx.order, number)
+                recovery, runs, found_extents, holder, taken = recover(then, [], tx.order, number)
                 earlier_extents = extdeleted.extents_text(found_extents)
             elif now["kind"] == "symlink":
                 recovery = ("no target left: the inode holds none (zeroed) and the journal holds no copy of it"
@@ -2037,7 +2053,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                         recovery += "; no target left: its block does not hold a path"
                     else:
                         target = extdeleted.name_text(held)
-                if hashing:
+                if hashing and not taken:       # else the bytes there are another file's now, or partly
                     sha = hashlib.sha256()
                     zeros = True
                     for chunk in pieces():

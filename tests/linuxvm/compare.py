@@ -553,12 +553,12 @@ def xfs_deleted(session, report, result):
             if kind != "file":
                 continue
             size = gone["size"]
-            if row["size_up_to"] < size and state != "holes only" and row["blocks_state"] == "free" \
+            if row["size_up_to"] < size and state != "holes only" and row["blocks_state"].startswith("free now (") \
                     and not row["note"]:
                 report.add("SILENT xfs-deleted: extents end before the size", path, f"{row['size_up_to']} of {size}")
             if size:
                 right |= judge_content(report, gone, _xfs_bytes(fh, block, row["extents"], size),
-                                       row["blocks_state"] == "free" and not row["note"],
+                                       row["blocks_state"].startswith("free now (") and not row["note"],
                                        path, "xfs-deleted: " + row["blocks_state"] + " " + row["extents"], state)
         report.tool = "xfs-log"
         known = gone.get("generation") is not None      # else by the creation time, or on version 4 the last file's
@@ -573,7 +573,7 @@ def xfs_deleted(session, report, result):
                 data = _xfs_bytes(fh, block, row["extents"], row["size"])
                 if row["sha256"] and hashlib.sha256(data).hexdigest() != row["sha256"]:
                     report.add("SILENT xfs-log: SHA-256 is not that of the extents", path)
-                right |= judge_content(report, gone, data, bool(row["sha256"]), path, f"xfs-log {row['lsn']}: size "
+                right |= judge_content(report, gone, data, (row["blocks_state"] or "").startswith("free now ("), path, f"xfs-log {row['lsn']}: size "
                                        f"{row['size']} {row['extents']} {row['blocks_state']}", state)
         if kind == "file" and gone["size"] and not right and state == "intact":
             report.deleted["not found though its blocks are intact"] += 1

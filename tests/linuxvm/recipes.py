@@ -136,6 +136,28 @@ def ext4_reused(root, remount):
     os.rmdir(root + "/two")
 
 
+def ext4_metadata(root, remount):
+    """A deleted file's blocks used for other files' attributes since, which are gone too."""
+    for n in range(8):
+        write(f"{root}/kept{n}", b"")
+    write(root + "/victim", text("victim", 8000))
+    fd = os.open(root + "/fill", os.O_CREAT | os.O_WRONLY)      # no room, so that freed blocks are used again
+    try:
+        while True:
+            os.write(fd, bytes(1 << 10))
+    except OSError:
+        pass
+    os.close(fd)
+    remount()
+    os.unlink(root + "/victim")
+    remount()
+    for n in range(8):                                          # a block each: too long for the inode, all different
+        os.setxattr(f"{root}/kept{n}", "user.long", text(f"value{n}", 900))
+    remount()
+    for n in range(8):
+        os.removexattr(f"{root}/kept{n}", "user.long")
+
+
 def ext4_journaled(root, remount):
     """Data that only the journal has (chattr +j, as data=journal does for every file), and a file in blocks that were
     folders', whose copies in the journal are not its data."""
@@ -304,6 +326,8 @@ RECIPES = {
                                     "^resize_inode,^metadata_csum", "-J", "size=1", "-N", "64"], ext4_reused),
     "ext4-journaled": ("ext4", 4, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1",
                                    "-N", "64"], ext4_journaled),
+    "ext4-metadata": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
+                                  "64", "-m", "0"], ext4_metadata),
     "ext4-last-inode": ("ext4", 2, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^has_journal,^resize_inode",
                                     "-N", "32"], ext4_last_inode),
     "ext4-bigalloc": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "bigalloc,^resize_inode", "-C",

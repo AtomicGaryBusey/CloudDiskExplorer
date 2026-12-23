@@ -371,7 +371,7 @@ def recovered_documents(session, opts, log) -> dict:
                           "read": lambda size=size: (_ for _ in ()).throw(
                               ValueError(f"{size} bytes, larger than {docmeta.MAX_FILE}"))})
             continue
-        items.append({"path": path, "source": source, "runs_text": runs_text,
+        items.append({"path": path, "source": source, "runs_text": runs_text, "state": row.get("recovery"),
                       "read": lambda read=read, size=size: read(0, size)})
     notes = [f"more than {MAX_RECOVERED_CHECKS} recovered files: the rest were not looked at"] if capped else []
     if len(not_documents) or not_documents.dropped:

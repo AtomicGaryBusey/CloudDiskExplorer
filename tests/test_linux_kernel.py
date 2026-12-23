@@ -143,15 +143,15 @@ def test_xfs_deleted_checks_what_the_inode_kept_against_the_log(analysis):
     second = by_name["/d/second"]
     at = int(second["extents"].split("@")[1])
     assert second["extents"].startswith("0+5@") and data[at:at + 14] == b"second second "
-    assert second["blocks_state"] == "free" and "the log's last list" in second["note"]
+    assert second["blocks_state"].startswith("free now (") and "the log's last list" in second["note"]
     assert second is by_name["/d/spare"] and "2 names for this inode number" in second["note"]
     old = by_name["/d/old"]
     at = int(old["extents"].split("@")[1])
     assert b"old old" not in data[at:at + 9000]
-    assert old["blocks_state"] == "free, but reused before" and "used again later in the log" in old["note"]
+    assert old["blocks_state"].startswith("used again later in the log (inode ") and "another use of them" in old["note"]
     assert old["blocks_sha256"] is None
     first = [r for r in rows if r.get("extents") and r is not second and r is not old]
-    assert len(first) == 1 and first[0]["blocks_state"] == "free" and first[0]["note"] is None
+    assert len(first) == 1 and first[0]["blocks_state"].startswith("free now (") and first[0]["note"] is None
 
 
 def test_xfs_deleted_says_when_the_log_cannot_be_read(analysis, monkeypatch):
@@ -498,7 +498,25 @@ def test_xfs_log_does_not_say_a_blocks_data_is_the_files(analysis):
     at = int(first["extents"].split("@")[1])
     assert data[at:at + 7] == b"second " and first["sha256"] == hashlib.sha256(data[at:at + 9000]).hexdigest()
     assert first["blocks_state"] == "free now (they may still have been overwritten while free)"
-    assert victim["blocks_state"].startswith("used again later in the log (as metadata: ") and not victim["sha256"]
+    at = int(victim["extents"].split("@")[1])               # the hash is of what is there, with the words beside it
+    assert victim["blocks_state"].startswith("free now, but used again later in the log (as metadata: ")
+    assert victim["sha256"] == hashlib.sha256(data[at:at + 9000]).hexdigest()
+    deleted, _ = analysis("xfs-log", "xfs-deleted")         # and xfs-deleted says it as xfs-log does
+    same = next(r for r in deleted if r["inode"] == victim["inode"])
+    assert same["blocks_state"] == victim["blocks_state"] and same["blocks_sha256"] and same["note"]
+
+
+def test_ext_deleted_blocks_used_as_metadata_since(analysis):
+    """/victim's blocks held other files' attributes for a while: called "overwritten", as if by another file."""
+    rows, data = analysis("ext4-metadata", "ext-deleted")
+    victim = next(r for r in rows if r.get("likely_name") == "victim")
+    assert victim["recovery"].startswith("free now, but used again later in the journal (as metadata: ")
+    start, length = map(int, victim["data_runs"].split("+"))
+    assert victim["sha256"] == hashlib.sha256(data[start:start + length]).hexdigest()
+    for name in ("ext4-reused", "ext4-reused-128"):         # blocks another file had since: no hash
+        rows, _ = analysis(name, "ext-deleted")
+        taken = [r for r in rows if (r.get("recovery") or "").startswith("overwritten: ")]
+        assert taken and not any(r["sha256"] for r in taken) and any(r["data_runs"] for r in taken)
 
 
 def test_xfs_log_entry_in_a_joined_free_region_names_no_later_file(analysis):

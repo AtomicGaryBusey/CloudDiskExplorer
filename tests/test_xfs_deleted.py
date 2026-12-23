@@ -45,7 +45,7 @@ def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, 
         # the extents, as volume bytes: xfs_bmap's 512-byte units / 8 are volume blocks
         want = "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in before["extents"])
         assert row["extents"] == want, path
-        assert row["blocks_state"] == "free" and row["size_up_to"] >= before["size"]
+        assert row["blocks_state"] == "free now (they may still have been overwritten while free)" and row["size_up_to"] >= before["size"]
         data = b"".join(raw[block * BLOCK:(block + count) * BLOCK] for _, block, count in before["extents"])
         assert hashlib.sha256(data[:before["size"]]).hexdigest() == before["sha256"], path
         if path.startswith(("/block/", "/leaf/")):

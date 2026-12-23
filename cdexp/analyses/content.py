@@ -372,7 +372,8 @@ def run_doc_meta(session, opts, log) -> Result:
         from ..bounded import Capped
         recovered_zips = Capped(MAX_RECOVERED_NAMED)     # zips that are not OOXML packages: named, not dropped unsaid
         for item in (recovered or {}).get("items", []):
-            where = f"recovered by {item['source']} from its data runs ({item['runs_text']})"
+            where = f"recovered by {item['source']} from its data runs ({item['runs_text']})" + (
+                f": {item['state']}" if item.get("state") else "")
             try:
                 meta = docmeta.read(item["read"](), getattr(opts, "preview", None))
                 recovered_read += 1

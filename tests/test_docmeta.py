@@ -369,6 +369,19 @@ def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
     assert list(result.rows) == [] and any("in the index already" in n for n in result.notes)
 
 
+def test_a_recovered_document_says_what_is_known_of_its_blocks(monkeypatch):
+    """ext-deleted's words for the blocks were left behind: a document in blocks another file has was read as the
+    deleted file's, with no word of it."""
+    ole = compound_file({"\x05SummaryInformation": _summary()}, mini=False)
+    row = {"inode": 12, "likely_name": "a.doc", "parent_dir": "/x", "size": len(ole), "data_runs": f"512+{len(ole)}",
+           "recovery": "partly reallocated: 1 of 9 blocks are in use now"}
+    monkeypatch.setattr(ops, "run_ext_deleted", lambda session, opts, log: types.SimpleNamespace(rows=iter([row])))
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fh=io.BytesIO(bytes(512) + ole)))
+    found, = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None).rows
+    assert found["file"] == "/x/a.doc" and "): partly reallocated: 1 of 9 blocks are in use now" in found["note"]
+
+
 def test_the_api_takes_recovered():
     from cdexp.gui import analysis
     from cdexp.gui.state import ApiError

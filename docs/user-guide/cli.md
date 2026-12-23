@@ -6046,10 +6046,11 @@ allocation group's inode B+tree and lists those that still hold extent records: 
 XFS records no deletion time, and this is the last change it recorded, near the removal of the last name or
 the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
-`export_range`), and `blocks_state`, from the free space B+tree: `free` (not reused since, or reused and freed
-again), `free, but reused before` (the log shows another file on them since: they are free now, and may hold its
-data), `partly free` or `reused`. For a `free` one, `file_type` and `blocks_sha256` (of its whole blocks; the
-file's own hash needs its size) are read from its data, unless `--no-hash`.
+`export_range`), and `blocks_state`, from the free space B+tree and the log, in `xfs-log`'s words: `free now (they may
+still have been overwritten while free)`, `free now, but used again later in the log (as metadata: ...)`, `used again
+later in the log (inode N, generation G)` (free now, but another file had them since), `partly free` or `reused`. For
+the two that begin `free now`, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
+of what the blocks hold now, which may not be the file's, unless `--no-hash`.
 
 `names` comes from the entries XFS leaves in block, leaf and node directories: a freed entry keeps its name and the
 low 32 bits of its inode number (the whole number when it is inside a larger freed region), matched to the deleted
@@ -6069,7 +6070,7 @@ each is checked against the log (`xfs-log`), and `note` says when the file's las
 reach. Where the log still holds a later list for the same file, `extents` is that
 one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. `note`
 also says when several names were left for the inode number, as some may be of earlier files. In 60 random file systems
-made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files called `free` had another file's data
+made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files whose blocks were called free had another file's data
 before this check; after it, none without a note.
 
 ### xfs-log
@@ -6106,9 +6107,11 @@ the ring, those before the tail too, and lists its items oldest first. One row p
 - `extents freed`: an extent free intent, the blocks a transaction was about to free.
 
 For an inode copy of a file no longer there, `blocks_state` says whether its blocks are `free now (they may still have
-been overwritten while free)` (the free space B+tree), or `used again later in the log`, with what used them: `(inode N,
-generation G)`, or `(as metadata: ...)`. For free ones `sha256` is of what the blocks hold now, to the copy's size,
-unless `--no-hash`: the file's own bytes only if nothing else was written there. The log does not show every such use:
+been overwritten while free)` (the free space B+tree), `free now, but used again later in the log (as metadata: ...)`, or
+`used again later in the log (inode N, generation G)` by another file. For the two that begin `free now`, `sha256` is of
+what the blocks hold now, to the copy's size, unless `--no-hash`: the file's own bytes only if nothing else was written
+there, which is less likely where they were metadata since (that may never have been written in place). Blocks another
+file had since, or has now, get no hash. The log does not show every such use:
 a file made and deleted between two commits leaves nothing in it. A copy is the file as it was then, so a file changed
 just before it was deleted can have had more, or other, data than its last copy says. With those limits, a file made
 and deleted before its inode was ever written in place, which `xfs-deleted` cannot find, comes back with its name,
@@ -6233,14 +6236,17 @@ latest copy from an intact transaction that is the same file (the same `i_genera
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
 in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
-file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were.
+file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. Where it shows them as
+metadata only since, `recovery` says `free now, but used again later in the journal (as metadata: ...)`.
 A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
 file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
 soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
 `recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros`: an SSD gives zeros
 for blocks that were discarded (`fstrim`, or the `discard` mount option), whatever they held. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
-`sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
+`sha256` (`--no-hash` skips reading the data). `sha256` is of what the blocks hold now, with `recovery` saying what is
+known of them; it is not given where another file had any of them since, or any is in use now (`data_runs` still are),
+unless the journal holds that block's data. Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are
 in use now, `held_now_by` names the live file or folder that holds the first of them: what is read there is that
 file's data. It is empty when the volume is not indexed, or no indexed file holds the block (feature
