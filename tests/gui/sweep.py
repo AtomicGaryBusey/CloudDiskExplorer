@@ -1060,6 +1060,23 @@ class Sweep:
         def away():
             page.mouse.move(self.width - 5, self.height - 5)
 
+        def focus_shows(target) -> tuple[bool, str]:
+            def focus():                            # as the keyboard does it, or no ring is drawn
+                target.focus()
+                page.keyboard.press("Tab")
+                page.keyboard.press("Shift+Tab")
+            focus()                                 # which can scroll it into view: before it is measured
+            n, w, h = changed(target, lambda: page.evaluate("document.activeElement.blur()"), focus)
+            there = target.evaluate("e => e === document.activeElement")
+            return there and n >= 2 * (w + h), f"{n} pixels of {w:.0f}x{h:.0f}, focused {there}"
+
+        def mark_shows(target, change: str, restore: str) -> tuple[bool, str]:
+            away()
+            page.evaluate("document.activeElement.blur()")
+            n, w, h = without(target, change, restore)
+            return n >= 2 * min(w, h), f"{n} pixels of {w:.0f}x{h:.0f}"
+
+        unclass, reclass = "e => e.classList.remove('active')", "e => e.classList.add('active')"
         shown = page.locator("[role=tabpanel]:not([hidden])")
         for scheme in ("dark", "light"):
             page.emulate_media(color_scheme=scheme, forced_colors="active")
@@ -1080,7 +1097,21 @@ class Sweep:
                     button.click()
             away()
             self.record("accessibility", f"{theme} shows the icon of a pressed button", not faint, str(faint))
+            view = page.locator(".activitybar .active")
+            self.record("accessibility", f"{theme} shows the focus on the open view's button", *focus_shows(view))
+            self.record("accessibility", f"{theme} marks the open view's button", *mark_shows(view, unclass, reclass))
             self.shot(page, f"accessibility-contrast-{scheme}")
+
+        page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
+        page.wait_for_timeout(400)
+        panes = page.get_by_role("navigation", name="Panes")
+        panes.get_by_role("button", name="Explorer").click()
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme, forced_colors="active")
+            theme = f"a {scheme} contrast theme, narrow,"
+            self.record("accessibility", f"{theme} shows the focus on the open view's button", *focus_shows(view))
+            self.record("accessibility", f"{theme} marks the open view's button", *mark_shows(view, unclass, reclass))
+            self.shot(page, f"accessibility-contrast-narrow-{scheme}")
         page.emulate_media(color_scheme="light", forced_colors="none")
 
     def step_text_spacing(self, page):

@@ -1102,10 +1102,24 @@ body {
     outline-offset: -2px;
   }
   .tab.active,
-  .panebar button[aria-current],
-  .activitybar .active {
+  .panebar button[aria-current] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  /* What is open has a bar on one side, never an outline: that is the focus's, and would hide it */
+  .activitybar .active {
+    position: relative;
+  }
+  .activitybar .active::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 0 solid Highlight;
+    border-left-width: 4px;
+    pointer-events: none;
+  }
+  .app.narrow .activitybar .active::before {
+    border-width: 0 0 4px;
   }
   /* A pressed button is Highlight, and its colours change places under the pointer: its icon follows its text */
   .fui-ToggleButton[aria-pressed="true"] .fui-ToggleButton__icon {
