@@ -102,7 +102,7 @@ def run_packages(session, opts, log) -> Result:
                 if name == "status":
                     was = bool(row["deleted"])          # a deleted status: what it said, never what is installed now
                     found = ({"action": ("installed when this deleted status was written" if was else "installed now")
-                              if (status or "").endswith(" installed") else f"listed ({status})",
+                              if packages.is_installed(status) else f"listed ({status})",
                               "package": pkg, "arch": arch, "version": version, "status": status,
                               **({"note": "from a deleted dpkg status (no live one is on the volume)"} if was else {})}
                              for pkg, arch, version, status in packages.dpkg_status(data.decode("utf-8", "replace")))
@@ -150,7 +150,7 @@ def run_packages(session, opts, log) -> Result:
                     # database lists only installed ones; null where neither was read
                     pkg = item.get("package")
                     now = (True if name == "rpmdb.sqlite" or path.endswith("/rpm/Packages") else
-                           (in_status.get(pkg) or "").endswith(" installed") if live_dpkg and pkg else None)
+                           packages.is_installed(in_status.get(pkg)) if live_dpkg and pkg else None)
                     yield {"source": path, "time": packages.utc_text(item.get("time")),
                            "time_local": item.get("time_local"), "action": item.get("action"),
                            "package": pkg, "arch": item.get("arch"), "version": item.get("version"),
@@ -169,7 +169,7 @@ def run_packages(session, opts, log) -> Result:
         if not capped and any(p == "/var/lib/dpkg/status" and not r["deleted"] for p, r in sources) and in_status:
             for package in sorted(last_seen):
                 status = in_status.get(package)
-                if status is not None and status.endswith(" installed"):
+                if packages.is_installed(status):
                     continue
                 when, action, where, version = last_seen[package]
                 state = ("not in dpkg's status (purged, or its record lost)" if status is None else
@@ -188,8 +188,8 @@ def run_packages(session, opts, log) -> Result:
                               not_installed_now=gone)
         if gone:
             result.notes.append(f"{gone} package(s) the logs show are not installed now (action \"state now: ...\", "
-                                f"source \"(dpkg's status and the logs)\"): removed, purged, or gone from dpkg's "
-                                f"status; time is the logs' last record of each")
+                                f"source \"(dpkg's status and the logs)\"): removed, purged, left part-installed, or gone from "
+                                f"dpkg's status; time is the logs' last record of each")
         if typed:
             ordered = sorted(typed.items(), key=lambda kv: (kv[1][0] is None, kv[1][0] or 0))
             end = installer_end[0]

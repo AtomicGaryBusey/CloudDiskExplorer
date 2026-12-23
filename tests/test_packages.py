@@ -240,3 +240,24 @@ def test_a_dpkg_stanza_is_read_as_dpkg_reads_it():
     assert list(packages.dpkg_status(text)) == [("lower", "all", "3", "install ok installed"),
                                                 ("b", None, None, "hold ok installed"), ("c", None, "2", None)]
     assert list(packages.dpkg_status("")) == list(packages.dpkg_status("\n\n: x\n\0\nPackage:\n")) == []
+
+
+def test_a_package_with_triggers_to_run_is_installed(tmp_path, monkeypatch):
+    """dpkg's triggers-pending and triggers-awaited packages are unpacked and configured (`dpkg -l`: it, iW). They
+    were "listed", with installed_now false, and a "state now" row said they are not installed."""
+    status = "".join(f"Package: {name}\nStatus: install ok {state}\nArchitecture: all\nVersion: 2\n\n" for name, state in (
+        ("a", "installed"), ("nginx", "triggers-pending"), ("c", "triggers-awaited"), ("d", "half-configured")))
+    session = _session(tmp_path, monkeypatch, {
+        "/var/lib/dpkg/status": status.encode(), "/etc/timezone": b"UTC\n", "/var/log/dpkg.log": "".join(
+            f"2026-01-02 03:04:05 install {n}:all <none> 2\n" for n in ("a", "nginx", "c", "d")).encode()})
+    result = ops.run_packages(session, types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["package"], r["action"], r["installed_now"]) for r in rows if r["status"]] == [
+        ("a", "installed now", True), ("nginx", "installed now", True), ("c", "installed now", True),
+        ("d", "listed (install ok half-configured)", False), ("d", "state now: install ok half-configured", False)]
+    assert result.summary["not_installed_now"] == 1
+    assert any("left part-installed" in n for n in result.notes)
+    # the web server's package too, for `webapps`
+    from cdexp import webapps
+    found, _notes = webapps.find(session.volume, None, session.index)
+    assert [(r["application"], r["version"]) for r in found] == [("nginx", "2")]

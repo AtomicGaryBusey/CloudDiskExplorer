@@ -28,6 +28,7 @@ import re
 
 from . import bounded
 from . import files
+from . import packages
 
 MAX_FILE = 1 << 20            # bytes of a configuration or marker file read
 MAX_DEPTH = 3                 # folders below a root an application's own folder may be
@@ -298,7 +299,7 @@ def find(volume, disk, index) -> tuple[list[dict], list[str]]:
                              + REMOVED_NOTE})
     for package in sorted(packages_status):
         status, version = packages_status[package]
-        if SERVER_PACKAGES.match(package) and status.endswith(" installed"):
+        if SERVER_PACKAGES.match(package) and packages.is_installed(status):
             rows.append({"application": package, "version": version, "folder": None, "root": None,
                          "named_by": SERVER_SOURCE, "marker": "/var/lib/dpkg/status", "marker_modified": None,
                          "note": "the web server's or PHP's package"})
@@ -417,8 +418,6 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
 
 def _dpkg(reader: Reader) -> dict:
     """package -> (Status, Version) from dpkg's status, {} where there is none."""
-    from . import packages
-
     row = reader.live("/var/lib/dpkg/status")
     if row is None or row["kind"] != "file":
         return {}

@@ -83,6 +83,12 @@ def dpkg_status(text: str):
                    " ".join(status.split()) if status is not None else None)
 
 
+def is_installed(status: str | None) -> bool:
+    """Whether a dpkg Status is of a package unpacked and configured: also one whose triggers have yet to run
+    (triggers-pending), or that waits for another's (triggers-awaited), as `dpkg -l` lists both (it, iW)."""
+    return (status or "").rpartition(" ")[2] in ("installed", "triggers-pending", "triggers-awaited")
+
+
 def dpkg_log(text: str, zone, notes: set):
     for line in text.splitlines():
         if len(line) > MAX_LINE:
