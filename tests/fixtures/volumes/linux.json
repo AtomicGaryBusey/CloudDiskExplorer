@@ -15,6 +15,51 @@
    }
   ]
  },
+ "md-raid1-1.0-unequal": {
+  "disks": [
+   12582912,
+   13946060
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "2973570717930557d8f48808e2695501df4bf3ae21468215eaf51ea8267953b4",
+    "size": 12517376
+   }
+  ]
+ },
+ "md-raid10-n3-4": {
+  "disks": [
+   12582912,
+   12582912,
+   12582912,
+   12582912
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "01e69191991f23b76e83dee648ed5f23a788f1d55c27417c7ca81e1589e28d39",
+    "size": 15335424
+   }
+  ]
+ },
+ "md-raid5-0.90": {
+  "disks": [
+   12582912,
+   12582912,
+   12582912
+  ],
+  "volumes": [
+   {
+    "layer": "md",
+    "name": "arr",
+    "sha256": "cee9345dc3ddeb65af58f14a84872dd44cec38feec234e252429e354314c1b52",
+    "size": 25034752
+   }
+  ]
+ },
  "md-recovering-raid1": {
   "disks": [
    41943040,

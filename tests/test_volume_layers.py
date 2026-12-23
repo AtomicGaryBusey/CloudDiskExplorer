@@ -81,3 +81,32 @@ def test_a_member_given_twice_is_refused(env):
     paths = members(env, "md-journal")
     with pytest.raises(SystemExit, match="two of the disks are member 0"):
         cli.open_any("md:" + "+".join([paths[0], paths[0], paths[1]]))
+
+
+@pytest.mark.parametrize("case", ["md-raid5-0.90", "md-raid10-n3-4"])
+def test_an_array_has_the_size_linux_gives_it(env, case):
+    """Metadata 0.90 counts a member's size in KiB, not sectors (the array was read as half its size); a RAID10 whose
+    members do not divide evenly ends at a whole chunk."""
+    assert opened("md:" + "+".join(members(env, case)))[0] == linux(case)
+
+
+def test_a_raid1_ends_where_linux_ends_it(env):
+    """Mirrors on disks of different sizes: the larger one's data area goes on past the array's end."""
+    paths = members(env, "md-raid1-1.0-unequal")
+    assert opened("md:" + paths[0])[0] == linux("md-raid1-1.0-unequal")
+    disk = cli.open_any(paths[0])
+    try:
+        array, = (v for v in volumes(disk) if v.label == "0:md")
+        assert digest(array.fh) == (array.size, linux("md-raid1-1.0-unequal")[1])
+    finally:
+        disk.close()
+
+
+def test_a_superblock_with_an_impossible_chunk_is_refused(env):
+    paths = members(env, "md-raid10-n3-4")
+    for path in paths:
+        with open(path, "r+b") as f:
+            f.seek(4096 + 88)                   # mdp_superblock_1.chunksize, in sectors
+            f.write(bytes(4))
+    with pytest.raises(SystemExit, match="a chunk of 0 bytes"):
+        cli.open_any("md:" + "+".join(paths))

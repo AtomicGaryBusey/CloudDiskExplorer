@@ -87,7 +87,7 @@ def raid1_view(fh: BinaryIO):
 
     try:
         vd, _ = assemble([MDPhysicalDisk(fh)])
-        stream, size = vd.open(), vd.size
+        stream, size = open_stream(vd), vd.size
     except Exception:
         return None
     return stream, size, info[0]
@@ -321,21 +321,23 @@ _install_reads()
 
 def array_size(vd) -> int:
     """The array's size in bytes. dissect.volume takes the superblock's `size` as the array's for RAID1/4/5/6/10, but
-    in metadata 1.x it is the used size of each member ("used size of component devices", md_p.h): the array is that
+    it is the used size of each member ("used size of component devices", md_p.h): the array is that
     once for RAID1, (n - 1) times for RAID4 and 5, (n - 2) for RAID6, and n / copies for RAID10. Taken as it was, a
     RAID5 of 3 members read as half its size, the rest of its file system past the end (found 2026-12-03 with the
     first fixtures holding a file system, made by Linux)."""
     per_member, n = vd.size, vd.num_disks
+    if vd.level in (4, 5, 6, 10):       # whole chunks only
+        per_member -= per_member % vd.stripe_size
     if vd.level in (4, 5):
         return per_member * (n - 1)
     if vd.level == 6:
         return per_member * (n - 2)
-    if vd.level == 10:
-        copies = (vd.layout & 0xFF) * ((vd.layout >> 8) & 0xFF)
-        if copies <= 0 or copies > n:
-            raise MdError(f"{vd.name}: a RAID10 layout of {copies} copies over {n} members")
-        return per_member * n // copies
-    return vd.size                                  # linear and RAID0 (dissect sums the members), RAID1
+    if vd.level == 10:                  # raid10.c's raid10_size, rounded down where it rounds
+        near, far = vd.layout & 0xFF, (vd.layout >> 8) & 0xFF
+        if near * far <= 0 or near * far > n:
+            raise MdError(f"{vd.name}: a RAID10 layout of {near * far} copies over {n} members")
+        return per_member // vd.stripe_size // far * n // near * vd.stripe_size
+    return per_member                               # RAID1; linear and RAID0, their members summed
 
 
 _RECOVERY_OFFSET, _RESHAPE, _BACKWARDS, _NEW_OFFSET, _REPLACEMENT, _JOURNAL = 2, 4, 16, 32, 64, 512   # feature_map
@@ -402,14 +404,27 @@ def assemble(disks: list):
     vd = VirtualDisk(newest.set_name or str(newest.set_uuid), str(newest.set_uuid), 0, _signed(newest.level),
                      newest.layout, newest.chunk_size, newest.raid_disks,
                      {role: (0, pd) for role, pd in members.items()})
+    if vd.level in (0, 4, 5, 6, 10) and (vd.stripe_size <= 0 or vd.stripe_size % 512):
+        raise MdError(f"the superblock gives a chunk of {vd.stripe_size} bytes")
     if vd.level in (-1, 0):
         vd.size = sum(pd.size // (pd.chunk_size or 1) * (pd.chunk_size or 1) for pd in members.values())
-    else:
-        vd.size = newest.sb.size * 512
+    else:                               # what each member gives: sectors in metadata 1.x, KiB in 0.90
+        vd.size = newest.sb.size * (512 if newest.sb.major_version == 1 else 1024)
         vd.size = array_size(vd)
     if newest.sb.major_version == 1 and newest.sb.feature_map & _JOURNAL:
         said.append("the array has a write journal, which is not replayed: writes only it holds are missing here")
     return vd, said
+
+
+def open_stream(vd):
+    """The array's bytes. dissect.volume gives a RAID1 as its first member's whole data area, which can be larger
+    than the array (metadata 1.0 and 1.1, unequal disks): what lies past the array's end is not the array's."""
+    if vd.level == 1:
+        from dissect.util.stream import RangeStream
+
+        start, member = next(iter(vd.disk_map.values()))
+        return RangeStream(member.fh, member.offset + start, vd.size)
+    return vd.open()
 
 
 def _signed(value: int) -> int:
@@ -491,7 +506,7 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         if not ddf:
             vd, said = assemble(present)
             present = len(vd.disk_map)
-        stream = vd.open()
+        stream = open_stream(vd)
     except MdError as exc:
         raise MdError(f"{name_of(arrays[0])}: {exc}") from exc
     except Exception as exc:
