@@ -1293,8 +1293,8 @@ def test_pages_no_schema_reaches_do_not_choose_the_encoding(tmp_path):
     con.commit()
     con.close()
     junk = other.read_bytes()[:4096]
-    stray = junk[100:108] + junk[108:]                      # a leaf full of UTF-8 schema records, reached by nothing
-    page = bytearray(4096)
-    page[:len(stray)] = stray
-    data = path.read_bytes() + bytes(page)
+    head = 8 + 2 * 20                                       # a leaf full of UTF-8 schema records, reached by nothing:
+    page = junk[100:100 + head] + junk[head:]               # its header first, its cells where they were
+    assert len(list(sqlitecarve._schema_rows({9: page}, 9, [1000], [1 << 20]))) == 20
+    data = path.read_bytes() + page
     assert sqlitecarve._schema_fits(data, None, "utf-16-le") == 1 and sqlitecarve._schema_fits(data, None, "utf-8") == 0
