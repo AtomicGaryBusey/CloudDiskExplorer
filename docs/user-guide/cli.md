@@ -5913,6 +5913,13 @@ them (`summary.excluded`). Each inode's row counts the earlier files of its numb
 `--no-earlier-files` leaves those rows out (up to 16 an inode), said in a note. In the API: `exclude` (a glob or a
 list) and `earlier_files: false` (feature `ext-deleted-exclude`).
 
+`summary.deleted_again` lists each path more than one of the rows had (`path`, `files`, `uids`, and `listed`: each
+one's `inode`, `created`, `deleted` and whether `data_runs` gives its data), most files first, up to 200 paths and the
+newest 20 files of each; `deleted_again_paths` counts them all. A program that saves by renaming a new file over the old
+deletes the old one, so these are as a rule replacements. On the OSDFCon web server there are six, among them
+`/etc/passwd`, `/etc/group` and `/etc/gshadow`, replaced on 2019-10-05 between 11:06 and 11:10. A file with no name left
+is not counted. Feature `ext-deleted-again`.
+
 `--uid N` (repeatable) keeps only inodes whose owner is N, before any of their data is read: the web server's
 `www-data` (33) without PostgreSQL's churn. A note counts those left out (`summary.other_owner`). In the API: `uid`
 (a uid or a list; feature `ext-deleted-uid`).

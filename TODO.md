@@ -322,7 +322,7 @@ text) had these already. Left:
   measured in that session) an opt-in apply of the estimated offset where no correction is logged; (done 2026-12-22: summary.guest_clock) system's guest_clock reconciled with it.
 - [ ] ext/Linux: (done 2026-12-22: held_now_by) a deleted inode's blocks now held by a live file, flagged; (done
   2026-12-22: data_runs of inline data) an inode with sha256 and no data_runs; (answered 2026-12-22: a symlink's target, both
-  readings right; shown better on the MCP side) inline data against read_file's overlay whiteout; a per-name generations summary; (done 2026-12-22: --address) text-logs
+  readings right; shown better on the MCP side) inline data against read_file's overlay whiteout; (done 2026-12-22: summary.deleted_again) a per-name generations summary; (done 2026-12-22: --address) text-logs
   per address across access.log, auth.log, btmp and wtmp; (done 2026-12-21: --no-kernel) kernel boot lines left out by an option.
 - [ ] Windows: SDelete renames in lifecycles (repeat); (answered 2026-12-22: launched's summary.ran_not_installed, which system's note names) programs that ran with no Uninstall key; (done 2026-12-22:
   names_outside_bin) a hard_links column for deleted_as's long text; (done 2026-12-22) lifecycles under `under` following a

@@ -1148,6 +1148,50 @@ def _earlier_name(heard, created: int):
     return next(n for n, t in first_seen.items() if t == latest), latest, "latest-deleted-entry-before-reuse"
 
 
+MAX_DELETED_AGAIN = 200         # paths deleted more than once, in the summary, and the files listed for each
+MAX_DELETED_AGAIN_FILES = 20
+
+
+def _deleted_again(given, result, no_earlier: bool):
+    """The rows as they are, with the paths more than one of them had in the summary (deleted_again): a file deleted, or
+    replaced by a new one renamed over it, time after time (the MCP server's round r1224: the generations of one name
+    were scattered among 15,835 rows; on that web server the six are /etc/passwd, group and gshadow, root's .viminfo,
+    a DHCP file and a lock). Only by a whole path: one name in two folders is two files, and "(deleted directory, inode N)" may be two folders."""
+    held: dict = {}
+    past = 0
+    for r in given:
+        if (r["parent_dir"] or "").startswith("/") and r["likely_name"] not in (None, ".", ".."):
+            path = r["parent_dir"].rstrip("/") + "/" + r["likely_name"]
+            files = held.get(path)
+            if files is None and len(held) >= _ops.MAX_DELETED_PATHS:
+                past += 1
+            else:
+                files = held.setdefault(path, [])
+                files.append((r["deleted"], r["created"], r["inode"], r["uid"], bool(r["data_runs"])))
+        yield r
+    again = sorted(((path, files) for path, files in held.items() if len(files) > 1),
+                   key=lambda item: (-len(item[1]), item[0]))
+    result.summary["deleted_again_paths"] = len(again)
+    result.summary["deleted_again"] = [
+        {"path": path, "files": len(files), "uids": sorted({f[3] for f in files if f[3] is not None})[:20],
+         "listed": [{"inode": inode, "created": created, "deleted": deleted, "data": data}
+                    for deleted, created, inode, _, data in
+                    sorted(files, key=lambda f: (f[1] or "", f[0] or ""))[-MAX_DELETED_AGAIN_FILES:]]}
+        for path, files in again[:MAX_DELETED_AGAIN]]
+    if again:
+        result.notes.append(
+            f"{len(again)} path(s) had more than one deleted file (summary.deleted_again"
+            + (f", the first {MAX_DELETED_AGAIN}" if len(again) > MAX_DELETED_AGAIN else "") + "): "
+            + "; ".join(f"{cli._printable(path)} ({len(files)})" for path, files in again[:6])
+            + (" and more" if len(again) > 6 else "")
+            + ". A program that saves by writing a new file and renaming it over the old one (an editor, useradd, "
+              "passwd) deletes the old one each time, so these are as a rule replacements, each dated by its deletion. "
+              "By likely_name and parent_dir, so a file whose name the journal no longer has is not counted"
+            + ("; earlier files were left out, so there may be more" if no_earlier else ""))
+    if past:
+        result.notes.append(f"{past} row(s) past the first {_ops.MAX_DELETED_PATHS} paths not looked at for deleted_again")
+
+
 def run_ext_deleted(session, opts, log) -> Result:
     """ext: deleted inodes from every group's inode table (cdexp/extdeleted.py), with the names and earlier extents
     the journal's copies of inode-table and directory blocks still hold (cdexp/jbd2.py). No file is extracted."""
@@ -1821,7 +1865,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         result.notes.append(f"--name: {skipped} row(s) none of whose names (likely_name, names, names_now) matched "
                             f"are left out")
 
-    result.rows = _counting_unread(session, result, named(rows()) if wanted else rows())
+    result.rows = _counting_unread(session, result, _deleted_again(named(rows()) if wanted else rows(), result,
+                                                                   no_earlier))
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 

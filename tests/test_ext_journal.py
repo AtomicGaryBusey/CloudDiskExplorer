@@ -1363,10 +1363,40 @@ def test_earlier_files_are_counted_and_can_be_left_out_and_a_folder_excluded():
     # round r1218: 37292.c's earlier-file row had parent_dir null on the web server)
     earlier = rows[1]
     assert earlier["likely_name"] == "notes.txt" and earlier["parent_dir"] == rows[0]["parent_dir"] is not None
+    # the newer file's own name is not in the journal, so no path is known to be deleted twice (deleted_again)
+    assert rows[0]["likely_name"] is None and result.summary["deleted_again_paths"] == 0
     rows, result = _run(data, "ext-deleted", no_earlier_files=True)
+    assert result.summary["deleted_again"] == [] and result.summary["deleted_again_paths"] == 0
     assert len(rows) == 1 and rows[0]["earlier_files_count"] == 1
     assert any("1 earlier file(s) left out by --no-earlier-files" in n for n in result.notes)
     assert not any(n.startswith("most earlier files: ") for n in result.notes)       # asked already: not said
+
+
+def test_only_a_whole_path_is_deleted_again(monkeypatch):
+    """One name in two folders, or with no folder known, is not one path; both lists are capped, the counts are not."""
+    from cdexp.analyses import linuxfs
+
+    def row(folder, name, n):
+        return {"parent_dir": folder, "likely_name": name, "deleted": f"2019-10-05T11:00:{n:02}Z", "created": None,
+                "inode": n, "uid": 0, "data_runs": None}
+
+    def run(rows, no_earlier=False):
+        result = types.SimpleNamespace(summary={}, notes=[])
+        assert list(linuxfs._deleted_again(iter(rows), result, no_earlier)) == rows       # the rows as they were
+        return result
+    result = run([row("/a", "x", 1), row("/b", "x", 2), row(None, "y", 3), row(None, "y", 4), row("/a", ".", 5),
+                  row("/a", ".", 6), row("/a", None, 7), row("/a", None, 8),
+                  row("(deleted directory, inode 17)", "z", 9), row("(deleted directory, inode 17)", "z", 10)])
+    assert result.summary == {"deleted_again_paths": 0, "deleted_again": []} and not result.notes
+    many = [row("/", "p", n) for n in range(30)] + [row("/etc", f"f{n:03}", k) for n in range(250) for k in (1, 2)]
+    result = run(many, no_earlier=True)
+    first = result.summary["deleted_again"][0]
+    assert (first["path"], first["files"], [f["inode"] for f in first["listed"]]) == ("/p", 30, list(range(10, 30)))
+    assert result.summary["deleted_again_paths"] == 251 and len(result.summary["deleted_again"]) == 200
+    assert "the first 200" in result.notes[0] and "there may be more" in result.notes[0]
+    monkeypatch.setattr(ops, "MAX_DELETED_PATHS", 1)
+    result = run([row("/a", "x", 1), row("/b", "x", 2), row("/a", "x", 3)])
+    assert result.summary["deleted_again_paths"] == 1 and result.notes[1].startswith("1 row(s) past the first 1 paths")
 
 
 def test_exclude_leaves_out_an_inode_by_its_folder_or_likely_path(tmp_path):

@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### ext-deleted: the paths deleted more than once (2026-12-22)
+
+- **Added:** `summary.deleted_again` and a note (feature `ext-deleted-again`): each path that had more than one deleted file,
+  such as an `/etc/passwd` replaced time after time, with each file's inode and times.
+
 ### text-logs: the nicks an mIRC user spoke as (2026-12-22)
 
 - **Added:** `summary.chat_identities` gives `nicks_in_logs` (feature `text-logs-chat-nicks`): the nicks in an mIRC's logs that
