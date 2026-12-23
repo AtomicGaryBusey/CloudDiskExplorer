@@ -1450,6 +1450,11 @@ def test_a_live_record_the_chunk_header_does_not_count_is_lost_with_a_word():
     assert [r.record for r in records] == [1, 2, 3, 4, 5, 6, 7, 9]
     assert evtx.read_in_part(problems) and "1 not decoded in this one 64 KiB chunk (record header number 8)" in problems[0]
     assert all("the chunk's header may be behind" in r.recovered for r in records[6:])
+    # and it does not stand for one that the header counts
+    log.chunks[0][starts[2]:starts[3]] = bytes(starts[3] - starts[2])
+    records, problems = _read(log.bytes(under={0: late[:starts[2]] + bytes(starts[3] - starts[2]) + late[starts[3]:]}))
+    assert [r.record for r in records] == [1, 2, 4, 5, 6, 7, 9]
+    assert any("counts records 1 to 6, and 1 of them are not read: 3" in p for p in problems)
 
 
 def test_a_chunk_whose_header_counts_no_record_yet():

@@ -660,7 +660,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     end, own_left = _end(chunk), left is None
     left = left or Left()
     reader, gaps, failed, why, read = binxml.Reader(chunk), [], [], None, set()
-    newest, told = None, 0
+    newest, told, behind = None, 0, 0       # `behind`: of those failed, the ones the chunk's header does not count
     for offset, size, header_number in _records(chunk, end, gaps):
         if offset >= end:
             if left.is_copy(offset, chunk[offset:offset + size]):
@@ -678,6 +678,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
                     failed.append(header_number)
                     why = why or type(exc).__name__
                     _after_failed(reader, chunk, checked)
+                    behind += 1
                 else:
                     left.lost.append(header_number)
                 continue
@@ -725,7 +726,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     # holds 2,322 of the smallest). A header behind its records names fewer than were read, which is no loss
     if sound and first <= last < first + CHUNK_SIZE // 28:
         lost = [n for n in range(first, last + 1) if n not in read]
-        if len(lost) > len(failed):
+        if len(lost) > len(failed) - behind:
             problems.append(f"{where}: its header counts records {first} to {last}, and {len(lost)} of them are not "
                             f"read: {_first_of(lost)}")
     left.guessed += reader.guessed
