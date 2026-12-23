@@ -605,7 +605,11 @@ def test_the_analyses_open_keys_as_reg_does(monkeypatch, tmp_path):
     assert found["name"] == "Central Standard Time" and found["standard_offset"] == -360
     assert any("TIMEZONEINFORMATION" in n and "this is the first, 'TimeZoneInformation', as Windows opens it" in n
                for n in found["notes"])
-    hive, _ = registry.open_hive(hw.hive(root))
+    import io
+
+    from dissect.regf import regf
+
+    hive = regf.RegistryHive(io.BytesIO(hw.hive(root)))
     assert hive.open("ControlSet001\\Control\\TimeZoneInformation").name == "TIMEZONEINFORMATION"   # regf's own
 
 
@@ -725,9 +729,7 @@ def test_a_task_whose_value_names_are_in_another_case_is_read():
 def test_a_loop_asking_one_key_for_many_values_reads_it_once(monkeypatch):
     """The commit security review of a0143b3: registry.value() read all of a key's values each call, and Explorer's
     MRU lists asked one key for each of its slots, so a crafted list cost slots x values."""
-    from dissect.regf import regf
-
-    from cdexp import explorermru
+    from cdexp import explorermru, hivecells
 
     root = hw.Key("ROOT")
     run = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RunMRU")
@@ -737,8 +739,8 @@ def test_a_loop_asking_one_key_for_many_values_reads_it_once(monkeypatch):
     run.value("MRUList", hw.REG_SZ, letters)
     hive, _ = registry.open_hive(hw.hive(root))
     calls = []
-    real = regf.KeyNode.values
-    monkeypatch.setattr(regf.KeyNode, "values", lambda self: calls.append(self.name) or real(self))
+    real = hivecells.KeyNode.values
+    monkeypatch.setattr(hivecells.KeyNode, "values", lambda self: calls.append(self.name) or real(self))
     rows = [e for e in explorermru.entries(hive) if e["list"] == "RunMRU"]
     assert [r["text"] for r in rows[:2]] == ["cmd a", "cmd b"] and len(rows) == 26
     assert calls.count("RunMRU") <= 2

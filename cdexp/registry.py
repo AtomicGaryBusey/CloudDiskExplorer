@@ -14,7 +14,8 @@ and to the hive later, so the newest data can be only in the log:
   applied unless asked (`out_of_sequence`): then from the first of them on, flagged as unverified, since they can show
   keys older than the hive's own.
 
-Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf. The
+Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf, and their
+names and values decoded as Windows does by hivecells.py. The
 rules above follow Maxim Suhanov's "Windows registry file format specification"; regipy's recovery code (MIT) was
 read for comparison, and regipy is the independent reader the tests check this module against.
 """
@@ -26,6 +27,7 @@ import struct
 from dataclasses import dataclass, field
 
 from .bounded import Capped
+from .names import escape_lone_surrogates
 
 BASE_BLOCK = 4096
 LOG_HEADER = 512                     # a log file starts with a copy of the base block's first 512 bytes
@@ -237,13 +239,12 @@ def _replay_old(primary: bytes, logs: list[bytes], report: Replay, limit: int) -
 def open_hive(primary: bytes, logs: list[bytes] = (), out_of_sequence: bool = False):
     """(dissect.regf RegistryHive, Replay) for a hive's contents and its logs' contents (`out_of_sequence`: see
     replay)."""
-    import io
-
-    from dissect.regf import regf
+    from . import hivecells
 
     data, report = replay(primary, list(logs), out_of_sequence)
+    report.notes.extend(hivecells.bin_problems(data))
     try:
-        return regf.RegistryHive(io.BytesIO(data)), report
+        return hivecells.Hive(data), report
     except Exception as exc:
         raise HiveError(f"the hive cannot be parsed: {type(exc).__name__}: {exc}") from None
 
@@ -271,14 +272,32 @@ def key_written_ns(key) -> int | None:
 
 
 def value_json(value) -> dict:
-    """A value as {name, type, data}: strings and numbers as they are, binary data as hex."""
+    """A value as {name, type, data}: strings and numbers as they are, binary data as hex. The key's default value,
+    which has no name, is named "(Default)" with `default` true. Where `data` does not hold everything the value's
+    bytes do (bytes after a string's end, half a surrogate pair), `data_hex` gives them all and `note` says why; a
+    value that cannot be read as its type has `error`, with `data_hex` when its bytes can be."""
+    from .hivecells import decode
+
+    out = {"name": value.name, "type": TYPES.get(value.type, str(value.type))}
+    if value.default:
+        out.update(name="(Default)", default=True)
+    raw = None
     try:
-        data = value.value
+        raw = bytes(value.data)
+        data, left_out = decode(value.type, raw)
     except Exception as exc:
-        return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "error": str(exc)}
-    if isinstance(data, (bytes, bytearray)):
-        data = bytes(data).hex()
-    return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "data": data}
+        out["error"] = str(exc)
+        if raw is not None:
+            out["data_hex"] = raw.hex()
+            if value.problem:
+                out["note"] = value.problem
+        return out
+    out["data"] = data.hex() if isinstance(data, bytes) else data
+    if left_out:
+        out["data_hex"] = raw.hex()
+    if left_out or value.problem:
+        out["note"] = "; ".join(filter(None, (left_out, value.problem)))
+    return out
 
 
 MAX_SEGMENTS = 512
@@ -405,6 +424,7 @@ def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = F
     `reg query` of Run, RUN and run alike, and listed no RUN (docs/research-log.md). `exact_first` (`reg`, where
     the examiner names the key) takes the one named exactly instead. Either way a note names them all."""
     by_name, by_fold, capped = _names(key)
+    name = escape_lone_surrogates(name)         # as names are given (hivecells): half a surrogate pair as \\uD83D
     matches = by_fold.get(fold(name), [])
     if capped:
         _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, the rest not looked through")
@@ -542,9 +562,14 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
             found._put(name, data)
             if max_bytes is not None:
                 found.held += held_bytes(data) + 2 * len(name)
-        except Exception:
+        except Exception as exc:
             if unreadable is not None:
                 unreadable.append(name)
+            else:
+                _note(key, notes, f"key {quoted(key.name)}: value {quoted(name)} cannot be read ({exc})")
+            continue
+        if getattr(value, "problem", None):
+            _note(key, notes, f"key {quoted(key.name)}: value {quoted(name)}: {value.problem}")
     for folded, names in others.items():
         _note(key, notes, f"key {quoted(key.name)}: {len(names) + 1} values whose names differ only in case "
                           f"({', '.join(quoted(n) for n in [first[folded], *names][:8])}); the first, "
@@ -577,7 +602,7 @@ def value(key, name: str, notes: list | None = None):
 def _case_duplicates(items: list[dict]) -> None:
     seen: dict = {}
     for item in items:
-        seen.setdefault(fold(item["name"] or ""), []).append(item)
+        seen.setdefault("" if item.get("default") else fold(item["name"] or ""), []).append(item)
     for group in seen.values():
         if len(group) > 1:
             for item in group:
@@ -600,12 +625,16 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
         key, notes = open_key(hive, parts, exact_first=True)
     except Exception:
         raise KeyError(parts if segments is not None else path) from None
-    subkeys = []
-    for i, sub in enumerate(key.subkeys()):
-        if i >= limit:
+    subkeys, values = [], []
+    for sub in key.subkeys():
+        if len(subkeys) >= limit:
             break
         subkeys.append({"name": sub.name, "written": key_written_ns(sub)})
-    values = [value_json(v) for i, v in zip(range(limit), key.values())]
+    for value in key.values():
+        if len(values) >= limit:
+            break
+        values.append(value_json(value))
+    notes.extend(key.problems)
     _case_duplicates(subkeys)
     _case_duplicates(values)
     for kind, items in (("subkeys", subkeys), ("values", values)):
@@ -619,7 +648,7 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
         # java_data), beside what the hive stores (the MCP server's eval round r1205, item 10)
         undecoded = 0
         for item in subkeys + values:
-            decoded = javaprefs.decode(item["name"])
+            decoded = item["name"] if item.get("default") else javaprefs.decode(item["name"])
             undecoded += decoded is None
             if decoded is not None and decoded != item["name"]:
                 item["java_name"] = decoded

@@ -2330,7 +2330,21 @@ At or below a `JavaSoft\Prefs` key, each subkey and value also carries `java_nam
 `java_data`, where they differ from what is stored: the name and value as the Java program gave them (`feeder.ip/Range`
 is `feeder.ipRange`; decoded as OpenJDK's `WindowsPreferences` does). `name` and `data` stay as the hive stores them,
 and a name in Java's second encoding (`/!...`) is not decoded: a note counts those.
-Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
+Strings and numbers are printed as they are, binary data as hex. The hive's records are parsed with **dissect.regf**;
+names and values are decoded as Windows' registry API gives them, compared key by key on Windows 11
+([research log 89](../research-log.md)):
+
+- A string is UTF-16 up to its first NUL. What follows the NUL, half a surrogate pair (shown as `\uD83D`) and an odd
+  last byte are not in the text: the line says so, and `--json` has the value's bytes in `data_hex` and the reason in
+  `note`. A `REG_MULTI_SZ` keeps the empty strings between others (`PendingFileRenameOperations` marks a deletion so).
+- A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.
+- The key's default value has no name: it is shown as `(Default)`, with `"default": true` in `--json`. A value really
+  named `(Default)` has no such mark, and its line says what it is.
+
+A damaged hive gives what can be read, and notes count the rest: subkeys and values whose records are lost, counts that
+do not agree with the lists, data shorter than its value says, cells marked free, a list that names another key's
+subkey (a loop), a hive cut short, and pages in no valid hive bin. A subkey out of its list's order is listed with a
+note: Windows drops such a key as it loads the hive.
 
 A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
 list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two

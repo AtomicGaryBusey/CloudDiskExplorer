@@ -5199,7 +5199,11 @@ def cmd_reg(args):
         for value in key["values"]:
             data = value.get("data", value.get("error"))
             shown = _printable(json.dumps(data, ensure_ascii=False) if not isinstance(data, str) else data)
-            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}"
+            named = not value.get("default") and value["name"].lower() == "(default)"
+            print(f"  {value['type']:<14} {_printable(value['name'])} = {shown[:400]}"
+                  + (f" ... ({len(shown)} characters; --json has all)" if len(shown) > 400 else "")
+                  + ("  (a value of that name, not the key's default)" if named else "")
+                  + (f"  ({_printable(value['note'])}; --json has the bytes)" if "note" in value else "")
                   + (f"  (Java name: {_printable(value['java_name'])})" if "java_name" in value else "")
                   + (f"  (Java value: {_printable(value['java_data'])[:400]})" if "java_data" in value else "")
                   + ("  (case duplicate)" if value.get("case_duplicate") else ""))

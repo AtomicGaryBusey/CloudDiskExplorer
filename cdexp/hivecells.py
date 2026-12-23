@@ -1,0 +1,346 @@
+"""A registry hive's cells as Windows reads them, on dissect.regf's structures.
+
+dissect.regf parses the hive's records; what they hold is decoded here, because its readings differ from what the
+registry API gives for the same hive (compared key by key on Windows 11, docs/research-log.md 89):
+
+- a string (REG_SZ, REG_EXPAND_SZ) is UTF-16, always: dissect.regf reads one whose first character has a high byte
+  as 8-bit text, so a Chinese or Japanese value came out as other characters;
+- a name stored as 8-bit characters is Latin-1, never UTF-8 (`Ã©` is not `é`), and one holding half of a surrogate
+  pair is still a name (written \\uD83D, see names.py);
+- the default value has no name, and is not a value named "(Default)";
+- a number of the wrong size is an error, not zero or its first bytes.
+
+What a damaged hive no longer holds is counted: each key keeps `problems`, and every one also goes to the hive's own
+notes (registry.lookup_notes), so an unreadable subkey or value costs itself and never the rest of its key.
+"""
+
+from __future__ import annotations
+
+import bisect
+import io
+import struct
+from functools import cached_property
+
+from dissect.regf import regf
+
+from . import registry
+from .names import decode_utf16
+
+BIG_SEGMENT = 16344                 # bytes of a big value in each of its segments
+NUMBERS = {4: ("<I", 4), 5: (">I", 4), 11: ("<Q", 8)}       # REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_QWORD
+MAX_REASONS = 3                     # reasons given in one note
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, regf.Error):
+        return str(exc)
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+
+
+def _name(blob: bytes, eight_bit: bool) -> str:
+    return blob.decode("latin-1") if eight_bit else decode_utf16(blob[:len(blob) // 2 * 2])
+
+
+def _terminator(data: bytes) -> int:
+    """Where the first UTF-16 NUL of `data` is, or the end of its whole characters."""
+    at = data.find(b"\0\0")
+    while at & 1 and at != -1:
+        at = data.find(b"\0\0", at + 1)
+    return at if at != -1 else len(data) // 2 * 2
+
+
+def decode(kind: int, data: bytes) -> tuple[int | str | list[str] | bytes, str | None]:
+    """(a value's data as its type says, what of its bytes that leaves out or None). ValueError when the bytes are
+    not a value of that type."""
+    if kind in NUMBERS:
+        form, size = NUMBERS[kind]
+        if len(data) != size:
+            raise ValueError(f"a {registry.TYPES[kind]} of {len(data)} bytes, not {size}")
+        return struct.unpack(form, data)[0], None
+    if kind in (1, 2):
+        end = _terminator(data)
+        text = data[:end].decode("utf-16-le", "surrogatepass")
+        shown, left = decode_utf16(data[:end]), data[end:]
+        why = f"{len(left)} bytes follow the text" if left.strip(b"\0") else None
+    elif kind == 7:
+        text = data[:len(data) // 2 * 2].decode("utf-16-le", "surrogatepass")
+        # every string, the empty ones between others too (PendingFileRenameOperations marks a deletion with one). At
+        # the end, one NUL ends the last string, one the list, and one more is an empty last string; more only pad
+        body = text.rstrip("\0")
+        nuls = len(text) - len(body)
+        parts = body.split("\0") if body else []
+        if body and nuls == 3:
+            parts.append("")
+        shown = [decode_utf16(p.encode("utf-16-le", "surrogatepass")) for p in parts]
+        why = "an odd byte follows the text" if len(data) % 2 and data[-1] else None
+    else:
+        return data, None
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        why = "; ".join(filter(None, (why, "not valid UTF-16: half a surrogate pair is written \\uXXXX")))
+    return shown, why
+
+
+class KeyValue(regf.KeyValue):
+    """A value: `name` ("" for the key's default value), `data` its bytes, `value` as its type says, and `problem`,
+    what of its bytes the hive no longer holds."""
+
+    def __init__(self, hive, data: bytes):
+        regf.Cell.__init__(self, hive, data)
+        blob = data[len(self.__struct__):][:self.cell.NameLength]
+        self.default = self.cell.NameLength == 0
+        self.name = _name(blob, regf.VALUE.COMP_NAME in self.cell.Flags)
+        self.cut_name = len(blob) < self.cell.NameLength
+        self.doubt: str | None = None       # what is odd about the cell of its data (known once `data` is read)
+
+    @cached_property
+    def is_big_value(self) -> bool:
+        return self.hive.version > 3 and BIG_SEGMENT < self.cell.DataLength < 0x80000000    # 1.4 too, as Windows does
+
+    @cached_property
+    def data(self) -> bytes:
+        size = self.size
+        if self.cell.DataLength & 0x80000000:
+            return struct.pack("<I", self.cell.Data)[:size]
+        if not size:
+            return b""
+        if not self.is_big_value:
+            allocated, data = self.hive._cell_data(self.cell.Data)
+            self.doubt = ("its data's cell has a size no cell has: damaged, or no cell at all"
+                          if (len(data) + 4) % 8 else
+                          None if allocated else "its data is in a cell marked free, so it may be another's")
+            return data[:size]
+        record = self.hive.cell_data(self.cell.Data)
+        if record[:2] != b"db" or len(record) < 8:
+            raise regf.Error("its big-data record is damaged")
+        count, where = struct.unpack_from("<HI", record, 2)
+        segments, parts, held = self.hive.cell_data(where), [], 0
+        for (segment,) in struct.iter_unpack("<I", segments[:min(count, len(segments) // 4) * 4]):
+            if held >= size:
+                break
+            try:
+                part = self.hive.cell_data(segment)[:BIG_SEGMENT]
+            except Exception:
+                break                       # what follows a lost segment has no known place: the data ends here
+            parts.append(part)
+            held += len(part)
+            if len(part) < BIG_SEGMENT:
+                break                       # nor does what follows a short one: only the last can be short
+            if held > self.hive.length:     # crafted: segments named again and again
+                raise regf.Error("its big-data segments hold more than the hive")
+        return b"".join(parts)[:size]
+
+    @property
+    def problem(self) -> str | None:
+        if self.size > len(self.data):
+            return f"only {len(self.data)} of its {self.size} bytes are in the hive"
+        if self.doubt:
+            return self.doubt
+        if not self.cell.DataLength and self.cell.Data not in (0, 0xFFFFFFFF):
+            return "its length is 0, but it names a data cell: damaged or altered"
+        return None
+
+    @cached_property
+    def value(self) -> int | str | list[str] | bytes:
+        return decode(self.type, self.data)[0]
+
+
+class _Subkeys:
+    """A key's subkeys, from its list (li, lf, lh, or ri: a list of those)."""
+
+    def __init__(self, key: KeyNode):
+        self.key, self.hive, self.count = key, key.hive, key.cell.SubKeyCounts[regf.STABLE]
+
+    def __bool__(self) -> bool:
+        return True
+
+    def _entries(self, offset: int, lost: list, root: bool = True):
+        """The cell offsets a list names. A list that is damaged is said in `lost`."""
+        try:
+            data = self.hive.cell_data(offset)
+            step = {b"li": 4, b"lf": 8, b"lh": 8, **({b"ri": 4} if root else {})}.get(data[:2])
+            if step is None:
+                raise regf.Error(f"no subkey list at {offset:#x}")
+        except Exception as exc:
+            lost.append(f"a subkey list cannot be read ({_reason(exc)})")
+            return
+        count = int.from_bytes(data[2:4], "little")
+        room = (len(data) - 4) // step
+        if count > room:
+            lost.append(f"a subkey list of {count} has room for {room}")
+        for i in range(min(count, room)):
+            entry, = struct.unpack_from("<I", data, 4 + step * i)
+            if data[:2] == b"ri":
+                yield from self._entries(entry, lost, False)
+            else:
+                yield entry
+
+    def __iter__(self):
+        key, lost, listed, unread, free, strays, unsorted, last = self.key, [], 0, [], 0, 0, 0, b""
+        try:
+            for offset in self._entries(key.cell.SubKeyLists[regf.STABLE], lost):
+                listed += 1
+                try:
+                    sub = self.hive.cell(offset)
+                    if not isinstance(sub, KeyNode):
+                        raise regf.Error(f"no key at {offset:#x}")
+                except Exception as exc:
+                    unread.append(_reason(exc))
+                    continue
+                free += not sub.allocated
+                strays += sub.cell.Parent != key.offset
+                if sub.order < last:
+                    unsorted += 1
+                else:
+                    last = sub.order
+                yield sub
+            if listed != self.count:
+                lost.append(f"its record counts {self.count} subkeys, its list names {listed}")
+        finally:                            # also when the caller stops early
+            if unread:
+                lost.append(f"{len(unread)} of its subkeys cannot be read ({'; '.join(unread[:MAX_REASONS])})")
+            if free:
+                lost.append(f"{free} of its subkeys are in cells marked free")
+            if strays:
+                lost.append(f"{strays} of its subkeys name another key as their parent (a loop, or damage)")
+            if unsorted:
+                lost.append(f"{unsorted} of its subkeys are out of order in its list (their names damaged or altered): "
+                            f"Windows drops such keys as it loads a hive")
+            for text in lost:
+                key.lost(text)
+
+    def subkey(self, name: str):
+        return next((k for k in self if registry.fold(k.name) == registry.fold(name)), None)
+
+
+class KeyNode(regf.KeyNode):
+    offset = None                   # its cell's, and whether that is allocated: set by Hive.cell
+    allocated = True
+
+    def __init__(self, hive, data: bytes):
+        regf.Cell.__init__(self, hive, data)
+        self._cache = {}
+        self.problems: dict = {}
+        blob = data[len(self.__struct__):][:self.cell.NameLength]
+        self.name = _name(blob, regf.KEY.COMP_NAME in self.cell.Flags)
+        # what its parent's list is sorted by: the name's UTF-16 units, upper-cased as Windows does
+        units = _name(blob, True) if regf.KEY.COMP_NAME in self.cell.Flags else \
+            blob[:len(blob) // 2 * 2].decode("utf-16-le", "surrogatepass")
+        self.order = registry.fold(units).encode("utf-16-be", "surrogatepass")
+        if len(blob) < self.cell.NameLength:
+            self.lost("its name is cut short")
+
+    def lost(self, text: str) -> None:
+        """Something of this key that cannot be read: kept on it, and among the hive's notes."""
+        if text not in self.problems:
+            self.problems[text] = None
+            registry._note(self, None, f"key {self.name!r}: {text}")
+
+    @cached_property
+    def class_name(self) -> str | None:
+        if self.cell.Class == 0xFFFFFFFF or not self.cell.ClassLength:
+            return None
+        try:
+            blob = self.hive.cell_data(self.cell.Class)[:self.cell.ClassLength]
+        except Exception as exc:
+            self.lost(f"its class name cannot be read ({_reason(exc)})")
+            return None
+        return _name(blob, False)
+
+    @cached_property
+    def _subkey_list(self) -> _Subkeys | None:
+        return _Subkeys(self) if self.cell.SubKeyCounts[regf.STABLE] else None
+
+    def values(self):
+        count = self.cell.ValueList.Count
+        if not count:
+            return
+        try:
+            data = self.hive.cell_data(self.cell.ValueList.List)
+        except Exception as exc:
+            self.lost(f"its {count} values cannot be read ({_reason(exc)})")
+            return
+        room = len(data) // 4
+        if count > room:
+            self.lost(f"its record counts {count} values, its list has room for {room}")
+        unread, free = [], 0
+        try:
+            for (offset,) in struct.iter_unpack("<I", data[:4 * min(count, room)]):
+                try:
+                    allocated, record = self.hive._cell_data(offset)
+                    value = KeyValue(self.hive, record)
+                except Exception as exc:
+                    unread.append(_reason(exc))
+                    continue
+                free += not allocated
+                if value.cut_name:
+                    self.lost(f"the name of its value {value.name!r} is cut short")
+                yield value
+        finally:
+            if unread:
+                self.lost(f"{len(unread)} of its values cannot be read ({'; '.join(unread[:MAX_REASONS])})")
+            if free:
+                self.lost(f"{free} of its values are in cells marked free")
+
+
+class Hive(regf.RegistryHive):
+    def __init__(self, data):
+        self.length = len(data)
+        self._bins = [(at, at + size) for at, size in hive_bins(data)[0]]
+        super().__init__(io.BytesIO(data))
+        if not isinstance(self._root, KeyNode):
+            raise regf.Error("its root cell is not a key")
+
+    def _cell_data(self, offset: int) -> tuple[bool, bytes]:
+        at = self._hbin_offset + offset
+        if offset < 0 or at + 4 > self.length:
+            raise regf.Error(f"cell {offset:#x} is outside the hive")
+        i = bisect.bisect_right(self._bins, at, key=lambda b: b[0]) - 1
+        start, end = self._bins[i] if i >= 0 and at < self._bins[i][1] else (None, self.length)   # None: a lost bin
+        if offset % 8 or start is not None and at < start + 32:
+            raise regf.Error(f"no cell can be at {offset:#x}")
+        self.fh.seek(at)
+        size = int.from_bytes(self.fh.read(4), "little", signed=True)
+        if abs(size) < 8:
+            raise regf.Error(f"cell {offset:#x} has a bad size, {size}")
+        return size < 0, self.fh.read(min(abs(size), end - at) - 4)       # a cell never runs past its bin
+
+    def cell(self, offset: int):
+        allocated, data = self._cell_data(offset)
+        if data[:2] != KeyNode.__signature__:
+            if data[:2] not in regf._CELL_CLASSES:
+                raise regf.Error(f"no record at {offset:#x}")
+            return self.parse_cell_data(data)
+        node = KeyNode(self, data)
+        node.offset, node.allocated = offset, allocated
+        return node
+
+
+def hive_bins(data) -> tuple[list[tuple[int, int]], list[int]]:
+    """([(where a hive bin starts, its size)], [where a page starts that belongs to none])."""
+    base = registry.BASE_BLOCK
+    end = min(len(data), base + struct.unpack_from("<I", data, 40)[0])
+    at, found, lost = base, [], []
+    while at + 32 <= end:
+        signature, offset, size = struct.unpack_from("<4sII", data, at)
+        if signature == b"hbin" and offset == at - base and size and not size % 4096:
+            found.append((at, size))
+            at += size
+        else:
+            lost.append(at)
+            at += 4096
+    return found, lost
+
+
+def bin_problems(data) -> list[str]:
+    """What the hive's own layout says is missing: a file shorter than its header says, and hive bins whose header is
+    not one (cut, zeroed or overwritten)."""
+    end = registry.BASE_BLOCK + struct.unpack_from("<I", data, 40)[0]
+    out = []
+    if end > len(data):
+        out.append(f"the hive is cut short: its header says {end} bytes, and {len(data)} are here; keys and values "
+                   f"past them are lost")
+    lost = hive_bins(data)[1]
+    if lost:
+        out.append(f"{len(lost)} page(s) of the hive are in no valid hive bin (the first at byte {lost[0]}): damaged, "
+                   f"and the keys and values in them may be lost")
+    return out

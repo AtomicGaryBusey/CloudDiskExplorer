@@ -1,11 +1,17 @@
-"""Registry hives as Windows reads them (cdexp/registry.py). What Windows gives was read from the registry API
+"""Registry hives as Windows reads them (cdexp/hivecells.py). What Windows gives was read from the registry API
 for hives of the same shapes on Windows 11 (docs/research-log.md 89); the hives here are written by hivewriter."""
 
 from __future__ import annotations
 
+import random
+import struct
+
 import hivewriter as hw
+import pytest
 
 from cdexp import registry
+
+U16 = "utf-16-le"
 
 
 def _root(fill) -> dict:
@@ -13,6 +19,11 @@ def _root(fill) -> dict:
     fill(root)
     hive, _ = registry.open_hive(hw.hive(root))
     return registry.key_json(hive, "")
+
+
+def _value(kind: int, data: bytes) -> dict:
+    value, = _root(lambda root: root.values.append(("v", kind, data)))["values"]
+    return value
 
 
 def test_names_are_compared_by_windows_upper_case_table():
@@ -29,3 +40,241 @@ def test_names_are_compared_by_windows_upper_case_table():
     assert dict(registry.values(hive.root())) == {"i": "value i", "ı": "value ı"}
     assert registry.open_path(hive, "ı").name == "ı" and registry.open_path(hive, "STRAßE\\Ÿ").name == "ÿ"
     assert registry.fold("aé\u1f80\U00010428") == "AÉ\u1f88\U00010428"     # units past U+FFFF are never upper-cased
+
+
+@pytest.mark.parametrize("text", ["日本語", "中", "Привет", "abc", "é", "A\u4e41"])
+def test_a_string_is_utf_16_whatever_its_first_character(text):
+    """dissect.regf took a string whose second byte is not 0 as 8-bit text: "日本" was read as "\u00e5e,g"."""
+    for tail in ("\0", ""):
+        assert _value(1, (text + tail).encode(U16)) == {"name": "v", "type": "REG_SZ", "data": text}
+    assert _value(7, f"{text}\0{text}\0\0".encode(U16))["data"] == [text, text]
+
+
+def test_what_a_string_leaves_out_is_said_with_its_bytes():
+    raw = "shown\0hidden".encode(U16)
+    value = _value(1, raw)
+    assert value["data"] == "shown" and value["data_hex"] == raw.hex() and "14 bytes follow the text" in value["note"]
+    assert "note" not in _value(1, "padded\0\0\0\0".encode(U16))
+    raw = "a\ud800b\0".encode(U16, "surrogatepass")
+    value = _value(2, raw)                  # half a surrogate pair was dropped with nothing said
+    assert value["data"] == "a\\uD800b" and value["data_hex"] == raw.hex() and "surrogate" in value["note"]
+    assert _value(7, "a\ud800\0\0".encode(U16, "surrogatepass"))["data"] == ["a\\uD800"]       # was an error
+    value = _value(1, "ab".encode(U16) + b"c")
+    assert value["data"] == "ab" and "1 bytes follow" in value["note"]
+
+
+def test_a_multi_string_goes_on_past_an_empty_string():
+    """PendingFileRenameOperations marks each deletion with an empty string: all after the first was lost."""
+    listed = "\\??\\C:\\a\0\0\\??\\C:\\b\0\\??\\C:\\c\0\0"
+    assert _value(7, listed.encode(U16)) == {"name": "v", "type": "REG_MULTI_SZ",
+                                             "data": ["\\??\\C:\\a", "", "\\??\\C:\\b", "\\??\\C:\\c"]}
+    for empty in ("", "\0", "\0\0", "\0\0\0\0"):
+        assert _value(7, empty.encode(U16))["data"] == []
+    assert _value(7, "a\0\0\0".encode(U16))["data"] == ["a", ""]            # a deletion last in the list
+    assert _value(7, "a".encode(U16))["data"] == ["a"] and _value(7, "a\0\0\0\0\0".encode(U16))["data"] == ["a"]
+
+
+@pytest.mark.parametrize("kind,size", [(4, 4), (5, 4), (11, 8)])
+def test_a_number_of_the_wrong_size_is_an_error_with_its_bytes(kind, size):
+    """An empty REG_DWORD was read as 0, and a longer one as its first four bytes."""
+    good = bytes(range(1, size + 1))
+    assert _value(kind, good)["data"] == int.from_bytes(good, "big" if kind == 5 else "little")
+    for data in (b"", b"\1\2", good + b"\0"):
+        value = _value(kind, data)
+        assert "data" not in value and f"of {len(data)} bytes, not {size}" in value["error"]
+        assert value["data_hex"] == data.hex()
+    root = hw.Key("ROOT")
+    root.values.append(("n", kind, b""))
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert "n" not in registry.values(hive.root())
+    assert any("value 'n' cannot be read" in n for n in registry.lookup_notes(hive))
+
+
+def test_names_are_read_as_stored():
+    """An 8-bit name is Latin-1 (it was tried as UTF-8 first), half a surrogate pair is a name (it was shown as a Python
+    bytes literal), and the default value, which has no name, is not a value named "(Default)"."""
+    def fill(root):
+        root.key("Ã©").key("in")
+        root.key("x\ud83d")
+        root.value("", hw.REG_SZ, "the default").value("(Default)", hw.REG_SZ, "named so").value("Ã©", hw.REG_SZ, "1")
+    found = _root(fill)
+    assert [k["name"] for k in found["subkeys"]] == ["x\\uD83D", "Ã©"] and not found["notes"]
+    assert found["values"] == [{"name": "(Default)", "type": "REG_SZ", "default": True, "data": "the default"},
+                               {"name": "(Default)", "type": "REG_SZ", "data": "named so"},
+                               {"name": "Ã©", "type": "REG_SZ", "data": "1"}]
+    root = hw.Key("ROOT")
+    fill(root)
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert dict(registry.values(hive.root())) == {"": "the default", "(Default)": "named so", "Ã©": "1"}
+    for typed in ("x\ud83d", "x\\uD83D"):
+        assert registry.key_json(hive, "", segments=[typed])["path"] == typed
+
+
+def test_big_values_are_joined_and_a_short_segment_ends_them():
+    data = random.Random(1).randbytes(16344 * 2 + 5)
+    assert _value(3, data)["data"] == data.hex()
+    root = hw.Key("ROOT")
+    root.values.append(("v", 3, data))
+    raw = bytearray(hw.hive(root))
+    at = raw.index(data[:64]) - 4               # the first segment's cell, made half as long
+    struct.pack_into("<i", raw, at, -8176)
+    hive, _ = registry.open_hive(bytes(raw))
+    value, = registry.key_json(hive, "")["values"]
+    assert value["data"] == data[:8172].hex() and value["note"] == f"only 8172 of its {len(data)} bytes are in the hive"
+
+
+def _family() -> bytes:
+    root = hw.Key("ROOT")
+    for name in ("Alpha", "Beta", "Gamma"):
+        root.key(name).value("v", hw.REG_SZ, f"the data of {name}")
+    for name in ("one", "two", "three"):
+        root.value(name, hw.REG_SZ, f"value {name}")
+    return hw.hive(root)
+
+
+def _damaged(old: bytes, new: bytes) -> tuple[dict, object]:
+    raw = _family()
+    assert raw.count(old) == 1 and len(old) == len(new)
+    hive, _ = registry.open_hive(raw.replace(old, new))
+    return registry.key_json(hive, ""), hive
+
+
+def _record(signature: bytes, name: bytes) -> bytes:
+    """A key's or value's record in _family()'s hive, from its signature to its name."""
+    raw = _family()
+    at = raw.index(name)
+    return raw[raw.rindex(signature, 0, at):at + len(name)]
+
+
+def test_a_lost_subkey_or_value_costs_only_itself_and_is_said():
+    """One bad cell among a key's subkeys or values ended the read of the whole key with an error."""
+    beta = _record(b"nk", b"Beta")
+    found, hive = _damaged(beta, b"XX" + beta[2:])
+    assert [k["name"] for k in found["subkeys"]] == ["Alpha", "Gamma"] and len(found["values"]) == 3
+    assert any("1 of its subkeys cannot be read" in n for n in found["notes"])
+    assert any("1 of its subkeys cannot be read" in n for n in registry.lookup_notes(hive))
+    two = _record(b"vk", b"two")
+    found, _ = _damaged(two, b"XX" + two[2:])
+    assert [v["name"] for v in found["values"]] == ["one", "three"] and len(found["subkeys"]) == 3
+    assert any("1 of its values cannot be read" in n for n in found["notes"])
+
+
+def test_a_class_name_that_is_not_text_does_not_cost_the_key():
+    root = hw.Key("ROOT")
+    root.key("A").class_name = b"\x00\xd8c\x00"
+    root.key("B")
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert [k["name"] for k in registry.key_json(hive, "")["subkeys"]] == ["A", "B"]
+    assert registry.open_path(hive, "A").class_name == "\\uD800c"
+
+
+def test_counts_that_do_not_agree_and_keys_out_of_order_are_said():
+    root = _record(b"nk", b"ROOT")
+    assert struct.unpack_from("<I", root, 20) == (3,) and struct.unpack_from("<I", root, 36) == (3,)
+    found, _ = _damaged(root, root[:20] + struct.pack("<I", 7) + root[24:])
+    assert len(found["subkeys"]) == 3 and any("counts 7 subkeys, its list names 3" in n for n in found["notes"])
+    found, _ = _damaged(root, root[:36] + struct.pack("<I", 900) + root[40:])
+    assert len(found["values"]) == 3 and any("counts 900 values" in n for n in found["notes"])
+    # Windows checks a list's order as it loads a hive, and drops a key that is not in its place
+    beta = _record(b"nk", b"Beta")
+    found, _ = _damaged(beta, beta[:-4] + b"Zeta")
+    assert [k["name"] for k in found["subkeys"]] == ["Alpha", "Zeta", "Gamma"]
+    assert any("1 of its subkeys are out of order" in n for n in found["notes"])
+
+
+def test_a_key_listed_under_itself_is_said():
+    raw = bytearray(_family())
+    lists = raw.index(b"li\x03\x00")
+    root_cell, = struct.unpack_from("<I", raw, 36)
+    struct.pack_into("<I", raw, lists + 4, root_cell)
+    hive, _ = registry.open_hive(bytes(raw))
+    found = registry.key_json(hive, "")
+    assert len(found["subkeys"]) == 3 and any("name another key as their parent (a loop" in n for n in found["notes"])
+
+
+def test_a_cut_hive_and_a_lost_bin_are_said():
+    """A hive shorter than its header says was read with nothing said of what is gone."""
+    root = hw.Key("ROOT")
+    root.value("v", hw.REG_BINARY, b"\7" * 9000)
+    raw = hw.hive(root)
+    hive, report = registry.open_hive(raw)
+    assert report.notes == []
+    hive, report = registry.open_hive(raw[:8192])
+    assert any("cut short" in n and f"{len(raw)} bytes, and 8192 are here" in n for n in report.notes)
+    found = registry.key_json(hive, "")
+    assert found["values"] == [] and any("its 1 values cannot be read" in n for n in found["notes"])
+    short = bytearray(raw)
+    struct.pack_into("<i", short, raw.index(b"\7" * 9000) - 4, -4096)         # the data's cell, cut
+    hive, _ = registry.open_hive(bytes(short))
+    value, = registry.key_json(hive, "")["values"]
+    assert value["data"] == "07" * 4092 and value["note"] == "only 4092 of its 9000 bytes are in the hive"
+    registry.values(hive.root())
+    assert any("only 4092 of its 9000 bytes" in n for n in registry.lookup_notes(hive))
+    _, report = registry.open_hive(raw[:4096] + b"nibh" + raw[4100:])
+    assert any("in no valid hive bin (the first at byte 4096)" in n for n in report.notes)
+
+
+def _reg(monkeypatch, raw: bytes, key: str) -> None:
+    """`cdexp reg` of a key in a hive of these bytes."""
+    from types import SimpleNamespace
+
+    from cdexp import cli, files
+
+    session = SimpleNamespace(volume=None, disk=None, case_insensitive=False, close=lambda: None,
+                              index=SimpleNamespace(lookup_all=lambda path, case_insensitive=False: []),
+                              entry=lambda path: {"kind": "file", "size": len(raw), "path": path, "deleted": 0,
+                                                  "ref": 5})
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: [raw])
+    cli.cmd_reg(SimpleNamespace(hive="/SYSTEM", key=key, segments=None, json=False, apply_unordered_logs=False))
+
+
+def test_data_in_a_cell_that_is_free_or_none_is_said():
+    root = hw.Key("ROOT")
+    root.value("v", hw.REG_BINARY, b"\7" * 100)
+    raw = bytearray(hw.hive(root))
+    at = raw.index(b"\7" * 100) - 4
+    for size, said in ((104, "a cell marked free"), (-107, "a size no cell has")):
+        struct.pack_into("<i", raw, at, size)
+        hive, _ = registry.open_hive(bytes(raw))
+        value, = registry.key_json(hive, "")["values"]
+        assert value["data"] == "07" * 100 and said in value["note"]
+    record = raw.index(b"vk")
+    struct.pack_into("<I", raw, record + 4, 0)
+    value, = registry.key_json(registry.open_hive(bytes(raw))[0], "")["values"]
+    assert value["data"] == "" and "its length is 0, but it names a data cell" in value["note"]
+
+
+def test_the_reg_command_says_what_a_line_leaves_out(monkeypatch, capsys):
+    root = hw.Key("ROOT")
+    root.value("", hw.REG_SZ, "the default").value("(Default)", hw.REG_SZ, "named so")
+    root.value("long", hw.REG_SZ, "x" * 500)                    # was cut at 400 characters with nothing said
+    root.values.append(("rest", 1, "shown\0hidden".encode(U16)))
+    _reg(monkeypatch, hw.hive(root), "")
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    assert lines[1].endswith("(Default) = the default")
+    assert lines[2].endswith("(Default) = named so  (a value of that name, not the key's default)")
+    assert lines[3].endswith("x ... (500 characters; --json has all)")
+    assert lines[4].endswith("rest = shown  (14 bytes follow the text; --json has the bytes)")
+
+
+def test_damaged_hives_never_raise_past_their_keys():
+    """Bytes changed at random: every hive gives its keys and notes, or one HiveError."""
+    rng, whole = random.Random(7), _family()
+    for _ in range(1500):
+        raw = bytearray(whole)
+        for _ in range(rng.choice([1, 1, 3, 20])):
+            at = rng.randrange(4096, len(raw))
+            raw[at:at + 4] = rng.choice([bytes(4), b"\xff" * 4, rng.randbytes(4), struct.pack("<i", -8)])
+        if rng.random() < 0.2:
+            del raw[rng.randrange(4096, len(raw)):]
+        try:
+            hive, _ = registry.open_hive(bytes(raw))
+        except registry.HiveError:
+            continue
+        for path in ("", "Alpha", "Beta", "Gamma"):
+            try:
+                registry.key_json(hive, path)
+                registry.values(registry.open_path(hive, path))
+            except KeyError:
+                pass
