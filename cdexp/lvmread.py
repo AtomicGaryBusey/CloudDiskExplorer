@@ -1,0 +1,571 @@
+"""LVM2 volume groups as Linux reads them: the metadata areas of the physical volumes, and every logical volume's
+bytes through the device-mapper targets it is made of.
+
+cdexp read LVM through ``dissect.volume.lvm`` until 2026-12-23. Compared with Linux 6.8 (tests/linuxvm/volumes.py) that
+gave wrong bytes with no word for striped volumes, thin volumes with holes and classic snapshots, dropped the whole
+group when one volume in it was a RAID, and took the first disk's metadata however old it was. This module follows
+LVM's lib/format_text (labels, metadata areas, their checksums) and the kernel's drivers/md (dm-stripe, dm-raid1,
+dm-raid, dm-snap-persistent, dm-thin-metadata, dm-cache-metadata, dm-writecache). The structures are named by those
+files' own names. RAID goes through cdexp.mdraid, as dm-raid goes through md.
+
+What cannot be read as Linux would read it raises LvmError with the reason; what the examiner should know of a volume
+that is read is put into the list `open` returns beside the stream.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import struct
+import zlib
+from bisect import bisect_right
+from functools import lru_cache
+from typing import TYPE_CHECKING
+
+from dissect.util.stream import AlignedStream, MappingStream, RangeStream
+
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
+SECTOR = 512
+MDA_MAGIC = b" LVM2 x[5A%r0N*>"
+MDA_HEADER = 512
+MAX_METADATA = 64 << 20         # a metadata area is 1 MiB unless someone asked for more
+MAX_BYTE = 1 << 62
+MAX_OPENS = 4096                # volumes opened for one volume: a forged group can name two in each, 24 deep
+MAX_DEPTH = 24                  # a volume made of volumes: Linux goes 5 or 6 deep (thin on cache on RAID on integrity)
+
+
+class LvmError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- the metadata text
+
+_TOKEN = re.compile(r'[\s,]+|#[^\n]*|(?P<string>"(?:[^"\\]|\\.)*")|(?P<number>-?\d+(?:\.\d+)?(?![\w.+-]))'
+                    r'|(?P<name>[\w.+/-]+)|(?P<mark>[{}\[\]=])', re.S)
+
+
+def parse_text(text: str) -> dict:
+    """LVM's configuration text (libdm/libdm-config.c) as nested dicts, lists, strings and numbers."""
+    root: dict = {}
+    stack, name, at = [root], None, 0
+    values: list | None = None          # an array being read
+    wants = False                       # after "="
+    while at < len(text) and text[at] != "\0":
+        token = _TOKEN.match(text, at)
+        if token is None:
+            raise LvmError(f"the metadata text is damaged at byte {at}")
+        at = token.end()
+        kind = token.lastgroup
+        if kind is None:
+            continue
+        word = token.group()
+        if kind == "mark" and word == "{" and name is not None and not wants:
+            child: dict = {}
+            stack[-1][name] = child
+            stack.append(child)
+            if len(stack) > 8:
+                raise LvmError("the metadata text is nested too deep")
+            name = None
+        elif kind == "mark" and word == "}" and name is None and len(stack) > 1:
+            stack.pop()
+        elif kind == "mark" and word == "=" and name is not None and not wants:
+            wants = True
+        elif kind == "mark" and word == "[" and wants and values is None:
+            values = []
+        elif kind == "mark" and word == "]" and values is not None:
+            stack[-1][name] = values
+            name, wants, values = None, False, None
+        elif kind != "mark" and wants:
+            value = re.sub(r"\\(.)", r"\1", word[1:-1], flags=re.S) if kind == "string" else \
+                (float(word) if "." in word else int(word)) if kind == "number" else word
+            if values is not None:
+                values.append(value)
+            else:
+                stack[-1][name] = value
+                name, wants = None, False
+        elif kind != "mark" and name is None:
+            name = word
+        else:
+            raise LvmError(f"the metadata text is damaged at byte {at}")
+    if len(stack) != 1 or name is not None:
+        raise LvmError("the metadata text ends in the middle")
+    return root
+
+
+def _crc(data: bytes) -> int:
+    """LVM's calc_crc: CRC-32 with a start value of its own and no final inversion."""
+    return zlib.crc32(data, 0xF597A6CF ^ 0xFFFFFFFF) ^ 0xFFFFFFFF
+
+
+# ---------------------------------------------------------------- physical volumes
+
+class Pv:
+    """A physical volume: its label, id and metadata areas. Raises LvmError when there is no label."""
+
+    def __init__(self, fh: BinaryIO, given: int = 1):
+        self.fh, self.given = fh, given
+        fh.seek(0)
+        head = fh.read(4 * SECTOR)
+        at = next((n * SECTOR for n in range(4) if head[n * SECTOR:n * SECTOR + 8] == b"LABELONE"), None)
+        if at is None or len(head) < 4 * SECTOR or head[at + 24:at + 32] != b"LVM2 001":
+            raise LvmError("no LVM physical volume label")
+        body = at + struct.unpack_from("<I", head, at + 20)[0]
+        raw = _read_at(fh, body, SECTOR)
+        self.id = raw[:32].decode("ascii", "replace")
+        locations, place = [], 40       # disk_locn lists, each ended by zeros: data areas, then metadata areas
+        for _ in range(2):
+            found = []
+            while place + 16 <= len(raw):
+                offset, size = struct.unpack_from("<QQ", raw, place)
+                place += 16
+                if not offset:
+                    break
+                found.append((offset, size))
+            locations.append(found)
+        self.text, self.problems = None, []     # the group's metadata here, and why an area was not read
+        self.group: dict | None = None
+        for offset, size in locations[1]:
+            try:
+                text = self._area(offset, size)
+                group = _group_of(text) if text is not None else None
+            except (LvmError, ValueError, struct.error, RecursionError) as exc:
+                self.problems.append(str(exc))
+                continue
+            if group and (self.group is None or group["seqno"] > self.group["seqno"]):
+                self.text, self.group = text, group
+        self.areas = len(locations[1])
+
+    def _area(self, offset: int, size: int) -> str | None:
+        """The text a metadata area points to; None when it holds none or is marked as ignored (it is then old)."""
+        head = _read_at(self.fh, offset, MDA_HEADER)
+        if len(head) < MDA_HEADER or head[4:20] != MDA_MAGIC or _crc(head[4:]) != struct.unpack_from("<I", head)[0]:
+            raise LvmError("a metadata area's header is damaged")
+        start, whole = struct.unpack_from("<QQ", head, 24)
+        at, length, checksum, flags = struct.unpack_from("<QQII", head, 40)
+        if not at or flags & 1:
+            return None
+        if start != offset or not MDA_HEADER <= at < whole or not 0 < length <= min(whole - MDA_HEADER, MAX_METADATA):
+            raise LvmError("a metadata area points outside itself")
+        first = min(length, whole - at)
+        data = _read_at(self.fh, offset + at, first)
+        if first < length:                          # a circular buffer: the rest begins after the header
+            data += _read_at(self.fh, offset + MDA_HEADER, length - first)
+        if _crc(data) != checksum:
+            raise LvmError("a metadata text does not match its checksum")
+        return data.decode("utf-8", "surrogateescape")
+
+
+def _group_of(text: str) -> dict:
+    """The volume group section of a metadata text, checked for what is used of it."""
+    found = [(name, section) for name, section in parse_text(text).items() if isinstance(section, dict)]
+    if len(found) != 1:
+        raise LvmError(f"the metadata names {len(found)} volume groups")
+    name, group = found[0]
+    if not isinstance(group.get("id"), str) or type(group.get("seqno")) is not int \
+            or type(group.get("extent_size")) is not int or group["extent_size"] <= 0:
+        raise LvmError("the metadata of the volume group is not complete")
+    group["name"] = name
+    for part in ("physical_volumes", "logical_volumes"):
+        if not isinstance(group.setdefault(part, {}), dict):
+            raise LvmError("the metadata of the volume group is not complete")
+    return group
+
+
+class Group:
+    """One volume group: the newest metadata any of its physical volumes holds, and the physical volumes at hand."""
+
+    def __init__(self, meta: dict, pvs: list[Pv]):
+        self.meta, self.name, self.id = meta, meta["name"], meta["id"]
+        self.extent = meta["extent_size"] * SECTOR
+        self.pvs, self.said = {}, []
+        for name, section in meta["physical_volumes"].items():
+            if not isinstance(section, dict):
+                continue
+            wanted = str(section.get("id", "")).replace("-", "")
+            here = [pv for pv in pvs if pv.id == wanted]
+            if len(here) > 1:
+                raise LvmError(f"two of the disks are the same physical volume {name} of {self.name}: name one")
+            if here:
+                self.pvs[name] = here[0]
+        self._opens = 0
+        self.lvs = {name: lv for name, lv in meta["logical_volumes"].items() if isinstance(lv, dict)}
+        # what is said about a volume by other volumes' segments: a classic snapshot is a segment of a hidden one
+        self.snapshots: dict[str, tuple[str, int]] = {}
+        self.merging: dict[str, tuple[str, int]] = {}
+        self.cached: dict[str, str] = {}
+        for name in self.lvs:
+            for segment in self.segments(name, quiet=True):
+                kind = _kind(segment)
+                if kind == "snapshot":
+                    chunk = segment.get("chunk_size")
+                    if "merging_store" in segment:
+                        self.merging[segment.get("origin")] = (segment["merging_store"], chunk)
+                    if "cow_store" in segment:
+                        self.snapshots[segment["cow_store"]] = (segment.get("origin"), chunk)
+                elif kind in ("cache", "writecache") and isinstance(segment.get("origin"), str):
+                    self.cached[segment["origin"]] = name
+        self._thin = lru_cache(16)(self._thin)
+
+    def segments(self, name: str, quiet: bool = False) -> list[dict]:
+        found = [part for part in self.lvs[name].values() if isinstance(part, dict)]
+        for segment in found:
+            if any(type(segment.get(key)) is not int or segment[key] < 0 for key in ("start_extent", "extent_count")):
+                if quiet:
+                    return []
+                raise LvmError(f"{name}: a segment without its place")
+        return sorted(found, key=lambda part: part["start_extent"])
+
+    def size(self, name: str) -> int:
+        return sum(segment["extent_count"] for segment in self.segments(name)) * self.extent
+
+    def visible(self, name: str) -> bool:
+        return "VISIBLE" in _list(self.lvs[name].get("status"))
+
+    def place(self, name: str) -> tuple[Pv, int] | None:
+        """(physical volume, byte in it) where a volume lies in one piece, when what is there is what Linux reads."""
+        if name in self.snapshots or name in self.merging:
+            return None
+        segments = self.segments(name)
+        if len(segments) != 1 or _kind(segments[0]) not in ("striped", "linear"):
+            return None
+        areas = _pairs(segments[0].get("stripes"))
+        if len(areas) != 1 or areas[0][0] not in self.pvs:
+            return None
+        return self.pvs[areas[0][0]], self._pv_byte(areas[0][0], areas[0][1])
+
+    def _pv_byte(self, name: str, extent: int) -> int:
+        start = self.meta["physical_volumes"][name].get("pe_start")
+        if type(start) is not int or start < 0:
+            raise LvmError(f"physical volume {name} does not say where its extents begin")
+        at = start * SECTOR + extent * self.extent
+        if at > MAX_BYTE:
+            raise LvmError(f"an extent far outside physical volume {name}")
+        return at
+
+    # -- opening
+
+    def open(self, name: str) -> tuple[BinaryIO, list[str]]:
+        """(the volume's bytes as Linux gives them, what there is to say about them)."""
+        said: list[str] = []
+        self._opens = 0
+        return self._open(name, 0, said), list(dict.fromkeys(said))
+
+    def _open(self, name: str, depth: int, said: list[str], raw: bool = False):
+        """`raw`: the volume's own extents, not the snapshot it stores or what is being merged into it."""
+        self._opens += 1
+        if depth > MAX_DEPTH or self._opens > MAX_OPENS:
+            raise LvmError("the volumes are made of each other without end")
+        if name not in self.lvs:
+            raise LvmError(f"logical volume not found: {name}")
+        if not raw and name in self.snapshots:
+            raise LvmError("a classic snapshot is not read")
+        if not raw and name in self.merging:
+            raise LvmError("a snapshot is being merged into it: this is not read")
+        stream, end = MappingStream(), 0
+        for segment in self.segments(name):
+            if segment["start_extent"] * self.extent != end:
+                raise LvmError(f"{name}: its segments do not follow each other")
+            size = segment["extent_count"] * self.extent
+            if size:
+                stream.add(end, size, self._segment(name, segment, size, depth + 1, said))
+            end += size
+        if end > MAX_BYTE:
+            raise LvmError(f"{name}: a size of {end} bytes")
+        return stream
+
+    def _area(self, area: tuple[str, int], size: int, depth: int, said: list[str]):
+        """`size` bytes from an extent of a physical or a logical volume."""
+        name, extent = area
+        if name in self.lvs:
+            return RangeStream(self._open(name, depth + 1, said), extent * self.extent, size)
+        if name not in self.pvs:
+            pv = self.meta["physical_volumes"].get(name)
+            if not isinstance(pv, dict):
+                raise LvmError(f"no physical volume {name} in the group")
+            raise LvmError(f"Physical volume not found: {name} (id={pv.get('id')}, device={pv.get('device')})")
+        return RangeStream(self.pvs[name].fh, self._pv_byte(name, extent), size)
+
+    def _segment(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
+        kind = _kind(segment)
+        if kind in ("striped", "linear"):
+            areas = _pairs(segment.get("stripes"))
+            if not areas or size % len(areas):
+                raise LvmError(f"{name}: a segment of {len(areas)} stripes")
+            opened = [self._area(area, size // len(areas), depth, said) for area in areas]
+            if len(opened) == 1:
+                return opened[0]
+            return StripeStream(opened, _positive(segment, "stripe_size") * SECTOR, size)
+        if kind == "mirror":
+            return self._mirror(name, segment, size, depth, said)
+        if kind == "thin":
+            return self._thin_volume(name, segment, size, depth, said)
+        if kind == "integrity":
+            if "meta_dev" not in segment:
+                raise LvmError("its integrity data lies among its own: this layout is not read")
+            return self._open(_text(segment, "origin"), depth, said)
+        if kind == "zero":
+            return AlignedZeros(size)
+        if kind == "thin-pool":
+            raise LvmError("a thin pool holds its volumes' data and is no volume itself")
+        if kind == "cache-pool":
+            raise LvmError("a cache pool is no volume itself")
+        raise LvmError(f"segments of type {kind!r} are not read")
+
+    def _mirror(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
+        """dm-raid1. A region not in step yet is read from, and written to, the first copy only (so while pvmove
+        moves a volume, its old place stays whole until the end)."""
+        areas = _pairs(segment.get("mirrors"))
+        moving = "extents_moved" in segment or name.startswith("pvmove")
+        problems = []
+        for n, area in enumerate(areas):
+            try:
+                opened = self._area(area, size, depth, said)
+            except LvmError as exc:
+                problems.append(str(exc))
+                if moving:
+                    break               # the new place holds whatever was there before, until the move has ended
+                continue
+            if n:
+                said.append(f"mirror {name}: read from copy {n + 1}, as the first is not here; parts of it may be "
+                            "older, if the mirror was not in step")
+            elif moving:
+                said.append("it was being moved to another disk (pvmove): read from its old place, as Linux does")
+            return opened
+        raise LvmError(problems[0] if problems else f"mirror {name} has no copies")
+
+    # -- thin
+
+    def _thin(self, pool: str) -> ThinPool:
+        said: list[str] = []
+        for segment in self.segments(pool):
+            if _kind(segment) == "thin-pool":
+                return ThinPool(self._open(_text(segment, "metadata"), 1, said),
+                                self._open(_text(segment, "pool"), 1, said), said)
+        raise LvmError(f"{pool} is no thin pool")
+
+    def _thin_volume(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
+        pool_name = _text(segment, "thin_pool")
+        if pool_name not in self.lvs:
+            raise LvmError(f"its thin pool {pool_name} is not in the group")
+        pool = self._thin(pool_name)
+        said += [what for what in pool.said if what not in said]
+        origin = segment.get("external_origin")
+        behind = None
+        if origin is not None:          # a read-only volume outside the pool shows through where nothing was written
+            behind = self._open(_text(segment, "external_origin"), depth, said)
+        if "merge" in segment:
+            said.append(f"the thin snapshot {segment['merge']} takes its place the next time it is activated: this is "
+                        "the volume before that")
+        return ThinStream(pool, _number(segment, "device_id"), size, behind)
+
+def _kind(segment: dict) -> str:
+    return str(segment.get("type", "")).split("+", 1)[0]
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _pairs(value) -> list[tuple[str, int]]:
+    """An area list, ["pv0", 0, "pv1", 12], as pairs."""
+    value = _list(value)
+    pairs = list(zip(value[::2], value[1::2], strict=False))
+    if len(value) % 2 or any(not isinstance(name, str) or type(extent) is not int or extent < 0
+                             for name, extent in pairs):
+        raise LvmError("a segment's list of places is damaged")
+    return pairs
+
+
+def _text(segment: dict, key: str) -> str:
+    if not isinstance(segment.get(key), str):
+        raise LvmError(f"a {_kind(segment)} segment without its {key}")
+    return segment[key]
+
+
+def _number(segment: dict, key: str, default: int | None = None) -> int:
+    value = segment.get(key, default)
+    if type(value) is not int or value < 0:
+        raise LvmError(f"a {_kind(segment)} segment without its {key}")
+    return value
+
+
+def _positive(segment: dict, key: str) -> int:
+    if not (value := _number(segment, key)):
+        raise LvmError(f"a {_kind(segment)} segment with a {key} of 0")
+    return value
+
+
+def groups_of(pvs: list[Pv]) -> tuple[list[Group], list[Pv]]:
+    """(the volume groups, the physical volumes that belong to none). Each group has the metadata with the highest
+    sequence number on any of its physical volumes: one that was away while the group changed holds an old copy, which
+    LVM does not use either. A physical volume with no metadata of its own is found by its id."""
+    newest: dict[str, Pv] = {}
+    for pv in pvs:
+        if pv.group is not None:
+            have = newest.get(pv.group["id"])
+            if have is None or pv.group["seqno"] > have.group["seqno"]:
+                newest[pv.group["id"]] = pv
+    groups, used = [], set()
+    for best in newest.values():
+        group = Group(best.group, pvs)
+        for pv in pvs:
+            behind = pv.group is not None and pv.group["id"] == group.id and best.group["seqno"] - pv.group["seqno"]
+            if behind:
+                group.said.append(f"disk {pv.given} holds metadata {behind} changes older than disk {best.given}'s: "
+                                  "the newer one is used")
+        groups.append(group)
+        used.update(id(pv) for pv in group.pvs.values())
+        used.update(id(pv) for pv in pvs if pv.group is not None and pv.group["id"] == group.id)
+    return groups, [pv for pv in pvs if id(pv) not in used]
+
+
+# ---------------------------------------------------------------- the targets
+
+class AlignedZeros(AlignedStream):
+    def _read(self, offset: int, length: int) -> bytes:
+        return bytes(length)
+
+
+def _read_at(fh, offset: int, length: int) -> bytes:
+    if offset > MAX_BYTE:
+        raise LvmError("a place far outside any disk")
+    fh.seek(offset)
+    return fh.read(length)
+
+
+class _BlockStream(AlignedStream):
+    """A stream whose blocks each come from one place: `_from` gives (stream, byte) for a block, None for zeros."""
+
+    block = SECTOR
+
+    def _from(self, number: int):
+        raise NotImplementedError
+
+    def _read(self, offset: int, length: int) -> bytes:
+        out = []
+        length = min(length, self.size - offset)
+        while length > 0:
+            number, within = divmod(offset, self.block)
+            wanted = min(length, self.block - within)
+            source = self._from(number)
+            piece = bytes(wanted) if source is None else _read_at(source[0], source[1] + within, wanted)
+            out.append(piece)
+            if len(piece) < wanted:
+                break                   # what it lies on ends here: no more to give
+            offset += wanted
+            length -= wanted
+        return b"".join(out)
+
+
+class StripeStream(_BlockStream):
+    """dm-stripe: chunks from each area in turn."""
+
+    def __init__(self, areas: list, chunk: int, size: int):
+        self.areas, self.block = areas, chunk
+        super().__init__(size)
+
+    def _from(self, number: int):
+        row, area = divmod(number, len(self.areas))
+        return self.areas[area], row * self.block
+
+
+# -- persistent-data (drivers/md/persistent-data): B-trees and arrays in 4 KiB metadata blocks
+
+class _Blocks:
+    """The metadata device of a thin pool or a cache: its blocks, checked, and lookups in its trees."""
+
+    SIZE = 4096
+
+    def __init__(self, fh):
+        self.fh = fh
+        self.block = lru_cache(4096)(self._block)
+        self.node = lru_cache(4096)(self._node)
+
+    def _block(self, number: int) -> bytes:
+        data = _read_at(self.fh, number * self.SIZE, self.SIZE)
+        if len(data) < self.SIZE:
+            raise LvmError(f"metadata block {number} lies outside the metadata")
+        return data
+
+    def _node(self, number: int) -> tuple[bool, tuple, bytes, int]:
+        """(leaf, keys, the values' bytes, size of one) of a B-tree node (btree_node, dm-btree-internal.h)."""
+        data = self.block(number)
+        _, flags, own, entries, most, size, _ = struct.unpack_from("<IIQIIII", data)
+        if own != number or flags not in (1, 2) or entries > most or 32 + most * (8 + size) > self.SIZE \
+                or flags == 1 and size != 8:
+            raise LvmError(f"metadata block {number} is no tree node")
+        keys = struct.unpack_from(f"<{entries}Q", data, 32)
+        return flags == 2, keys, data[32 + most * 8:32 + most * 8 + entries * size], size
+
+    def lookup(self, root: int, key: int) -> bytes | None:
+        for _ in range(16):
+            leaf, keys, values, size = self.node(root)
+            n = bisect_right(keys, key) - 1
+            if n < 0:
+                return None
+            value = values[n * size:(n + 1) * size]
+            if leaf:
+                return value if keys[n] == key else None
+            root = int.from_bytes(value, "little")
+        raise LvmError("a metadata tree is too deep")
+
+class ThinPool:
+    """A thin pool's metadata (thin_disk_superblock, dm-thin-metadata.c) and data."""
+
+    MAGIC = 27022010
+
+    def __init__(self, meta, data, said: list[str]):
+        self.data, self.said, self.blocks = data, said, _Blocks(meta)
+        head = self.blocks.block(0)
+        flags, magic = struct.unpack_from("<I", head, 4)[0], struct.unpack_from("<Q", head, 32)[0]
+        if magic != self.MAGIC:
+            raise LvmError("the thin pool's metadata has no superblock")
+        self.mapping, self.devices, sectors, meta_sectors = struct.unpack_from("<QQII", head, 320)
+        if not 128 <= sectors <= 1 << 21 or sectors % 128 or meta_sectors != 8:
+            raise LvmError(f"the thin pool has blocks of {sectors} sectors")
+        self.block = sectors * SECTOR
+        if flags & 1:
+            said.append("the thin pool's metadata is marked as needing a check: Linux gives it read-only")
+
+    def tree(self, device: int) -> int:
+        """The root of a device's mappings."""
+        if self.blocks.lookup(self.devices, device) is None:
+            raise LvmError(f"thin device {device} is not in the pool")
+        root = self.blocks.lookup(self.mapping, device)
+        if root is None:
+            raise LvmError(f"thin device {device} has no mappings in the pool")
+        return int.from_bytes(root[:8], "little")
+
+
+class ThinStream(_BlockStream):
+    """A thin volume: each block from the pool, or, where nothing was written, zeros or its external origin."""
+
+    def __init__(self, pool: ThinPool, device: int, size: int, behind=None):
+        self.pool, self.behind, self.block = pool, behind, pool.block
+        self.root = pool.tree(device)
+        super().__init__(size)
+
+    def _from(self, number: int):
+        value = self.pool.blocks.lookup(self.root, number)
+        if value is not None:           # a block number and, in the low 24 bits, a time
+            return self.pool.data, (int.from_bytes(value[:8], "little") >> 24) * self.block
+        if self.behind is not None and number * self.block < self.behind.size:
+            return _Padded(self.behind), number * self.block
+        return None
+
+
+class _Padded:
+    """A stream with zeros after its end (an external origin smaller than the volume over it)."""
+
+    def __init__(self, fh):
+        self.fh, self.at = fh, 0
+
+    def seek(self, at: int) -> None:
+        self.at = at
+
+    def read(self, length: int) -> bytes:
+        inside = max(0, min(length, self.fh.size - self.at))
+        data = _read_at(self.fh, self.at, inside) if inside else b""
+        return data + bytes(length - inside) if len(data) == inside else data

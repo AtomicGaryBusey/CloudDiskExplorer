@@ -1,4 +1,196 @@
 {
+ "lvm-small-cache": {
+  "disks": [
+   23068672
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/slow",
+    "sha256": "e41a081bfebf73b8e4bd9ca29af53ce1d33ba61e5d62916bc4e6315d23414179",
+    "size": 4194304
+   }
+  ]
+ },
+ "lvm-small-mda-none": {
+  "disks": [
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/one",
+    "sha256": "17af179a891676e9a00b309c97d273fe7b927a6480163a2cff18f31091e47fe7",
+    "size": 2097152
+   }
+  ]
+ },
+ "lvm-small-pvmove": {
+  "disks": [
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/one",
+    "sha256": "dfa5d83aa33c20bd260fd7c8a53c34d735e5e3abe1c67967cb79c93ac9009261",
+    "size": 4194304
+   }
+  ]
+ },
+ "lvm-small-raid1-stale": {
+  "disks": [
+   10485760,
+   10485760
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/r",
+    "sha256": "ad8c33af80ff6ca0c1a8378bdcdca6ca393700bfced5a92b01d694bb97f63a58",
+    "size": 2097152
+   }
+  ]
+ },
+ "lvm-small-raid5": {
+  "disks": [
+   10485760,
+   10485760,
+   10485760
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/plain",
+    "sha256": "fefe0d569cc03822c81aa57bc863ffaae1100d4d13879c434333472c949eb48e",
+    "size": 1048576
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/r",
+    "sha256": "0c0314b484257defc4d114cee8090de09e641d5addaa9b551b29c124f4156977",
+    "size": 2097152
+   }
+  ]
+ },
+ "lvm-small-snapshot": {
+  "disks": [
+   14680064
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/base",
+    "sha256": "734329ca4108803419b76a7aa77ddf6f9299f38d479b86a910f1adaf4e1ca3dd",
+    "size": 2097152
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/snap",
+    "sha256": "ab689bf17c16fcd7d05340421b9ed84dc2996b15622c76c916448f1c05d2d8a9",
+    "size": 2097152
+   }
+  ]
+ },
+ "lvm-small-stale-pv": {
+  "disks": [
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/keep",
+    "sha256": "a980f849040aa945fa6a622c984d0e8d9da5390e33e97eccb65ceebbea5ce706",
+    "size": 1048576
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/moved",
+    "sha256": "4c802a7b97c32be187b72f10fc177c48079113daa2906656b5d2c455d6c1c462",
+    "size": 2097152
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/tail",
+    "sha256": "d3b6fbeede5b97e8e0419a64d2e2c721d866288b9d76f9b44ee13c7a61a9eaf8",
+    "size": 1048576
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/new",
+    "sha256": "ac1faf3e6c432045b0a32cb6273fc471c01be28715933476dcecd08592790b48",
+    "size": 1048576
+   }
+  ]
+ },
+ "lvm-small-striped": {
+  "disks": [
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/str",
+    "sha256": "504ebc4551a8c9e82c184ea722b4fcf4070bb72da508b168c5aa8db3b049934b",
+    "size": 3145728
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/lin",
+    "sha256": "543d1da996dd89cdc892e7dbfc6a11c868ecd38612108e8423ee803c07b5e687",
+    "size": 1048576
+   }
+  ]
+ },
+ "lvm-small-thin": {
+  "disks": [
+   14680064
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/t",
+    "sha256": "bd49da2c4bbaa0e82c311bf7752087d4c8d06d3708b8e1203e05460475d45a5a",
+    "size": 4194304
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/s",
+    "sha256": "68dc62cb02be458658b45ab07fda0d41c0f9e549e0860e27a1739681ddb7218d",
+    "size": 4194304
+   }
+  ]
+ },
+ "lvm-small-thin-external": {
+  "disks": [
+   14680064
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/over",
+    "sha256": "f9bda443bb8586fca34f0bf0413e28bc2b94b8c5aab5ddf6efaa3912fe1ee6c5",
+    "size": 3145728
+   }
+  ]
+ },
+ "lvm-small-writecache": {
+  "disks": [
+   16777216
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/slow",
+    "sha256": "92ebd551b2c4090e8b5c2aa60eb56fdff86167246892a8954a04ce788f86580a",
+    "size": 2097152
+   }
+  ]
+ },
  "md-journal": {
   "disks": [
    12582912,

@@ -412,61 +412,65 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     every LV is surfaced, and `note` explains what it is: a user volume carries None; a thin/cache pool's own
     backing LV is labelled (identified ONLY by a thin-pool/cache-pool segment naming it — never a stray `pool`/
     `data` field on an ordinary segment, which an attacker could add to point at a victim LV); any other non-visible
-    LV is labelled "hidden LV"; an LV dissect cannot open (a thin-pool container) is listed with fh None and why.
+    LV is labelled "hidden LV"; an LV that cannot be read (a thin-pool container, a type cdexp does not read) is
+    listed with fh None and why. So is a physical volume whose metadata cannot be read, or that has none.
 
-    A linear LV in one segment on this PV is contiguous on disk, so it gets an absolute offset and the prefetch
-    planners can work on it. Anything else (striped, multi-segment, multi-PV, thin) is read through dissect's stream.
+    An LV in one piece on this PV gets an absolute offset, and the prefetch planners can work on it. Anything else
+    (striped, multi-segment, multi-PV, thin, RAID, a snapshot) is read through `lvmread`'s streams.
     """
-    from dissect.volume.lvm import LVM2
+    from .lvmread import LvmError, Pv, groups_of
 
-    pv_fh.seek(0)
-    vg = LVM2([pv_fh]).volume_group
-    sector = 512
-    pvs = vg.physical_volumes
+    try:
+        pv = Pv(pv_fh)
+    except LvmError:
+        return                              # no LVM label
+    groups, alone = groups_of([pv])
+    if alone:
+        yield (f"lvm:{pv.id}", None, 0, None,
+               f"a physical volume whose metadata cannot be read: {'; '.join(pv.problems)}" if pv.problems else
+               "a physical volume with no metadata of its own; if its volume group is on other disks, open it with "
+               "vg:DISK1+DISK2" if not pv.areas else "a physical volume that belongs to no volume group")
+        return
+    vg, = groups
     # Pool-backing claims, taken ONLY from a thin-pool/cache-pool segment that names an LV (never a stray
     # `pool`/`data` field on an ordinary segment). Each is (role, pool_lv_name) so _lvm_lv_note can check the LV is
     # named exactly as that pool names its backing, and can see a double claim. Used to LABEL LVs, never to hide
     # them — a forged reference can only mislabel.
     claims = {}
-    for pool_name, lv in vg.logical_volumes.items():
-        for segment in lv.segments:
-            kind = getattr(segment, "type", None)
+    for pool_name in vg.lvs:
+        for segment in vg.segments(pool_name, quiet=True):
+            kind = segment.get("type")
             if kind == "thin-pool":
                 pairs = (("metadata", "thin-pool metadata backing"), ("pool", "thin-pool data backing"))
             elif kind == "cache-pool":
                 pairs = (("metadata", "cache-pool metadata backing"), ("data", "cache-pool data backing"))
             else:
                 continue
-            for attr, role in pairs:
-                ref = getattr(segment, attr, None)
+            for key, role in pairs:
+                ref = segment.get(key)
                 if isinstance(ref, str):
                     claims.setdefault(ref, []).append((role, pool_name))
-    for name, lv in vg.logical_volumes.items():
-        visible = getattr(lv, "is_visible", True)
-        note = _lvm_lv_note(name, visible, claims.get(name, []))
+    for name in vg.lvs:
+        note = _lvm_lv_note(name, vg.visible(name), claims.get(name, []))
+        label = f"lvm:{vg.name}/{name}"
         try:
-            fh = lv.open()
-        except Exception as exc:
-            # An LV dissect cannot open for reading: the thin-pool container (its thin volumes and backing LVs are
-            # listed in their own right), or an LV whose extents are on a PV not fed here. List it anyway, so
-            # nothing is silently dropped, with the reason and no readable file.
-            reason = (str(exc).split(",", 1)[0] or type(exc).__name__)[:80]
+            fh, said = vg.open(name)
+            offset = vg.place(name)
+        except LvmError as exc:
+            # The thin-pool container (its thin volumes and backing LVs are listed in their own right), an LV whose
+            # extents are on a PV not fed here, or one that cannot be read as Linux would. Listed anyway, so nothing
+            # is silently dropped, with the reason and no readable file.
+            reason = str(exc)
+            if "Physical volume not found" in reason:
+                reason = reason.split(",", 1)[0]
             detail = f"not independently readable ({reason})"
-            if "Physical volume not found" in str(exc):
+            if "Physical volume not found" in reason:
                 # the LV spans PVs on disks not fed here; point at the multi-PV source that gathers them
                 detail += f"; part of a multi-PV volume group — open with vg:DISK1+DISK2#{vg.name}/{name}"
-            yield f"lvm:{vg.name}/{name}", None, 0, None, f"{note}; {detail}" if note else detail
+            yield label, None, 0, None, f"{note}; {detail}" if note else detail
             continue
-        size = getattr(fh, "size", 0) or 0
-        offset = None
-        if len(lv.segments) == 1 and len(pvs) == 1:
-            segment = lv.segments[0]
-            if segment.type == "striped" and segment.stripe_count == 1 and len(segment.stripes) == 1:
-                pv_name, pv_extent = segment.stripes[0]
-                pv = pvs.get(pv_name)
-                if pv is not None:
-                    offset = pv_offset + (pv.pe_start + pv_extent * vg.extent_size) * sector
-        yield f"lvm:{vg.name}/{name}", offset, size, fh, note
+        note = "; ".join([*([note] if note else []), *said]) or None
+        yield label, None if offset is None else pv_offset + offset[1], fh.size, fh, note
 
 
 def sector_size(disk) -> int:

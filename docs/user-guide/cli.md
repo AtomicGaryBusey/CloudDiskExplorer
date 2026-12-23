@@ -425,10 +425,18 @@ treated as LUKS if a volume of at most 2 GiB on the same disk (ext or FAT) conta
 `/luks/osluksheader`. `info` shows such a volume as `luks, header LABEL:/luks/osluksheader`. ADE
 **data disks** use ordinary LUKS volumes with the header in place.
 
-LVM support covers volume groups on a single physical volume. A linear logical volume in one
-segment gets an absolute disk offset, so the metadata prefetch described in
-[The index](#the-index) works for it. Other layouts (striped, several segments, several physical
-volumes) are read through `dissect.volume` without the prefetch.
+A logical volume in one piece gets an absolute disk offset, so the metadata prefetch described in
+[The index](#the-index) works for it. The others are read without the prefetch: striped ones, those in several
+segments, thin volumes and their snapshots, classic snapshots, mirrors, RAID volumes (every type `lvcreate` makes), and
+volumes behind a cache or a write cache, whose newer blocks are read from it. Each is read as Linux would read it; what
+that needs saying of (an image of a RAID that is stale and left out, a volume caught in a `pvmove`) is in its
+description. A volume that cannot be read (VDO, a snapshot whose store ran out, a physical volume that is not on this
+disk) is listed with the reason.
+
+A volume group on several disks or partitions is opened by naming them, in any order: `vg:DISK1+DISK2#VG/LV`. The
+newest metadata on any of them counts, as in Linux: a disk that was away while the group was changed holds an old copy.
+Two different groups can have the same name (two installations, a system made anew on another disk): then the name is
+refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`.
 
 #### Volume Shadow Copies
 
