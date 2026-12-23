@@ -575,3 +575,15 @@ def test_xfs_log_names_from_before_the_inodes_first_copy(analysis, monkeypatch):
     assert set(numbers) <= seen
     assert found["/later0"] == "/later0 | /d/a longer name 12" + FREED
     assert found["/a longer name 20"] == "/d/a longer name 20"
+
+    # only the freeing of the number's last file is left of its inode: "a longer name 15" was the first one's
+    gone = next(r["inode"] for r in rows if r["names"] == "/d/a longer name 15" and r["mode"] != "0")
+    last = [r["generation"] for r in rows if r["inode"] == gone and r["mode"] == "0"][-1]
+
+    def freed(regions, order, geo):
+        copy = real_item(regions, order, geo)
+        return None if copy and copy["inode"] == gone and (copy["mode"] or copy["generation"] != last) else copy
+    monkeypatch.setattr(L, "inode_item", freed)
+    left, _ = analysis("xfs-log", "xfs-log")
+    said = {r["names"] for r in left if r["item"] == "inode" and r["inode"] == gone}
+    assert said and all("/d/a longer name 15" + FREED in n for n in said)

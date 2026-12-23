@@ -373,7 +373,7 @@ def run_xfs_log(session, opts, log) -> Result:
     # generation and type; a freed copy's generation less one (XFS adds one when it frees an inode, and keeps the
     # number when it gives the inode to a new file) and type 0, so each is the generation of the file it was
     copies: dict = {}
-    created: dict = {}          # inode -> when the file of its first copy was made (v5), if that is a used one
+    created: dict = {}          # inode -> when the file of its first copy was made (v5: a freed copy keeps it)
     changed: dict = {}          # (transaction ordinal, folder's inode) -> when the folder was changed, as of then
     low_inodes: dict = {}       # low 32 bits -> inode numbers over 32 bits seen (a freed entry keeps the low ones)
     owners: dict = {}           # daddr -> directory inode, from any copy whose header was logged
@@ -385,8 +385,7 @@ def run_xfs_log(session, opts, log) -> Result:
         if kind == "inode":
             seen = copies.get(found["inode"])
             if seen is None:
-                if found["mode"]:
-                    created[found["inode"]] = found["created"]
+                created[found["inode"]] = found["created"]
                 seen = copies[found["inode"]] = (array.array("q"), array.array("q"), array.array("Q"),
                                                  array.array("I"))
             seen[0].append(i), seen[1].append(t_index)
@@ -470,9 +469,8 @@ def run_xfs_log(session, opts, log) -> Result:
                     add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, other))
                 continue
             # A live entry from before the inode's first copy in the log: it is that copy's file's if the file was
-            # made by the time the folder was last changed then (v5), or if the copy is of its being freed. Else the
-            # number can have been another file's.
-            if k is not None and copies[target][3][k] and copies[target][0][k] > i and copies[target][1][k] != t_index and not (
+            # made by the time the folder was last changed then (v5). Else the number can have been another file's.
+            if k is not None and copies[target][0][k] > i and copies[target][1][k] != t_index and not (
                     created.get(target) is not None and created[target] <= changed.get((t_index, owner), -1 << 70)):
                 add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, None))
                 continue
