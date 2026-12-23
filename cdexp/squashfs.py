@@ -30,7 +30,7 @@ from dissect.squashfs.c_squashfs import c_squashfs
 from dissect.squashfs.exceptions import Error as _DissectSquashError
 
 from .names import escape_component
-from . import zstdframe
+from . import lzodata, zstdframe
 
 ZSTD_COMPRESSION = 6
 
@@ -42,8 +42,18 @@ class _Zstd:
         return zstdframe.decompress(data, expected)
 
 
+class _Lzo:
+    """The same over cdexp's LZO wrapper (lzodata): damaged data is an error of that file. dissect.squashfs takes
+    dissect.util's Python decoder, which gave wrong bytes for some damaged blocks the native one refuses."""
+
+    def decompress(self, data: bytes, expected: int) -> bytes:
+        return lzodata.decompress(data, expected)
+
+
 def _with_zstd(initialize):
     def initialize_or_zstd(id: int, options):
+        if id == c_squashfs.LZO_COMPRESSION:
+            return _Lzo()
         try:
             return initialize(id, options)
         except ValueError:          # "Compression ID 6 requested but module ... is not available"
@@ -56,7 +66,8 @@ def _with_zstd(initialize):
 
 def _install_zstd() -> None:
     """dissect.squashfs looks its decompressor up through `compression.initialize` as each image opens: a fallback
-    for the one it cannot serve on Python 3.13 (found 2026-12-03: every Zstandard SquashFS image was not read)."""
+    for the one it cannot serve on Python 3.13 (found 2026-12-03: every Zstandard SquashFS image was not read), and
+    cdexp's own for LZO."""
     from dissect.squashfs import compression
 
     if not getattr(compression.initialize, "cdexp", False):
