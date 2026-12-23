@@ -221,3 +221,45 @@ def test_a_cache_that_cannot_be_written_is_not_a_missing_segment(served, monkeyp
     monkeypatch.setattr(blob, "PageStore", full)
     with pytest.raises(parts.ProbeFailed, match=r"whether x.E09 exists could not be checked, .*No space left"):
         parts._exists(url, cache)
+
+
+def test_a_remote_disk_and_an_image_inside_it_read_in_one_process(tmp_path, range_server, monkeypatch):
+    """The way this happened in practice: one process with a remote disk open and, beside it, an image inside that disk
+    (two readers of one source, one cache). Read by turns, each just after the other's last page, as a diff of the
+    outer disk and an analysis of the inner one do; then every page the cache holds is compared with the source, by
+    a reader that opens it later. The old store blanked pages here on macOS."""
+    import io
+    import random
+    import tarfile
+
+    from cdexp import cli
+
+    contents = random.Random(1).randbytes(96 * P)               # no page of zeros in it
+    source = tmp_path / "outer.tar"
+    with tarfile.open(source, "w", format=tarfile.USTAR_FORMAT) as tar:
+        for name in ("first.bin", "inner.img"):
+            member = tarfile.TarInfo(name)
+            member.size = len(contents)
+            tar.addfile(member, io.BytesIO(contents))
+    whole = source.read_bytes()
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    url = range_server(source)
+    outer, inner = cli.open_any(url), cli.open_any(f"inner:{url}#/inner.img")
+    at = whole.index(contents[:64], len(contents))              # where inner.img starts in the source
+    try:
+        for k in range(4, 90, 6):
+            for reader, base in ((outer, at), (inner, 0)):
+                reader.seek(base + k * P)
+                assert reader.read(100) == contents[k * P:k * P + 100]
+                k += 3
+    finally:
+        inner.close()
+        outer.close()
+    (folder,) = {p.parent for p in (tmp_path / "cache").rglob("chunks.bin")}
+    store = PageStore(folder, len(whole), P)
+    try:
+        held = [k for k in range(store.count) if store.has(k)]
+        wrong = [k for k in held if store.get(k, min(P, len(whole) - k * P)) != whole[k * P:(k + 1) * P]]
+    finally:
+        store.close()
+    assert len(held) >= 30 and wrong == []
