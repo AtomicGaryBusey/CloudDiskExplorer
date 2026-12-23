@@ -34,8 +34,8 @@
 - **Fixed:** `diff --deleted --hash` ended with "'NoneType' object is not iterable" where a file made after A and moved
   before B had an unreadable old entry, if another file had only its accessed time changed or `--under` was given. No
   rows were given.
-- **Fixed:** `diff --under PATH` could say "nothing at or inside that path on either side" of a path that is there, when a
-  file under it had only its accessed time changed. The rows were right; the note was not.
+- **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
+  "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
 ### Two cdexp processes saving a setting at once (2026-12-22)
 
