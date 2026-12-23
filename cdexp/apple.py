@@ -780,6 +780,12 @@ def unlock_apfs(volume, password: str) -> None:
         raise ApfsWrongPassword("the password does not unlock this APFS volume") from None
 
 
+def _apfs_ns(value: int) -> int:
+    """An APFS time as macOS reads it: Apple's specification calls it unsigned, but macOS writes a time before 1970 as
+    a negative number (read as unsigned, 1969 was shown as 2554)."""
+    return value - (1 << 64) if value >> 63 else value
+
+
 class ApfsFS:
     fs_type = "apfs"
 
@@ -932,11 +938,12 @@ class ApfsFS:
                         # The inode's own nanoseconds (dissect's datetimes keep microseconds, and a float lost more)
                         times = node.inode
                         entry = Entry(child, name, kind, 0 if kind == "dir" else self._size(node, xattrs), de.file_id,
-                                      btime=times.create_time, mtime=times.mod_time, ctime=times.change_time,
-                                      atime=times.access_time, attributes=mode)
+                                      btime=_apfs_ns(times.create_time), mtime=_apfs_ns(times.mod_time),
+                                      ctime=_apfs_ns(times.change_time), atime=_apfs_ns(times.access_time),
+                                      attributes=mode)
                         # When the name was put in this folder (the directory record's date_added): created, copied
                         # or moved here. No API sets it, so it keeps the real time when the four above are forged.
-                        entry.added = de.value.date_added or None
+                        entry.added = _apfs_ns(de.value.date_added) or None
                     except Exception as exc:
                         _note(self.problems, f"unreadable entry in {path}: {exc}")
                         continue

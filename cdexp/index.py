@@ -85,8 +85,8 @@ JFFS2_READER = "3"                      # 2: extended attributes; 3: NAND dumps,
 # deleted, QNX4's entries not in use) listed, with their notes.
 QNX_READER = "1"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
-# when each name was put in its folder.
-APPLE_READER = "1"
+# when each name was put in its folder; 2: APFS times before 1970.
+APPLE_READER = "2"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
 UNIX_READER = "2"
@@ -209,7 +209,7 @@ class Index:
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
         if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
-            return False   # an earlier reader left out Finder information: built again (HFS+ and APFS volumes only)
+            return False   # an earlier reader left out Finder information, or read 1969 as 2554: built again (HFS+ and APFS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
