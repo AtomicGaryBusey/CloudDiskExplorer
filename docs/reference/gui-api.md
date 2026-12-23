@@ -1013,7 +1013,11 @@ On a macOS volume with no Windows `found` is empty: macOS keeps no registry of t
 - `devices`: `{"key", "class", "type", "vendor", "product", "revision", "serial", "serial_from_device",
   "friendly_name", "parent_id_prefix", "vid", "pid", "key_written", "installed", "first_installed", "last_arrival",
   "last_removal", "setupapi_first_install_local"}` (times ns since 1970 UTC, or `null`; the setupapi time is local,
-  `"2015-03-24 09:58:32.859"`).
+  `"2015-03-24 09:58:32.859"`). Where the log read is Windows XP's `setupapi.log`
+  ([what is and is not read](../user-guide/cli.md#usb); never checked against a real XP log), each device also has
+  `setupapi_log` (`"setupapi.log"`), `setupapi_unfinished_local` and `setupapi_unfinished` (`"error line"`,
+  `"no success line"` or `null`), its times have no fraction, and `setupapi_first_install_local` is the first
+  install the log both still holds and says finished.
 - `mounted`: `{"name", "drive_letter", "volume_guid", "kind": "mbr" | "gpt" | "device" | "unknown", "disk_signature",
   "partition_offset", "partition_guid", "device", "serial", "device_key"}` (fields as the kind gives them).
 - `volume_names`: `{"key", "label", "volume_serial", "device_serial", "written", "paired_by", "candidates",

@@ -1,4 +1,4 @@
-"""USB storage devices a Windows installation saw, from its registry and setupapi.dev.log.
+"""USB storage devices a Windows installation saw, from its registry and SetupAPI log.
 
 - Devices: SYSTEM's `Enum\\USBSTOR\\<class>\\<instance>` (vendor, product and revision from the class key, the
   serial from the instance: one whose second character is `&` is Windows' own, not the device's), FriendlyName,
@@ -14,6 +14,18 @@
   the key's last-written time.
 - setupapi.dev.log: the first `Device Install` section of each USBSTOR instance, its start time in the machine's
   local time (no zone).
+- setupapi.log (Windows XP, read where there is no setupapi.dev.log): written from the format Microsoft documents
+  (learn.microsoft.com/windows-hardware/drivers/install/interpreting-a-sample-setupapi-log-file, whose XP sample has
+  the header and a `#I121` line, for a device that is not USB storage) and NOT CHECKED AGAINST A REAL XP LOG, only
+  against samples made up from it. A section opens
+  `[2004/08/19 22:35:04 672.4 Driver Install]` (local time, process and instance) and holds `#`-prefixed lines. A
+  section's time is given to a device only when a line in it names the instance:
+  `#I121 Device install of "USBSTOR\\..." finished successfully.` (a finished install: the first is
+  `setupapi_first_install_local`), or `Doing full install of "..."` / `Doing copy-only install of "..."` with no such
+  line in the section (not shown to have finished: `setupapi_unfinished_local`, given when it comes before the first
+  finished one). Hardware IDs (`#-019`) name a model, not a device, and are not matched; nor are messages in another
+  language. XP can cap or trim the log, so "first" is the first this log still holds. ANSI (read as Latin-1: what
+  is matched is ASCII) or UTF-16.
 - Portable devices: SOFTWARE's `Windows Portable Devices\\Devices` subkeys, each a volume or device Windows showed
   in Explorer under a name: the key names the device (`..._??_USBSTOR#DISK&VEN_...#SERIAL&0#{...}` for a volume,
   `USB#VID_xxxx&PID_yyyy#SERIAL` for a phone or camera over MTP, which has no USBSTOR key) and FriendlyName is the
@@ -34,6 +46,8 @@ on NIST CFReDS's Data Leakage PC (Windows 7). Every value names its key, for `cd
 
 from __future__ import annotations
 
+import datetime
+import io
 import re
 import struct
 
@@ -44,12 +58,23 @@ DEVICE_TIMES = {0x64: "installed", 0x65: "first_installed", 0x66: "last_arrival"
 MAX_DEVICES = 10_000
 MAX_VALUES = 10_000
 PAIR_SECONDS = 5                 # a volume's EMDMgmt write this close to a device's install, arrival or a mount
-MAX_SETUPAPI = 64 << 20          # bytes of setupapi.dev.log read
+MAX_SETUPAPI = 64 << 20          # bytes of setupapi.dev.log or setupapi.log read
 MAX_SETUPAPI_LINE = 4096         # a section header longer than this is not one
 FILETIME_EPOCH = 116_444_736_000_000_000
 # One line each (a crafted log cannot make them search across lines): a Device Install header, then its start
 SETUPAPI_HEADER = re.compile(r">>>[ \t]+\[Device Install[^\]\r\n]*-[ \t]*(USBSTOR\\[^\]\r\n]+)\]", re.IGNORECASE)
 SETUPAPI_START = re.compile(r">>>[ \t]+Section start (\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)?)")
+# Windows XP's setupapi.log, one line each again. No pattern repeats a repetition, and no long line is matched.
+XP_HEADER = re.compile(r"\[(\d{4})/(\d\d)/(\d\d) (\d\d):(\d\d):(\d\d) \d{1,10}\.\d{1,10} [^\]\r\n]*\]", re.ASCII)
+XP_STARTED = re.compile(r'#[-A-Z]\d{3}[ \t]+Doing (?:full|copy-only) install of "(USBSTOR\\[^"]+)"',
+                        re.IGNORECASE | re.ASCII)
+XP_FINISHED = re.compile(r'#I121[ \t]+Device install of "(USBSTOR\\[^"]+)" finished successfully\.',
+                         re.IGNORECASE | re.ASCII)
+XP_ERROR = re.compile(r"#E\d{3}[ \t]", re.ASCII)
+XP_NOTE = ("setupapi.log is Windows XP's: it is read from the documented format, which was not checked against a real "
+           "XP log; its times are the machine's local time, with no zone; XP can cap or trim the log, so a first "
+           "install is the first this log still holds. A device with no time here may still have been installed: "
+           "only a section that names its instance is used")
 DRIVE_LETTER = re.compile(r"^[A-Za-z]:$")
 
 
@@ -434,8 +459,69 @@ def setupapi_first(text: str) -> dict[str, str]:
     return found
 
 
-def summary(system, software, users, setupapi: str | None) -> dict:
-    """Everything above for one installation; `users`: [(user, NTUSER hive)]."""
+def setupapi_xp_text(data: bytes) -> str:
+    """Windows XP's setupapi.log as text: UTF-16 by its byte order mark, or by every other byte of its start being 0;
+    else ANSI in a code page not known here, read as Latin-1 (every byte decodes, and what is matched is ASCII)."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", "replace")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", "replace")
+    head = data[:64]
+    if len(head) >= 4 and not any(head[1::2]) and all(head[0::2]):
+        return data.decode("utf-16-le", "replace")
+    return data.decode("latin-1")
+
+
+def setupapi_xp(text: str, wanted: set[str]) -> dict[str, dict]:
+    """{instance path (upper case): {"finished": time or None, "unfinished": time or None, "outcome": str or None}}
+    from Windows XP's setupapi.log, for the instance paths in `wanted`. `finished`: the start of the first section
+    that says its install finished. `unfinished`: of the first section before that one that names an install of it
+    and does not say it finished, with `outcome` "error line" (the section has an `#E` line) or "no success line".
+    "First" is by the log's order, as for setupapi.dev.log."""
+    found: dict[str, dict] = {}
+    began = None                      # the open section's time; None outside a section with a readable header
+    named: dict[str, bool] = {}       # the wanted instances the open section names: whether it says they finished
+    errors = False
+
+    def close():
+        for path, finished in named.items():
+            entry = found.setdefault(path, {"finished": None, "unfinished": None, "outcome": None})
+            if entry["finished"] is not None:
+                continue
+            if finished:
+                entry["finished"] = began
+            elif entry["unfinished"] is None:
+                entry["unfinished"] = began
+                entry["outcome"] = "error line" if errors else "no success line"
+
+    for line in io.StringIO(text, newline="\n"):
+        if line.startswith("["):      # any such line ends a section, so a damaged header lends its lines no time
+            close()
+            began, errors = None, False
+            named.clear()
+            header = XP_HEADER.match(line) if len(line) <= MAX_SETUPAPI_LINE else None
+            if header:
+                try:
+                    began = str(datetime.datetime(*map(int, header.groups())))
+                except ValueError:    # no such date or time
+                    pass
+            continue
+        if began is None or not line.startswith("#") or len(line) > MAX_SETUPAPI_LINE:
+            continue
+        errors = errors or XP_ERROR.match(line) is not None
+        finished = XP_FINISHED.match(line)
+        match = finished or XP_STARTED.match(line)
+        if match:
+            path = match.group(1).upper()
+            if path in wanted:
+                named[path] = named.get(path, False) or finished is not None
+    close()
+    return found
+
+
+def summary(system, software, users, setupapi: str | None, setupapi_log: str = "setupapi.dev.log") -> dict:
+    """Everything above for one installation; `users`: [(user, NTUSER hive)]; `setupapi`: the text of the SetupAPI
+    log `setupapi_log` names ("setupapi.log" is Windows XP's), or None."""
     try:
         current = int(winsys._values(registry.open_path(system, "Select"))["Current"])
     except Exception:
@@ -443,10 +529,20 @@ def summary(system, software, users, setupapi: str | None) -> dict:
     control_set = f"ControlSet{current:03}"
     found_devices, notes = devices(system, control_set)
     if setupapi is not None:
-        first = setupapi_first(setupapi)
-        for device in found_devices:
-            path = "USBSTOR\\" + device["key"].split("\\USBSTOR\\", 1)[1]
-            device["setupapi_first_install_local"] = first.get(path.upper())
+        paths = [("USBSTOR\\" + d["key"].split("\\USBSTOR\\", 1)[1]).upper() for d in found_devices]
+        if setupapi_log == "setupapi.log":
+            xp = setupapi_xp(setupapi, set(paths))
+            for device, path in zip(found_devices, paths):
+                entry = xp.get(path, {})
+                device["setupapi_first_install_local"] = entry.get("finished")
+                device["setupapi_log"] = setupapi_log
+                device["setupapi_unfinished_local"] = entry.get("unfinished")
+                device["setupapi_unfinished"] = entry.get("outcome")
+            notes.append(XP_NOTE)
+        else:
+            first = setupapi_first(setupapi)
+            for device, path in zip(found_devices, paths):
+                device["setupapi_first_install_local"] = first.get(path)
     mounted = mounted_devices(system)
     for entry in mounted:
         if entry.get("serial"):
@@ -470,7 +566,7 @@ def summary(system, software, users, setupapi: str | None) -> dict:
             mounts.append(point)
     if any(d["last_arrival"] is None for d in found_devices):
         notes.append("Windows 7 and earlier keep no last arrival or removal times with the device (0066, 0067); "
-                     "the USBSTOR key's last write, the MountPoints2 keys and setupapi.dev.log bound them")
+                     f"the USBSTOR key's last write, the MountPoints2 keys and {setupapi_log} bound them")
     if any(m["kind"] == "mbr" for m in mounted):
         notes.append("a volume Windows records by MBR disk signature and partition offset is matched to its device "
                      "by the signature in the device's own first sector (bytes 440 to 443)")

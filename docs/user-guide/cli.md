@@ -1978,7 +1978,8 @@ Windows 8 and later last arrival (0066) and last removal (0067). `MountedDevices
 an MBR disk signature with the partition's byte offset, or a GPT partition GUID. From SOFTWARE, the volume labels and
 serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes (and shares) their Explorer mounted
 (`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
-`Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time.
+`Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time; where
+there is none, Windows XP's `Windows/setupapi.log` (below).
 From SOFTWARE's `Windows Portable Devices\Devices`, the names Windows showed: a volume's label with its device's
 serial, and a phone or camera over MTP (which has no USBSTOR key) with its USB IDs, name and times from `Enum\USB`.
 
@@ -1994,6 +1995,16 @@ no MountPoints2 key within 5 seconds (or several), or MountedDevices naming no d
 A label more than one volume serial number has is flagged (`label_shared_with`, and a note): two volumes, or one
 formatted again with its label (a new serial); on the Data Leakage PC, "IAMAN $_@" is 9E6A-5B82, then B4D8-5399.
 
+Windows XP's `setupapi.log` is read from its documented format and **has not been checked against a real XP log**: it
+was tested only on samples written from that format (the one XP image at hand lists no USB storage device). A time is
+taken only from a section (`[2004/08/19 22:35:04 672.4 Driver Install]`) that itself names the device instance.
+`setupapi_first_install_local` is the start of the first section saying its install finished successfully. Where an
+earlier section, or the only one, names an install of the device and does not say it finished,
+`setupapi_unfinished_local` is its start and `setupapi_unfinished` says `error line` (the section has an `#E` line,
+which need not be about this device) or `no success line`. Times are local, with no zone. XP can cap or trim the log,
+so "first" means the first the log still holds, and a device with no time may still have been installed. Sections
+that give only hardware IDs, and messages in a language other than English, are not matched.
+
 A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
 4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
@@ -2008,7 +2019,8 @@ In `--json` (and the API's `found`), a finding has `artifact` (the SYSTEM hive),
 `setupapi`, `control_set`, `devices`, `mounted`, `volume_names`, `portable_devices`, `mount_points` and `notes`.
 Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vid`, `pid`, `serial`,
 `serial_from_device`, `friendly_name`, `installed`, `first_installed`, `last_arrival`, `last_removal`,
-`setupapi_first_install_local`. Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
+`setupapi_first_install_local`, and where the log read is XP's also `setupapi_log` (`setupapi.log`),
+`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path). Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
 `disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `device_key` (the device of that serial),
 `volume_guid` and `drive_letter`. Each volume name: `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
 `paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,

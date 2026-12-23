@@ -4368,7 +4368,12 @@ def usb_lines(finding: dict) -> list[str]:
             if d[field] is not None:
                 lines.append(f"    {label + ':':<17}{_time(d[field])}")
         if d["setupapi_first_install_local"]:
-            lines.append(f"    setupapi:        {d['setupapi_first_install_local']} (local time, first install)")
+            what = ("first finished install setupapi.log still holds" if d.get("setupapi_log") == "setupapi.log"
+                    else "first install")
+            lines.append(f"    setupapi:        {d['setupapi_first_install_local']} (local time, {what})")
+        if d.get("setupapi_unfinished_local"):
+            lines.append(f"    setupapi:        {d['setupapi_unfinished_local']} (local time, an install of it in "
+                         f"setupapi.log not shown to have finished: {d['setupapi_unfinished']})")
         lines.append(f"    key:             {_printable(d['key'])} (written {_time(d['key_written'])})")
     for m in finding["mounted"]:
         what = {"mbr": lambda: f"MBR disk signature {m['disk_signature']}, partition at byte {m['partition_offset']}",
