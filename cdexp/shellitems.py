@@ -742,6 +742,8 @@ class ZIP_CONTENT(SHITEM):
 
 
 class UNKNOWN_0x74(SHITEM):
+    """A folder or file in the user's profile folder ("Users Files"; signature CFSF): a file entry inside a delegate
+    item, with the short name in the entry and the long one in the BEEF0004 block, as a file entry has them."""
     STRUCT = c_bag.SHITEM_UNKNOWN_0x74
 
     def __init__(self, buf):
@@ -752,6 +754,11 @@ class UNKNOWN_0x74(SHITEM):
 
     @property
     def name(self) -> str:
+        ext = self.extension(EXTENSION_BLOCK_BEEF0004)
+        if ext and ext.long_name:
+            return ext.long_name
+        if self.subitem and self.subitem.type & 0x4:            # UTF-16, where there is no short name
+            return _wide(io.BytesIO(bytes(self.buf[0x18:]) + b"\0\0"))
         return self.subitem.primary_name.decode(errors="surrogateescape") if self.subitem else "<UNKNOWN_0x74>"
 
     @property

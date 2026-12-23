@@ -134,6 +134,31 @@ def test_a_damaged_extension_block_is_said_and_a_clsid_block_gives_no_times():
     assert item.modification_time == _epoch(2019, 4, 14, 10, 0, 0)
 
 
+def _profile_item(entry: bytes, extension: bytes) -> bytes:
+    """A folder in the user's profile folder (0x74, CFSF), laid out as Windows 11 writes it; built here."""
+    data = struct.pack("<IH", 0x46534643, len(entry)) + entry + b"\0\0"
+    body = b"\x74\0" + struct.pack("<H", len(data)) + data + shellitems.DELEGATE_ITEM_IDENTIFIER + bytes(16)
+    return _item(body + extension + struct.pack("<H", len(body) + 2))
+
+
+def test_a_folder_in_the_users_profile_has_its_long_name():
+    """A shortcut's and a shellbag's "Users Files" folder came out by its short name (PROJEC~1), its long one in the
+    BEEF0004 block read and passed over."""
+    whole = file_item("PROJEC~1", "Project Data", reference=(3 << 48) | 4242)
+    first = struct.unpack_from("<H", whole, len(whole) - 2)[0]
+    item, extension = whole[2:first], whole[first:-2]
+    items = list(shellitems.parse_shell_item_list(root_item(uuid.UUID("59031a47-3f72-44a7-89c5-5595fe6b30ee"))
+                                                  + _profile_item(item, extension)))
+    assert shellitems.path_of(items) == "Users Files\\Project Data" and items[1].problem is None
+    assert items[1].file_reference == (3 << 48) | 4242
+    assert items[1].modification_time == _epoch(2019, 4, 14, 10, 0, 0)
+    (bare,) = shellitems.parse_shell_item_list(_profile_item(item, b""))
+    assert bare.name == "PROJEC~1"
+    wide = b"\x35" + item[1:12] + "漢字".encode("utf-16-le") + b"\0\0"
+    (bare,) = shellitems.parse_shell_item_list(_profile_item(wide, b""))
+    assert bare.name == "漢字"
+
+
 # -- shortcuts --------------------------------------------------------------------------------------------------
 
 def _tracker(machine=b"desktop-7", droid=DROID_FILE) -> bytes:
