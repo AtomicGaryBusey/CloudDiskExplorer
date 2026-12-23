@@ -1,0 +1,93 @@
+"""Faults of dissect.fve 4.6's LUKS reading, corrected (found 2026-12-23 by comparing with Linux 6.8 and cryptsetup;
+tests/linuxvm/volumes.py). `patch()` is called by fastcrypto.patch(), as unlocking a volume begins.
+
+- A LUKS2 key slot's area has a cipher and key size of its own (`area.key_size`): the passphrase gives a key of that
+  size, not of the volume key's. Every volume whose cipher has another key size than the slot's (cryptsetup 2 keeps the
+  slots in aes-xts-plain64 with 512 bits unless told otherwise) said "No valid keyslot found" for the right passphrase.
+- Key material is encrypted in whole sectors: with a 192-bit key its last half sector was left as it was, and so no
+  slot opened; and CBC refused 192-bit keys.
+- plain64be keeps the sector number in the last 8 bytes of the IV (dm-crypt.c, crypt_iv_plain64be_gen), not the first.
+- A key slot can hold a key bound to no segment (cryptsetup luksAddKey --unbound). Trying it first ended the search.
+- The digest sizes of three hashes were known; cryptsetup --hash offers more (sha384, sha3-256, ripemd160, ...).
+- An image with a rest after its last whole sector could not be read at its end; Linux's device has no such rest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+
+_patched = False
+
+
+class _DigestSizes(dict):
+    """af.DIGEST_SIZE, with every hash Python has under cryptsetup's name for it."""
+
+    def __missing__(self, name: str) -> int:
+        self[name] = hashlib.new(name).digest_size
+        return self[name]
+
+
+def patch() -> None:
+    global _patched
+    if _patched:
+        return
+    from Crypto.Cipher import AES
+    from dissect.fve.crypto import _pycryptodome, argon2, base, create_cipher
+    from dissect.fve.luks import af
+    from dissect.fve.luks import luks as module
+
+    original_unlock = module.LUKS.unlock
+    original_stream = module.CryptStream.__init__
+    original_cbc = _pycryptodome.CbcMode.__init__
+
+    def unlock(self, key: bytes, keyslot: int) -> None:
+        original_unlock(self, key, keyslot)
+        if not self.find_digest(keyslot).segments:          # the caller goes on with the next slot on ValueError
+            self._active_volume_key = self._active_keyslot_id = None
+            raise ValueError(f"key slot {keyslot} holds a key that belongs to no data (unbound)")
+
+    def derive_passphrase_key(passphrase: bytes, keyslot) -> bytes:
+        if keyslot.kdf is None:
+            raise ValueError("no key slot of a passphrase")
+        kdf, size = keyslot.kdf, keyslot.area.key_size
+        if kdf.type == "pbkdf2":
+            return hashlib.pbkdf2_hmac(kdf.hash, passphrase, kdf.salt, kdf.iterations, size)
+        if kdf.type.startswith("argon2"):
+            return argon2.hash_secret_raw(passphrase, kdf.salt, kdf.time, kdf.memory, kdf.cpus, size, kdf.type)
+        raise NotImplementedError(f"Unsupported kdf algorithm: {kdf.type}")
+
+    def _unlock_volume_key(self, key: bytes, keyslot: int) -> bytes:
+        slot = self.metadata.keyslots[keyslot]
+        self.fh.seek(slot.area.offset)
+        area = self.fh.read(-(-slot.key_size * slot.af.stripes // 512) * 512)
+        cipher = create_cipher(slot.area.encryption, key, slot.area.key_size * 8)
+        return af.merge(cipher.decrypt(area), slot.key_size, slot.af.stripes, slot.af.hash)
+
+    def cbc_init(self, factory, key: bytes, key_size: int, *args, **kwargs) -> None:
+        original_cbc(self, factory, key, 256 if key_size == 192 else key_size, *args, **kwargs)
+        if key_size == 192:
+            self.key_size, self.key_size_bytes = 192, 24
+            if _pycryptodome.FAST_IV:
+                self._cipher = AES.new(key[:24], AES.MODE_CBC, iv=bytes(self.block_size))
+                self._iv_view = _pycryptodome.get_iv_view(self._cipher, self.block_size)
+            else:
+                self._key = key[:24]
+
+    def stream_init(self, fh, cipher, key, key_size=None, offset=0, size=None, iv_tweak=0, sector_size=512) -> None:
+        if size in (None, "dynamic"):
+            size = max(0, fh.seek(0, io.SEEK_END) - offset)
+            size -= size % sector_size
+        original_stream(self, fh, cipher, key, key_size, offset, size, iv_tweak, sector_size)
+
+    def plain64be(self, mode: int, iv: bytearray, data: bytearray, sector: int = 0) -> None:
+        iv[:] = bytes(self.iv_size - 8) + sector.to_bytes(8, "big")
+
+    module.LUKS.unlock = unlock
+    af.DIGEST_SIZE = _DigestSizes(af.DIGEST_SIZE)
+    module.LUKS._unlock_volume_key = _unlock_volume_key
+    module.CryptStream.__init__ = stream_init
+    module.derive_passphrase_key = derive_passphrase_key
+    _pycryptodome.CbcMode.__init__ = cbc_init
+    base.Plain64BE.generate = plain64be
+    _patched = True

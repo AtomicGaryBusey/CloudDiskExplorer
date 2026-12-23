@@ -1,4 +1,18 @@
 {
+ "luks2-small": {
+  "disks": [
+   1048576
+  ],
+  "volumes": [
+   {
+    "key": "correct horse 1",
+    "layer": "luks",
+    "name": "plain",
+    "sha256": "cb7b8d735c6179e6a8474f23282da25e2542cce6fb9a9075abc53de4ddd7f35e",
+    "size": 131072
+   }
+  ]
+ },
  "lvm-small-cache": {
   "disks": [
    23068672

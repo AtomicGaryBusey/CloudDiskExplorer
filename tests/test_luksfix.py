@@ -1,0 +1,60 @@
+"""LUKS volumes as cryptsetup and Linux read them (cdexp/luksfix.py). The fixture is a volume cryptsetup 2 made in a VM
+(tests/linuxvm/volcases.py, luks2-small): aes-cbc-plain64be with a 192-bit key, its key slots under 512-bit AES-XTS, and
+an unbound key with the same passphrase in the first slot."""
+
+import pytest
+from test_volume_layers import digest, linux, members
+
+from cdexp import cli, luksfix
+from cdexp.disk import UnlockError, detect_encryption, unlock, volumes
+
+PASS = "correct horse 1"            # invented, volcases.py's
+
+
+def opened(path: str, key: str = PASS):
+    disk = cli.open_any(path)
+    volume, = volumes(disk, detect=False)
+    volume.encryption = detect_encryption(volume.fh)
+    unlock(volume, {"passphrase": key})
+    return volume.fh
+
+
+def test_a_volume_whose_key_slots_have_a_cipher_of_their_own_opens(tmp_path):
+    """It answered "No valid keyslot found" to the right passphrase, for four reasons one after the other."""
+    path, = members(tmp_path, "luks2-small")
+    assert digest(opened(path)) == linux("luks2-small")
+    with pytest.raises(UnlockError, match="No valid keyslot found"):
+        opened(path, "wrong horse 1")
+
+
+def test_an_unbound_key_tried_first_does_not_end_the_search(tmp_path):
+    from dissect.fve.luks import LUKS
+
+    luksfix.patch()
+    path, = members(tmp_path, "luks2-small")
+    with open(path, "rb") as f:
+        luks = LUKS(f)
+        luks.metadata.keyslots = dict(sorted(luks.metadata.keyslots.items()))
+        assert list(luks.metadata.keyslots) == [1, 3] and not luks.find_digest(1).segments
+        luks.unlock_with_passphrase(PASS)
+        assert luks._active_keyslot_id == 3 and digest(luks.open()) == linux("luks2-small")
+        with pytest.raises(ValueError):
+            luks.unlock_with_passphrase(PASS, 1)
+        assert not luks.unlocked
+
+
+def test_a_rest_after_the_last_sector_is_no_part_of_the_volume(tmp_path):
+    path, = members(tmp_path, "luks2-small")
+    with open(path, "ab") as f:
+        f.write(b"x" * 100)
+    assert digest(opened(path)) == linux("luks2-small")
+
+
+def test_every_hash_cryptsetup_offers_and_python_has():
+    from dissect.fve.luks import af
+
+    luksfix.patch()
+    for name, size in (("sha1", 20), ("sha384", 48), ("sha3-256", 32), ("blake2b-512", 64)):
+        assert af.DIGEST_SIZE[name] == size and len(af.diffuse(bytes(100), name)) == 100
+    with pytest.raises(ValueError):
+        af.DIGEST_SIZE["no such hash"]

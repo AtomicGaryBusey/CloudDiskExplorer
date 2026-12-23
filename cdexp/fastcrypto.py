@@ -18,6 +18,9 @@ ORIGINAL = None  # dissect's own XtsMode._crypt_sector, kept for fallback and te
 
 def patch() -> bool:
     global _patched, ORIGINAL
+    from . import luksfix
+
+    luksfix.patch()         # what dissect.fve reads wrong of LUKS
     if _patched:
         return True
     try:
