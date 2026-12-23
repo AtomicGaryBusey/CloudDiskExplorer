@@ -4312,6 +4312,9 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 
 - a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
   order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
+- an ANSI string as text (earlier versions gave most as hex). The log does not record its code page: it is read as
+  UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252; Windows reads it in the code page of the
+  machine it is opened on. Binary data is hex, in small letters (Windows writes capitals).
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

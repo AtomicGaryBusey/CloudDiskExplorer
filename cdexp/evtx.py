@@ -84,10 +84,8 @@ def _value(value):
     """A decoded value as plain JSON: sub-values resolved, bytes as hex, times as ISO text."""
     if hasattr(value, "sub_id") and hasattr(value, "get"):    # dissect.eventlog's BxmlSub: a template's value
         value = value.get()
-    if isinstance(value, (bytes, bytearray)):   # dissect.eventlog gives binary data (BinHex) as hex text already
-        text = bytes(value)
-        return text.decode() if text and len(text) % 2 == 0 and all(c in b"0123456789abcdefABCDEF" for c in text) \
-            else text.hex()
+    if isinstance(value, (bytes, bytearray)):   # an ANSI string: binary data is hex text already (_binary)
+        return _ansi(bytes(value))
     if isinstance(value, FileTime):           # every 100 ns of a FILETIME, as Windows shows it
         return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.ns // 100 % 10_000_000:07d}Z"
     if isinstance(value, datetime.datetime):
@@ -192,11 +190,27 @@ def _guid(stream) -> str:
     return f"{{{str(uuid.UUID(bytes_le=stream.read(16))).upper()}}}"
 
 
+def _binary(stream) -> str:
+    """Binary data as hex text: dissect.eventlog gives it as bytes, as it does an ANSI string, and the two could then
+    not be told apart (the string "Verb" was shown as 56657262)."""
+    return stream.read().hex()
+
+
+def _ansi(raw: bytes) -> str:
+    """An ANSI string's text. The code page is the writing program's and is not recorded: UTF-8 where the bytes are
+    valid UTF-8 (ASCII is), or else Windows-1252, a byte it has no character for kept as that control character."""
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        return "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in raw)
+
+
 def _use_own_readers() -> None:
     """Put this module's readers in dissect.eventlog's table of value readers (once; cdexp is its only user here)."""
     from dissect.eventlog import bxml
 
-    bxml.TYPE_READERS.update({bxml.BxmlType.FILETIME: _exact_filetime, bxml.BxmlType.GUID: _guid})
+    bxml.TYPE_READERS.update({bxml.BxmlType.FILETIME: _exact_filetime, bxml.BxmlType.GUID: _guid,
+                              bxml.BxmlType.BINARY: _binary})
 
 
 def read(data: bytes, problems: list[str]):

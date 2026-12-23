@@ -1001,3 +1001,16 @@ def test_windows_reads_the_same_guids(tmp_path):
     shown = _windows_events(tmp_path, log)[0].upper()
     data = _read(log)[0][0].data
     assert all(f">{guid}<" in shown for guid in [data["Id"], *data["Ids"]])
+
+
+def test_an_ansi_string_is_text_and_binary_data_is_hex():
+    """dissect.eventlog gives an ANSI string and binary data both as bytes, and cdexp showed both as hex, except a
+    string that looked like hex: a program's name in an event was a row of digits."""
+    records, problems = _read(_event_data(
+        ("Text", made.ANSI, b"services.exe\0"), ("Hex", made.ANSI, b"cafe"), ("Empty", made.ANSI, b""),
+        ("Utf8", made.ANSI, "caf\u00e9".encode()), ("Cp1252", made.ANSI, b"caf\xe9 \x80 \x81"),
+        ("Several", made.ARRAY | made.ANSI, b"a\0bc\0"),
+        ("Raw", made.BINARY, b"cafe"), ("None", made.BINARY, b""), ("Bytes", made.BINARY, b"\x00\xAB")).bytes())
+    assert problems == [] and records[0].data == {
+        "Text": "services.exe", "Hex": "cafe", "Empty": "", "Utf8": "caf\u00e9", "Cp1252": "caf\u00e9 \u20ac \x81",
+        "Several": ["a", "bc"], "Raw": "63616665", "None": "", "Bytes": "00ab"}
