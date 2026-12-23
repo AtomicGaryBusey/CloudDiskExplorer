@@ -145,7 +145,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261223: 98790e39 (named 2026-12-23, tag object: see below)
+### stable-20261223: 98790e39 (named 2026-12-23, tag object `6182c2a0`)
 
 The twenty-fourth named build, named on my own judgment under the owner's standing word of 2026-12-19:
 `stable-20261222d` leaves out some deletions on Windows 10 and later. 23 commits after it:
