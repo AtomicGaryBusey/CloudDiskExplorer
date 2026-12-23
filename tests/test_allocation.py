@@ -344,6 +344,20 @@ def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_
     assert all(r["clusters"] is None for r in rows if not r["deleted"])
 
 
+def test_cat_says_a_deleted_files_clusters_are_in_use_again(image, capsysbinary):
+    def delete(raw):
+        struct.pack_into("<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1)
+
+    def said(*options):
+        cli.main(["cat", str(image), f"@{FILE}", *options])
+        out, err = capsysbinary.readouterr()
+        assert out
+        return "a later file's bytes" in err.decode()
+    assert not said()
+    patch_record(image, FILE, delete)
+    assert said() and said("--slack") and said("--length", "5")
+
+
 def test_a_deleted_files_manifest_row_says_its_clusters_are_in_use_again(image, tmp_path, server):  # noqa: F811
     """The copy most relied on later: its row in cdexp-manifest.csv says so, from cp and from the GUI's export. A
     manifest an older build began has no such columns, and its notes say it."""

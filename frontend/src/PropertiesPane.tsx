@@ -313,6 +313,14 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
           )}
         </>
       )}
+      {entry.ntfs_recovery && (
+        <Prop
+          name="Contents"
+          prose
+          value={`${entry.ntfs_recovery.in_use_now} of ${entry.ntfs_recovery.clusters} clusters in use again`}
+          warn={entry.ntfs_recovery.in_use_now > 0 ? `Deleted: ${entry.ntfs_recovery.contents}` : undefined}
+        />
+      )}
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop

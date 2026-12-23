@@ -5132,6 +5132,7 @@ def cmd_cat(args):
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
         log(slack_said(files.slack_layout(session.volume, entry, data, ads)))
+        _log_recovery(session, entry, ads)
         session.close()
         return
     if entry["kind"] in ("dir", "junction") and not ads and attr_type is None:
@@ -5165,8 +5166,16 @@ def cmd_cat(args):
             raise SystemExit(f"cdexp cat: error: {type(exc).__name__}: {exc}; {note}") from None
         raise
     out.flush()
+    _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute")
     log(str(session.disk.stats))
     session.close()
+
+
+def _log_recovery(session, entry, ads: str, variant: str = "") -> None:
+    """cat's line on stderr when what it wrote of a deleted file may be a later file's (files.deleted_clusters)."""
+    said = files.recovery_said(files.deleted_clusters(session.volume, entry, ads, variant), "output")
+    if said:
+        log(f"  note: {_printable(entry['path'])}: {said}")
 
 
 def slack_said(at: dict) -> str:

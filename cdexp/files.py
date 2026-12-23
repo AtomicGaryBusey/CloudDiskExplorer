@@ -619,6 +619,16 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
     return RECOVERY_UNKNOWN
 
 
+def recovery_said(recovery, what: str = "copy") -> str:
+    """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
+    if recovery is None or not isinstance(recovery, str) and not recovery[1]:
+        return ""
+    if isinstance(recovery, str):
+        return f"deleted: whether its clusters are in use again is not known, so the {what} may hold a later file's bytes"
+    return (f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so the {what} most likely holds "
+            f"a later file's bytes")
+
+
 def _ntfs_deleted_clusters(fs, entry, stream: str) -> tuple[int, int] | str | None:
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
@@ -1516,11 +1526,7 @@ def open_manifest(path, anchor=None, sources=None):
         if recovery is not None:                # a deleted file's copy, which may hold a later file's bytes
             count, used = (recovery, recovery) if isinstance(recovery, str) else recovery
             cells.update(clusters=count, clusters_in_use=used)
-            said = ("deleted: whether its clusters are in use again is not known, so the copy may hold a later file's "
-                    "bytes" if isinstance(recovery, str) else
-                    f"deleted: {used} of its {count} cluster(s) are in use again, so the copy most likely holds a "
-                    f"later file's bytes" if used else "")
-            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), said]))
+            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery)]))
         if "notes" in columns:
             from .blob import not_pinned_lines
 

@@ -67,6 +67,8 @@ export interface Entry {
     cluster_from?: string;
     contents: string;
   };
+  /** NTFS, a deleted file: how many of its clusters are in use again now, and what that says of its contents. */
+  ntfs_recovery?: { clusters: number; in_use_now: number; contents: string } | null;
   /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
   reparse?: string | null;
   /** Only in search results: this result is the entry's NTFS alternate data stream of this name. */
@@ -888,6 +890,16 @@ export interface Viewed {
   cut: boolean;
   /** What the first bytes say the file is, where cdexp opens it inside (an archive or a disk image): "" otherwise. */
   openableAs: string;
+  /** Of a deleted file: how many clusters it was read from and how many are in use again now (a later file's), or
+   *  "unknown". Null for a live file, and for one kept in no cluster. */
+  recovery: { clusters: number; inUse: number } | "unknown" | null;
+}
+
+/** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
+function recoveryOf(header: string | null): Viewed["recovery"] {
+  if (header === null) return null;
+  const found = /^(\d+) (\d+)$/.exec(header);
+  return found ? { clusters: Number(found[1]), inUse: Number(found[2]) } : "unknown";
 }
 
 /** A file's first bytes for the viewer (GET .../view, recorded in an open case as "GET view"). A known-bad file asks
@@ -919,6 +931,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       cap: Number(response.headers.get("X-Cdexp-View-Cap") ?? "0"),
       cut: response.headers.get("X-Cdexp-View-Cut") === "1",
       openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
+      recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
     };
   };
   try {

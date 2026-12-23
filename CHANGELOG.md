@@ -12,6 +12,7 @@
 - **Added:** `cdexp-manifest.csv` has `clusters` and `clusters_in_use` as its last columns (`cp`, `collect` and Export),
   and a deleted file's `notes` say when its copy may hold a later file's bytes. A manifest begun by an older build keeps
   its own columns and gets the note.
+- **Added:** `cdexp cat`, the GUI's viewer and Properties (NTFS) say when a deleted file's clusters are in use again.
 - **Added:** `hashset` rows of deleted files have `clusters` and `clusters_in_use`, and their note says what they mean.
 - **Fixed:** the entry's `ntfs_recovery` counted clusters it could not look up as free. It says so now.
 

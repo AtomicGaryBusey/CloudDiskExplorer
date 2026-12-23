@@ -342,8 +342,8 @@ text) had these already. Left:
 - [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23
   (`X-Cdexp-Recovery`).
 - [x] The same in the export manifest: done 2026-12-23.
-- [ ] The same in `cdexp cat` and the GUI's viewer, and for ext, XFS and other file systems (`unknown`
-  now).
+- [x] The same in `cdexp cat`, the GUI's viewer and Properties: done 2026-12-23.
+- [ ] The same numbers for ext, XFS and other file systems (`unknown` now).
 - [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
   MIME parts removed or never had any.
 - [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each

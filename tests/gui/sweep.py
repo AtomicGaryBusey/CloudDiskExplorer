@@ -161,6 +161,14 @@ class Sweep:
                 inner.writestr("inside/hello.txt", "found inside the inner zip\n")
             z.writestr("inner.zip", nested.getvalue())
             z.writestr("records.dat", nested.getvalue())    # the same archive renamed: offered by its content
+        # a deleted file whose clusters are in use again (its record freed, $Bitmap left as it was)
+        import struct
+
+        import test_allocation
+
+        shutil.copyfile(img / "ntfs-meta.img", img / "reused.img")
+        test_allocation.patch_record(img / "reused.img", test_allocation.FILE, lambda raw: struct.pack_into(
+            "<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1))
         self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text(encoding="utf-8"))["password"]
         self.chain = (chain / "child" / newest, chain / "vms")
         return {"meta": str(img / "ntfs-meta.img"), "history": str(img / "history.vhd"), "emoji": str(img / "emoji.img"),
@@ -170,7 +178,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"),
+                "viewer": str(img / "viewer.zip"), "reused": str(img / "reused.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -227,7 +235,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -272,14 +280,32 @@ class Sweep:
     def step_viewer(self, page):
         """The file viewer (the owner's request of 2026-12-18): View on a file's menu shows text with its encoding, an
         image drawn, and a hex dump of anything else; nothing in the file runs."""
-        self.open_volume(page, "viewer")
-
         def view(name):
             page.get_by_text(name, exact=True).first.click(button="right")
             page.wait_for_timeout(300)
             page.get_by_role("menuitem", name="View").first.click()
             page.wait_for_timeout(1200)
             return page.get_by_role("dialog", name=f"View {name}")
+
+        # a deleted file whose clusters are in use again is said to be a later file's data; a live file is not
+        self.open_volume(page, "reused")
+        dialog = view("slack.bin")
+        warned = dialog.get_by_test_id("viewer-recovery")
+        self.record("viewer", "a deleted file's clusters in use again are said",
+                    warned.count() == 1 and "2 of its 2 clusters are in use again" in warned.inner_text())
+        self.shot(page, "viewer-reused")
+        dialog.get_by_role("button", name="Close").click()
+        page.get_by_text("slack.bin", exact=True).first.click()
+        page.wait_for_timeout(1200)
+        self.record("viewer", "Properties says it too",
+                    page.get_by_text("2 of 2 clusters in use again").count() == 1)
+        self.shot(page, "properties-reused")
+        dialog = view("invoice.pdf")
+        self.record("viewer", "a live file has no such warning",
+                    dialog.get_by_test_id("viewer-status").count() == 1
+                    and dialog.get_by_test_id("viewer-recovery").count() == 0)
+        dialog.get_by_role("button", name="Close").click()
+        self.open_volume(page, "viewer")
 
         dialog = view("notes.txt")
         text = dialog.get_by_test_id("viewer-text")

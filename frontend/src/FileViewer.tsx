@@ -136,6 +136,13 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                   {decoded ? ` Read as ${decoded.encoding}.` : ""}
                   {mode === "hex" && viewed.bytes.byteLength > HEX_SHOWN ? ` Hex shows the first ${sizeText(HEX_SHOWN)}.` : ""}
                 </span>
+                {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
+                  <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    {viewed.recovery === "unknown"
+                      ? "Deleted file: whether its clusters are in use again is not known, so this may be a later file's data."
+                      : `Deleted file: ${viewed.recovery.inUse} of its ${viewed.recovery.clusters} clusters are in use again, so this is most likely a later file's data, in whole or in part.`}
+                  </span>
+                )}
                 {mode === "text" && decoded && (
                   <pre data-testid="viewer-text" role="region" aria-label="File contents, as text" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", margin: 0,
                     fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>
