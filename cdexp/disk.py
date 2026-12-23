@@ -624,6 +624,43 @@ MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: 
              0xEF: "EFI system", 0xFB: "VMware VMFS", 0xFC: "VMware swap", 0xFD: "Linux RAID"}
 
 
+def _from_gpt(disk, table) -> list:
+    """The partitions of one GPT copy (gptcheck.Table), with a hybrid MBR's own entries where dissect puts them, so
+    each has the number it has when the primary is read."""
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from . import gptcheck
+
+    listed = [SimpleNamespace(offset=offset, size=size, type=UUID(bytes_le=kind), name=name)
+              for offset, size, kind, name in gptcheck.partitions(table)]
+    disk.seek(0)
+    mbr, out, placed = disk.read(512), [], False
+    for at in range(446, 510, 16) if mbr[510:512] == b"\x55\xaa" else ():
+        kind = mbr[at + 4]
+        start, count = struct.unpack_from("<II", mbr, at + 8)
+        if kind == gptcheck.PROTECTIVE:
+            out += [] if placed else listed
+            placed = True
+        elif kind and count and kind not in _EXTENDED:
+            out.append(SimpleNamespace(offset=start * table.sector, size=count * table.sector, type=kind, name=None))
+    return out if placed else listed
+
+
+def _whole_disk_use(found: list) -> str | None:
+    """What a disk with no table in sector 0 is as one volume (`found`: that volume, and those inside it), or None
+    when nothing is recognized: a GPT copy left from before must not take the place of what is there now."""
+    whole = found[0]
+    if len(found) > 1 or whole.description != "whole disk":
+        return "a pool, a container or an array's member"
+    kind = detect_filesystem(whole.fh)[0] or detect_encryption(whole.fh) or describe_swap(whole.fh)
+    if kind or getattr(whole.fh, "cdexp_unreadable", None):
+        return f"{kind or 'a file system'} on the whole disk"
+    whole.fh.seek(0)
+    head = whole.fh.read(4 * 512)
+    return "an LVM physical volume" if any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512)) else None
+
+
 def _type_text(kind) -> str:
     """A partition's type as the volume list shows it: an MBR type byte in hex with its usual meaning (the meaning
     is the table's word for what should be there, not what is: fs_type says what was found); any other (a GPT type
@@ -648,11 +685,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     footer = read_footer(disk)
     usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
 
-    from . import partfix
+    from . import gptcheck, partfix
 
     partfix.patch()  # dissect.volume follows EBR loops and trusts the GPT entry count
     result = []
-    problem = None
+    problem = gpt_note = copies = None
     sector = 512
     try:
         disk.cdexp_partition_problem = None
@@ -661,8 +698,19 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         pass
     try:
         sector = sector_size(disk)
-        disk.seek(0)  # dissect reads from the current position
-        partitions = Disk(disk, sector_size=sector).partitions
+        # dissect checks neither CRC of a GPT and never reads its second copy (gptcheck.py)
+        sizes = (sector,) if getattr(disk, "logical_sector", None) else (512, 4096)
+        copies = gptcheck.check(disk, sizes, usable)
+        said = f"the primary GPT is damaged ({copies.reason})"
+        if copies.sector0 == "protective" and copies.backup is not None:
+            partitions = _from_gpt(disk, copies.backup)
+            gpt_note = f"{said}: read from the backup GPT at byte {copies.backup.offset}" \
+                       + gptcheck.only_in_primary(copies)
+        else:
+            disk.seek(0)  # dissect reads from the current position
+            partitions = Disk(disk, sector_size=sector).partitions
+            if copies.sector0 == "protective" and copies.primary is not None and copies.primary.problems:
+                gpt_note = f"{said} and no backup GPT passes its checks: read as it is written"
     except Exception as exc:
         # A table dissect can't read whole (a BSD slice with no disklabel, a stray 0xEE entry, a looping EBR, a
         # GPT with an impossible entry array) must not hide the partitions the MBR does list, nor pass silently.
@@ -692,6 +740,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol.tree = tree
         result.append(vol)
     archive = zipped = unread = None
+    table = copies and copies.sector0 is None and \
+        (copies.backup or (copies.primary if copies.primary and not copies.primary.problems else None))
     if not partitions and not found_trees:
         # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
         from .archive.retro import rdb_partitions
@@ -714,6 +764,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
                 holds, unread = volume_at_start(SubFile(disk, 0, usable))
                 found, zipped = (None, zipped) if holds else (found, None)
+                if not holds and table and _from_gpt(disk, table):
+                    found = None                        # a file of a partition that a GPT copy still places (below)
         if found:
             archive, at = found
             what = f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz", "zstd", "adf", "d64",
@@ -753,6 +805,19 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.extend(_apfs_volumes(result[-1]))
             result.extend(_zfs_volumes(result[-1]))
             result.extend(_md_volumes(result[-1], SubFile(disk, 0, usable)))
+            if table:
+                # Sector 0 holds no partition table, but a whole GPT is on the disk: its first sectors were wiped or
+                # damaged, or the disk was partitioned once and is used whole now.
+                which = "the backup GPT" if copies.backup else "a GPT"
+                use, listed = unread or _whole_disk_use(result), _from_gpt(disk, table)
+                if use is None and listed:
+                    result.clear()
+                    partitions = listed
+                    gpt_note = f"sector 0 holds no partition table: read from {which} at byte {table.offset}"
+                elif listed:
+                    result[0].description += (f" ({which} at byte {table.offset} lists {len(listed)} partitions, and "
+                                              f"this is {use}: most likely an earlier partitioning; at:OFFSET opens "
+                                              f"one, the first starts at byte {listed[0].offset})")
     if zipped:
         from .archive.tail import ZIP_LABEL
 
@@ -763,7 +828,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
-        note = getattr(disk, "cdexp_partition_note", None)
+        note = "; ".join(n for n in (gpt_note, getattr(disk, "cdexp_partition_note", None)) if n)
         if note and i == 0:   # how the table was read, said once
             desc += f" ({note})"
         if problem:

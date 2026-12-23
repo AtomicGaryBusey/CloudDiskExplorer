@@ -37,7 +37,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import private
+from . import gptcheck, private
 
 SECTOR = 512
 SCAN = 1 << 20
@@ -127,14 +127,21 @@ def survey(disk) -> dict:
             footer = SECTOR
     partitions = _partitions(disk)
     first = partitions[0][0] if partitions else size - footer
-    gpt = _read(disk, SECTOR, 2 * SECTOR)[:8] == b"EFI PART"
+    copies = gptcheck.check(disk, usable=size - footer)
+    table = copies.primary or copies.backup       # its sectors are 4096 bytes on a 4Kn disk
+    gpt = table is not None and copies.sector0 != "mbr"
     known: list[tuple[int, int, str]] = [(0, SECTOR, "MBR (protective MBR on a GPT disk)" if gpt else "MBR")]
     if footer:
         known.append((size - footer, size, "VHD footer"))
+    front = SECTOR
     if gpt:
-        known.append((SECTOR, 34 * SECTOR, "GPT header and partition entries"))
-        known.append((size - footer - 33 * SECTOR, size - footer, "backup GPT entries and header"))
-    gap = (34 * SECTOR if gpt else SECTOR, first)  # the boot loader area: only GRUB is expected there
+        # the header's sector and its entries': 34 and 33 sectors for the usual 128 entries, whichever copy is read
+        held = max(16384, len(table.entries)) + table.sector
+        front = held + table.sector
+        known.append((SECTOR, front, "GPT header and partition entries"
+                      + (f" (damaged: {copies.reason})" if copies.reason else "")))
+        known.append((size - footer - held, size - footer, "backup GPT entries and header"))
+    gap = (front, first)  # the boot loader area: only GRUB is expected there
     for start, end, label in partitions:
         boot = _read(disk, start, start + SECTOR)
         if boot[3:11] == b"NTFS    ":
