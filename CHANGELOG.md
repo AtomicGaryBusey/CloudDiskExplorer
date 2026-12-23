@@ -5,6 +5,21 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### check-image: a sample, and resuming it (2026-12-23)
+
+- **Added:** `check-image --sample PERCENT [--seed N]` checks the chunk checksums of a chosen share of an E01, Ex01 or
+  block-hashed AFF4 image. It is a sample, never a verification: no whole-image hash is computed and `verified` is
+  false. `--resume` continues an interrupted sample, and refuses a changed image. The GUI's API takes `sample`, `seed`
+  and `resume`. Feature `check-image-sample`.
+
+### AWS and Google Cloud: what an encrypted disk needs to be read (2026-12-23)
+
+- **Added:** `aws disks` and `gcp disks` say what an encrypted disk or snapshot needs before it can be read. `aws open`
+  names a snapshot's KMS key and, when the key is refused, the way on. `gcp open` refuses a disk or snapshot under a
+  customer-supplied key before creating anything, and warns for a Cloud KMS key. Tested on made-up answers only, not on
+  a live cloud. Feature `cloud-key-notes`.
+- **Fixed:** `aws open` no longer waits five minutes for a key that is not found.
+
 ### usb: Windows XP's `setupapi.log` (2026-12-23)
 
 - **Added:** where there is no `setupapi.dev.log`, `usb` reads Windows XP's `setupapi.log`:

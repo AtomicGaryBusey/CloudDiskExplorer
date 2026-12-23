@@ -353,7 +353,8 @@ text) had these already. Left:
 - [x] Mail: whether a sent message had MIME parts removed or never had any: done 2026-12-23 (`mime_parts`).
 - [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
   recovered file.
-- [ ] check-image: sampled, or resumable.
+- [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; still open: the GUI's menu item
+  has no such controls).
 
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 
@@ -2293,6 +2294,8 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 - `aws preserve` into another account: not supported yet; it needs a second account to build and test against.
 - Browse S3 buckets for disk images, like `azure blobs`. A presigned S3 URL opens as an HTTPS source (checked live
   2026-10-16).
+- (The listing-time note done 2026-12-23, on made-up answers only; still open: `warning` shown in the GUI's cloud panels,
+  whose Google one calls every customer's key "customer-managed", and a check on a live cloud.)
 - **Encryption readability and key access**, the counterpart to Azure's `readability_warning` + `unlock --keyvault` (which pulls the ADE BEK/passphrase from Key Vault and unlocks end to end). AWS has no equivalent today: add a listing-time note that separates at-rest KMS encryption (read transparently once the snapshot is shared and `kms:Decrypt` is granted) from in-guest LUKS/BitLocker (download, then `cdexp unlock`); and, for a snapshot under a CMK this account cannot use, surface the existing `copy_snapshot(kms_key=...)` re-encrypt-to-a-usable-key path from the `aws open` flow rather than only as a helper. AWS has no Key-Vault-style escrow of in-guest keys, so there is no symmetric auto-fetch; a later nicety is reading a key the examiner placed in AWS Secrets Manager when pointed at it. No dissect work — cloud glue over the existing BitLocker/LUKS unlock.
 
 ## Google Cloud support
