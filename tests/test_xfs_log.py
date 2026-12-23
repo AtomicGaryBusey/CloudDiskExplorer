@@ -22,6 +22,7 @@ import fixturecopy
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "xfs-log.json").read_text(encoding="utf-8"))
 BLOCK = 4096
+FREE_NOW = "free now (they may still have been overwritten while free)"
 
 
 @pytest.fixture(scope="module")
@@ -166,7 +167,7 @@ def test_files_made_and_deleted_in_one_mount(images, tmp_path, monkeypatch):
         used, freed = _copies(rows, before["inode"])[:2]      # later copies: a new folder took the number
         want = "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in before["extents"])
         assert (used["kind"], used["size"], used["extents"], used["names"]) == ("file", before["size"], want, path)
-        assert used["inode_now"] != "in use, the same file" and used["blocks_state"] == "free"
+        assert used["inode_now"] != "in use, the same file" and used["blocks_state"] == FREE_NOW
         assert used["sha256"] == before["sha256"]                  # its own hash: the size is in the copy
         assert freed["kind"] == "free" and freed["names"] == path and freed["generation"] == used["generation"] + 1
         assert freed["changed"] > used["changed"]
@@ -560,8 +561,8 @@ def test_b_tree_extents_and_attributes_as_the_kernel_had_them(images, tmp_path, 
 
     def extents(path):
         return "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in want[path]["extents"])
-    for path, state in (("/tree/inplace.bin", "used again"), ("/tree/live.bin", None), ("/tree/logonly.bin", "free"),
-                        ("/tree/deep.bin", "free")):
+    for path, state in (("/tree/inplace.bin", "used again"), ("/tree/live.bin", None), ("/tree/logonly.bin", FREE_NOW),
+                        ("/tree/deep.bin", FREE_NOW)):
         copies = [r for r in _copies(rows, want[path]["inode"]) if r["names"] == path and r["kind"] == "file"]
         # the record's xfs_bmap parse keeps no flags: the blocks between those written (every other one) are
         # unwritten, preallocated by the kernel, and only those
@@ -572,8 +573,8 @@ def test_b_tree_extents_and_attributes_as_the_kernel_had_them(images, tmp_path, 
         assert same and all(r["extents_from"].startswith("its B+tree as logged") for r in same), path
         if state is None:
             assert {r["inode_now"] for r in same} == {"in use, the same file"}
-        elif state == "free":
-            assert {(r["blocks_state"], r["sha256"]) for r in same} == {("free", want[path]["sha256"])}, path
+        elif state == FREE_NOW:
+            assert {(r["blocks_state"], r["sha256"]) for r in same} == {(FREE_NOW, want[path]["sha256"])}, path
         else:
             assert all(r["blocks_state"].startswith("used again later in the log (inode 132,") and not r["sha256"]
                        for r in same)
@@ -675,7 +676,7 @@ def test_a_version_4_volume(images, tmp_path, monkeypatch):
     for path, w in want.items():
         copies = [r for r in _copies(rows, w["inode"]) if r["kind"] == "file" and r["size"] == w["size"]]
         assert copies and all(r["names"] == path for r in copies), path
-        assert {(r["blocks_state"], r["sha256"]) for r in copies} == {("free", w["sha256"])}, path
+        assert {(r["blocks_state"], r["sha256"]) for r in copies} == {(FREE_NOW, w["sha256"])}, path
         assert all(_attribute_values(r) == w["attributes"] for r in copies), path
     leaf = _copies(rows, want["/fresh/leaf.txt"]["inode"])[0]
     assert leaf["attributes_from"] == "its attribute blocks and B+tree as logged"
@@ -696,7 +697,7 @@ def test_a_log_on_another_volume(images, tmp_path, monkeypatch):
     rows, result = _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="1")
     gone = want["/work/gone.txt"]
     used = [r for r in _copies(rows, gone["inode"]) if r["kind"] == "file" and r["size"] == gone["size"]]
-    assert used and {(r["blocks_state"], r["sha256"]) for r in used} == {("free", gone["sha256"])}
+    assert used and {(r["blocks_state"], r["sha256"]) for r in used} == {(FREE_NOW, gone["sha256"])}
     many = want["/work/many.txt"]
     for r in [r for r in _copies(rows, many["inode"]) if r["kind"] == "file"]:
         got = _attribute_values(r)

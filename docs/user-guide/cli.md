@@ -6101,10 +6101,14 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   `name -> inode`; a freed entry is marked and keeps only the low 32 bits of its inode number.
 - `extents freed`: an extent free intent, the blocks a transaction was about to free.
 
-For an inode copy of a file no longer there, `blocks_state` says whether its blocks are free now (the free space
-B+tree), or `used again later in the log` by another file; for free ones `sha256` is of the file's own bytes (the
-size is in the copy), unless `--no-hash`. That is how a file made and deleted before its inode was ever written in
-place, which `xfs-deleted` cannot find, comes back with its name, size, times and data.
+For an inode copy of a file no longer there, `blocks_state` says whether its blocks are `free now (they may still have
+been overwritten while free)` (the free space B+tree), or `used again later in the log`, with what used them: `(inode N,
+generation G)`, or `(as metadata: ...)`. For free ones `sha256` is of what the blocks hold now, to the copy's size,
+unless `--no-hash`: the file's own bytes only if nothing else was written there. The log does not show every such use:
+a file made and deleted between two commits leaves nothing in it. A copy is the file as it was then, so a file changed
+just before it was deleted can have had more, or other, data than its last copy says. With those limits, a file made
+and deleted before its inode was ever written in place, which `xfs-deleted` cannot find, comes back with its name,
+size, times and data.
 
 `lsn` is the log's order (`CYCLE:BLOCK`); `state` is `committed` or `not committed`, with `checksum wrong` when a
 record's CRC32C does not match. A transaction whose first record was overwritten is skipped: where its items begin is

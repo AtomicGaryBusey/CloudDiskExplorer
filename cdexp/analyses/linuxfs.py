@@ -185,6 +185,9 @@ def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
         return None
 
 
+XFS_FREE_NOW = "free now (they may still have been overwritten while free)"      # as ext-deleted says it
+
+
 def run_xfs_log(session, opts, log) -> Result:
     """XFS: the log's inode copies, directory entries and freed extents, oldest first (xfslog.py), each inode copy
     compared with the inode now; for a copy of a file no longer there, whether its blocks are free and, if they are,
@@ -281,6 +284,8 @@ def run_xfs_log(session, opts, log) -> Result:
                         unread[L.BLFT_NAMES[found["type"]] + " block"] += 1
                     if first and found and not found["cancelled"]:
                         blocks.add(found, trans.ordinal)
+                        start = found["daddr"] * L.BB // geo.block_size
+                        metadata[start, start + -(-found["length"] // geo.block_size)] = trans.ordinal, found["type"]
                     if found and found["type"] in L.DIR_TYPES and not found["cancelled"]:
                         found["owner"], found["entries"] = L.directory_entries(found["chunks"], geo)
                         del found["chunks"]
@@ -299,6 +304,7 @@ def run_xfs_log(session, opts, log) -> Result:
     counts: Counter = Counter(transactions=0, committed=0, not_committed=0, start_overwritten=0)
     unread: Counter = Counter()     # quota and realtime items, logged but not decoded (limit xfslog-quota-realtime)
     blocks = _XfsLogBlocks(fs, geo, notes)
+    metadata: dict = {}         # (first block, end) of a logged metadata block -> (the last transaction, its type)
     resolved: dict = {}
 
     def forks(found, ordinal):
@@ -394,6 +400,9 @@ def run_xfs_log(session, opts, log) -> Result:
         claims.add(i, (found["inode"], found["generation"]), forks(found, t_index).get("extents") or ())
     del deferred
     claims.done()
+    as_metadata = _XfsLogClaims(geo)
+    as_metadata.claims = [(start, end, *last) for (start, end), last in metadata.items()]
+    as_metadata.done()
 
     def copy_at(ino, i, t_index):
         """Which of the inode's copies is the one in the same transaction, else the last before item i, else the
@@ -597,8 +606,13 @@ def run_xfs_log(session, opts, log) -> Result:
                     later = claims.reused(extents, index, (ino, found["generation"]))
                     if later:
                         row["blocks_state"] = f"used again later in the log (inode {later[0]}, generation {later[1]})"
+                    elif row["blocks_state"] == "free":
+                        # a file's data is never logged as metadata, as a folder's own blocks are
+                        later = as_metadata.reused(extents, trans.ordinal, None) if row["kind"] == "file" else None
+                        row["blocks_state"] = XFS_FREE_NOW if later is None else \
+                            f"used again later in the log (as metadata: {L.BLFT_NAMES.get(later, 'its kind not logged')})"
                     key = (tuple(extents), found["size"])
-                    if hashing and row["blocks_state"] == "free" and 0 <= found["size"] <= XFS_HASH_MAX:
+                    if hashing and row["blocks_state"] == XFS_FREE_NOW and 0 <= found["size"] <= XFS_HASH_MAX:
                         if key not in hashed:
                             try:
                                 hashed[key] = hashlib.sha256(L.read_extents(fs.fh, geo, extents,
@@ -621,8 +635,8 @@ def run_xfs_log(session, opts, log) -> Result:
             else:
                 row["extents"] = "; ".join(f"0+{c}@{geo.fsb_to_byte(fsb)}" for fsb, c in found) or None
             yield row
-        if claims.exhausted:
-            notes.append("too many long extents in the log to compare them all: a blocks_state of free may be "
+        if claims.exhausted or as_metadata.exhausted:
+            notes.append("too many long extents in the log to compare them all: a blocks_state of free now may be "
                          "blocks a later copy in the log used again")
         result.summary.update(records=len(recs), clean=clean, inodes_only_in_log=len(seen_only_log),
                               **{k.replace(" ", "_"): v for k, v in sorted(counts.items())})
@@ -632,7 +646,10 @@ def run_xfs_log(session, opts, log) -> Result:
         result.notes.append(
             "lsn is CYCLE:BLOCK, the log's own order; times are UTC; extents are FILE_BLOCK+COUNT@VOLUME_BYTE; "
             "inode_now compares the copy with the inode on the volume by generation; blocks_state (free space "
-            "B+tree) and sha256 (of SIZE bytes, holes as zeros) are given for a copy of a file no longer there; "
+            "B+tree) and sha256 (of SIZE bytes, holes as zeros) are given for a copy of a file no longer there: of "
+            "what those blocks hold now, which is the file's only if nothing else was written there while they were "
+            "free, and the log does not show every such use (a file made and deleted between two commits leaves "
+            "nothing); a copy is the file as it was then: changes made just before its deletion may not be logged; "
             "names come from the directory entries in the log (a freed entry keeps only the low 32 bits of its "
             "inode number); every record is read, those the volume no longer needs too, so a file made and deleted "
             "between two writes of its inode in place can be here and nowhere else")

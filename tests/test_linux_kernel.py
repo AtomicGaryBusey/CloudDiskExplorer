@@ -484,3 +484,15 @@ def test_xfs_deleted_file_longer_than_its_extents_is_said(analysis):
     said = {r["names"]: r["note"] or "" for r in rows}
     assert "gives 50000 bytes, more than these extents reach" in said["/d/grown"]
     assert not any("more than these extents reach" in note for name, note in said.items() if name != "/d/grown")
+
+
+def test_xfs_log_does_not_say_a_blocks_data_is_the_files(analysis):
+    """/first's blocks were free, and held /second's data: the row said "free" and gave the hash with no warning. The
+    log has nothing of /second's data. /victim's were an attribute's for a while: that it has."""
+    rows, data = analysis("xfs-log", "xfs-log")
+    copies = {r["names"]: r for r in rows if r["item"] == "inode" and r["extents"]}
+    first, victim = copies["/first"], copies["/victim"]
+    at = int(first["extents"].split("@")[1])
+    assert data[at:at + 7] == b"second " and first["sha256"] == hashlib.sha256(data[at:at + 9000]).hexdigest()
+    assert first["blocks_state"] == "free now (they may still have been overwritten while free)"
+    assert victim["blocks_state"].startswith("used again later in the log (as metadata: ") and not victim["sha256"]
