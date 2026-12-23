@@ -441,6 +441,25 @@ SEARCH_ENGINES = [
 ]
 
 
+# Registrable domains that serve advertisements or measure visits, and nothing a person goes to: a browser that records a
+# page's frames as visits (Internet Explorer) fills with them. Kept short: a company whose site people also visit at the
+# same domain (criteo.com, outbrain.com, taboola.com) is here only by a host name of its ad service, if at all.
+AD_DOMAINS = frozenset((
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com", "googletagmanager.com",
+    "google-analytics.com", "2mdn.net", "adnxs.com", "adsrvr.org", "criteo.net", "rubiconproject.com", "openx.net",
+    "casalemedia.com", "scorecardresearch.com", "quantserve.com", "amazon-adsystem.com", "smartadserver.com",
+    "serving-sys.com", "atdmt.com", "mathtag.com", "bluekai.com", "demdex.net", "everesttech.net", "2o7.net",
+    "omtrdc.net", "moatads.com", "sitescoutadserver.com", "agkn.com", "adsafeprotected.com",
+    "betrad.com", "trc.taboola.com", "ad.turn.com", "cdn.turn.com"))
+
+
+def ad_domain(host: str | None) -> str | None:
+    """The AD_DOMAINS entry `host` is, or is under: by whole labels, so notdoubleclick.net and doubleclick.net.example.org
+    are neither."""
+    labels = (host or "").lower().rstrip(".").split(".")
+    return next((name for n in range(len(labels) - 1) if (name := ".".join(labels[n:])) in AD_DOMAINS), None)
+
+
 def host_of(url: str | None) -> str | None:
     """A URL's host, lower case, without its port or user (None: no host, as in file:///C:/...)."""
     if not url:

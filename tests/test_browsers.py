@@ -1313,3 +1313,57 @@ def test_a_tor_browser_that_was_never_started_is_said(tmp_path, monkeypatch):
     assert _tor(tmp_path, monkeypatch, {"/Users/bob/x": b""}, "elsewhere", path=["/Users/bob"])[1] is None
     monkeypatch.setattr(browsers, "MAX_TOR_ENTRIES", 1)
     assert _tor(tmp_path, monkeypatch, {}, "many")[1][0]["started"] is None
+
+
+def test_ad_hosts_are_matched_by_whole_names():
+    for host, want in (("googleads.g.doubleclick.net", "doubleclick.net"), ("DoubleClick.net.", "doubleclick.net"),
+                       ("notdoubleclick.net", None), ("doubleclick.net.example.org", None), ("trc.taboola.com", "trc.taboola.com"),
+                       ("www.taboola.com", None), ("ad.turn.com", "ad.turn.com"), ("turn.com", None), ("net", None),
+                       ("", None), (None, None), ("192.168.1.1", None)):
+        assert browsers.ad_domain(host) == want, host
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
+    assert not [d for d in browsers.AD_DOMAINS if f"`{d}`" not in guide]          # what is left out is listed
+
+
+def test_ad_hosts_are_left_out_only_when_asked_and_counted(tmp_path, monkeypatch):
+    """The MCP server's round r1224: a filter for browser-history's advertising and tracking hosts, on Windows 7's Internet
+    Explorer 37 of 618 rows."""
+    db = tmp_path / "History"
+    make_chrome(db)
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO urls VALUES (30,'https://ad.doubleclick.net/click','Ad',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO urls VALUES (31,'https://notdoubleclick.net/','Not',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (40,30,?,0,1)", (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (41,31,?,0,1)", (WEBKIT,))
+    con.execute("UPDATE downloads SET tab_url = 'https://ad.doubleclick.net/file.exe'")
+    con.execute("UPDATE downloads_url_chains SET url = 'https://ad.doubleclick.net/file.exe'")
+    con.commit()
+    con.close()
+    session = _session(tmp_path, monkeypatch, {CHROME: db.read_bytes()})
+
+    def run(**kw):
+        opts = _opts()
+        opts.__dict__.update(kw)
+        result = ops.run_browser_history(session, opts, lambda m: None)
+        return list(result.rows), result
+    every, plain = run()
+    assert "ad_hosts_left_out" not in plain.summary and not any("no_ad_hosts" in n for n in plain.notes)
+    rows, result = run(no_ad_hosts=True)
+    assert len(rows) == len(every) - 1 == result.summary["shown"]
+    assert {(r["kind"], r["host"]) for r in rows if "doubleclick" in (r["host"] or "")} == {
+        ("visit", "notdoubleclick.net"), ("download", "ad.doubleclick.net")}      # a download is evidence whatever its host
+    assert result.summary["ad_hosts_left_out"] == {"doubleclick.net": 1}
+    assert any("no_ad_hosts: 1 visit(s)" in n and "(1 doubleclick.net)" in n for n in result.notes)
+
+
+def test_no_ad_hosts_is_an_option_of_both():
+    from cdexp import cli
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert cli.build_parser().parse_args(["browser-history", "--no-ad-hosts", "d"]).no_ad_hosts is True
+    assert cli.build_parser().parse_args(["browser-history", "d"]).no_ad_hosts is False
+    assert analysis.Analyses._options("browser-history", {"no_ad_hosts": True}).no_ad_hosts is True
+    assert analysis.Analyses._options("browser-history", {}).no_ad_hosts is False
+    with pytest.raises(ApiError):
+        analysis.Analyses._options("browser-history", {"no_ad_hosts": "yes"})

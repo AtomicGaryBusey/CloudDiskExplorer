@@ -934,6 +934,9 @@ def run_browser_history(session, opts, log) -> Result:
     once = bool(getattr(opts, "search_once", False))
     # each IE visit once: the copies marked same_as left out, counted (the MCP server's round r1216: no switch for it)
     visits_once = bool(getattr(opts, "visits_once", False))
+    # visits to advertising and measuring hosts left out when asked, each domain's counted; never a search or a download
+    no_ad_hosts = bool(getattr(opts, "no_ad_hosts", False))
+    ad_hosts: Counter = Counter()
     merged = {"searches": 0, "kept": 0, "copies": 0, "copies_out": 0}
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
@@ -1095,6 +1098,12 @@ def run_browser_history(session, opts, log) -> Result:
                     counts["shown"] -= 1
                     merged["copies_out"] += 1
                     continue
+                if no_ad_hosts and e.kind in ("visit", "host"):
+                    ad = browsers.ad_domain(browsers.host_of(e.url))
+                    if ad:
+                        counts["shown"] -= 1
+                        ad_hosts[ad] += 1
+                        continue
                 named = browsers.url_accounts(e.url)
                 if named and not same_as and e.kind != "search":        # a search's URL is its visit's, counted there
                     count_accounts(named, e)
@@ -1146,6 +1155,14 @@ def run_browser_history(session, opts, log) -> Result:
                 f"address in a link or a search may be another person's"
                 + (f"; {past_accounts[0]} more row(s) name others past the first {_ops.MAX_ACCOUNTS_COUNTED}, not in the "
                    f"summary" if past_accounts[0] else ""))
+        if no_ad_hosts:
+            result.summary["ad_hosts_left_out"] = dict(ad_hosts.most_common())
+            result.notes.append(
+                f"no_ad_hosts: {sum(ad_hosts.values())} visit(s) to advertising and measuring hosts left out"
+                + (" (" + ", ".join(f"{n} {d}" for d, n in ad_hosts.most_common()) + ")" if ad_hosts else "")
+                + f": hosts under {len(browsers.AD_DOMAINS)} domains cdexp lists, so others are still here; searches "
+                  f"and downloads are always given. A visit to one can still matter: a click on an advertisement goes "
+                  f"through one, and says when a page was open")
         if once:
             result.summary["searches_merged"] = merged["searches"] - merged["kept"] + merged["copies"]
             result.notes.append(f"search_once: {merged['searches']} search row(s) read as {merged['kept']}, one per "
