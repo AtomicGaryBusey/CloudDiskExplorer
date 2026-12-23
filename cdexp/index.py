@@ -1566,8 +1566,9 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
-            if any("\udc80" <= c <= "\udcff" for c in name) and isinstance(getattr(child, "inum", None), int):
-                name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+            by_inode = isinstance(getattr(child, "inum", None), int)
+            if by_inode:
+                name = _bytes_shown(name)
             # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
             name = clean(escape_lone_surrogates(name))
             child_path, parent_path = clean.place(path, name)
@@ -1575,7 +1576,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             link = None
             if kind == "symlink":
                 try:
-                    link = child.link
+                    link = _bytes_shown(child.link) if by_inode else child.link    # as the name it leads to is
                 except Exception:
                     pass
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
@@ -1614,6 +1615,13 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
     return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+
+
+def _bytes_shown(text: str) -> str:
+    """Bytes that are not UTF-8 (surrogate escapes) as \\xNN."""
+    if not any("\udc80" <= c <= "\udcff" for c in text):
+        return text
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def _is_fat(node) -> bool:

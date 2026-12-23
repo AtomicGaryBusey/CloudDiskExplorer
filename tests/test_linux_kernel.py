@@ -48,3 +48,9 @@ def test_ext_times_before_1970_and_past_2038(differences):
 def test_xfs_times_before_1970_and_no_birth_time_in_version_4(differences, name):
     """Seconds were read as unsigned, and a version 4 inode's data fork as a birth time."""
     assert of(differences(name), "mtime", "atime", "ctime", "btime", "btime only in cdexp") == []
+
+
+@pytest.mark.parametrize("name", ["ext4", "xfs-v4", "xfs-v5"])
+def test_link_target_not_utf_8_is_written_as_names_are(differences, name):
+    """A name's byte E9 is shown as \\xe9; a link's target had \\uDCE9, so it did not match the name it leads to."""
+    assert of(differences(name), "link target") == []
