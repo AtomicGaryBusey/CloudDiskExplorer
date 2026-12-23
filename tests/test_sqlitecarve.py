@@ -628,7 +628,7 @@ def _leaf(cells: dict, content: int, freeblock: tuple | None = None, size: int =
     return bytes(page)
 
 
-def test_a_crafted_cell_hides_no_deleted_row():
+def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
     """The commit security review of dca6589b: the bytes that say a cell is in use are the evidence's. A cell laid over
     a freeblock, over another cell or outside the content area is still searched, one passed by that is no plain
     schema record is told of, and the work is bounded by the page's size."""
@@ -651,11 +651,41 @@ def test_a_crafted_cell_hides_no_deleted_row():
     page[inner - 8:inner - 8 + len(block)] = block
     told = []
     assert row in carved(bytes(page), told) and not told
-    # every pointer of a page into long headers: within a second or so, not the hours of pointers times headers
-    page = bytearray(b"\x7f" * 65536)
-    page[0:8] = struct.pack(">BHHHB", 0x0D, 0, 32000, 0, 0)
+    # a schema record is passed by without a word only on sqlite_master's own pages, and only as SQLite writes one
+    def schema(kind: bytes, sql: bytes) -> bytes:
+        body = kind + b"n" + b"n" + b"\x02" + sql
+        size = 13 + 2 * len(sql)
+        header = bytes((13 + 2 * len(kind), 15, 15, 1)) + (bytes((size,)) if size < 128 else
+                                                          bytes((0x80 | size >> 7, size & 0x7F)))
+        record = bytes((len(header) + 1,)) + header + body
+        return bytes((len(record), 1)) + record
+
+    def told_of(raw: bytes, own_page: bool) -> int:
+        told: list = []
+        list(sqlitecarve.page_records(_leaf({3000: raw}, 3000), 1 + 4, [notes], passed_by=told, schema_page=own_page))
+        return len(told)
+    good = schema(b"table", b"CREATE TABLE n(a)")
+    assert told_of(good, True) == 0 and told_of(good, False) == 1
+    assert told_of(schema(b"thing", b"CREATE TABLE n(a)"), True) == 1
+    assert told_of(schema(b"table", b"deleted text here"), True) == 1
+    assert told_of(schema(b"table", b"CREATE TABLE n(a)" + b"\x03%%"), True) == 1
+    # headers that fail only at their end, one from each byte: a page's bytes of them are read, not pointers x headers
+    page = bytearray(65536)
+    page[0:8] = struct.pack(">BHHHB", 0x0D, 0, 20000, 45000, 0)
     for n in range(20000):
         struct.pack_into(">H", page, 8 + 2 * n, 45000 + n)
+    page[45000:] = b"\x7f\x08\x08\x08" * ((65536 - 45000) // 4)
+    read = [0]
+    real = sqlitecarve.varint
+
+    def counting(data, at):
+        read[0] += 1
+        return real(data, at)
+    monkeypatch.setattr(sqlitecarve, "varint", counting)
+    checks: list = []
+    whole = sqlitecarve._whole_record
+    monkeypatch.setattr(sqlitecarve, "_whole_record", lambda *a: checks.append(read[0]) or whole(*a))
     begun = time.monotonic()
     list(sqlitecarve.page_records(bytes(page), 5, [notes], passed_by=[]))
     assert time.monotonic() - begun < 20
+    assert checks and checks[-1] - checks[0] <= len(page) + 200, (len(checks), checks[-1] - checks[0])

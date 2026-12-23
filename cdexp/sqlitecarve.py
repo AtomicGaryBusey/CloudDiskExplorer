@@ -489,10 +489,23 @@ def _plausible(values: dict, table: Table) -> bool:
     return not texts or any(isinstance(v, str) and v.strip() for v in texts)
 
 
-def _whole_record(page: bytes, at: int, payload: int, end: int) -> bool:
+def _plain_schema(decoded: tuple | None) -> bool:
+    """Whether a decoded cell is a sqlite_master record as SQLite writes one, read to its end: nothing else is in it."""
+    if decoded is None or decoded[2]:
+        return False
+    values, sql = decoded[0], decoded[0].get("sql")
+    return (values.get("type") in ("table", "index", "view", "trigger")
+            and (str(sql).upper().startswith("CREATE ") if sql is not None else values["type"] == "index")
+            and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "".join(v for v in values.values() if isinstance(v, str))))
+
+
+def _whole_record(page: bytes, at: int, payload: int, end: int, left: list | None = None) -> bool:
     """Whether a cell's payload at `at` is a record whose header's types add up to the payload's length. Such a cell
     of a table not known here (sqlite_master's own, or one not read) was carved for deleted rows, and a piece of a
-    CREATE TABLE statement was given as a deleted row of a table with one text column (2026-12-23)."""
+    CREATE TABLE statement was given as a deleted row of a table with one text column (2026-12-23). `left` ([header
+    bytes]) is charged for what is read, a record or not."""
+    left = [len(page)] if left is None else left
+    start = cursor = at
     try:
         size, cursor = varint(page, at)
         stop, total = at + size, size
@@ -501,20 +514,23 @@ def _whole_record(page: bytes, at: int, payload: int, end: int) -> bool:
         while cursor < stop:
             serial, cursor = varint(page, cursor)
             length = _size(serial)
-            if length is None:
+            if length is None or total + length > payload:
                 return False
             total += length
     except IndexError:
         return False
+    finally:
+        left[0] -= max(1, cursor - start)
     return cursor == stop and total == payload
 
 
 def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
-                 tries: list | None = None, passed_by: list | None = None):
+                 tries: list | None = None, passed_by: list | None = None, schema_page: bool = False):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
     cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
     other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
-    first byte. `passed_by` gets (page, bytes) of each cell in use of no table known, not searched for deleted rows."""
+    first byte. `passed_by` gets (page, bytes) of each cell in use of no table known, not searched for deleted rows;
+    `schema_page`: a leaf of sqlite_master, whose own records are not told of."""
     base = header_offset
     if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
         return
@@ -565,23 +581,24 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     # A whole record in use, of a table not known here: nothing deleted is inside it. The bytes are the evidence's, so
     # it must lie as SQLite lays a cell, in the content area and over no freeblock or other cell, and one that is not
     # plainly a schema record is told of (the commit security review of dca6589b). Cells that do not overlap hold a
-    # page's bytes at most, which bounds the headers read
+    # page's bytes at most: so many bytes of headers are read, failed ones counted, and the cells left are searched
     if strangers and content >= pointers_end:
         taken = sorted(live_spans + freed)
-        reach, k = 0, 0
+        reach, k, left = 0, 0, [len(page)]
         for pointer in sorted(strangers):
+            if left[0] <= 0:
+                break
             at_record, payload, local, cell_end = strangers[pointer]
             while k < len(taken) and taken[k][0] <= pointer:
                 reach, k = max(reach, taken[k][1]), k + 1
             if pointer < max(content, reach) or (k < len(taken) and taken[k][0] < cell_end) \
-                    or not _whole_record(page, at_record, payload, min(len(page), at_record + local)):
+                    or not _whole_record(page, at_record, payload, min(len(page), at_record + local), left):
                 reach = max(reach, pointer + 1)
                 continue
             reach = cell_end
             live_spans.append((pointer, cell_end))
-            schema = _decode(page, at_record, MASTER, min(len(page), at_record + local), local < payload)
-            if passed_by is not None and (schema is None or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "".join(
-                    v for v in schema[0].values() if isinstance(v, str)))):
+            if passed_by is not None and not (schema_page and _plain_schema(_decode(
+                    page, at_record, MASTER, min(len(page), at_record + local), local < payload))):
                 passed_by.append((number, cell_end - pointer))
     live_spans.sort()
     span = 0                                    # `at` only grows: each span is looked at once
@@ -841,7 +858,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     current = {versions[i][1]: versions[i][2] for i in newest.values()}
     walked, steps = set(), [MAX_TREE_STEPS]
     reached = _leaves(current, [1], walked, steps) if 1 in current else set()
-    roots = []
+    roots, schema_leaves = [], frozenset(reached)
     for number in sorted(reached):                      # sqlite_master's live leaves: their records' only, no carving
         for values, _, _, live, _, _ in page_records(current[number], number, [MASTER],
                                                      header_offset=100 if number == 1 else 0, budget=[0]):
@@ -864,7 +881,8 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     for i, (where, number, page) in enumerate(versions):
         for values, table, rowid, live, offset, cut in page_records(page, number, ordered,
                                                                     header_offset=100 if number == 1 else 0,
-                                                                    budget=budget, tries=tries, passed_by=passed_by):
+                                                                    budget=budget, tries=tries, passed_by=passed_by,
+                                                                    schema_page=number in schema_leaves):
             if not live or (newest[number] == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
