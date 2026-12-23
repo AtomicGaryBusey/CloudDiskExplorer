@@ -403,6 +403,53 @@ def host_of(url: str | None) -> str | None:
         return None
 
 
+# URL parameters that name an account, compared in lower case without a leading dot or its - and _ (Yahoo's .id is
+# taken with its dot: a bare id is anything's number, as uid is an ad tracker's; measured on three real disks)
+ACCOUNT_PARAMETERS = frozenset(
+    "login loginid loginname loginemail loginhint logon logonname user userid username useremail usr uname email "
+    "emailaddress emailid mail account accountname accountid acct memberid membername identifier screenname nick "
+    "nickname yid".split())
+EMAIL = re.compile(r"[^\s@/?&=:;,<>\"']{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}")
+NOT_ACCOUNTS = frozenset(("true", "false", "yes", "no", "on", "off", "null", "none", "undefined", "0", "1"))
+MAX_URL_ACCOUNTS = 16           # given for one URL
+MAX_URL_FIELDS = 1000           # parameters looked at in one
+
+
+def url_accounts(url: str | None) -> list[tuple[str, str]]:
+    """The accounts a URL names, as (parameter, value): each value of a parameter called for one (ACCOUNT_PARAMETERS),
+    each value of any other that is an email address, and the URL's own user name (ftp://NAME@host). Its password is
+    never given, nor any other parameter. The query and the fragment are read, once decoded; a URL inside a parameter
+    (continue=https...) is not. What a page's address names, not proof anyone signed in to it."""
+    if not url or not ("=" in url or "@" in url):
+        return []
+    from urllib.parse import unquote, unquote_plus, urlsplit
+
+    try:
+        parts = urlsplit(url[:65536])
+    except ValueError:
+        return []
+    found = []
+
+    def add(name, value):
+        value = value.strip()
+        if 2 <= len(value) <= 128 and value.isprintable() and value.lower() not in NOT_ACCOUNTS and \
+                "://" not in value and (name, value) not in found and len(found) < MAX_URL_ACCOUNTS:
+            found.append((name, value))
+
+    if parts.scheme.lower() in ("http", "https", "ftp", "ftps", "sftp", "ssh", "smb") and "@" in parts.netloc:
+        add("(user)", unquote(parts.netloc.rpartition("@")[0].partition(":")[0]))
+    for text in (parts.query, parts.fragment.rpartition("?")[2]):
+        for field in text.split("&", MAX_URL_FIELDS)[:MAX_URL_FIELDS]:
+            name, equals, value = field.partition("=")
+            if not equals or not value or len(value) > 1024 or len(name) > 64:
+                continue
+            name, value = unquote_plus(name), unquote_plus(value).strip()
+            plain = name.lower().replace("-", "").replace("_", "")
+            if plain == ".id" or plain.lstrip(".") in ACCOUNT_PARAMETERS or EMAIL.fullmatch(value):
+                add(name if name.isprintable() else "?", value)
+    return found
+
+
 def search_terms(url: str | None) -> str | None:
     """The terms of a search, when `url` is a known search engine's results page; else None."""
     return search_match(url)[0]

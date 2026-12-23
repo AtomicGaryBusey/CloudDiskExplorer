@@ -242,7 +242,9 @@ _MSHIST_DATES = re.compile(r"(?i)MSHist01(\d{8})(\d{8})\b")   # an MSHist contai
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
                    "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
-                   "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time"]
+                   "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time",
+                   "url_accounts"]
+MAX_ACCOUNTS_COUNTED = 1000          # accounts URLs name, in the summary
 
 
 HISTORY_REACH_NS = 86_400 * 1_000_000_000   # a zone the System log names covers a day either side of its events

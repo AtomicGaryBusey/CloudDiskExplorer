@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### browser-history: the accounts URLs name (2026-12-22)
+
+- **Added:** a `url_accounts` column and summary (feature `browser-url-accounts`): login names and email addresses in a
+  URL's parameters, such as Yahoo's `.id=mrevil2000`, with each one's host, rows and times.
+
 ### launched: an Uninstall entry found by its uninstaller's folder (2026-12-22)
 
 - **Fixed:** a program whose Uninstall entry gives no InstallLocation (most on Windows XP) was matched by name only, so many

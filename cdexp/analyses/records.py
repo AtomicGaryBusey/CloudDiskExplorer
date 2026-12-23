@@ -921,6 +921,23 @@ def run_browser_history(session, opts, log) -> Result:
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
 
+    accounts: dict = {}      # (host, parameter, value in lower case) -> [as first seen, rows, first ns, last ns]
+    past_accounts = [0]
+
+    def count_accounts(named, e):
+        for name, value in named:
+            key = (browsers.host_of(e.url), name, value.lower())
+            got = accounts.get(key)
+            if got is None:
+                if len(accounts) >= _ops.MAX_ACCOUNTS_COUNTED:
+                    past_accounts[0] += 1
+                    continue
+                got = accounts[key] = [value, 0, None, None]
+            got[1] += 1
+            if e.time_ns is not None:
+                got[2] = e.time_ns if got[2] is None else min(got[2], e.time_ns)
+                got[3] = e.time_ns if got[3] is None else max(got[3], e.time_ns)
+
     def rows():
         # XP's History.IE5 keeps a visit in its main index.dat and in a daily (and later a weekly) MSHist file: the main
         # file first, so the copies in the others are the ones marked (the cdexp MCP server's eval runs of 2026-11-04)
@@ -1060,6 +1077,9 @@ def run_browser_history(session, opts, log) -> Result:
                     counts["shown"] -= 1
                     merged["copies_out"] += 1
                     continue
+                named = browsers.url_accounts(e.url)
+                if named and not same_as and e.kind != "search":        # a search's URL is its visit's, counted there
+                    count_accounts(named, e)
                 yield {"browser": browser, "user": e.user or browsers.user_of(path),
                        "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
@@ -1071,12 +1091,29 @@ def run_browser_history(session, opts, log) -> Result:
                        "end_time": cli._time_full(e.end_ns, nine=True)[:-4] + "Z" if e.end_ns is not None else None,
                        "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as,
                        "times_seen": e.times_seen,
-                       "last_time": cli._time_full(e.last_ns, nine=True)[:-4] + "Z" if e.last_ns is not None else None}
+                       "last_time": cli._time_full(e.last_ns, nine=True)[:-4] + "Z" if e.last_ns is not None else None,
+                       "url_accounts": " | ".join(
+                           f"{name}={value}".replace("|", "%7C") for name, value in named) or None}   # one is never two
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
+        if accounts:
+            def when(ns):
+                return cli._time_full(ns, nine=True)[:-4] + "Z" if ns is not None else None
+            result.summary["url_accounts"] = [
+                {"account": got[0], "parameter": name, "host": host, "rows": got[1], "first": when(got[2]),
+                 "last": when(got[3])}
+                for (host, name, _), got in sorted(accounts.items(), key=lambda item: (-item[1][1], str(item[0])))]
+            result.notes.append(
+                f"{len(accounts)} account name(s) in the visits' and downloads' URLs (url_accounts, and in the summary "
+                f"with each one's host, rows and times): a parameter called for one (login, user, email, Yahoo's .id "
+                f"and the like), any parameter's value that is an email address, or the URL's own user name. It is "
+                f"what the page's address says, not proof that anyone signed in or that the account was made: an "
+                f"address in a link or a search may be another person's"
+                + (f"; {past_accounts[0]} more row(s) name others past the first {_ops.MAX_ACCOUNTS_COUNTED}, not in the "
+                   f"summary" if past_accounts[0] else ""))
         if once:
             result.summary["searches_merged"] = merged["searches"] - merged["kept"] + merged["copies"]
             result.notes.append(f"search_once: {merged['searches']} search row(s) read as {merged['kept']}, one per "

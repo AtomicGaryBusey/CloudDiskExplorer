@@ -338,7 +338,7 @@ text) had these already. Left:
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail (per_path has it since r1218) and (done 2026-12-22: by the uninstaller's folder) uninstall_entry; (done 2026-12-21) mail news and mail counted
-  apart in the headline; chat_identities listing nicks; browser-history account IDs from query strings.
+  apart in the headline; chat_identities listing nicks; (done 2026-12-22: url_accounts) browser-history account IDs from query strings.
 
 ## Asked by the MCP server, queued (r1222 scored: open now)
 

@@ -4137,6 +4137,11 @@ in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts
 `index.dat` and in its daily and weekly `MSHist01...` files, so the same visit (the same user, kind, URL and time) is
 listed from each (its time to within a second: XP writes each copy's time apart, 10 to 151 ms later in the weekly files on the Hacking Case). `History.IE5`'s own file is read first; a later copy names it in `same_as`, and a note and
 `summary.same_as` count them. Keep the rows with no `same_as` to count each visit once.
+`url_accounts` gives the accounts the URL names, as `PARAMETER=VALUE`: a parameter called for one (`login`, `user`,
+`username`, `email`, `account`, Yahoo's `.id` and the like), any parameter's value that is an email address, or the
+URL's own user name (`(user)=NAME`; its password is not given there). `summary.url_accounts` lists each once per host, with its rows and
+first and last time. It is what a page's address says, not proof that anyone signed in. On the Hacking Case it gives
+`.id=mrevil2000`, from a Yahoo sign-up page's check of whether that ID was free. A URL inside a parameter is not read.
 
 - **visit**: Chromium's `visits` with the URL's row in `urls`; `transition` is the core type and its qualifiers
   (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is

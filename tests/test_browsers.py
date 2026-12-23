@@ -974,6 +974,55 @@ def test_a_dirty_webcache_names_its_logs_and_how_recent_they_are(tmp_path, monke
     assert "1 deleted one(s) listed there too" in " ".join(result.notes)
 
 
+def test_the_accounts_a_url_names():
+    """The MCP server's round r1224: a Yahoo sign-up page's address held the account ID, and only reading every URL
+    found it. Strict: a bare id or an ad tracker's uid is no account."""
+    named = browsers.url_accounts
+    assert named("http://edit.yahoo.com/config/id_check?.fn=Greg&.ln=E&.id=mrevil2000&.u=8g") == [(".id", "mrevil2000")]
+    assert named("https://accounts.google.com/ServiceLogin?continue=x&Email=a.b%40gmail.com#identifier") == \
+        [("Email", "a.b@gmail.com")]
+    assert named("https://x.test/a?login_hint=bob&User-Name=al+b&q=carol@example.org") == \
+        [("login_hint", "bob"), ("User-Name", "al b"), ("q", "carol@example.org")]
+    assert named("https://x.test/#/signin?user=dave") == [("user", "dave")]
+    assert named("ftp://erin:secret@files.test/a") == [("(user)", "erin")]              # never the password
+    for url in ("http://x.test/?id=3365&uid=4516626952305582421&client_id=99", "http://x.test/?login=true&user=1&email=",
+                "http://x.test/?password=hunter2&pass=a", "http://x.test/login?returnTo=/a", "http://[bad?user=bob",
+                "http://x.test/?user=https://y.test/", "file:///C:/a@b.txt", None, "", "user=bob\x00"):
+        assert not [v for _, v in named(url) if v != "bob"], url
+    assert named("http://x.test/?user=a%0Ab") == []                                     # a control character
+    assert len(named("http://x.test/?" + "&".join(f"user=n{i}" for i in range(50_000)))) == browsers.MAX_URL_ACCOUNTS
+    assert named("http://x.test/?q=" + "a@" * 30_000) == []
+
+
+def test_the_accounts_are_summed_once_a_visit(tmp_path, monkeypatch):
+    path = "/Users/alice/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat"
+    at = 1_700_000_000 * 10**9
+    events = [browsers.Event(kind, at + n * 10**10, url=url) for n, (kind, url) in enumerate((
+        ("visit", "https://m.test/?login=Bob"), ("visit", "https://m.test/a?login=bob"),
+        ("search", "https://m.test/a?login=bob"), ("visit", "https://m.test/?q=1"), ("visit", "https://n.test/?user=eve"), ("visit", "https://n.test/?q=eve%20|%20user=bob&nick=a%20|%20user=bob")))]
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", list(events)))
+
+    def run():
+        folder = tmp_path / str(len(list(tmp_path.iterdir())))
+        folder.mkdir()
+        result = ops.run_browser_history(_session(folder, monkeypatch, {path: b"webcache"}), _opts(), lambda m: None)
+        return list(result.rows), result
+    rows, result = run()
+    assert [r["url_accounts"] for r in rows] == ["login=Bob", "login=bob", "login=bob", None, "user=eve",
+                                                 "nick=a %7C user=bob"]      # a value's own bar makes no second account
+    assert result.summary["url_accounts"] == [
+        {"account": "Bob", "parameter": "login", "host": "m.test", "rows": 2, "first": "2023-11-14T22:13:20.000000Z",
+         "last": "2023-11-14T22:13:30.000000Z"},
+        {"account": "a | user=bob", "parameter": "nick", "host": "n.test", "rows": 1,
+         "first": "2023-11-14T22:14:10.000000Z", "last": "2023-11-14T22:14:10.000000Z"},
+        {"account": "eve", "parameter": "user", "host": "n.test", "rows": 1, "first": "2023-11-14T22:14:00.000000Z",
+         "last": "2023-11-14T22:14:00.000000Z"}]
+    assert any(n.startswith("3 account name(s)") and "not proof" in n for n in result.notes)
+    monkeypatch.setattr(ops, "MAX_ACCOUNTS_COUNTED", 1)
+    rows, result = run()
+    assert len(result.summary["url_accounts"]) == 1 and any("2 more row(s) name others" in n for n in result.notes)
+
+
 def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
     """The MCP server's round r1216: each IE visit was listed up to three times (History and the daily and weekly
     MSHist copies) with no switch to see each once. --visits-once leaves the rows marked same_as out, and says how
