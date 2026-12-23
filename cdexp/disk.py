@@ -39,6 +39,7 @@ class Volume:
     holds: list = field(default_factory=list, repr=False)   # an APFS container's or ZFS pool's own volumes, by label
     trouble: str | None = None       # why a container's or pool's volumes are not listed
     beside: bool = False             # listed beside the volume the disk starts with: opened by its label, never picked
+    aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
 
     @property
     def is_contiguous(self) -> bool:
@@ -646,8 +647,9 @@ def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
 
 # MBR partition types, the ones an examiner meets (the byte is shown in hex, as fdisk and every reference give it: it
 # was in decimal with no scheme, and 131 was not recognized as Linux's 0x83; the cdexp MCP server's round r1112)
-MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: "FAT16", 0x07: "NTFS, exFAT or HPFS",
-             0x0B: "FAT32", 0x0C: "FAT32 (LBA)", 0x0E: "FAT16 (LBA)", 0x0F: "extended (LBA)", 0x11: "hidden FAT12",
+MBR_TYPES = {0x00: "unused", 0x01: "FAT12", 0x04: "FAT16 under 32 MiB", 0x05: "extended", 0x06: "FAT16",
+             0x07: "NTFS, exFAT or HPFS", 0x0B: "FAT32", 0x0C: "FAT32 (LBA)", 0x0E: "FAT16 (LBA)",
+             0x0F: "extended (LBA)", 0x11: "hidden FAT12",
              0x12: "OEM recovery or diagnostics", 0x14: "hidden FAT16 under 32 MiB", 0x16: "hidden FAT16",
              0x17: "hidden NTFS", 0x1B: "hidden FAT32", 0x1C: "hidden FAT32 (LBA)", 0x1E: "hidden FAT16 (LBA)",
              0x27: "Windows recovery environment", 0x42: "Windows dynamic disk (LDM)", 0x82: "Linux swap",
@@ -971,15 +973,29 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
                              SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip",
                              beside=True))
-    for i, part in enumerate(partitions):
+    from . import disklabel, partsaid
+
+    # What the table names and is not listed yet, after the volumes that are: a number is what an index hangs on
+    listed = len(partitions)
+    first = 0 if listed else sum(v.label.isdigit() for v in result)
+    rest = partsaid.complete(disk, partitions, copies, sector, usable, first)
+    if not listed and result:
+        whole = result[0]
+        label = disklabel.in_sector_0(disk, usable) if whole.description.startswith("whole disk") else None
+        whole.description += "".join(f" ({n})" for n in (*rest.notes, label) if n)
+        whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
+                       and not partsaid.known_at(disk, 0, usable))
+    for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
-        note = "; ".join(n for n in (gpt_note, getattr(disk, "cdexp_partition_note", None)) if n)
+        note = "; ".join(n for n in (gpt_note, getattr(disk, "cdexp_partition_note", None), *rest.notes) if n)
         if note and i == 0:   # how the table was read, said once
             desc += f" ({note})"
-        if problem:
+        if part.note:
+            desc += f" ({part.note})"
+        if problem and i < listed:
             desc += f" (from the MBR's own entries; the partition table is not fully readable: {problem})"
-        vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size))
+        vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size), aside=part.aside)
         result.append(vol)
         try:
             for label, offset, size, fh, note in _lvm_volumes(vol.fh, part.offset):
@@ -1701,6 +1717,8 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             kind = known.get(v.label)
             return kind and (not kind.endswith(":locked") or v.label in keys)
         candidates = [v for v in vols if usable(v)] or [v for v in vols if known.get(v.label)]
+        # an entry marked unused, or a BSD slice around its partitions, only where nothing else is there
+        candidates = [v for v in candidates if not v.aside or v is vols[0]] or candidates
         if not candidates:
             failed = FAILED_REQUESTS.count - failed_before
             if failed:

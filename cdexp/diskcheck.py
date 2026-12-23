@@ -114,7 +114,7 @@ def _partitions(disk) -> list[tuple[int, int, str]]:
     from .disk import volumes
 
     return sorted((v.offset, v.offset + v.size, v.label) for v in volumes(disk, detect=False)
-                  if v.offset is not None and v.size)
+                  if v.offset is not None and v.size and not v.aside)
 
 
 def _outside(size: int, partitions: list[tuple[int, int, str]]) -> list[tuple[int, int]]:

@@ -305,8 +305,8 @@ one.
 
 | Label | Meaning |
 |---|---|
-| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. |
-| `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
+| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `iso`, `iso:TREE`, `0:fs` | On a disk with no partition table that is a CD image and a file system at once. See [A disk that starts as two things](#a-disk-that-starts-as-two-things). |
 | `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
@@ -320,6 +320,30 @@ one.
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
 | `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
+
+### Odd partition tables
+
+Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
+A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
+list comes after the others: the partitions of a second extended partition, a BSD slice itself (the volumes before it
+are its own partitions), and an entry that says it is unused but still gives a place. Where the table could not be
+followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
+volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
+
+The description says what is odd about one:
+
+| It says | What it means |
+|---|---|
+| `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
+| `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
+| `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
+| `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |
+| `an entry of type 0 ...`, `its type is all zeros ...` | The table marks the entry unused. `check-disk` still reports what is written there |
+| `its entry starts at LBA 0 ...` | No partition can start where the table is; the volume is what the entry says |
+| `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
+| `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
+| `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
+| `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,

@@ -601,7 +601,7 @@ LISTED = {
 def test_a_listing_with_a_failed_read_is_none(env, monkeypatch, what):
     """From where the partition table is known on: what the disk starts with, and what is beside it. The searches for
     the volumes inside a whole disk (_apfs_volumes and the two like it) are not in this."""
-    from cdexp import optical
+    from cdexp import optical, partsaid
 
     data = LISTED[what](env)
     data = data.read_bytes() if isinstance(data, Path) else data
@@ -623,6 +623,7 @@ def test_a_listing_with_a_failed_read_is_none(env, monkeypatch, what):
     monkeypatch.setattr(optical, "trees", first)
     for inside in ("_apfs_volumes", "_zfs_volumes", "_md_volumes"):
         monkeypatch.setattr(diskmod, inside, lambda *_args: [])
+    monkeypatch.setattr(partsaid, "complete", lambda *_args: partsaid.Rest([], []))     # says itself what it lost
     assert _fails_out(data, volumes, Disk) > 5
     monkeypatch.setattr(cli, "volumes", lambda *_args, **_kwargs: listed)
     _fails_out(data, cli.image_format)
