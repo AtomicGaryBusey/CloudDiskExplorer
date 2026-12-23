@@ -2008,7 +2008,8 @@ none), its friendly name, its USB vendor and product IDs (`Enum\USB\VID_xxxx&PID
 times under `Properties\{83da6326-97a6-4088-9453-a1923f573b29}`: installed (0064), first installed (0065), and on
 Windows 8 and later last arrival (0066) and last removal (0067). `MountedDevices`, each value decoded: a device path,
 an MBR disk signature with the partition's byte offset, or a GPT partition GUID. From SOFTWARE, the volume labels and
-serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes (and shares) their Explorer mounted
+serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT (with several Windows installations on the volume,
+each finding has the users of its own, and a note where whose a profile is cannot be told), the volumes (and shares) their Explorer mounted
 (`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
 `Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time; where
 there is none, Windows XP's `Windows/setupapi.log` (below).

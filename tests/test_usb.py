@@ -356,6 +356,42 @@ def test_hostile_xp_setupapi_log_is_bounded(monkeypatch):
     assert all(c.lengths and max(c.lengths) <= usb.MAX_SETUPAPI_LINE for c in counted)
 
 
+def test_each_installation_has_its_own_users():
+    """Two installations on a volume: every user of the disk was listed under each, so a mount one Windows' user made
+    was given as the other's."""
+    from cdexp import winsys
+
+    folders = ["/Windows", "/Windows.old/Windows", "/WINDOWS.OLD/WINDOWS2"]
+    users = [("a", 1, "/Users/a/NTUSER.DAT"), ("b", 2, "/windows.old/Users/b/NTUSER.DAT")]
+    assert winsys._users_of("/Windows", folders[:2], users) == ([("a", 1)], None)
+    assert winsys._users_of("/Windows.old/Windows", folders[:2], users) == ([("b", 2)], None)
+    kept, why = winsys._users_of("/Windows.old/Windows", folders, users)       # one folder, two Windows: not told apart
+    assert kept == [("b", 2)] and "can be the other's" in why
+    for folder in ("/old/Windows", "/new/Windows"):                           # a profile in neither: with both, said
+        kept, why = winsys._users_of(folder, ["/old/Windows", "/new/Windows"], [users[0]])
+        assert kept == [("a", 1)] and why.startswith("1 user hive(s) outside every installation's folder")
+
+
+def test_find_usb_gives_each_installation_its_users(monkeypatch):
+    from cdexp import execution, registry, timezone, usb, winsys
+
+    system, software, _ = _hives()
+    rows = [({"path": f"{top}/System32/config/SYSTEM", "kind": "file"}, "system") for top in
+            ("/Windows", "/Windows.old/Windows")]
+    hives = [{"path": "/Users/a/NTUSER.DAT"}, {"path": "/Windows.old/Users/b/NTUSER.DAT"}]
+    monkeypatch.setattr(execution, "user_hives", lambda index: (hives, False))
+    monkeypatch.setattr(timezone, "load_hive", lambda *args: (system, None, []))
+    monkeypatch.setattr(timezone, "replay_json", lambda replayed: {})
+    monkeypatch.setattr(timezone, "_lookup", lambda index, path: None)
+    monkeypatch.setattr(registry, "add_lookup_notes", lambda *args: None)
+    monkeypatch.setattr(usb, "summary", lambda system, software, users, text, log: {
+        "users": [name for name, _ in users], "notes": []})
+    for found in (rows, rows[:1]):
+        monkeypatch.setattr(winsys, "_each_installation", lambda index, name: (found, False))
+        said = [f["users"] for f in winsys.find_usb(None, None, None)]
+        assert said == ([["a"], ["b"]] if len(found) == 2 else [["a", "b"]])    # one Windows: every user, as before
+
+
 def test_find_usb_reads_xp_log_only_without_the_vista_one(monkeypatch):
     from cdexp import execution, registry, timezone, winsys
 
