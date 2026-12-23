@@ -119,3 +119,18 @@ def test_tar_hard_links_stand_for_the_member_an_extraction_links_them_to():
     # opened by its ref alone, before any list
     alone = _open(_tar(b"f", b"one") + _tar(b"h", kind=b"1", link=b"f") + END)
     assert alone.open(alone.entry(1024)).read(9) == b"one"
+
+
+def test_tar_pax_records_that_say_nothing_leave_the_headers_fields():
+    """POSIX: an empty value takes a record back. Such a path was read as an empty name, and a size that is no number
+    as 0, which lost the member's data and every member after it."""
+    after = _tar(b"after", b"here") + END
+    fs = _open(_pax((b"path", b"from global"), (b"mtime", b"77"), kind=b"g") + _tar(b"a", b"1", magic=USTAR)
+               + _pax((b"path", b""), (b"mtime", b"")) + _tar(b"b", b"2", magic=USTAR)
+               + _pax((b"size", b"x1"), (b"mtime", b"soon"), (b"path", b"c")) + _tar(b"cc", b"3" * 700, magic=USTAR)
+               + _pax((b"path", b"")) + after)
+    tree = _tree(fs)
+    assert {p: (m.size, m.mtime) for p, m in tree.items()} == {
+        "/from global": (1, 77 * 10**9), "/b": (1, 1000 * 10**9), "/c": (700, 1000 * 10**9),
+        "/after": (4, 77 * 10**9)}
+    assert _read(fs, tree["/c"]) == b"3" * 700 and not fs.problems

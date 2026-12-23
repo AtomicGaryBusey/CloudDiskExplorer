@@ -127,6 +127,7 @@ class _Info(tarfile.TarInfo):
     them only loses what is put right here."""
 
     header = b""        # the member's own header block (not that of a long name or pax record in front of it)
+    fields = {}         # what that block says, under the names pax records have
 
     @classmethod
     def frombuf(cls, buf, encoding, errors):
@@ -145,7 +146,22 @@ class _Info(tarfile.TarInfo):
             info.name = tarfile.nts(buf[0:100], encoding, errors)
             if info.isdir():
                 info.name = info.name.rstrip("/")
+        info.fields = {key: getattr(info, key) for key in tarfile.PAX_FIELDS}
         return info
+
+    def _apply_pax_info(self, pax_headers, encoding, errors):
+        """The records without those that say nothing: an empty value (which takes a global record back) and a size,
+        time or number that is none leave the header's own field; there tarfile takes 0 or no name (a size of 0 then
+        loses the members after it)."""
+        kept = {}
+        for key, value in pax_headers.items():
+            if key in self.fields and (value == "" or key == "mtime" and _ns(value) is None
+                                       or key in ("size", "uid", "gid") and not value.isdecimal()):
+                if key != "size" or not self.sparse:    # over a global record's, already put in
+                    setattr(self, key, self.fields[key])
+            else:
+                kept[key] = value
+        super()._apply_pax_info(kept, encoding, errors)
 
 
 def _header_time(info, at: int) -> int | None:
