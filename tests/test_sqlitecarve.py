@@ -1566,7 +1566,8 @@ def test_a_partly_overwritten_row_is_a_copy_only_when_all_that_is_left_agrees():
     assert table.key == 2
     now = {"chat": "c", "id": 1, "body": "nothing happened"}
     def same(whole, types=(15, 9, 13 + 2 * 16), **values):
-        return sqlitecarve._same_as_known(dict(now, **values), whole, list(types), table, now)
+        return sqlitecarve._same_as_known(dict(now, **values), whole, list(types), table, now,
+                                          [sqlitecarve._types_of(now[c]) for c in table.columns])
     assert same(["chat", "id"], body="nothing ha") and same(["chat", "id"], body="nothing\ufffd") and same(["chat"], id=None, body=None)
     assert not same(["chat", "id"], body="meet me at") and not same(["chat", "id"], id=2, body="nothing ha")
     # of the next review: a value nothing is left of still has its type here, and a text's tells its length
@@ -1574,7 +1575,7 @@ def test_a_partly_overwritten_row_is_a_copy_only_when_all_that_is_left_agrees():
     assert not same(["chat"], types=(15, 8, 13 + 2 * 16), id=0, body=None)
     for value, serial in ((None, 0), (0, 8), (1, 9), (1, 1), (127, 1), (128, 2), (-129, 2), (1 << 40, 5), (1 << 50, 6), (1.5, 7),
                           (b"ab", 16), ("ab", 17), ("\u00e9", 17)):
-        assert sqlitecarve._type_is(serial, value) and not sqlitecarve._type_is(serial + 18, value), (value, serial)
+        assert serial in sqlitecarve._types_of(value) and serial + 18 not in sqlitecarve._types_of(value), (value, serial)
 
 
 def test_a_long_list_of_free_pages_does_not_stop_the_search():
@@ -1616,3 +1617,20 @@ def test_long_column_names_are_not_repeated_in_every_cut_rows_note():
     page = b"abc" + bytes(200)
     _, _, notes = sqlitecarve._decode_body(page, [13 + 2 * 50] * 40, 0, table, 3, overflow=True, freed=True)
     assert sum(map(len, notes)) < 3000 and "and 19 more not read" in notes[1]
+
+
+def test_cut_copies_of_one_key_are_compared_within_the_budget(tmp_path, monkeypatch):
+    """The commit security review of 7aa90692: each cut row was compared with every known row of its key's first value,
+    and each time a known row's long text was encoded again, charged for the whole columns alone."""
+    asked = []
+    real = sqlitecarve._types_of
+    monkeypatch.setattr(sqlitecarve, "_types_of", lambda value: asked.append(1) or real(value))
+    body = "chat TEXT, n INTEGER, body TEXT, PRIMARY KEY (chat, n)"
+    rows = [("one", k, "word " * 20 + str(k)) for k in range(400)]
+    found, notes = _without_rowid(tmp_path, body, rows[::2] + rows[1::2])
+    assert sorted(r.values["n"] for r in found if r.state == "live") == list(range(400))
+    assert any("partly overwritten row(s)" in n for n in notes), notes          # so there were cut rows to compare
+    assert 0 < len(asked) <= 3 * 400                        # once for each known row's column, however many cut ones
+    monkeypatch.setattr(sqlitecarve, "MAX_HEADER_TRIES", 500)
+    _, notes = _without_rowid(tmp_path, body, rows[::2] + rows[1::2], name="b.db")
+    assert any("WITHOUT ROWID tables reached its limit" in n for n in notes)

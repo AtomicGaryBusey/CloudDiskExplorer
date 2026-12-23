@@ -1014,22 +1014,22 @@ def _whole_columns(page: bytes, at: int, table: Table, end: int) -> tuple[list, 
     return whole, serials
 
 
-def _type_is(serial: int, value) -> bool:
-    """Whether SQLite would write `value` with this serial type: a number by its size, a text or blob by its length."""
+def _types_of(value) -> tuple:
+    """The serial types SQLite may write `value` with: a number by its size, a text or blob by its length."""
     if value is None or isinstance(value, float):
-        return serial == (0 if value is None else 7)
+        return (0,) if value is None else (7,)
     if isinstance(value, int):
-        size = next((n for n in (1, 2, 3, 4, 6) if -(1 << 8 * n - 1) <= value < 1 << 8 * n - 1), 8)
-        return serial == 8 + value if value in (0, 1) and serial >= 8 else 1 <= serial <= 6 and _size(serial) == size
+        size = next((n for n, bytes_ in enumerate((1, 2, 3, 4, 6), 1) if -(1 << 8 * bytes_ - 1) <= value < 1 << 8 * bytes_ - 1), 6)
+        return (size, 8 + value) if value in (0, 1) else (size,)
     text = isinstance(value, str)
-    return serial == 12 + text + 2 * len(value.encode(TEXT_ENCODING.get(), "replace") if text else value)
+    return (12 + text + 2 * len(value.encode(TEXT_ENCODING.get(), "replace") if text else value),)
 
 
-def _same_as_known(values: dict, whole: list, serials: list, table: Table, known: dict) -> bool:
+def _same_as_known(values: dict, whole: list, serials: list, table: Table, known: dict, types: list) -> bool:
     """Whether a row whose end is written over agrees with a known one in all that is left of it: the columns still
-    whole, the beginning of the one that is cut, and the type of every one, which tells a text's length."""
-    if any(repr(known.get(c)) != repr(values[c]) for c in whole) \
-            or not all(_type_is(serial, known.get(c)) for c, serial in zip(table.columns[len(whole):], serials[len(whole):])):
+    whole, the beginning of the one that is cut, and the type of every one, which tells a text's length: `types`, the known
+    row's (_types_of), worked out once for it and compared first."""
+    if not all(serial in one for serial, one in zip(serials, types)) or any(repr(known.get(c)) != repr(values[c]) for c in whole):
         return False
     cut = table.columns[len(whole)] if len(whole) < len(table.columns) else None
     left, full = values.get(cut), known.get(cut)
@@ -1677,20 +1677,24 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         records.append(Record(table.name, values, None, "deleted", where, offset, cut))
     pieces = copies = 0
     if any(short for _, short in cut_short):
-        known: dict = {}                    # the rows given, by table and the key's first value
+        known: dict = {}                    # [the row, its types once asked for] of each given, by table and key's first
         firsts = {t.name: t.columns[0] for t in keyed}
         for record in records:
             if record.table in firsts and firsts[record.table] in record.values:
-                known.setdefault((record.table, repr(record.values[firsts[record.table]])), []).append(record.values)
+                known.setdefault((record.table, repr(record.values[firsts[record.table]])), []).append([record.values, None])
         for where, offset, table, values, cut, whole, serials in ((where, *one) for where, short in cut_short for one in short):
             if not whole:
                 pieces += 1                 # its key is cut: a piece of a row, and which one is not known
                 continue
             like = known.setdefault((table.name, repr(values[whole[0]])), [])
-            index_tries[0] -= len(like) * len(whole)
+            # every column of every one compared, and the bytes of this one's texts with each
+            index_tries[0] -= len(like) * (len(table.columns) + sum(len(v) for v in values.values() if isinstance(v, (str, bytes))) // 64)
             if index_tries[0] <= 0:
                 break
-            if any(_same_as_known(values, whole, serials, table, one) for one in like):
+            for one in like:
+                if one[1] is None:
+                    one[1] = [_types_of(one[0].get(c)) for c in table.columns]
+            if any(_same_as_known(values, whole, serials, table, *one) for one in like):
                 if len(whole) >= table.key:
                     copies += 1
                     continue
@@ -1699,7 +1703,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             if full():
                 notes.append(too_many)
                 break
-            like.append(values)
+            like.append([values, [(serial,) for serial in serials]])
             records.append(Record(table.name, values, None, "deleted", where, offset, cut))
     if copies:
         notes.append(f"{name}: {copies} partly overwritten row(s) of WITHOUT ROWID tables not listed: their whole key, and "
