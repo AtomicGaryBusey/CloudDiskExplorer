@@ -134,3 +134,16 @@ def test_tar_pax_records_that_say_nothing_leave_the_headers_fields():
         "/from global": (1, 77 * 10**9), "/b": (1, 1000 * 10**9), "/c": (700, 1000 * 10**9),
         "/after": (4, 77 * 10**9)}
     assert _read(fs, tree["/c"]) == b"3" * 700 and not fs.problems
+
+
+def test_tar_sparse_member_with_a_pax_size():
+    """GNU tar gives the stored size of a sparse member's data in a pax record too, past 8 GiB: it was taken for the
+    file's size, and the members after it were lost."""
+    data = b"1\n50000\n3\n".ljust(512, b"\0") + b"xyz"
+    records = [(b"GNU.sparse.major", b"1"), (b"GNU.sparse.minor", b"0"), (b"GNU.sparse.name", b"disk.img"),
+               (b"GNU.sparse.realsize", b"100000"), (b"size", b"515")]
+    for order in (records, records[::-1]):
+        fs = _open(_pax(*order) + _tar(b"GNUSparseFile.0/disk.img", data, magic=USTAR) + _tar(b"after", b"it") + END)
+        tree = _tree(fs)
+        assert _read(fs, tree["/disk.img"]) == bytes(50000) + b"xyz" + bytes(49997)
+        assert _read(fs, tree["/after"]) == b"it" and not fs.problems
