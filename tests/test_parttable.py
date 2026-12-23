@@ -52,6 +52,38 @@ def test_mbr_entries_with_the_extended_container_and_each_ebr():
                    ("EBR at sector 2000", 0, "0x0b", 2063, 400, False, False)]
 
 
+def _chains(signature=True) -> Disk:
+    data = bytearray(8192 * 512)
+    data[0:512] = _mbr([_entry(0, 0x05, 1000, 900), _entry(0, 0x83, 63, 500), _entry(0, 0x0F, 4000, 900)])
+    data[1000 * 512:1001 * 512] = _mbr([_entry(0, 0x05, 100, 90), _entry(0, 0x83, 1, 9), _entry(0, 0x07, 20, 9)])
+    data[1100 * 512:1101 * 512] = _mbr([_entry(0, 0x83, 1, 8)])
+    data[4000 * 512:4001 * 512] = _mbr([_entry(0, 0x83, 1, 7)])
+    if not signature:
+        data[1000 * 512 + 510:1001 * 512] = bytes(2)
+    return Disk(bytes(data))
+
+
+def test_every_extended_partition_and_all_four_entries_of_an_ebr_are_listed():
+    """Only the first extended partition was followed, and of an EBR only its first entry and a link in its second: a
+    link in the first slot (which Linux follows) ended the list, and an entry in the third was in none."""
+    got = [(e["in"], e["slot"], e["start"] // 512, e.get("second_extended"))
+           for e in parttable.read(_chains())["entries"]]
+    assert got[3:] == [("EBR at sector 1000", 0, 1100, None), ("EBR at sector 1000", 1, 1001, None),
+                       ("EBR at sector 1000", 2, 1020, None), ("EBR at sector 1100", 0, 1101, None),
+                       ("EBR at sector 4000", 0, 4001, True)]
+
+
+def test_an_ebr_with_no_signature_is_listed_where_its_entries_make_sense():
+    table = parttable.read(_chains(signature=False))
+    assert [e["start"] // 512 for e in table["entries"] if e.get("no_signature")] == [1100, 1001, 1020]
+    assert table["notes"] == ["no EBR signature at sector 1000: its entries are listed all the same"]
+    data = bytearray(_chains().getvalue())
+    data[1000 * 512:1001 * 512] = b"\x37" * 512
+    table = parttable.read(Disk(bytes(data)))
+    assert table["notes"] == ["no EBR signature at sector 1000: nothing there reads as partition entries"]
+    assert len(table["entries"]) == 4                                   # the MBR's three, and the other chain's one
+
+
 def test_an_ebr_chain_that_comes_back_is_followed_once():
     table = parttable.read(_disk(ebr_link_back=True))
     assert "the extended partition's chain comes back to sector 2000: followed once" in table["notes"]
