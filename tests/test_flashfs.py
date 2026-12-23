@@ -161,7 +161,8 @@ def _cramfs_of(order, blocks, size=None, flags=0x801):
     table, data = 92, bytearray(92 + 4 * len(blocks))
     pointers = []
     for how, body in blocks:
-        raw = body if how in ("stored", "direct-stored") else zlib.compress(body) if how != "hole" else b""
+        how, squeeze = (how[3:], lzma.compress) if how.startswith("xz-") else (how, zlib.compress)
+        raw = body if how in ("stored", "direct-stored") else squeeze(body) if how != "hole" else b""
         if how.startswith("direct"):
             data += bytes(-len(data) % 4 + 8)                      # a gap: only the pointer says where it is
             pointers.append(0x40000000 | len(data) // 4 | (0x80000000 if how == "direct-stored" else 0))
@@ -233,6 +234,35 @@ def test_cramfs_crafted_direct_pointers_are_refused(pointer, length, why):
         struct.pack_into("<I", image, 4, len(image))
         struct.pack_into("<H", image, where, length)
     with pytest.raises(C.CramfsError, match=why):
+        _file_of(image)
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_cramfs_blocks_that_start_with_xz_s_magic_are_read_as_xz(order):
+    blocks = [("xz-zlib", b"a" * 4096), ("zlib", b"b" * 4096), ("xz-direct", _noise(2)), ("xz-zlib", b"end")]
+    image, _inode_at, _table = _cramfs_of(order, blocks)
+    assert _file_of(image) == b"".join(body for _how, body in blocks)
+
+
+def test_cramfs_an_xz_block_that_is_damaged_too_long_or_greedy_is_refused(monkeypatch):
+    image, _inode_at, _table = _cramfs_of("<", [("xz-zlib", b"a" * 4096)])
+    at = image.index(C.XZ_MAGIC)
+    bad = bytearray(image)
+    bad[at + 8] ^= 0xFF                                              # the stream header's CRC32
+    with pytest.raises(C.CramfsError, match="block 0 is XZ and does not decompress"):
+        _file_of(bad)
+    long, _inode_at, _table = _cramfs_of("<", [("xz-zlib", bytes(1 << 20))], size=4096)
+    with pytest.raises(C.CramfsError, match="cut short or longer than 4096 bytes"):
+        _file_of(long)
+    monkeypatch.setattr(C, "MAX_XZ_MEMORY", 1 << 16)
+    with pytest.raises(C.CramfsError, match="Memory usage limit"):
+        _file_of(image)
+
+
+def test_cramfs_a_block_with_no_mark_that_does_not_inflate_says_what_it_may_be():
+    image, _inode_at, table = _cramfs_of("<", [("stored", b"\x17" * 100)])
+    struct.pack_into("<I", image, table, struct.unpack_from("<I", image, table)[0] & 0x7FFFFFFF)
+    with pytest.raises(C.CramfsError, match=r"does not inflate .* patched kernel's \(LZO, LZ4\)"):
         _file_of(image)
 
 
