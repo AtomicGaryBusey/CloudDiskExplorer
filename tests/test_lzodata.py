@@ -118,3 +118,15 @@ def test_squashfs_damaged_lzo_data_is_an_error_of_that_file():
     got = _contents(squashfs.SquashFsFS(io.BytesIO(image)), squashfs.SquashfsError)
     assert got.pop("/big.bin").startswith("damaged LZO data") and whole.pop("/big.bin")
     assert got == whole
+
+
+def test_a_btrfs_extent_marked_encrypted_is_refused_before_it_is_decoded(monkeypatch):
+    from dissect.btrfs import btrfs as extents, stream
+
+    calls = []
+    monkeypatch.setattr(native.lzo, "decompress", lambda *a: calls.append(a) or b"")
+    segment = (15).to_bytes(4, "little") + len(SHORT).to_bytes(4, "little") + SHORT + bytes(4)
+    for module in (stream, extents):
+        with pytest.raises(NotImplementedError, match="encryption"):
+            module.decode_extent(segment, 2, 1, 4096)
+    assert calls == []

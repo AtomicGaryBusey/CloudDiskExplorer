@@ -56,8 +56,10 @@ def _decode_extent(original):
     def decode(buf: bytes, compression: int, encryption: int, sector_size: int) -> bytes:
         from dissect.btrfs.c_btrfs import c_btrfs
 
-        if encryption or compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD,
-                                             c_btrfs.BTRFS_COMPRESS_LZO):
+        if encryption:          # said before anything is decoded
+            raise NotImplementedError("Btrfs extent encryption is not supported")
+        if compression not in (c_btrfs.BTRFS_COMPRESS_ZLIB, c_btrfs.BTRFS_COMPRESS_ZSTD,
+                               c_btrfs.BTRFS_COMPRESS_LZO):
             return original(buf, compression, encryption, sector_size)
         if compression == c_btrfs.BTRFS_COMPRESS_LZO:
             out = _lzo_extent(buf, sector_size)
