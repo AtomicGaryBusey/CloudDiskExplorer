@@ -165,3 +165,23 @@ def test_a_qcow2_table_or_cluster_not_at_a_whole_cluster_is_an_error():
         with pytest.raises(qcow.QcowReadError, match=f"{what} at byte .* not at a whole cluster"):
             disk.read(512)
         assert disk.data_ranges(0, MB) == [(0, MB)]
+
+
+def _vdi() -> bytearray:
+    image = bytearray(2 * MB)
+    struct.pack_into("<II", image, 0x40, vdi.SIGNATURE, 0x10001)
+    struct.pack_into("<II", image, 0x48, 0x190, 1)
+    struct.pack_into("<II", image, 0x154, 512, MB)
+    struct.pack_into("<QIIII", image, 0x170, MB, MB, 0, 1, 1)
+    image[MB:] = b"\x44" * MB
+    return image
+
+
+def test_a_vdi_whose_map_or_data_is_not_at_a_whole_sector_is_refused():
+    """A flipped bit there shifted every byte of the disk. QEMU refuses both."""
+    assert vdi.VdiDisk(io.BytesIO(bytes(_vdi()))).read(MB) == b"\x44" * MB
+    for field in (0x154, 0x158):
+        image = _vdi()
+        image[field] ^= 0x40
+        with pytest.raises(vdi.VdiError, match="not both at a whole sector"):
+            vdi.VdiDisk(io.BytesIO(bytes(image)))
