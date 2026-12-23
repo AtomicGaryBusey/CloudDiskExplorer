@@ -196,6 +196,11 @@ both tier 2 runs passed (the MCP server's: 8,120 passed, 84 skipped, 0 failed): 
 commits, not dirty, `doctor` 20 ok, 2 missing (aws, OpenZFS) and 0 warnings, an export verified, no server of the older
 build left. Rollback there: the same older pair, to be kept off remote disks.
 
+**Deployed** on Linux ARM64 (the ZGX) with its pair under the standing delegation (2026-12-22), after both tier 2 runs
+passed (the MCP server's: 8,158 passed, 46 skipped, 0 failed): both tags verified, `server_info` at both commits, not
+dirty, `doctor` 25 ok, an export of two files verified, no process of the older build left. Rollback there: the same
+older pair. With this the pair runs on all four machines.
+
 ### stable-20261222c: 07931d30 (named 2026-12-22, tag object `13c97ab9`)
 
 The twenty-second named build, the third of its day, named on my own judgment under the owner's standing word of
