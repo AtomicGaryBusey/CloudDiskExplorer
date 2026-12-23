@@ -190,3 +190,13 @@ def test_the_api_takes_search_urls():
         options("browser-history", {"search_urls": "yes"})
     with pytest.raises(Exception, match="cannot both be given"):
         options("browser-history", {"search_urls": True, "search_once": True})
+
+
+def test_two_users_internet_explorer_searches_are_two(tmp_path, monkeypatch):
+    """index.dat files are read one by one and their searches put together after: not those of two people, though the
+    records name no user."""
+    other = IE_HISTORY.replace("/History.IE5", "x/History.IE5")
+    assert other != IE_HISTORY
+    rows, _ = _run(tmp_path, monkeypatch, {f"{IE_HISTORY}/index.dat": [_search(0)], f"{other}/index.dat": [_search(5)]},
+                   kind="index.dat")
+    assert _said(rows) == [("Red shoes", "12:00:00", "12:00:00", 1, 1), ("Red shoes", "12:05:00", "12:05:00", 1, 1)]
