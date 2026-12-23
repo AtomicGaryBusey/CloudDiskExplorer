@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Shortcuts, jump lists and shellbags from current Windows 11 (2026-12-23)
+
+- **Fixed, can hide evidence:** `jumplists` reads the whole `DestList` that current Windows 11 writes (version 6). Its
+  property stores were read as entries, so later entries were wrong or missing.
+- **Fixed:** `lnk`, `jumplists`, `shellbags` and `explorer` give the long name of a folder in the user's profile, and
+  name files inside a zip and installed apps.
+- **Fixed:** what a damaged shortcut, shell item or jump list loses is said, and a crafted item no longer ends the
+  command. ANSI names keep every byte; they are read as Windows-1252, and the output says so.
+- **Added:** `lnk` reads the target in a shortcut's environment variable block, and says when it names another target
+  than the shell items do.
+
 ### Deleted FAT folders and fills outside the partitions (2026-12-23)
 
 - **Added:** `fat-orphans` lists folders left by an earlier format whose geometry is not known (`unplaced@BYTE`), with

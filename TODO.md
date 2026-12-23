@@ -19,6 +19,8 @@ and an order.
 - [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
 - [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
 - [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
+  decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
 - [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
   opens as raw, unsaid); a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused; a split
   set whose last parts are gone says nothing.
