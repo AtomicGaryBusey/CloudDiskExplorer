@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Times far in the past or future (2026-12-23)
+
+- **Fixed, can affect results:** a time before 1677 or after 2262 is read back exactly. NTFS can hold 1601 to 30828, and
+  tools that fake times set such dates: `stat` gave 9999-12-31T23:59:59 as 23:59:58.999986176. Two ReFS files whose
+  identifiers are past 2^63 are no longer taken for one. Volumes are indexed again when next opened (schema 22).
+
 ### Shortcuts, jump lists and shellbags from current Windows 11 (2026-12-23)
 
 - **Fixed, can hide evidence:** `jumplists` reads the whole `DestList` that current Windows 11 writes (version 6). Its
