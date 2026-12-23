@@ -184,6 +184,11 @@ reported. No cdexp process of the older build was left. Six MCP servers of other
 they cannot blank a page: the cache is read and written by the `cdexp gui` a server starts, none had one, and a new one
 starts from the new build.
 
+**Deployed** on Windows 11 x64 (the laptop) with its pair under the standing delegation (2026-12-22): both tags
+verified with the release key, `server_info` at both commits, not dirty, `doctor` 23 ok, 2 missing (aws, OpenZFS, as
+before) and 0 warnings, an export verified (the same `/etc/passwd` hash as earlier deploys), no process of the older
+build left. Rollback there: `stable-20261222c` with `mcp-stable-20261222d`, which lack the page cache fixes.
+
 ### stable-20261222c: 07931d30 (named 2026-12-22, tag object `13c97ab9`)
 
 The twenty-second named build, the third of its day, named on my own judgment under the owner's standing word of
