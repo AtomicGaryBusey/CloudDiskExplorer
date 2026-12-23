@@ -10,6 +10,7 @@ import uuid
 import pytest
 
 from cdexp import cli, qcow, udif, vdi, vhd, vhdx
+from test_gui import env, server  # noqa: F401 (fixtures)
 from test_secreview_containers import _dmg, _vhd_checksum, dynamic_vhd, vhdx_image
 
 MB = 1 << 20
@@ -116,6 +117,16 @@ def test_raw_opens_a_containers_own_bytes(tmp_path):
     assert cli._local_identity("raw:" + path) != cli._local_identity(path)
     with pytest.raises(SystemExit, match="raw:PATH: a local image file"):
         cli.open_any("raw:https://example.test/d.vhd")
+
+
+def test_raw_is_taken_by_the_gui_for_an_existing_file_only(server, tmp_path):  # noqa: F811
+    path = tmp_path / "d.vhd"
+    path.write_bytes(bytes(_stored_vhd()))
+    server.json("POST", "/api/disks", {"name": "asraw", "url": f"raw:{path}"}, expect=201)
+    server.json("POST", "/api/disks", {"name": "none", "url": f"raw:{path}x"}, expect=400)
+    disk = cli.open_any(cli.resolve_source("asraw"))
+    assert disk.size == path.stat().st_size
+    disk.close()
 
 
 # -- VHDX ---------------------------------------------------------------------------------------------------------
