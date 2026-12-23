@@ -94,3 +94,33 @@ def whole_zip(fh) -> bool:
         return zipped.split or zipped.shift <= 0
     except (ArchiveError, OSError, ValueError):
         return True                 # an encrypted file list: its end record is there
+
+
+# -- the first bytes of disk images -----------------------------------------------------------------------------------
+
+def container_head(fh) -> str | None:
+    """The disk image format whose first bytes `fh` starts with, by its magic alone, as cli.open_any looks for them."""
+    from .. import ad1, aff, aff4, ewf, floppy, vdi
+
+    fh.seek(0)
+    head = fh.read(4096)
+    for magic, name in ((aff.MAGIC, "an AFF image"), (ad1.SEGMENT, "an AD1"), (ad1.ADCRYPT, "an AD-encrypted image"),
+                        (ewf.MAGIC, "an E01"), (ewf.LOGICAL, "an L01"), (ewf.EWF2[0], "an Ex01"),
+                        (ewf.EWF2[1], "an Lx01"), (b"vhdsetv1", "a VHD Set"), (b"vhdxfile", "a VHDX"),
+                        (b"conectix", "a dynamic VHD"), (b"QFI\xfb", "a qcow image"), (b"KDMV", "a VMDK"),
+                        (b"# Disk DescriptorFile", "a VMDK descriptor"), (b"sprs", "an Apple sparse image"),
+                        (b"encrcdsa", "an encrypted Apple disk image"), (b"AEA1", "an Apple Encrypted Archive")):
+        if head.startswith(magic):
+            return name
+    if head[0x40:0x44] == vdi.SIGNATURE.to_bytes(4, "little"):
+        return "a VDI"
+    if floppy.is_imd(head) or floppy.is_td0(head[:12]) or floppy.is_msa(head):
+        return "a floppy image (ImageDisk, Teledisk or MSA)"
+    return "an AFF4 container" if head[:4] == b"PK\x03\x04" and aff4.is_aff4(fh) else None
+
+
+def head_over_volume(fh) -> tuple[str, Under] | None:
+    """(the disk image format `fh` starts as, the volume it starts with as it is), when it does both."""
+    name = container_head(fh)
+    under = volume_under(fh) if name else None
+    return (name, under) if under and under.sure else None

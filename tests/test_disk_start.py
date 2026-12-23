@@ -443,6 +443,45 @@ def test_a_gpt_inside_an_archives_member_is_not_the_disks(env):
         assert row[-1] == "tar archive"
 
 
+# -- a disk image's first bytes ------------------------------------------------------------------------------------------------
+
+HEADS = {"a VHDX": b"vhdxfile", "an E01": b"EVF\x09\x0d\x0a\xff\0\1", "a qcow image": b"QFI\xfb" + struct.pack(">I", 2),
+         "an AFF image": b"AFF10\r\n\0", "a VMDK": b"KDMV\1\0\0\0", "a VMDK descriptor": b"# Disk DescriptorFile\n",
+         "an Apple sparse image": b"sprs", "an encrypted Apple disk image": b"encrcdsa\0\0\0\2",
+         "an Apple Encrypted Archive": b"AEA1", "a VHD Set": b"vhdsetv1", "an AD1": b"ADSEGMENTEDFILE\0",
+         "a VDI": b"<<< Old disk >>>\n".ljust(64, b"\0") + struct.pack("<I", 0xBEDA107F),
+         "a dynamic VHD": b"conectix", "a floppy image": b"\x0e\x0f\0\x09\0\1\0\0\0\x4f"}
+
+
+@pytest.mark.parametrize("name", list(HEADS))
+def test_a_disk_images_first_bytes_do_not_hide_an_ext4(env, capsys, name):
+    """The disk was refused, or opened as an image of nothing."""
+    plain = _raw(env, "linux-ext4.img.gz")
+    before = _rows(plain)
+    over = _over(plain, HEADS[name].ljust(K, b"\0"))
+    assert _rows(over) == before
+    cli.main(["info", str(over)])
+    out = capsys.readouterr().out
+    assert f"image:    the disk starts with the first bytes of {name}" in out
+    assert "ext2, ext3 or ext4 file system" in out
+
+
+def test_a_damaged_disk_image_is_said_to_be_one_still(env):
+    """Nothing else known at its start: the magic is all there is to go by."""
+    (env / "x.img").write_bytes(HEADS["a VHDX"].ljust(1 << 20, b"\0"))
+    with pytest.raises(SystemExit, match="VHDX: "):
+        cli.open_any(str(env / "x.img"))
+
+
+def test_an_array_members_first_bytes(env):
+    """md: opens its members as the disks inside images; this one is no image."""
+    plain = _raw(env, "md/fs-raid1-0.img.gz")
+    over = _over(plain, HEADS["a VHDX"].ljust(4 * K, b"\0"))
+    disk = cli.open_any(f"md:{over}")
+    assert diskmod.volumes(disk)[0].fs_type == "ext"
+    disk.close()
+
+
 def test_what_is_asked_only_when_something_else_was_found(env, monkeypatch):
     """Over a remote disk each probe is a request."""
     def asked(*_args, **_kwargs):
@@ -456,3 +495,7 @@ def test_what_is_asked_only_when_something_else_was_found(env, monkeypatch):
 def test_starts_cut_short_or_filled_with_ones():
     for data in (b"", b"\0", b"\xff" * 70000, b"NXSB" * 20000, b"\xfc\x4e\x2b\xa9" * 20000, bytes(70000)):
         start.volume_under(io.BytesIO(data))
+        assert start.container_head(io.BytesIO(data)) is None
+    for head in HEADS.values():
+        for cut in range(0, len(head) + 1):
+            start.head_over_volume(io.BytesIO(head[:cut]))

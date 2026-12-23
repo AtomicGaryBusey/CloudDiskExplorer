@@ -223,6 +223,11 @@ cannot tell which of the two is the present one:
 
 Without `-v`, commands never choose the volumes listed beside volume `0`.
 
+A disk can also start with the first bytes of a disk image (a VHDX, an E01, a qcow2, ...). When that image does not
+open, or holds nothing cdexp knows, and the disk starts with a volume of its own, the disk is read as it is, and the
+`image` line of `info` says so. When the image opens and holds a volume, it is opened, and the same line says that
+`raw:PATH` opens the file as it is.
+
 An archive or a CD image written over the start of a partitioned disk leaves the backup GPT at the disk's end. The
 archive is volume `0`, and its description says how many partitions that GPT lists and where the first starts;
 `-v at:OFFSET` opens one.
