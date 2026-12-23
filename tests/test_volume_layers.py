@@ -4,6 +4,7 @@ from each assembled device (fixtures/volumes/linux.json). Every sector of the pa
 
 import hashlib
 import io
+import itertools
 import json
 import lzma
 import struct
@@ -129,3 +130,14 @@ def test_a_superblock_that_counts_too_many_members_is_no_superblock():
     head[4096 + 220:4096 + 224] = struct.pack("<I", 1921)
     assert not is_md(io.BytesIO(head))
     assert not is_md(io.BytesIO(head[:4100])) and not is_md(io.BytesIO(b""))
+
+
+@pytest.mark.parametrize("layout", ["la", "ddf-N-continue", "right-asymmetric-6", "left-symmetric-6"])
+def test_a_raid6_of_any_layout_is_rebuilt_as_linux_rebuilds_it(env, layout):
+    """Each member and each pair of members missing in turn. The rebuild from Q counted the data members in the order
+    they are read in, which is Linux's order in the symmetric layouts only: the others gave wrong bytes."""
+    case = f"md-small-raid6-{layout}"
+    paths = members(env, case)
+    for k in (0, 1, 2):
+        for gone in itertools.combinations(range(5), k):
+            assert opened("md:" + "+".join(p for n, p in enumerate(paths) if n not in gone))[0] == linux(case), gone

@@ -170,11 +170,20 @@ class MdDisk(io.RawIOBase):
 # with the first fixtures holding a file system (tests/fixtures/make-mdraid.sh). The same loops, reading only to
 # the chunk's end:
 
+def _stripe_info(self, offset: int) -> tuple:
+    """dissect's (stripe, offset in it, data member, P, Q, DDF layout), with Q on the last member for every stripe of
+    layout 17 (right-asymmetric-6): dissect names it only in the stripes where the data lies past P."""
+    stripe, within, dd_idx, pd_idx, qd_idx, ddf = self._get_stripe_read_info(offset)
+    if self.level == 6 and qd_idx is None:
+        qd_idx = self.virtual_disk.num_disks - 1
+    return stripe, within, dd_idx, pd_idx, qd_idx, ddf
+
+
 def _raid456_read(self, offset: int, length: int) -> bytes:
     result = []
     stripe_size = self.virtual_disk.stripe_size
     while length:
-        stripe, offset_in_stripe, dd_idx, _, qd_idx, _ = self._get_stripe_read_info(offset)
+        stripe, offset_in_stripe, dd_idx, _, qd_idx, _ = _stripe_info(self, offset)
         read_length = min(length, stripe_size - offset_in_stripe)
         at = stripe * stripe_size + offset_in_stripe
         if dd_idx in self.disk_map:
@@ -249,16 +258,22 @@ def _rebuilt(self, missing: int, qd_idx, at: int, length: int) -> bytes:
 
 
 def _rebuilt_from_q(self, missing: int, other: int, at: int, length: int) -> bytes:
-    """RAID6, two members missing, Q present: `missing` is a data member; `other` is P or a data member. The stripe's
-    data members in Q's order (data index k gets the coefficient 2^k) come from the layout itself."""
+    """RAID6, two members missing, Q present: `missing` is a data member; `other` is P or a data member. Data index k
+    has the coefficient 2^k in Q. The index is not the order the data is read in: until 2026-12-23 it was taken for
+    that, which holds for the symmetric layouts only (see `order`), so every other layout gave wrong bytes."""
     n = self.virtual_disk.num_disks
     stripe_size = self.virtual_disk.stripe_size
-    row = at // stripe_size
+    _, _, _, pd, qd, ddf = _stripe_info(self, at // stripe_size * (n - 2) * stripe_size)
+    # raid5.c's raid6_d0 and raid6_idx_to_slot: the count starts after Q and goes round, P and Q left out; in the DDF
+    # layouts it starts at member 0 and counts P and Q too
     order: dict[int, int] = {}          # member -> data index in this stripe
-    pd = qd = None
-    for k in range(n - 2):
-        _, _, dd, pd, qd, _ = self._get_stripe_read_info((row * (n - 2) + k) * stripe_size)
-        order[dd] = k
+    count = 0
+    for i in range(n):
+        member = i if ddf else (qd + 1 + i) % n
+        if member not in (pd, qd):
+            order[member] = count
+        if ddf or member not in (pd, qd):
+            count += 1
     q = _member_chunk(self, qd, at, length, missing)
     rest_p = b"\0" * length            # P of the data members present
     rest_q = b"\0" * length            # Q of the data members present
