@@ -205,12 +205,20 @@ def _ansi(raw: bytes) -> str:
         return "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in raw)
 
 
+def _systemtime(stream) -> str:
+    """A SYSTEMTIME's own fields as written, as Windows shows them, with no zone worked out: dissect.eventlog makes a
+    datetime with no zone, which was then taken for the examiner's own local time and moved to UTC. The fields are
+    not checked: zeros or a month 13 (which Windows shows as 1601-01-01) made dissect lose the rest of the chunk."""
+    year, month, _weekday, day, hour, minute, second, ms = struct.unpack("<8H", stream.read(16))
+    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}.{ms:03d}0000Z"
+
+
 def _use_own_readers() -> None:
     """Put this module's readers in dissect.eventlog's table of value readers (once; cdexp is its only user here)."""
     from dissect.eventlog import bxml
 
     bxml.TYPE_READERS.update({bxml.BxmlType.FILETIME: _exact_filetime, bxml.BxmlType.GUID: _guid,
-                              bxml.BxmlType.BINARY: _binary})
+                              bxml.BxmlType.BINARY: _binary, bxml.BxmlType.SYSTEMTIME: _systemtime})
 
 
 def read(data: bytes, problems: list[str]):

@@ -4315,6 +4315,9 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
 - an ANSI string as text (earlier versions gave most as hex). The log does not record its code page: it is read as
   UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252; Windows reads it in the code page of the
   machine it is opened on. Binary data is hex, in small letters (Windows writes capitals).
+- a SYSTEMTIME as its own year to millisecond, with a `Z` as Windows writes it, though the type itself does not say
+  UTC or local. Earlier versions took it for the examining machine's local time and moved it to UTC. Fields that are
+  no date (all zeros) are given as they are; Windows shows 1601-01-01 for them.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

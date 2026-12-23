@@ -12,6 +12,7 @@ import json
 import struct
 import subprocess
 import sys
+import time
 import types
 import zlib
 from pathlib import Path
@@ -1014,3 +1015,32 @@ def test_an_ansi_string_is_text_and_binary_data_is_hex():
     assert problems == [] and records[0].data == {
         "Text": "services.exe", "Hex": "cafe", "Empty": "", "Utf8": "caf\u00e9", "Cp1252": "caf\u00e9 \u20ac \x81",
         "Several": ["a", "bc"], "Raw": "63616665", "None": "", "Bytes": "00ab"}
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the process's time zone cannot be set on Windows")
+def test_a_systemtime_does_not_depend_on_the_examiners_time_zone(monkeypatch):
+    log = _event_data(("At", made.SYSTEMTIME, struct.pack("<8H", 2024, 7, 1, 1, 13, 14, 15, 16))).bytes()
+    for zone in ("UTC0", "PST8PDT", "IST-5:30"):
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+        try:
+            assert _read(log)[0][0].data == {"At": "2024-07-01T13:14:15.0160000Z"}
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
+
+def test_a_systemtime_is_its_own_fields():
+    """It was taken for the examiner's local time and moved to UTC: 8 hours late on a machine in Pacific time (44 of
+    44 in one log). A date that is none lost the chunk's later records."""
+    def st(*fields):
+        return struct.pack("<8H", *fields)
+
+    log = _event_data(("At", made.SYSTEMTIME, st(2024, 7, 1, 1, 13, 14, 15, 16)),
+                      ("Two", made.ARRAY | made.SYSTEMTIME, st(1999, 12, 5, 31, 23, 59, 59, 999) + st(*[1] * 8)),
+                      ("Zero", made.SYSTEMTIME, bytes(16)), ("Month13", made.SYSTEMTIME, st(2023, 13, 0, 30, 25, 61, 61, 1000)))
+    records, problems = _read(_event_data(("After", *made.u32(5)), log=log).bytes())
+    assert problems == [] and [r.data for r in records] == [
+        {"At": "2024-07-01T13:14:15.0160000Z",
+         "Two": ["1999-12-31T23:59:59.9990000Z", "0001-01-01T01:01:01.0010000Z"],
+         "Zero": "0000-00-00T00:00:00.0000000Z", "Month13": "2023-13-30T25:61:61.10000000Z"}, {"After": 5}]
