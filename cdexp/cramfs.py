@@ -24,13 +24,16 @@ images util-linux's ``mkfs.cramfs`` made, in both byte orders (tests/fixtures/ma
   can share their data), and gid keeps only its low 8 bits.
 
 Not read: a direct, stored last block of a file whose size is a whole number of blocks (Linux reads it as zeros
-though the pointer names data: said, with where it is), and the LZO, XZ and LZ4 compression that patched kernels
-used (said so, not guessed at).
+though the pointer names data: said, with where it is), and the LZO and LZ4 blocks of patched kernels: nothing in
+such a block says what it is, so it is refused as one that does not inflate. A block that starts with XZ's magic
+(which no zlib stream does) says so, and is read as one XZ stream, its own checks holding; which patched kernels
+wrote such blocks is not established, and this was tried only on images cdexp's tests make.
 """
 
 from __future__ import annotations
 
 import io
+import lzma
 import stat
 import struct
 import zlib
@@ -45,6 +48,8 @@ SUPER = 76                                        # superblock bytes: 64, then t
 FLAG_FSID_V2, FLAG_HOLES, FLAG_SHIFTED_ROOT = 0x1, 0x100, 0x400
 FLAG_EXT_BLOCK_POINTERS = 0x800
 UNCOMPRESSED, DIRECT = 1 << 31, 1 << 30
+XZ_MAGIC = b"\xfd7zXZ\x00"
+MAX_XZ_MEMORY = 1 << 27                           # what an XZ block's header may ask for (xz -9 asks for 65 MiB)
 MAX_ENTRIES = 1_000_000
 MAX_DEPTH = 256
 MAX_FILE = 1 << 24                                # sizes are 24 bits
@@ -107,6 +112,25 @@ def _inode(raw: bytes, order: str) -> tuple[int, int, int, int, int, int]:
         size, gid = w1 >> 8, w1 & 0xFF
         namelen, offset = w2 >> 26, w2 & 0x3FFFFFF
     return mode, uid, size, gid, namelen * 4, offset * 4
+
+
+def _inflate(raw: bytes, i: int) -> bytes:
+    """Block `i`'s data: zlib, or an XZ stream where it starts with XZ's magic."""
+    if raw.startswith(XZ_MAGIC):
+        xz = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=MAX_XZ_MEMORY)
+        try:
+            block = xz.decompress(raw, BLOCK + 1)
+        except lzma.LZMAError as exc:
+            raise CramfsError(f"block {i} is XZ and does not decompress ({exc})") from None
+        if not xz.eof:
+            raise CramfsError(f"block {i} is XZ, and cut short or longer than {BLOCK} bytes")
+        return block
+    try:
+        # whole, so its Adler-32 is checked: at most 8 KiB in, so at most about 8 MiB out
+        return zlib.decompress(raw)
+    except zlib.error as exc:
+        raise CramfsError(f"its data does not inflate ({exc}): block {i} is damaged, or a patched kernel's (LZO, "
+                          f"LZ4), which carries no mark of its compression and is not read") from None
 
 
 def _kind(mode: int) -> str:
@@ -204,7 +228,7 @@ class CramFS:
                     if kind == "symlink":
                         try:
                             entry.link = self._contents(entry)[:4096].decode("utf-8", "surrogateescape")
-                        except (CramfsError, zlib.error) as exc:
+                        except CramfsError as exc:
                             self.problems.append(f"{path}: link target not read ({exc})")
                     out.append(entry)
                     self._by_ref[entry.ref] = entry
@@ -264,8 +288,7 @@ class CramFS:
             if stored:
                 block = raw
             else:
-                # whole, so its Adler-32 is checked: at most 8 KiB in, so at most about 8 MiB out
-                block = zlib.decompress(raw)
+                block = _inflate(raw, i)
             if len(block) != want:
                 raise CramfsError(f"block {i} is {len(block)} bytes, not {want}")
             out += block
@@ -288,7 +311,4 @@ class CramFS:
     def open(self, entry: Entry):
         if entry.kind == "dir" or entry.kind == "other":
             return io.BytesIO(b"")
-        try:
-            return io.BytesIO(self._contents(entry))
-        except zlib.error as exc:
-            raise CramfsError(f"its data does not inflate ({exc})") from None
+        return io.BytesIO(self._contents(entry))
