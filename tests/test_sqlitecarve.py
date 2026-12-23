@@ -1446,3 +1446,14 @@ def test_the_searches_for_deleted_rows_do_not_starve_each_other(tmp_path, monkey
     row = bytes((3, 19, 21)) + b"onefour"
     held = sqlitecarve.Table("t", ["a", "b", "c"], ["text", "text", "text"])
     assert sqlitecarve._older_row(row, 0, 2, [*numbers, held], len(row), held, left)[0] is held and left == [2]
+
+
+def test_a_freed_older_row_counts_against_its_own_budget():
+    """A deleted cell, whole, on its table's page, a value short: found, at the cost of one decode of its own."""
+    own = sqlitecarve.Table("t", ["a", "b", "c"], ["text", "text", "text"])
+    page = _leaf({}, 4096)
+    page = page[:3000] + bytes((10, 7, 3, 19, 21)) + b"onefour" + page[3012:]
+    older, tries = [5], [100_000]
+    rows = list(sqlitecarve.page_records(page, 5, [own], tries=tries, owner=("t", own), older=older))
+    assert [(r[0], r[2], r[3]) for r in rows] == [({"a": "one", "b": "four", "c": None}, 7, False)]
+    assert older == [4]
