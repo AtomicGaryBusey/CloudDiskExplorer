@@ -258,10 +258,10 @@ class TarFS(ArchiveFS):
             out.append(self._member(info))
         tar.members = []   # not kept twice
         self._check_end(tar.offset)
-        by_name = {m.stored.rstrip("/"): m for m in out if not m.hardlink}
+        targets = self.link_targets(out)
         for m in out:
             if m.hardlink:   # its contents are the target's
-                target = by_name.get(m.link.rstrip("/"))
+                target = targets.get(m.ref)
                 m.size = target.size if target is not None else 0
         listed = getattr(self.fh, "listed", None)   # an indexed gzip stream saves its index now
         if listed is not None:
