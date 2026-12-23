@@ -199,8 +199,13 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 - **Its commands are programs, not batch files:** cmd.exe expands a `%NAME%` inside a batch file's arguments, and so
   would change an evidence path that holds one. They are the launchers uv makes for any installed command, pointed at
   the package's Python by its place beside them.
-- **What it runs with:** a `python313._pth` file, Python's own list of the only folders it loads from. The user's
-  Python variables, packages, registry entries and current folder add nothing, in the processes cdexp starts too.
+- **What it runs with:** a `python313._pth` file, Python's own list of the only folders it loads from: no folder a
+  Python variable, the registry or the user's own packages name, nor the current one. Python still reads its other
+  variables (`PYTHONPYCACHEPREFIX` would make it run compiled files from elsewhere), so the launchers start cdexp again
+  without any `PYTHON*` variable when one is set. Two limits. `python.exe` started by hand has no such guard, nor have
+  the first modules of a Python whose library is a folder and not a zip (x64's, not built yet). And OpenSSL, in Python
+  and in the cryptography library, reads the file `OPENSSL_CONF` names, or else
+  `C:\Program Files\Common Files\SSL\openssl.cnf`: one that names a provider loads that library into cdexp.
 - **What the tool checks:** what it checks on macOS and Linux, and that every library a running cdexp has loaded is
   the package's or Windows', that every program is built for the package's processor, and that the finished package
   unpacks to the folder it was made from.

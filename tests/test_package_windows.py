@@ -213,6 +213,44 @@ def test_the_launcher_runs_the_python_named_from_its_folder_and_changes_no_argum
 
 
 @windows_only
+def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, uv_launcher, tmp_path):
+    """Python takes most PYTHON* variables even with a ._pth file: PYTHONPYCACHEPREFIX made the packaged cdexp run
+    compiled files from another folder, and PYTHONOPTIMIZE left out its asserts."""
+    import importlib.util
+    import marshal
+
+    base, home = Path(sys.base_prefix), tmp_path / "a home"
+    python = home / "python"
+    (python / "cdexp").mkdir(parents=True)
+    (home / "bin").mkdir()
+    library = f"python3{sys.version_info[1]}"
+    for name in ("python.exe", "python3.dll", f"{library}.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
+        if (base / name).exists():
+            shutil.copyfile(base / name, python / name)
+    if not (python / f"{library}.dll").exists():
+        pytest.skip("this Python keeps its library elsewhere")
+    (python / f"{library}._pth").write_text(f".\n{base / 'DLLs'}\n{base / 'Lib'}\n", encoding="utf-8")
+    (python / "cdexp" / "__init__.py").write_text("", encoding="utf-8")
+    ours = python / "cdexp" / "cli.py"
+    ours.write_text("import json, os, sys\ndef main():\n    print(json.dumps([sys.argv[1:], sys.executable, sys.flags.optimize, "
+                    "[n for n in os.environ if n.startswith('PYTHON')]]))\n    return 7\n", encoding="utf-8")
+    planted = tmp_path / "other" / ours.with_name(f"cli.{sys.implementation.cache_tag}.pyc").relative_to(ours.anchor)
+    planted.parent.mkdir(parents=True)
+    code = compile("def main():\n    print('other code')\n", "x", "exec")
+    planted.write_bytes(importlib.util.MAGIC_NUMBER + (1).to_bytes(4, "little") + bytes(8) + marshal.dumps(code))
+    exe = home / "bin" / "cdexp.exe"
+    shutil.copyfile(uv_launcher, exe)
+    package.set_launcher(exe, "..\\python\\python.exe", package.WINDOWS_MAIN.format(function="main"))
+    clean = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+    args = ["%PATH%", "a b", 'say "hi"', "C:\\end\\", "", "\u00e9"]
+    for more in ({}, {"PYTHONPYCACHEPREFIX": str(tmp_path / "other")}, {"PYTHONOPTIMIZE": "2", "PYTHONINSPECT": "1"},
+                 {"__PYVENV_LAUNCHER__": r"C:\other\python.exe"}):
+        done = subprocess.run([str(exe), *args], env=clean | more, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 7, (more, done.stdout, done.stderr)
+        assert json.loads(done.stdout) == [args, str(python / "python.exe"), 0, []], more
+
+
+@windows_only
 def test_a_program_that_is_not_uvs_launcher_is_refused(package, tmp_path):
     exe = tmp_path / "other.exe"
     shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "where.exe", exe)

@@ -91,9 +91,20 @@ UNUSED_WINDOWS = ("include", "libs", "tcl", "Scripts", "Doc", "NEWS.txt", "pytho
 # The longest name inside the package: %LOCALAPPDATA%\Programs\CloudDiskExplorer is up to 64 characters for a user name of
 # 20 (Windows' longest for a local account), and a path of 260 or more fails in Windows' ordinary calls
 LONGEST_INSIDE = 180
-# What the launchers run. The folder is its user's to write, so Python is told to add no compiled files to it: a removal
-# takes away only what the package put there
-WINDOWS_MAIN = """import sys
+# What the launchers run. A ._pth file keeps out the folders PYTHON* variables name, and no more: Python has read the rest
+# by then, and PYTHONPYCACHEPREFIX alone made it run compiled files from another folder in place of cdexp's. uv's launcher
+# cannot pass -I, so with any of them set cdexp is started again without them. __PYVENV_LAUNCHER__ (what a venv's Python
+# leaves for the one it starts) names another Python for the processes cdexp starts: the package's own is put back.
+# The folder is its user's to write, so Python is told to add no compiled files to it: a removal takes away only what
+# the package put there
+WINDOWS_MAIN = """import os, sys
+if found := [name for name in os.environ if name.startswith("PYTHON")]:
+    import signal, subprocess
+    for name in found:
+        del os.environ[name]
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    os._exit(subprocess.call(sys.argv))
+sys.executable = os.path.join(os.path.dirname(os.path.dirname(sys.argv[0])), "python", "python.exe")
 sys.dont_write_bytecode = True
 sys.argv[0] = sys.argv[0].removesuffix(".exe")
 from cdexp.cli import {function}
@@ -237,8 +248,8 @@ def assemble_windows(home: Path, target: str, wheel: Path) -> None:
         stray.unlink()
     if wrong := [str(p.relative_to(home)) for p in pe_files(home) if pe_machine(p) != machine]:
         raise SystemExit(f"not built for {target}:\n  " + "\n  ".join(wrong))
-    # The one list of folders this Python loads from. With it there, Python takes nothing from PYTHON* variables, the
-    # registry, the current folder or a user's own packages, in the processes cdexp starts too
+    # The one list of folders this Python loads from. With it there, Python takes no folder from PYTHON* variables, the
+    # registry, the current folder or a user's own packages, in the processes cdexp starts too (WINDOWS_MAIN: the rest)
     pth = next(python.glob("python3??.dll")).with_suffix("._pth")
     pth.write_text("".join(f"{name}\n" for name in (f"{pth.stem}.zip", ".", "DLLs", "Lib", "Lib\\site-packages")
                            if (python / name).exists()), encoding="utf-8", newline="\n")
