@@ -29,7 +29,8 @@ import stat as statmod
 import struct
 from dataclasses import dataclass, field
 
-from .names import escape_component
+from . import bounded
+from .names import entry_name
 
 MAGIC = 0xE0F5E1E2
 SB_AT = 1024
@@ -47,6 +48,8 @@ MAX_EXTENT = 64 << 20               # bytes one compressed extent gives, at most
 MAX_ENTRIES = 10_000_000
 MAX_FILE = 1 << 40
 MAX_DIR = 1 << 30
+MAX_CHUNKS = 8_000_000              # chunks of chunk-based files mapped for a listing, and of folders gone through: 32 GB
+                                    # in chunks of one 4 KiB block (mkfs.erofs makes them larger, or joins them)
 MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
 
 
@@ -71,6 +74,7 @@ class Entry:
     uid: int | None = None
     gid: int | None = None
     links: int | None = None
+    note: str | None = None        # what is damaged or odd in it
 
 
 def superblock(fh) -> dict | None:
@@ -152,8 +156,14 @@ class ErofsFS:
         self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         fh.seek(0, io.SEEK_END)
         self.volume_size = fh.tell()
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
+        self._blocks = bounded.Blocks()          # the folders' blocks: many inodes can name one
+        # Many inodes can lie on one chunk table, each mapping all of it: what is left of MAX_CHUNKS, files apart from
+        # folders, so that neither uses up the other's
+        self._chunks = {"dir": MAX_CHUNKS, "file": MAX_CHUNKS}
+        self._unmapped = 0
+        self._inflated = MAX_DIR                 # bytes of compressed folders still read
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.root_entry = Entry("/", "", "dir", 0, sb["root"])
@@ -510,24 +520,84 @@ class ErofsFS:
 
     # -- folders -----------------------------------------------------------------------------------------------
 
-    def children(self, ino: dict) -> list[tuple[bytes, int]]:
+    def _charge(self, ino: dict, what: str) -> bool:
+        """Whether the chunk table of an inode is still within MAX_CHUNKS for `what`, before it is read."""
+        if ino["layout"] != CHUNK_BASED:
+            return True
+        count = -(-ino["size"] // (self.block_size << (ino["u"] & 0x1F)))
+        if count > self._chunks[what]:
+            return False
+        self._chunks[what] -= count
+        return True
+
+    def children(self, ino: dict, path: str) -> list[tuple[bytes, int, str | None]]:
+        """(name, inode, what is odd of it or None) of each entry of a folder. A block of it that cannot be read, or
+        that holds no entries, costs only its own names, and is said."""
+        bs, out, lost, why = self.block_size, [], 0, ""
         if ino["size"] > MAX_DIR:
             raise ErofsError(f"a folder of {ino['size']} bytes is more than this reads")
-        data, bs, out = self.read_all(ino), self.block_size, []
-        for block_start in range(0, len(data), bs):
-            block = data[block_start:block_start + bs]
-            if len(block) < 12:
-                break
-            first_name = struct.unpack_from("<H", block, 8)[0]
-            count = first_name // 12
-            if not 0 < count <= len(block) // 12:
-                raise ErofsError(f"a folder block's first name is at {first_name}")
-            for i in range(count):
-                nid, name_at, _kind = struct.unpack_from("<QHB", block, 12 * i)
-                name_end = struct.unpack_from("<H", block, 12 * (i + 1) + 8)[0] if i + 1 < count else len(block)
-                if not name_at <= name_end <= len(block):
-                    raise ErofsError(f"a folder entry's name runs past its block ({name_at} to {name_end})")
-                out.append((block[name_at:name_end].split(b"\0", 1)[0], nid))
+        if not self._charge(ino, "dir"):
+            raise ErofsError(f"the volume's folders have more than {MAX_CHUNKS} chunks")
+        if ino["layout"] in (COMPRESSED_FULL, COMPRESSED_COMPACT):
+            if ino["size"] > self._inflated:
+                raise ErofsError(f"the volume's compressed folders are more than {MAX_DIR} bytes")
+            self._inflated -= ino["size"]
+            pieces = [(0, ino["size"], None, self.read_all(ino))]
+        else:
+            pieces = self._pieces(ino)
+        for start, length, at, inline in pieces:
+            if at is None and inline is None:
+                lost, why = lost + length, why or f"a hole at byte {start} of it"
+                continue
+            for here in range(0, length, bs):
+                if inline is None and not self._blocks.take(at + here, path):
+                    if self._blocks.spent:
+                        raise ErofsError("it is made of blocks named over a million times: not gone through")
+                    continue
+                size = min(bs, length - here)
+                try:
+                    out += self._block_entries(self._read(at + here, size) if inline is None else inline[here:here + size])
+                except ErofsError as exc:
+                    lost, why = lost + size, why or f"at byte {start + here} of it, {exc}"
+        if lost:
+            said = (f"{lost} of the {ino['size']} bytes of this folder hold no names that can be read ({why}): names "
+                    f"there are lost, and the others are listed")
+            self.unreadable.setdefault(path, said)
+            self.problems.append(f"{path}: {said}")
+        return out
+
+    @staticmethod
+    def _block_entries(block: bytes) -> list[tuple[bytes, int, str | None]]:
+        """The entries of one folder block: 12 bytes each from its start, then their names in the same order; each says
+        where its name starts, and the first one's place says how many there are. One damaged place costs only the names
+        that meet there, which are given as they lie, together. (The folder was not listed at all.)"""
+        most = len(block) // 12
+        places = [struct.unpack_from("<H", block, 12 * i + 8)[0] for i in range(most)]
+        stated = places[0] // 12 if most and places[0] % 12 == 0 and places[0] // 12 <= most else 0
+        # How many the other places say there are: they rise, and each name lies after the last entry
+        others = 1
+        while others < most and places[others] < len(block) and places[others] > places[others - 1] * (others > 1) \
+                and places[1] > 12 * (others + 1):
+            others += 1
+        if stated and others <= stated and 0 in bounded.in_order(places[:stated]):
+            count, odd = stated, None
+        elif others > 1:
+            count, odd = others, "the place of the first name of its block is damaged: found by the others'"
+        else:
+            raise ErofsError(f"a folder block's first name is at {places[0] if most else 'no place'}")
+        places = [12 * count, *places[1:count]]
+        inside = [i for i in range(count) if places[0] <= places[i] < len(block)]
+        kept = bounded.in_order([places[i] for i in inside])
+        sound = sorted({0} | {inside[n] for n in kept})
+        out = []
+        for i, following in zip(sound, [*sound[1:], count]):
+            name = block[places[i]:places[following] if following < count else len(block)].split(b"\0", 1)[0]
+            lost = following - i - 1
+            said = f"its name holds that of {lost} entry(ies) after it, whose place is damaged" if lost else None
+            out.append((name, struct.unpack_from("<Q", block, 12 * i)[0],
+                        "; ".join(filter(None, [odd if not i else None, said])) or None))
+            out += [(b"", struct.unpack_from("<Q", block, 12 * n)[0], "the place of its name is damaged: its name is the "
+                     "last part of that of an entry before it") for n in range(i + 1, following)]
         return out
 
     def entries(self) -> list[Entry]:
@@ -540,55 +610,85 @@ class ErofsFS:
         except ErofsError as exc:
             raise ErofsError(f"the root folder (nid {root}) not read: {exc}") from None
         self.root_entry.mtime, self.root_entry.attributes = info["mtime"], info["mode"]
-        stack, walked = [("/", root, info)], {root}
+        paths = bounded.Paths()
+        self._list(out, paths, [("/", root, info, root)])
+        for said in self._blocks.notes() + paths.notes():
+            self.problems.always(said)
+        if self._unmapped:
+            self.problems.always(f"{self._unmapped} file(s) are listed without the place of their data: the volume's "
+                                 f"files have more than {MAX_CHUNKS} chunks. Their contents are read when opened")
+        self._entries = out
+        return out
+
+    def _list(self, out: list[Entry], paths: bounded.Paths, stack: list) -> None:
+        walked: dict[int, str] = {}
+        shared: dict = {}                    # what the names of one inode share: its runs and link, built once
         while stack:
-            path, nid, folder = stack.pop()
+            path, nid, folder, parent = stack.pop()
+            if nid in walked:
+                self.problems.append(f"{path}: the same folder as {walked[nid]}: its names are listed there only")
+                continue
+            walked[nid] = path
             try:
-                found = self.children(folder)
+                found = self.children(folder, path)
             except ErofsError as exc:
                 self.unreadable[path] = str(exc)
                 self.problems.append(f"{path}: not read ({exc})")
                 continue
-            for name, child in found:
-                if name in (b".", b".."):
+            named: set[str] = set()
+            for name, child, odd in found:
+                if name == b"." and child == nid or name == b".." and child == parent:
                     continue
                 if len(out) >= MAX_ENTRIES:
-                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
-                    self._entries = out
-                    return out
-                text = escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
-                                        .decode("utf-8", "backslashreplace"))
+                    self.problems.always(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                    return
+                text, dots = entry_name(name.decode("utf-8", "backslashreplace"))
+                notes = [odd, dots if name or not odd else None]
+                if text in named and name:
+                    notes.append("another entry of this folder has the same name")
+                named.add(text)
                 child_path = f"/{text}" if path == "/" else f"{path}/{text}"
+                if not paths.take(child_path):
+                    continue
+                note = "; ".join(filter(None, notes)) or None
+                if note:
+                    self.problems.append(f"{child_path}: {note}")
                 try:
                     info = self.inode(child)
                 except ErofsError as exc:
                     self.problems.append(f"{child_path}: its inode not read ({exc})")
-                    out.append(Entry(child_path, text, "other", 0, child))
+                    out.append(Entry(child_path, text, "other", 0, child, note=note))
                     continue
                 mode = info["mode"]
                 kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
                         if statmod.S_ISLNK(mode) else "other")
                 entry = Entry(child_path, text, kind, 0 if kind == "dir" else info["size"], child,
                               mtime=info["mtime"], ctime=info["mtime"], attributes=mode, uid=info["uid"],
-                              gid=info["gid"], links=info["links"])
-                try:
-                    if kind in ("file", "symlink") and info["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT):
-                        # the tail packed beside the inode (FLAT_INLINE) is the file's too, at its byte offset in
-                        # the metadata block it shares (from 2026-12-03: its bytes were in no run)
-                        entry.runs = [(at, n) if inline is None else (info["tail_at"], n)
-                                      for _, n, at, inline in self._pieces(info)
-                                      if at is not None or inline is not None]
-                    if kind == "symlink":
-                        entry.link = self.read_all(info, 4096).decode("utf-8", "replace")
-                except ErofsError as exc:
-                    self.problems.append(f"{child_path}: {exc}")
+                              gid=info["gid"], links=info["links"], note=note)
+                if kind in ("file", "symlink"):
+                    if child not in shared:
+                        runs, link = [], None
+                        try:
+                            if info["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT):
+                                if self._charge(info, "file"):
+                                    # the tail packed beside the inode (FLAT_INLINE) is the file's too, at its byte
+                                    # offset in the metadata block it shares (from 2026-12-03: its bytes were in no run)
+                                    runs = [(at, n) if inline is None else (info["tail_at"], n)
+                                            for _, n, at, inline in self._pieces(info)
+                                            if at is not None or inline is not None]
+                                else:
+                                    self._unmapped += 1
+                            if kind == "symlink":
+                                link = self.read_all(info, 4096).decode("utf-8", "replace")
+                        except ErofsError as exc:
+                            self.problems.append(f"{child_path}: {exc}")
+                        shared[child] = runs, link
+                    entry.runs, entry.link = shared[child]
                 out.append(entry)
                 self._by_ref[entry.ref] = entry
-                if kind == "dir" and child not in walked:
-                    walked.add(child)
-                    stack.append((child_path, child, info))
-        self._entries = out
-        return out
+                if kind == "dir":
+                    # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
+                    stack.insert(0 if note else len(stack), (child_path, child, info, nid))
 
     def entry(self, ref: int) -> Entry:
         self.entries()

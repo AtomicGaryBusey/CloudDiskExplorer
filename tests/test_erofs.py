@@ -217,3 +217,119 @@ def test_a_zstandard_extent_is_not_expanded_past_its_size():
     assert fs._decompress(3, bomb, 8192, 1) == bytes(8192)
     with pytest.raises(ErofsError, match="a Zstandard extent does not decode"):
         fs._decompress(3, b"\x28\xb5\x2f\xfd" + b"not a frame", 4096, 1)
+
+
+# Small images written here: 512-byte blocks, 32-byte inodes one after another after the folders' blocks
+
+DIR, REG = 0o40755, 0o100644
+
+
+def _dirblock(names: list[tuple[bytes, int]]) -> bytes:
+    at, heads = 12 * len(names), b""
+    for name, nid in names:
+        heads += struct.pack("<QHBB", nid, at, 0, 0)
+        at += len(name)
+    return heads + b"".join(name for name, _ in names)
+
+
+def _written(nodes: list[tuple], blocks: list[bytes] = ()) -> ErofsFS:
+    """`nodes`: (mode, layout, size, u, what follows the inode), the first the root; `blocks` go from block 4 on."""
+    head = bytearray((4 + len(blocks)) * 512)
+    for i, block in enumerate(blocks):
+        head[(4 + i) * 512:(4 + i) * 512 + len(block)] = block
+    area = bytearray()
+    for mode, layout, size, u, extra in nodes:
+        area += bytes(-len(area) % 32)
+        area += struct.pack("<HHHHIIIIHH", layout << 1, 0, mode, 1, size, 0, u, 0, 0, 0) + bytes(4) + extra
+    image = head + area + bytes(-len(area) % 512)
+    struct.pack_into("<I", image, 1024, 0xE0F5E1E2)
+    struct.pack_into("<IBBH", image, 1032, 0, 9, 0, 0)
+    struct.pack_into("<QQIIII", image, 1040, len(nodes), 0, 0, len(image) // 512, len(head) // 512, 0)
+    return ErofsFS(io.BytesIO(bytes(image)))
+
+
+def _three_blocks(change=lambda blocks: None) -> ErofsFS:
+    """A root folder of three blocks of 30 names, all of the file "hi" (nid 2)."""
+    blocks = [bytearray(_dirblock([(b"b%df%02d" % (b, i), 2) for i in range(30)])) for b in range(3)]
+    change(blocks)
+    return _written([(DIR, 4, 1536, 0, struct.pack("<3I", 4, 5, 6)), (REG, 2, 2, 0, b"hi")], blocks)
+
+
+def test_a_damaged_name_place_costs_only_the_names_that_meet_there():
+    """One entry's name offset past its block: none of the folder's 90 names was listed."""
+    assert len(_three_blocks().entries()) == 90
+    fs = _three_blocks(lambda blocks: struct.pack_into("<H", blocks[1], 12 * 5 + 8, 60000))
+    entries = {e.path: e for e in fs.entries()}
+    assert len(entries) == 90 and "/b1f04b1f05" in entries and "/b1f06" in entries
+    assert entries["/\\(empty)"].ref == 2 and fs.open(entries["/\\(empty)"]).read() == b"hi"
+    assert len(fs.problems) == 2 and sum(bool(e.note) for e in entries.values()) == 2
+
+
+@pytest.mark.parametrize("place", [0, 7, 24, 12 * 41, 60000])
+def test_a_damaged_first_place_is_worked_out_from_the_others(place):
+    """The first name's place also says how many entries the block has."""
+    fs = _three_blocks(lambda blocks: struct.pack_into("<H", blocks[1], 8, place))
+    assert {e.name for e in fs.entries()} >= {f"b1f{i:02}" for i in range(30)}
+    assert fs.problems
+
+
+def test_a_folder_block_with_no_names_costs_only_its_own():
+    def wipe(blocks):
+        blocks[1][:] = bytes(512)
+
+    fs = _three_blocks(wipe)
+    assert len(fs.entries()) == 60 and "512 of the 1536 bytes" in fs.unreadable["/"]
+    assert fs.problems == [f"/: {fs.unreadable['/']}"]
+
+
+def test_a_folders_hole_is_said_and_not_built():
+    """A folder of 1 GiB that is one hole was made in memory, as zeros, before its first block was refused."""
+    import tracemalloc
+
+    fs = _written([(DIR, 4, 1 << 30, 21, struct.pack("<I", 0xFFFFFFFF))])
+    tracemalloc.start()
+    assert fs.entries() == [] and tracemalloc.get_traced_memory()[1] < 1 << 20
+    tracemalloc.stop()
+    assert "a hole at byte 0" in fs.unreadable["/"]
+
+
+def test_erofs_dot_and_repeated_names(env, capsys):
+    names = _dirblock([(b".", 0), (b"..", 4), (b"ok", 4), (b"ok", 4)])
+    fs = _written([(DIR, 2, len(names), 0, names.ljust(96, b"\0")), (REG, 2, 6, 0, b"secret")])
+    assert [(e.path, bool(e.note)) for e in fs.entries()] == [("/\\x2E\\x2E", True), ("/ok", False), ("/ok", True)]
+    image, out = env / "dots.img", env / "a" / "out"
+    image.write_bytes(fs.fh.getvalue())
+    cli.main(["cp", "-r", str(image), "/", "-o", str(out)])
+    written = [p for p in env.rglob("*") if p.is_file() and p.read_bytes() == b"secret"]
+    assert len(written) == 3 and all(p.is_relative_to(out) for p in written)
+    capsys.readouterr()
+    cli.main(["cat", str(image), "/\\x2E\\x2E"])
+    assert capsys.readouterr().out == "secret"
+
+
+def test_the_names_of_one_erofs_inode_share_its_runs(monkeypatch):
+    """A folder that repeats one block of names, all of one file in scattered chunks."""
+    import cdexp.erofs as E
+
+    runs, times = 50, 20
+    table = struct.pack(f"<{runs}I", *[2 * i + 10 for i in range(runs)])
+    slots = (32 + 4 * times + 31) // 32
+    nodes = [(DIR, 4, times * 512, 0, struct.pack(f"<{times}I", *[4] * times)), (REG, 4, runs * 512, 0, table)]
+    block = _dirblock([(b"%02d" % i, slots) for i in range(36)])
+    entries = _written(nodes, [block]).entries()
+    assert len(entries) == 36 * times and {len(e.runs) for e in entries} == {runs}
+    assert len({id(e.runs) for e in entries}) == 1
+    monkeypatch.setattr(E.bounded.Blocks.__init__, "__defaults__", (3,))
+    fs = _written(nodes, [block])
+    assert len(fs.entries()) == 36 * 4 and "the same block twice" in fs.problems[-1]
+    monkeypatch.setattr(E, "MAX_CHUNKS", runs - 1)
+    fs = _written(nodes, [block])
+    assert {len(e.runs) for e in fs.entries()} == {0} and "1 file(s) are listed without the place" in fs.problems[-1]
+
+
+def test_nested_erofs_folders_are_bounded_by_their_paths():
+    name = b"d" * 200                                # each inode and its one entry: 8 slots
+    nodes = [(DIR, 2, 212, 0, _dirblock([(name, 8 * (i + 1) if i < 199 else 0)])) for i in range(200)]
+    fs = _written(nodes)
+    longest = max(len(e.path) for e in fs.entries())
+    assert 32000 < longest <= 32767 and "1 entries are not listed, nor what is below them" in fs.problems[-1]
