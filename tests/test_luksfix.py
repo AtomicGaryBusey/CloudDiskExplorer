@@ -4,6 +4,7 @@ an unbound key with the same passphrase in the first slot."""
 
 import hashlib
 import struct
+from types import SimpleNamespace
 
 import pytest
 from test_volume_layers import digest, linux, members
@@ -93,6 +94,22 @@ def test_neither_header_copy_whole_is_no_header(tmp_path):
         with open(path, "r+b") as f:
             f.truncate(size) if size < 0x4000 + 100 else None
             assert luksfix.good_header(f) is None
+
+
+@pytest.mark.parametrize("segment, slots, said", [
+    ({"integrity": SimpleNamespace(type="hmac(sha256)"), "flags": None}, {}, "integrity protection .hmac.sha256.."),
+    ({"integrity": None, "flags": ["in-reencryption"]}, {}, "stopped while being reencrypted"),
+    ({"integrity": None, "flags": None}, {1: SimpleNamespace(type="reencrypt")}, "stopped while being reencrypted"),
+])
+def test_what_is_not_read_is_said(segment, slots, said):
+    """As cryptsetup's integrity modes and a reencryption stopped halfway ended in the comparison with Linux."""
+    from dissect.fve.luks import LUKS
+
+    luksfix.patch()
+    luks = SimpleNamespace(metadata=SimpleNamespace(segments={0: SimpleNamespace(**segment)}, keyslots=slots),
+                           find_digest=lambda slot: SimpleNamespace(segments=[0]))
+    with pytest.raises(ValueError, match=said):
+        LUKS.find_segment(luks, 0)
 
 
 def test_every_hash_cryptsetup_offers_and_python_has():

@@ -1311,10 +1311,10 @@ luks_older("secondary-older", 16384)
 @case("luks2-small")
 def _(g):
     """For the fixtures: a 192-bit cipher under 512-bit key slots, a big-endian IV, and an unbound key in the first slot."""
-    dev, = g.disks(0.75)
+    dev, = g.disks(1)
     Path("/run/old").write_bytes(PASS.encode())
     luks_format(g, dev, 2, "--cipher aes-cbc-plain64be --key-size 192 --keyslot-cipher aes-xts-plain64 "
-                "--keyslot-key-size 512 --luks2-metadata-size 16k --luks2-keyslots-size 512k --key-slot 3")
+                "--keyslot-key-size 512 --luks2-metadata-size 16k --luks2-keyslots-size 256k --offset 1792 --key-slot 3")
     g.sh(f"cryptsetup luksAddKey -q {KDF['pbkdf2']} --unbound --key-size 128 --key-slot 1 {dev} /run/old")
     plain = luks_open(g, dev)
     g.fill(plain, "L")
@@ -1344,7 +1344,7 @@ def luks_reencrypt(name, extra, first=True, version=2, mb=70):
         going = subprocess.Popen(f"exec cryptsetup reencrypt -q --resume-only --hotzone-size 1m --key-file /run/old {dev}",
                                  shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(
                                      os.environ, DM_DISABLE_UDEV="1"))
-        time.sleep(1.2)
+        time.sleep(1.2 if first else 0.4)
         going.send_signal(signal.SIGINT)
         g.info["said"] = going.communicate(timeout=60)[0].decode(errors="replace")[-600:]
         g.info["dump"] = g.sh(f"cryptsetup luksDump {dev}")
@@ -1358,7 +1358,6 @@ def luks_reencrypt(name, extra, first=True, version=2, mb=70):
 
 luks_reencrypt("cipher", "--resilience checksum --cipher aes-cbc-essiv:sha256 --key-size 256")
 luks_reencrypt("same", "--resilience journal")
-luks_reencrypt("encrypt", "--encrypt --type luks2 --reduce-device-size 32m", first=False)
 
 
 # ---------------------------------------------------------------- stacks

@@ -13,6 +13,8 @@ tests/linuxvm/volumes.py). `patch()` is called by fastcrypto.patch(), as unlocki
   the old one: a changed passphrase was refused and the one before it asked for.
 - The digest sizes of three hashes were known; cryptsetup --hash offers more (sha384, sha3-256, ripemd160, ...).
 - An image with a rest after its last whole sector could not be read at its end; Linux's device has no such rest.
+- A volume with integrity data, and one stopped while being reencrypted, ended in a message about key sizes or
+  segments: neither is read, and now it says so.
 """
 
 from __future__ import annotations
@@ -90,6 +92,7 @@ def patch() -> None:
 
     original_init = module.LUKS.__init__
     original_unlock = module.LUKS.unlock
+    original_find = module.LUKS.find_segment
     original_stream = module.CryptStream.__init__
     original_cbc = _pycryptodome.CbcMode.__init__
 
@@ -107,6 +110,18 @@ def patch() -> None:
         if not self.find_digest(keyslot).segments:          # the caller goes on with the next slot on ValueError
             self._active_volume_key = self._active_keyslot_id = None
             raise ValueError(f"key slot {keyslot} holds a key that belongs to no data (unbound)")
+
+    def find_segment(self, keyslot: int):
+        parts = [self.metadata.segments.get(n) for n in self.find_digest(keyslot).segments]
+        if any(part is not None and part.flags for part in parts) or \
+                any(slot.type == "reencrypt" for slot in self.metadata.keyslots.values()):
+            raise ValueError("the volume was stopped while being reencrypted: part of it has the old key and part the "
+                             "new one, which is not read (cryptsetup reencrypt --resume-only finishes it, on a copy)")
+        segment = original_find(self, keyslot)
+        if segment.integrity is not None:
+            raise ValueError(f"the volume was made with integrity protection ({segment.integrity.type}), which is "
+                             "not read")
+        return segment
 
     def derive_passphrase_key(passphrase: bytes, keyslot) -> bytes:
         if keyslot.kdf is None:
@@ -146,6 +161,7 @@ def patch() -> None:
 
     module.LUKS.__init__ = __init__
     module.LUKS.unlock = unlock
+    module.LUKS.find_segment = find_segment
     af.DIGEST_SIZE = _DigestSizes(af.DIGEST_SIZE)
     module.LUKS._unlock_volume_key = _unlock_volume_key
     module.CryptStream.__init__ = stream_init
