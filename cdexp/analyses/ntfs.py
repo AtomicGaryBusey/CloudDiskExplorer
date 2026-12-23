@@ -12,7 +12,7 @@ import dataclasses
 import io
 import json
 import struct
-from ..ops import (DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons)
+from ..ops import (DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons, WIPE_RENAMES, WIPE_SECONDS)
 
 
 def _replacement(record, left: dict, pairs: dict, show) -> None:
@@ -409,6 +409,36 @@ def _with_its_folder(life, folder, origins) -> str | None:
                "No record listed deletes it from there"))
 
 
+MAX_WIPE_NAMES = 1000
+
+
+def _note_rename(life, row) -> None:
+    """Follow a file's renames for the marks a wiping tool leaves before it deletes the file (SDelete: 26 names, AAAA.AAA
+    to ZZZZ.ZZZ; Eraser 6.2: 7 names of random characters): WIPE_RENAMES or more in one folder, each within WIPE_SECONDS
+    of the one before and each to a name not had before, all of one length. On the CFReDS Data Leakage PC that is the 10
+    files Eraser wiped and no other; on the DFIR CTF 2021 Windows 10 image, no file."""
+    name, when, run = row["name"] or "", row["_seconds"], life["_run"]
+    if run and name == run["names"][-1]:            # the same rename's next record (its CLOSE)
+        return
+    if not (run and row["parent"] == run["parent"] and len(name) == len(run["names"][0]) and name not in run["names"]
+            and 0 <= when - run["last"] <= WIPE_SECONDS):
+        run = life["_run"] = {"parent": row["parent"], "names": [], "first": when, "last": when}
+    if len(run["names"]) < MAX_WIPE_NAMES:
+        run["names"].append(name)
+    run["last"] = when
+    if len(run["names"]) >= WIPE_RENAMES and (not life["_wiped"] or len(run["names"]) >= len(life["_wiped"]["names"])):
+        life["_wiped"] = run
+
+
+def _wipe_renames(run) -> str | None:
+    if not run:
+        return None
+    names = run["names"]
+    return (f"{len(names)} renames in {run['last'] - run['first']} s, each to a new name of the same length "
+            f"({cli._printable(names[0])} to {cli._printable(names[-1])}): as SDelete, Eraser and similar tools do to "
+            f"wipe a file's name before deleting it")
+
+
 def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     """journal --lifecycles: the journal's rows (as filtered) gathered into one row per file (MFT segment and sequence),
     in the order each first appears: its names in order, first and last records, its creation and deletion, how many
@@ -434,7 +464,8 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
             life = files[key] = {"file": key, "path": None, "names": [], "name_times": [], "first": row["time"],
                                  "last": row["time"],
                                  "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
-                                 "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": []}
+                                 "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": [],
+                                 "_run": None, "_wiped": None}
             order.append(key)
         life["records"] += 1
         parents[key] = row.get("_parent")
@@ -460,6 +491,8 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
             # a name added to or taken from the file as a hard link: one file, more than one name at once
             # (the cdexp MCP server's round 37)
             life["hard_links"].append(row["path"])
+        if "RENAME_NEW_NAME" in reasons:
+            _note_rename(life, row)
         if "FILE_CREATE" in reasons and life["created"] is None:
             life["created"] = row["time"]
         if "FILE_DELETE" in reasons:
@@ -493,8 +526,12 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
                     files[before[0]]["name_taken_by"] = f"{key}, {when - before[1]} s after this was {before[2]}"
     kinds: Counter = Counter()
     recycled = recycled or {}       # filled while the records were read: complete by now
+    wiped = 0
     for key in order:
         life = files[key]
+        life.pop("_run")
+        life["wipe_renames"] = _wipe_renames(life.pop("_wiped"))
+        wiped += life["wipe_renames"] is not None
         held = recycled.get(key)
         life["deleted_as"] = _deleted_as(life, held)
         if directory is not None and not life["deleted"] and not (held and held[3] is None) and parents.get(key):
@@ -513,6 +550,14 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     result.summary["lifecycles"] = len(order)
     if kinds:
         result.summary["deleted_as"] = dict(kinds)
+    if wiped:
+        result.summary["wipe_renames"] = wiped
+        result.notes.append(f"{wiped} file(s) were renamed {WIPE_RENAMES} times or more in quick succession, each time "
+                            f"to a new name of the same length (wipe_renames): the mark of a tool that wipes a file's "
+                            f"name before deleting it (SDelete: 26 names, AAAA to ZZZZ; Eraser: names of random "
+                            f"characters). names gives the name it had before. The "
+                            f"journal does not name the program, and a tool that wipes without renaming leaves no such "
+                            f"mark: an empty wipe_renames does not say that a file was not wiped")
     result.notes.append(f"one row per file (MFT segment and sequence) of the records listed: {len(order)} files"
                         + (f"; {over} more files' records past the first {MAX_LIFECYCLES} not gathered" if over
                            else "") + f". took_name_of and name_taken_by mark a name given up (deleted, or renamed "

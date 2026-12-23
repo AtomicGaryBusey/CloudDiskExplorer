@@ -37,6 +37,12 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### journal: files a wiping tool renamed (2026-12-22)
+
+- **Added:** `journal --lifecycles` has a column `wipe_renames`: a file renamed five times or more in quick succession,
+  each time to a new name of the same length, as SDelete and Eraser do before they delete a file. API
+  feature `journal-wipe-renames`.
+
 ### Development packages with security advisories (2026-12-22)
 
 - **Changed:** neither is part of an installed cdexp. Pillow, used by the tests only, is dropped (GHSA-rr9w-vmjp-9cg9, no

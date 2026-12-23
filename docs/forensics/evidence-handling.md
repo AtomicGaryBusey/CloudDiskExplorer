@@ -147,7 +147,7 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
 | `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
 | `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |
-| `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now` | a name reused in the same folder within 60 seconds; the name's suffix |
+| `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now`, `wipe_renames` | a name reused in the same folder within 60 seconds; the name's suffix; quick renames to names of one length |
 | `recycle-bin` | `purged`, `removed`, `removed_how`, `user` | the change journal matched on the bin's names; the bin folder's SID |
 | `ext-deleted` | `likely_name`, `likely_from`, `likely_basis`, `likely_seen` | names in journal copies, by the rule `likely_basis` names |
 | `xfs-deleted` | `deleted` | the inode's change time: XFS records no deletion time |

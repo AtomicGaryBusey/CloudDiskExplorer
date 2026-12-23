@@ -506,6 +506,41 @@ def test_lifecycles_mark_hard_links():
     assert any("hard_links lists the names its HARD_LINK_CHANGE records give" in n for n in result.notes)
 
 
+def test_lifecycles_mark_the_renames_of_a_wiping_tool():
+    """The cdexp MCP server's round r1224: SDelete renames a file 26 times before it deletes it, and a lifecycle said
+    so only in its names."""
+    import types
+
+    from cdexp import ops
+
+    def renames(file, names, step=0, parents=None):
+        out = []
+        for n, name in enumerate(names):
+            parent = parents[n] if parents else "5-5"
+            for reasons in (["RENAME_NEW_NAME"], ["CLOSE", "RENAME_NEW_NAME"]):
+                out.append({"file": file, "time": f"t{n * step}", "_seconds": n * step, "reasons": reasons,
+                            "path": f"/d/{name}", "name": name, "parent": parent, "file_now": None})
+        return out
+    wiped = [c * 6 + "." + c * 3 for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+    rows = [*renames("1-1", ["report.doc", *wiped]), *renames("2-1", wiped[:5], step=2),
+            *renames("3-1", wiped[:4]),                                         # too few
+            *renames("4-1", wiped[:8], step=3),                                 # too slow
+            *renames("5-1", [f"app.log.{n}" for n in range(7, 13)]),            # a log's rotation: a length changes
+            *renames("6-1", ["a.tmp", "b.tmp"] * 5),                            # two names, back and forth
+            *renames("7-1", wiped[:6], parents=[f"{n}-1" for n in range(6)]),   # moved from folder to folder
+            *renames("8-1", [*wiped[:7], "kept.txt"])]                          # a later rename does not undo it
+    result = types.SimpleNamespace(summary={}, notes=[])
+    lives = {life["file"]: life for life in ops._lifecycles(iter(rows), result)}
+    assert {file for file, life in lives.items() if life["wipe_renames"]} == {"1-1", "2-1", "8-1"}
+    assert lives["1-1"]["wipe_renames"].startswith("27 renames in 0 s, each to a new name of the same length "
+                                                   "(report.doc to ZZZZZZ.ZZZ): as SDelete")
+    assert lives["8-1"]["wipe_renames"].startswith("7 renames")
+    assert result.summary["wipe_renames"] == 3 and any("does not say that a file was not wiped" in n for n in result.notes)
+    assert set(lives["1-1"]) == set(ops.LIFECYCLE_COLUMNS)
+    clean = types.SimpleNamespace(summary={}, notes=[])
+    assert list(ops._lifecycles(iter(renames("3-1", wiped[:4])), clean)) and "wipe_renames" not in clean.summary
+
+
 def test_stat_takes_segment_sequence_and_refuses_a_reused_record(env, image, capsys):
     """The cdexp MCP server's eval round r1104: `stat @N` gave whatever MFT segment N held now, though the journal had
     named another file of it (N-SEQUENCE). @N-SEQUENCE is that file only while its record still holds it."""

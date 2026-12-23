@@ -123,7 +123,9 @@ MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held b
 
 
 LIFECYCLE_COLUMNS = ["file", "path", "names", "name_times", "first", "last", "created", "deleted", "deleted_as",
-                     "records", "closes", "reasons", "took_name_of", "name_taken_by", "file_now", "hard_links", "names_outside_bin"]
+                     "records", "closes", "reasons", "took_name_of", "name_taken_by", "file_now", "hard_links", "names_outside_bin",
+                     "wipe_renames"]
+WIPE_RENAMES, WIPE_SECONDS = 5, 2       # renames one after another, each at most this long after the one before
 # The names browsers give a download while it is under way (Chromium's, Firefox's, Internet Explorer's and old Edge's,
 # Safari's): a file deleted under one is a download given up or failed, or its placeholder, not one the user deleted
 DOWNLOAD_SUFFIXES = {".crdownload": "Chromium (Chrome, Edge, Brave, Opera, Vivaldi)", ".part": "Firefox",
