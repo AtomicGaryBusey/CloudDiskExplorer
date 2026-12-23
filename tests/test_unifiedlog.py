@@ -649,10 +649,10 @@ def test_a_tag_is_searched_for_once_however_many_places_are_damaged(monkeypatch)
             return found
 
     one = struct.pack("<IIQ", 0x77, 0, 1 << 40) + _chunkset(bytes(64))
-    data = Counted(_header() + _catalog() + one * 300)
+    data = Counted(_header() + _catalog() + one * 300 + _catalog())       # one tag nowhere, one far ahead
     notes = []
     got = list(ul.readable_chunks(data, ul.FILE_TAGS, lambda *n: notes.append(n), "the file"))
-    assert len(got) == 302 and Counted.searched <= 3 * len(data)
+    assert len(got) == 303 and Counted.searched <= 3 * len(data)
     monkeypatch.setattr(ul, "MAX_RECOVERIES", 50)
     notes = []
     got = list(ul.readable_chunks(data, ul.FILE_TAGS, lambda *n: notes.append(n), "the file"))
