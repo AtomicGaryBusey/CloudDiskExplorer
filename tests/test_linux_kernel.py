@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+FREED = " (a freed entry: perhaps an earlier file with this number)"
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -144,7 +145,12 @@ def test_xfs_deleted_checks_what_the_inode_kept_against_the_log(analysis):
     at = int(second["extents"].split("@")[1])
     assert second["extents"].startswith("0+5@") and data[at:at + 14] == b"second second "
     assert second["blocks_state"].startswith("free now (") and "the log's last list" in second["note"]
-    assert second is by_name["/d/spare"] and "2 names for this inode number" in second["note"]
+    # "spare" was a name of "second" too, by the number they had one after the other: the log says whose it was
+    assert second["names"] == "/d/second" and "/d/spare" not in by_name
+    spare, = [r for r in rows if r["names"] == "/d/spare"]
+    assert spare["inode"] == second["inode"] and "another file that had this inode number" in spare["note"]
+    logged, _ = analysis("xfs-deleted", "xfs-log")
+    assert {r["generation"] for r in logged if r["names"] == "/d/second" and r["mode"] != "0"} == {second["generation"]}
     old = by_name["/d/old"]
     at = int(old["extents"].split("@")[1])
     assert b"old old" not in data[at:at + 9000]
@@ -163,6 +169,67 @@ def test_xfs_deleted_says_when_the_log_cannot_be_read(analysis, monkeypatch):
     rows, _ = analysis("xfs-deleted", "xfs-deleted")
     listed = [r for r in rows if r.get("extents")]
     assert len(listed) == 3 and all("may be older than the file's end" in r["note"] for r in listed)
+    # nothing says whose the names left in the folder were
+    assert any(f"/d/spare{FREED}" in (r["names"] or "") for r in listed) and all(
+        n.endswith(FREED) for r in listed for n in (r["names"] or FREED).split(" | "))
+
+
+def test_xfs_deleted_names_shared_by_two_files_of_one_number(analysis, monkeypatch):
+    """The log's names are taken with their folders: the same name elsewhere is not the entry's. One that both files of
+    an inode number had is this file's, and not listed as the other's too."""
+    from cdexp import ops
+
+    real = ops.run_xfs_log
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    second = next(r for r in rows if r["names"] == "/d/second")
+
+    def names_with(change):
+        def run(session, opts, log):
+            result = real(session, opts, log)
+            if getattr(opts, "names_of", None):
+                change(opts.names_of[second["inode"]])
+            return result
+        monkeypatch.setattr(ops, "run_xfs_log", run)
+        rows, _ = analysis("xfs-deleted", "xfs-deleted")
+        return [r["names"] for r in rows if r["inode"] == second["inode"]]
+
+    def both(names):
+        for generation in names:
+            names[generation] = [(b"second", "/d/second"), (b"spare", "/d/spare")]
+    assert names_with(both) == ["/d/second | /d/spare"] or names_with(both) == ["/d/spare | /d/second"]
+
+    def in_another_folder(names):
+        names.clear()
+        names[second["generation"]] = [(b"second", "/e/second")]
+    said, = names_with(in_another_folder)
+    assert set(said.split(" | ")) == {"/e/second", "/d/second" + FREED, "/d/spare" + FREED}
+
+    def folder_not_known(names):
+        names.clear()
+        names[second["generation"]] = [(b"second", "(directory not known)/second")]
+    said, = names_with(folder_not_known)
+    assert set(said.split(" | ")) == {"/d/second", "/d/spare" + FREED}
+
+
+def test_xfs_deleted_of_a_volume_whose_log_was_not_replayed(analysis, monkeypatch):
+    """A volume copied or cut off while mounted: its free inode was an earlier file's, and the log had a later one."""
+    from cdexp import ops
+
+    real = ops.run_xfs_log
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    assert not any("not replayed" in (r["note"] or "") for r in rows)
+    first = next(r for r in rows if r["names"] == "/d/first")
+
+    def with_a_later_file(*args):
+        result = real(*args)
+        copy = next(r for r in real(*args).rows if r["item"] == "inode" and r["mode"] != "0")
+        for state in ("committed; in the active log: replayed on the next mount",):
+            result.rows = [*result.rows, {**copy, "inode": first["inode"], "generation": first["generation"] + 1,
+                                          "state": state}]
+        return result
+    monkeypatch.setattr(ops, "run_xfs_log", with_a_later_file)
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    assert [r["names"] for r in rows if "the log, not replayed yet, has a later file" in (r["note"] or "")] == ["/d/first"]
 
 
 def test_xfs_extents_text_read_back():
@@ -484,9 +551,6 @@ def test_xfs_deleted_file_longer_than_its_extents_is_said(analysis):
     said = {r["names"]: r["note"] or "" for r in rows}
     assert "gives 50000 bytes, more than these extents reach" in said["/d/grown"]
     assert not any("more than these extents reach" in note for name, note in said.items() if name != "/d/grown")
-
-
-FREED = " (a freed entry: perhaps an earlier file with this number)"
 
 
 def test_xfs_log_does_not_say_a_blocks_data_is_the_files(analysis):

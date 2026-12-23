@@ -539,11 +539,14 @@ def xfs_deleted(session, report, result):
         right = False
         report.tool = "xfs-deleted"
         for row in [r for r in rows if r["inode"] == gone["ino"] and r["extents"]]:
-            if v5 and ns_of(row["created"]) != gone["btime"] or not v5 and last[gone["ino"]] is not gone:
+            if gone.get("generation") is not None:
+                if row["generation"] != gone["generation"]:
+                    continue
+            elif v5 and ns_of(row["created"]) != gone["btime"] or not v5 and last[gone["ino"]] is not gone:
                 continue
             for said in (row["names"] or "").split(" | "):
                 if said:
-                    judge_name(report, gone, said, "names for this inode" in (row["note"] or ""), path)
+                    judge_name(report, gone, said.split(" (a freed entry")[0], " (a freed entry" in said, path)
             for name, key in (("modified", "mtime"), ("accessed", "atime")):
                 judge_time(report, path, name, row[name], gone.get(key))
             # without bigtime Linux keeps the last second there is, once the clock is past 2038
@@ -561,9 +564,12 @@ def xfs_deleted(session, report, result):
                                        row["blocks_state"].startswith("free now (") and not row["note"],
                                        path, "xfs-deleted: " + row["blocks_state"] + " " + row["extents"], state)
         report.tool = "xfs-log"
-        known = gone.get("generation") is not None      # else by the creation time, or on version 4 the last file's
+        known = gone.get("generation") is not None      # else (not a file or folder) by what was there last by then
         mine = [r for r in copies[gone["ino"]] if (r["generation"] == gone["generation"] if known else
-                                                   not v5 or ns_of(r["created"]) == gone["btime"])]
+                                                   (not v5 or ns_of(r["created"]) == gone["btime"]) and
+                                                   r["kind"] not in ("file", "dir") and
+                                                   gone["btime"] != ((1 << 31) - 1) * SECOND and    # all alike then
+                                                   ns_of(r["changed"]) <= gone["when"] + SECOND)]
         if mine and (known or v5 or last[gone["ino"]] is gone):
             row = mine[-1]
             for said in (row["names"] or "").split(" | "):
@@ -573,8 +579,8 @@ def xfs_deleted(session, report, result):
                 data = _xfs_bytes(fh, block, row["extents"], row["size"])
                 if row["sha256"] and hashlib.sha256(data).hexdigest() != row["sha256"]:
                     report.add("SILENT xfs-log: SHA-256 is not that of the extents", path)
-                right |= judge_content(report, gone, data, (row["blocks_state"] or "").startswith("free now ("), path, f"xfs-log {row['lsn']}: size "
-                                       f"{row['size']} {row['extents']} {row['blocks_state']}", state)
+                right |= judge_content(report, gone, data, (row["blocks_state"] or "").startswith("free now ("),
+                                       path, f"xfs-log {row['lsn']}: size {row['size']} {row['extents']} {row['blocks_state']}", state)
         if kind == "file" and gone["size"] and not right and state == "intact":
             report.deleted["not found though its blocks are intact"] += 1
 

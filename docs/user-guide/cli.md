@@ -6052,10 +6052,14 @@ later in the log (inode N, generation G)` (free now, but another file had them s
 the two that begin `free now`, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
 of what the blocks hold now, which may not be the file's, unless `--no-hash`.
 
-`names` comes from the entries XFS leaves in block, leaf and node directories: a freed entry keeps its name and the
-low 32 bits of its inode number (the whole number when it is inside a larger freed region), matched to the deleted
-inode. A short-form directory (inside its inode) is compacted when an entry goes, so those names are lost. A
-deleted name whose inode was used again is listed on its own row.
+`names` comes from the log, where it still has the file's name, and from the entries XFS leaves in block, leaf and node
+directories: a freed entry keeps its name and the low 32 bits of its inode number (the whole number when it is inside a
+larger freed region), but nothing of which file had the number then. So `generation` (the file's, as `xfs-log` gives it:
+XFS adds one each time it frees an inode) tells the files of one number apart, and the log says which had the name. A
+name the log has for another file of that number is on a row of its own, whose `note` says so; one the log has for no
+file has `(a freed entry: perhaps an earlier file with this number)` after it. A short-form directory (inside its inode)
+is compacted when an entry goes, so those names are only in the log. A deleted name whose inode was used again is listed
+on its own row.
 
 What is left depends on the inode having been written in place with its extents before it was freed: a file that
 lived a while (past a log checkpoint, a remount) keeps them; one made and deleted within moments may only be in the
@@ -6068,8 +6072,9 @@ The list left in the inode is the one last written in place. It can be older tha
 an earlier file's that had the inode number, when the file was made and deleted between two writes of its inode. So
 each is checked against the log (`xfs-log`), and `note` says when the file's last size there is more than the extents
 reach. Where the log still holds a later list for the same file, `extents` is that
-one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. `note`
-also says when several names were left for the inode number, as some may be of earlier files. In 60 random file systems
+one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. On
+a volume copied or cut off while mounted, `note` says when the log, not replayed yet, has a later file with the inode
+number: the row is then of a file before that one. In 60 random file systems
 made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files whose blocks were called free had another file's data
 before this check; after it, none without a note.
 

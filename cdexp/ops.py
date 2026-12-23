@@ -411,7 +411,7 @@ BIOME_COLUMNS = ["stream", "owner", "time", "end", "app", "event", "detail", "st
 
 
 XFS_DELETED_COLUMNS = ["inode", "names", "deleted", "modified", "accessed", "created", "blocks", "size_up_to",
-                       "extents", "blocks_state", "file_type", "blocks_sha256", "note"]
+                       "extents", "blocks_state", "file_type", "blocks_sha256", "note", "generation"]
 XFS_HASH_MAX = 256 << 20
 
 
