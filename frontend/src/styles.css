@@ -1107,4 +1107,8 @@ body {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+  /* A pressed button is Highlight, and its colours change places under the pointer: its icon follows its text */
+  .fui-ToggleButton[aria-pressed="true"] .fui-ToggleButton__icon {
+    color: inherit;
+  }
 }

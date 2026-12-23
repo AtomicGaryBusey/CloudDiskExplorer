@@ -22,6 +22,7 @@ open the GUI in, and Playwright's own Chromium download may not finish.
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import glob
 import gzip
@@ -1014,6 +1015,73 @@ class Sweep:
         self.record("accessibility", "at 200% zoom the file list is there and can be scrolled to",
                     box["width"] >= 150 and box["height"] >= 100 and box["y"] < self.height // 2, str(box))
         self.shot(page, "accessibility-zoom")
+        page.set_viewport_size({"width": self.width, "height": self.height})
+        page.wait_for_timeout(400)
+        self._contrast_theme(page)
+
+    def _contrast_theme(self, page):
+        """What a contrast theme must still show, by the pixels that change between two pictures of the same place: a
+        mark or a focus that is there, but in a colour too like the one under it, counts as missing."""
+        # how many pixels differ by 3:1 or more (WCAG 1.4.11) between the two
+        differ = """async shots => { const [a, b] = await Promise.all(shots.map(async s => {
+                const png = new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))], {type: "image/png"});
+                const image = await createImageBitmap(png);
+                const c = new OffscreenCanvas(image.width, image.height).getContext("2d");
+                c.drawImage(image, 0, 0);
+                return c.getImageData(0, 0, image.width, image.height).data; }));
+            const lum = (d, i) => { const v = [d[i], d[i + 1], d[i + 2]].map(n => n / 255)
+                  .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+                return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            let n = 0;
+            for (let i = 0; i < a.length; i += 4) {
+                const x = lum(a, i), y = lum(b, i);
+                if ((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 3) n++; }
+            return n; }"""
+
+        def changed(target, before, after) -> tuple[int, float, float]:
+            """The pixels that change over `target`, and its width and height as far as its scrolled pane shows it."""
+            x, y, w, h = target.evaluate("""e => { const r = e.getBoundingClientRect(), pane = e.closest(".grid, .tree-scroll");
+                const p = pane ? pane.getBoundingClientRect() : {left: 0, right: innerWidth};
+                const x = Math.max(r.left, p.left), right = Math.min(r.right, p.right);
+                return [x, r.top, right - x, r.height]; }""")
+            clip = {"x": max(0, x - 3), "y": max(0, y - 3), "width": w + 6, "height": h + 6}    # a ring outside it too
+            shots = []
+            for act in (before, after):
+                act()
+                page.wait_for_timeout(450)          # the colours fade in and out
+                shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+            return page.evaluate(differ, shots), w, h
+
+        def without(target, change: str, restore: str):
+            """What of `target` shows by a mark that `change` takes off and `restore` puts back."""
+            target = target.element_handle()        # the element itself: its locator may name it by that mark
+            return changed(target, lambda: target.evaluate(change), lambda: target.evaluate(restore))
+
+        def away():
+            page.mouse.move(self.width - 5, self.height - 5)
+
+        shown = page.locator("[role=tabpanel]:not([hidden])")
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme, forced_colors="active")
+            theme = f"a {scheme} contrast theme"
+            faint = []
+            for name in ("Show deleted", "Properties"):
+                button = shown.get_by_role("button", name=name, exact=True)
+                was = button.get_attribute("aria-pressed")
+                if was != "true":
+                    button.click()
+                icon = button.locator(".fui-Button__icon")
+                for how, put in (("", away), (" under the pointer", button.hover)):
+                    put()
+                    n, _, _ = without(icon, "e => { e.style.visibility = 'hidden'; }", "e => { e.style.visibility = ''; }")
+                    if n < 30:
+                        faint.append(f"{name}{how}: {n} pixels")
+                if was != "true":
+                    button.click()
+            away()
+            self.record("accessibility", f"{theme} shows the icon of a pressed button", not faint, str(faint))
+            self.shot(page, f"accessibility-contrast-{scheme}")
+        page.emulate_media(color_scheme="light", forced_colors="none")
 
     def step_text_spacing(self, page):
         """Wider text spacing (WCAG 1.4.12) cuts off no heading and no value of the file list but a name or a path."""
