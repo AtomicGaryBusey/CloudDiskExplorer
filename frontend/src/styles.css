@@ -1136,4 +1136,11 @@ body {
   .fui-ToggleButton[aria-pressed="true"] .fui-ToggleButton__icon {
     color: inherit;
   }
+  /* Highlight on a CanvasText track hardly shows how far it is */
+  .fui-ProgressBar.fui-ProgressBar {
+    box-sizing: border-box;
+    height: 6px;
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
 }

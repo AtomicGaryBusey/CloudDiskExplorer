@@ -1122,6 +1122,29 @@ class Sweep:
             page.wait_for_timeout(500)
             self.shot(page, f"accessibility-contrast-{scheme}")
 
+        def half_done(route):                       # a running job, 40% done: none here runs long enough to look at
+            reply = route.fetch()
+            jobs = reply.json()
+            route.fulfill(response=reply, json=[{**jobs[0], "id": "sweep", "title": "Half done", "status": "running",
+                                                 "progress": 0.4, "message": "", "result": None, "output": None,
+                                                 "finished": None}, *jobs])
+
+        page.route(re.compile(r"/api/jobs$"), half_done)
+        track = page.locator(".activities").get_by_role("progressbar", name="Half done progress")
+        track.wait_for(timeout=10_000)
+        track.scroll_into_view_if_needed()
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme, forced_colors="active")
+            bar = track.locator(".fui-ProgressBar__bar")
+            bar.evaluate("e => { e.style.transition = 'none'; }")
+            n, w, _ = changed(track, lambda: bar.evaluate("e => { e.style.width = '0%'; }"),
+                              lambda: bar.evaluate("e => { e.style.width = '100%'; }"))
+            bar.evaluate("e => { e.style.width = '40%'; }")
+            self.record("accessibility", f"a {scheme} contrast theme shows how far a job is", n >= 2 * w,
+                        f"{n} pixels of {w:.0f} wide")
+            self.shot(page, f"accessibility-contrast-job-{scheme}")
+        page.unroute(re.compile(r"/api/jobs$"))
+
         page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
         page.wait_for_timeout(400)
         panes = page.get_by_role("navigation", name="Panes")
