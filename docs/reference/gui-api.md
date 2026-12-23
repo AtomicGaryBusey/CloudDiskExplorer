@@ -1068,7 +1068,8 @@ Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "
 carry `"case_duplicate": true`, and each name in `key` is matched as `reg` matches it: exactly first, else ignoring
 case, with `notes` naming the others when several match (feature `registry-case-duplicates`). `type` is `REG_SZ`, `REG_DWORD` and so on; `data` is a string, a number, a list of strings
 (`REG_MULTI_SZ`) or hex (binary types); a value that cannot be read as its type has `error` instead. Where `data` does
-not hold all the value's bytes say (bytes after a string's NUL, half a surrogate pair) or there is an `error`,
+not hold all the value's bytes say (bytes after a string's NUL, half a surrogate pair), where a string's bytes may be
+8-bit text (`note` gives it), or where there is an `error`,
 `data_hex` has the bytes; `note` gives the reason, or how much of the data a damaged hive has lost. The key's default
 value has the name `(Default)` and `"default": true`; a value really named so has no `default`. At most 10,000 subkeys
 and 10,000 values are returned, and `notes` says when there are more, and what of a damaged key could not be read.

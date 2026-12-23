@@ -4,7 +4,8 @@ dissect.regf parses the hive's records; what they hold is decoded here, because 
 registry API gives for the same hive (compared key by key on Windows 11, docs/research-log.md 89):
 
 - a string (REG_SZ, REG_EXPAND_SZ) is UTF-16, always: dissect.regf reads one whose first character has a high byte
-  as 8-bit text, so a Chinese or Japanese value came out as other characters;
+  as 8-bit text, so a Chinese or Japanese value came out as other characters. Some programs do write 8-bit text into
+  one, which Windows then shows as such characters: where the bytes can be that, a note gives the text (eight_bit);
 - a name stored as 8-bit characters is Latin-1, never UTF-8 (`Ã©` is not `é`), and one holding half of a surrogate
   pair is still a name (written \\uD83D, see names.py);
 - the default value has no name, and is not a value named "(Default)";
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import bisect
 import io
+import re
 import struct
 from functools import cached_property
 
@@ -68,13 +70,43 @@ def _terminator(data: bytes) -> int:
     return at if at != -1 else len(data) // 2 * 2
 
 
+PRINTABLE = re.compile(rb"[\t\n\r\x20-\x7e\x80-\xff]+")
+
+
+def eight_bit(kind: int, data: bytes) -> str | None:
+    """What a string's bytes say if a program wrote 8-bit text where Windows keeps UTF-16, as a note; None when they
+    cannot be that, or most likely are not. Two Chinese characters can be four ASCII letters too, so it is only said
+    beside the UTF-16 reading: for text ended by a single NUL, and for four or more ASCII characters with no NUL, or
+    eight with several."""
+    if kind not in (1, 2, 7) or len(data) < 3 or not data[1]:       # UTF-16 of a Latin letter has a NUL there
+        return None
+    if kind == 7:
+        parts = data.rstrip(b"\0").split(b"\0")
+        likely = all(len(p) > 1 and p.isascii() for p in parts) and len(data) - len(b"\0".join(parts)) < 3 \
+            and (len(parts) > 1 or len(parts[0]) > 3)
+    else:
+        end = data.find(b"\0")
+        parts = [data if end < 0 else data[:end]]
+        single = end == len(data) - 1
+        ascii_only = parts[0].isascii()
+        likely = len(parts[0]) >= (2 if single else 4 if end < 0 else 8) and (
+            ascii_only or single and 2 * sum(b < 0x80 for b in parts[0]) >= len(parts[0]))
+    if not likely or not all(PRINTABLE.fullmatch(p) for p in parts):
+        return None
+    texts = [p[:200].decode("cp1252", "replace") for p in parts[:20]]
+    return (f"its bytes may be 8-bit text, not UTF-16: {texts if kind == 7 else texts[0]!r}"
+            + (" (and more)" if len(parts) > 20 or any(len(p) > 200 for p in parts) else "")
+            + ("" if all(p.isascii() for p in parts) else " (read as Windows-1252)"))
+
+
 def decode(kind: int, data: bytes) -> tuple[int | str | list[str] | bytes, str | None]:
     """(a value's data as its type says, what of its bytes that leaves out or None). ValueError when the bytes are
     not a value of that type."""
     if kind in NUMBERS:
         form, size = NUMBERS[kind]
         if len(data) != size:
-            raise ValueError(f"a {registry.TYPES[kind]} of {len(data)} bytes, not {size}")
+            raise ValueError(f"a {registry.TYPES[kind]} of {len(data)} bytes, not {size}"
+                             + (f": {data[:16].hex(' ')}{' ...' if len(data) > 16 else ''}" if data else ""))
         return struct.unpack(form, data)[0], None
     if kind in (1, 2):
         end = _terminator(data)
@@ -96,18 +128,21 @@ def decode(kind: int, data: bytes) -> tuple[int | str | list[str] | bytes, str |
         return data, None
     if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
         why = "; ".join(filter(None, (why, "not valid UTF-16: half a surrogate pair is written \\uXXXX")))
-    return shown, why
+    return shown, "; ".join(filter(None, (why, eight_bit(kind, data)))) or None
 
 
 class KeyValue(regf.KeyValue):
     """A value: `name` ("" for the key's default value), `data` its bytes, `value` as its type says, and `problem`,
     what of its bytes the hive no longer holds."""
 
+    key_name = ""                   # its key's, for the hive's notes: set by KeyNode.values
+
     def __init__(self, hive, data: bytes):
         regf.Cell.__init__(self, hive, data)
         blob = data[len(self.__struct__):][:self.cell.NameLength]
         self.default = self.cell.NameLength == 0
         self.name = _name(blob, regf.VALUE.COMP_NAME in self.cell.Flags)
+        self.notes: list[str] = []
         self.cut_name = len(blob) < self.cell.NameLength
         self.doubt: str | None = None       # what is odd about the cell of its data (known once `data` is read)
 
@@ -161,7 +196,23 @@ class KeyValue(regf.KeyValue):
 
     @cached_property
     def value(self) -> int | str | list[str] | bytes:
-        return decode(self.type, self.data)[0]
+        """Its data as its type says. What is wrong with it, or why it cannot be read, is noted on the hive too: not
+        every analysis reads values through registry.values()."""
+        try:
+            found = decode(self.type, self.data)[0]
+        except Exception as exc:
+            self.note(f"cannot be read ({exc})")
+            raise
+        for text in filter(None, (self.problem, eight_bit(self.type, self.data))):
+            self.note(text)
+        return found
+
+    def note(self, text: str) -> None:
+        name = f"value {self.name[:255]!r}" if self.name else "the default value"
+        text = f"key {self.key_name!r}: {name}" + (" " if text.startswith("cannot") else ": ") + text
+        if text not in self.notes:
+            self.notes.append(text)
+            registry._note(self, None, text)
 
 
 class _Subkeys:
@@ -303,6 +354,7 @@ class KeyNode(regf.KeyNode):
                 except Exception as exc:
                     unread.add(exc)
                     continue
+                value.key_name = self.name
                 free += not allocated
                 if value.cut_name:
                     self.lost(f"the name of its value {value.name[:100]!r} is cut short")

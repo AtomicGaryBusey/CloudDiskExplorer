@@ -5206,7 +5206,8 @@ def cmd_reg(args):
             print(f"  {value['type']:<14} {_printable(value['name'])} = {shown[:400]}"
                   + (f" ... ({len(shown)} characters; --json has all)" if len(shown) > 400 else "")
                   + ("  (a value of that name, not the key's default)" if named else "")
-                  + (f"  ({_printable(value['note'])}; --json has the bytes)" if "note" in value else "")
+                  + (f"  ({'; '.join(filter(None, (_printable(value.get('note') or ''), 'data_hex' in value and '--json has the bytes')))})"
+                     if "note" in value or "data_hex" in value else "")
                   + (f"  (Java name: {_printable(value['java_name'])})" if "java_name" in value else "")
                   + (f"  (Java value: {_printable(value['java_data'])[:400]})" if "java_data" in value else "")
                   + ("  (case duplicate)" if value.get("case_duplicate") else ""))

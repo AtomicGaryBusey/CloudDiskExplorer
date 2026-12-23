@@ -296,7 +296,7 @@ def key_written_ns(key) -> int | None:
 def value_json(value) -> dict:
     """A value as {name, type, data}: strings and numbers as they are, binary data as hex. The key's default value,
     which has no name, is named "(Default)" with `default` true. Where `data` does not hold everything the value's
-    bytes do (bytes after a string's end, half a surrogate pair), `data_hex` gives them all and `note` says why; a
+    bytes do (bytes after a string's end, half a surrogate pair) or they may be 8-bit text, `data_hex` gives them all and `note` says why; a
     value that cannot be read as its type has `error`, with `data_hex` when its bytes can be."""
     from .hivecells import decode
 
@@ -586,14 +586,11 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
             found._put(name, data)
             if max_bytes is not None:
                 found.held += held_bytes(data) + 2 * len(name)
-        except Exception as exc:
+        except Exception:
             if unreadable is not None:
                 unreadable.append(name)
-            else:
-                _note(key, notes, f"key {quoted(key.name)}: value {quoted(name)} cannot be read ({exc})")
-            continue
-        if getattr(value, "problem", None):
-            _note(key, notes, f"key {quoted(key.name)}: value {quoted(name)}: {value.problem}")
+        for text in getattr(value, "notes", ()):         # also on the hive already (hivecells.KeyValue.value)
+            _note(key, notes, text)
     for folded, names in others.items():
         _note(key, notes, f"key {quoted(key.name)}: {len(names) + 1} values whose names differ only in case "
                           f"({', '.join(quoted(n) for n in [first[folded], *names][:8])}); the first, "

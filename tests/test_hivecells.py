@@ -386,3 +386,42 @@ def test_a_crafted_list_costs_no_more_than_the_hive_is_large():
     hive, _ = registry.open_hive(bytes(made))
     found = registry.key_json(hive, "")
     assert len(found["values"]) == 150 and len(found["notes"]) == 101 and "more of it is damaged" in found["notes"][-1]
+
+
+@pytest.mark.parametrize("kind,data,text", [
+    (1, b"C:\\Tools\\run.exe\0", "'C:\\\\Tools\\\\run.exe'"), (1, b"path\0", "'path'"), (2, b"abc\0", "'abc'"),
+    (1, b"no end", "'no end'"), (1, b"M\xfcller\0", "'Müller' (read as Windows-1252)"),
+    (1, b"in a buffer" + bytes(21), "'in a buffer'"), (7, b"one\0two\0\0", "['one', 'two']")])
+def test_8_bit_text_in_a_string_value_is_given_beside_what_windows_shows(kind, data, text):
+    """Programs write 8-bit text as REG_SZ. dissect.regf gave it; read as UTF-16 only, as Windows does, "path" is two
+    Chinese characters, and nothing in any analysis said what the bytes are."""
+    value = _value(kind, data)
+    assert value["data_hex"] == data.hex() and f"may be 8-bit text, not UTF-16: {text}" in value["note"]
+    root = hw.Key("ROOT")
+    root.values.append(("v", kind, data))
+    hive, _ = registry.open_hive(hw.hive(root))
+    registry.values(hive.root())
+    assert [n for n in registry.lookup_notes(hive) if text in n]
+
+
+@pytest.mark.parametrize("text", ["日本語", "中", "中文", "慰桴", "Привет", "a", "ab", "1", "é", "abc\0junk", ""])
+def test_utf_16_text_is_not_called_8_bit(text):
+    for kind, tail in ((1, "\0"), (1, "\0\0"), (7, "\0\0"), (7, f"\0{text}\0\0")):
+        assert "8-bit" not in _value(kind, (text + tail).encode(U16)).get("note", "")
+
+
+def test_a_reader_of_a_keys_own_values_leaves_its_notes_too():
+    """BAM, shellbags, MountedDevices and the SAM's names are read from KeyNode.values(), not registry.values(): what
+    was wrong with a value there was said nowhere."""
+    from cdexp import usb
+
+    root = hw.Key("ROOT")
+    mounted = root.key("MountedDevices")
+    mounted.values += [("\\DosDevices\\C:", 3, b"\7" * 24), ("\\DosDevices\\D:", 4, b"\1\2")]
+    raw = bytearray(hw.hive(root))
+    struct.pack_into("<i", raw, raw.index(b"\7" * 24) - 4, 32)            # its cell marked free
+    hive, _ = registry.open_hive(bytes(raw))
+    assert [m["name"] for m in usb.mounted_devices(hive)] == ["\\DosDevices\\C:"]
+    notes = registry.lookup_notes(hive)
+    assert len(notes) == 2 and "'\\\\DosDevices\\\\C:': its data is in a cell marked free" in notes[0]
+    assert "'\\\\DosDevices\\\\D:' cannot be read (a REG_DWORD of 2 bytes, not 4: 01 02)" in notes[1]
