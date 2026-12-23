@@ -29,6 +29,8 @@ done
 for so in libext2fs.so.2 libcom_err.so.2 libe2p.so.2 libss.so.2 libdevmapper.so.1.02.1; do
     [ -e "$root/usr/lib/aarch64-linux-gnu/$so" ] || cp -L "/lib/aarch64-linux-gnu/$so" "$root/usr/lib/aarch64-linux-gnu/"
 done
+# util-linux's mkfs.cramfs, which the image leaves out: this machine's, where it has one (the cramfs cases need it).
+[ -e "$root/usr/sbin/mkfs.cramfs" ] || cp -L "$(command -v mkfs.cramfs || echo /usr/sbin/mkfs.cramfs)" "$root/usr/sbin/" || true
 /sbin/depmod -b "$root/usr" "$kernel" 2>/dev/null || /sbin/depmod -b "$root" "$kernel"
 mkdir -p "$root/mnt/t" "$root/mnt/s" "$root/proc" "$root/sys" "$root/dev" "$root/run" "$root/tmp"
 here=$(dirname "$(realpath "$0")")
