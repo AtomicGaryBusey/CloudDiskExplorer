@@ -140,7 +140,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "hash_max_size": None, "folder_depth": 3, "into_images": False, "older_first": False,
+                    "hash_max_size": None, "hash_estimate": False, "folder_depth": 3, "into_images": False, "older_first": False,
                     "atime": False, "label_a": None,
                     "label_b": None, "json": False}),
 }
@@ -975,6 +975,9 @@ class Analyses:
             if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
                 raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
             opts["hash_max_size"] = cap
+            if not isinstance(body.get("hash_estimate", False), bool):      # refused, not run as a whole hashed diff
+                raise ApiError(400, "hash_estimate must be true or false", "bad_request")
+            opts["hash_estimate"] = body.get("hash_estimate", False)
             opts["into_images"] = body.get("into_images") is True
             opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True

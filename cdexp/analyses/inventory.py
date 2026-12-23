@@ -40,22 +40,41 @@ def run_sqlite(session, opts, log) -> Result:
     # SQLite's own names ignore case: --table Urls found nothing in a database whose table is urls
     wanted_tables = {t.lower() for t in getattr(opts, "table", None) or []}
     states = set(getattr(opts, "state", None) or [])
-    files_found = []
+    files_found, missing = [], []
     for path in opts.path:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         entry = next((e for e in entries if e["kind"] == "file"), None)
         if entry is None:
-            raise SystemExit(f"sqlite: not found: {cli._printable(path)}")
+            missing.append(path)
+            continue
         wal = next((e for e in index.lookup_all(entry["path"] + "-wal", case_insensitive=session.case_insensitive)
                     if e["kind"] == "file"), None)
         files_found.append((entry, wal))
+    unfound = _ops.not_read_paths(session, missing)
+    for n, path in enumerate(missing):              # a folder the index could not list hides what is in it
+        if unfound[n].startswith("not found") and (above := index.unread_above(path)) is not None:
+            unfound[n] = (f"not read: {cli._printable(path)} is in {cli._printable(above[0])}, a folder that could not be "
+                          f"read ({cli._printable(str(above[1]))[:200]}): whether it is there is not known")
+    if not files_found:
+        raise SystemExit("sqlite: " + "; ".join(unfound))
 
     def rows(result):
-        listed = 0
+        listed, reasons = 0, [(n.split(":")[0], n) for n in unfound]
         for entry, wal in files_found:
             notes: list = []
-            data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
-            wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
+            shown = cli._printable(entry["path"])
+            try:
+                data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
+            except Exception as exc:        # one file that cannot be read stops no other: its -wal is read alone
+                data = None
+                notes.append(f"not read: {str(exc)[:200] or type(exc).__name__}")
+            wal_data = None
+            try:
+                wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
+            except Exception as exc:
+                notes.append(f"its -wal not read, so the newest records may be missing: "
+                             f"{str(exc)[:200] or type(exc).__name__}")
+            failed = "; ".join(notes)
             tables, records = sqlitecarve.read(data, wal_data, entry["name"], notes)
             given, held = 0, set()
             for r in records:
@@ -68,9 +87,16 @@ def run_sqlite(session, opts, log) -> Result:
                        "values": json.dumps({k: (v.hex() if isinstance(v, bytes) else v) for k, v in r.values.items()},
                                             ensure_ascii=False, default=str),
                        "note": "; ".join(r.notes) or None}
-            result.notes.append(f"{cli._printable(entry['path'])}{' (deleted)' if entry['deleted'] else ''}: tables "
+            if not records:
+                what, why = ("not read", failed) if failed else sqlitecarve.why_no_records(data, wal_data, entry["size"])
+                reasons.append((what, f"{shown}: {what if what == 'empty' else 'found, and not read'}: "
+                                      + cli._printable(why.removeprefix("not read: "))))
+            elif not given:
+                reasons.append(("left out", f"{shown}: {len(records)} record(s) read, none of what was asked for"))
+            result.notes.append(f"{shown}{' (deleted)' if entry['deleted'] else ''}: tables "
                                 + (", ".join(t.name for t in tables) or "none found")
-                                + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}read" if wal is not None else
+                                + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}{'not ' * (wal_data is None)}read"
+                                   if wal is not None else
                                    "; no -wal"))
             # why a file gave few rows or none (the MCP server's round r1225: 0 rows and no reason)
             absent = sorted(wanted_tables - {t.name.lower() for t in tables})
@@ -86,6 +112,10 @@ def run_sqlite(session, opts, log) -> Result:
                              + " asked for")
             result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
         result.summary.update(records=listed)
+        if not listed:
+            _ops.no_rows(result, reasons)
+        else:
+            result.notes.extend(unfound)
         result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
                             f"copy (an earlier version of its page, in the -wal), deleted (not necessarily by a "
                             f"DELETE: an update leaves old cells too; carved from free space, "
