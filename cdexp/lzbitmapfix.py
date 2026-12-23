@@ -33,7 +33,8 @@ _H = struct.Struct("<H")
 _patched = False
 
 
-def decompress(src: bytes | BinaryIO, max_size: int | None = None) -> bytes:
+def decompress(src: bytes | BinaryIO, max_size: int | None = None, into: bytearray | None = None,
+               whole: list | None = None) -> bytes:
     """LZBITMAP decompress from a file-like object or bytes.
 
     Decompresses until EOF or EOS of the input data.
@@ -41,6 +42,8 @@ def decompress(src: bytes | BinaryIO, max_size: int | None = None) -> bytes:
     Args:
         src: File-like object or bytes to decompress.
         max_size: The most the output may hold: a chunk that would take it past is refused before it is decoded.
+        into: Where the output is put, for a caller who wants what comes before the damage.
+        whole: Its last item is kept at the length of the output up to the last whole chunk.
 
     Returns:
         The decompressed data.
@@ -54,9 +57,11 @@ def decompress(src: bytes | BinaryIO, max_size: int | None = None) -> bytes:
     # Version 12 (macOS 27's unified logs): 0xF is a 16th token, not a repeat count; nothing else differs
     tokens_in_map = 16 if magic == b"ZBM\x0c" else 15
 
-    dst = bytearray()
+    dst = bytearray() if into is None else into
 
     while True:
+        if whole is not None:
+            whole[:] = [len(dst)]
         # a stream cut short is an error, not its end: a missing header read as 0, 0, the end-of-stream marker, and a
         # stored chunk's short read was kept as it came (the engineering review's D-516)
         header = src.read(6)

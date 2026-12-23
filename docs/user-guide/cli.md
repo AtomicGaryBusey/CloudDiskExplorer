@@ -2600,6 +2600,14 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
 
+**A damaged or cut log** gives every event that can still be read, and a note says where the damage is. A log cut short
+gives the events up to the cut (an event cut in the middle says `<cut short in the file>`). Past a damaged place reading
+goes on at the next chunk, found by its tag, and the note says so. A catalog names the processes of the events after
+it: where one is damaged or lost, a process is taken from the catalog before by its unique ID, without `subsystem`,
+`category` or `euid`, which can differ between two; a process that one does not hold is left empty. The format has no
+checksum, so damage inside an event's text cannot be seen. Limits, each far above real logs and said when reached: 64 MiB
+for one chunkset (64 KiB at most in the logs measured), 2 GiB decompressed for one file (58 MiB).
+
 ### spotlight
 
 macOS Spotlight's stores: the metadata Spotlight indexed for each file, kept after the file is deleted. Open the Data

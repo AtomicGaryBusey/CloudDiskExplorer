@@ -409,3 +409,201 @@ def test_a_short_uuid_a_truncated_cache_and_hex_floats():
                                          ul.Item(0x00, struct.unpack("<q", struct.pack("<d", 1.5))[0], size=8),
                                          ul.Item(0x00, struct.unpack("<q", struct.pack("<d", 0.1))[0], size=8)]) \
         == "0x1.8p+0 0X1.8P+0 0x1.999999999999ap-4"      # as macOS's own printf writes them
+
+
+def _records(first, count):
+    return _firehose([(4, 0, 0x2, 0x100, first + i, i, b"\x00\x00") for i in range(count)])
+
+
+def _threads(data, notes=None, **kw):
+    return [e["thread"] for e in ul.events(data, {}, ul.Strings(lambda rel: None), notes, **kw)]
+
+
+def test_a_damaged_file_gives_every_event_that_can_still_be_read():
+    """A log cut short, or with one damaged chunk header, gave no event at all: the chunk list was built whole before
+    the first event. Each kind of damage now costs itself, and is said."""
+    sets = [_chunkset(_records(100 * k, 10)) for k in range(4)]
+    head = _header() + _catalog([(0, 1)] * 4)
+    whole = head + b"".join(sets)
+    every = [100 * k + i for k in range(4) for i in range(10)]
+    notes = []
+    assert _threads(whole, notes) == every and notes == []                    # undamaged: all, and nothing to say
+
+    def damaged(at, raw):
+        data = bytearray(whole)
+        data[at:at + len(raw)] = raw
+        notes = []
+        return _threads(bytes(data), notes), "; ".join(notes)
+
+    second = len(head) + len(sets[0])
+    assert _threads(whole[:-8], notes) == every and "cut short or damaged" in notes[0]           # its last 8 bytes gone
+    notes = []
+    got = _threads(whole[:-150], notes)                     # cut inside the last chunkset: its first records are there
+    assert got[:30] == every[:30] and 30 < len(got) < 40 and "read as far as it goes" in notes[0]
+    notes = []
+    assert _threads(whole + struct.pack("<IIQ", ul.CHUNKSET, 0, 1 << 20), notes) == every and len(notes) == 1
+    notes = []
+    assert _threads(whole + b"\x0d\x60\0\0\0\0", notes) == every and "not a whole chunk" in notes[0]
+    # one chunkset's size: past the end, too large (over the next one), too small; its contents have their own end
+    for size in (1 << 40, len(sets[1]) + 8, 24):
+        got, said = damaged(second + 8, struct.pack("<Q", size))
+        assert got == every and f"reading went on at the next chunk found by its tag, at {second + len(sets[1])}" in said
+    got, said = damaged(second, b"\x77\x77")                                  # its tag: only its own events are lost
+    assert got == [t for t in every if not 100 <= t < 110] and "not known" in said
+    got, said = damaged(second + 16 + 8 + 8, struct.pack("<Q", 1 << 40))       # a chunk inside it: that one's size
+    assert got == every and "the chunkset at" in said
+
+
+def test_a_damaged_or_lost_catalog_gives_no_wrong_process():
+    """A damaged catalog ended the file. Its chunksets are read with what the catalog before holds, less what can
+    differ between two (a process's subsystem numbers did in real files), and that is said."""
+    point = [(4, 0, 0x2 | 0x200, 0x100, 42, 5, struct.pack("<IH", 0, 3) + b"\x00\x00")]
+    head = _header() + _catalog([(0, 1)]) + _chunkset(_firehose(point))
+    strings = ul.Strings({"D3/39377B2AD63AED8AF72A437F8C71FE": _uuidtext([(0x100, b"hello\0")])}.get)
+
+    def read(second):
+        notes = []
+        return [(e["subsystem"], e["pid"], e["euid"], e["message"]) for e in
+                ul.events(head + second + _chunkset(_firehose(point)), {}, strings, notes)], notes
+
+    own, theirs = ("com.example.sub", 1, 501, "hello"), (None, 1, None, "hello")
+    assert read(_catalog([(0, 1)])) == ([own, own], [])
+    bad = bytearray(_catalog([(0, 1)]))
+    struct.pack_into("<I", bad, 16 + 24 + 32 + 24 + 32, 0xFFFFFF)                    # its process's image count
+    got, notes = read(bytes(bad))
+    assert got == [own, theirs] and "catalog at" in notes[0] and "is damaged" in notes[0]
+    lost = bytearray(_catalog([(0, 1)]))
+    lost[0] ^= 0x40                                                             # its tag: not seen as a catalog at all
+    got, notes = read(bytes(lost))
+    assert got == [own, theirs] and any("no catalog could be read" in n for n in notes)
+    # one chunkset not read, its place known: those after it are still that catalog's, which counts it
+    broken = bytearray(_chunkset(_firehose(point)))
+    broken[0] ^= 0x40
+    data = _header() + _catalog([(0, 1)] * 3) + _chunkset(_firehose(point)) + bytes(broken) + _chunkset(_firehose(point))
+    notes = []
+    assert [e["subsystem"] for e in ul.events(data, {}, strings, notes)] == ["com.example.sub"] * 2 and len(notes) == 1
+    notes = []                                                                  # and none before it
+    data = _header() + _chunkset(_firehose(point))
+    assert [(e["thread"], e["pid"]) for e in ul.events(data, {}, strings, notes)] == [(42, None)]
+    assert any("no catalog could be read" in n for n in notes)
+    notes = []
+    data = _chunk(ul.HEADER, 0x11, b"short") + _catalog([(0, 1)]) + _chunkset(_firehose(point))
+    assert [e["thread"] for e in ul.events(data, {}, strings, notes)] == [42] and "no header" in " ".join(notes)
+
+
+def test_a_chunkset_cut_short_or_damaged_inside():
+    from dissect.util.compression import lz4
+
+    # LZ4: a literal run, then a match of 40 bytes 4 back, then the last literals; cut in the last run
+    block = bytes([0x4F]) + b"abcd" + b"\x04\x00" + bytes([21]) + bytes([0x80]) + b"the end."
+    plain = b"abcd" * 11 + b"the end."
+    assert lz4.decompress(block, len(plain)) == plain
+    for cut in range(len(block) + 1):
+        start = ul._lz4_start(block[:cut], len(plain))
+        assert plain.startswith(start) and (cut < 8 or len(start) >= 44)
+    good = b"bv41" + struct.pack("<II", len(plain), len(block)) + block
+    out = bytearray()
+    with pytest.raises(ul.LogError, match="cut short"):
+        ul._decompress((good + good)[:-3], 0, 2 * len(good) - 3, out)
+    assert out == plain + plain[:-3]
+    out = bytearray()
+    with pytest.raises(ul.LogError, match="unknown block"):
+        ul._decompress(good + b"xxxx" + good, 0, 2 * len(good) + 4, out)
+    assert out == plain
+    # LZBITMAP: the whole chunks before the damaged one, nothing of it
+    stream = _lzbitmap12(b"ABCDEFGH", [(9, None, None)])
+    stream = stream[:-6] + _lzbitmap12(b"A", [(15, None, 99)])[4:]                  # a distance past the output
+    out = bytearray(b"")
+    with pytest.raises(ul.LogError, match="distance"):
+        ul._decompress(stream, 0, len(stream), out)
+    assert out == b"ABCDEFGH"
+
+
+def test_a_record_cut_short_says_so():
+    values = struct.pack("<I", 0) + b"\x00\x01" + b"\x22\x04" + struct.pack("<HH", 0, 30) + b"x" * 30
+    inner = _firehose([(4, 0, 0x2, 0x100, 41, 1, values), (4, 0, 0x2, 0x100, 42, 2, values)])
+    data = _header() + _catalog([(0, 1)]) + _chunkset(inner)
+    strings = ul.Strings({"D3/39377B2AD63AED8AF72A437F8C71FE": _uuidtext([(0x100, b"%s\0")])}.get)
+    got = [e["message"] for e in ul.events(data[:-30], {}, strings)]
+    assert got[0] == "x" * 30 and got[1].endswith(ul.CUT) and "x" * 30 not in got[1]
+
+
+def test_a_catalogs_names_are_kept_once_and_bounded(monkeypatch):
+    long = b"A" * 60000
+    proc = struct.pack("<HHHHQIIIIII", 0, 0, 0, 0xFFFF, 1, 7, 1, 501, 0, 0, 0) + struct.pack("<II", 5000, 0)
+    raw = struct.pack("<HHHHH", 0, len(long), 1, 0, 0) + bytes(14) + long
+    same = raw + proc + b"".join(struct.pack("<HHH", i, 0, 0) for i in range(5000))
+    names = {id(n) for pair in ul.read_catalog(same, 0, len(same)).processes[(1, 7)].subsystems.values() for n in pair}
+    assert len(names) == 1
+    apart = raw + proc + b"".join(struct.pack("<HHH", i, i, i) for i in range(5000))       # offsets into one string
+    damage = []
+    subs = ul.read_catalog(apart, 0, len(apart), damage).processes[(1, 7)].subsystems
+    assert sum(len(a) for a, _ in subs.values()) < ul.MAX_NAMES + 60000 + 5000 * 10 and "not read" in damage[0]
+    monkeypatch.setattr(ul, "MAX_ENTRIES", 4999)
+    with pytest.raises(ul.LogError, match="more than 4999"):
+        ul.read_catalog(same, 0, len(same))
+
+
+def test_a_uuidtext_offset_is_found_as_a_search_from_the_first_range_finds_it():
+    import random
+
+    rnd = random.Random(3)
+    for _ in range(200):
+        ranges = [(rnd.randrange(40), rnd.randrange(12)) for _ in range(rnd.randrange(8))]
+        at, entries = 0, []
+        for start, size in ranges:
+            entries.append((start, size, at))
+            at += size
+        data = bytes(rnd.randrange(65, 91) for _ in range(at)) + b"\0"
+        text = ul.UuidText(entries, data, "")
+        for offset in range(-1, 60):
+            want = next((ul._cstring(data, a + offset - s) for s, n, a in entries if s <= offset < s + n), None)
+            assert text.string(offset) == want
+
+
+def test_a_uuidtext_of_many_ranges_is_not_searched_for_each_record():
+    class Counted(list):
+        reads = 0
+
+        def __iter__(self):
+            Counted.reads += 1
+            return super().__iter__()
+
+    text = ul.UuidText(Counted((k * 10, 10, 0) for k in range(1000)), b"x\0", "")
+    before = Counted.reads
+    for k in range(50):
+        text.string(k)
+    assert Counted.reads == before
+
+
+def test_the_memory_a_file_takes_is_bounded_and_nothing_is_lost_by_it(monkeypatch):
+    """Every chunkset of a file was held at once, with no limit on their sum. Those past the limit are decompressed
+    again when reached: the same events."""
+    data = _header() + _catalog([(0, 1)] * 6) + b"".join(_chunkset(_records(100 * k, 5)) for k in range(6))
+    want, notes = _threads(data), []
+    calls = []
+    real = ul._decompress
+    monkeypatch.setattr(ul, "_decompress", lambda d, at, size, out: calls.append(at) or real(d, at, size, out))
+    monkeypatch.setattr(ul, "MAX_HELD", 500)
+    assert _threads(data, notes) == want and notes == []
+    assert 6 < len(calls) <= 11                                        # the first held, the rest read a second time
+    monkeypatch.setattr(ul, "MAX_FILE_CONTENTS", 500)
+    got = _threads(data, notes)
+    assert got == want[:len(got)] and 0 < len(got) < 30 and "the most read of a file" in notes[0]
+
+
+def test_oversize_records_kept_are_bounded(monkeypatch):
+    big = b"".join(_chunk(ul.OVERSIZE, 0, struct.pack("<QIBBHQIHH", 1, 7, 0, 0, 0, 0, k, 8, 0) + bytes(8))
+                   for k in range(10))
+    data, notes = _header() + _catalog([(0, 1)]) + _chunkset(big + _records(0, 2)), []
+    assert _threads(data, notes) == [0, 1] and notes == []
+    monkeypatch.setattr(ul, "MAX_OVERSIZE", 1000)
+    assert _threads(data, notes) == [0, 1] and "7 oversize record(s) not kept" in notes[0]
+
+
+def test_a_files_notes_are_bounded(monkeypatch):
+    monkeypatch.setattr(ul, "MAX_NOTES", 3)
+    bad = _chunk(ul.CHUNKSET, 0, b"xxxx")
+    notes = []
+    assert _threads(_header() + _catalog([(0, 1)] * 9) + bad * 8 + _chunkset(_records(0, 1)), notes) == [0]
+    assert len(notes) == 4 and "5 more" in notes[-1]

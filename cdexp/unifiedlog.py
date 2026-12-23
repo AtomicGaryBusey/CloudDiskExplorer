@@ -16,14 +16,29 @@ fields follow, the format string's offset, the thread, a time delta from the chu
 
 from __future__ import annotations
 
+import heapq
+import re as _re
 import struct
 import uuid as uuidlib
+from bisect import bisect_right
 from dataclasses import dataclass, field
+
+from .bounded import Capped
 
 HEADER, FIREHOSE, OVERSIZE, STATEDUMP, SIMPLEDUMP, CATALOG, CHUNKSET = 0x1000, 0x6001, 0x6002, 0x6003, 0x6004, 0x600B, \
     0x600D
+FILE_TAGS, SET_TAGS = (HEADER, CATALOG, CHUNKSET), (FIREHOSE, OVERSIZE, STATEDUMP, SIMPLEDUMP)
 MAX_CHUNK = 64 << 20
-MAX_DECOMPRESSED = 256 << 20
+# The limits below are far above real logs. In nine files of a macOS 27 archive (2 to 11 MiB each) a chunkset held at
+# most 64 KiB, a file's chunksets 49 MiB together and its oversize records 40 KiB, and a catalog 429 entries.
+MAX_DECOMPRESSED = 64 << 20     # one chunkset's contents
+MAX_FILE_CONTENTS = 2 << 30     # all of a file's chunksets, decompressed
+MAX_HELD = 128 << 20            # of those, kept in memory; the ones past it are decompressed a second time when reached
+MAX_OVERSIZE = 64 << 20         # a file's oversize records, all kept in memory
+MAX_ENTRIES = 1 << 18           # a catalog's subsystems and images
+MAX_NAMES = 1 << 20             # characters of a catalog's distinct subsystem and category names
+MAX_PATHS = 16 << 20            # characters of a shared cache's image paths
+MAX_NOTES = 100                 # a file's notes on its damage; the rest are counted
 
 
 class LogError(ValueError):
@@ -45,6 +60,92 @@ def chunks(data, start: int = 0, end: int | None = None):
         yield tag, subtag, at + 16, size
         at += 16 + size
         at += -at % 8
+
+
+def _known(data, at: int, tags) -> bool:
+    return at + 16 <= len(data) and int.from_bytes(data[at:at + 4], "little") in tags
+
+
+def _next_chunk(data, at: int, tags) -> int | None:
+    """The first chunk from `at` on, found by its tag: 8-byte aligned, its size within the data, and followed by
+    another chunk or the end; or, as a second damaged place may follow it, a chunkset that begins as one does."""
+    nearest = [(data.find(struct.pack("<I", tag), at), tag) for tag in tags]      # each tag's next place
+    while nearest := [n for n in nearest if n[0] >= 0]:
+        k, wanted = min(nearest)
+        nearest.remove((k, wanted))
+        nearest.append((data.find(struct.pack("<I", wanted), k + 1), wanted))
+        if k % 8 or k + 16 > len(data):
+            continue
+        tag, _, size = struct.unpack_from("<IIQ", data, k)
+        if tag == CHUNKSET and bytes(data[k + 16:k + 20]) in (b"bv41", b"bv4-", b"ZBM\x0c", b"ZBM\x09"):
+            return k
+        end = k + 16 + size
+        if size <= MAX_CHUNK and end <= len(data) and (end + -end % 8 + 16 > len(data) or
+                                                       _known(data, end + -end % 8, tags)):
+            return k
+    return None
+
+
+def readable_chunks(data, tags, note, where: str):
+    """(tag, data offset, data size, cut, found) of each chunk that can be read, damage passed by and said through
+    `note`.
+
+    A chunk's size leads to the next one. Where it leads to none, that size or the next chunk's header is damaged:
+    the chunk is still given, and reading goes on at the next chunk found by its tag. `cut` marks a chunk whose data
+    may not be all there; `found` is how many chunks before it were not read: 0, a number, or infinity where it is
+    not known. Chunks never overlap: one is given no further than the next one found."""
+    at, end, unknown, lost = 0, len(data), 0, 0
+    if end >= 16 and not _known(data, 0, tags) and not _unknown_kind(data, 0, tags):
+        found = _next_chunk(data, 0, tags)
+        note(f"{where} does not begin with a readable chunk: " + (
+            f"the first one was found by its tag at {found}" if found is not None else "none was found in it"))
+        if found is None:
+            return
+        at, lost = found, float("inf")
+    while at + 16 <= end:
+        tag, _subtag, size = struct.unpack_from("<IIQ", data, at)
+        stop = at + 16 + size
+        fits = size <= MAX_CHUNK and stop <= end
+        after = stop + -stop % 8
+        if fits and (after + 16 > end or _known(data, after, tags) or _unknown_kind(data, after, tags)):
+            if tag in tags:
+                yield tag, at + 16, size, False, lost
+            else:
+                unknown += 1
+            lost = 0 if tag in tags else lost + 1
+            at = after
+            continue
+        found = _next_chunk(data, at + 16, tags)
+        limit = end if found is None else found
+        # what is there of it. A top-level chunk ends itself (a chunkset by its end marker, the others by their own
+        # counts), so its data may run on to the next chunk, should its size be the damaged part
+        have = limit - at - 16 if tag in FILE_TAGS or stop > limit else size
+        went_on = "no chunk was found after it" if found is None else \
+            f"reading went on at the next chunk found by its tag, at {found}"
+        if fits:
+            note(f"{where}: no readable chunk follows the one at {at} (its size, or the chunk at {after}, is "
+                 f"damaged): {went_on}")
+        else:
+            note(f"{where}: the chunk at {at} (tag {tag:#x}) gives its size as {size} bytes, past the end: it is cut "
+                 f"short or damaged, and was read as far as it goes; {went_on}")
+        if tag in tags:
+            yield tag, at + 16, have, stop > limit, lost
+        lost = float("inf")
+        at = end if found is None else found
+    if unknown:
+        note(f"{where}: {unknown} chunk(s) of a kind not known, not read")
+    if at < end and any(data[at:end]):
+        note(f"{where} ends in {end - at} byte(s) that are not a whole chunk: it may be cut short")
+
+
+def _unknown_kind(data, at: int, tags) -> bool:
+    """Whether a whole chunk of a kind not known here is at `at`: one that another chunk, or the end, follows."""
+    if at + 16 > len(data):
+        return False
+    size = int.from_bytes(data[at + 8:at + 16], "little")
+    stop = at + 16 + size
+    after = stop + -stop % 8
+    return size <= MAX_CHUNK and stop <= len(data) and (after + 16 > len(data) or _known(data, after, tags))
 
 
 # -- the header -------------------------------------------------------------------------------------
@@ -95,6 +196,17 @@ class Catalog:
     uuids: list
     processes: dict             # (first, second proc_id) -> Process
     spans: list = field(default_factory=list)    # each following chunkset's (earliest, latest) Mach time
+    earlier: dict = field(default_factory=dict)  # the catalog before's processes, where this one is damaged or lost
+
+    def process(self, proc_id) -> Process | None:
+        """The process a record names. Where only the catalog before has it: what stays the same for a process's
+        life. In real files its executable, shared cache and pid never differed between catalogs (5,775 compared),
+        but its subsystems' numbers did (2,888 of 31,136) and so did an euid, so those are left out, as are its
+        libraries, which it can load and unload."""
+        found = self.processes.get(proc_id)
+        if found is None and (old := self.earlier.get(proc_id)):
+            return Process(old.main_uuid, old.dsc_uuid, old.proc_id, old.pid, None)
+        return found
 
 
 def _cstring(blob: bytes, offset: int) -> str:
@@ -102,16 +214,52 @@ def _cstring(blob: bytes, offset: int) -> str:
     return blob[offset:end if end >= 0 else len(blob)].decode("utf-8", "replace")
 
 
-def read_catalog(data, at: int, size: int) -> Catalog:
+class _Names:
+    """The strings of a table by their offsets, each kept once however many entries name it. Offsets into one long
+    string are each a string of their own, so what is kept is bounded by its characters too."""
+
+    def __init__(self, blob: bytes, limit: int):
+        self.blob, self.left, self.kept, self.refused = blob, limit, {}, 0
+
+    def at(self, offset: int) -> str:
+        text = self.kept.get(offset)
+        if text is None:
+            if self.left <= 0:
+                self.refused += 1
+                return "<not read>"
+            text = self.kept[offset] = _cstring(self.blob, offset)
+            self.left -= len(text) + 1
+        return text
+
+
+def read_catalog(data, at: int, size: int, damage: list | None = None) -> Catalog:
+    """A catalog. Where it is damaged: with `damage`, what was read of it, and why there is no more, added to that
+    list; else an error."""
+    processes, spans, uuids = {}, [], []
+    try:
+        refused = _read_catalog(data, at, size, uuids, processes, spans)
+    except (LogError, struct.error) as exc:
+        if damage is None:
+            raise
+        damage.append(f"{len(processes)} of its processes read: {exc}")
+    else:
+        if refused and damage is not None:
+            damage.append(f"{refused} subsystem name(s) not read: past {MAX_NAMES} characters in all")
+    return Catalog(uuids, processes, spans)
+
+
+def _read_catalog(data, at: int, size: int, uuids: list, processes: dict, spans: list) -> int:
     raw = bytes(data[at:at + size])
     if len(raw) < 24:
         raise LogError("the catalog is short")
     strings_at, procs_at, proc_count, subchunks_at, subchunk_count = struct.unpack_from("<HHHHH", raw, 0)
     base = 24                                    # the UUID array
     count = strings_at // 16
-    uuids = [_uuid(raw[base + 16 * k:base + 16 * k + 16]) for k in range(count)]
-    strings = raw[base + strings_at:base + procs_at]
-    processes = {}
+    if base + 16 * count > len(raw):
+        raise LogError("a catalog's UUIDs run past it")
+    uuids += [_uuid(raw[base + 16 * k:base + 16 * k + 16]) for k in range(count)]
+    names = _Names(raw[base + strings_at:base + procs_at], MAX_NAMES)
+    entries = 0
     pos = base + procs_at
     for _ in range(proc_count):
         if pos + 40 > len(raw):
@@ -119,6 +267,9 @@ def read_catalog(data, at: int, size: int) -> Catalog:
         # index, ?, main UUID index, dsc UUID index, proc_id (u64, u32), pid, euid, ?, image count, ?
         _index, _, main, dsc, first, second, pid, euid, _, image_count, _ = struct.unpack_from("<HHHHQIIIIII", raw, pos)
         pos += 40
+        entries += image_count
+        if entries > MAX_ENTRIES:
+            raise LogError(f"a catalog of more than {MAX_ENTRIES} subsystems and images")
         images = []
         for _ in range(image_count):
             size_, _u, index, low, high = struct.unpack_from("<IIHIH", raw, pos)
@@ -126,16 +277,19 @@ def read_catalog(data, at: int, size: int) -> Catalog:
             pos += 16
         sub_count, = struct.unpack_from("<I", raw, pos)
         pos += 8
+        entries += sub_count
+        if entries > MAX_ENTRIES:
+            raise LogError(f"a catalog of more than {MAX_ENTRIES} subsystems and images")
         subsystems = {}
         for _ in range(sub_count):
             ident, sub_off, cat_off = struct.unpack_from("<HHH", raw, pos)
-            subsystems[ident] = (_cstring(strings, sub_off), _cstring(strings, cat_off))
+            subsystems[ident] = (names.at(sub_off), names.at(cat_off))
             pos += 6
         pos += -(pos - base) % 8
         processes[(first, second)] = Process(uuids[main] if main < len(uuids) else None,
                                              uuids[dsc] if dsc != 0xFFFF and dsc < len(uuids) else None,
                                              (first, second), pid, euid, images, subsystems)
-    spans, pos = [], base + subchunks_at
+    pos = base + subchunks_at
     for _ in range(subchunk_count):
         if pos + 28 > len(raw):
             break
@@ -147,46 +301,91 @@ def read_catalog(data, at: int, size: int) -> Catalog:
         pos += 4 + 2 * strings_count
         pos += -(pos - base) % 8
         spans.append((start, end))
-    return Catalog(uuids, processes, spans)
+    return names.refused
 
 
 # -- chunksets ------------------------------------------------------------------------------------
 
 def decompress(data, at: int, size: int) -> bytes:
     """A chunkset's contents: its LZ4 blocks ("bv41"), stored blocks ("bv4-"), up to "bv4$"."""
+    out = bytearray()
+    _decompress(data, at, size, out)
+    return bytes(out)
+
+
+def _decompress(data, at: int, size: int, out: bytearray) -> None:
+    """The same into `out`, which on an error holds what was decompressed before the damage: whole blocks, and of a
+    block cut short what its bytes give."""
     from dissect.util.compression import lz4
 
     if bytes(data[at:at + 3]) == b"ZBM":          # macOS 27: LZBITMAP (version 12), not LZ4
         from .lzbitmapfix import decompress as lzbitmap
 
+        whole = [0]
         try:
-            return lzbitmap(bytes(data[at:at + size]), max_size=MAX_DECOMPRESSED)
-        except ValueError as exc:
+            lzbitmap(bytes(data[at:at + size]), MAX_DECOMPRESSED, out, whole)
+        except (ValueError, IndexError, struct.error) as exc:
+            del out[whole[0]:]                    # a chunk decoded in part is not kept: where it went wrong is not known
             raise LogError(f"a chunkset: {exc}") from None
-    out = bytearray()
+        return
     pos, end = at, at + size
     while pos + 4 <= end:
         magic = bytes(data[pos:pos + 4])
         if magic == b"bv4$":
             break
-        if magic == b"bv41":
-            plain, packed = struct.unpack_from("<II", data, pos + 4)
-            if len(out) + plain > MAX_DECOMPRESSED:      # refused before it is decoded
-                raise LogError("a chunkset decompresses to more than it may")
-            block = bytes(data[pos + 12:pos + 12 + packed])
-            out += lz4.decompress(block, plain)
-            pos += 12 + packed
-        elif magic == b"bv4-":
-            plain, = struct.unpack_from("<I", data, pos + 4)
-            if len(out) + plain > MAX_DECOMPRESSED:
-                raise LogError("a chunkset decompresses to more than it may")
-            out += data[pos + 8:pos + 8 + plain]
-            pos += 8 + plain
-        else:
+        if magic not in (b"bv41", b"bv4-"):
             raise LogError(f"an unknown block {magic!r} in a chunkset")
-        if len(out) > MAX_DECOMPRESSED:
+        head = 12 if magic == b"bv41" else 8
+        if pos + head > end:
+            raise LogError("a chunkset's last block is cut short")
+        plain, = struct.unpack_from("<I", data, pos + 4)
+        packed = int.from_bytes(data[pos + 8:pos + 12], "little") if magic == b"bv41" else plain
+        if len(out) + plain > MAX_DECOMPRESSED:      # refused before it is decoded
             raise LogError("a chunkset decompresses to more than it may")
-    return bytes(out)
+        block = bytes(data[pos + head:min(pos + head + packed, end)])
+        if len(block) < packed:
+            out += _lz4_start(block, plain) if magic == b"bv41" else block
+            raise LogError("a chunkset's last block is cut short")
+        if magic == b"bv41":
+            try:
+                out += lz4.decompress(block, plain)
+            except Exception as exc:
+                raise LogError(f"an LZ4 block at {pos} cannot be decompressed: {exc}") from None
+        else:
+            out += block
+        pos += head + packed
+
+
+def _lz4_start(src: bytes, size: int) -> bytes:
+    """What the first bytes of an LZ4 block give: the block is cut short, so its whole sequences and no more."""
+    out, pos = bytearray(), 0
+
+    def length(first: int) -> int:
+        nonlocal pos
+        total = first
+        while first == 15 or first == 255:
+            first = src[pos]
+            pos += 1
+            total += first
+        return total
+
+    try:
+        while len(out) < size:
+            token = src[pos]
+            pos += 1
+            literals = length(token >> 4)
+            out += src[pos:pos + literals]
+            pos += literals
+            distance = src[pos] | src[pos + 1] << 8
+            pos += 2
+            count = min(length(token & 15) + 4, size - len(out))
+            if not 0 < distance <= len(out):
+                break
+            unit = bytes(out[-distance:])[:count]
+            out += (unit * (count // len(unit) + 1))[:count]
+    except IndexError:
+        pass
+    return bytes(out[:size])
 
 
 # -- firehose -----------------------------------------------------------------------------------------
@@ -207,16 +406,18 @@ class Tracepoint:
     stream: int
     private: bytes = b""        # the chunk's private data, which begins at virtual offset private_at
     private_at: int = 4096
+    cut: bool = False           # its data runs past the end of the chunk
 
 
-def firehose(chunk: bytes, offset: int = 0):
-    """The tracepoints of a firehose chunk (its data, after the 16-byte chunk preamble)."""
+def firehose(chunk: bytes, offset: int = 0, cut: bool = False):
+    """The tracepoints of a firehose chunk (its data, after the 16-byte chunk preamble). A chunk that is `cut` short
+    has no private data to read: it is counted from the chunk's end."""
     first, second, _ttl, _collapsed, _, public_size, private_at, _, stream, _, base = \
         struct.unpack_from("<QIBBHHHHBBQ", chunk, offset)
     pos, end = offset + 32, offset + 16 + public_size
     end = min(end, len(chunk))
     private = b""
-    if private_at < 4096:                       # the chunk's last 4096 - private_at bytes
+    if private_at < 4096 and not cut:           # the chunk's last 4096 - private_at bytes
         private = chunk[max(len(chunk) - (4096 - private_at), 0):]
     while pos + 24 <= end:
         kind, log_type, flags, ref, thread = struct.unpack_from("<BBHIQ", chunk, pos)
@@ -225,14 +426,15 @@ def firehose(chunk: bytes, offset: int = 0):
             break
         body = chunk[pos + 24:pos + 24 + size]
         yield Tracepoint(RECORD_TYPES.get(kind, f"type {kind}"), log_type, flags, ref, thread,
-                         base + ((delta_high << 32) | delta_low), body, (first, second), stream, private, private_at)
+                         base + ((delta_high << 32) | delta_low), body, (first, second), stream, private, private_at,
+                         len(body) < size)
         pos += 24 + size
         pos += -pos % 8
 
 
-def _firehose_prefix(chunk: bytes):
+def _firehose_prefix(chunk: bytes, cut: bool = False):
     """The tracepoints of a damaged firehose chunk up to the damage."""
-    it = firehose(chunk, 16)
+    it = firehose(chunk, 16, cut)
     while True:
         try:
             yield next(it)
@@ -292,12 +494,10 @@ def wall_ns(boots: dict, boot_uuid: str, continuous: int) -> int | None:
     boot = boots.get(boot_uuid)
     if boot is None or not boot.syncs:
         return None
-    import bisect
-
     if not getattr(boot, "_sorted", False):
         boot.syncs.sort()
         boot._sorted = True
-    k = bisect.bisect_right(boot.syncs, (continuous, float("inf"))) - 1
+    k = bisect_right(boot.syncs, (continuous, float("inf"))) - 1
     kernel, wall = boot.syncs[max(k, 0)]
     return wall + (continuous - kernel) * boot.numerator // boot.denominator
 
@@ -310,11 +510,26 @@ class UuidText:
     data: bytes
     path: str
 
+    def __post_init__(self):
+        """The ranges as pieces that do not overlap, so an offset is found by bisection: a file's ranges were searched
+        from the first for every record. Real ranges do not overlap; where crafted ones do, the first in the file
+        wins, as it did then."""
+        order = sorted((start, k) for k, (start, size, _) in enumerate(self.entries) if size)
+        points = sorted({p for start, size, _ in self.entries if size for p in (start, start + size)})
+        self._starts, self._pieces, over, k = [], [], [], 0
+        for point in points:
+            while k < len(order) and order[k][0] == point:
+                heapq.heappush(over, order[k][1])
+                k += 1
+            while over and sum(self.entries[over[0]][:2]) <= point:
+                heapq.heappop(over)
+            self._starts.append(point)
+            self._pieces.append(self.entries[over[0]] if over else None)
+
     def string(self, offset: int) -> str | None:
-        for start, size, at in self.entries:
-            if start <= offset < start + size:
-                return _cstring(self.data, at + offset - start)
-        return None
+        k = bisect_right(self._starts, offset) - 1
+        piece = self._pieces[k] if k >= 0 else None
+        return None if piece is None else _cstring(self.data, piece[2] + offset - piece[0])
 
 
 def read_uuidtext(raw: bytes) -> UuidText:
@@ -340,9 +555,7 @@ class SharedCache:
 
     def lookup(self, offset: int):
         """(format string, image UUID, image path) of a shared-cache offset, or None."""
-        import bisect
-
-        k = bisect.bisect_right(self._starts, offset) - 1
+        k = bisect_right(self._starts, offset) - 1
         if k < 0:
             return None
         start, size, at, index = self.ranges[k]
@@ -360,7 +573,7 @@ def read_dsc(raw: bytes) -> SharedCache:
     if raw[:4] != b"hcsd" or len(raw) < 16:
         raise LogError("not a shared-cache strings (dsc) file")
     major, _minor, range_count, uuid_count = struct.unpack_from("<HHII", raw, 4)
-    pos, ranges, images = 16, [], []
+    pos, ranges, images, paths = 16, [], [], _Names(raw, MAX_PATHS)
     for _ in range(range_count):
         if major >= 2:
             offset, at, size, index = struct.unpack_from("<QIIQ", raw, pos)
@@ -379,7 +592,7 @@ def read_dsc(raw: bytes) -> SharedCache:
             image = raw[pos + 8:pos + 24]
             path_at, = struct.unpack_from("<I", raw, pos + 24)
             pos += 28
-        images.append((_uuid(image), _cstring(raw, path_at)))
+        images.append((_uuid(image), paths.at(path_at)))
     return SharedCache(ranges, images, raw)
 
 
@@ -629,8 +842,6 @@ def _items(rec: LogRecord, private_data: bytes = b"") -> tuple[list[Item], list]
 
 
 # -- the message --------------------------------------------------------------------------------------------
-
-import re as _re
 
 _SPEC = _re.compile(r"%(?:\{([^}]*)\})?([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+))?(hh|h|ll|l|q|j|z|t|L)?([diouxXeEfgGaAcsSp@PmCD%])")
 
@@ -984,12 +1195,15 @@ def signpost_record(tp: Tracepoint) -> Signpost:
 class Oversize:
     items: bytes                # as a log record's: the item count and items, then the values and private data
     private_size: int
+    cut: bool = False           # the chunk is cut short: its private data, counted from its end, is not read
 
 
 def read_oversize(chunk: bytes) -> tuple[tuple, Oversize]:
     """((proc_id, data reference), its values) of an oversize chunk."""
     first, second, _ttl, _, _, _time, ref, size, private = struct.unpack_from("<QIBBHQIHH", chunk, 16)
-    return (first, second, ref), Oversize(chunk[48:48 + size + private], private)
+    held = chunk[48:48 + size + private]
+    cut = len(held) < size + private
+    return (first, second, ref), Oversize(held, 0 if cut else private, cut)
 
 
 MAX_DUMP_TEXT = 1 << 20          # a state dump's text is cut here (its objects can refer to each other many times)
@@ -1074,6 +1288,7 @@ def _values_for(rec: LogRecord, tp: Tracepoint, oversize: dict):
         big = oversize.get((tp.proc_id[0], tp.proc_id[1], rec.oversize_ref))
         if big is None:
             return None, "its values are in an oversize record not in this file"
+        tp.cut |= big.cut
         held = LogRecord(rec.located, rec.activity, None, rec.subsystem, rec.ttl, None, big.items)
         private = big.items[len(big.items) - big.private_size:] if big.private_size else b""
         return items(held, private)[0], None
@@ -1088,29 +1303,73 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
 
     `window` (after, before), for --fast only: a chunkset the catalog says is wholly outside it is not decompressed.
     That trusts the catalog's times, which anyone who edits the file can change, so the skipped chunksets are named
-    in `notes`, and a catalog listing a different number of times than chunksets follow it is not trusted at all."""
+    in `notes`, and a catalog listing a different number of times than chunksets follow it is not trusted at all.
+
+    A damaged file gives every event that can still be read, and `notes` says what was not: see readable_chunks. An
+    event whose own bytes are cut short says so in its message."""
     notes = notes if notes is not None else []
-    header, sets, oversize = None, [], {}
+    told = Capped(MAX_NOTES)
+
+    def note(text):
+        if told.add(text):
+            notes.append(text)
+
+    try:
+        yield from _events(data, boots, strings, note, window)
+    finally:
+        if told.dropped:
+            notes.append(f"{told.dropped} more notes on this file's damage not shown")
+
+
+EARLIER = ("taken from the catalog before, without subsystem or euid; an event whose process that one does not hold "
+           "has no process or message")
+CUT = " <cut short in the file>"
+
+
+def _contents(data, at: int, size: int, note=None) -> bytearray:
+    """A chunkset's contents, as far as they can be decompressed."""
+    inner = bytearray()
+    try:
+        _decompress(data, at, size, inner)
+    except Exception as exc:
+        if note is not None:
+            note(f"a chunkset at {at - 16} not read" + (f" past its first {len(inner)} bytes" if inner else "") +
+                 f": {exc}")
+    return inner
+
+
+def _events(data, boots: dict, strings: Strings, note, window: tuple | None):
+    """events(), its notes given to `note`. In two passes, as a record's values may be in an oversize record further
+    on: the first decompresses the chunksets and keeps the oversize records, the second gives the events."""
+    header, oversize = None, {}
     margin = 2_000_000_000              # a chunkset is skipped only when wholly 2 s outside the window
-    listed = list(chunks(data))
+    listed = list(readable_chunks(data, FILE_TAGS, note, "the file"))
     following, current = {}, None       # each catalog's offset: how many chunksets follow it
-    for tag, _subtag, at, _size in listed:
+    gone: dict = {}                     # and how many chunks between them could not be read
+    for tag, at, _size, _cut, found in listed:
         if tag == CATALOG:
             current = at
-            following[at] = 0
+            following[at] = gone[at] = 0
         elif tag == CHUNKSET and current is not None:
             following[current] += 1
-    skipped = []
-    for tag, _subtag, at, size in listed:
+            gone[current] += found
+    held: dict = {}                     # a chunkset's offset: its contents, or None to decompress it again
+    skipped, unread = [], []
+    room, total, big_room, big_lost = MAX_HELD, 0, MAX_OVERSIZE, 0
+    spans, seen, trusted = [], 0, False
+    for tag, at, size, _cut, _found in listed:
         if tag == HEADER:
-            header = read_header(data, at, size)
+            try:
+                header = read_header(data, at, size)
+            except (LogError, struct.error, ValueError) as exc:
+                note(f"the header at {at - 16} not read: {exc}")
         elif tag == CATALOG:
-            catalog = read_catalog(data, at, size)
-            sets.append((catalog, []))
-            seen = 0
-            trusted = len(catalog.spans) == following.get(at)
-        elif tag == CHUNKSET and sets:
-            span = catalog.spans[seen] if seen < len(catalog.spans) else None
+            if window is not None:
+                damage: list = []
+                spans, seen = read_catalog(data, at, size, damage).spans, 0
+                trusted = not damage and len(spans) == following.get(at)
+        else:
+            span = spans[seen] if seen < len(spans) else None
             seen += 1
             if window is not None and trusted and span is not None and header is not None:
                 first, last = (wall_ns(boots, header.boot_uuid, t) for t in span)
@@ -1119,31 +1378,40 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
                         after is not None and last < after - margin or before is not None and first > before + margin):
                     skipped.append(at - 16)     # wholly outside the window by the catalog: not decompressed
                     continue
-            try:
-                inner = decompress(data, at, size)
-            except Exception as exc:
-                notes.append(f"a chunkset at {at - 16} not read: {exc}")
+            if total >= MAX_FILE_CONTENTS:
+                unread.append(at - 16)
                 continue
-            try:
-                for t, _s, a, n in chunks(inner):
-                    piece = inner[a - 16:a + n]
-                    if t == OVERSIZE:
-                        try:
-                            key, big = read_oversize(piece)
-                            oversize[key] = big
-                        except (struct.error, IndexError, ValueError) as exc:
-                            notes.append(f"an oversize record in the chunkset at {at - 16} not read: {exc}")
-                    else:
-                        sets[-1][1].append((t, piece))
-            except LogError as exc:             # a damaged chunk: the chunks before it are kept
-                notes.append(f"the chunkset at {at - 16} is damaged: {exc}")
+            inner = _contents(data, at, size, note)
+            total += len(inner)
+            held[at] = inner if len(inner) <= room else None
+            room -= len(inner) if held[at] is not None else 0
+            for t, a, n, _, _ in readable_chunks(inner, SET_TAGS, note, f"the chunkset at {at - 16}"):
+                if t != OVERSIZE:
+                    continue
+                try:
+                    key, big = read_oversize(bytes(inner[a - 16:a + n]))
+                except (struct.error, IndexError, ValueError) as exc:
+                    note(f"an oversize record in the chunkset at {at - 16} not read: {exc}")
+                    continue
+                if big_room <= 0:
+                    big_lost += 1
+                    continue
+                big_room -= len(big.items) + 400            # 400: about what an empty one takes in memory
+                oversize[key] = big
     boot = header.boot_uuid if header else None
+    if header is None and listed:
+        note("no header could be read: its events have no time (the header names the boot)")
     if skipped:
-        notes.append(f"--fast: {len(skipped)} chunkset(s) not read, outside the window by their catalog's times (at "
-                     f"{', '.join(map(str, skipped[:5]))}{', ...' if len(skipped) > 5 else ''})")
+        note(f"--fast: {len(skipped)} chunkset(s) not read, outside the window by their catalog's times (at "
+             f"{', '.join(map(str, skipped[:5]))}{', ...' if len(skipped) > 5 else ''})")
+    if unread:
+        note(f"{len(unread)} chunkset(s) from {unread[0]} on not read: the ones before hold {MAX_FILE_CONTENTS} bytes, "
+             f"the most read of a file")
+    if big_lost:
+        note(f"{big_lost} oversize record(s) not kept, past {MAX_OVERSIZE} bytes: their events have no values")
 
     def base(proc_id, mach, catalog):
-        process = catalog.processes.get(proc_id)
+        process = catalog.process(proc_id)
         return process, {"time": wall_ns(boots, boot, mach), "mach": mach, "boot": boot,
                          "pid": process.pid if process else None, "euid": process.euid if process else None,
                          "process": strings.process_path(process), "sender": None, "subsystem": None,
@@ -1151,14 +1419,40 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
                          "level": None, "parent": None, "signpost_id": None, "signpost_name": None, "signpost_type": None,
                          "signpost_scope": None}
 
-    for catalog, pieces in sets:
-        for tag, piece in pieces:
+    whole = {}                          # the processes of the last catalog read in full
+    catalog = None
+    own = (0,)                         # how many chunksets follow the catalog, without and with those not read
+    for tag, at, size, _cut, found in listed:
+        if tag == CATALOG:
+            damage = []
+            catalog, own = read_catalog(data, at, size, damage), (following[at], following[at] + gone[at])
+            if damage:
+                catalog.earlier = whole
+                note(f"the catalog at {at - 16} is damaged ({'; '.join(damage)}): a process it does not give is "
+                     f"{EARLIER}")
+            else:
+                whole = catalog.processes
+            continue
+        if tag != CHUNKSET or at not in held:
+            continue
+        # Past a damaged place a catalog may be lost, and the chunksets there be its own. They are the last catalog's
+        # only if as many follow it as it gives times for (in every real file read it does), a chunkset known to be
+        # there but not read counted
+        if catalog is None or found and len(catalog.spans) not in own:
+            note(f"no catalog could be read for the chunksets from {at - 16} on: their processes are {EARLIER}")
+            catalog = Catalog([], {}, earlier=whole)
+            own = (0,)
+        inner = held.pop(at)
+        if inner is None:
+            inner = _contents(data, at, size)
+        for tag, a, n, cut, _ in readable_chunks(inner, SET_TAGS, lambda text: None, ""):
+            piece = bytes(inner[a - 16:a + n])
             if tag == FIREHOSE:
                 try:
-                    points = list(firehose(piece, 16))
+                    points = list(firehose(piece, 16, cut))
                 except (struct.error, IndexError, ValueError) as exc:     # a damaged chunk: its readable records kept
-                    notes.append(f"a firehose chunk not read to its end: {exc}")
-                    points = list(_firehose_prefix(piece))
+                    note(f"a firehose chunk not read to its end: {exc}")
+                    points = list(_firehose_prefix(piece, cut))
                 for tp in points:
                     process, event = base(tp.proc_id, tp.time, catalog)
                     event.update(kind=tp.kind, thread=tp.thread)
@@ -1201,12 +1495,17 @@ def events(data, boots: dict, strings: Strings, notes: list | None = None, windo
                     # (the engineering review's D-427)
                     except (LogError, struct.error, IndexError, ValueError) as exc:
                         event["message"] = f"<not read: {exc}>"[:300]
+                    if tp.cut:
+                        event["message"] = (event["message"] or "") + CUT
                     yield event
             elif tag in (STATEDUMP, SIMPLEDUMP):
                 try:
-                    yield from _dump_event(tag, piece, catalog, base, strings)
+                    for event in _dump_event(tag, piece, catalog, base, strings):
+                        if cut:
+                            event["message"] = (event["message"] or "") + CUT
+                        yield event
                 except (struct.error, IndexError, ValueError) as exc:
-                    notes.append(f"a {'state' if tag == STATEDUMP else 'simple'} dump not read: {exc}")
+                    note(f"a {'state' if tag == STATEDUMP else 'simple'} dump not read: {exc}")
 
 
 def _dump_event(tag, piece, catalog, base, strings):
