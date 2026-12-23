@@ -15,7 +15,9 @@
   hex, and a DestList stream: per entry, its number, the NetBIOS name, droids, the last access FILETIME, the pin
   state, the path, and from version 2 on (Windows 10) an access count. The DestList parser is built here from Joachim
   Metz's "Jump lists format" (libyal dtformats, documentation/Jump lists format.asciidoc): version 1 entries are 114
-  bytes plus the path; version 2 and later 130 plus the path and 4 trailing bytes. customDestinations-ms (pinned and
+  bytes plus the path; version 2 and later 130 plus the path and 4 trailing bytes, which are the size of a serialized
+  property store that follows them (0 where there is none; seen filled in on Windows 11 build 28000, whose version is
+  6). customDestinations-ms (pinned and
   application tasks) is a header and a run of shortcuts, each after the shell link CLSID: lifted from dissect.target's
   JumpListFile (dissect/target/plugins/os/windows/jumplist.py, commit b983c57245d9e5c09822a59ebe29f0311827205d,
   AGPL-3.0-or-later, Copyright (c) Fox-IT), without its Target and record wiring.
@@ -45,6 +47,7 @@ MAX_JUMPLIST = 16 << 20      # a jump list larger than this is not read
 MAX_STREAMS = 10_000         # OLE directory entries walked in one jump list
 MAX_SHORTCUTS = 10_000       # shortcuts read from one customDestinations-ms
 MAX_EXTRA_BLOCKS = 64
+DESTLIST_VERSIONS = (1, 2, 3, 4, 6)      # 6: Windows 11 build 28000
 MAX_BAG_DEPTH = 64           # BagMRU nesting (one level per folder)
 MAX_BAG_ROWS = 200_000       # shellbag rows from one hive
 FILETIME_EPOCH = 116_444_736_000_000_000
@@ -412,12 +415,13 @@ def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[D
             problems.append(f"DestList: {len(data)} bytes, too short for its header")
         return None, []
     version, count = struct.unpack_from("<2I", data, 0)
-    if version not in (1, 2, 3, 4):
+    if version not in DESTLIST_VERSIONS:
         problems.append(f"DestList: unknown format version {version}; entries read as version "
                         f"{1 if version < 1 else 3}")
     modern = version >= 2
     fixed = 130 if modern else 114
     entries, at = [], 32
+    stores = 0
     while at + fixed <= len(data):
         netbios = _ansi(data[at + 72:at + 88]) or None
         number = struct.unpack_from("<I", data, at + 88)[0]
@@ -433,9 +437,24 @@ def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[D
         path = decode_utf16(data[at + fixed:end])
         entries.append(DestEntry(number, len(entries), netbios, filetime_ns(filetime), pin if pin >= 0 else None,
                                  access, path, str(uuid.UUID(bytes_le=data[at + 24:at + 40]))))
-        at = end + (4 if modern else 0)
+        at = end
+        if modern and end + 4 <= len(data):
+            at = end + 4
+            extra = struct.unpack_from("<I", data, end)[0]
+            if extra and data[at + 4:at + 8] != b"1SPS":
+                problems.append(f"DestList entry {number}: the 4 bytes after its path ({extra}) are not the size of a "
+                                f"property store; the next entry is read right after them")
+            elif at + extra > len(data):
+                problems.append(f"DestList entry {number}: its property store of {extra} bytes runs past the stream; "
+                                f"the stream ends there")
+                at = len(data)
+            else:
+                stores += bool(extra)
+                at += extra
     if at < len(data) and len(data) - at >= 4 and data[at:].strip(b"\0"):
         problems.append(f"DestList: {len(data) - at} byte(s) after the last whole entry")
+    if stores:
+        problems.append(f"DestList: the property stores of {stores} entries are not decoded")
     if count != len(entries):
         problems.append(f"DestList: its header counts {count} entries; {len(entries)} were read")
     return version, entries
@@ -518,6 +537,9 @@ def read_automatic(data: bytes, problems: list[str]) -> tuple[int | None, list[J
     its stream; then any stream no entry names."""
     streams = ole_streams(data, problems)
     version, entries = parse_destlist(streams.pop("DestList", b""), problems)
+    store = streams.pop("DestListPropertyStore", b"")           # beside DestList from version 6 on
+    if store.strip(b"\0"):
+        problems.append(f"its DestListPropertyStore stream ({len(store)} bytes) is not decoded")
     items, used = [], set()
     for dest in entries:
         name = f"{dest.entry:x}"

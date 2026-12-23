@@ -417,6 +417,35 @@ def test_damaged_destlists_are_reported():
     assert shortcuts.parse_destlist(b"\x01\0", []) == (None, [])
 
 
+def _property_store(size=60) -> bytes:
+    return (struct.pack("<I", size) + b"1SPS").ljust(size, b"\x41") + bytes(4)
+
+
+def _with_store(entry: bytes, store: bytes, size: int | None = None) -> bytes:
+    return entry[:-4] + struct.pack("<I", len(store) if size is None else size) + store
+
+
+def test_a_version_6_destlist_with_property_stores_is_read_whole():
+    """Windows 11 build 28000: the 4 bytes after an entry's path are the size of a property store that follows. It was
+    read as the next entries: rows of its bytes in place of the real ones."""
+    store = _property_store()
+    one, two, three = (_dest_entry(6, n, f"C:\\{n}.txt", FT_CREATED + n) for n in (1, 2, 3))
+    head = destlist(6, [], count=3)
+    problems = []
+    version, entries = shortcuts.parse_destlist(head + _with_store(one, store) + two + _with_store(three, store * 9),
+                                                problems)
+    assert (version, [(e.entry, e.path, e.last_access) for e in entries]) == \
+        (6, [(n, f"C:\\{n}.txt", _ns(FT_CREATED + n)) for n in (1, 2, 3)])
+    assert problems == ["DestList: the property stores of 2 entries are not decoded"]
+    for size, said in ((len(store) + 1000, "runs past the stream"), (0xFFFFFFFF, "runs past the stream")):
+        problems = []
+        entries = shortcuts.parse_destlist(head + _with_store(one, store, size) + two, problems)[1]
+        assert [e.entry for e in entries] == [1] and said in problems[0] and "counts 3 entries; 1" in problems[-1]
+    problems = []                                                # a number there that is no store's size
+    entries = shortcuts.parse_destlist(destlist(3, [], count=2) + _with_store(one, b"", 7) + two, problems)[1]
+    assert [e.entry for e in entries] == [1, 2] and "not the size of a property store" in problems[0]
+
+
 SECTOR = 512
 END, FREE, FATSECT = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD
 
@@ -467,6 +496,16 @@ def test_an_automatic_destinations_file():
     assert [(i.stream, i.dest.entry, i.dest.position) for i in items] == [("2", 2, 0), ("1", 1, 1), ("9", 9, 2)]
     assert items[0].link.target_path == "C:\\Users\\x\\secret.docx" and items[1].dest.pin == 0
     assert items[2].link is None and "no stream 9" in items[2].problem
+
+
+def test_a_version_6_lists_property_store_stream_is_no_entry():
+    lists = {"1": make_lnk(), "DestList": destlist(6, [(1, "C:\\a.txt", FT_CREATED)]), "DestListPropertyStore": bytes(4)}
+    problems = []
+    _, items = shortcuts.read_automatic(make_cfb(lists), problems)
+    assert [i.stream for i in items] == ["1"] and problems == []
+    lists["DestListPropertyStore"] = struct.pack("<I", 64) + _property_store()
+    _, items = shortcuts.read_automatic(make_cfb(lists), problems)
+    assert [i.stream for i in items] == ["1"] and "DestListPropertyStore stream (68 bytes)" in problems[0]
 
 
 def test_a_looping_ole_directory_and_damaged_compound_files():

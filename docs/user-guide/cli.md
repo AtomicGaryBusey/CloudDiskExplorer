@@ -4615,7 +4615,8 @@ program sets); a jump list's file name drops its leading zeros.
 
 An automaticDestinations-ms file is an OLE compound file: one shortcut per stream, and a `DestList` stream with one
 record per entry. One row per DestList entry: `jumplist`, `user`, `app_id`, `application`, `kind` (`automatic (DestList
-vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11), `stream` (the entry number in hex), `entry`,
+vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11, 6 on Windows 11 build 28000, where an entry and the
+file itself can hold a property store, which a note counts and cdexp does not decode), `stream` (the entry number in hex), `entry`,
 `mru_position` (its place in DestList, 0 first: on the Data Leakage PC every list is newest first by `last_access`),
 `last_access` (UTC), `pinned`, `access_count` (version 2 and later only), `netbios_name`, `destlist_path`, then the
 shortcut's columns as [`lnk`](#lnk) gives them, `times`, `usb_volume` (as `lnk`'s: the USB device a removable
