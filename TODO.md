@@ -342,7 +342,7 @@ text) had these already. Left:
   2026-12-23.
 - [x] sqlite: a deleted row written before `ADD COLUMN` (fewer values than its table has columns): done 2026-12-23.
 - [x] sqlite: read `WITHOUT ROWID` tables: done 2026-12-23, their rows in use and older copies.
-- [ ] sqlite: deleted rows of `WITHOUT ROWID` tables, in free space and on pages no table reaches now.
+- [x] sqlite: deleted rows of `WITHOUT ROWID` tables, in free space and on pages no table reaches now: done 2026-12-23.
 - [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23
   (`X-Cdexp-Recovery`).
 - [x] The same in the export manifest: done 2026-12-23.

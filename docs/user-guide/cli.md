@@ -3510,8 +3510,13 @@ no table reaches any more), `where` (the page or the `-wal` frame), `values` (a 
 `note` (a value cut where its page ends: overflow pages are not followed).
 
 The rows of a `WITHOUT ROWID` table are read from its index: those in use, and older copies in the `-wal`, each noted as
-perhaps another table's. **Deleted rows are not looked for in such a table**, and a note says so. They have no `rowid`. A
-column SQLite works out when asked (`GENERATED ... VIRTUAL`) is not stored, so it is not among the `values`.
+perhaps another table's. They have no `rowid`. Its deleted rows are looked for in the free space of its own pages, and
+on pages nothing uses now (after `DROP TABLE`, or a `DELETE` of every row), where a row is told by its columns alone and
+may be an index's entry, which its note says. SQLite writes over the types of the first value or two of a row deleted
+by itself: it is then read by the size of its freed space, and its note says so. A value that can be read in more than
+one way is null, and the note gives what it may be (`a and then b are together 'left3right3'`). Such a row's values are
+wrong where a later row took part of its space, so check them against another source. A deleted row of a table with one
+short column is mostly not found. A column SQLite works out when asked (`GENERATED ... VIRTUAL`) is not stored, so it is not among the `values`.
 
 A row in use is told to be a table's by the page it is in, as SQLite tells it, with whatever types it holds. A row
 written before a column was added has no value for it: the value is null and the note says so, where SQLite shows the
@@ -3525,7 +3530,7 @@ looked for on their own pages only.
 
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that
-is **not read**: a `WITHOUT ROWID` table dropped since, or whose key this reader does not parse (open an exported copy
+is **not read**: a `WITHOUT ROWID` table whose key this reader does not parse (open an exported copy
 with SQLite), a virtual table (what it stores is in the tables named after it), or a `CREATE TABLE` this reader does
 not parse.
 

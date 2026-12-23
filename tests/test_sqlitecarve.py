@@ -1021,7 +1021,7 @@ def test_an_earlier_copy_of_a_without_rowid_page_is_read_as_a_guess(tmp_path):
     _, records = sqlitecarve.read(data, wal, "a.db", notes)
     assert [(r.state, r.values) for r in records] == [("older copy", {"b": 1, "a": "gone"}), ("live", {"b": 2, "a": "here"})]
     assert "may be another's" in records[0].notes[0] and not records[1].notes
-    assert any("deleted rows are not looked for in WITHOUT ROWID tables: 't'" in n for n in notes)
+    assert any("a deleted row of a WITHOUT ROWID table may be missed" in n and "'t'" in n for n in notes)
 
 
 def test_a_without_rowid_cell_that_cannot_be_read_is_counted(tmp_path):
@@ -1457,3 +1457,71 @@ def test_a_freed_older_row_counts_against_its_own_budget():
     rows = list(sqlitecarve.page_records(page, 5, [own], tries=tries, owner=("t", own), older=older))
     assert [(r[0], r[2], r[3]) for r in rows] == [({"a": "one", "b": "four", "c": None}, 7, False)]
     assert older == [4]
+
+
+def _without_rowid(tmp_path, body, rows, *then, name="a.db"):
+    """(records, notes) of a database with one WITHOUT ROWID table `t`, an indexed table beside it, and what was done."""
+    path = tmp_path / name
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA page_size = 4096")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute(f"CREATE TABLE t ({body}) WITHOUT ROWID")
+    con.execute("CREATE TABLE other (x TEXT, y INTEGER)")
+    con.execute("CREATE INDEX by_x ON other (x, y)")
+    con.execute("INSERT INTO other VALUES ('indexed text', 77)")
+    con.executemany(f"INSERT INTO t VALUES ({','.join('?' * len(rows[0]))})", rows)
+    con.commit()
+    for statement in then:
+        con.execute(statement)
+    con.commit()
+    con.close()
+    notes: list = []
+    _, records = sqlitecarve.read(path.read_bytes(), None, name, notes)
+    return [r for r in records if r.table == "t"], notes
+
+
+def test_deleted_rows_of_a_without_rowid_table(tmp_path):
+    """SQLite writes four bytes over a freed cell: in such a table the lengths and the types of the first two values.
+    A row is read by the size its freed space has, and what that leaves open is said, not guessed."""
+    rows = [(f"key {k}", 1700000000 + k, f"text of {k}") for k in range(1, 7)]
+    found, _ = _without_rowid(tmp_path, "k TEXT PRIMARY KEY, n INTEGER, v TEXT", rows, "DELETE FROM t WHERE k = 'key 3'")
+    gone = [r for r in found if r.state == "deleted"]
+    assert len(gone) == 1 and gone[0].values["v"] == "text of 3" and gone[0].rowid is None, found
+    assert "wrote over the types" in gone[0].notes[0]
+    assert "k 'key 3', n 1700000003" in "; ".join(gone[0].notes) or gone[0].values == {"k": "key 3", "n": 1700000003, "v": "text of 3"}
+    # two texts: only what they are together is known
+    found, _ = _without_rowid(tmp_path, "a TEXT PRIMARY KEY, b TEXT, c INTEGER", [(f"left{k}", f"right{k}", 500 + k) for k in range(6)],
+                              "DELETE FROM t WHERE a = 'left3'", name="b.db")
+    gone = [r for r in found if r.state == "deleted"]
+    assert [r.values for r in gone] == [{"a": None, "b": None, "c": 503}]
+    assert "a and then b are together 'left3right3'" in gone[0].notes[1]
+    # a type of two bytes, its first half lost: the other half tells the length, so nothing is open
+    long = [(f"{k}" + "x" * 90, "y" * 80 + f"{k}") for k in range(6)]
+    found, _ = _without_rowid(tmp_path, "a TEXT PRIMARY KEY, b TEXT", long, f"DELETE FROM t WHERE a = '{long[3][0]}'", name="c.db")
+    assert [tuple(r.values.values()) for r in found if r.state == "deleted"] == [long[3]]
+    # a key of one byte and a text of 64 or more: a whole type and half of the next are lost
+    mixed = [(k, "z" * 70 + str(k)) for k in range(40, 46)]
+    found, _ = _without_rowid(tmp_path, "a INTEGER PRIMARY KEY, b TEXT", mixed, "DELETE FROM t WHERE a = 43", name="d.db")
+    assert [tuple(r.values.values()) for r in found if r.state == "deleted"] == [mixed[3]]
+
+
+def test_rows_of_a_dropped_or_emptied_without_rowid_table(tmp_path):
+    """Its pages are free now: the rows are whole, told by their columns alone. The pages of an index in use, whose
+    entries look the same, are not searched."""
+    rows = [(f"key {k}", k) for k in range(1, 400)]
+    body = "k TEXT PRIMARY KEY, n INTEGER"
+    found, notes = _without_rowid(tmp_path, body, rows, "DROP TABLE t")
+    assert {tuple(r.values.values()) for r in found} == set(rows) and {r.state for r in found} == {"deleted"}
+    assert all("may be an entry of an index" in "; ".join(r.notes) for r in found)
+    assert any("WITHOUT ROWID tables dropped since" in n and "'t'" in n for n in notes)
+    found, _ = _without_rowid(tmp_path, body, rows, "DELETE FROM t", name="b.db")
+    assert {tuple(r.values.values()) for r in found} >= set(rows[1:]) and ("indexed text", 77) not in \
+        {tuple(r.values.values()) for r in found}
+
+
+def test_a_cut_copy_of_a_row_in_use_is_not_a_deleted_one(tmp_path):
+    """A page split leaves copies of the rows it moved, partly written over: they were given as deleted rows."""
+    rows = [(f"key {k:03}", "word " * 12 + str(k)) for k in range(60)]
+    found, _ = _without_rowid(tmp_path, "k TEXT PRIMARY KEY, v TEXT", rows[::2] + rows[1::2])
+    assert sorted(tuple(r.values.values()) for r in found if r.state == "live") == sorted(rows)
+    assert [r for r in found if r.state != "live"] == []

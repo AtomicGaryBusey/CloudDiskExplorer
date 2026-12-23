@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### sqlite: deleted rows of `WITHOUT ROWID` tables (2026-12-23)
+
+- **Added:** the deleted rows of `WITHOUT ROWID` tables, on their own pages and on pages nothing uses now, dropped tables
+  included. Where SQLite wrote over a row's first types, the note says so, and gives what a value may be when more than
+  one reading fits. Compared with SQLite on databases made at random (four in five deleted rows found or more where
+  nothing was written since); no row changed on 20 databases of two real images, none of which has such a table.
+
 ### mail: a message's parts (2026-12-23)
 
 - **Added:** `mime_parts` (mbox and `.dbx`): the types of the parts each message has, so a sent copy that never had an
