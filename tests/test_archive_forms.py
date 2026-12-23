@@ -271,3 +271,23 @@ def test_gzip_names_in_utf8_and_after_a_long_extra_field():
     assert named("r\u00e9sum\u00e9 \u65e5.txt".encode()).name == "r\u00e9sum\u00e9 \u65e5.txt"
     assert named(b"r\xe9sum\xe9.txt").name == "r\u00e9sum\u00e9.txt"
     assert named(b"after.txt", bytes(65535)).name == "after.txt"
+
+
+def test_zstandard_data_that_needs_a_dictionary_or_a_long_window_is_not_called_corrupt():
+    """zstd -D and zstd --long=28: whole files, said to hold "corrupt compressed data"."""
+    try:
+        from cdexp.archive import stream
+        stream.zstd()
+    except archive.ArchiveError:
+        pytest.skip("no Zstandard here")
+    raw_block = (1 | 5 << 3).to_bytes(3, "little") + b"hello"
+    needs_dictionary = b"\x28\xb5\x2f\xfd" + b"\x01\x00" + b"\x07" + raw_block
+    long_window = b"\x28\xb5\x2f\xfd" + b"\x00" + bytes([(28 - 10) << 3]) + raw_block
+    plain = b"\x28\xb5\x2f\xfd" + b"\x00\x00" + raw_block
+    fs = _open(plain)
+    assert _read(fs, fs.entries()[0]) == b"hello"
+    for data, reason in ((needs_dictionary, "with a dictionary"), (long_window, "over 128 MiB"),
+                         (plain[:-6] + b"\xff" * 6, "corrupt compressed data")):
+        with pytest.raises(archive.ArchiveError, match=reason) as caught:
+            _open(data).entries()
+        assert ("corrupt" in str(caught.value)) == (reason == "corrupt compressed data")

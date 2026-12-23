@@ -112,6 +112,17 @@ class _Zlib:
         return clone
 
 
+def _reason(exc: Exception) -> str:
+    """Why data was not decompressed. Two of the zstd library's reasons are not damage, and are not called so."""
+    text = str(exc)
+    if "Dictionary mismatch" in text:
+        return "the Zstandard data was compressed with a dictionary, which the archive does not hold (zstd -D)"
+    if "requires too much memory" in text:
+        return ("the Zstandard data needs a window of over 128 MiB of memory, more than cdexp gives it (zstd --long=28 "
+                "or more; `zstd -d --long=31` decompresses it)")
+    return f"corrupt compressed data: {text}"
+
+
 class _Std:
     """bz2 and lzma decompressor objects (they buffer input themselves; they cannot be copied), and Python 3.14's
     Zstandard one, whose ZstdError derives from Exception alone (`errors`: it escaped as itself, not ArchiveError,
@@ -126,7 +137,7 @@ class _Std:
         try:
             return self.obj.decompress(data, limit)
         except self.errors as exc:
-            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+            raise ArchiveError(_reason(exc)) from None
 
     @property
     def eof(self):
@@ -280,7 +291,7 @@ class _Zstd:
                 piece, self.pending = self.pending[:4096], self.pending[4096:]
                 self.buffer += self.obj.decompress(piece)
         except Exception as exc:   # zstandard.ZstdError
-            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+            raise ArchiveError(_reason(exc)) from None
         out, self.buffer = self.buffer[:limit], self.buffer[limit:]
         return out
 
