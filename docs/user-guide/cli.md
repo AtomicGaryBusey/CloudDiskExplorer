@@ -343,7 +343,10 @@ from that tree; `stat`'s `recovered` says how many of its blocks the current sna
 is now when it was moved), as is an inode marked deleted that no name reaches, at the root as `(inode N)`; on QNX4, an
 entry not in use that still holds its name and extents, its blocks looked up in the volume's bitmap (`/.bitmap`;
 `stat`'s `recovered` says how many are in use, or that it is not known: no bitmap, one that cannot be read, does not
-cover the blocks, or has its own blocks as free). Only one snapshot back is kept, so a file made and deleted
+cover the blocks, or has its own blocks as free). On QNX6, a directory slot cleared but still holding a name is
+listed too, as that name alone (kind `other`, size 0, no times; `cat` refuses): which inode it named and what it held
+are not known. A long name's slot holds no name itself and is not listed, and nor is a name already listed as deleted
+with its contents. Only one snapshot back is kept, so a file made and deleted
 before the last snapshot is gone. How QNX itself clears a deleted entry or inode was not seen on a volume it wrote:
 the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
 edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (every subvolume: those a folder leads to in place, the others, such as the top level when another is

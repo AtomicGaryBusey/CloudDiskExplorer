@@ -29,7 +29,9 @@ Deleted files (2026-11-21):
   deleted (or renamed: the note names where the inode is now), with how many of its blocks the current snapshot's
   bitmap uses again. Seen on the test images: their earlier snapshot is the volume as formatted (only .boot). An
   inode whose status is QNX6_FILE_DELETED and that no name reaches is listed at the root as "(inode N)"; none of the
-  test images holds one, so whether QNX leaves such inodes is not known.
+  test images holds one, so whether QNX leaves such inodes is not known. A directory slot cleared (inode number 0,
+  or name length 0) that still holds a name is listed as that name alone (_left_name): no inode, size or contents
+  are claimed for it.
 - QNX4: a slot not in use (none of QNX4_FILE_USED, QNX4_FILE_LINK and QNX4_FILE_BUSY: the test image's /lost+found,
   which QNX's dinit made, is BUSY with no mode, a reserved entry) that still holds a name is listed as deleted,
   with the size, times and extents it holds, and its folder's names under it. Linux's old QNX4 write support cleared
@@ -235,6 +237,19 @@ def _open_qnx6(fh) -> QNX6:
     return fs
 
 
+def _left_name(raw: bytes) -> tuple[bytes, bool] | None:
+    """The name a cleared QNX6 directory slot (32 bytes: inode number, length, 27 of name) still holds, and whether
+    its length was cleared too (the name is then read to its first zero byte). None when it holds none: a slot of a
+    long name has only a pointer into the long-name file, whose block may be another name's since."""
+    length, held = raw[4], raw[5:32]
+    if length > c_qnx6.QNX6_SHORT_NAME_MAX:
+        return None
+    name = held[:length] if length else held.split(b"\0", 1)[0]
+    if not name or b"\0" in name or b"/" in name or name in (b".", b".."):
+        return None
+    return name, not length
+
+
 def _qnx6_view(fs: QNX6, sb) -> QNX6:
     """Set `fs` to read the tree superblock `sb` names: its inode table, long-name file and root."""
     fs.sb = sb
@@ -372,6 +387,8 @@ class QnxFS:
         self._entries: list[Entry] | None = None
         self._slots: dict[int, list] = {}        # QNX4: a folder's slots that hold a name but are not in use
         self._deleted_from: dict[int, tuple] = {}  # a deleted entry's ref: (the reader to read it with, its inode)
+        self._left: list[tuple[str, bytes, bool]] = []   # QNX6: names cleared slots still hold, with their folders
+        self._name_only: set[int] = set()        # the refs of the entries listed for those
         self._bitmap: bytes | None = None        # QNX6: the current snapshot's, once in_use_again has read it.
                                                  # QNX4: /.bitmap's, once entries() has found something deleted
         self._view = False                       # a reader of the earlier QNX6 snapshot (no deleted pass of its own)
@@ -451,6 +468,9 @@ class QnxFS:
                 break
             entry = c.qnx6_dir_entry(raw)
             if not entry.de_inode or not entry.de_size:
+                left = _left_name(raw)
+                if left and len(self._slots.get(node.inum, ())) < MAX_ENTRIES:
+                    self._slots.setdefault(node.inum, []).append(left)
                 continue            # a cleared slot: Linux reads on past it (dissect.qnxfs stopped the listing)
             if entry.de_inode > self.fs.num_inodes:
                 self.problems.append(f"a directory entry names inode {entry.de_inode}, past the "
@@ -508,6 +528,9 @@ class QnxFS:
                 listing = [(n, c, False) for n, c in listing] + self._deleted_slots(node, parent_path)
             else:
                 listing = [(n, c, False) for n, c in listing]
+                for name, cut in self._slots.pop(node.inum, []):
+                    if len(self._left) < MAX_ENTRIES:
+                        self._left.append((parent_path, name, cut))
             seen_names: set[str] = set()
             for name, child, slot_deleted in listing:
                 if name in (".", "..") or (name, slot_deleted) in seen_names:
@@ -636,6 +659,7 @@ class QnxFS:
             view.fs, view._root_inode, view._view = older, older.root, True
             view._entries, view.problems, view.unreadable = None, [], {}
             view._by_ref, view._inodes, view._slots, view._deleted_from = {}, {}, {}, {}
+            view._left, view._name_only = [], set()
             then, now = older.sb.sb_serial, self.fs.sb.sb_serial
             for e in view.entries():
                 if self._full():
@@ -656,6 +680,38 @@ class QnxFS:
             for problem in view.problems:
                 self.problems.append(f"the earlier snapshot: {problem}")
         self._marked_deleted(out, set(live_ref) | shown, bitmap)
+        self._names_only(out, self._left, "a cleared slot of this folder")
+        if older is not None:
+            self._names_only(out, view._left, f"a cleared slot of this folder in the earlier snapshot (superblock "
+                                              f"serial {older.sb.sb_serial})")
+
+    def _names_only(self, out: list[Entry], left: list, where: str) -> None:
+        """QNX6: the names cleared slots still hold, each as a deleted entry of kind "other" with no size, times or
+        contents. A name already listed as deleted (with what it held) is not listed again."""
+        listed, live = set(), set()
+        for e in out:
+            (listed if e.deleted else live).add(e.path)
+        for parent_path, name, cut in left:
+            text = escape_component(name.decode(errors="surrogateescape"))
+            path = f"{parent_path}/{text}"
+            if path in listed:
+                continue
+            if self._full():
+                return
+            listed.add(path)
+            note = (f"the name only: {where} still holds it"
+                    + (", its length cleared (read to its first zero byte)" if cut else "")
+                    + ". The entry was removed or renamed; which inode it named, its kind, size, times and contents "
+                      "are not known (the size shown is not its size). How QNX itself clears a slot was not seen on "
+                      "a volume it wrote")
+            if path in live:
+                note += f"; a live entry of this folder has this name too: the path {path} opens that one, not this"
+            entry = Entry(path, text, "other", 0, self._next_ref, deleted=True, note=note)
+            self._next_ref += 1
+            self._count += 1
+            self._by_ref[entry.ref] = entry
+            self._name_only.add(entry.ref)
+            out.append(entry)
 
     def _marked_deleted(self, out: list[Entry], named: set[int], bitmap) -> None:
         """QNX6 inodes whose status is QNX6_FILE_DELETED (2, as Linux's qnx6_fs.h names it) and that no name reaches,
@@ -769,6 +825,8 @@ class QnxFS:
             return io.BytesIO((entry.link or "").encode("utf-8", "surrogateescape"))
         if self._entries is None:
             self.entries()
+        if entry.ref in self._name_only:
+            raise QnxError("only its name was found, in a cleared directory slot: no contents are known for it")
         reader, node = self._deleted_from.get(entry.ref) or (self, self._inodes.get(entry.ref))
         if node is None:
             raise QnxError(f"no inode {entry.ref} in the QNX tree")

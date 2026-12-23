@@ -157,7 +157,7 @@ def test_a_cleared_qnx6_directory_entry_does_not_end_the_listing(name):
     data = bytearray(_image(name))
     at = _root_slot(bytes(data), name, b"file.txt")
     struct.pack_into(("<" if name.endswith("le") else ">") + "I", data, at, 0)
-    got = {e.path for e in QnxFS(io.BytesIO(bytes(data))).entries()}
+    got = {e.path for e in QnxFS(io.BytesIO(bytes(data))).entries() if not e.deleted}
     assert "/file.txt" not in got and "/symlink.txt" in got and "/directory/another.txt" in got
     theirs = set(QNX6(io.BytesIO(bytes(data))).get("/").listdir())
     assert "symlink.txt" not in theirs                                  # canary: dissect.qnxfs still stops there
@@ -374,6 +374,94 @@ def test_a_qnx6_inode_marked_deleted_that_no_name_reaches(name):
     assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) == (blocks, again)
     fs._bitmap = b""                                                    # blocks past its end are not counted as free
     assert fs.in_use_again(e) == "unknown"
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+@pytest.mark.parametrize("cleared", ["inode", "length"])
+def test_a_cleared_qnx6_slot_that_keeps_a_name_is_listed_by_name_alone(name, cleared):
+    """file.txt's slot with its inode number (as Linux's qnx6 takes a slot to be cleared) or its length cleared, the
+    name left: listed as a deleted name, with nothing claimed about what it named."""
+    endian = "<" if name.endswith("le") else ">"
+    data = bytearray(_image(name))
+    at = _root_slot(bytes(data), name, b"file.txt")
+    if cleared == "inode":
+        struct.pack_into(endian + "I", data, at, 0)
+    else:
+        data[at + 4] = 0
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    e, = [e for e in fs.entries() if e.deleted]
+    assert (e.path, e.kind, e.size, e.mtime, e.link) == ("/file.txt", "other", 0, None, None)
+    assert e.note.startswith("the name only: a cleared slot of this folder still holds it") and "not known" in e.note
+    assert ("length cleared" in e.note) == (cleared == "length")
+    assert e.ref >= DELETED_REF and fs.entry(e.ref) is e
+    with pytest.raises(QnxError, match="only its name was found"):
+        fs.open(e)
+    row = {"deleted": 1, "kind": e.kind, "ref": e.ref, "size": 0, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) is None
+
+
+def test_a_cleared_qnx6_slot_with_no_usable_name_is_not_listed():
+    """A length past a short name's 27 (a long name's slot holds no name), a zero byte inside the length, a slash,
+    "..", and nothing: none of them is listed, and a live name beside a cleared slot of the same name says so."""
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    struct.pack_into("<I", data, at, 0)
+    for length, held in ((0xFF, b"file.txt"), (28, b"x" * 27), (8, b"fi\0e.txt"), (3, b"a/b"), (2, b".."), (0, b"")):
+        bad = bytearray(data)
+        bad[at + 4] = length
+        bad[at + 5:at + 32] = held.ljust(27, b"\0")
+        fs = QnxFS(io.BytesIO(bytes(bad)))
+        assert not any(e.deleted for e in fs.entries()), (length, held)
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    (block, count), = QnxFS(io.BytesIO(bytes(data)))._runs(QnxFS(io.BytesIO(bytes(data)))._root_inode)
+    free = next(p for p in range(block * 1024, (block + count) * 1024, 32) if not any(data[p:p + 32]))
+    data[free + 4:free + 13] = b"\x08file.txt"
+    entries = [e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt"]
+    assert [e.deleted for e in entries] == [False, True] or [e.deleted for e in entries] == [True, False]
+    assert "a live entry of this folder has this name too" in next(e for e in entries if e.deleted).note
+
+
+def test_a_qnx6_name_the_earlier_snapshot_has_whole_is_not_listed_twice():
+    """Serials swapped (everything deleted since the snapshot) and a slot of the current root left holding
+    "file.txt": one deleted /file.txt, the one with its contents."""
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    (block, count), = fs._runs(fs._root_inode)
+    free = next(p for p in range(block * 1024, (block + count) * 1024, 32) if not any(data[p:p + 32]))
+    assert free != at
+    data[free + 4:free + 13] = b"\x08file.txt"
+    data[free + 36:free + 45] = b"\x08gone.txt"
+    got = [e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path in ("/file.txt", "/gone.txt")]
+    assert sorted((e.path, e.kind) for e in got) == [("/file.txt", "file"), ("/gone.txt", "other")]
+
+
+def test_a_qnx6_name_cleared_in_the_earlier_snapshot_is_listed():
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    struct.pack_into("<I", data, at, 0)
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")                # that root is the earlier snapshot's now
+    e, = [e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt"]
+    assert e.kind == "other" and "in the earlier snapshot (superblock serial 2)" in e.note
+
+
+def test_a_qnx6_name_only_entry_through_the_index_and_commands(env, capsys):
+    from cdexp.gui.state import entry_json
+
+    data = bytearray(_image("qnx6-le"))
+    struct.pack_into("<I", data, _root_slot(bytes(data), "qnx6-le", b"file.txt"), 0)
+    path = env / "cleared.img"
+    path.write_bytes(bytes(data))
+    session = cli.Session(__import__("argparse").Namespace(disk=str(path), volume="auto"))
+    row, = session.index.lookup_all("/file.txt")
+    assert row["deleted"] and row["kind"] == "other"
+    assert entry_json(row, "qnx")["recovery_note"].startswith("the name only")
+    session.close()
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["cat", str(path), "/file.txt"])
+    assert stopped.value.code and capsys.readouterr().out == ""
 
 
 def _qnx4_slot(data: bytes, wanted: bytes) -> int:
