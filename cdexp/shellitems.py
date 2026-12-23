@@ -809,7 +809,17 @@ class DELEGATE(SHITEM):
         self.shell_identifier = uuid.UUID(bytes_le=bytes(buf[size - 16:size])) if 32 <= size <= len(buf) \
             else uuid.UUID(bytes_le=self.item.shell_identifier)
         self.device_name = self.device_path = None
-        runs = [m.group().decode("utf-16-le") for m in _UTF16_RUN.finditer(bytes(buf[:max(0, size - 32)]))]
+        # On that image two character counts from 0x1E (each with its NUL), 2 bytes, then the name and the path.
+        head = bytes(buf[:max(0, size - 32)])
+        name, path = (int.from_bytes(head[at:at + 4], "little") for at in (0x1E, 0x22))
+        at = 0x28 + 2 * name
+        if 1 <= name <= 1024 and 1 <= path <= 1024 and at + 2 * path <= len(head):
+            shown = decode_utf16(head[at:at + 2 * path - 2])
+            if WPD_PATH.match(shown):
+                self.device_name, self.device_path = decode_utf16(head[0x28:at - 2]) or None, shown
+                return
+        # Laid out otherwise: the ASCII text before the path, which cannot show a name in another script whole
+        runs = [m.group().decode("utf-16-le") for m in _UTF16_RUN.finditer(head)]
         for i, text in enumerate(runs):
             if WPD_PATH.match(text):
                 self.device_path = text
