@@ -37,7 +37,8 @@ class _FakeVolumeState:
 
 def _failing_download(monkeypatch, app):
     """Downloads that send ten bytes, then fail as a corrupt compression unit or a lost connection would."""
-    entry = {"name": "evil.bin", "path": "/evil.bin", "ref": 5, "kind": "file", "size": 20, "streams": None}
+    entry = {"name": "evil.bin", "path": "/evil.bin", "ref": 5, "kind": "file", "size": 20, "streams": None,
+             "deleted": 0}
     monkeypatch.setattr(app, "downloadable", lambda *a, **k: (_FakeVolumeState(), entry, ""))
 
     def chunks(self, volume, state, entry, size, stream, variant):
@@ -79,7 +80,8 @@ def test_download_error_after_headers_fails_the_download(server, monkeypatch, ca
 
 
 def test_download_complete_is_chunked_and_whole(server, monkeypatch):
-    entry = {"name": "ok.bin", "path": "/ok.bin", "ref": 5, "kind": "file", "size": 20, "streams": None}
+    entry = {"name": "ok.bin", "path": "/ok.bin", "ref": 5, "kind": "file", "size": 20, "streams": None,
+             "deleted": 0}
     monkeypatch.setattr(server.app, "downloadable", lambda *a, **k: (_FakeVolumeState(), entry, ""))
     monkeypatch.setattr(gui_server.Handler, "_variant_chunks",
                         lambda self, *a: iter([b"x" * 70000, b"", b"y" * 3]))
