@@ -1928,6 +1928,13 @@ with `host`, `port`, `protocol` (FTP, SFTP, FTPS...), `user`, `logon_type` in wo
 `remote_path_raw` too) and `local_path`. A stored password's value is never given. On the Windows 10 image: John Doe's
 recent server 192.168.1.20:21 (FTP, user kali, the password asked for), and a connected tab in /home/kali/Documents.
 
+Its `queue` is what still waited to be transferred (queue.sqlite3): `transfers`, each with `host`, `port`, `protocol`,
+`user`, `password_stored`, `source_file`, `target_file`, `local_path`, `remote_path`, `size`, `errors` and `flags` (as
+written: which way a file goes is in them, not decoded), `count`, and `said`, the same in words. An empty queue is said
+too: `ever` is SQLite's own count of the rows its table was given, null where there is none, as where no row ever was
+(such a count can be deleted). `whole` is false where the table could not be read to its end: then nothing is said to be
+empty. A queue says nothing of the transfers done. On the Windows 10 image it is empty, with no such count.
+
 From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
 for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
 lease (address, mask, gateway, DNS servers, DHCP server, when the lease was obtained and when it ends, in UTC) or its
@@ -2078,13 +2085,43 @@ which need not be about this device) or `no success line`. Times are local, with
 so "first" means the first the log still holds, and a device with no time may still have been installed. Sections
 that give only hardware IDs, and messages in a language other than English, are not matched.
 
-A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
+Each `MountedDevices` value is tied to its device too, and `tied_by` says how, strongest first:
+
+1. Recorded: the value names the USBSTOR device, or on Windows XP holds the device's `ParentIdPrefix` (read as
+   practitioners document it; no Windows XP image with a USB device was there to check it on).
+2. The disk examined itself: its MBR signature, or a partition's GPT GUID, read from the disk, is the value's.
+   `this_disk_volume` names the volume, so no USB device is looked for. An EMDMgmt volume with the serial of one of the
+   disk's own volumes is said to be that, as ReadyBoost lists fixed volumes too.
+3. Not proven: a volume paired with a device was mounted from it, or a user's MountPoints2 key for it was written within
+   5 seconds of an event of exactly one device (its install, its last arrival, or the last write of its USBSTOR key; not the SetupAPI logs'
+   times, which are local with no zone).
+   Every value with one MBR disk signature is the same disk, so what ties one ties them all. Several devices are
+   listed as `candidates`.
+4. Elimination, not proven: one disk and one device are left. The device is in `candidates`, never in
+   `device_serial`, as a device whose key is gone is not counted.
+
+An EMDMgmt volume left without a device takes its mount's (`paired_by` begins `signature, not proven`). Each mount point
+has its `device_serial` and `tied_by`. Windows 10 names a volume of an MBR disk by the signature and the partition's
+offset, `{b41f7a44-0000-0000-0000-300300000000}`: `volume_guid_is` says so, and the drive letter is matched by them.
+
+Cheap devices share serial numbers, so a serial alone does not name a device where several have it. A record that names
+one is matched by its class too (vendor, product and revision; `usbstor`), and gives its key as `device_key`. A record
+nothing tells apart has no `device_key`: `device_candidates` lists the key of each device it may be, and a note names the
+devices that share a serial. At most 8 are listed in this and in `candidates` and `usb_candidates`, and
+`device_candidates_more`, `candidates_more` and `usb_candidates_more` count the rest. The USB IDs (`vid`, `pid`) are those of the `Enum\USB` key with the device's serial; where
+several have it, the one with the device's `ContainerID`, which Windows 7 and later give to every key of one device, and
+where that does not tell either, `usb_candidates` lists them. A `MountedDevices` value cdexp cannot decode (kind `unknown`) is never
+taken for another value's volume.
+
+A volume recorded by MBR disk signature is proven to be its device's by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
 4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
 E: (signature e221034c, partition at 64 KiB) mounted by the user informant; rm#2's own first sector holds that
 signature, and its media serial is the second stick's. There `usb` pairs "Authorized USB" with the first stick and
 the first "IAMAN $_@" with the second, by time (1.5 and 0.8 seconds from each one's first install), and gives
-B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. On the Africa DFIR 2021 Windows 10
+B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. The other signature, e22103d8, is
+tied to the first stick: informant's MountPoints2 key for it was written 0.2 seconds from that stick's last USBSTOR key
+write. Elimination then leaves e221034c to the second stick, as rm#2's own serial confirms. On the Africa DFIR 2021 Windows 10
 desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
 Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
 
@@ -2093,13 +2130,15 @@ In `--json` (and the API's `found`), a finding has `artifact` (the SYSTEM hive),
 Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vid`, `pid`, `serial`,
 `serial_from_device`, `friendly_name`, `installed`, `first_installed`, `last_arrival`, `last_removal`,
 `setupapi_first_install_local`, and where the log read is XP's also `setupapi_log` (`setupapi.log`),
-`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path). Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
-`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `device_key` (the device of that serial),
-`volume_guid` and `drive_letter`. Each volume name: `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
+`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path); `usb_candidates`. Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
+`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `usbstor`, `device_key`, `device_candidates`,
+`volume_guid`, `drive_letter`, `device_serial`, `tied_by`, `candidates` and `this_disk_volume`. Each volume name:
+`this_disk_volume`, `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`, `device_key`, `device_candidates`, `usbstor`,
 `paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,
 `drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `mount_paired_by`). Each portable device: `key`,
-`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `device_key` and
-its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `share` and `drive_letter`.
+`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `usbstor`, `device_key`, `device_candidates` and
+its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `volume_guid_is`,
+`share`, `drive_letter`, `device_serial`, `device_key`, `device_candidates` and `tied_by`.
 
 **macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
 
@@ -3783,7 +3822,8 @@ does, for `key_written` and `opened`. It reads `clock-changes` first.
 
 With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
 folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
-recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, under
+recent), `value`, `text`, `target`, `key_written`, `opened`, `note`, and for `RecentDocs` `used_estimate`,
+`used_not_before`, `used_not_after`, `used_basis`. The lists, under
 `Software\Microsoft\Windows\CurrentVersion\Explorer` unless named:
 
 - `WordWheelQuery`: what was typed in Explorer's search box (Windows 7 and later).
@@ -3806,7 +3846,35 @@ recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, 
   2007 kept the path alone, with no time. `opened` is empty for the other lists.
 
 Each list is ordered by its `MRUListEx` or `MRUList` value. `key_written` is the key's last-written time (UTC): for
-a list, when its position 0 entry was added or moved to the front; the other positions are not dated. On the Data
+a list, when its position 0 entry was added or moved to the front; the registry keeps no time for the other positions.
+
+For `RecentDocs`, cdexp works out when each entry was last used, as an estimate and bounds, never as a recorded time
+(UTC). `used_basis` says how:
+
+- An entry at position 0 has its key's last write. Windows puts a document in two lists, the one of everything and its
+  extension's (a folder in `Folder`), so an extension's list also dates its first entry further down the list of
+  everything.
+- The list of everything is in the order of last use, so an entry lies between the dated ones on each side of it:
+  `used_not_after` and `used_not_before`. The first holds whatever wrote the key; the second is likely only, as
+  removing an entry writes a key too. Where the times do not follow the order, there is no lower bound and `note` says so.
+- Another entry has the last modification of the shortcut it names in the user's `Recent` folder, which Windows writes
+  again at each use, where that lies within the bounds. A shortcut outside them was written for something else, and
+  `note` says so. Only NTFS volumes' shortcuts are used, as FAT keeps local times.
+
+An entry with none of these has its bounds alone. On four Windows XP, 7 and 10 images, 112 of 113 entries have an
+estimate; where a list and a shortcut both date an entry, they agree within 11 milliseconds. A clock that was wrong
+moves them all (`clock-changes`).
+
+An order is a few bytes, easily emptied or damaged while the values it orders stay. So a value that no order names is
+listed too, with no `position` and with why in `note`; for `RecentDocs` it has only `used_not_after`, its key's last
+write. A key that has both `MRUListEx` and `MRUList`, which Windows does not write together, is read by the first of them
+that names a value it holds (`RunMRU` by `MRUList` first, as Windows writes it), and a note says which.
+
+A slot that a list names more than once, which Windows does not write, is given once, and a note says how many times it
+was named. At most 32 MiB of values is held from one hive's lists: one that declares more than is left is not read, and
+a note names it. A name longer than 32,767 characters is cut, and an order is read to 10,000 slots; notes say so.
+
+On the Data
 Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`
 holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.
 
@@ -4312,7 +4380,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--visits-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -4323,6 +4391,24 @@ like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Librar
 `index.dat` under a `History.IE5` folder (Internet Explorer 4 to 9's, in `Local Settings/History/History.IE5/` on
 Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
 a note counts them. Each PATH is a database, or a folder for every one of these under it.
+`--no-ad-hosts` leaves out visits (and `:Host:` records) to hosts that only serve advertisements or measure visits:
+Internet Explorer records a page's frames as visits, so a page of news lists several. It is off unless asked for, and
+a note and `summary.ad_hosts_left_out` count what was left out, by domain. The list is short and matched by whole
+names, the domain itself or a host under it: `2mdn.net`, `2o7.net`, `ad.turn.com`, `adnxs.com`, `adsafeprotected.com`,
+`adsrvr.org`, `agkn.com`, `amazon-adsystem.com`, `atdmt.com`, `betrad.com`, `bluekai.com`, `casalemedia.com`,
+`cdn.turn.com`, `criteo.net`, `demdex.net`, `doubleclick.net`, `everesttech.net`, `google-analytics.com`,
+`googleadservices.com`, `googlesyndication.com`, `googletagmanager.com`, `googletagservices.com`, `mathtag.com`,
+`moatads.com`, `omtrdc.net`, `openx.net`, `quantserve.com`, `rubiconproject.com`, `scorecardresearch.com`,
+`serving-sys.com`, `sitescoutadserver.com`, `smartadserver.com`, `trc.taboola.com`. A search or a download is always
+given, whatever its host. Look at them too before a conclusion: a click on an advertisement goes through one. On the
+Data Leakage PC it leaves out 37 of 618 rows.
+A Tor Browser folder (`Tor Browser/Browser/TorBrowser/Data`) is said in a note and in `summary.tor_browsers` whether or
+not it has a history: `started` is true where its profile or Tor's data folder has a file they write as they start
+(`written_at_start`), false where none is there, live or deleted, and null where only deleted ones are or not all of it
+was looked at (5,000 entries). Folders named `Data` that differ only in case are read together (`data_folders`). Tor Browser
+keeps no history unless set to, so an empty one says nothing of its use. On the Africa DFIR 2021 Windows 10 desktop it was
+installed and its profile never used, which agrees with `launched`: Windows recorded no run of its `firefox.exe`. macOS'
+`TorBrowser-Data` folder is not looked for.
 `--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
 are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
 unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,
@@ -4823,6 +4909,8 @@ images read, which is also where a GUI job's cancel takes effect. One row per fi
 - `orientation` (the number and its meaning), `width`, `height` (the EXIF image size); `duration` (a video's, in
   seconds);
 - `media`: `image`, or `video`;
+- `copied`, `copied_basis`: when the file was created on this volume (UTC), where it is a copy that kept its source's
+  modification time, and how that shows; see below;
 - `note`: what could not be read, and why.
 
 MP4 and QuickTime videos (`.mp4`, `.m4v`, `.mov`, `.qt`, `.3gp`, `.3g2`, or any file whose first bytes are an MP4
@@ -4849,6 +4937,18 @@ seconds), no GPS time (a fix records one), and a file changed more than a minute
 DateTimeOriginal), with the software that saved it. `stat` shows them as `GPS edit sign`. On the Africa DFIR 2021
 Windows 10 image, the two photos with GPS, from an LG phone, show all three: GIMP 2.10.18 saved them 13 minutes after
 they were taken, at (-16, 23) and (10, 11).
+
+**Copies from a phone (`copied`, NTFS volumes only).** A photo or video copied from a phone over MTP keeps the phone's
+modification time, which has whole seconds and no zone. So the copy is created later than it was modified, at a whole
+second, and that second is the camera's own (`datetime_original`) to within 3 seconds, or a whole number of quarter hours
+from it, a zone's offset. `copied` is given only where all of that holds, and is when the copy was made, not when the
+picture was taken. A copy from a camera's card, an archive or a sync program looks the same, so the closing note says
+that the file does not tell which, how many have an odd second (FAT's modification times and a plain ZIP's are even),
+and the MTP devices the volume's registry names; `summary.copies` counts them. A file saved again after it was copied
+no longer shows it, and one with no `datetime_original` cannot. On the Africa DFIR 2021 Windows 10 desktop, 13 of the 15
+files in `Pictures/Contact` are such copies, made in six seconds on 2021-04-30 from 00:18:25 UTC, 20 seconds after
+`shellbags` has the phone's storage (an LG Q7) opened; the other two are the photos GIMP saved. On the Hacking Case
+and the Data Leakage PC, with 413 and 3,847 image files, none is.
 
 ### carve
 

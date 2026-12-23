@@ -4117,6 +4117,17 @@ def file_transfer_lines(finding: dict) -> list[str]:
         lines.append(f"  last tab {_printable(tab['host'] or '?')}" + (" (connected)" if tab["connected"] else "")
                      + (f"  remote {_printable(tab['remote_path'])}" if tab.get("remote_path") else "")
                      + (f"  local {_printable(tab['local_path'])}" if tab.get("local_path") else ""))
+    queue = finding.get("queue")
+    if queue:
+        lines.append(f"  queue ({_printable(queue['path'].rsplit('/', 1)[-1])}): {_printable(queue['said'])}")
+        for t in queue["transfers"]:
+            names = " -> ".join(_printable(n) for n in (t["source_file"], t["target_file"]) if n)
+            lines.append(f"    {names or '?'}  server {_printable(t['host'] or '?')}"
+                         + (f"  remote {_printable(t['remote_path'] or t['remote_path_raw'])}" if t["remote_path_raw"] else "")
+                         + (f"  local {_printable(t['local_path'])}" if t["local_path"] else "")
+                         + (f"  {t['size']} bytes" if isinstance(t["size"], int) and t["size"] >= 0 else "")
+                         + (f"  {t['errors']} error(s)" if t["errors"] else ""))
+        lines += [f"  note: {_printable(n)}" for n in queue["notes"]]
     lines += [f"  note: {_printable(n)}" for n in finding.get("notes") or []]
     return lines
 
@@ -4434,6 +4445,10 @@ def cmd_system(args):
                    annotate=anchor_guest_clock)
 
 
+def _and_more(count: int | None) -> str:
+    return f" and {count} more" if count else ""
+
+
 def usb_lines(finding: dict) -> list[str]:
     """A `usb` finding as text lines."""
     lines = _hive_header(finding)
@@ -4442,7 +4457,8 @@ def usb_lines(finding: dict) -> list[str]:
     lines.append(f"devices:         {len(finding['devices'])} (Enum\\USBSTOR, control set {finding['control_set']})")
     for d in finding["devices"]:
         name = " ".join(_printable(p) for p in (d["vendor"], d["product"], d["revision"]) if p) or _printable(d["class"])
-        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else ""
+        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else f", USB one of {', '.join(d['usb_candidates'])}" \
+            f"{_and_more(d.get('usb_candidates_more'))}" if d.get("usb_candidates") else ""
         serial = _printable(d["serial"]) + ("" if d["serial_from_device"] else " (made by Windows: the device has none)")
         lines.append(f"  {name}  serial {serial}{ids}")
         if d["friendly_name"]:
@@ -4459,19 +4475,30 @@ def usb_lines(finding: dict) -> list[str]:
             lines.append(f"    setupapi:        {d['setupapi_unfinished_local']} (local time, an install of it in "
                          f"setupapi.log not shown to have finished: {d['setupapi_unfinished']})")
         lines.append(f"    key:             {_printable(d['key'])} (written {_time(d['key_written'])})")
+    def which(record):
+        """What to say of a record whose serial number does not tell which listed device it means."""
+        keys = record.get("device_candidates") or ()
+        return f"  [{len(keys) + (record.get('device_candidates_more') or 0)} listed device(s) have this serial: which it was is not known]" \
+            if record.get("device_serial") and keys else ""
+
     for m in finding["mounted"]:
         what = {"mbr": lambda: f"MBR disk signature {m['disk_signature']}, partition at byte {m['partition_offset']}",
                 "gpt": lambda: f"GPT partition {m['partition_guid']}",
                 "device": lambda: _printable(m["device"]),
                 "unknown": lambda: "not decoded"}[m["kind"]]()
         lines.append(f"mounted:         {_printable(m['name'])} = {what}")
+        if m.get("tied_by"):
+            tied = m.get("device_serial") or ("one of " if len(m.get("candidates") or ()) > 1 else "") + ", ".join(
+                m.get("candidates") or ()) + _and_more(m.get("candidates_more")) or ("this disk" if m.get("this_disk_volume") is not None else "-")
+            lines.append(f"  device:        {_printable(tied)} ({_printable(m['tied_by'])}){which(m)}")
     for v in finding["volume_names"]:
         lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
                      f"(EMDMgmt, written {_time(v['written'])})")
         if v.get("device_serial"):
-            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])})")
+            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])}){which(v)}")
         elif v.get("candidates"):
-            lines.append(f"  device:        one of {', '.join(_printable(c) for c in v['candidates'])}")
+            lines.append(f"  device:        {'one of' if len(v['candidates']) > 1 else 'perhaps'} {', '.join(_printable(c) for c in v['candidates'])}"
+                         + _and_more(v.get("candidates_more")))
         if not v.get("device_serial") and v.get("unpaired"):
             lines.append(f"  not paired:    {_printable(v['unpaired'])}")
         if not v.get("device_serial") and v.get("would_decide"):
@@ -4485,7 +4512,7 @@ def usb_lines(finding: dict) -> list[str]:
     for p in finding.get("portable_devices", []):
         ids = f", USB {p['vid']}:{p['pid']}" if p.get("vid") else ""
         lines.append(f"portable device: {_printable(p['friendly_name'] or '-')}  ({p['kind']}, serial "
-                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])})")
+                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])}){which(p)}")
         if p.get("device_description"):
             lines.append(f"  name:          {_printable(p['device_description'])}")
         for field, label in (("first_installed", "first installed"), ("last_arrival", "last arrival"),
@@ -4496,7 +4523,10 @@ def usb_lines(finding: dict) -> list[str]:
         target = p["volume_guid"] or p["share"] or p["key"].rsplit("\\", 1)[-1]
         letter = f" ({_printable(p['drive_letter'])})" if p["drive_letter"] else ""
         lines.append(f"mounted by:      {_printable(p['user'])}: {_printable(target)}{letter}, key written "
-                     f"{_time(p['written'])}")
+                     f"{_time(p['written'])}" + (f", device {_printable(p['device_serial'])}" if p.get("device_serial")
+                                                 else ""))
+        if p.get("volume_guid_is"):
+            lines.append(f"  the GUID is:   {_printable(p['volume_guid_is'])}")
     if finding.get("setupapi"):
         lines.append(f"setupapi:        {_printable(finding['setupapi'])}")
     if finding.get("software_error"):
@@ -8570,6 +8600,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--visits-once", action="store_true",
                    help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
                         "keep of a visit listed first (same_as) are left out, and counted in a note")
+    p.add_argument("--no-ad-hosts", action="store_true",
+                   help="leave out visits to a short list of advertising and visit-measuring hosts (doubleclick.net and "
+                        "the like), counted by domain in a note; searches and downloads are always given")
     p.add_argument("--clock-corrected", action="store_true",
                    help="NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set "
                         "right, the corrected time (time_corrected) and by how much (clock_note), as timeline "

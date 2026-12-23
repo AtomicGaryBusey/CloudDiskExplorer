@@ -806,7 +806,7 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
                     None)
         finding = {"system": "file-transfer", "client": "FileZilla", "artifact": folder, "location": None,
                    "user": parts[home + 1] if home is not None and home + 1 < len(parts) else None,
-                   "servers": [], "tabs": [], "notes": []}
+                   "servers": [], "tabs": [], "queue": None, "notes": []}
         for name, source in (("recentservers.xml", "recent"), ("sitemanager.xml", "saved")):
             row = rows.get(name)
             if row is None:
@@ -819,6 +819,18 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
         if row is not None:
             try:
                 finding["tabs"] = filezilla.last_tabs(timezone._read(volume, disk, row, filezilla.MAX_XML))
+            except Exception as exc:
+                finding["notes"].append(f"{row['path']}: not read: {str(exc)[:200]}")
+        row = rows.get(filezilla.QUEUE)
+        if row is None:
+            finding["notes"].append(f"no {filezilla.QUEUE} here: whether transfers were waiting is not known")
+        else:
+            try:
+                wal = next((r for r in index.find(filezilla.QUEUE + "-wal") if r["kind"] == "file" and not r["deleted"]
+                            and r["path"].rsplit("/", 1)[0] == folder), None)
+                queue = filezilla.queue(timezone._read(volume, disk, row, filezilla.MAX_QUEUE),
+                                        timezone._read(volume, disk, wal, filezilla.MAX_QUEUE) if wal else None)
+                finding["queue"] = {"path": row["path"], "said": filezilla.queue_said(queue), **queue}
             except Exception as exc:
                 finding["notes"].append(f"{row['path']}: not read: {str(exc)[:200]}")
         found.append(finding)
@@ -924,6 +936,10 @@ def find_usb(volume, disk, index) -> list[dict]:
         except Exception:
             continue
     found = []
+    try:
+        own = usb.examined_disk(disk)
+    except Exception:           # an image of one volume, or a table not read: said in the notes
+        own = None
     rows, more = _each_installation(index, "system")
     installations = [row["path"].rsplit("/", 3)[0] for row, _ in rows]      # .../System32/config/SYSTEM: the Windows folder
     for row, where in rows:
@@ -961,7 +977,7 @@ def find_usb(volume, disk, index) -> list[dict]:
             if text is None:
                 finding["setupapi_note"] = setupapi_note(windows, log_row, xp_row)
             finding.update(logs=logs, replay=timezone.replay_json(replayed),
-                           **usb.summary(system, software, its_users, text, log_name))
+                           **usb.summary(system, software, its_users, text, log_name, own))
             registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in its_users))
             if unsure:
                 finding["notes"].append(unsure)

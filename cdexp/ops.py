@@ -258,7 +258,7 @@ HISTORY_REACH_NS = 86_400 * 1_000_000_000   # a zone the System log names covers
 
 EXIF_COLUMNS = ["file", "deleted", "media", "make", "model", "software", "datetime_original", "datetime_digitized", "datetime",
                 "latitude", "longitude", "altitude", "gps_time", "map_datum", "gps_edit_signs", "orientation", "width",
-                "height", "duration", "note", "latitude_dms", "longitude_dms"]
+                "height", "duration", "note", "latitude_dms", "longitude_dms", "copied", "copied_basis"]
 OTHER_VIDEO = ("avi", "mkv", "wmv", "asf", "mpg", "mpeg", "m2v", "vob", "flv", "webm", "ogv", "mts", "m2ts", "ts",
                "divx", "rm", "rmvb")    # video exif does not read: named, not read
 
@@ -884,7 +884,7 @@ STICKY_FILES = re.compile(r"(?i)^/(?:users|documents and settings)/[^/]+/(?:appd
 
 
 EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "opened",
-                    "note"]
+                    "note", "used_estimate", "used_not_before", "used_not_after", "used_basis"]
 
 
 # -- owner -----------------------------------------------------------------------------------------------

@@ -127,7 +127,8 @@ def run_sqlite(session, opts, log) -> Result:
 
 def run_explorer(session, opts, log) -> Result:
     """Explorer's most-recently-used lists and disc burning setting (explorermru.py) in each NTUSER.DAT named (or
-    under each folder named), or with none in every user's, with their transaction logs replayed."""
+    under each folder named), or with none in every user's, with their transaction logs replayed. A RecentDocs entry
+    no list dates is dated by the shortcut it names, in the Recent folder beside its hive."""
     from .. import explorermru, shortcuts, timezone, winsys
 
     found, missing = _ops._artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: name.lower() == "ntuser.dat")
@@ -137,24 +138,56 @@ def run_explorer(session, opts, log) -> Result:
 
     def rows(result):
         listed = 0
+        dated: Counter = Counter()
         for (path, _deleted), row in sorted(found.items()):
             try:
                 hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, row)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
                 continue
-            for entry in explorermru.entries(hive):
+            left_out: list = []
+            for entry in explorermru.entries(hive, recent_shortcuts(path), left_out):
                 listed += 1
+                if entry["list"] == "RecentDocs":
+                    dated["entries"] += 1
+                    dated["estimated" if entry["used_estimate"] is not None else "bounds_only"
+                          if entry["used_basis"] else "undated"] += 1
                 yield {"hive": path, "user": shortcuts.user_of(path), **entry,
-                       "key_written": _ns_text(entry["key_written"]), "opened": _ns_text(entry["opened"])}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
+                       **{k: _ns_text(entry[k]) for k in ("key_written", "opened", "used_estimate", "used_not_before",
+                                                          "used_not_after")}}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}"
+                            for n in left_out + registry.lookup_notes(hive))
         result.summary.update(hives=len(found), entries=listed, problems=len(problems))
         result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
                             f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "
                             f"when it was added or moved to the front; target is the shell items' path where a value holds them (an ANSI name in it read as Windows-1252); opened (UTC) is when Office "
                             f"last opened the item, as its File MRU or Place MRU value records it")
+        if dated["entries"]:
+            result.summary["recent_docs"] = dict(dated)
+            result.notes.append("RecentDocs keeps no time for an entry: used_estimate (UTC) is worked out, and "
+                                "used_basis says from what (the last write of a list whose most recent entry it is, or "
+                                "its shortcut's last modification); used_not_before and used_not_after bound it by the "
+                                "order of the list and the other lists' last writes: used_not_before is likely only, "
+                                "as an entry's removal also writes a key; a clock that was wrong moves them all"
+                                + ("" if session.volume.fs_type == "ntfs" else "; the shortcuts' times are not used, as "
+                                   "this file system may keep them in local time"))
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
+
+    def recent_shortcuts(hive_path):
+        """When each live shortcut in the Recent folder beside this hive was last modified, by its name (Windows Vista
+        on; Windows XP's is in the profile itself). Office's own Recent folder is not RecentDocs'."""
+        if session.volume.fs_type != "ntfs":
+            return None
+        home = hive_path.rsplit("/", 1)[0]
+        written = {}
+        for folder in (f"{home}/Recent", f"{home}/AppData/Roaming/Microsoft/Windows/Recent"):
+            for parent in session.index.lookup_all(folder, case_insensitive=True):
+                if parent["kind"] == "dir" and not parent["deleted"]:
+                    written.update((r["name"].lower(), r["mtime"]) for r in
+                                   session.index.children(parent["path"], include_deleted=False)
+                                   if r["kind"] == "file" and r["name"].lower().endswith(".lnk"))
+        return lambda name: written.get(name.lower())
 
     return _ops.with_clock(session, opts, log, _simple_result("explorer", EXPLORER_COLUMNS, rows),
                            ("key_written", "opened"), "the hive", _ops.REGISTRY_ELSEWHERE)
