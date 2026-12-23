@@ -7334,6 +7334,12 @@ cdexp gcp open --name NAME [--snapshot] [--project PROJECT] [--zone ZONE] [--hou
 | `--spot` | Use a Spot VM: 60-91% cheaper, but Google may reclaim (delete) it at any time |
 | `--new-reader` | Start a new reader even if one this machine started is running in the zone |
 
+A disk or snapshot encrypted with a customer-supplied key (CSEK) is refused before anything is created: Google
+does not keep the key, and there is no option to give it. Someone who has the key can make a disk from it, and a
+snapshot of that disk under Google's keys or a Cloud KMS key, to open instead. With a Cloud KMS key (CMEK) the command
+warns, names the key and goes on; if Compute Engine's service agent may not decrypt with it, Google refuses to make the
+disk. Opening under a CMEK has not been tested.
+
 A new reader serves in about a minute. If a reader this machine started is already running in the zone
 (same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
 instead (about 30 seconds). The reader's token is kept in `$CDEXP_CONFIG/gcp/VM.token` (mode 0600) and

@@ -748,7 +748,8 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
 - **Project** (`--project`): the projects gcloud can see. The view opens on the project last chosen in this
   browser, else gcloud's default, passing over a project without Compute Engine enabled (a note says which). **Disks and
   snapshots** (`gcp disks`) lists them by VM instance, with zone, size, state, a snapshot's source disk,
-  and whether a customer-managed key encrypts it.
+  and whether a customer's own key encrypts it ("customer-managed key", also shown for a customer-supplied one). One
+  under a customer-supplied key (CSEK) cannot be opened: the job fails, with the reason, before anything is created.
 - **Open…** (`gcp open`): a name, and:
   - **Zone** (`--zone`): empty uses the source disk's zone;
   - **Delete the reader VM after (hours)** (`--hours`, 0.17 to 168, default 8): Google deletes the

@@ -7111,6 +7111,12 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
         raise SystemExit("--hours must be between 0.17 (10 minutes) and 168 (7 days)")
     project = _gcp_project(project)
     target = gcp.find(target_name, project)
+    warning = gcp.readability_warning(target)
+    if target.get("customer_key") == "supplied":    # before anything is made: a disk from it needs the key
+        raise SystemExit(f"{target['name']} is {warning}. Nothing was created. Someone who has the key can make a disk "
+                         f"from it, and a snapshot of that disk under Google's keys or a Cloud KMS key, to open instead")
+    if warning:
+        log(f"warning: {target['name']}: {warning}")
     created = False
     if target["kind"] == "disk":
         if not snapshot:

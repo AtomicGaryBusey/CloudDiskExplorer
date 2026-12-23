@@ -380,3 +380,23 @@ def test_a_snapshot_whose_source_disk_had_a_customers_key_is_not_called_readable
     row, = gcp.resources(PROJECT)
     assert (row["encrypted"], row["customer_key"], row["source_customer_key"]) == (False, None, "supplied")
     assert "not known" in row["warning"]
+
+
+@pytest.mark.parametrize("target", ["web-1-boot", "nightly"])
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_open_refuses_a_customer_supplied_key_before_making_anything(fake_cloud, monkeypatch, target, snapshot):
+    row = {**gcp.find(target, PROJECT), **gcp._key_fields({"sha256": SHA})}
+    monkeypatch.setattr(gcp, "find", lambda *a: row)
+    with pytest.raises(SystemExit, match="CSEK.*Nothing was created") as caught:
+        cli.gcp_open(target, "web", snapshot, None, None, lambda *_: None)
+    assert SHA not in str(caught.value)
+    assert fake_cloud[0] == [] and fake_cloud_extra["started"] == [] and "web" not in cli._load_sources()
+
+
+def test_open_warns_of_a_cloud_kms_key_and_goes_on(fake_cloud, monkeypatch):
+    row = {**gcp.find("nightly", PROJECT), **gcp._key_fields({"kmsKeyName": CMEK})}
+    monkeypatch.setattr(gcp, "find", lambda *a: row)
+    said = []
+    cli.gcp_open("nightly", "web", False, None, None, said.append)
+    assert said[0].startswith("warning: nightly:") and CMEK in said[0] and "web" in cli._load_sources()
+    cli.gcp_close("web", False, lambda *_: None)

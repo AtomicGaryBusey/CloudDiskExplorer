@@ -172,6 +172,11 @@ Two things this run did **not** show, stated so nobody reads more into it:
   hash. The reader showed the name as stored. The script now builds the name from code points (ASCII
   source); that version has **not been run on Windows yet**.
 
+Customer keys: `gcp.customer_key` tells a supplied key (CSEK) from a Cloud KMS key (CMEK) by the fields the lists
+return. `gcp open` refuses a CSEK, whose raw key it has no way to give, and warns for a CMEK. A CMEK is used by Compute
+Engine's service agent when the disk is made, not by the reader VM, so the reader's having no service account should
+not matter; that is not tested.
+
 Not tested yet: disks with customer-managed encryption keys (CMEK), disks much larger than 50 GB, and IAP's
 throughput from a faster link than the owner's.
 
