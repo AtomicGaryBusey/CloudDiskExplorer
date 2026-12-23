@@ -75,6 +75,24 @@ def test_a_damaged_mru_list_does_not_raise():
     list(explorermru.entries(hive))
 
 
+def test_what_a_damaged_shell_item_loses_is_in_the_note():
+    """The list's path was given and what its items said of themselves dropped: a short name for a long one, unsaid."""
+    item = bytearray(file_item("SECRET~1", "Secret Plans"))
+    struct.pack_into("<H", item, struct.unpack_from("<H", item, len(item) - 2)[0], 24)      # its block's size
+    damaged = root_item() + bytes(item) + b"\0\0"
+    root = hw.Key("NTUSER")
+    explorer = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer")
+    named = "x".encode("utf-16-le") + b"\0\0" + damaged
+    explorer.key("RecentDocs").value("MRUListEx", hw.REG_BINARY, _mru(0)).value("0", hw.REG_BINARY, named)
+    dialogs = explorer.key("ComDlg32")
+    dialogs.key("OpenSavePidlMRU").key("txt").value("MRUListEx", hw.REG_BINARY, _mru(0)) \
+        .value("0", hw.REG_BINARY, damaged)
+    dialogs.key("LastVisitedPidlMRU").value("MRUListEx", hw.REG_BINARY, _mru(0)).value("0", hw.REG_BINARY, named)
+    rows = list(explorermru.entries(registry.open_hive(hw.hive(root))[0]))
+    assert [r["list"] for r in rows] == ["RecentDocs", "OpenSavePidlMRU", "LastVisitedPidlMRU"]
+    assert all("SECRET~1" in (r["target"] or r["text"]) and "BEEF0004" in r["note"] for r in rows)
+
+
 def test_the_command_reads_every_users_hive(tmp_path, monkeypatch):
     data = ntuser()
     rows = [("/", None, "", "dir", 0, 5, 0), ("/Users", "/", "Users", "dir", 0, 6, 0),

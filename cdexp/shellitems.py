@@ -28,7 +28,10 @@ import uuid
 
 from dissect.cstruct import cstruct
 
+from .names import decode_utf16, escape_lone_surrogates
+
 MAX_ITEMS = 512        # shell items in one list (a path deeper than this is not a real one)
+CODE_PAGE = "cp1252"   # the system code page an ANSI name was written in is not recorded; read as Windows-1252
 
 bag_def = """
 enum ROOTFOLDER_ID : uint8 {
@@ -320,6 +323,11 @@ FMTID_STORAGE = uuid.UUID("b725f130-47ef-101a-a5f1-02608c9eebac").bytes_le
 # a one, as a character count and UTF-16 ("Search Results in Authorized USB (E:)" on the CFReDS Data Leakage PC)
 SEARCH_CAPTION = uuid.UUID("7fde1a1e-8b31-49a5-93b8-6be14cfa4943").bytes_le + b"\xff" * 12 + \
     (0).to_bytes(4, "little") + (1).to_bytes(4, "little")
+# An installed app's item ("APPS", under the Applications folder): its AppUserModelID, which is how the Shell names it
+# (Microsoft.WindowsCalculator_8wekyb3d8bbwe!App); the title shown comes from the app's own files, not the item
+APPS_SIGNATURE = 0x53505041
+FMTID_APP_USER_MODEL = uuid.UUID("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3").bytes_le
+PID_APP_USER_MODEL_ID = 5
 PID_STG_NAME = 10                   # System.ItemNameDisplay: the name Explorer shows
 VT_LPWSTR = 0x1F
 MAX_STORES = 64
@@ -349,7 +357,7 @@ def property_string(buf: bytes, fmtid: bytes, pid: int) -> str | None:
                         int.from_bytes(buf[pos + 9:pos + 11], "little") == VT_LPWSTR:
                     chars = int.from_bytes(buf[pos + 13:pos + 17], "little")
                     raw = buf[pos + 17:min(pos + 17 + 2 * chars, pos + vsize)]
-                    return raw[:len(raw) & ~1].decode("utf-16-le", "replace").split("\x00", 1)[0] or None
+                    return decode_utf16(raw[:len(raw) & ~1]).split("\x00", 1)[0] or None
                 pos += vsize
         at += 4 if size < 8 or start + size <= at else size - 4
     return None
@@ -369,6 +377,27 @@ def dos_ns(value: int) -> int | None:
             and second < 60):
         return None
     return calendar.timegm((year, month, day, hour, minute, second)) * 1_000_000_000
+
+
+def ansi(raw: bytes) -> str:
+    """An ANSI string in CODE_PAGE, the five bytes it does not define (0x81, 0x8D, 0x8F, 0x90, 0x9D) as the control
+    characters of the same numbers, as Windows reads them: every byte can be told from the text, so a name written in
+    another code page can be read again in that one."""
+    try:
+        return raw.decode(CODE_PAGE)
+    except UnicodeDecodeError:
+        return "".join(bytes([b]).decode(CODE_PAGE, "ignore") or chr(b) for b in raw)
+
+
+def _wide(fh) -> str:
+    """A UTF-16LE string up to its NUL, lone surrogates escaped as the index escapes them (names.py). Raises EOFError
+    where it has no NUL."""
+    rest = fh.read()
+    end = next((at for at in range(0, len(rest) - 1, 2) if rest[at:at + 2] == b"\0\0"), None)
+    if end is None:
+        raise EOFError("a string with no end")
+    fh.seek(end + 2 - len(rest), io.SEEK_CUR)
+    return decode_utf16(rest[:end])
 
 
 def _guid_name(guid) -> str:
@@ -474,7 +503,7 @@ class VOLUME(SHITEM):
         if self.type == 0x2E:
             self.identifier = uuid.UUID(bytes_le=bytes(buf[4:20]))
         else:
-            self.volume_name = self.fh.read(20).split(b"\x00", 1)[0].decode(errors="surrogateescape")
+            self.volume_name = ansi(self.fh.read(20).split(b"\x00", 1)[0])
             if self.size >= 41:
                 self.identifier = uuid.UUID(bytes_le=bytes(buf[25:41]))
 
@@ -493,10 +522,10 @@ class FILE_ENTRY(SHITEM):
     def __init__(self, buf):
         super().__init__(buf)
         if self.type & 0x4:  # FILE_ENTRY_FLAG_IS_UNICODE
-            self.primary_name = c_bag.wchar[None](self.fh)
+            self.primary_name = _wide(self.fh)
             self.is_unicode = True
         else:
-            self.primary_name = c_bag.char[None](self.fh).decode(errors="surrogateescape")
+            self.primary_name = ansi(c_bag.char[None](self.fh))
             self.is_unicode = False
 
     @property
@@ -524,7 +553,7 @@ class NETWORK(SHITEM):
 
     @property
     def name(self) -> str:
-        return self.item.location.decode(errors="surrogateescape")
+        return ansi(self.item.location)
 
 
 class COMPRESSED_FOLDER(SHITEM):
@@ -547,13 +576,19 @@ class URI(SHITEM):
             else:
                 self.fh.seek(8)  # No data, URI string starts at offset 0x8
             if self.item.flags & 0x80:
-                self.uri = c_bag.wchar[None](self.fh)
+                self.uri = _wide(self.fh)
             else:
-                self.uri = c_bag.char[None](self.fh).decode(errors="surrogateescape")
+                self.uri = ansi(c_bag.char[None](self.fh))
 
     @property
     def name(self) -> str:
         return self.uri or "<URI>"
+
+
+class APPLICATION(SHITEM):
+    @property
+    def name(self) -> str:
+        return property_string(bytes(self.buf), FMTID_APP_USER_MODEL, PID_APP_USER_MODEL_ID) or "<APPLICATION>"
 
 
 class CONTROL_PANEL(SHITEM):
@@ -604,7 +639,8 @@ class CONTROL_PANEL_CPL_FILE(SHITEM):
 
     @property
     def name(self) -> str:
-        return f"<CONTROL_PANEL_CPL_FILE path={self.item.cpl_path} name={self.item.name} comments={self.item.comments}>"
+        return escape_lone_surrogates(f"<CONTROL_PANEL_CPL_FILE path={self.item.cpl_path} name={self.item.name} "
+                                      f"comments={self.item.comments}>")
 
 
 def _counted_strings(buf: bytes, counts_at: int, number: int, strings: int | None = None) -> list[str] | None:
@@ -615,7 +651,7 @@ def _counted_strings(buf: bytes, counts_at: int, number: int, strings: int | Non
     for count in counts[:strings or number]:
         if not 1 <= count <= 1024 or at + 2 * count > len(buf):
             return None
-        out.append(buf[at:at + 2 * count - 2].decode("utf-16-le", "replace"))
+        out.append(decode_utf16(buf[at:at + 2 * count - 2]))
         at += 2 * count
     return out
 
@@ -684,24 +720,34 @@ class USERS_PROPERTY_VIEW(SHITEM):
 
 class ZIP_CONTENT(SHITEM):
     """A folder or file inside a zip file, as Explorer's compressed-folder view records it. Its third byte is not a
-    class type (0x34, 0x00 and 0x1a in one Windows 7 list). Laid out as on the CFReDS Data Leakage PC: at 0x20 the
-    byte length of a UTF-16 date string ("N/A" there) that follows; at 0x50 0xFFFF; at 0x54 and 0x58 the character
-    counts of the name and of the path inside the zip; the two UTF-16 strings, each ended by a NUL, from 0x5C."""
+    class type (0x34, 0x00 and 0x1a in one Windows 7 list; left-over bytes, so it can be any other item's too). Laid
+    out as on the CFReDS Data Leakage PC, and as Windows 11 makes them (28000, 2026-12-23): from 0x24 the entry's own
+    time as text ("05/06/2019  07:08:10", in no zone; "N/A" for a folder); at 0x50 a folder's 0xFFFF, a file's number
+    in the zip; at 0x54 and 0x58 the character counts of the name and of the path inside the zip; the two UTF-16
+    strings, each ended by a NUL, from 0x5C."""
+    FILE_TIME = re.compile(rb"(?:[0-9]\0){2}/\0(?:[0-9]\0){2}/\0(?:[0-9]\0){4}(?: \0){1,2}(?:[0-9]\0){2}:\0")
 
     @staticmethod
     def matches(buf, size: int) -> bool:
-        if size < 0x62 or bytes(buf[0x50:0x54]) != b"\xff\xff\x00\x00":
+        if size < 0x62:
             return False
         name, parent = int.from_bytes(buf[0x54:0x58], "little"), int.from_bytes(buf[0x58:0x5C], "little")
-        return 1 <= name <= 512 and parent <= 2048 and 0x5C + 2 * (name + 1) + 2 * (parent + 1) <= size
+        if not (1 <= name <= 512 and parent <= 2048 and 0x5C + 2 * (name + 1) + 2 * (parent + 1) <= size):
+            return False
+        if bytes(buf[0x50:0x54]) == b"\xff\xff\x00\x00":
+            return True
+        # a file: its number says nothing, so its time's text and the strings' ends must be there
+        end = 0x5C + 2 * name
+        return bool(ZIP_CONTENT.FILE_TIME.match(bytes(buf[0x24:0x4C]))) and bytes(buf[end:end + 2]) == b"\0\0" \
+            and bytes(buf[end + 2 + 2 * parent:end + 4 + 2 * parent]) == b"\0\0"
 
     def _strings(self) -> tuple[str, str]:
         buf = bytes(self.buf)
         name = int.from_bytes(buf[0x54:0x58], "little")
         parent = int.from_bytes(buf[0x58:0x5C], "little")
-        first = buf[0x5C:0x5C + 2 * name].decode("utf-16-le", "replace")
+        first = decode_utf16(buf[0x5C:0x5C + 2 * name])
         at = 0x5C + 2 * (name + 1)
-        return first, buf[at:at + 2 * parent].decode("utf-16-le", "replace")
+        return first, decode_utf16(buf[at:at + 2 * parent])
 
     @property
     def name(self) -> str:
@@ -719,6 +765,8 @@ class ZIP_CONTENT(SHITEM):
 
 
 class UNKNOWN_0x74(SHITEM):
+    """A folder or file in the user's profile folder ("Users Files"; signature CFSF): a file entry inside a delegate
+    item, with the short name in the entry and the long one in the BEEF0004 block, as a file entry has them."""
     STRUCT = c_bag.SHITEM_UNKNOWN_0x74
 
     def __init__(self, buf):
@@ -729,7 +777,14 @@ class UNKNOWN_0x74(SHITEM):
 
     @property
     def name(self) -> str:
-        return self.subitem.primary_name.decode(errors="surrogateescape") if self.subitem else "<UNKNOWN_0x74>"
+        ext = self.extension(EXTENSION_BLOCK_BEEF0004)
+        return ext and ext.long_name or self._entry_name()
+
+    def _entry_name(self) -> str:
+        if self.subitem and self.subitem.type & 0x4:            # UTF-16, where there is no short name
+            raw = bytes(self.buf[0x18:0x0C + self.item.subitem_size])      # the file entry's own bytes, no further
+            return _wide(io.BytesIO(raw[:len(raw) & ~1] + b"\0\0"))
+        return ansi(self.subitem.primary_name) if self.subitem else "<UNKNOWN_0x74>"
 
     @property
     def modification_time(self) -> int | None:
@@ -803,6 +858,13 @@ class EXTENSION_BLOCK_BEEF0004(EXTENSION_BLOCK):
         self.file_reference = None
         self.long_name = None
         self.localized_name = None
+        self.problem = None
+        try:
+            self._names(fh, version)
+        except EOFError:            # its times, before the names, are kept
+            self.problem = "its BEEF0004 extension block ends in its reference or names"
+
+    def _names(self, fh, version: int) -> None:
         localized_name_offset = 0
         # The c_bag.uintXX() reads advance the file position, so the order of these is the format's.
         if version >= 7:
@@ -816,11 +878,11 @@ class EXTENSION_BLOCK_BEEF0004(EXTENSION_BLOCK):
         if version >= 8:
             c_bag.uint32(fh)
         if version >= 3:
-            self.long_name = c_bag.wchar[None](fh)
+            self.long_name = _wide(fh)
         if 3 <= version < 7 and localized_name_offset > 0:
             self.localized_name = c_bag.char[None](fh)
         if version >= 7 and localized_name_offset > 0:
-            self.localized_name = c_bag.wchar[None](fh)
+            self.localized_name = _wide(fh)
 
 
 def _item_class(item_buf, size: int):
@@ -839,6 +901,8 @@ def _item_class(item_buf, size: int):
             return MTP_VOLUME
         if signature in (0x10141981, 0x23A3DFD5, 0x23FEBBEE, 0x3B93AFBB, 0xBEEBEE00):
             return USERS_PROPERTY_VIEW
+        if signature == APPS_SIGNATURE:
+            return APPLICATION
         if signature == 0x46534643:
             return UNKNOWN_0x74
     if size >= 38 and bytes(item_buf[size - 32:size - 16]) == DELEGATE_ITEM_IDENTIFIER:
@@ -854,7 +918,8 @@ def _item_class(item_buf, size: int):
             return ROOT_FOLDER
         if mask_type == 0x20 and class_type in (0x23, 0x25, 0x29, 0x2A, 0x2E, 0x2F):
             return VOLUME
-        if mask_type == 0x30 and class_type in (0x30, 0x31, 0x32, 0x35, 0x36, 0xB1):
+        # 0x1 a folder, 0x2 a file, 0x4 its name in UTF-16, 0x80 with a CLSID
+        if mask_type == 0x30 and class_type & 0x7F in (0x30, 0x31, 0x32, 0x35, 0x36):
             return FILE_ENTRY
         if mask_type == 0x40 and class_type in (0x41, 0x42, 0x46, 0x47, 0x4C, 0xC3):
             return NETWORK
@@ -893,6 +958,9 @@ def parse_shell_item_list(buf: bytes):
         _extensions(entry, item_buf, size)
         count += 1
         offset += size
+        if count == MAX_ITEMS and int.from_bytes(list_buf[offset:offset + 2], "little"):
+            entry.problem = "; ".join(filter(None, [entry.problem, f"more than {MAX_ITEMS} shell items; the rest were "
+                                                    f"not read"]))
         yield entry
 
 
@@ -905,17 +973,24 @@ def _extensions(entry: SHITEM, item_buf, size: int) -> None:
     while offset + 8 <= size - 2:
         ext_size = int.from_bytes(item_buf[offset:offset + 2], "little")
         if ext_size < 8 or ext_size > size - offset:
+            # said only where a signature shows it is a block: not every item's last two bytes are an offset
+            if bytes(item_buf[offset + 6:offset + 8]) == b"\xef\xbe":
+                entry.problem = "; ".join(filter(None, [entry.problem, f"its extension block's size ({ext_size}) does "
+                                                        f"not fit the item: its long name, created and accessed times "
+                                                        f"and MFT reference may be missing"]))
             break
         ext_buf = item_buf[offset:offset + ext_size]
         signature = int.from_bytes(ext_buf[4:8], "little")
-        cls = EXTENSION_BLOCK_BEEF0004 if signature in (0xBEEF0003, 0xBEEF0004) else EXTENSION_BLOCK
+        # not 0xBEEF0003 too: that is a folder's CLSID, whose bytes were read as a created and an accessed time
+        cls = EXTENSION_BLOCK_BEEF0004 if signature == 0xBEEF0004 else EXTENSION_BLOCK
         try:
             entry.extensions.append(cls(ext_buf))
-        except Exception:
-            try:
-                entry.extensions.append(EXTENSION_BLOCK(ext_buf))
-            except Exception:
-                break
+            problem = getattr(entry.extensions[-1], "problem", None)
+        except EOFError:
+            entry.extensions.append(EXTENSION_BLOCK(ext_buf))
+            problem = "its BEEF0004 extension block is too short for its times"
+        if problem:
+            entry.problem = "; ".join(filter(None, [entry.problem, problem]))
         offset += ext_size
 
 

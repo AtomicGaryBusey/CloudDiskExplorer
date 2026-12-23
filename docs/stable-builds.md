@@ -179,6 +179,10 @@ The MCP server's session also compared it with `stable-20261222d` on six past ca
 the hashes of 9,556 files (up to 1 MiB) are identical, and every other difference it found is a change named above or in
 `stable-20261223`. Calls with options other than a path were compared only in part.
 
+The MCP server's build for it is `c002e505`, whose suite passed against it on macOS (8,357 passed, 39 skipped, 0 failed)
+and the Azure VM's Windows x64 (8,309 passed, 87 skipped, 0 failed): named `mcp-stable-20261223` (tag object `9614c91f`).
+Mind the letters: the MCP server's build with no letter goes with this b.
+
 Known in it, fixed on `main` after it:
 
 - `sqlite` finds few deleted rows of a table that has had columns added, where they were written before that: their

@@ -5,6 +5,95 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Shortcuts, jump lists and shellbags from current Windows 11 (2026-12-23)
+
+- **Fixed, can hide evidence:** `jumplists` reads the whole `DestList` that current Windows 11 writes (version 6). Its
+  property stores were read as entries, so later entries were wrong or missing.
+- **Fixed:** `lnk`, `jumplists`, `shellbags` and `explorer` give the long name of a folder in the user's profile, and
+  name files inside a zip and installed apps.
+- **Fixed:** what a damaged shortcut, shell item or jump list loses is said, and a crafted item no longer ends the
+  command. ANSI names keep every byte; they are read as Windows-1252, and the output says so.
+- **Added:** `lnk` reads the target in a shortcut's environment variable block, and says when it names another target
+  than the shell items do.
+
+### Deleted FAT folders and fills outside the partitions (2026-12-23)
+
+- **Added:** `fat-orphans` lists folders left by an earlier format whose geometry is not known (`unplaced@BYTE`), with
+  their names, sizes and times; nothing is read by the cluster numbers they hold. Feature `fat-orphans-unplaced`.
+- **Added:** `fat-orphans` says whether a recovered JPEG, PNG, GIF, PDF or ZIP ends as its type does (`end_check`).
+  Feature `fat-orphans-end-check`.
+- **Added:** `check-disk` counts a fill's patterns sector by sector and gives their runs, and says where a region lies
+  in a FAT or exFAT file system that the partition table does not list (`placed`). Feature `check-disk-placed`.
+- **Changed:** `owner` gives a note shared by several rows whole in the first of them, and says when a byte is in the
+  data of more than one live file.
+
+### Damaged disk images, partition tables and logs (2026-12-23)
+
+Disk images were compared with qemu, hdiutil and mmls, and parsers were given crafted files.
+
+- **Fixed, can hide evidence:** a disk with a hybrid MBR lists its GPT partitions again. A GPT whose first copy is
+  damaged or wiped is read from its backup, and `info` says so; one entry at an impossible place no longer stops the
+  disk from being listed. Feature `gpt-backup`.
+- **Fixed, can affect results:** damaged VHD, VHDX, qcow2, VDI and DMG images give an error where parts of the disk
+  read as zeros or as older data. A dynamic VHD cut at its end still opens, and a split set with a middle part missing
+  says so.
+- **Added:** `check-disk` reports data in unused GPT entries and after the GPT header, and entries of a damaged copy
+  that differ. `raw:PATH` opens a local image file's own bytes. Feature `raw-source`.
+- **Fixed, can hide evidence:** a cut or damaged macOS unified log gives every event that can still be read (it could
+  give none), and says where the damage is. An event log record that cannot be decoded no longer takes the rest of its
+  64 KiB chunk with it, only the records that need its template or names.
+- **Fixed:** deleted text in an Outlook Express `.dbx` is found however many blocks come before it. Crafted `.dbx`,
+  `.pst`, unified log and XFS log files no longer take minutes, hours or gigabytes of memory.
+
+### A ZIP near the end of a disk no longer hides its file system (2026-12-23)
+
+- **Fixed, can hide evidence:** when a disk or volume image without a partition table (a USB stick's, a single
+  volume's) had a ZIP or an Office document in its last 64 KiB, every earlier build showed only that archive and not
+  the file system. Both are listed now: the volume as it is, and the ZIP as `0:zip`. **Open such images again if one
+  showed only "zip archive".** An index built from the ZIP is not reused. Feature `zip-beside-volume`.
+- **Fixed:** a disk whose last file is a DMG or a VHD opens as the disk it is: it was refused, or read at the VHD's size.
+  Amiga and Commodore disk images with a ZIP near their end open as what they are.
+- **Changed:** a damaged NTFS, FAT, ext, XFS or HFS+ volume beside such a ZIP is named, though it cannot be read.
+
+### systemd's journal (2026-12-23)
+
+- **Added:** `cdexp systemd-journal` lists the entries of `/var/log/journal` and `/run/log/journal`: UTC time, monotonic
+  time and boot, host, unit, sender, priority and message, by unit, text and time range. Files not closed properly or
+  cut short are read as far as they go, and entries no list in the file leads to are marked (`listed` false). Compared
+  with `journalctl` on 100 files (3.9 million entries, 97 million fields): all the same. Feature `systemd-journal`.
+- **Changed:** `system`'s note on a journald-only Linux root names `systemd-journal`.
+
+### The GUI in narrow windows (2026-12-23)
+
+- **Changed:** in a window under 1000 CSS pixels wide, one pane shows at a time, so 400% zoom is usable (WCAG 2.2,
+  1.4.10). Feature `narrow-panes`.
+- **Fixed:** dates, kinds and the Deleted flag are no longer cut off under wider text spacing (WCAG 2.2, 1.4.12).
+- **Added:** the Google Cloud view names whose key encrypts a disk, and it and the AWS view show what reading an
+  encrypted disk or snapshot takes. Feature `gui-cloud-key-warnings`.
+
+### NTFS and ReFS, checked against Windows itself (2026-12-23)
+
+Eight images Windows 11 made (NTFS on VHD and VHDX, a differencing disk, a ReFS Dev Drive), compared with Windows' own
+view of each: every stream of every live NTFS file has the same content, and every USN record Windows lists is in
+`journal`. Two faults found:
+
+- **Fixed, can affect results:** ReFS files created after the last checkpoint (listed under `/$LogOnly`) have the size
+  and the latest times the volume's log gives. A file whose data is not kept in its record showed 0 bytes, and times
+  could be those of its creation.
+- **Fixed, can affect results:** `logfile` keeps a folder's long name in the paths below it on volumes with 8.3 names:
+  it showed `/COMPRE~1/...` for `/compressed/...`. The row that adds the 8.3 name still shows it.
+
+### APFS and ZFS at an offset, encrypted ones too (2026-12-23)
+
+- **Added:** an APFS container or a ZFS pool the partition table does not list opens with its volumes:
+  `at:OFFSET[:SIZE]:apfsN` and `at:OFFSET[:SIZE]:zfsID` (`@snapN` and `@txgN` too), unlocked as a listed one's are.
+  `cdexp info DISK -v at:OFFSET` lists them, and so does the API's volume `metadata` (`volumes`). Feature
+  `volume-at-containers`.
+- **Changed:** an APFS container whose volumes cannot be listed (a failed checksum), or that is longer than its
+  partition, says so.
+- **Fixed, API:** a locked volume at an offset answers 423 `locked` (was 404 `no_volume`); a listed ZFS dataset's
+  `LABEL@txgN` opens (was 404); a merged Mac volume (`apfsN+apfsM`) is unlocked by its own label.
+
 ### logins and packages, checked against Linux's own tools (2026-12-23)
 
 - **Fixed, can affect results:** `logins`, `system` and `text-logs` read the login records of 64-bit ARM Linux (400-byte

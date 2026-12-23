@@ -4,16 +4,20 @@
   size), the target as shell items (LinkTargetIDList), LinkInfo (the volume's drive type, serial number and label,
   the local path, or the network share), string data (description, relative path, working folder, arguments, icon),
   and extra data blocks, of which the TrackerDataBlock gives the NetBIOS name of the machine the target was on and
-  its distributed link tracking IDs ("droids"; a version 1 GUID's node is a MAC address of that machine). Windows
-  writes one to Recent each time a user opens a file (Office to Office\\Recent). The header and string data are read
-  by dissect.shellitem (Fox-IT, AGPL-3.0); LinkInfo and the extra data blocks are read here, as dissect.shellitem
-  3.13 reads neither LinkInfo's Unicode fields nor a truncated block list.
+  its distributed link tracking IDs ("droids"; a version 1 GUID's node is a MAC address of that machine), and the
+  EnvironmentVariableDataBlock the target as it was typed (%windir%\\notepad.exe), which the Shell opens. Windows
+  writes one to Recent each time a user opens a file (Office to Office\\Recent). The header is read by
+  dissect.shellitem (Fox-IT, AGPL-3.0); the rest is read here, as dissect.shellitem 3.13 reads neither LinkInfo's
+  Unicode fields nor a truncated block list, and its string data stops at a lone surrogate and takes a string's first
+  character for a byte order mark.
 - **Jump lists** (Windows 7 on), per application (its AppID is the file name): automaticDestinations-ms is an OLE
   compound file (read by dissect.ole, Fox-IT, AGPL-3.0) holding one shortcut per stream, named by its entry number in
   hex, and a DestList stream: per entry, its number, the NetBIOS name, droids, the last access FILETIME, the pin
   state, the path, and from version 2 on (Windows 10) an access count. The DestList parser is built here from Joachim
   Metz's "Jump lists format" (libyal dtformats, documentation/Jump lists format.asciidoc): version 1 entries are 114
-  bytes plus the path; version 2 and later 130 plus the path and 4 trailing bytes. customDestinations-ms (pinned and
+  bytes plus the path; version 2 and later 130 plus the path and 4 trailing bytes, which are the size of a serialized
+  property store that follows them (0 where there is none; seen filled in on Windows 11 build 28000, whose version is
+  6). customDestinations-ms (pinned and
   application tasks) is a header and a run of shortcuts, each after the shell link CLSID: lifted from dissect.target's
   JumpListFile (dissect/target/plugins/os/windows/jumplist.py, commit b983c57245d9e5c09822a59ebe29f0311827205d,
   AGPL-3.0-or-later, Copyright (c) Fox-IT), without its Target and record wiring.
@@ -29,28 +33,30 @@ Nothing here writes.
 
 from __future__ import annotations
 
-import io
 import re
 import struct
 import uuid
 from dataclasses import dataclass, field
+from io import BytesIO
 
 from . import registry, shellitems
+from .names import decode_utf16, escape_lone_surrogates
 
 MAX_LNK = 1 << 20            # a shortcut larger than this is not read (real ones are a few KB)
 MAX_JUMPLIST = 16 << 20      # a jump list larger than this is not read
 MAX_STREAMS = 10_000         # OLE directory entries walked in one jump list
 MAX_SHORTCUTS = 10_000       # shortcuts read from one customDestinations-ms
 MAX_EXTRA_BLOCKS = 64
+DESTLIST_VERSIONS = (1, 2, 3, 4, 6)      # 6: Windows 11 build 28000
 MAX_BAG_DEPTH = 64           # BagMRU nesting (one level per folder)
 MAX_BAG_ROWS = 200_000       # shellbag rows from one hive
 FILETIME_EPOCH = 116_444_736_000_000_000
 HEADER_SIZE = 0x4C
 LINK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 TRACKER_SIGNATURE = 0xA0000003
+ENVIRONMENT_SIGNATURE = 0xA0000001
 DRIVE_TYPES = {0: "unknown", 1: "no root directory", 2: "removable", 3: "fixed", 4: "remote", 5: "CD-ROM",
                6: "RAM disk"}
-CODE_PAGE = "cp1252"         # the system code page an ANSI string was written in is not recorded; read as Windows-1252
 
 # Common AppIDs (the CRC-64 of the application's path or explicit AppUserModelID), from Eric Zimmerman's AppIDs.txt
 # (https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Resources/AppIDs.txt) as dissect.target's
@@ -96,14 +102,14 @@ def filetime_ns(value: int) -> int | None:
 
 
 def _ansi(raw: bytes) -> str:
-    return raw.split(b"\0", 1)[0].decode(CODE_PAGE, "replace")
+    return shellitems.ansi(raw.split(b"\0", 1)[0])
 
 
 def _wide(raw: bytes) -> str:
     end = 0
     while end + 1 < len(raw) and raw[end:end + 2] != b"\0\0":
         end += 2
-    return raw[:end].decode("utf-16-le", "replace")
+    return decode_utf16(raw[:end])
 
 
 # An AppID is a CRC-64 of the program's path (or of an explicit AppUserModelID), its folder written as a KNOWNFOLDERID
@@ -204,6 +210,7 @@ class Shortcut:
     local_path: str | None = None
     network_share: str | None = None
     device: str | None = None
+    environment_path: str | None = None
     id_list_path: str | None = None
     machine_id: str | None = None
     droid_volume: str | None = None
@@ -212,16 +219,20 @@ class Shortcut:
     problems: list[str] = field(default_factory=list)
 
 
-def _cstr(data: bytes, at: int, end: int) -> bytes:
-    if not 0 <= at < end:
-        return b""
-    return data[at:end].split(b"\0", 1)[0]
-
-
-def _wstr(data: bytes, at: int, end: int) -> str:
-    if not 0 <= at < end:
+def _info_text(info: bytes, at: int, wide: int | None, what: str, problems: list[str], first: int = 28,
+               end: int | None = None) -> str:
+    """A string of LinkInfo's: the UTF-16 one at `wide` where there is one, else the ANSI one at `at`. One that lies
+    outside, or before `first` (in the sizes and offsets, whose bytes are no text), or has no NUL before the end, is
+    said."""
+    start, end = wide or at, len(info) if end is None else min(end, len(info))
+    if not first <= start < end:
+        problems.append(f"LinkInfo's {what} is outside it (offset {start} of {end})" if start >= end else
+                        f"LinkInfo's {what} is given inside a header (offset {start}, before {first})")
         return ""
-    return _wide(data[at:end])
+    raw = bytes(info[start:end])
+    if b"\0" not in raw if not wide else all(raw[i:i + 2] != b"\0\0" for i in range(0, len(raw) - 1, 2)):
+        problems.append(f"LinkInfo's {what} runs past its end")
+    return _wide(raw) if wide else _ansi(raw)
 
 
 def _link_info(data: bytes, at: int, link: Shortcut) -> int:
@@ -237,31 +248,36 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
     base_w = suffix_w = None
     if header_size >= 0x24 and len(info) >= 36:
         base_w, suffix_w = struct.unpack_from("<II", info, 28)
+    said = link.problems
     if flags & 1:
-        if volume_at + 16 <= len(info):
+        if 28 <= volume_at <= len(info) - 16:
             v_size, drive, serial, label_at = struct.unpack_from("<4I", info, volume_at)
             v_end = min(volume_at + v_size, len(info))
             link.drive_type = DRIVE_TYPES.get(drive, f"type {drive}")
             link.volume_serial = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+            label_w = None
             if label_at == 0x14 and volume_at + 20 <= len(info):
-                label_w = struct.unpack_from("<I", info, volume_at + 16)[0]
-                link.volume_label = _wstr(info, volume_at + label_w, v_end)
-            else:
-                link.volume_label = _cstr(info, volume_at + label_at, v_end).decode(CODE_PAGE, "replace")
-        link.local_path = (_wstr(info, base_w, len(info)) if base_w else
-                           _cstr(info, base_at, len(info)).decode(CODE_PAGE, "replace")) or None
-    if flags & 2 and network_at + 20 <= len(info):
+                label_w = volume_at + struct.unpack_from("<I", info, volume_at + 16)[0]
+            link.volume_label = _info_text(info, volume_at + label_at, label_w, "volume label", said,
+                                           volume_at + 16, v_end)
+        else:
+            said.append("LinkInfo's VolumeID is outside it: no drive type, volume serial or label")
+        link.local_path = _info_text(info, base_at, base_w, "local path", said) or None
+    if flags & 2 and not 28 <= network_at <= len(info) - 20:
+        said.append("LinkInfo's network share is outside it")
+    elif flags & 2:
         _n_size, n_flags, name_at, device_at, _provider = struct.unpack_from("<5I", info, network_at)
         name_w = device_w = None
         if name_at > 0x14 and network_at + 28 <= len(info):
-            name_w, device_w = struct.unpack_from("<II", info, network_at + 20)
-        link.network_share = (_wstr(info, network_at + name_w, len(info)) if name_w else
-                              _cstr(info, network_at + name_at, len(info)).decode(CODE_PAGE, "replace")) or None
+            name_w, device_w = (network_at + v if v else None for v in struct.unpack_from("<II", info, network_at + 20))
+        link.network_share = _info_text(info, network_at + name_at, name_w, "network share", said,
+                                        network_at + 20) or None
         if n_flags & 1:
-            link.device = (_wstr(info, network_at + device_w, len(info)) if device_w else
-                           _cstr(info, network_at + device_at, len(info)).decode(CODE_PAGE, "replace")) or None
-    suffix = (_wstr(info, suffix_w, len(info)) if suffix_w else
-              _cstr(info, suffix_at, len(info)).decode(CODE_PAGE, "replace"))
+            link.device = _info_text(info, network_at + device_at, device_w, "device name", said,
+                                     network_at + 20) or None
+    if not flags & 3:
+        said.append("LinkInfo names neither a volume nor a network share")
+    suffix = _info_text(info, suffix_at, suffix_w, "path suffix", said) if flags & 3 else ""
     if link.local_path:
         link.target_path = link.local_path + suffix
     elif link.network_share:
@@ -269,32 +285,74 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
     return size if size >= 28 else len(data) - at
 
 
-def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
-    """The extra data blocks from `at`: only the TrackerDataBlock is decoded."""
+STRING_DATA = ((0x04, "description"), (0x08, "relative_path"), (0x10, "working_dir"), (0x20, "arguments"),
+               (0x40, "icon"))
+
+
+def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int | None:
+    """The string data at `at` (MS-SHLLINK 2.4: a character count, then the characters, for each of the header's flags)
+    into `link`; returns where it ends, None when the file ends in it: that is kept
+    as far as it goes, and said."""
+    width = 2 if flags & 0x80 else 1
+    for flag, attr in STRING_DATA:
+        if not flags & flag:
+            continue
+        name = attr.replace("_", " ")
+        if at + 2 > len(data):
+            link.problems.append(f"the file ends before its {name}")
+            return None
+        chars = struct.unpack_from("<H", data, at)[0]
+        end = at + 2 + chars * width
+        raw = bytes(data[at + 2:end])
+        if end > len(data):
+            link.problems.append(f"the file ends in its {name} ({len(raw) // width} of {chars} characters)")
+        # UTF-16LE whatever its first character is: the format has no byte order mark
+        setattr(link, attr, decode_utf16(raw[:len(raw) & ~1]) if width == 2 else shellitems.ansi(raw))
+        if end > len(data):
+            return None
+        at = end
+    return at
+
+
+def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> None:
+    """The extra data blocks from `at`: the TrackerDataBlock and the EnvironmentVariableDataBlock are decoded."""
     for _ in range(MAX_EXTRA_BLOCKS):
         if at + 4 > len(data):
+            link.problems.append("the file ends before the end mark of its extra data: a block may be missing (the "
+                                 "tracker's machine_id and droid_mac)")
             return
         size = struct.unpack_from("<I", data, at)[0]
-        if size < 4:
-            return     # the terminal block
+        if size < 4:   # the terminal block
+            rest = bytes(data[at + 4:]) if whole else b""
+            if rest.strip(b"\0"):
+                link.problems.append(f"{len(rest)} byte(s) after its end mark (offset {at}), not read")
+            return
         if size < 8 or at + size > len(data):
             link.problems.append(f"an extra data block at offset {at} runs past the end of the file")
             return
         signature = struct.unpack_from("<I", data, at + 4)[0]
-        if signature == TRACKER_SIGNATURE and size >= 0x60:
+        if size < {TRACKER_SIGNATURE: 0x60, ENVIRONMENT_SIGNATURE: 0x314}.get(signature, 0):
+            what = "tracker (machine_id, droid_mac)" if signature == TRACKER_SIGNATURE else "environment variable"
+            link.problems.append(f"its {what} block at offset {at} is too short ({size} bytes); not read")
+        elif signature == TRACKER_SIGNATURE:
             block = data[at + 8:at + size]
             link.machine_id = _ansi(block[8:24]) or None
             volume, file = uuid.UUID(bytes_le=block[24:40]), uuid.UUID(bytes_le=block[40:56])
             link.droid_volume, link.droid_file = str(volume), str(file)
             link.droid_mac = droid_mac(file)
+        elif signature == ENVIRONMENT_SIGNATURE:
+            block = data[at + 8:at + size]                      # 260 ANSI characters, then 260 in UTF-16
+            link.environment_path = _wide(block[260:780]) or _ansi(bytes(block[:260])) or None
+        elif not 0xA0000001 <= signature <= 0xA000000C:         # MS-SHLLINK's
+            link.problems.append(f"an extra data block at offset {at} of no known kind (0x{signature:08X})")
         at += size
+    link.problems.append(f"more than {MAX_EXTRA_BLOCKS} extra data blocks; the rest were not read")
 
 
-def parse_lnk(data: bytes) -> Shortcut:
-    """A shortcut from its bytes (trailing bytes are ignored). Raises ValueError when it is not one; damage after the
-    header is reported in `problems`."""
+def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
+    """A shortcut from its bytes: all of them its own when `whole` (what follows its end is reported), else with
+    whatever follows it. Raises ValueError when it is not one; damage after the header is reported in `problems`."""
     from dissect.shellitem.lnk.c_lnk import c_lnk
-    from dissect.shellitem.lnk.lnk import LnkStringData
 
     data = bytes(data[:MAX_LNK])
     if len(data) < HEADER_SIZE or struct.unpack_from("<I", data, 0)[0] != HEADER_SIZE or data[4:20] != LINK_CLSID:
@@ -313,6 +371,9 @@ def parse_lnk(data: bytes) -> Shortcut:
         items = list(shellitems.parse_shell_item_list(data[at + 2:at + 2 + size]))
         link.id_list_path = shellitems.path_of(items) or None
         link.problems.extend(i.problem for i in items if i.problem)
+        read = sum(len(i.buf) for i in items)
+        if len(items) < shellitems.MAX_ITEMS and data[at + 2 + read:at + 2 + size].strip(b"\0"):
+            link.problems.append(f"its shell items end at {read} of the list's {size} bytes, and more follows")
         if at + 2 + size > len(data):
             link.problems.append("the file ends in its LinkTargetIDList")
             return link
@@ -320,24 +381,43 @@ def parse_lnk(data: bytes) -> Shortcut:
     if flags & 0x2:     # LinkInfo
         at += _link_info(data, at, link)
     if flags & 0x7C:    # string data (description, relative path, working folder, arguments, icon)
-        fh = io.BytesIO(data)
-        fh.seek(at)
-        try:
-            strings = LnkStringData(fh, header.link_flags).string_data
-            at = fh.tell()
-        except Exception as exc:
-            link.problems.append(f"its string data could not be read ({type(exc).__name__})")
-            strings, at = {}, len(data)
-        for key, attr in (("name_string", "description"), ("relative_path", "relative_path"),
-                          ("working_dir", "working_dir"), ("command_line_arguments", "arguments"),
-                          ("icon_location", "icon")):
-            if key in strings:
-                text = strings[key].string
-                setattr(link, attr, text.decode(CODE_PAGE, "replace") if isinstance(text, bytes) else text)
-    _extra_data(data, at, link)
+        at = _string_data(data, at, flags, link)
+    if at is not None:
+        _extra_data(data, at, link, whole)
     if link.target_path is None:
         link.target_path = link.id_list_path
+    named = link.environment_path
+    if named and link.target_path is None:
+        link.target_path = named
+        if not flags & 0x200:
+            link.problems.append("its target is its environment variable block's; the header's flag for that block is "
+                                 "not set")
+    elif named and not any(_same_target(named, path) for path in (link.target_path, link.id_list_path) if path):
+        link.problems.append(f"its environment variable block names another target: {named}"
+                             + ("" if flags & 0x200 else " (the header's flag for that block is not set)"))
     return link
+
+
+def _same_target(named: str, path: str) -> bool:
+    """Whether a path that may hold environment variables (%windir%\\notepad.exe) can be `path`: the machine's values
+    are not in the shortcut, so what stands around the variables is compared, without case. `path` can be the shell
+    items', which starts above the drive (My Computer\\C:\\...)."""
+    path = path.lower()
+    first, *others = re.split("%[^%]+%", named.lower())
+    if ":" in first and not path.startswith(first):
+        path = path[path.find("\\" + first) + 1:]
+    if not others:
+        return path == first
+    if not path.startswith(first):
+        return False
+    at = len(first)
+    for part in others[:-1]:
+        found = path.find(part, at)
+        if found < 0:
+            return False
+        at = found + len(part)
+    last = others[-1]           # one with no backslash is the end of a file's name, which could be many files'
+    return not last or "\\" in last and path.endswith(last) and len(path) - len(last) >= at
 
 
 # -- jump lists ----------------------------------------------------------------------------------------------------
@@ -354,6 +434,21 @@ class DestEntry:
     droid_file: str | None
 
 
+def _store_end(data: bytes, at: int) -> int | None:
+    """Where the serialized property store at `at` ends: storages, each its size and "1SPS", then a size of 0
+    (MS-PROPSTORE 2.1). None where that cannot be followed."""
+    for _ in range(shellitems.MAX_STORES):
+        if at + 4 > len(data):
+            return None
+        size = struct.unpack_from("<I", data, at)[0]
+        if size == 0:
+            return at + 4
+        if size < 24 or data[at + 4:at + 8] != b"1SPS":
+            return None
+        at += size
+    return None
+
+
 def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[DestEntry]]:
     """(format version, entries) of a DestList stream. Damage goes in `problems`; never raises."""
     if len(data) < 32:
@@ -361,12 +456,13 @@ def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[D
             problems.append(f"DestList: {len(data)} bytes, too short for its header")
         return None, []
     version, count = struct.unpack_from("<2I", data, 0)
-    if version not in (1, 2, 3, 4):
+    if version not in DESTLIST_VERSIONS:
         problems.append(f"DestList: unknown format version {version}; entries read as version "
                         f"{1 if version < 1 else 3}")
     modern = version >= 2
     fixed = 130 if modern else 114
     entries, at = [], 32
+    stores = 0
     while at + fixed <= len(data):
         netbios = _ansi(data[at + 72:at + 88]) or None
         number = struct.unpack_from("<I", data, at + 88)[0]
@@ -379,12 +475,36 @@ def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[D
             problems.append(f"DestList entry {number} (offset {at}): its path of {chars} characters runs past the "
                             f"stream; the stream ends there")
             break
-        path = data[at + fixed:end].decode("utf-16-le", "replace")
+        path = decode_utf16(data[at + fixed:end])
         entries.append(DestEntry(number, len(entries), netbios, filetime_ns(filetime), pin if pin >= 0 else None,
                                  access, path, str(uuid.UUID(bytes_le=data[at + 24:at + 40]))))
-        at = end + (4 if modern else 0)
+        at = end
+        if modern and end + 4 <= len(data):
+            at = end + 4
+            extra = struct.unpack_from("<I", data, end)[0]
+            store_end = _store_end(data, at) if extra else at
+            if store_end == at + extra:
+                stores += extra > 4                     # 4: a store with nothing in it
+                at = store_end
+            elif data[at + 4:at + 8] != b"1SPS":
+                problems.append(f"DestList entry {number}: the 4 bytes after its path ({extra}) are not the size of a "
+                                f"property store; the next entry is read right after them")
+            elif store_end is not None:
+                problems.append(f"DestList entry {number}: its property store ends after {store_end - at} bytes, not the "
+                                f"{extra} its size says; the next entry is read from that end")
+                at = store_end
+            elif at + extra > len(data):
+                problems.append(f"DestList entry {number}: its property store of {extra} bytes runs past the stream; "
+                                f"the stream ends there")
+                at = len(data)
+            else:
+                problems.append(f"DestList entry {number}: its property store is damaged; the next entry is read after "
+                                f"the {extra} bytes its size says")
+                at += extra
     if at < len(data) and len(data) - at >= 4 and data[at:].strip(b"\0"):
         problems.append(f"DestList: {len(data) - at} byte(s) after the last whole entry")
+    if stores:
+        problems.append(f"DestList: the property stores of {stores} entries are not decoded")
     if count != len(entries):
         problems.append(f"DestList: its header counts {count} entries; {len(entries)} were read")
     return version, entries
@@ -415,11 +535,13 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
     if header._uSectorShift not in (9, 12) or header._csectFat * (1 << header._uSectorShift) > len(data) * 128:
         raise ValueError("its OLE header is damaged (sector size or FAT size)")
     try:
-        ole = _bounded_ole(io.BytesIO(data), len(data))
+        ole = _bounded_ole(BytesIO(data), len(data))
     except Exception as exc:
         raise ValueError(f"its OLE structure cannot be read ({type(exc).__name__})") from None
     streams, seen = {}, set()
     budget = 4 * len(data)       # bytes read from all streams together: a stream chain cannot amplify the file
+    if int(ole.root.entry._mse) != 5:
+        problems.append("its OLE root entry is damaged: its streams may be missing")
     stack = [ole.root.entry._sidChild]
     while stack and len(seen) < MAX_STREAMS:
         sid = stack.pop()
@@ -431,23 +553,29 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
         except Exception:
             problems.append(f"OLE directory entry {sid} cannot be read")
             continue
+        name = escape_lone_surrogates(entry.name)
         stack.extend((entry.entry._sidLeftSib, entry.entry._sidRightSib))
         if entry.is_storage:
             stack.append(entry.entry._sidChild)
         if not entry.is_stream:
+            if not entry.is_storage:
+                problems.append(f"OLE directory entry {sid} is damaged (type {int(entry.entry._mse)}, neither a stream nor "
+                                f"a folder of them): a stream, and those after it, may be missing")
             continue
         if entry.size > len(data):
-            problems.append(f"stream {entry.name!r}: its size ({entry.size}) is larger than the file; not read")
+            problems.append(f"stream {name!r}: its size ({entry.size}) is larger than the file; not read")
             continue
         if entry.size > budget:
-            problems.append(f"stream {entry.name!r} and the rest not read: the streams together would be more "
+            problems.append(f"stream {name!r} and the rest not read: the streams together would be more "
                             f"than four times the file (a sector chain read over and over)")
             break
         budget -= entry.size
         try:
-            streams[entry.name] = entry.open().read(entry.size)
+            streams[name] = entry.open().read(entry.size)
+            if len(streams[name]) < entry.size:
+                problems.append(f"stream {name!r}: {len(streams[name])} of its {entry.size} bytes could be read")
         except Exception as exc:
-            problems.append(f"stream {entry.name!r} cannot be read ({type(exc).__name__})")
+            problems.append(f"stream {name!r} cannot be read ({type(exc).__name__})")
     if stack:
         problems.append(f"more than {MAX_STREAMS} OLE directory entries; the rest were not read")
     return streams
@@ -467,6 +595,9 @@ def read_automatic(data: bytes, problems: list[str]) -> tuple[int | None, list[J
     its stream; then any stream no entry names."""
     streams = ole_streams(data, problems)
     version, entries = parse_destlist(streams.pop("DestList", b""), problems)
+    store = streams.pop("DestListPropertyStore", b"")           # beside DestList from version 6 on
+    if store.strip(b"\0"):
+        problems.append(f"its DestListPropertyStore stream ({len(store)} bytes) is not decoded")
     items, used = [], set()
     for dest in entries:
         name = f"{dest.entry:x}"
@@ -490,15 +621,43 @@ def read_automatic(data: bytes, problems: list[str]) -> tuple[int | None, list[J
     return version, items
 
 
-# customDestinations-ms: lifted from dissect.target's CustomDestinationFile (see the module docstring). Its header is
-# version, two unknowns and a value type; then (value type 0) a category name, or the entry count.
+# customDestinations-ms: lifted from dissect.target's CustomDestinationFile (see the module docstring). Its header is the
+# version, the number of categories and a zero; then each category: its type; for a custom one (0) its name; for that and
+# the application's tasks (2) the count of its shortcuts, for a known one (1: frequent or recent) which it is; the
+# shortcuts, each after its CLSID; and the footer. So in 86 lists Windows 11 wrote (2026-12-23), each count right.
 CUSTOM_VERSIONS = (2,)
 CUSTOM_FOOTER = 0xBABFFBAB
 
 
+def _custom_count(data: bytes) -> int | None:
+    """How many shortcuts the categories of a customDestinations-ms count; None when they cannot be followed to the
+    file's end."""
+    footer, at, total = struct.pack("<I", CUSTOM_FOOTER), 12, 0
+    try:
+        for _ in range(struct.unpack_from("<I", data, 4)[0]):
+            (kind,), count = struct.unpack_from("<I", data, at), 0
+            at += 4
+            if kind == 0:
+                at += 2 + 2 * struct.unpack_from("<H", data, at)[0]
+            if kind in (0, 2):
+                (count,) = struct.unpack_from("<I", data, at)
+            elif kind != 1:
+                return None
+            total += count
+            at = data.find(footer, at + 4) + 4
+            if at < 4:
+                return None
+    except struct.error:
+        return None
+    return total if at == len(data) else None
+
+
 def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
     """The shortcuts in a customDestinations-ms. As upstream, every shell link CLSID in the file starts a candidate
-    (the header's counts are not always right); candidates that are not shortcuts are skipped."""
+    (so a damaged list's are found too); candidates that are not shortcuts are skipped, and a total that is not what
+    the list counts is reported."""
+    if bytes(data) == struct.pack("<3i", 2, 0, 0):
+        return []                                   # a list with no category, as Windows writes an empty one
     if len(data) < 20:
         raise ValueError("too short for a customDestinations-ms header")
     version, _, _, value_type = struct.unpack_from("<4i", data, 0)
@@ -520,7 +679,7 @@ def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
             at += 16
             continue
         try:
-            link = parse_lnk(view[at + 16:at + 16 + MAX_LNK])
+            link = parse_lnk(view[at + 16:at + 16 + MAX_LNK], whole=False)
         except ValueError:
             at += 16
             continue
@@ -528,6 +687,12 @@ def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
         at += 16
     if tried >= MAX_SHORTCUTS and data.find(LINK_CLSID, at) >= 0:
         problems.append(f"more than {MAX_SHORTCUTS} shortcut markers; the rest were not read")
+    count = _custom_count(data)
+    if count is None:
+        problems.append(f"its categories cannot be followed to the file's end (damaged or cut short); {len(items)} "
+                        f"shortcut(s) were found")
+    elif count != len(items):
+        problems.append(f"its categories count {count} shortcut(s); {len(items)} were read")
     return items
 
 

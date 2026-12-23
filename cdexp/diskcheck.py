@@ -37,7 +37,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import private
+from . import bounded, gptcheck, private
 
 SECTOR = 512
 SCAN = 1 << 20
@@ -50,18 +50,77 @@ class Region:
     kind: str           # what explains it, or "unexplained"
     nonzero: int = 0
     head: bytes = b""
+    fill: "FillTally | None" = None     # a fill region's sectors by their repeated unit
+
+
+MAX_FILL_UNITS = 16     # units of a fill region counted apart; sectors of further ones are counted together
+MAX_FILL_RUNS = 16      # runs of same-unit sectors listed; all are counted
+
+
+class FillTally:
+    """A fill region's sectors by the unit each repeats, and the runs of same-unit sectors in order: a region filled
+    in turn (rm#2: cc 33 and c3) holds more patterns than its first sector shows. Bounded: a disk decides how many
+    units and runs there are."""
+
+    def __init__(self):
+        self.units: dict = {}           # unit -> [sectors, first offset]
+        self.kept = bounded.Distinct(MAX_FILL_UNITS)    # which units are counted apart
+        self.other = 0                  # sectors of units past MAX_FILL_UNITS
+        self.runs = bounded.Capped(MAX_FILL_RUNS)       # [offset, sectors, unit]
+        self.total_runs = 0
+        self.last = None                # the last run, listed or not: what the next sector may join
+
+    def add(self, offset: int, sectors: int, unit: bytes) -> None:
+        if self.kept.add(unit):
+            self.units.setdefault(unit, [0, offset])[0] += sectors
+        else:
+            self.other += sectors
+        last = self.last
+        if last is not None and last[2] == unit and last[0] + last[1] * SECTOR == offset:
+            last[1] += sectors
+            return
+        self.last = [offset, sectors, unit]
+        self.total_runs += 1
+        self.runs.add(self.last)
+
+    def join(self, other: "FillTally") -> None:
+        """Add the tally of the region that follows this one. Its runs past its cap are counted, not listed again."""
+        for offset, sectors, unit in other.runs:
+            self.add(offset, sectors, unit)
+        listed = {unit: 0 for unit in other.units}
+        for _offset, sectors, unit in other.runs:
+            if unit in listed:
+                listed[unit] += sectors
+        for unit, (sectors, first) in other.units.items():
+            rest = sectors - listed[unit]
+            if rest and self.kept.add(unit):
+                self.units.setdefault(unit, [0, first])[0] += rest
+            else:
+                self.other += rest
+        self.other += other.other
+        if other.total_runs > len(other.runs):
+            self.total_runs += other.total_runs - len(other.runs)
+            self.last = other.last
+
+    def said(self) -> dict:
+        return {"by_sector": [{"unit": unit.hex(" "), "sectors": n, "first_offset": first,
+                               "same_bytes_as": _gutmann(unit)} for unit, (n, first) in self.units.items()],
+                "other_units_sectors": self.other,
+                "runs": [{"offset": offset, "sectors": n, "unit": unit.hex(" ")} for offset, n, unit in self.runs],
+                "runs_total": self.total_runs}
 
 
 def _partitions(disk) -> list[tuple[int, int, str]]:
     from .disk import volumes
 
     return sorted((v.offset, v.offset + v.size, v.label) for v in volumes(disk, detect=False)
-                  if v.offset is not None and v.size)
+                  if v.offset is not None and v.size and not v.aside)
 
 
 def _outside(size: int, partitions: list[tuple[int, int, str]]) -> list[tuple[int, int]]:
     gaps, position = [], 0
     for start, end, _ in partitions:
+        start = min(start, size)
         if start > position:
             gaps.append((position, start))
         position = max(position, end)
@@ -113,6 +172,8 @@ def _written(disk, gaps: list[tuple[int, int]], allocated=None) -> list[tuple[in
 
 
 def _read(disk, start: int, end: int) -> bytes:
+    if start >= disk.size:      # a table can put a partition at any 64-bit LBA, which no file can seek to
+        return b""
     disk.seek(start)
     return disk.read(end - start)
 
@@ -127,14 +188,16 @@ def survey(disk) -> dict:
             footer = SECTOR
     partitions = _partitions(disk)
     first = partitions[0][0] if partitions else size - footer
-    gpt = _read(disk, SECTOR, 2 * SECTOR)[:8] == b"EFI PART"
+    copies = gptcheck.check(disk, usable=size - footer)
+    gpt = (copies.primary or copies.backup) is not None and copies.sector0 != "mbr"
     known: list[tuple[int, int, str]] = [(0, SECTOR, "MBR (protective MBR on a GPT disk)" if gpt else "MBR")]
     if footer:
         known.append((size - footer, size, "VHD footer"))
+    front = SECTOR
     if gpt:
-        known.append((SECTOR, 34 * SECTOR, "GPT header and partition entries"))
-        known.append((size - footer - 33 * SECTOR, size - footer, "backup GPT entries and header"))
-    gap = (34 * SECTOR if gpt else SECTOR, first)  # the boot loader area: only GRUB is expected there
+        known += gptcheck.areas(disk, copies, size - footer)
+        front += gptcheck.USUAL_ENTRIES + (copies.primary or copies.backup).sector
+    gap = (front, first)  # the boot loader area: only GRUB is expected there
     for start, end, label in partitions:
         boot = _read(disk, start, start + SECTOR)
         if boot[3:11] == b"NTFS    ":
@@ -243,8 +306,12 @@ def boot_sector(sector: bytes) -> dict | None:
         if not 9 <= shift <= 12 or not volume or fat_offset < 24 or fat_offset + fat_length > volume:
             return None
         bps = 1 << shift
+        layout = None
+        if sector[109] <= 25 - shift:          # exFAT's clusters are at most 32 MiB
+            layout = {"cluster_size": bps << sector[109], "fats": (fat_offset * bps, (fat_offset + fat_length) * bps),
+                      "data": _heap * bps, "clusters": clusters}
         return {"fs": "exFAT", "bps": bps, "size": volume * bps, "hidden": struct.unpack_from("<Q", sector, 64)[0],
-                "clusters": clusters, "backup": 12,
+                "clusters": clusters, "backup": 12, "layout": layout,
                 "parts": [(1, 11, "boot"), (12, 12, "backup-exfat"), (fat_offset, fat_length, "fat")]}
     bps, spc, reserved, fats, root, total16, media, fat16 = struct.unpack_from("<HBHBHHBH", sector, 11)
     if bps not in (512, 1024, 2048, 4096):
@@ -280,8 +347,11 @@ def boot_sector(sector: bytes) -> dict | None:
     else:
         parts.append((reserved + fats * fat_size, root_sectors, "root"))
     label_at = 71 if kind == "FAT32" else 43
+    fat_end = reserved + fats * fat_size
+    layout = {"cluster_size": spc * bps, "fats": (reserved * bps, fat_end * bps),
+              "data": (fat_end + root_sectors) * bps, "clusters": clusters}
     return {"fs": kind, "bps": bps, "size": total * bps, "hidden": hidden, "parts": parts, "backup": backup,
-            "clusters": clusters, "fat_size": fat_size * bps,
+            "layout": layout, "clusters": clusters, "fat_size": fat_size * bps,
             "label": sector[label_at:label_at + 11].decode("latin-1").strip()}
 
 
@@ -396,7 +466,8 @@ class Boots:
                 self.placed.append((main + first * bps, main + (first + count) * bps, part, info, main))
         self.found.append({"offset": main, "size": info["size"], "fs": info["fs"],
                            "volume": f"at:{main}:{info['size']}", "overlaps": over, "later": later,
-                           "boot_sector_found": "backup only" if main != offset else "yes"})
+                           "boot_sector_found": "backup only" if main != offset else "yes",
+                           "layout": info.get("layout")})
         return kind
 
 
@@ -430,6 +501,36 @@ def later_text(later: list[dict]) -> str:
     return "; ".join(proven)
 
 
+def place(start: int, end: int, found: list[dict]) -> str | None:
+    """Where the disk's bytes [start, end) lie in each FAT or exFAT file system found outside the partition table, by
+    its boot sector's fields: which of its areas and clusters. None where none holds any of them."""
+    said = []
+    for fs in found:
+        layout, base = fs.get("layout"), fs["offset"]
+        lo, hi = max(start - base, 0), min(end - base, fs["size"])
+        if not layout or lo >= hi:
+            continue
+        cluster = layout["cluster_size"]
+        fat_start, fat_end = layout["fats"]
+        data = layout["data"]
+        data_end = data + layout["clusters"] * cluster
+        areas = [name for name, a, b in (("its reserved sectors", 0, fat_start), ("its FATs", fat_start, fat_end),
+                                         ("the space before its cluster heap" if fs["fs"] == "exFAT" else
+                                          "its root directory", fat_end, data))
+                 if lo < b and a < hi]
+        if lo < data_end and data < hi:
+            first, last = (max(lo, data) - data) // cluster + 2, (min(hi, data_end) - data - 1) // cluster + 2
+            areas.append(f"its cluster {first}" if first == last else f"its clusters {first} to {last}")
+        if hi > data_end:
+            areas.append("the space past its last cluster")
+        proven = any(item["earlier"] for item in fs.get("later") or ())
+        past = (end - base) - hi
+        said.append(f"{'the earlier' if proven else 'the unlisted'} {fs['fs']} file system at {base}, its bytes {lo} "
+                    f"to {hi - 1} (-v {fs['volume']}): {', '.join(areas)}"
+                    + (f"; the last {past} bytes of the region are past its end" if past > 0 else ""))
+    return "; in ".join(said) or None
+
+
 def unexplained_kind(kind: str) -> bool:
     """Whether a region is unexplained: nothing names it, or only its shape does (a fill)."""
     return kind == "unexplained" or kind.startswith("unexplained: ")
@@ -440,6 +541,19 @@ def unexplained_kind(kind: str) -> bool:
 GUTMANN_BYTES = {n * 0x11: f"pass {10 + n} (0x{n * 0x11:02X})" for n in range(16)}
 GUTMANN_BYTES[0x55] = "pass 5 or 15 (0x55)"
 GUTMANN_BYTES[0xAA] = "pass 6 or 20 (0xAA)"
+
+
+def _gutmann(unit: bytes) -> str | None:
+    return f"Gutmann's method, {GUTMANN_BYTES[unit[0]]}" if len(unit) == 1 and unit[0] in GUTMANN_BYTES else None
+
+
+def _fill_unit(sector: bytes) -> bytes | None:
+    """The shortest unit (1, 2, 4, 8 or 16 bytes) a whole sector repeats at least twice, or None. Twice as
+    fill_pattern asks too: an image's last sector can be a byte long, which repeats nothing."""
+    for period in (1, 2, 4, 8, 16):
+        if len(sector) >= 2 * period and sector == sector[:period] * (len(sector) // period):
+            return sector[:period]
+    return None
 
 
 def fill_pattern(head: bytes) -> dict | None:
@@ -461,13 +575,12 @@ def _fill(sector: bytes) -> str | None:
     """A sector of one short pattern repeated (1 to 16 bytes): what a fill or wipe tool writes, said of the region.
     It stays unexplained (flagged, counted, extracted): a pattern of up to 16 bytes per sector can still carry data,
     so the name describes its shape and never clears it. Erased flash reads as FF."""
-    for period in (1, 2, 4, 8, 16):
-        if sector == sector[:period] * (len(sector) // period):
-            if not sector.strip(b"\xff"):
-                return "unexplained: FF bytes repeated (erased flash, or a wipe)"
-            # One name for every pattern, so a run of sectors filled in turn (rm#2: cc 33 and c3) is one region
-            return "unexplained: each sector one short byte pattern repeated (a fill or wipe tool's, likely)"
-    return None
+    if _fill_unit(sector) is None:
+        return None
+    if not sector.strip(b"\xff"):
+        return "unexplained: FF bytes repeated (erased flash, or a wipe)"
+    # One name for every pattern, so a run of sectors filled in turn (rm#2: cc 33 and c3) is one region
+    return "unexplained: each sector one short byte pattern repeated (a fill or wipe tool's, likely)"
 
 
 def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict,
@@ -486,7 +599,7 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
         for i in range(0, len(data), SECTOR):
             offset = position + i
             sector = data[i:i + SECTOR]
-            kind = None
+            kind, tally = None, None
             if offset < span_end:
                 kind = span_kind
             elif not any(sector):
@@ -528,8 +641,10 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
                 kind = named
             elif (fill := _fill(sector)) is not None:
                 kind = fill
+                tally = FillTally()
+                tally.add(offset, 1, _fill_unit(sector))
             _append(out, Region(offset, offset + len(sector), kind or "unexplained",
-                                len(sector) - sector.count(0), sector[:32]))
+                                len(sector) - sector.count(0), sector[:32], tally))
         position += len(data)
     return out
 
@@ -558,7 +673,9 @@ def _region(disk, start: int, end: int, kind: str) -> Region:
 def _append(out: list[Region], r: Region) -> None:
     if out and out[-1].kind == r.kind and out[-1].end == r.start:
         last = out[-1]
-        out[-1] = Region(last.start, r.end, r.kind, last.nonzero + r.nonzero, last.head or r.head)
+        if last.fill is not None and r.fill is not None:
+            last.fill.join(r.fill)
+        out[-1] = Region(last.start, r.end, r.kind, last.nonzero + r.nonzero, last.head or r.head, last.fill or r.fill)
     else:
         out.append(r)
 

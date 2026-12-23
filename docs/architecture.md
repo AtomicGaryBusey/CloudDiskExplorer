@@ -135,7 +135,7 @@ module's docstring says more):
 | Group | Modules |
 |---|---|
 | Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
-| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
+| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `partsaid.py` (what a partition table names beyond that, and what is odd in it), `disklabel.py` (BSD and Sun disk labels), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
 | Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`; `check-image` is `ops.run_check_image`), `logfile.py` (the `$LogFile`, for `logfile` and `check-times`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `dedup.py` (Data Deduplication), `journal.py` (the change journal; rules in `rules/`) |
 | Cloud evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names; the checks and the custody record that `aws preserve` and `gcp preserve` reuse) |
 | Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
@@ -277,6 +277,15 @@ the usable size is the footer's current size; otherwise the whole file.
   makes dissect visit each EBR once (at most 256) and refuse a GPT entry array that is not 128 x 2^n bytes
   per entry, at most 4 MiB in all. When dissect cannot read the table, `_mbr_fallback` lists the MBR's own
   entries (each EBR read once) and the reason goes into each volume's description.
+- `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from
+  the backup at the end of the disk when that passes all its checks; the first partition's description says so, and
+  names any entry only the damaged primary has. With nothing in sector 0 a whole GPT is still used, unless the whole
+  disk holds a file system, an encrypted volume or a pool (then volume `0` says that a GPT is there).
+- `partsaid.complete` adds, after those, what the table names and the list lacks (from `parttable.walk` and the GPT's
+  entries): the numbers of the volumes listed before never change. It moves a BSD slice's partitions to where they are
+  on the disk (`disklabel.shift` tells whether the label counts from the slice or the disk), and says what is odd about
+  each. A volume with `aside` set (unused by its type, or a slice around its partitions) is not taken by `check-disk` for
+  a partition in use, nor by `auto` while another holds a file system.
 - If there is no partition table, one volume `0` covers the whole disk.
 - Inside each partition, `_lvm_volumes` tries `dissect.volume.lvm.LVM2`. Each logical volume is
   labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single

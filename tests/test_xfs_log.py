@@ -758,3 +758,44 @@ def test_a_log_volume_is_another_even_where_neither_has_an_offset(images, tmp_pa
     assert rows
     with pytest.raises(SystemExit, match="that is this volume"):
         _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="0")
+
+
+def test_headers_that_claim_more_than_is_theirs_cost_what_is_there():
+    """Every block of a log can claim to be a record of 256 KiB: each was read and checksummed whole before it was
+    found overwritten, 521 MB for a 1 MB log. A record is read no further than the next one's header."""
+    count, reads = 400, []
+    raw = bytearray()
+    for block in range(count):
+        head = bytearray(512)
+        struct.pack_into(">IIII", head, 0, L.REC_MAGIC, 1, 2, 256 << 10)
+        struct.pack_into(">QQ", head, 16, 1 << 32 | block, 0)
+        struct.pack_into("<I", head, 32, 1)
+        struct.pack_into(">i", head, 40, 1)
+        head[304:320] = UUID
+        struct.pack_into(">i", head, 320, 256 << 10)
+        raw += head
+
+    def read(offset, length):
+        reads.append(length)
+        return bytes(raw[offset:offset + length])
+
+    log = L.Log(read, len(raw), UUID, [])
+    recs = list(log.records())
+    assert len(recs) == count
+    reads.clear()
+    assert all(log.load(rec) == b"" and rec.state == "partly overwritten" for rec in recs)
+    assert sum(reads) <= 8 * len(raw)
+    # with the header's own magic as the cycle every header would be a stamp too: XFS never uses that number
+    for block in range(count):
+        struct.pack_into(">I", raw, block * 512 + 4, L.REC_MAGIC)
+        struct.pack_into(">Q", raw, block * 512 + 16, L.REC_MAGIC << 32 | block)
+    assert list(log.records()) == []
+
+
+def test_a_record_past_the_end_of_what_is_read_does_not_stop_the_log():
+    regions = [_trans_header()] + _inode(202, 0o100644, 1, 10, [(0, 13, 1)])
+    raw = bytes(2 * 512) + _record(1, 2, _ops(7, regions + [struct.pack("<HH", 0x9999, 1) + bytes(6000)]))
+    notes = []
+    log = L.Log(lambda offset, length: raw[offset:min(offset + length, 8 * 512)], len(raw), UUID, notes)
+    rec = next(log.records())
+    assert log.load(rec) == b"" and rec.state == "cut short" and "not all there" in notes[0]

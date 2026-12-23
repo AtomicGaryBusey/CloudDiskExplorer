@@ -100,7 +100,8 @@ interface Props {
   reloadKey: number;
   onLoadDisk: (name: string, force?: boolean) => void;
   onReloadDisks: () => void;
-  onOpenDisk: (name: string) => void;
+  /** `stay`: the click was on the item's chevron, which opens the branch: a narrow window keeps the tree shown. */
+  onOpenDisk: (name: string, stay?: boolean) => void;
   onOpenFolder: (disk: string, volume: string, path: string, newTab?: boolean) => void;
   onBuildIndex: (disk: string, volume: string) => void;
   onUnlock: (disk: string, volume: VolumeInfo) => void;
@@ -733,7 +734,9 @@ export function ExplorerTree(props: Props) {
       >
         <TreeItemLayout
           iconBefore={icon ?? <HardDrive20Regular />}
-          onClick={() => props.onOpenDisk(d.name)}
+          onClick={(e: React.MouseEvent) =>
+            props.onOpenDisk(d.name, !!(e.target as Element).closest(".fui-TreeItemLayout__expandIcon"))
+          }
           onContextMenu={openMenu(id)}
           actions={
             <ItemMenu id={id}>

@@ -123,6 +123,7 @@ Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes,
 | [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
 | [`ext-deleted`](#ext-deleted) | ext2/3/4: deleted inodes from every inode table, with the names and earlier extents the journal still holds | yes |
 | [`ext-journal`](#ext-journal) | ext3/4: the jbd2 journal's transactions and the blocks each logged, with inode changes and directory entries | yes |
+| [`systemd-journal`](#systemd-journal) | Linux: the entries of systemd's journal files, with those no list in the file leads to | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
@@ -202,13 +203,19 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
     `auto`). See [A file inside another source](#a-file-inside-another-source).
 11. `parts:FIRST+SECOND[+...]`: a split archive or image, its parts in order, each a `DISK` argument. Rarely
     needed: a set is found from its first part (see [Split sets](#split-sets)).
+12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
+    to look at the container itself, or at a disk that only looks like one.
 
 #### VHD and VHDX
 
-A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so) is opened as the disk
-inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
+A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
+start where the end was cut off and the header and block table it leads to are whole, which `info` says) is opened as the disk inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
 written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
 the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
+
+The footer and a DMG's trailer are the last 512 bytes of their file, so a disk whose last file is a VHD or a DMG can
+end with one too. When what it places is not there and the disk starts with partitions or a volume of its own, the disk
+is read as it is, and the `image` line of `info` names the file at its end.
 
 A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only what changed; the rest comes from
 its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
@@ -272,8 +279,9 @@ one.
 
 | Label | Meaning |
 |---|---|
-| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. |
-| `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
+| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
+| `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
@@ -283,7 +291,32 @@ one.
 | `LABEL:md:N`, `LABEL:md:lvm:VG/LV` | A partition or an LVM volume inside that array. |
 | `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). |
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
+| `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
+
+### Odd partition tables
+
+Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
+A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
+list comes after the others: the partitions of a second extended partition, a BSD slice itself (the volumes before it
+are its own partitions), and an entry that says it is unused but still gives a place. Where the table could not be
+followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
+volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
+
+The description says what is odd about one:
+
+| It says | What it means |
+|---|---|
+| `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
+| `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
+| `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
+| `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |
+| `an entry of type 0 ...`, `its type is all zeros ...` | The table marks the entry unused. `check-disk` still reports what is written there |
+| `its entry starts at LBA 0 ...` | No partition can start where the table is; the volume is what the entry says |
+| `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
+| `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
+| `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
+| `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
@@ -464,9 +497,19 @@ decimal without leading zeros (a partition at sector 63 is `at:32256`), so one p
 index. Every command that takes `-v` accepts it, including `@vssN` after it; the index is built on first use, as for
 any volume. Find the offset with [`read`](#read) (a boot sector, a superblock) or another tool.
 
+An APFS container or a ZFS pool at an offset holds volumes of its own, as one in a partition does:
+`cdexp info DISK -v at:OFFSET` lists them below the disk's, each with its label (`at:1048576:apfs1`,
+`at:1048576:zfs68`), its file system and whether it is locked, and that label is what `-v` takes. `at:OFFSET` alone is
+the container: a command that needs a file system names the volumes in it. One whose checksums fail or that cannot be
+listed says so, with the reason, and so does an APFS container longer than the room it has there.
+
 A label that does not fit the disk, or a place where no file system is recognized, is refused with the reason. An
-encrypted volume (BitLocker or LUKS) found this way is unlocked like a partition: `cdexp unlock DISK -v at:OFFSET`
-with its key (and the API's volume `unlock` route with `at:OFFSET` as the label); the key is saved under that label.
+encrypted volume found this way is unlocked like a partition's: `cdexp unlock DISK -v at:OFFSET` with a BitLocker or
+LUKS volume's key, and `cdexp unlock DISK -v at:OFFSET:apfsN` or `at:OFFSET:zfsID` with an APFS volume's password or
+a ZFS dataset's passphrase or key file (and the API's volume `unlock` route with the same label). The key is saved
+under that label and opens that volume only: not one at another offset, nor the same place given with a `SIZE`.
+Checked on an encrypted APFS container macOS made and two encrypted OpenZFS pools, written at offsets no partition
+table lists: every file identical, and each analysis the same as on the listed volume.
 
 #### Storage Spaces
 
@@ -638,6 +681,13 @@ A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) 
 the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
 CRC counts, since self-extractor programs often contain the signature themselves. `check-archive` reads every
 member and checks it against the archive's CRC-32s and checksums ([check-archive](#check-archive)).
+
+A ZIP is found from its end, so a file near the end of a disk with no partition table looks like a self-extracting
+one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
+RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
+without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
+never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. On a disk with partitions or optical
+trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
 solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:
@@ -919,6 +969,9 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 | `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
 | `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
 
+A local set with a part missing in the middle (`X.003` gone, `X.004` there) is read up to the gap, and `info`'s
+`image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone nothing can tell.
+
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
 are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
 volumes end to end, as libarchive reads sets) or 7-Zip. A cabinet set is found from its first cabinet by the
@@ -1071,7 +1124,8 @@ On every file system:
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
 An index is reused only if it was completed, has the current schema version (21, the `schema` that `cdexp index` prints) and was built for this
-volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. To force a rebuild, run [`cdexp index`](#index).
+volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
+another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
@@ -1365,8 +1419,11 @@ source (a SAS file, an access grant, a reader VM and its token): `azure close NA
 Show the disk layout.
 
 ```
-cdexp info DISK
+cdexp info [-v at:OFFSET[:SIZE]] DISK
 ```
+
+`-v`/`--volume` adds a place the partition table does not list, with the volumes of an APFS container or a ZFS pool
+there (repeatable; see [A file system at an offset](#a-file-system-at-an-offset)).
 
 Example output (stdout):
 
@@ -2136,7 +2193,7 @@ zone (as [timezone](#timezone) reads it), each kernel installed (`/boot/vmlinuz-
 time is the local clock without a year), and `install_clues`: the created and modified times of `/lost+found` (made
 with the file system), `/var/log/installer`, `/etc/machine-id` (the first boot) and `/root/anaconda-ks.cfg`, each a
 file's own time, which whoever controls the system can set. A journald-only system keeps its boots in
-`/var/log/journal`, not read here: a note says so. `cdexp packages` lists the packages. Feature `linux-system`.
+`/var/log/journal`: a note says so, and [`systemd-journal`](#systemd-journal) reads it. `cdexp packages` lists the packages. Feature `linux-system`.
 
 ### reg
 
@@ -2583,6 +2640,14 @@ subsystem, category, pid, uid, level, activity and signpost fields; times within
   ...); a value no decoder covers is shown as its number, not a guessed name.
 - State dumps of a library's own structures (location's) are listed as not decoded.
 - A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
+
+**A damaged or cut log** gives every event that can still be read, and a note says where the damage is. A log cut short
+gives the events up to the cut (an event cut in the middle says `<cut short in the file>`). Past a damaged place reading
+goes on at the next chunk, found by its tag, and the note says so. A catalog names the processes of the events after
+it: where one is damaged or lost, a process is taken from the catalog before by its unique ID, without `subsystem`,
+`category` or `euid`, which can differ between two; a process that one does not hold is left empty. The format has no
+checksum, so damage inside an event's text cannot be seen. Limits, each far above real logs and said when reached: 64 MiB
+for one chunkset (64 KiB at most in the logs measured), 2 GiB decompressed for one file (58 MiB).
 
 ### spotlight
 
@@ -3705,7 +3770,9 @@ recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, 
   made in Recent.
 - `OpenSavePidlMRU` (`OpenSaveMRU` on Windows XP): the files chosen in Open and Save dialogs, per extension, as
   paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`
-  (Windows XP's `LastVisitedMRU` keeps the folder as text, read as text; later Windows' as shell items).
+  (Windows XP's `LastVisitedMRU` keeps the folder as text, read as text; later Windows' as shell items). What a
+  damaged shell item could not be read for is in `note`; a name it keeps only in ANSI is read as Windows-1252, an
+  assumption, as [`lnk`](#lnk) says.
 - `CD Burning`: `DefaultToMastered`, how Windows burns a disc unless asked (0 like a USB flash drive, the Live File
   System; 1 with a CD/DVD player, mastered), and `CD Recorder Drive`, the writer.
 - `Office File MRU (APP VERSION)` and `Office Place MRU (APP VERSION)` (`Software\Microsoft\Office\VERSION\APP`, and
@@ -3956,6 +4023,53 @@ reported in the notes, never an error. Nothing in a file says which record size 
 sense is used, and a note says so when it is the 64-bit ARM one, or when both fit. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
 record on the same `line`.
 
+### systemd-journal
+
+List the entries of systemd's journal files, the log of most Linux systems since about 2015: one row per entry, with its
+time in UTC.
+
+```
+cdexp systemd-journal [-v LABEL] [--unit NAME ...] [--grep REGEX] [--after TIME] [--before TIME] [--limit N] [--fields]
+                      [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH: every `.journal` and `.journal~` file in `/var/log/journal` and `/run/log/journal` and the folders in
+them (one for each machine ID). A PATH is a journal file, whatever its name, or a folder for every one under it. Live
+files only: a note counts the deleted ones. `--unit` keeps the entries from a systemd unit or about it, with `*` and
+`?` as wildcards; a name with no type is a service's (`ssh` is `ssh.service`), and it can be given more than once.
+`--grep` keeps those whose message a regular expression matches (any case); `--after` (inclusive) and `--before`
+(exclusive) those of a time range, by `time`. `--limit N` stops after N entries, and a note says that more match.
+
+One row per entry:
+
+| Column | What it holds |
+|---|---|
+| `file`, `offset`, `sequence` | The journal file, the entry's place in it, and its sequence number |
+| `time` | When journald received it, by the system's clock (UTC) |
+| `monotonic`, `boot_id` | Seconds since that boot started (time asleep not counted), and which boot: a change of the clock does not move these |
+| `source_time` | The time the sender gave, where it gave one (`_SOURCE_REALTIME_TIMESTAMP`) |
+| `host`, `unit`, `user_unit`, `transport`, `command`, `pid`, `uid` | What journald itself recorded of the sender (`_HOSTNAME`, `_SYSTEMD_UNIT`, `_SYSTEMD_USER_UNIT`, `_TRANSPORT`, `_COMM`, `_PID`, `_UID`) |
+| `identifier`, `priority`, `level`, `message`, `about_unit` | What the sender wrote (`SYSLOG_IDENTIFIER`, `PRIORITY` and its name, `MESSAGE`, and the unit it is about, such as systemd's `UNIT`): any program can write any of these |
+| `listed` | False for an entry that no list in the file leads to |
+| `fields` | With `--fields`: every field of the entry, as JSON |
+| `note` | What of this entry was not read, and why |
+
+The rows are in file order: each file's entries as journald wrote them, so all of them together are not one list in time
+order. Two entries of the same time are two rows. Bytes that are not UTF-8 are shown as `\xff`.
+
+A file that was not closed properly (its state is `online`: the system stopped, or the disk was copied, while journald
+had it open; journald renames such a file to `.journal~` when it finds it) or that is cut short is read as far as it goes,
+and a note says so. After the entries a file's lists lead to, every object in it is walked for entries that no list leads to
+(`listed` false, `summary.unlisted`): one written just before the system stopped and never linked, or one whose list is
+damaged. `journalctl` does not show these, and cdexp cannot say which of the two it is. The walk stops at the first damaged
+object, which is said too.
+
+Both of the format's layouts (regular and compact), files with and without keyed hashes, and values compressed with
+zstd, xz or LZ4 are read. Of a value longer than 1 MiB, the first 1 MiB is given and the row's `note` says so. Not checked:
+the hashes of the entries' values, and the seals of a sealed journal (`journalctl --verify` checks both on an exported
+file). `summary.journal_files` gives each file's `state`, `flags`, `file_id`, `machine_id`, `sequence_id`, `entries`
+read, `header_entries` (the count in its header), `first` and `last` time, and `notes`.
+
 ### evtx
 
 List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
@@ -4008,8 +4122,8 @@ read, whatever the file header says, and each chunk's header and records are che
   event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
   `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the later records of that one chunk are then
-  lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
+- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's other records are still
+  read, except those that use a template or a name the bad record holds, which may be its damaged part), or fewer records decoded than the chunk's record headers chain through,
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
@@ -4025,7 +4139,7 @@ over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's bl
 said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads
 each 64 KiB chunk whose header passes its checksum: a signature with a broken header is counted in a note as a
 fragment. The records are rows with `file` `(free space)`, `chunk` the chunk's volume offset, and `recovered` saying
-where it was carved from; a chunk partly written over fails its records' checksum and loses its later records, and
+where it was carved from; a chunk partly written over fails its records' checksum and loses the records written over, and
 the notes say so. It reads all of the free space: on the Data Leakage PC, 3,384 MiB in 174 s from a local image,
 giving 507 records in 11 chunks (System, Security, Setup and others, 2015-03-22 to 03-25).
 
@@ -4491,7 +4605,8 @@ written them.
 
 One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_created`, `lnk_modified` and `lnk_accessed`
 (the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and
-the rest of the path; else the shell items' path), `arguments`, `working_dir`, `target_created`, `target_modified` and
+the rest of the path; else the shell items' path; else the path in its environment variable block, as typed:
+`%windir%\notepad.exe`), `arguments`, `working_dir`, `target_created`, `target_modified` and
 `target_accessed` (the target's times, as the shortcut's header recorded them when it was last written), `target_size`,
 `drive_type` (`fixed`, `removable`, `CD-ROM`, `remote`, ...), `volume_serial` (`XXXX-XXXX`), `volume_label` (the
 shortcut's own record of the target's volume, as Windows saw it when it wrote the shortcut: a USB drive that does
@@ -4499,7 +4614,8 @@ not report itself as removable is `fixed`, as the Data Leakage PC's "Authorized 
 shortcuts; `usb` lists the volume serials and labels Windows recorded), `network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
 `droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
 `id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`), `usb_volume` and `note` (what is
-damaged). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBoost's EMDMgmt recorded (as `usb`
+damaged, and an environment variable block that names another target than the rest of the shortcut does: Windows
+gives that one as the shortcut's target; also bytes that follow the shortcut's end mark, which are not read). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBoost's EMDMgmt recorded (as `usb`
 gives it), that volume's label and the USB device `usb` pairs it with, and how (`paired by ...`: recorded, likely or
 not proven), or why none is; EMDMgmt lists fixed volumes too, so the examined volume's own serial is said to be that
 and not counted in `summary.usb_volume`. On the Data Leakage PC the four shortcuts to `E:\RM#1\...` name the SanDisk
@@ -4508,11 +4624,15 @@ matched, in a few words of its own: `by serial, with a device`, `by serial, no d
 proven` (no EMDMgmt record; the one Windows Portable Devices volume with the shortcut's label) or `this volume's own
 serial`. A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
 (as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
-the bytes may not be the shortcut's own. Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
+the bytes may not be the shortcut's own. Times are UTC. ANSI strings are read as Windows-1252, an assumption:
+the code page they were written in is not recorded, so a name written on a Windows with another (Japanese, Russian, ...)
+comes out as other letters. The bytes 0x81, 0x8D, 0x8F, 0x90 and 0x9D, which Windows-1252 does not define, are given as
+the control characters of those numbers, as Windows does, so no byte is lost.
 
-The header and string data are read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
-(with its Unicode fields), the extra data blocks and the shell items are read by cdexp, which keeps reading a damaged or
-truncated shortcut as far as it goes.
+The header is read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
+(with its Unicode fields), the string data, the extra data blocks and the shell items are read by cdexp, which keeps
+reading a damaged or truncated shortcut as far as it goes, and says in `note` what the file ends in. Half of a UTF-16
+surrogate pair, which Windows allows in names, is written `\uD83D`, as in the index's paths.
 
 Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial `1A3A-D55E`; the share
 `\\4.12.220.254\TEMP`; the machine `n-1a9odn6zxk4lq`) and the Data Leakage Case PC's 24 (Windows 7).
@@ -4536,7 +4656,8 @@ program sets); a jump list's file name drops its leading zeros.
 
 An automaticDestinations-ms file is an OLE compound file: one shortcut per stream, and a `DestList` stream with one
 record per entry. One row per DestList entry: `jumplist`, `user`, `app_id`, `application`, `kind` (`automatic (DestList
-vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11), `stream` (the entry number in hex), `entry`,
+vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11, 6 on Windows 11 build 28000, where an entry and the
+file itself can hold a property store, which a note counts and cdexp does not decode), `stream` (the entry number in hex), `entry`,
 `mru_position` (its place in DestList, 0 first: on the Data Leakage PC every list is newest first by `last_access`),
 `last_access` (UTC), `pinned`, `access_count` (version 2 and later only), `netbios_name`, `destlist_path`, then the
 shortcut's columns as [`lnk`](#lnk) gives them, `times`, `usb_volume` (as `lnk`'s: the USB device a removable
@@ -4631,7 +4752,8 @@ converted to UTC by the machine's zone when Windows read them; a modified time b
 ("LG Q7"), and it and every folder on it carry `device`, `USB\VID_xxxx&PID_xxxx\SERIAL` from its interface path:
 the serial `usb` gives its portable device (on the Africa DFIR 2021 Windows 10 image, LMQ725K2C1B72A). Shell items
 cdexp does not decode (some URI, delegate and property-view items) are named
-`<UNKNOWN size=... type=...>`.
+`<UNKNOWN size=... type=...>`. A name an item keeps only in ANSI (a share's, a drive's, a folder's with no long name) is
+read as Windows-1252, an assumption, as [`lnk`](#lnk) says.
 
 The walk and the shell item parser are lifted from dissect.target's `regf/shellbags.py`, with dissect.target's records
 replaced by these rows; a damaged item is kept with a note, and nesting deeper than 64 levels is cut short with one.
@@ -4953,10 +5075,14 @@ tool, `check-disk` or a hex view.
 cdexp owner [-v LABEL] [--disk-offset | --cluster] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
 ```
 
-A long clause that at least three rows' notes share is said once: the rows give `[N: its first words …]` in its
-place, so a row still reads on its own, keeping what is their own (a block number, the nearest descriptor), and the
-notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16 offsets gave 16 notes that repeated the same
-two sentences.
+A long clause that at least three rows' notes share is said once: the first of those rows has it whole, followed
+by its number `[N]`; the later ones say `(same as [N] above: its first words …)`, keeping what is their own (a block
+number, the nearest descriptor), and the notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16
+offsets gave 16 notes that repeated the same two sentences.
+
+When more than one live entry's data covers an offset, each still has its row, and the note names them (`shared:
+this byte is in the data of more than one live entry (...)`): names of one file (hard links), clones that share
+blocks, or cross-linked files.
 
 Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`.
 On FAT and exFAT, `--cluster` takes cluster numbers instead (as `fat-orphans` and `exfat-deleted` give them, and the
@@ -5694,6 +5820,27 @@ none were found, not that nothing was read. When nothing is found and the root n
 recovery by directory is unlikely, with why (and how many FAT entries are overwritten), and points to `carve`;
 `summary.recovery_unlikely` is true.
 
+`end_check` says, for each file whose contents are read, whether they end at the recorded size as the file's type
+ends: a JPEG's `FF D9` marker, a PNG's `IEND` chunk, a GIF's trailer byte (one byte: weak), a PDF's `%%EOF` (only
+line ends, spaces or zeros after it), a ZIP's end record with its comment (and so the formats made of ZIP, such as
+.docx). Other types read `not checked: no end mark is checked for this type`, and a file not read `not checked:
+contents not read`. The reading is one contiguous run of clusters, an assumption: a file that does not end as its type
+should may be fragmented, partly overwritten, or have bytes its writer put after the end; one that does is not thereby
+right in the middle. `summary.files_not_ending_as_their_type` counts them. On the live files of the CFReDS Hacking
+Case and Data Leakage PC images (up to 150 of each type: JPEG, PNG, GIF, PDF, ZIP, .docx), all but 2 GIFs ended as
+their type.
+
+A free cluster can also begin with a `.` entry that names **another** cluster: the directory was written under another
+geometry (an earlier format with another cluster size or data start), or a directory's cluster was copied there. Both
+`.` and `..` must be directory entries of size 0. Such a directory fits no known FAT geometry, so it is listed apart
+(`directory` is `unplaced@BYTE`, the volume byte it is at): one row for it (`first_cluster` is the number its `.`
+entry records), then one for each entry after `.` and `..`, up to the end mark or the first slot that is no entry,
+within one of this volume's clusters. Names, sizes and times are shown; **nothing is read by the cluster numbers they
+record**, so there is no hash, `data_runs` or `data_offset`, and `stat` and `cat` by `@entry_offset` say so.
+`summary.unplaced_directories` counts them; the first 4,096 are listed and the rest counted in a note. Only the start
+of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found. No boot
+sector of an earlier file system is applied to them ([`check-disk`](#check-disk) names those).
+
 FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
 by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes
 also set the free count against FSInfo's, and say when the second FAT differs from the first. On rm#2's earlier FAT32
@@ -6312,7 +6459,8 @@ says why. Each region gets a name:
 
 | Name | What it is |
 |---|---|
-| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer |
+| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer. Only a GPT copy whose CRC-32s hold says how long its entries are (over the usual 16 KiB is said); a damaged one gets no more than the usual array |
+| `unexplained: data in a GPT's unused entries`, `unexplained: data after the end of a GPT header` | Bytes no GPT keeps there, whatever its checksums say: a deleted entry's remains, or data put there |
 | NTFS backup boot sector of volume N | Just past an NTFS partition (extended Azure volumes) |
 | The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
 | Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
@@ -6321,9 +6469,15 @@ says why. Each region gets a name:
 | Mirror copies differ | A Storage Spaces mirror whose copies disagree in that range (`#NAME,copy=N` reads each). This range and a stripe that does not match its parity lie inside the space, so each also gets `files`: for each indexed volume it overlaps, the files whose data is there (as `check-image` names them), or `not indexed` |
 | GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks): as many sectors as the block list in its first sector names, or a sector that contains `GRUB` |
 | Boot sector of a file system the partition table does not list | A FAT12/16/32, exFAT or NTFS boot sector (55 AA and a plausible parameter block): an earlier format of the disk, or a hidden volume. It names the `-v at:OFFSET:SIZE` label that opens it and the partitions it overlaps, and a note repeats it. For each partition it overlaps it says which came first: `earlier than partition N` when the partition starts inside one of its structures (its FATs, say) and the partition's first sector does not read as that structure, so the partition was written over it; otherwise `likely earlier`, since only the partition table speaks for the partition, and an edit of the table can change that. The JSON's `file systems not listed` rows carry it as `later`: `{"partition", "earlier": true or null, "evidence"}`. What its fields place is named after it: a FAT32's FSInfo, boot code and backup boot sectors, the FATs (FAT12/16: and the root directory), exFAT's boot and backup boot regions and FAT, NTFS's backup boot sector. A backup whose main boot sector is gone is told by its hidden-sectors field (its volume's place on the disk); one of a listed volume, past its end, means the partition is smaller than its file system. On CFReDS's Data Leakage rm#2, a FAT32 over the whole stick at 16384, under the partition made later at 64 KiB (`earlier than partition 0`: the partition starts inside its FATs): its root directory was in that partition, so little of it remains |
-| Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none |
+| Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none. It also gives every sector's: `by_sector` (each repeated unit, how many sectors, the first one's offset), `other_units_sectors` (of units past the first 16), `runs` (the first 16 runs of one unit, in order) and `runs_total`; the text output says the same in a line under the region |
 | Written, all zeros | Written but empty |
 | **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
+
+A region that lies in a FAT or exFAT file system found outside the partition table (a reformatted disk's earlier
+one) has `placed`: that file system's offset, the region's bytes within its `-v at:` volume, and the areas they are in
+(reserved sectors, FATs, root directory, clusters N to M, or past its last cluster). It is by that boot sector's
+fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or
+were written over it since.
 
 A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
 runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures

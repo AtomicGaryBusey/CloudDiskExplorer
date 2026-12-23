@@ -45,6 +45,11 @@ const remember = (id: string) => {
   }
 };
 
+/** Whose key, in a row's words: Google gives a supplied key back to no one, so the two open differently. */
+const keyName = (kind: GcpResource["customer_key"]) =>
+  kind === "managed" ? "customer-managed key" : kind === "supplied" ? "customer-supplied key" : "customer's key, kind not known";
+const warningId = (r: GcpResource) => `gcp-warn-${r.kind}-${r.zone}-${r.name}`;
+
 export function GcpPanel({
   width,
   jobs,
@@ -279,7 +284,7 @@ export function GcpPanel({
                     <span className="name">{r.name}</span>
                     <span className="meta">
                       {r.kind} · {r.zone ?? "global"} · {r.sizeGb} GB · {r.state ?? "-"}
-                      {r.encrypted ? " · customer-managed key" : ""}
+                      {r.encrypted ? ` · ${keyName(r.customer_key)}` : ""}
                       {r.kind === "snapshot" && r.source ? ` · from ${r.source}` : ""}
                     </span>
                     <span className="actions">
@@ -287,11 +292,18 @@ export function GcpPanel({
                         size="small"
                         icon={<Open16Regular />}
                         disabled={r.kind === "snapshot" && r.state !== "READY"}
+                        aria-describedby={r.warning ? warningId(r) : undefined}
                         onClick={() => setDialog({ kind: "open", resource: r })}
                       >
                         Open…
                       </Button>
                     </span>
+                    {r.warning && (
+                      <span className="warn" id={warningId(r)}>
+                        <span aria-hidden="true">⚠ </span>
+                        {r.warning}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

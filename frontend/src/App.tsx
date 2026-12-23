@@ -52,17 +52,53 @@ import { useJobs } from "./useJobs";
 type DiskTabState = { id: string; kind: "disk"; disk: string };
 type TabState = FolderTabState | DiskTabState | ResultsTabState;
 
-function useDarkMode() {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches);
+function useMedia(query: string, before?: (matches: boolean) => void) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const mq = window.matchMedia(query);
-    const listener = (e: MediaQueryListEvent) => setDark(e.matches);
+    const listener = (e: MediaQueryListEvent) => {
+      before?.(e.matches);
+      setMatches(e.matches);
+    };
     mq.addEventListener("change", listener);
     return () => mq.removeEventListener("change", listener);
-  }, []);
-  return dark;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return matches;
 }
+
+// Narrower than the three panes need side by side (.app's least width in styles.css): one pane at a time, so that
+// nothing but a table scrolls sideways (WCAG 1.4.10; 400% zoom of a 1280-pixel window is 320).
+const NARROW = "(max-width: 999.98px)";
+type Pane = "explorer" | "editor" | "props" | "activities";
+const PANE_PARTS: Record<Pane, string> = {
+  explorer: ".sidebar, .activitybar",
+  editor: ".editor",
+  props: ".properties",
+  activities: ".activities",
+};
+const paneOf = (element: Element | null) =>
+  (Object.keys(PANE_PARTS) as Pane[]).find((pane) => element?.closest(PANE_PARTS[pane]));
+
+/** Puts the focus in the pane now shown, unless it is there already: on the tree or the file list, else on the pane.
+ *  Returns the pane when it stood in for a list that is not there yet. */
+function focusPane(pane: Pane): HTMLElement | undefined {
+  const now = document.activeElement;
+  if (now && now !== document.body && now.getClientRects().length
+      && (paneOf(now) === pane || (!paneOf(now) && !now.closest(".panebar, [role=separator]"))))
+    return;   // there already, or in a dialog or menu (outside every pane), whose focus is its own
+  const wanted = document.querySelector<HTMLElement>(PANE_FIRST[pane]);
+  const target = wanted ?? document.querySelector<HTMLElement>(PANE_PARTS[pane].split(",")[0]);
+  if (!target) return;
+  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+  target.focus();
+  return wanted ? undefined : target;
+}
+const PANE_FIRST: Record<Pane, string> = {
+  explorer: '.sidebar [role="treeitem"][tabindex="0"]',
+  editor: '.editor [role="tabpanel"]:not([hidden]) [role="grid"]',
+  props: ".properties",
+  activities: ".activities",
+};
 
 // An id may hold no space where aria-owns and the like name it, and a disk's name may
 const tabDomId = (id: string) => `tab-${encodeURIComponent(id)}`;
@@ -117,7 +153,7 @@ function Splitter({ direction, onDrag, label, value, min, max }: {
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export default function App() {
-  const dark = useDarkMode();
+  const dark = useMedia("(prefers-color-scheme: dark)");
   // Size it with style, not className: Fluent copies the className onto portal mount nodes, which
   // would turn every portal (toasts, menus) into a full-window overlay.
   return (
@@ -189,6 +225,45 @@ function Explorer() {
   const [activitiesOpen, setActivitiesOpen] = useState(true);
   const [activitiesHeight, setActivitiesHeight] = useState(150);
   const nextId = useRef(1);
+
+  // -- the narrow window: one pane at a time ---------------------------------------------------
+  const [pane, setPane] = useState<Pane>("explorer");
+  const [paneAsked, setPaneAsked] = useState(0);
+  // before the panes are hidden: the one with the focus is the one to keep
+  const narrow = useMedia(NARROW, (now) => {
+    const at = paneOf(document.activeElement);
+    if (now && at) setPane(at);
+    setPaneAsked((n) => n + 1);
+  });
+  const show = useCallback((next: Pane) => {
+    setPane(next);
+    setPaneAsked((n) => n + 1);
+  }, []);
+  // The focus follows the pane shown. A menu or dialog closing can give it, a moment later, to what is now hidden
+  // (it ends on the page's body), and a folder's list arrives after its pane: for a few seconds, or until the focus is
+  // moved elsewhere, a focus found on the body is put back, and one on the waiting pane goes to its list.
+  useEffect(() => {
+    if (!paneAsked) return;
+    if (!narrow) {
+      // widened: the pane buttons and their focus are gone
+      if (document.activeElement === document.body) focusPane(pane);
+      return;
+    }
+    let waiting = focusPane(pane);
+    const until = performance.now() + 5000;
+    let frame = 0;
+    const watch = () => {
+      const now = document.activeElement;
+      if (!now || now === document.body) waiting = focusPane(pane);
+      else if (waiting && now === waiting && document.querySelector(PANE_FIRST[pane])) {
+        document.querySelector<HTMLElement>(PANE_FIRST[pane])?.focus();
+        waiting = undefined;
+      }
+      if (performance.now() < until) frame = requestAnimationFrame(watch);
+    };
+    frame = requestAnimationFrame(watch);
+    return () => cancelAnimationFrame(frame);
+  }, [paneAsked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadDisks = useCallback(async () => {
     try {
@@ -293,6 +368,7 @@ function Explorer() {
     );
 
   const openFolder = (disk: string, volume: string, path: string, newTab = false) => {
+    show("editor");
     if (!(disk in diskInfo)) loadDisk(disk);
     // One tab per volume, like a container tab: reuse it unless a new tab was asked for.
     const existing =
@@ -327,7 +403,8 @@ function Explorer() {
     }
   };
 
-  const openDisk = (disk: string) => {
+  const openDisk = (disk: string, stay = false) => {
+    if (!stay) show("editor");
     if (!(disk in diskInfo) || "error" in (diskInfo[disk] as object)) loadDisk(disk, true);
     const existing = tabs.find((t) => t.kind === "disk" && t.disk === disk);
     if (existing) return setActiveId(existing.id);
@@ -490,8 +567,17 @@ function Explorer() {
   const tabTitle = (t: TabState) =>
     printable(t.kind === "disk" ? shown(t.disk) : t.kind === "results" ? t.title : t.path === "/" ? `${shown(t.disk)} : ${t.volume}` : baseName(t.path));
 
+  const showProps = narrow ? pane === "props" : propsOpen;
+  const running = jobs.filter((j) => j.status === "running").length;
+  const paneNames: Record<Pane, string> = {
+    explorer: { explorer: "Explorer", azure: "Azure", aws: "AWS", gcp: "Google Cloud" }[sidebar],
+    editor: "Files",
+    props: "Properties",
+    activities: "Activities",
+  };
+
   return (
-    <div className="app">
+    <div className={narrow ? "app narrow" : "app"} data-pane={narrow ? pane : undefined}>
       <header className="titlebar">
         <HardDrive16Regular />
         <h1 className="title">Cloud Disk Explorer</h1>
@@ -549,8 +635,24 @@ function Explorer() {
           }}
         />
       )}
+      {narrow && (
+        <nav className="panebar" aria-label="Panes">
+          {(Object.keys(paneNames) as Pane[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              aria-current={p === pane ? "true" : undefined}
+              aria-label={p === "activities" && running ? `Activities (${running} running)` : undefined}
+              onClick={() => show(p)}
+            >
+              {paneNames[p]}
+              {p === "activities" && running > 0 && ` (${running})`}
+            </button>
+          ))}
+        </nav>
+      )}
       <div className="body">
-        <div className="activitybar" role="toolbar" aria-orientation="vertical" aria-label="Views">
+        <div className="activitybar" role="toolbar" aria-orientation={narrow ? "horizontal" : "vertical"} aria-label="Views">
           <Tooltip content="Explorer" relationship="label" positioning="after">
             <Button
               appearance="subtle"
@@ -590,14 +692,16 @@ function Explorer() {
           <Tooltip content="Add disk" relationship="label" positioning="after">
             <Button appearance="subtle" icon={<Add24Regular />} onClick={() => setAddOpen(true)} />
           </Tooltip>
-          <Tooltip content={activitiesOpen ? "Hide activities" : "Show activities"} relationship="label" positioning="after">
-            <Button
-              appearance="subtle"
-              icon={<DocumentBulletList24Regular />}
-              onClick={() => setActivitiesOpen((o) => !o)}
-              aria-pressed={activitiesOpen}
-            />
-          </Tooltip>
+          {!narrow && (
+            <Tooltip content={activitiesOpen ? "Hide activities" : "Show activities"} relationship="label" positioning="after">
+              <Button
+                appearance="subtle"
+                icon={<DocumentBulletList24Regular />}
+                onClick={() => setActivitiesOpen((o) => !o)}
+                aria-pressed={activitiesOpen}
+              />
+            </Tooltip>
+          )}
         </div>
         {sidebar === "gcp" ? (
           <PanelBoundary name="Google Cloud" width={explorerWidth}>
@@ -665,8 +769,10 @@ function Explorer() {
           onAnalyze={(disk, volume, kind) => requestAnalysis(disk, volume, kind)}
         />
         )}
-        <Splitter direction="v" label="Explorer width" value={explorerWidth} min={180} max={800}
-          onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 800))} />
+        {!narrow && (
+          <Splitter direction="v" label="Explorer width" value={explorerWidth} min={180} max={800}
+            onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 800))} />
+        )}
         <div className="center">
           <div className="workspace">
             <main className="editor">
@@ -745,8 +851,8 @@ function Explorer() {
                       })()}
                       jobs={jobs}
                       findLimit={info?.find_limit ?? 5000}
-                      propertiesOpen={propsOpen}
-                      onToggleProperties={() => setPropsOpen((o) => !o)}
+                      propertiesOpen={showProps}
+                      onToggleProperties={() => (narrow ? show("props") : setPropsOpen((o) => !o))}
                       onNavigate={(path) => navigate(t.id, path)}
                       onBack={() => goBack(t.id)}
                       onForward={() => goForward(t.id)}
@@ -779,26 +885,32 @@ function Explorer() {
                 </div>
               )}
             </main>
-            {propsOpen && (
+            {showProps && (
               <>
-                <Splitter direction="v" label="Properties width" value={propsWidth} min={220} max={720}
-                  onDrag={(d) => setPropsWidth((w) => clamp(w - d, 220, 720))} />
-                <PropertiesPane target={target} width={propsWidth} onClose={() => setPropsOpen(false)} notify={notify}
+                {!narrow && (
+                  <Splitter direction="v" label="Properties width" value={propsWidth} min={220} max={720}
+                    onDrag={(d) => setPropsWidth((w) => clamp(w - d, 220, 720))} />
+                )}
+                <PropertiesPane target={target} width={propsWidth} notify={notify}
+                                onClose={() => (narrow ? show("editor") : setPropsOpen(false))}
                                 onZoneChanged={() => setReloadKey((n) => n + 1)} />
               </>
             )}
           </div>
-          {activitiesOpen && (
+          {activitiesOpen && !narrow && (
             <Splitter direction="h" label="Activities height" value={activitiesHeight} min={80} max={600}
               onDrag={(d) => setActivitiesHeight((h) => clamp(h - d, 80, 600))} />
           )}
           <ActivitiesPane
             jobs={jobs}
-            open={activitiesOpen}
+            open={narrow || activitiesOpen}
             height={activitiesHeight}
             onToggle={() => setActivitiesOpen((o) => !o)}
             onChanged={refreshJobs}
-            onOpenResults={openResults}
+            onOpenResults={(job) => {
+              openResults(job);
+              show("editor");   // asked for; one that opens by itself when its job ends leaves the pane as it is
+            }}
             notify={notify}
           />
         </div>

@@ -15,8 +15,19 @@ and an order.
 - [x] The current row follows the selected file when the list is sorted: Enter opened another file. Done 2026-12-22.
 - [x] The Close buttons out of the tab list's ARIA role, the arrow keys between tabs, and Delete to close one.
   Done 2026-12-22.
-- [ ] Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
-- [ ] Date columns wide enough for wider text spacing.
+- [x] (done 2026-12-23) Reflow: one pane at a time in a narrow window, so 400% zoom is usable.
+- [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
+- [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
+- [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
+  decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
+- [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
+  opens as raw, unsaid); a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused; a split
+  set whose last parts are gone says nothing.
+- [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
+- [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
+  first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
+- [ ] `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 
@@ -246,8 +257,10 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
-- [ ] An encrypted APFS or ZFS volume found at an offset (at:OFFSET), opened and unlocked as one: today at:OFFSET
-  gets no file-system tree, so the CLI and GUI unlock it as BitLocker or LUKS only (from D-817, 2026-12-20).
+- [ ] (found 2026-12-23) A time before 1677-09-21 or after 2262-04-11 loses digits in the index: it is stored as
+  decimal text, which SQLite turns into a float in an INTEGER column, so 9999-12-31T23:59:59 reads 23:59:58.99.
+- [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
+  (at:OFFSET), opened and unlocked as one (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.
 - [x] (done 2026-12-21: the viewer offers it by the first bytes, inner.openable_as) Open inside is offered by file name only (archive and image extensions); a renamed archive needs the
   command line's `inner:`. A content check (file-types) could offer it for any file.
@@ -353,7 +366,7 @@ text) had these already. Left:
   the tree (`ext-deleted` has `held_now_by`). `unknown` left: QNX4.
 - [x] USB: categories for Internet Explorer's cache and Windows' own upkeep: done 2026-12-23 (not noise).
 - [x] Mail: whether a sent message had MIME parts removed or never had any: done 2026-12-23 (`mime_parts`).
-- [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
+- [x] (done 2026-12-23, `fat-orphans` only: `udf-history` has no end check) FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each
   recovered file.
 - [x] check-image: sampled, or resumable (`--sample`, `--seed`, `--resume`, 2026-12-23; still open: the GUI's menu item
   has no such controls).
@@ -377,8 +390,8 @@ text) had these already. Left:
 - [ ] exFAT/USB: (done 2026-12-22) diff's accessed_only files named; (answered 2026-12-22: `writer_offsets` and `writers` are it) a writer_zone field beside utc_offsets; (done 2026-12-22) ls of an empty
   $R folder; (done 2026-12-22) a sent mail's attachments not stored,
   detached or not parsed.
-- [ ] FAT/UDF: check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
-  file went with its folder; owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
+- [x] FAT/UDF: (done 2026-12-23) check-disk's fill pattern per sector, its region placed in the earlier FAT32; (done 2026-12-22) udf-history saying a
+  file went with its folder; (done 2026-12-23) owner's shared-clause references readable, and (done 2026-12-21: a row per bad offset) an error per
   offset when one is past the end; (done 2026-12-21: stat's `shows its folder as`) desktop.ini CLSIDs named; (done 2026-12-21: label_written_basis) label_written_local's meaning. Media type 0x11 (repeat): left
   unnamed on purpose, as no documentation names it (r1204, r1205); answer, not change.
 - [ ] XP: (done 2026-12-21: summary.per_file) evtx per-file record counts; launched per-folder detail (per_path has it since r1218) and (done 2026-12-22: by the uninstaller's folder) uninstall_entry; (done 2026-12-21) mail news and mail counted

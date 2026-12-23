@@ -13,8 +13,8 @@ exists upstream, cdexp does not call it yet", which is a wiring job, not a new r
 
 | Layer | cdexp | How it is reached / tested | Notes |
 |---|---|---|---|
-| MBR / GPT / APM partition tables | **yes** | `dissect.volume.disk`; `tests/test_secreview_containers.py`, `partfix` tests | GPT entry-array and APM/MBR hardening fixed upstream (see README upstream reports) |
-| BSD disklabel | **yes** | `dissect.volume.disk` | |
+| MBR / GPT / APM partition tables | **yes** | `dissect.volume.disk`; `tests/test_secreview_containers.py`, `partfix` tests; `cdexp/gptcheck.py`, `tests/test_gptcheck.py` (a damaged primary GPT read from its backup) | GPT entry-array and APM/MBR hardening fixed upstream (see README upstream reports) |
+| BSD disklabel | **yes** | `dissect.volume.disk`; `cdexp/disklabel.py`, `tests/test_partsaid.py` | checked on a label `fdisk` made and on ones made in the tests; none from a BSD system yet; a label at byte 64 of sector 0 (parted's) and a Sun label (sfdisk's) are named, not read |
 | LVM2, single PV, one linear segment | **yes** | `cdexp/lvmread.py`, `cdexp/disk.py` `_lvm_volumes`; `tests/test_lvm_volume.py`, `tests/test_lvmread.py` | gets an absolute offset, so the prefetch planners run on it |
 | LVM2 linear in several segments, striped, mirrored, caught in a `pvmove` | **yes** (2026-12-23 as Linux reads it) | `cdexp/lvmread.py`; `tests/test_lvmread.py` | read without the prefetch offset. Before 2026-12-23 a striped volume was scrambled, silently |
 | LVM2 **thin pools** | **yes** | `cdexp/lvmread.py` `ThinPool`; `tests/test_lvmread.py`, `tests/test_lvm_volume.py` | thin volumes, their snapshots and external origins are read (dissect's own reader lost data beside a hole, until 2026-12-23); **every** LV is surfaced and labelled, none dropped — a pool's backing (`_tdata`/`_tmeta`) labelled from the pool segment, other non-visible LVs flagged "hidden", the un-openable pool container listed with its reason; nothing is hidden on the editable `VISIBLE` flag |
