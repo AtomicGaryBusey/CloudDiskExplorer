@@ -7,7 +7,7 @@ for Linux. The OS release and kernel had to be read by hand").
 - the kernels installed: /boot/vmlinuz-* and the folders of /lib/modules;
 - each boot the kernel logged, with the kernel it ran: the "Linux version" line a boot writes at 0.000000 in
   /var/log/kern.log, syslog and messages, their rotated and .gz copies (a journald-only system keeps them in its
-  journal, not read here: a note says so);
+  journal, which `systemd-journal` reads: a note says so);
 - dated clues to when the system was installed, each with what it is: /lost+found (made with the file system),
   /var/log/installer (Debian's and Ubuntu's installer), /etc/machine-id (written at the first boot), and
   /root/anaconda-ks.cfg (Red Hat's installer). Each is a file's own time, which whoever controls the system can set.
@@ -294,7 +294,7 @@ def find_system(volume, disk, index) -> list[dict]:
                      "in syslog is one row, the other logs in `also_in`")
     else:
         notes.append("boots: no \"Linux version\" line in /var/log's kern.log, syslog, messages or dmesg"
-                     + (" (a journald system keeps them in /var/log/journal, not read here)" if journal is not None
+                     + (" (a journald system keeps them in /var/log/journal: `cdexp systemd-journal` lists it)" if journal is not None
                         else ""))
     _wtmp_boots(volume, disk, index, finding, notes)
     for path, what in CLUES:
