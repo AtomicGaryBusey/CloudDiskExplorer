@@ -651,6 +651,19 @@ taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Inf
 UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
 description counts the members with only an MS-DOS time.
 
+A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
+as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
+header's name field holds. Up to 16 MiB of the archive are looked through for such headers. A member found that way,
+rather than where the damaged header says, has a `caution`: it may be from a tar inside that member's contents. Members after the
+archive's end mark (`cat a.tar b.tar`, or data added behind it), which `tar -t` and bsdtar do not show without
+`--ignore-zeros`, are listed with a `caution` and a note of where they start; of two members with one path, the one
+before the mark is the one an extraction gives. A tar hard link stands for the last member of that name before it, or
+holds the contents itself when the archive stored them there; a volume of a multi-volume tar lists the rest of a file
+begun in an earlier one, with the byte it goes on from.
+
+A Zstandard file made with a dictionary, or with a window of over 128 MiB (`zstd --long=28` and up), is refused with
+that reason. A PPMd or Deflate64 member under encryption (in a 7z, BCJ2 too) is not read: extract it with 7-Zip.
+
 An archive is evidence too, so its own numbers are checked before they are used (the limits are in
 [SECURITY.md](../../SECURITY.md#parser-faults)). An archive past a limit (a 7z header that decodes to more than
 1 GiB, a tar header record over 64 MiB, paths that imply more directories than are listed) stops with an error
