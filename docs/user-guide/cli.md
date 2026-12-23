@@ -2947,6 +2947,10 @@ What a record is:
 - **`rename_pair`** is the other name of a rename, where its two records are adjacent: both renamed, the same node,
   event IDs one apart. In the VM's test the lower event ID's was the old name. Most renames are not paired: their
   records took later changes.
+- **0 rows** are said to be one of four things, first in the notes and in the summary's `no_rows`: `not found` (no such
+  folder, or the folder there with no page file; deleted page files listed in it are counted), `not read` (page files
+  damaged or not readable, or a folder that could not be read when the volume was indexed), `empty` (page files read
+  whole, holding no record) and `left out` (records read, none with the path or flags asked for).
 - The notes give the folder's `fseventsd-uuid`, which names the history the event IDs belong to.
 
 Checked on a macOS 27.0.1 VM against Apple's own API: replaying the volume's history with
@@ -3567,6 +3571,12 @@ found too, where the lengths in the row or its freed space confirm how many valu
 
 SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
 looked for on their own pages only.
+
+0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
+database, encrypted, cut short, damaged, or not readable), `left out` (records read, none of the table or state asked
+for), `not found` (one of several files is not on the volume; when none is, the command fails) and `empty` (the
+list of tables and every table's pages were reached and hold no record). With several files the first of these that any
+file has is the summary's, and the note gives each file's own. A file that cannot be read stops no other.
 
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that

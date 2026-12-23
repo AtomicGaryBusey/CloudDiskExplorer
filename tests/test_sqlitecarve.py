@@ -597,6 +597,81 @@ def test_no_rows_say_why(tmp_path, monkeypatch):
     assert count == 0 and "1 record(s) read, none of them of the state asked for" in said
 
 
+def test_no_rows_says_whether_a_database_is_empty_or_was_not_read(tmp_path, monkeypatch):
+    """0 rows read alike for a database with no record, a file that is none, and one damaged: three facts in a report."""
+    import sqlite3
+    import types
+
+    from cdexp import files, ops
+    from cdexp.index import Index
+
+    def made(name, *statements):
+        con = sqlite3.connect(tmp_path / name)
+        con.execute("PRAGMA page_size = 512")
+        for one in statements:
+            con.execute(one)
+        con.commit()
+        con.close()
+        return (tmp_path / name).read_bytes()
+    wide = made("wide.db", "PRAGMA encoding = 'UTF-16le'", "CREATE TABLE t (a TEXT)", "CREATE TABLE u (a TEXT)")
+    vacant = made("vacant.db", "CREATE TABLE t (a TEXT, b INT)", "CREATE TABLE w (a TEXT PRIMARY KEY, b) WITHOUT ROWID")
+    no_table = made("none.db", "CREATE TABLE t (a TEXT)", "DROP TABLE t", "VACUUM")
+    full = made("full.db", "CREATE TABLE t (a TEXT, b INT)", "INSERT INTO t VALUES ('one', 1)")
+    damaged = bytearray(full)
+    damaged[512:] = bytes(len(full) - 512)                      # the table's only page zeroed
+    schema = bytearray(vacant)
+    schema[100] = 0x77
+    contents = {"/vacant.db": vacant, "/wide.db": wide, "/wide-cut.db": wide[:1024], "/none.db": no_table, "/full.db": full, "/damaged.db": bytes(damaged),
+                "/cut.db": full[:512], "/schema.db": bytes(schema), "/text.db": b"some other file, not a database",
+                "/zero.db": b"", "/lost.db": b"", "/broken.db": None, "/two.db": full, "/two.db-wal": None}
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0)]
+               + [(p, "/", p[1:], "file", 700 if p == "/lost.db" else len(d or b"x"), 2 + n, 0)
+                  if d != b"" or p == "/lost.db" else (p, "/", p[1:], "file", 0, 2 + n, 0)
+                  for n, (p, d) in enumerate(contents.items())])
+    ix._finish({})
+
+    def stream(volume, disk, row, **_):
+        if contents[row["path"]] is None:
+            raise OSError("bad sector")
+        return iter([contents[row["path"]]])
+    monkeypatch.setattr(files, "stream", stream)
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+
+    def run(*paths, **options):
+        result = ops.run_sqlite(session, types.SimpleNamespace(path=list(paths), **{"table": None, "state": None, **options}),
+                                lambda m: None)
+        count = len(list(result.rows))
+        assert (count == 0) == ("no_rows" in result.summary) == result.notes[0].startswith("0 rows: ")
+        return result.summary.get("no_rows"), " / ".join(result.notes)
+    for path, what, words in (
+            ("/vacant.db", "empty", "its 2 table(s) hold no record"),
+            ("/wide.db", "empty", "its 2 table(s) hold no record"),
+            ("/wide-cut.db", "not read", "1 page(s) of them are missing or damaged"), ("/none.db", "empty", "it has no table"),
+            ("/zero.db", "empty", "the file holds 0 bytes"),
+            ("/lost.db", "not read", "none of the file's 700 bytes could be read"),
+            ("/text.db", "not read", "does not begin with SQLite's header (its first bytes are 736f6d65"),
+            ("/damaged.db", "not read", "1 page(s) of them are missing or damaged"),
+            ("/cut.db", "not read", "1 page(s) of them are missing or damaged"),
+            ("/schema.db", "not read", "the list of its tables could not be read whole"),
+            ("/broken.db", "not read", "bad sector")):
+        got, said = run(path)
+        assert got == what and words in said, (path, got, said)
+    assert run("/full.db", table=["other"])[0] == "left out"
+    # several: one that cannot be read, or is not there, stops no other and is said; and an empty one hides neither
+    assert run("/vacant.db", "/text.db")[0] == "not read"
+    got, said = run("/broken.db", "/full.db", "/nope.db")
+    assert got is None and "/broken.db: not read: bad sector" in said and "not found: /nope.db" in said
+    assert run("/vacant.db", "/nope.db")[0] == "not found"
+    got, said = run("/two.db")                                  # its -wal not readable: the file's rows are given
+    assert got is None and "its -wal not read, so the newest records may be missing: bad sector" in said
+    ix.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_paths', '{\"/shut\": \"damaged\"}')")
+    with pytest.raises(SystemExit, match="could not be read"):
+        run("/shut/a.db")
+
+
 def test_a_cell_in_use_is_not_carved_for_deleted_rows(tmp_path):
     """A schema record in use was carved: a piece of another table's CREATE TABLE text came back as a deleted row of a
     table with one text column. A damaged cell is still carved."""

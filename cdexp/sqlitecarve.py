@@ -1227,6 +1227,73 @@ def wal_frames(wal: bytes):
         frame += 1
 
 
+def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = None) -> tuple[str, str]:
+    """Why read() gave no record of a database, one of two facts that are not the same in a report: ("empty", ...) where
+    its schema and every table's b-tree were reached and hold no cell, else ("not read", ...), with what stopped it.
+    `size`: the file's, as its directory entry has it."""
+    pages = dict(database_pages(data)) if data else {}
+    pages.update((number, page) for _, number, _, page in wal_frames(wal or b""))
+    if not pages:
+        if not data:
+            return (("not read", f"none of the file's {size} bytes could be read") if size else
+                    ("empty", "the file holds 0 bytes"))
+        if not data.startswith(HEADER):
+            return "not read", (f"it does not begin with SQLite's header (its first bytes are {data[:16].hex()}): another kind "
+                                f"of file, an encrypted database, or one written over")
+        return "not read", "it is cut short in its header, or the page size there is not one SQLite uses"
+    if 1 not in pages:
+        return "not read", "its first page, where the list of its tables begins, is neither in the file nor in the -wal"
+    steps, left = [MAX_TREE_STEPS], [MAX_SCHEMA_BYTES]
+
+    def cells(root: int) -> tuple[int, int]:
+        """(cells in use, pages missing or not a b-tree's) of the b-tree at `root`, a table's or an index's."""
+        held, lost, seen, stack = 0, 0, set(), [root]
+        while stack:
+            number = stack.pop()
+            if number in seen:
+                continue
+            seen.add(number)
+            steps[0] -= 1
+            page, base = pages.get(number, b""), 100 if number == 1 else 0
+            if steps[0] <= 0 or len(page) < base + 12 or page[base] not in (0x02, 0x05, 0x0A, 0x0D):
+                lost += 1
+                if steps[0] <= 0:
+                    break
+                continue
+            count = struct.unpack_from(">H", page, base + 3)[0]
+            if page[base] != 0x05:
+                held += count
+            if page[base] in (0x02, 0x05):
+                stack.append(struct.unpack_from(">I", page, base + 8)[0])
+                for k in range(min(count, (len(page) - base - 12) // 2, max(steps[0], 0))):
+                    pointer = struct.unpack_from(">H", page, base + 12 + 2 * k)[0]
+                    stack.append(struct.unpack_from(">I", page, pointer)[0] if pointer + 4 <= len(page) else 0)
+        return held, lost
+
+    listed, lost = cells(1)
+    token = TEXT_ENCODING.set(text_encoding(pages[1]) or "utf-8")
+    try:
+        schema = [values for number in sorted(_leaves(pages, [1])) for values in _schema_rows(pages, number, steps, left)]
+    finally:
+        TEXT_ENCODING.reset(token)
+    if lost or len(schema) < listed:
+        return "not read", (f"the list of its tables could not be read whole: {len(schema)} of its {listed} record(s) read, "
+                            f"{lost} page(s) missing or damaged")
+    if not schema:
+        return "empty", "it has no table"
+    # every b-tree listed, an index's too and whatever its type is written as: one that holds a cell is not empty
+    trees = [v for v in schema if isinstance(v.get("rootpage"), int) and v["rootpage"] > 0]
+    tables = [v for v in trees if v.get("type") == "table"]
+    held = lost = 0
+    for tree in trees:
+        more, missing = cells(tree["rootpage"])
+        held, lost = held + more, lost + missing
+    if held or lost or steps[0] <= 0:
+        return "not read", (f"its {len(tables)} table(s) hold {held} cell(s) in use, none of which this reader could read"
+                            + (f", and {lost} page(s) of them are missing or damaged" if lost else ""))
+    return "empty", f"its {len(tables)} table(s) hold no record, and no deleted one was found"
+
+
 def _why_no_tables(data: bytes | None, versions: list, name: str) -> str:
     """Why no table was found, from what is there (the MCP server's round r1110b, item 3: a 28 KB FileZilla
     queue.sqlite3 gave "tables none found" and nothing else, so an empty database and one not parsed read alike)."""

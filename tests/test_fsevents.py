@@ -166,5 +166,52 @@ def test_a_volume_with_no_page_files_says_so_as_the_run_starts(tmp_path, monkeyp
     session = _session(tmp_path, monkeypatch, {"/Users/x/a.txt": b"x"}, {})
     said = []
     result = ops.run_fsevents(session, types.SimpleNamespace(), said.append)
-    assert said and said[0].startswith("no FSEvents page files in /.fseventsd (each volume macOS mounts keeps its own")
-    assert list(result.rows) == [] and result.notes[0] == said[0]
+    assert said and said[0].startswith("no FSEvents page files in /.fseventsd: there is no such folder on this volume "
+                                       "(each volume macOS mounts keeps its own")
+    assert list(result.rows) == [] and result.notes[0] == "0 rows: " + said[0]
+    assert result.summary["no_rows"] == "not found"
+
+
+def test_no_rows_says_which_of_four_reasons(tmp_path, monkeypatch):
+    """0 rows meant the same words for a volume with no history, one not readable and one read and empty."""
+    import json
+
+    page, second = "/.fseventsd/0000000000000003", "/.fseventsd/0000000000000009"
+    good = gzip.compress(_page([(b"a", 2, 0x00800001, 9)]))
+
+    def run(contents, options=None, change=None):
+        where = tmp_path / str(len(list(tmp_path.iterdir())))
+        where.mkdir()
+        session = _session(where, monkeypatch, contents, {})
+        if change:
+            session.index.db.execute(*change)
+        result = ops.run_fsevents(session, types.SimpleNamespace(**options or {}), lambda m: None)
+        assert not list(result.rows) and result.notes[0].startswith("0 rows: ")
+        return result.summary["no_rows"], result.notes[0]
+    # the folder there with no page file; its deleted ones told of
+    what, said = run({"/.fseventsd/fseventsd-uuid": b"X"})
+    assert what == "not found" and "the folder is there and holds fseventsd-uuid;" in said and "deleted" not in said
+    what, said = run({"/.fseventsd/fseventsd-uuid": b"X", page: good},
+                     change=("UPDATE entries SET deleted = 1 WHERE path = ?", (page,)))
+    assert what == "not found" and "1 deleted page file(s) are listed there" in said
+    # the folder, or one above it, not readable when the index was made
+    for folder in ("/.fseventsd", "/"):
+        what, said = run({"/x/a": b"x"}, change=("INSERT OR REPLACE INTO meta VALUES ('unreadable_paths', ?)",
+                                                 (json.dumps({folder: "damaged node"}),)))
+        assert what == "not read" and "damaged node" in said and "is not known" in said
+    # page files there and damaged, one of them empty all the same
+    what, said = run({page: b"not gzip", second: gzip.compress(_page([]))})
+    assert what == "not read" and "0 not read, 1 damaged or cut short, 1 read whole and empty" in said
+    what, said = run({page: good}, change=("UPDATE entries SET size = ? WHERE path = ?", (1 << 40, page)))
+    assert what == "not read" and "1 not read, 0 damaged" in said
+    # read whole, and empty; and read, with every record outside what was asked
+    assert run({page: gzip.compress(_page([]))})[0] == "empty"
+    what, said = run({page: good}, {"grep": "nothing like it"})
+    assert what == "left out" and "1 FSEvents record(s) read" in said
+
+
+def test_rows_have_no_reason_for_none(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/.fseventsd/0000000000000003": gzip.compress(
+        _page([(b"a", 2, 0x00800001, 9)]))}, {})
+    result = ops.run_fsevents(session, types.SimpleNamespace(), lambda m: None)
+    assert len(list(result.rows)) == 1 and "no_rows" not in result.summary

@@ -650,6 +650,20 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
     return found, missing
 
 
+def no_rows(result, reasons: list) -> None:
+    """Say first in a result with no row why it has none: `reasons` are (what, words) in the evidence's order, `what` one
+    of NO_ROWS, for summary.no_rows takes the first of NO_ROWS that any has (one file not read is told before another
+    that is empty: "nothing there" would be untrue of the whole)."""
+    result.summary["no_rows"] = min((what for what, _ in reasons), key=NO_ROWS.index)
+    shown = "; ".join(words for _, words in reasons[:20])
+    result.notes.insert(0, f"0 rows: {shown}" + (f"; and {len(reasons) - 20} more" if len(reasons) > 20 else ""))
+
+
+# not read: found, and not or only partly readable; left out: read, and every record outside what was asked for;
+# not found: nothing of the kind on the volume; empty: read whole, and holding none
+NO_ROWS = ("not read", "left out", "not found", "empty")
+
+
 def not_read_paths(session, missing: list) -> list[str]:
     """A note for each path given that gave nothing to read: not on the volume, or a symbolic link (or a device, a
     socket), which is not followed. Such a path was passed by with no word, and the other paths' rows hid it (the MCP
