@@ -165,6 +165,8 @@ def test_gui_recovery_fields_and_the_orphan_analysis(server, windows):
     assert recovery["cluster_from"].startswith("inferred: the only one of 2 candidates")
     response, raw = server.request("GET", vol_url("w", "0", "download", path="/A long deleted name.txt"))
     assert response.status == 200 and raw == LONG
+    count, used = map(int, response.getheader("X-Cdexp-Recovery").split())      # read only while its clusters are free
+    assert count >= 1 and used == 0
     server.json("POST", "/api/disks", {"name": "o", "url": str(windows / "winorph.vhd")}, expect=201)
     job = server.json("POST", vol_url("o", "0", "index"), {}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"

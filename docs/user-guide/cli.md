@@ -3177,7 +3177,9 @@ With PATHs, only those files and the files under those folders are hashed; witho
 
 One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, `verdict` (`known-bad`, `known-good`,
 `conflict`, `md5-only`, or empty), `sets` (each set that holds it, its kind, how its row stands to the file and the
-file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`) and `note`.
+file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`), `note`, and for a deleted file `clusters` and
+`clusters_in_use`: how many clusters its contents were read from and how many are in use again now, by a later file
+(empty where that cannot be told, or where its contents are in no cluster: `note` says which).
 
 A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
 file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,

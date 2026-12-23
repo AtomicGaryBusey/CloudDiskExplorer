@@ -339,9 +339,10 @@ text) had these already. Left:
   web sites.
 - [x] sqlite gave 0 rows with no reason: done 2026-12-23 (notes; `WITHOUT ROWID` tables named as not read).
 - [ ] sqlite: read `WITHOUT ROWID` tables (index b-trees, pages 0x02 and 0x0A; the key's columns come first).
-- [ ] Downloads and the hash job, of a deleted file: how many of its clusters there are and how many are in use again
-  (asked by the MCP server's session 2026-12-23): a header such as `X-Cdexp-Recovery: 2 1`, `unknown` where it cannot be
-  worked out, none for a live or resident file; the two numbers in the hash job's rows; FAT and exFAT the same.
+- [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23
+  (`X-Cdexp-Recovery`).
+- [ ] The same in `cdexp cat`, `cp`'s manifest and the GUI's viewer, and for ext, XFS and other file systems (`unknown`
+  now).
 - [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
   MIME parts removed or never had any.
 - [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each

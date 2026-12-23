@@ -17,6 +17,7 @@ from dissect.ntfs import NTFS
 
 from cdexp import allocation, cli
 import fixturecopy
+from test_gui import server  # noqa: F401  (a fixture)
 
 FIX = Path(__file__).parent / "fixtures"
 FILE = 70
@@ -225,3 +226,105 @@ def test_a_deleted_files_clusters_in_use_again_are_said(image):
         fs = NTFS(fh)
         freed = files.ntfs_clusters_in_use(fs, fs.mft.get(FILE))
     assert freed["in_use_now"] == 0 and freed["contents"].startswith("free now")
+
+
+def _set_bitmap(image, clusters, used: bool) -> None:
+    with open(image, "r+b") as fh:
+        fs = NTFS(fh)
+        start = next(lcn for lcn, _ in fs.mft.get("$Bitmap").dataruns("") if lcn is not None)
+        for c in clusters:
+            at = start * fs.cluster_size + c // 8
+            fh.seek(at)
+            byte = fh.read(1)[0]
+            fh.seek(at)
+            fh.write(bytes([byte | 1 << c % 8 if used else byte & ~(1 << c % 8)]))
+
+
+def test_a_deleted_files_download_says_its_clusters_are_in_use_again(image, server, monkeypatch):  # noqa: F811
+    """Asked by the MCP server's session (2026-12-23): a deleted file's bytes came with nothing to say they can be a
+    later file's. The header says how many clusters and how many in use, "unknown" on any doubt, and nothing for a
+    live file."""
+    from types import SimpleNamespace
+
+    from cdexp import files
+    from test_gui import vol_url
+
+    with open(image, "rb") as fh:
+        clusters = [c for lcn, n in NTFS(fh).mft.get(FILE).dataruns("") if lcn is not None for c in range(lcn, lcn + n)]
+    assert len(clusters) > 1
+
+    def header(name, **query):
+        server.json("POST", "/api/disks", {"name": name, "url": str(image)}, expect=201)
+        job = server.json("POST", vol_url(name, "0", "index"), {}, expect=202)["job"]
+        assert server.wait_job(job["id"])["status"] == "done"
+        response, raw = server.request("GET", vol_url(name, "0", "download", path=f"@{FILE}", **query))
+        assert response.status == 200 and raw
+        return response.getheader("X-Cdexp-Recovery")
+    assert header("live") is None
+
+    def delete(raw):
+        struct.pack_into("<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1)
+    patch_record(image, FILE, delete)
+    assert header("reused") == f"{len(clusters)} {len(clusters)}"
+    _set_bitmap(image, clusters[1:], False)
+    assert header("partly") == f"{len(clusters)} 1"
+    _set_bitmap(image, clusters[:1], False)
+    assert header("free") == f"{len(clusters)} 0"
+
+    with open(image, "rb") as fh:
+        fs = NTFS(fh)
+        volume = SimpleNamespace(fs_type="ntfs", fs=fs)
+        row = {"deleted": 1, "kind": "file", "ref": FILE, "size": 5000, "ntfs": None}
+        assert files.deleted_clusters(volume, row) == (len(clusters), 0)
+        assert files.deleted_clusters(volume, dict(row, deleted=0)) is None
+        # any doubt is said: no record, no such stream, an extended attribute, another file system, a failed read
+        assert files.deleted_clusters(volume, dict(row, ref=None)) == "unknown"
+        assert files.deleted_clusters(volume, row, "nope") == "unknown"
+        assert files.deleted_clusters(volume, row, "x", "ea") == "unknown"
+        assert files.deleted_clusters(SimpleNamespace(fs_type="ext", fs=None), row) == "unknown"
+        assert files.deleted_clusters(SimpleNamespace(fs_type="ntfs", fs=None), row) == "unknown"
+        # a resident stream is in no cluster
+        resident = next(n for n in range(24, 200) if _resident(fs, n))
+        assert files.deleted_clusters(volume, dict(row, ref=resident)) is None
+        # a reparse point: Windows' own compression keeps the contents in its stream's clusters, others elsewhere
+        from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+        class Attributes(dict):
+            DATA = [SimpleNamespace(name=n, header=SimpleNamespace(resident=False)) for n in ("", "WofCompressedData")]
+
+        def reparse(tag):
+            return SimpleNamespace(attributes=Attributes({ATTRIBUTE_TYPE_CODE.REPARSE_POINT: [1]}),
+                                   open=lambda name, kind: io.BytesIO(struct.pack("<I", tag) + bytes(20)),
+                                   dataruns=lambda name: [(clusters[0], 1)] if name else [(None, 2)])
+        for tag, said in ((0x80000017, (1, 0)), (0x80000013, "unknown")):
+            fake = SimpleNamespace(mft=SimpleNamespace(
+                get=lambda ref, tag=tag: fs.mft.get(ref) if ref == "$Bitmap" else reparse(tag)))
+            assert files.deleted_clusters(SimpleNamespace(fs_type="ntfs", fs=fake), row) == said
+        # clusters past the end of $Bitmap, or more than are looked up: not counted as free
+        end = len(fs.mft.get("$Bitmap").open().read()) * 8
+        assert files._clusters_marked(fs, [(end - 3, 10)])[::2] == (3, False)
+        monkeypatch.setattr(files, "MAX_CLUSTERS_CHECKED", 1)
+        assert files.deleted_clusters(volume, row) == "unknown"
+        assert files.ntfs_clusters_in_use(fs, fs.mft.get(FILE))["contents"].startswith("not all of its clusters")
+
+
+def _resident(fs, segment: int) -> bool:
+    try:
+        data = [a for a in fs.mft.get(segment).attributes.DATA if a.name == ""]
+        return bool(data) and all(a.header.resident for a in data)
+    except Exception:
+        return False
+
+
+def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_path, capsys):
+    def delete(raw):
+        struct.pack_into("<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1)
+    patch_record(image, FILE, delete)
+    known = tmp_path / "known.txt"
+    known.write_text("d41d8cd98f00b204e9800998ecf8427e\n")
+    cli.main(["hashset", str(image), "--known-bad", str(known), "--show", "all", "--deleted", "--format", "json"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    gone = [r for r in rows if r["deleted"] and r["size"] == 5000]
+    assert gone and gone[0]["clusters"] == gone[0]["clusters_in_use"] > 0
+    assert "most likely not the file's hash" in gone[0]["note"]
+    assert all(r["clusters"] is None for r in rows if not r["deleted"])

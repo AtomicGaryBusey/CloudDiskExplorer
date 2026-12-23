@@ -27,7 +27,7 @@
  "ops.FSEVENTS_COLUMNS": ["event_id", "path", "flags", "kind", "node", "rename_pair", "previous_page_written", "page_written", "page_file", "flags_hex", "version"],
  "ops.GDRIVE_COLUMNS": ["user", "folder", "source", "time", "event", "name", "path", "doc_id", "ino", "mft_entry", "mft_sequence", "file_now", "size", "modified", "created", "checksum", "shared", "value", "state", "where", "line", "note"],
  "ops.GREP_COLUMNS": ["path", "offset", "pattern", "encoding", "context", "size", "deleted", "ref", "note"],
- "ops.HASHSET_COLUMNS": ["path", "deleted", "size", "md5", "sha1", "sha256", "sha384", "verdict", "sets", "note"],
+ "ops.HASHSET_COLUMNS": ["path", "deleted", "size", "md5", "sha1", "sha256", "sha384", "verdict", "sets", "note", "clusters", "clusters_in_use"],
  "ops.INSTALLS_COLUMNS": ["time", "kind", "name", "version", "process", "content_type", "packages", "package_file", "prefix", "token", "paths", "path", "note"],
  "ops.INSTALL_FILES_COLUMNS": ["package", "path", "kind", "mode", "uid", "gid", "size", "mtime", "checksum", "link", "on_volume", "differences", "bom"],
  "ops.JOURNAL_COLUMNS": ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source", "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by", "path_before_delete", "path_now"],

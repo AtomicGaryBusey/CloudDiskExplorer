@@ -938,7 +938,8 @@ def run_hashset(session, opts, log) -> Result:
     done = 0
     for n, row in enumerate(entries, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
-                "sha1": None, "sha256": None, "sha384": None, "note": None}
+                "sha1": None, "sha256": None, "sha384": None, "note": None, "clusters": None,
+                "clusters_in_use": None}
         if max_size is not None and (row["size"] or 0) > max_size:
             item["note"] = f"not hashed: {row['size']} bytes, over --max-size {max_size}"
         else:
@@ -950,7 +951,16 @@ def run_hashset(session, opts, log) -> Result:
                     done += len(chunk)
                 item["md5"], item["sha1"], item["sha256"], item["sha384"] = (d.hexdigest() for d in digests)
                 if row["deleted"]:
-                    item["note"] = "deleted: its clusters may have been reused, so this may not be the file's hash"
+                    recovery = files.deleted_clusters(session.volume, row)
+                    if isinstance(recovery, tuple):
+                        item["clusters"], item["clusters_in_use"] = recovery
+                    item["note"] = (
+                        "deleted: its contents are in no cluster, so not a later file's" if recovery is None else
+                        "deleted: its clusters may have been reused, so this may not be the file's hash"
+                        if isinstance(recovery, str) else
+                        f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most "
+                        f"likely not the file's hash" if recovery[1] else
+                        "deleted: its clusters are free now, so this is most likely the file's hash")
             except Exception as exc:
                 item["note"] = f"not read: {_cli._printable(str(exc))[:200]}"
         hashed.append(item)

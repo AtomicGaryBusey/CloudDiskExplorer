@@ -1843,7 +1843,8 @@ MAX_IMAGE_HASHES = 32        # an AFF4 image's image-level block-map hash values
 
 # -- hashset ---------------------------------------------------------------------------------------------
 
-HASHSET_COLUMNS = ["path", "deleted", "size", "md5", "sha1", "sha256", "sha384", "verdict", "sets", "note"]
+HASHSET_COLUMNS = ["path", "deleted", "size", "md5", "sha1", "sha256", "sha384", "verdict", "sets", "note",
+                   "clusters", "clusters_in_use"]
 HASHSET_SHOW = ("matches", "known-bad", "not-known-good", "all")
 HASHSET_LOG_EVERY = 1000        # files hashed between progress lines
 

@@ -558,23 +558,87 @@ def ntfs_clusters_in_use(fs, record) -> dict | None:
         return None
     if not runs:
         return None
-    bitmap = fs.mft.get("$Bitmap").open()
-    total = used = 0
-    for lcn, count in runs:
-        count = min(count, MAX_CLUSTERS_CHECKED - total)
-        if count <= 0:
-            break
-        bitmap.seek(lcn // 8)
-        raw = bitmap.read((lcn + count - 1) // 8 - lcn // 8 + 1)
-        for c in range(lcn, lcn + count):
-            byte = c // 8 - lcn // 8
-            if byte < len(raw) and raw[byte] >> (c % 8) & 1:
-                used += 1
-        total += count
+    total, used, whole = _clusters_marked(fs, runs)
     state = ("free now: most likely still this file's contents, though nothing marks them its own" if not used else
              f"{used} of {total} in use again now: those hold a later file's contents, not this one's"
              if used < total else "all in use again now: what is read there is a later file's, not this one's")
+    if not whole:       # past the clusters looked up, or past the end of $Bitmap: "free now" would be a guess
+        state = f"not all of its clusters could be looked up; of {total} looked up, {used} are in use again now"
     return {"clusters": total, "in_use_now": used, "contents": state}
+
+
+def _clusters_marked(fs, runs) -> tuple[int, int, bool]:
+    """(clusters looked up, how many $Bitmap marks in use, whether all of the runs' were looked up)."""
+    bitmap = fs.mft.get("$Bitmap").open()
+    total = used = 0
+    whole = True
+    for lcn, count in runs:
+        if lcn < 0 or count > MAX_CLUSTERS_CHECKED - total:
+            whole = False
+        count = min(count, MAX_CLUSTERS_CHECKED - total)
+        if count <= 0 or lcn < 0:
+            continue
+        bitmap.seek(lcn // 8)
+        raw = bitmap.read((lcn + count - 1) // 8 - lcn // 8 + 1)
+        held = min(count, max(0, len(raw) * 8 - lcn % 8))       # past the end of $Bitmap nothing is known
+        whole = whole and held == count
+        used += (int.from_bytes(raw, "little") >> lcn % 8 & (1 << held) - 1).bit_count()
+        total += held
+    return total, used, whole
+
+
+RECOVERY_UNKNOWN = "unknown"
+
+
+def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tuple[int, int] | str | None:
+    """Whether what is read of a deleted file can be a later file's: (clusters its contents are read from, how many
+    of them are in use again now), RECOVERY_UNKNOWN when that cannot be worked out, or None for a live file and for
+    contents kept in no cluster (resident in the MFT record, or empty). The bytes of a deleted file read by its path
+    or @N came with nothing beside them to say so (asked by the MCP server's session, 2026-12-23). A doubt is
+    "unknown", never None: None reads as the file's own contents."""
+    if not entry["deleted"] or (entry["kind"] != "file" and variant != "dir-data") or variant == "record-slack":
+        return None
+    try:
+        if variant not in ("", "slack", "raw"):
+            return RECOVERY_UNKNOWN
+        if volume.fs_type == "ntfs":
+            return _ntfs_deleted_clusters(volume.fs, entry, stream)
+        if not entry["size"] and not stream:
+            return None
+        if volume.fs_type in ("fat", "exfat") and not stream:
+            # read only while every cluster is free (_open_fat_deleted, ExFAT._still_free): the reader's own word
+            from . import fatdeleted
+
+            state = json.loads(entry["ntfs"] or "{}")
+            contents = (state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}).get("contents")
+            if contents == fatdeleted.READABLE:
+                return -(-entry["size"] // volume.fs.cluster_size), 0
+    except Exception:
+        pass
+    return RECOVERY_UNKNOWN
+
+
+def _ntfs_deleted_clusters(fs, entry, stream: str) -> tuple[int, int] | str | None:
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    if entry["ref"] is None:
+        return RECOVERY_UNKNOWN
+    record = fs.mft.get(entry["ref"])
+    if not stream and record.attributes.get(ATTRIBUTE_TYPE_CODE.REPARSE_POINT):
+        from . import wof
+
+        tag = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(4)
+        if tag != struct.pack("<I", 0x80000017):
+            return RECOVERY_UNKNOWN         # deduplicated, in the cloud, ...: kept wholly or partly elsewhere
+        stream = wof.STREAM                 # Windows' own compression: the contents are in this stream's clusters
+    parts = [a for a in record.attributes.DATA if a.name == stream]
+    if not parts:
+        return RECOVERY_UNKNOWN
+    if all(a.header.resident for a in parts):
+        return None
+    runs = [(lcn, count) for lcn, count in record.dataruns(stream) if lcn is not None]
+    total, used, whole = _clusters_marked(fs, runs)
+    return (total, used) if whole and total else RECOVERY_UNKNOWN
 
 
 def valid_data_length(record, stream: str = "") -> int | None:
