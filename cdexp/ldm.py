@@ -182,6 +182,9 @@ def _size(fh) -> int:
 def find_privhead(fh) -> PrivHead | None:
     """The disk's PRIVHEAD: at sector 6 of an MBR dynamic disk, or in the last sector of a GPT disk's LDM metadata
     partition. None when the disk has neither."""
+    from .unread import soft
+
+    fh = soft(fh)                       # a place that cannot be read is no answer about the other
     candidates = [MBR_PRIVHEAD_SECTOR]
     try:
         header = _read(fh, SECTOR, SECTOR)

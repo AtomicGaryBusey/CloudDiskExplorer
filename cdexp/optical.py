@@ -32,11 +32,16 @@ class OpticalError(Exception):
 
 def recognize(fh) -> list[str]:
     """The volume structures at sector 16 onward: "iso9660" (CD001) and/or "udf" (NSR02/NSR03)."""
+    from .unread import soft
+
+    fh = soft(fh)
     found = []
     for sector in range(16, 64):
         fh.seek(sector * SECTOR)
         head = fh.read(8)
         if len(head) < 6:
+            if fh.missed(sector * SECTOR, 8):       # one descriptor that cannot be read hides none after it
+                continue
             break
         ident = head[1:6]
         if ident == b"CD001" and "iso9660" not in found:
@@ -54,6 +59,9 @@ def recognize(fh) -> list[str]:
 
 def trees(fh) -> list[str]:
     """The directory trees an image carries, best first, from its descriptors only (no directory parse)."""
+    from .unread import soft
+
+    fh = soft(fh)
     kinds = recognize(fh)
     if not kinds:
         return []
@@ -61,6 +69,8 @@ def trees(fh) -> list[str]:
     for sector in range(16, 64):
         fh.seek(sector * SECTOR)
         vd = fh.read(SECTOR)
+        if len(vd) < SECTOR and fh.missed(sector * SECTOR, SECTOR):
+            continue
         if len(vd) < SECTOR or vd[1:6] != b"CD001":
             break
         if vd[0] == 1:  # primary: ISO 9660, and Rock Ridge if the root's "." record carries SUSP "SP"

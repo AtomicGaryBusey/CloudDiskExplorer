@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING
 from dissect.util.stream import AlignedStream, MappingStream, RangeStream
 
 from . import seeking
-from .mdraid import CutShort, WholeReads, end_of
+from .mdraid import WholeReads, end_of
+from .unread import damage, hard, soft
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -106,17 +107,22 @@ def _crc(data: bytes) -> int:
 # ---------------------------------------------------------------- physical volumes
 
 class Pv:
-    """A physical volume: its label, id and metadata areas. Raises LvmError when there is no label."""
+    """A physical volume: its label, id and metadata areas. Raises LvmError when there is no label. They are searched
+    for through unread.soft: a damaged place says nothing of the others, and is kept."""
 
     def __init__(self, fh: BinaryIO, given: int = 1):
-        self.fh, self.given = fh, given
-        fh.seek(0)
-        head = fh.read(4 * SECTOR)
+        self.fh, self.given = hard(fh), given
+        self._seen = fh = soft(fh)
+        head = _read_at(fh, 0, 4 * SECTOR)
+        if len(head) < 4 * SECTOR and fh.lost:      # a damaged sector before the label's, or after it
+            head = b"".join(_read_at(fh, n * SECTOR, SECTOR).ljust(SECTOR, b"\0") for n in range(4))
         at = next((n * SECTOR for n in range(4) if head[n * SECTOR:n * SECTOR + 8] == b"LABELONE"), None)
         if at is None or len(head) < 4 * SECTOR or head[at + 24:at + 32] != b"LVM2 001":
             raise LvmError("no LVM physical volume label")
         body = at + struct.unpack_from("<I", head, at + 20)[0]
         raw = _read_at(fh, body, SECTOR)
+        if len(raw) < 40:
+            raise LvmError("the LVM physical volume label is cut short")
         self.id = raw[:32].decode("ascii", "replace")
         locations, place = [], 40       # disk_locn lists, each ended by zeros: data areas, then metadata areas
         for _ in range(2):
@@ -143,7 +149,9 @@ class Pv:
 
     def _area(self, offset: int, size: int) -> str | None:
         """The text a metadata area points to; None when it holds none or is marked as ignored (it is then old)."""
-        head = _read_at(self.fh, offset, MDA_HEADER)
+        head = _read_at(self._seen, offset, MDA_HEADER)
+        if self._seen.missed(offset, MDA_HEADER):
+            raise LvmError(f"a metadata area's header, at byte {offset} of the physical volume, could not be read")
         if len(head) < MDA_HEADER or head[4:20] != MDA_MAGIC or _crc(head[4:]) != struct.unpack_from("<I", head)[0]:
             raise LvmError("a metadata area's header is damaged")
         start, whole = struct.unpack_from("<QQ", head, 24)
@@ -153,9 +161,11 @@ class Pv:
         if start != offset or not MDA_HEADER <= at < whole or not 0 < length <= min(whole - MDA_HEADER, MAX_METADATA):
             raise LvmError("a metadata area points outside itself")
         first = min(length, whole - at)
-        data = _read_at(self.fh, offset + at, first)
+        data = _read_at(self._seen, offset + at, first)
         if first < length:                          # a circular buffer: the rest begins after the header
-            data += _read_at(self.fh, offset + MDA_HEADER, length - first)
+            data += _read_at(self._seen, offset + MDA_HEADER, length - first)
+        if len(data) < length and self._seen.lost:
+            raise LvmError("a metadata text could not be read whole")
         if _crc(data) != checksum:
             raise LvmError("a metadata text does not match its checksum")
         return data.decode("utf-8", "surrogateescape")
@@ -266,8 +276,10 @@ class Group:
         self._opens = 0
         try:
             return self._open(name, 0, said), list(dict.fromkeys(said))
-        except CutShort as exc:             # its own metadata, a pool's or a cache's, lies past the image's end
-            raise LvmError(str(exc)) from exc
+        except OSError as exc:              # its own metadata, a pool's or a cache's, is damaged or past the image's end
+            if damage(exc) is None:
+                raise                       # the source did not answer
+            raise LvmError(f"what says where its data is could not be read: {exc}") from exc
 
     def _open(self, name: str, depth: int, said: list[str], raw: bool = False):
         """`raw`: the volume's own extents, not the snapshot it stores or what is being merged into it."""
@@ -412,6 +424,12 @@ class Group:
             except LvmError as exc:
                 members.pop(n, None)
                 problems.append(str(exc))
+            except OSError as exc:          # whether it is current is not known then
+                if damage(exc) is None:
+                    raise
+                members.pop(n, None)
+                supers[n] = None
+                said.append(f"RAID {name}: the superblock of image {n} could not be read ({exc}): not read")
         if level:
             self._in_step(name, members, supers, count, said)
         if not members:

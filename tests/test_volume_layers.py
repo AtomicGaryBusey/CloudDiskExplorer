@@ -401,3 +401,88 @@ def test_a_truncated_mirror_member_is_listed_and_its_array_too(env):
         assert "0:md:0" not in found or digest(found["0:md:0"].fh) == linux("md-small-raid1-inside", 1)
         assert inside == ["0:md"] or "pv0 is cut short" in found["0:md:lvm:vg0/one"].description
         assert [v.label for v in volumes(cli.open_any("md:" + path))][0] == "0"
+
+
+# ---------------------------------------------------------------- damaged places, and a source that does not answer
+
+def _damaged(paths, bad: dict, error=None):
+    """A stand-in for cli's opener: the disks in memory, `bad` {disk number: (first byte, end)} an error to read."""
+    from test_damaged_area import Damaged
+
+    return lambda name, cache_dir=None: Damaged(Path(name).read_bytes(), *bad.get(paths.index(name), (0, 0)), error)
+
+
+def _open_damaged(module, spec, paths, bad, error=None):
+    return module(spec, lambda name: name, _damaged(paths, bad, error))
+
+
+def test_a_member_whose_superblock_cannot_be_read_is_named_and_left_out(env):
+    from cdexp.blob import RemoteError
+    from cdexp.mdraid import MdError, open_array
+
+    paths = members(env, "md-small-raid6-la")
+    spec = "md:" + "+".join(paths)
+    data = Path(paths[1]).read_bytes()
+    at = next(n for n in range(0, len(data), 4096) if data[n:n + 4] == struct.pack("<I", 0xA92B4EFC))
+    for bad in ((at, at + 512), (at + 256, at + 512)):      # what names it a member; the rest of the superblock
+        for others in (paths, [paths[1], *paths[:1], *paths[2:]]):
+            disk = _open_damaged(open_array, "md:" + "+".join(others), others, {others.index(paths[1]): bad})
+            assert digest(disk) == linux("md-small-raid6-la")
+            assert f"512 bytes at byte {at} (a damaged cluster) could not be read; no member" in \
+                disk.describe() or f"the superblock of disk {others.index(paths[1]) + 1} could not be read whole" in disk.describe()
+        with pytest.raises(RemoteError):
+            _open_damaged(open_array, spec, paths, {1: bad}, RemoteError("the disk's source answered 503"))
+    with pytest.raises(MdError, match="no MD RAID or DDF member found; disk 1: 512 bytes at byte"):
+        _open_damaged(open_array, "md:" + paths[1], paths[1:2], {0: (at, at + 512)})
+
+
+def test_a_damaged_place_in_a_physical_volume_costs_what_lies_in_it(env):
+    """Each sector of the label, the metadata area and the metadata's text in turn."""
+    from cdexp.blob import RemoteError
+    from cdexp.lvmvg import LvmError, open_vg
+
+    [path] = members(env, "lvm-small-snapshot")
+    data = Path(path).read_bytes()
+    pv = data.index(b"LABELONE") // 4096 * 4096
+    text = data.rindex(b"vg0 {\n") // 512 * 512            # the older ones come before it
+    want = {v["name"]: (v["size"], v["sha256"]) for v in LINUX["lvm-small-snapshot"]["volumes"]}
+    read = set()
+    for at in (pv, pv + 512, pv + 1024, pv + 4096, text):
+        bad = {0: (at, at + 512)}
+        place = f"512 bytes at byte {at} (a damaged cluster)"
+        listed = volumes(_damaged([path], bad)(path))
+        for name in want:
+            row = next((v for v in listed if v.label == f"lvm:{name}"), None)
+            if row is not None:
+                assert digest(row.fh) == want[name]
+                read.add(at)
+            else:
+                assert place in " ".join(v.description for v in listed)
+            try:
+                disk = _open_damaged(open_vg, f"vg:{path}#{name}", [path], bad)
+            except LvmError as exc:
+                assert row is None and place.partition(" (")[0].rpartition(" ")[2] in str(exc)
+            else:
+                assert row is not None and digest(disk) == want[name] and place in disk.describe()
+        with pytest.raises(RemoteError):
+            _open_damaged(open_vg, f"vg:{path}#vg0/base", [path], bad, RemoteError("the disk's source answered 503"))
+    assert read == {pv, pv + 1024}          # the label is in the second sector; only it and the metadata are needed
+
+
+def test_a_snapshot_whose_store_cannot_be_read_does_not_hide_the_volumes_after_it(env):
+    [path] = members(env, "lvm-small-snapshot")
+    data = Path(path).read_bytes()
+    at = data.index(b"SnAp")
+    rows = {v.label: v for v in volumes(_damaged([path], {0: (at, at + 512)})(path))}
+    assert digest(rows["lvm:vg0/base"].fh) == linux("lvm-small-snapshot")
+    assert rows["lvm:vg0/snap"].size == 0 and "could not be read: a damaged cluster" in rows["lvm:vg0/snap"].description
+
+
+def test_a_raid_image_whose_superblock_cannot_be_read_is_left_out_and_named(env):
+    from cdexp.lvmvg import open_vg
+
+    paths = members(env, "lvm-small-raid5")
+    name = LINUX["lvm-small-raid5"]["volumes"][1]["name"]
+    at = Path(paths[1]).read_bytes().index(b"DmRd")
+    disk = _open_damaged(open_vg, f"vg:{'+'.join(paths)}#{name}", paths, {1: (at, at + 512)})
+    assert digest(disk) == linux("lvm-small-raid5", 1) and "the superblock of image" in disk.describe()

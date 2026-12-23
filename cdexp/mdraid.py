@@ -83,12 +83,17 @@ DDF_MAGIC = b"\xde\x11\xde\x11"
 def is_ddf(fh: BinaryIO) -> bool:
     """True if the volume's last sector holds a SNIA DDF anchor header (the on-disk RAID format of hardware
     controllers, and of mdadm --metadata=ddf)."""
+    from .unread import soft
+
+    fh = soft(fh)
     try:
         size = fh.seek(0, io.SEEK_END)
         if size < 512:
             return False
         fh.seek(size - 512)
         return fh.read(4) == DDF_MAGIC
+    except RemoteError:
+        raise
     except (OSError, ValueError):
         return False
 
@@ -97,10 +102,15 @@ def member_info(fh: BinaryIO) -> tuple[str, int, int] | None:
     """(set name, RAID level, member count) for an MD member, for the listing, or None if it cannot be read."""
     from dissect.volume.md.md import MDPhysicalDisk
 
+    from .unread import soft
+
     try:
         pd = MDPhysicalDisk(fh)
         return set_label(pd), int(pd.sb.level), int(pd.sb.raid_disks)
-    except Exception:
+    except RemoteError:
+        raise
+    except Exception as exc:
+        soft(fh).note(exc)
         return None
 
 
@@ -469,7 +479,11 @@ MD_MAGIC, MAX_ROLES = 0xA92B4EFC, 1920          # md_p.h; a 1.x superblock is at
 def find_super_block(fh) -> tuple[int | None, int | None, int | None]:
     """(sector, major, minor) of the superblock, as mdadm and md look for it (super0.c, super1.c), or three Nones.
     dissect.volume looks for metadata 1.0 at 8 KiB from the end; Linux rounds that down to a multiple of 4 KiB, so a
-    member on a disk or partition whose size is not one was not seen as a member at all."""
+    member on a disk or partition whose size is not one was not seen as a member at all. A place that cannot be read
+    says nothing of the others, and is kept (unread.py)."""
+    from .unread import soft
+
+    fh = soft(fh)
     size = getattr(fh, "size", None)
     size = (fh.seek(0, io.SEEK_END) if size is None else size) // 512
     for sector, version in ((size // 128 * 128 - 128, 0), ((size - 16) // 8 * 8, 1), (0, 1), (8, 1)):
@@ -760,11 +774,13 @@ def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
 
 
 def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
-    from .disk import volumes
+    from .disk import SubFile, volumes
+    from .unread import damage, lost_of
 
     body = spec[len("md:"):]
     body, _, want = body.partition("#")
     member_fhs = []
+    said: list[str] = []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
         disk = open_disk(resolve(name), cache_dir=cache_dir)
@@ -772,24 +788,28 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         kept.append(disk)
         # every member on the disk: one with a partition of each of two arrays (/boot and the rest) is usual. A disk
         # that is a member as a whole can begin with a partition table, the array's own (metadata 0.90 and 1.0)
-        found = []
+        found, unread = [], []
         for vol in (*volumes(disk, detect=False), None):
-            fh = vol.fh if vol is not None else RangeStream(disk, 0, disk.size) if not found else None
+            fh = vol.fh if vol is not None else SubFile(disk, 0, disk.size) if not found else None
             if fh is not None and (vol is None or ":" not in vol.label):
                 kind = "md" if is_md(fh) else "ddf" if is_ddf(fh) else None
                 if kind:
                     found.append((kind, fh, len(kept)))
-        if not found:
+                lost = lost_of(fh)
+                if lost and (why := f"{lost.said()} could not be read") not in unread:
+                    unread.append(why)
+        if not found and not unread:
             raise MdError(f"{name} has no MD RAID or DDF member")
+        said += [f"disk {len(kept)}: {why}" + ("" if found else "; no member found in what could: not read")
+                 for why in unread]
         member_fhs += found
     if not member_fhs:
-        raise MdError("no member disks given")
+        raise MdError("; ".join(["no MD RAID or DDF member found", *said]) if said else "no member disks given")
     kinds = {kind for kind, _, _ in member_fhs}
     if len(kinds) > 1:
         raise MdError("the members mix MD RAID and DDF: name the members of one array")
     ddf = kinds == {"ddf"}
 
-    said: list[str] = []
     try:
         if ddf:
             from dissect.volume.ddf.ddf import DDF
@@ -801,11 +821,19 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
 
             sets: dict = {}
             for _, fh, given in member_fhs:
-                pd = MDPhysicalDisk(fh)
+                try:
+                    pd = MDPhysicalDisk(fh)
+                except OSError as exc:
+                    if damage(exc) is None:
+                        raise
+                    said.append(f"the superblock of disk {given} could not be read whole ({exc}): not read")
+                    continue
                 pd.given = given
                 sets.setdefault(pd.set_uuid, []).append(pd)
             md = list(sets.values())
             arrays = [(pds, pds[0]) for pds in md]
+    except RemoteError:
+        raise
     except Exception as exc:
         raise MdError(str(exc)) from exc
 
@@ -818,17 +846,20 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         if not arrays:
             raise MdError(f"no MD array named {want!r} in the given members (they hold: {names})")
     if len(arrays) != 1:
+        if not arrays:
+            raise MdError("; ".join(["no member's superblock could be read", *said]))
         raise MdError(f"the members hold {len(arrays)} arrays ({names}); choose one with md:...#NAME")
     present, vd = arrays[0]
     try:
         if not ddf:
-            vd, said = assemble(present)
-            if vd.level == 1 and len(present) == 1:
-                said = [*alone(present[0]), *said]
+            vd, more = assemble(present)
+            said += [*(alone(present[0]) if vd.level == 1 and len(present) == 1 else ()), *more]
             present = len(vd.disk_map)
         stream = open_stream(vd)
     except MdError as exc:
-        raise MdError(f"{name_of(arrays[0])}: {exc}") from exc
+        raise MdError("; ".join([f"{name_of(arrays[0])}: {exc}", *said])) from exc
+    except RemoteError:
+        raise
     except Exception as exc:
         raise MdError("; ".join([f"{name_of(arrays[0])}: {exc}", *said])) from exc
     disk = MdDisk(md, stream, vd.name, vd.level, present, vd.num_disks)

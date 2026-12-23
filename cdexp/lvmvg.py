@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from .lvmread import LvmError, Pv, groups_of
 from .mdraid import read_or_end
+from .unread import lost_of
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -109,13 +110,13 @@ def _unlocked(vol, name: str):
 def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
     from .disk import UnlockError, detect_encryption, volumes
 
-    locked: list[str] = []                  # LUKS volumes no physical volume was read from, and why
+    locked: list[str] = []                  # volumes no physical volume was read from, though one can be there, and why
     body, _, selector = spec[len("vg:"):].partition("#")
     want_vg, slash, want_lv = selector.partition("/")
     if not slash:   # "#lv" with no VG part
         want_vg, want_lv = "", selector
 
-    pvs = []
+    pvs, unread = [], []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
         disk = open_disk(resolve(name), cache_dir=cache_dir)
@@ -126,7 +127,11 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
                 continue                    # a volume of a group is no disk of one
             try:
                 pvs.append(Pv(vol.fh, len(kept)))
+                if lost := lost_of(vol.fh):
+                    unread.append(f"disk {len(kept)}: {lost.said()} could not be read")
             except LvmError:
+                if lost := lost_of(vol.fh):
+                    locked.append(f"volume {vol.label} of {name}: {lost.said()} could not be read")
                 if detect_encryption(vol.fh) != "luks":
                     continue
                 try:                        # LVM inside LUKS, as installers make it
@@ -138,7 +143,7 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
     groups, alone = groups_of(pvs)
     if not groups:
         raise LvmError("; ".join(f"disk {pv.given}: " + ("; ".join(pv.problems) or "a physical volume with no metadata "
-                                 "of its own") for pv in alone))
+                                 "of its own") for pv in alone) + "".join(f"; {why}" for why in unread))
     names = ", ".join(sorted(group.name for group in groups))
     if want_vg:
         groups = [group for group in groups if want_vg in (group.name, group.id)]
@@ -179,7 +184,7 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         raise LvmError("; ".join([f"{vg.name}/{chosen}: {exc}{hint}", *locked])) from exc
     disk = LvmDisk(vg, stream, f"{vg.name}/{chosen}")
     missing = vg.cut_short()
-    disk.said = vg.said + said + ([missing] if missing else [])
+    disk.said = vg.said + said + ([missing] if missing else []) + unread
     disk._kept = kept
     disk._stats_source = first_disk
     return disk
