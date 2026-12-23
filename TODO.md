@@ -246,6 +246,8 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 1 to 100 MiB, 8 by default; views recorded in a case) and **Open inside** (the GUI's use of `open-inner`). The
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
+- [ ] (found 2026-12-23) A time before 1677-09-21 or after 2262-04-11 loses digits in the index: it is stored as
+  decimal text, which SQLite turns into a float in an INTEGER column, so 9999-12-31T23:59:59 reads 23:59:58.99.
 - [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
   (at:OFFSET), opened and unlocked as one (from D-817, 2026-12-20).
 - [x] (done 2026-12-21: titled by its file and where it was, inner_title) Job titles in Activities still use an inner disk's saved name (`inner-1a2b...`), as the server writes them.

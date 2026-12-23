@@ -5,6 +5,18 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### NTFS and ReFS, checked against Windows itself (2026-12-23)
+
+Eight images Windows 11 made (NTFS on VHD and VHDX, a differencing disk, a ReFS Dev Drive), compared with Windows' own
+view of each: every stream of every live NTFS file has the same content, and every USN record Windows lists is in
+`journal`. Two faults found:
+
+- **Fixed, can affect results:** ReFS files created after the last checkpoint (listed under `/$LogOnly`) have the size
+  and the latest times the volume's log gives. A file whose data is not kept in its record showed 0 bytes, and times
+  could be those of its creation.
+- **Fixed, can affect results:** `logfile` keeps a folder's long name in the paths below it on volumes with 8.3 names:
+  it showed `/COMPRE~1/...` for `/compressed/...`. The row that adds the 8.3 name still shows it.
+
 ### APFS and ZFS at an offset, encrypted ones too (2026-12-23)
 
 - **Added:** an APFS container or a ZFS pool the partition table does not list opens with its volumes:
