@@ -143,7 +143,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261222d: ff8e8eb4 (named 2026-12-22)
+### stable-20261222d: ff8e8eb4 (named 2026-12-22, tag object `bd1bfaeb`)
 
 The twenty-third named build, the fourth of its day, named on my own judgment under the owner's standing word of
 2026-12-19: every build since 2026-10-30 can blank pages in the page cache of a remote disk. 24 commits after
