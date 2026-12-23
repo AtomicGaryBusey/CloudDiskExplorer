@@ -1003,6 +1003,28 @@ class Sweep:
                     box["width"] >= 150 and box["height"] >= 100 and box["y"] < self.height // 2, str(box))
         self.shot(page, "accessibility-zoom")
 
+    def step_text_spacing(self, page):
+        """Wider text spacing (WCAG 1.4.12) cuts off no heading and no value of the file list but a name or a path."""
+        cut = """g => { const wide = e => { const r = document.createRange(); r.selectNodeContents(e);
+              const s = getComputedStyle(e);
+              return r.getBoundingClientRect().width - (e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)); };
+            const heads = [...g.querySelectorAll(".grid-hcell")];
+            return heads.flatMap((h, i) => i === 0 ? [] : [h, ...[...g.querySelectorAll(".grid-row")].map(r => r.children[i])]
+                .filter(e => wide(e) > 0.5).map(e => h.textContent + ": " + e.textContent)).slice(0, 6); }"""
+        spacing = ("* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }"
+                   " p { margin-bottom: 2em !important; }")
+        # UTC with symbolic links, deleted entries in the writer's local time, and both clocks in one column
+        for disk in ("xfs-log", "fat-win", "exfat"):
+            self.open_volume(page, disk)
+            style = page.add_style_tag(content=spacing)
+            page.wait_for_timeout(300)
+            grid = page.locator("[role=tabpanel]:not([hidden]) [role=grid]")
+            found = grid.evaluate(cut)
+            grid.evaluate("g => { g.scrollLeft = 340; }")       # past the names, to look at the dates
+            self.record("text_spacing", f"{disk}: dates, sizes and kinds are whole under wider spacing", not found, str(found))
+            self.shot(page, f"text-spacing-{disk}")
+            style.evaluate("e => e.remove()")
+
     def step_reflow(self, page):
         """One pane at a time in a narrow window (WCAG 1.4.10): 320 pixels wide, as a 1280-pixel window zoomed to 400%.
         Only the file list and tables may scroll sideways."""
@@ -2171,7 +2193,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "reflow", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
