@@ -5902,7 +5902,8 @@ file made and deleted within one mount left nothing.
 
 The list left in the inode is the one last written in place. It can be older than the file's last changes, or
 an earlier file's that had the inode number, when the file was made and deleted between two writes of its inode. So
-each is checked against the log (`xfs-log`): where the log still holds a later list for the same file, `extents` is that
+each is checked against the log (`xfs-log`), and `note` says when the file's last size there is more than the extents
+reach. Where the log still holds a later list for the same file, `extents` is that
 one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. `note`
 also says when several names were left for the inode number, as some may be of earlier files. In 60 random file systems
 made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files called `free` had another file's data

@@ -476,3 +476,11 @@ def test_xfs_deleted_name_in_a_merged_free_region_keeps_its_inode(analysis):
     rows, _ = analysis("xfs-grown", "xfs-deleted")
     second = [r for r in rows if "/d/second" in (r.get("names") or "").split(" | ")]
     assert len(second) == 1 and second[0]["extents"] and second[0]["inode"] < 1 << 32
+
+
+def test_xfs_deleted_file_longer_than_its_extents_is_said(analysis):
+    """/d/grown had 5,000 bytes, then 50,000: the row gave the extents of the first with nothing said."""
+    rows, _ = analysis("xfs-grown", "xfs-deleted")
+    said = {r["names"]: r["note"] or "" for r in rows}
+    assert "gives 50000 bytes, more than these extents reach" in said["/d/grown"]
+    assert not any("more than these extents reach" in note for name, note in said.items() if name != "/d/grown")

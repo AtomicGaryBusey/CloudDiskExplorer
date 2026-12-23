@@ -105,6 +105,9 @@ def run_xfs_deleted(session, opts, log) -> Result:
                             "which may be older than the file's end, or an earlier file's with this inode number")
             blocks = sum(c for _, _, c, _ in info["extents"])
             span = max((fb + c for fb, _, c, _ in info["extents"]), default=0)    # to its last block, holes in it
+            if last is not None and (last["size"] or 0) > span * geo.block_size:
+                said.append(f"the log's last copy of the file gives {last['size']} bytes, more than these extents reach: "
+                            f"the rest was a hole, or in extents not found")
             state = X.block_state(info["extents"], geo, free)
             if state != "free":
                 said.append("some or all of its blocks were reused: what is there now may be another file's")
@@ -159,7 +162,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
 def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
     """What the log says of the deleted files `wanted` ((inode, generation)): {(inode, generation): {"extents": the
     list in its last committed copy that has one, as xfs-log writes it, or None; "reused": who used those blocks
-    later, or None}}. None when the log could not be read."""
+    later, or None, "size": the size in its last committed copy with a name}}. None when the log could not be read."""
     from types import SimpleNamespace
 
     try:
@@ -170,7 +173,8 @@ def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
             if row["item"] != "inode" or who not in wanted or row["mode"] == "0" or \
                     not row["state"].startswith("committed") or not row["links"]:   # none left: its blocks are being freed
                 continue
-            seen = out.setdefault(who, {"extents": None, "reused": None})
+            seen = out.setdefault(who, {"extents": None, "reused": None, "size": None})
+            seen["size"] = row["size"]
             if row["extents"]:
                 seen["extents"] = row["extents"]
                 state = row["blocks_state"] or ""
