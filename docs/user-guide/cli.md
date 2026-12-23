@@ -6109,6 +6109,7 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
   and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
 - Volumes with `meta_bg` (as resize2fs leaves a volume grown past its reserved descriptor blocks) are read with each metadata group's own descriptors, which dissect.extfs does not find (`cdexp/extfix.py`): every command, not only these.
+- Directories are read block by block by our own code (`cdexp/extfix.py`), with folders and files kept in their own inode (`inline_data`). A damaged block costs only what it held, and the folder is named among those not read whole. ext4 with `bigalloc` is named, not read.
 - An external journal (on another device: `mke2fs -O journal_dev`, the volume holding only its UUID) is read from the volume of the same disk named with `--journal-volume LABEL` (API `journal_volume`), on `ext-deleted` and `ext-journal`, after checking that its UUID is the one the file system names. Its jbd2 superblock is in the block after its own ext superblock, and its block numbers are the device's, as the kernel reads them. Without the option, a note says the journal is on another device and gives its UUID.
 
 `state` is `intact` when the commit block was found and no other transaction's block lies between the descriptor and

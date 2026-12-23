@@ -94,7 +94,8 @@ OPTICAL_READER = "1"
 ARCHIVE_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them
-UNIX_READER = "2"
+# 3: ext directories read whole (extfix: a last entry that fills its block, the last inode, inline_data folders)
+UNIX_READER = "3"
 UNIX_WALKED = ("ext", "xfs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf")   # readers whose deleted entries' notes are indexed (`recovery_note`)
@@ -221,8 +222,9 @@ class Index:
         if meta.get("fs_type") == "archive" and meta.get("archive_reader") != ARCHIVE_READER and self.db.execute(
                 "SELECT 1 FROM entries WHERE link IS NOT NULL AND kind = 'file' LIMIT 1").fetchone():
             return False   # a hard link given another copy's size: built again (archives with hard links only)
-        if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
-            return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER and not (
+                meta["fs_type"] == "xfs" and meta.get("unix_reader") == "2"):
+            return False   # before modes and owners, or files left out of ext folders: built again (ext and XFS only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -1618,6 +1620,8 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         children = unreadable.list(path, lambda: list(_children(node)))
         if children is None:
             continue
+        if getattr(node, "listing_problem", None):      # ext: listed, less what its damaged blocks held (extfix)
+            unreadable.record(path, ValueError(node.listing_problem))
         for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).

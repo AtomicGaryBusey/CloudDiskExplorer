@@ -204,6 +204,9 @@ def detect_filesystem(fh, tree: str | None = None):
             return name, parser(fh)
         except RemoteError:
             raise             # the source did not answer: not "not this file system"
+        except NotImplementedError as exc:      # its superblock is there: said, not taken for an empty disk
+            fh.cdexp_unreadable = "ext4 with bigalloc (blocks allocated in clusters), which cdexp does not read yet" \
+                if name == "ext" and "cluster" in str(exc) else f"{name}, but not read: {exc}"
         except Exception:
             continue
     from .floppy import bpbless_fat

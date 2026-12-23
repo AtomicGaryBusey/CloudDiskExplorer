@@ -15,13 +15,24 @@ of `INode.dataruns` with a walk that builds merged runs directly: a hole at any 
 sparse run, and an indirect block seen twice is an error. Work and memory are then bounded by the
 number of distinct blocks the tree really uses. Violations raise dissect.extfs `Error`, which the
 directory walker counts as an unreadable directory and `cat`/`cp` report as an error.
+
+Directories (`iterdir`), which it replaces too: dissect.extfs left out, with nothing said, a last entry of 12 bytes
+that ends the directory (a name of up to 4 characters in a full block: ext2 and ext3, and ext4 without metadata
+checksums) and an entry naming the volume's last inode; at a damaged entry it ended the whole directory, not that
+block; and it knew no directory kept in its own inode (ext4's inline_data: every small folder was listed empty).
+Data kept inline is read whole (`open`): only its first 60 bytes, those of i_block, were.
 """
 
 from __future__ import annotations
 
 import io
+import stat
+import struct
 
 _patched = False
+
+MAX_DAMAGED_BLOCKS = 64   # of one directory: after so many its other blocks are not read (a crafted one names any)
+PIECE_BLOCKS = 64         # directory blocks read at a time
 
 MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
 
@@ -69,13 +80,51 @@ def group_desc_offset(fs, group: int) -> int:
     return block * bs + (group % per) * size
 
 
+def inline_bytes(node) -> bytes:
+    """What an inode keeps in itself (inline_data): the 60 bytes of i_block, then the system.data attribute in the rest
+    of the inode, read raw: dissect.extfs's structure ends at 256 bytes whatever the inode's size."""
+    from . import extdeleted
+
+    fs = node.extfs
+    group, index = divmod(node.inum - 1, fs.sb.s_inodes_per_group)
+    desc = fs._read_group_desc(group)
+    table = desc.bg_inode_table_lo | (getattr(desc, "bg_inode_table_hi", 0) << 32)
+    size = fs.sb.s_inode_size
+    fs.fh.seek(table * fs.block_size + index * size)
+    inode = extdeleted.decode_inode(fs.fh.read(size), size)
+    return (extdeleted.inline_data(inode) or b"") if inode else b""
+
+
+def directory_block(block: bytes, inodes: int, filetype: bool):
+    """(inode number, name, file type or None) of a directory block's live entries. Raises ValueError, after the
+    entries before it, at one that cannot be right: where the next would begin is then not known."""
+    at, end, strange = 0, len(block), 0
+    while at < end:
+        if at + 8 > end:
+            raise ValueError(f"an entry at {at:#x} has no room")
+        inode, length, name_length, kind = struct.unpack_from("<IHBB", block, at)
+        if not filetype:
+            name_length, kind = name_length | kind << 8, 0
+        if end == 1 << 16 and length in (0, 0xFFFF):        # how 65,536 is written
+            length = end
+        if length < 8 or length % 4 or at + length > end:
+            raise ValueError(f"an entry at {at:#x} is {length} bytes long")
+        if 0 < inode <= inodes:
+            yield inode, block[at + 8:at + 8 + name_length], kind or None
+        elif inode:
+            strange += 1
+        at += length
+    if strange:
+        raise ValueError(f"{strange} entries name inodes the volume does not have")
+
+
 def patch() -> None:
     global _patched
     if _patched:
         return
     from dissect.extfs import extfs
-    from dissect.extfs.c_ext import c_ext
-    from dissect.extfs.exceptions import Error
+    from dissect.extfs.c_ext import FILETYPES, c_ext
+    from dissect.extfs.exceptions import Error, NotADirectoryError
 
     def _read_group_desc(self, group_num: int):
         """dissect.extfs's, with the descriptor found where meta_bg puts it (group_desc_offset)."""
@@ -183,7 +232,71 @@ def patch() -> None:
             remaining -= walk(i_blocks[11 + level], level, remaining)
         return [(block, count) for block, count in runs]
 
+    def _in_inode(node) -> bool:
+        """Whether an inode's contents are in the inode itself: its i_block then holds no block numbers."""
+        flags = node.inode.i_flags
+        return bool(flags & c_ext.EXT4_INLINE_DATA_FL) or (stat.S_ISLNK(node.inode.i_mode) and node.size < 60
+                                                           and not flags & c_ext.EXT4_EXTENTS_FL)
+
+    def _directory_blocks(node):
+        """Each block of a directory that is on the disk, or, for one kept in its inode, its one or two parts."""
+        fs, fh, bs = node.extfs, node.extfs.fh, node.extfs.block_size
+        if node.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            data = inline_bytes(node)
+            yield data[4:60]            # after the parent's inode number ("." and ".." have no entries)
+            if len(data) > 60:
+                yield data[60:]
+            return
+        left = -(-node.size // bs)
+        for start, count in node.dataruns():
+            count = min(count, left)
+            left -= count
+            for first in range(0, count if start is not None else 0, PIECE_BLOCKS):
+                many = min(PIECE_BLOCKS, count - first)
+                fh.seek((start + first) * bs)
+                data = fh.read(many * bs)
+                for n in range(many):
+                    yield data[n * bs:(n + 1) * bs]
+            if left <= 0:
+                return
+
+    def iterdir(self):
+        """The entries of every block of the directory. What could not be read is said in `listing_problem`, once the
+        last entry is given (index._walk records it)."""
+        if not stat.S_ISDIR(self.inode.i_mode):     # (not `filetype`, which is what the entry naming it says)
+            raise NotADirectoryError(f"{self!r} is not a directory")
+        fs = self.extfs
+        filetype = bool(fs.sb.s_feature_incompat & c_ext.EXT2_FEATURE_INCOMPAT_FILETYPE)
+        self.listing_problem, damaged, why = None, 0, ""
+        for block in _directory_blocks(self):
+            try:
+                if not block:
+                    raise ValueError("a block is past the end of the volume")
+                for inum, name, kind in directory_block(block, fs.sb.s_inodes_count, filetype):
+                    yield fs.get_inode(inum, name.decode(errors="surrogateescape"), FILETYPES.get(kind))
+            except ValueError as exc:
+                damaged, why = damaged + 1, why or str(exc)
+                if damaged >= MAX_DAMAGED_BLOCKS:
+                    why += "; its blocks after these were not read"
+                    break
+        if damaged:
+            self.listing_problem = f"{damaged} of its blocks are damaged ({why}): the entries that could be read are listed"
+
+    original_open = extfs.INode.open
+
+    def open_(self):
+        if self.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            buf = io.BytesIO(inline_bytes(self)[:self.size])
+            buf.size = self.size
+            return buf
+        return original_open(self)
+
+    extfs.INode.open = open_
+    extfs.INode.iterdir = iterdir
+
     def dataruns(self):
+        if _in_inode(self):
+            return []       # its i_block was read as a block map: the text of a short link gave it blocks of others
         if not self._runlist and not self.inode.i_flags & c_ext.EXT4_EXTENTS_FL:
             self._runlist = _block_map_runs(self)
         return original_dataruns(self)
