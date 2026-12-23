@@ -5075,7 +5075,11 @@ def _reg_clock(session, key: dict) -> None:
     rows = [{"written": _time_full(item["written"]) if item["written"] is not None else None} for item in items]
     # listed first: the summary is written when the last row has been asked for
     for item, row in zip(items, list(ops.clock_corrected(session, rows, ("written",), told, log, "the hive"))):
-        item["written_corrected"], item["clock_note"] = _when(row["time_corrected"]), row["clock_note"]
+        # evidence can hold any time: one corrected to outside the years Python reads never ends the command (the
+        # commit security review of f3a56e49)
+        item["written_corrected"], item["clock_note"] = ops.row_time(row["time_corrected"]), row["clock_note"]
+        if row["time_corrected"] and item["written_corrected"] is None:
+            item["clock_note"] += "; the corrected time is outside the years that can be read"
     key["clock_corrected"] = told.summary["clock_corrected"]
     for note in [*told.notes, "--clock-corrected: a hive made elsewhere (Windows' installation image, a profile copied "
                               "here) keeps the key times another computer wrote, which this correction does not fit"]:

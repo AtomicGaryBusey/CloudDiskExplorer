@@ -843,3 +843,26 @@ def test_a_keys_times_are_clock_corrected(monkeypatch, capsys):
     volume.fs_type = "fat"
     with pytest.raises(SystemExit, match="NTFS"):
         run("--clock-corrected")
+
+
+def test_a_key_time_no_calendar_holds_does_not_end_the_clock_correction(monkeypatch):
+    """The commit security review of f3a56e49: a key time whose corrected value falls outside years 1 to 9999 (a
+    crafted hive, clock change or both) ended `reg --clock-corrected`, and no key was shown."""
+    from types import SimpleNamespace
+
+    from cdexp import cli, ops
+
+    first = cli._when("0001-01-01T00:30:00Z")
+    change = {"large": True, "wrong_since": "0001-01-01T00:00:00Z", "old_time": "0001-01-01T06:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: SimpleNamespace(rows=[change], summary={}))
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs"))
+    key = {"written": first, "subkeys": [{"name": "far", "written": 10**21},
+                                         {"name": "one", "written": first + 2 * 3600 * 10**9}]}
+    cli._reg_clock(session, key)
+    assert key["written_corrected"] is None and key["written"] == first
+    assert key["clock_note"].startswith("written -3600 s") and key["clock_note"].endswith(
+        "the corrected time is outside the years that can be read")
+    far, one = key["subkeys"]
+    assert far["written_corrected"] is None and ops.UNREAD_TIME in far["clock_note"]
+    assert one["written_corrected"] == first + 3600 * 10**9 and "outside" not in one["clock_note"]
