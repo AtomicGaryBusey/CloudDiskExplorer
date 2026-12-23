@@ -931,6 +931,9 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 | `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
 | `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
 
+A local set with a part missing in the middle (`X.003` gone, `X.004` there) is read up to the gap, and `info`'s
+`image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone nothing can tell.
+
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
 are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
 volumes end to end, as libarchive reads sets) or 7-Zip. A cabinet set is found from its first cabinet by the

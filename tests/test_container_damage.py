@@ -217,3 +217,23 @@ def test_a_dmg_with_a_damaged_chunk_table_is_refused():
         udif.UdifDisk(_dmg_with(lambda table: b"mosh" + bytes(table[4:])))
     with pytest.raises(udif.UdifError, match="chunk table 1 .* is damaged"):
         udif.UdifDisk(_dmg_with(lambda table: bytes(table[:-8])))
+
+
+# -- split sets ---------------------------------------------------------------------------------------------------
+
+def test_a_split_set_with_a_part_missing_in_the_middle_says_so(tmp_path):
+    """It was read to the gap and passed for a whole, shorter disk."""
+    for n in (1, 2, 4):
+        (tmp_path / f"d.00{n}").write_bytes(bytes([n]) * 4096)
+    disk = cli.open_any(str(tmp_path / "d.001"))
+    assert disk.size == 8192 and "part d.003 is missing and d.004 is here, so only the 2 parts" in cli.image_format(disk)
+    disk.close()
+    (tmp_path / "d.002").unlink()
+    disk = cli.open_any(str(tmp_path / "d.001"))
+    assert disk.size == 4096 and "part d.002 is missing and d.004 is here, so only the 1 part before" in cli.image_format(disk)
+    disk.close()
+    for n in (2, 3):
+        (tmp_path / f"d.00{n}").write_bytes(bytes([n]) * 4096)
+    disk = cli.open_any(str(tmp_path / "d.001"))
+    assert disk.size == 16384 and "INCOMPLETE" not in cli.image_format(disk)
+    disk.close()

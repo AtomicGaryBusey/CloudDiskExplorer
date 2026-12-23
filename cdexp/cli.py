@@ -420,10 +420,15 @@ def _open_any(source: str, keys: dict | None = None):
     elif _is_afd(source):           # an AFD: a folder of AFF files, file_000.aff, file_001.aff, ...
         return _open_afd(source)
     else:
-        from .parts import discover
+        from .parts import discover, missing
 
-        found = discover(source, cache_dir=CACHE) if not source.startswith(("ebs://", "gcp://")) else None
+        cloud = source.startswith(("ebs://", "gcp://"))
+        found = discover(source, cache_dir=CACHE) if not cloud else None
         disk = _open_parts(found) if found else open_source(source, cache_dir=CACHE)
+        lacking = missing(source, found) if not cloud else None
+        if lacking:
+            log(f"warning: {lacking}")
+            disk.cdexp_incomplete = lacking
         try:
             # tracked from here: a probe below that fails (a remote source's error on its first read) left this disk
             # open until garbage collection, its audit log and page store with it (the Windows x86 session,
@@ -929,16 +934,17 @@ MAX_ERROR_RANGES = 20     # an E01's unread ranges listed by `info`
 
 
 def image_format(disk) -> str | None:
-    """What a container image (VHDX, DMG) or an archive says about itself; None for raw images and fixed VHDs. With a
-    ZIP, a DMG or a VHD that is a file at the end of the disk, that is said too."""
+    """What a container image (VHDX, DMG) or an archive says about itself, and a split set's missing part; None for raw
+    images and fixed VHDs. With a ZIP, a DMG or a VHD that is a file at the end of the disk, that is said too."""
     from .archive.tail import foreign_trailer
 
     said, trailer = _format_of(disk), foreign_trailer(disk)
-    return f"{said or 'disk image'}; {trailer}" if trailer else said
+    said = [f"{said or 'disk image'}; {trailer}" if trailer else said, getattr(disk, "cdexp_incomplete", None)]
+    return "; ".join(text for text in said if text) or None
 
 
 def _format_of(disk) -> str | None:
-    """image_format, but for a disk image's trailer at the end."""
+    """image_format, but for a disk image's trailer at the end and a split set's missing part."""
     describe = getattr(disk, "describe", None)
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
