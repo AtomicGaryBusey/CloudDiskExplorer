@@ -5059,9 +5059,12 @@ def cmd_reg(args):
         """What --clock-corrected says of a key, in short: its corrected time, or the number of its note below."""
         if not item.get("clock_note"):
             return ""
+        number = clock_notes.setdefault(item["clock_note"], len(clock_notes) + 1) if item["written_corrected"] is None else 0
+        if item["written_estimated"]:
+            return f"  (estimated {item['written_estimated']}, not corrected: clock note {number})"
         if item["written_corrected"] is not None:
             return f"  (corrected {_time_full(item['written_corrected'])}: {item['clock_note'].removeprefix('written ')})"
-        return f"  (clock note {clock_notes.setdefault(item['clock_note'], len(clock_notes) + 1)})"
+        return f"  (clock note {number})"
 
     if getattr(args, "clock_corrected", False):          # refuses a volume that is not NTFS itself
         _reg_clock(session, key)
@@ -5088,26 +5091,15 @@ def cmd_reg(args):
 
 
 def _reg_clock(session, key: dict) -> None:
-    """reg --clock-corrected: the key and its subkeys get written_corrected (ns, as written) and clock_note."""
-    from types import SimpleNamespace
-
+    """reg --clock-corrected: the key and its subkeys get written_corrected (ns, as written) and clock_note
+    (ops.clock_key)."""
     from . import ops
 
-    told = SimpleNamespace(summary={}, notes=[])
-    items = [key, *key["subkeys"]]
-    rows = [{"written": _time_full(item["written"]) if item["written"] is not None else None} for item in items]
-    # listed first: the summary is written when the last row has been asked for
-    for item, row in zip(items, list(ops.clock_corrected(session, rows, ("written",), told, log, "the hive"))):
-        # evidence can hold any time: one corrected to outside the years Python reads never ends the command (the
-        # commit security review of f3a56e49)
-        item["written_corrected"], item["clock_note"] = ops.row_time(row["time_corrected"]), row["clock_note"]
-        if row["time_corrected"] and item["written_corrected"] is None:
-            item["clock_note"] += "; the corrected time is outside the years that can be read"
-        item["written_estimated"] = row["time_estimated"]
-    key["clock_corrected"] = told.summary["clock_corrected"]
-    for note in [*told.notes, "--clock-corrected: a hive made elsewhere (Windows' installation image, a profile copied "
-                              "here) keeps the key times another computer wrote, which this correction does not fit"]:
-        log(f"note: {note}")
+    notes: list = []
+    ops.clock_key(ops.clock_known(session, log, notes=notes), key)
+    for note in [*notes, f"--clock-corrected: {ops.said_of(key['clock_corrected'])}",
+                 f"--clock-corrected: {ops.REGISTRY_ELSEWHERE}"]:
+        log(f"note: {_printable(note)}")
 
 
 def cmd_cat(args):

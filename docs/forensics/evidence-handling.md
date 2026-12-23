@@ -143,7 +143,7 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `usb` | `device_serial` and `paired_by` (unless the EMDMgmt key names the device), `candidates`, `volume_guid`, `mounted_by`, `drive_letter`, `disk_signature`, `mount_paired_by` | a volume label matched to one Portable Devices entry, or writes within 5 seconds of each other |
 | `burns` | every column | staging file names grouped by a 120-second gap, with cdrom events near them |
 | `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
-| `timeline --clock-corrected` | the corrected times (`clock-corrected estimate` in the name) | `wrong_since`, on the inference that each change set the clock right |
+| `timeline --clock-corrected` | the corrected times (`clock-corrected` in the name); a time with only an estimate stays as recorded, the estimate in the name | `wrong_since`, on the inference that each change set the clock right |
 | `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
 | `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
 | `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |

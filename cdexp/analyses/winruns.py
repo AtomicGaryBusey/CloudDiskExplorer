@@ -7,6 +7,7 @@ from .. import ops as _ops
 from .. import cli
 from collections import Counter
 import itertools
+import math
 import bisect
 import functools
 import re
@@ -563,19 +564,92 @@ def _count_after(records: list, asked: list) -> list[int]:
     return out
 
 
-def _clock_sessions(boots: list, bigs: list) -> list:
+def _clock_runs(records: list, numbers: list, starts: list, sets: list) -> tuple[list, dict]:
+    """One log read in its record order: (the stretches its clock ran after a large change set it, what each start says).
+
+    A stretch is {from, until, last, ended, by, change}: from the change's new time to the next boot ("boot"), the next
+    large change ("change", which `by` is) or the log's last record ("log end"); `last`, its last record's time. Each
+    start's time gives (floor, last): the latest time a clock that had been set reached before that boot, which the
+    boot, being later, cannot really have been before; and the last record's time before the next boot or change. `records`: sorted (number, UTC ns), and
+    `numbers` their numbers; `starts`: (number, UTC ns, kind); `sets`: (number, old, new, change). Read once, so linear
+    in the log after the sort."""
+    marks = sorted([(record, 0, at, None, kind) for record, at, kind in starts]
+                   + [(record, 1, new, old, change) for record, old, new, change in sets], key=lambda m: m[:2])
+    stretches, said = [], {}
+    floor = opened = booted = None      # opened: the stretch being read; booted: this boot's first start, on its clock now
+    kinds: set = set()
+    mine: list = []                     # this boot's start times, whose last record is not known yet
+    last = None
+
+    def close(ended, until, by=None):
+        nonlocal opened
+        if opened is not None:
+            times = [t for t in (until, opened["last"], opened["from"]) if t is not None]
+            opened.update(until=max(times) if ended != "change" else until, ended=ended, by=by)
+            stretches.append(opened)
+            opened = None
+
+    for k, (record, is_set, at, old, what) in enumerate(marks):
+        if is_set:
+            for start in mine:
+                said[start] = (said[start][0], last)
+            mine = []
+            # one that set a clock back below what the clock before had reached says that one was wrong
+            floor = at if floor is None or at < floor else max(floor, at)
+            close("change", old, what)
+            opened = {"from": at, "last": None, "change": what}
+            if booted is not None:
+                booted += at - old
+        elif booted is None or what in kinds or abs(at - booted) > BOOT_EVENTS_NS:
+            close("boot", at)
+            for start in mine:
+                said[start] = (said[start][0], last)
+            booted, kinds, mine, last = at, {what}, [at], None
+            said.setdefault(at, (floor, None))
+        else:                                       # another start event of the same boot (6005, then Kernel-General 12)
+            kinds.add(what)
+            said.setdefault(at, (said[mine[0]][0] if mine else None, None))
+            mine.append(at)
+        # the records from this mark to the next; a boot's own first records can come before its start event
+        upto = marks[k + 1] if k + 1 < len(marks) else None
+        lo = bisect.bisect_left(numbers, record)
+        hi = bisect.bisect_left(numbers, upto[0]) if upto is not None else len(records)
+        for number, when in records[lo:hi]:
+            ahead = (upto is not None and not upto[1] and number >= upto[0] - BOOT_START_WITHIN
+                     and 0 <= upto[2] - when <= BOOT_EVENTS_NS)
+            if ahead:
+                continue
+            if opened is None:
+                last = when if last is None else max(last, when)
+            else:
+                opened["last"] = when if opened["last"] is None else max(opened["last"], when)
+                floor = max(floor, when)
+    for start in mine:
+        said[start] = (said[start][0], last)
+    close("log end", None)
+    return stretches, said
+
+
+def _clock_sessions(boots: list, bigs: list, known: dict | None = None) -> list:
     """One row per session, from a boot to the next (the MCP server's round r1218: 18 verdict lines, some read as
     contradicting each other, where a report wanted "boot, offset at boot, corrected or not"): its large changes
     logged in it, the first one's offset as the offset at boot ("fast": the clock was set back, so times before it
     read late), and for a session with none logged, the offset the other sessions' first corrections agree on (two or
     more within a minute), offered as an estimate, never measured. `bigs`: (old, new, change) of each large change,
-    once. Boot times are as logged, on the clock of their session. Each session's changes found by bisection."""
+    once. Boot times are as logged, on the clock of their session. Each session's changes found by bisection.
+    `known`: boot time -> what each log says of it (_clock_runs): an estimate that would put a boot before a time the
+    set clock had already reached is wrong, and is not offered (2026-12-23: on the Windows 10 image it moved the
+    whole last session two hours back, to before the change that set the clock 81 s earlier)."""
+    known = known or {}
     # one boot logs several start events seconds apart (Kernel-General 12, EventLog 6005, Security 4608): those
     # within BOOT_EVENTS_NS of the first are one boot (on the Data Leakage PC each boot was three sessions)
     grouped: list = []
+    events_of: list = []            # each boot's start events' times
     for at in boots:
         if not grouped or at - grouped[-1] > BOOT_EVENTS_NS:
             grouped.append(at)
+            events_of.append([])
+        events_of[-1].append(at)
     boots = grouped
     changes = sorted(((old, new, c) for old, new, c in bigs if old is not None and new is not None),
                      key=lambda t: (t[0], t[1]))
@@ -602,12 +676,28 @@ def _clock_sessions(boots: list, bigs: list) -> list:
         agree = [m for m in measured if abs(m - middle) <= SESSION_OFFSET_AGREE_NS]
         if len(agree) >= 2:
             seconds = round(sum(agree) / len(agree) / 1e9)
-            for row in out:
-                if not row["corrections"]:
-                    row["estimate_seconds"] = seconds       # positive: the clock was fast
-                    row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
-                                       f"of the {len(measured)} corrected sessions were at their boot: an estimate, "
-                                       f"not measured in this session")
+            within = max(1, *(math.ceil(abs(m / 1e9 - seconds)) for m in agree))
+            for i, row in enumerate(out):
+                if row["corrections"]:
+                    continue
+                reached, last = _at_boot(events_of[i], known)
+                if last is not None:
+                    row["last_logged"] = _ns_text(last)
+                if reached is not None and boots[i] - seconds * 10**9 + SESSION_OFFSET_AGREE_NS < reached:
+                    over = (boots[i] - reached) / 1e9
+                    row["offset_at_boot"] = (f"not known: no correction logged; not the other sessions' {abs(seconds)} s "
+                                             f"fast, as a clock a logged change had set already read "
+                                             f"{_ns_text(reached)} before this boot: "
+                                             + (f"at most {math.ceil(over)} s fast" if over >= 0 else
+                                                f"at least {int(-over)} s slow, if that change set it right"))
+                    row["most_fast_seconds"] = math.ceil(over)      # negative: the clock was that slow, at least
+                    row["set_clock_read"] = _ns_text(reached)
+                    continue
+                row["estimate_seconds"] = seconds       # positive: the clock was fast
+                row["estimate_within_seconds"] = within
+                row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
+                                   f"of the {len(measured)} corrected sessions were at their boot (to within {within} s): "
+                                   f"an estimate, not measured in this session")
     # one verdict per session, in a few words (the MCP server's round r1221: 8 runs found the verdicts long or
     # self-contradicting; a change made seconds after boot read as "written on a clock 18002 s slow"): a first
     # correction within SET_AT_BOOT_NS of the boot is the clock set at boot, its records after it on the right clock
@@ -624,9 +714,27 @@ def _clock_sessions(boots: list, bigs: list) -> list:
                                   f"corrected")
         elif row.get("estimate"):
             row["verdict"] = "estimated " + row["estimate"].split(",")[0] + " (no correction logged)"
+        elif "most_fast_seconds" in row:
+            most = row["most_fast_seconds"]
+            row["verdict"] = ("unknown: no correction logged, " + (f"at most {most} s fast" if most >= 0 else
+                                                                   f"at least {-most} s slow")
+                              + " by the clock set before it")
         else:
             row["verdict"] = "unknown: no correction logged"
     return out
+
+
+def _at_boot(starts: list, known: dict) -> tuple[int | None, int | None]:
+    """Of a boot's start events: (the latest time a set clock had reached before it, the last record's time before the
+    next boot). The first only where every log that has a set clock before one of them has it before each: two boots
+    can have read the same time, one of them before the clock was set."""
+    logs: dict = {}
+    for at in starts:
+        for path, floor, last in known.get(at, ()):
+            logs.setdefault(path, []).append((floor, last))
+    floors = [min(f for f, _ in found) for found in logs.values() if all(f is not None for f, _ in found)]
+    lasts = [last for found in logs.values() for _, last in found if last is not None]
+    return max(floors) if floors else None, max(lasts) if lasts else None
 
 
 def _written_late(records: list, i: int, services: list, kernels: list) -> tuple | None:
@@ -732,6 +840,7 @@ def run_clock_changes(session, opts, log) -> Result:
                         if f"{EVTX_DEFAULT}/{name}".lower() not in {r["path"].lower() for r in logs}]  # read, or in part
         starts_seen: dict = {}          # log path: [(record number, UTC ns)] of every start, and of every shutdown:
         stops_seen: dict = {}           # uncapped, as `events` drops the later ones, the last session's
+        marked: dict = {}               # log path: [(record number, UTC ns, kind)] of every start: see _clock_runs
         services: dict = {}             # log path: [(record number, UTC ns)] of the event log service's starts, and
         kernels: dict = {}              # of Kernel-General 12, the boot's: see _written_late
         for row in logs:
@@ -758,6 +867,8 @@ def run_clock_changes(session, opts, log) -> Result:
                 if WINDOW_EVENTS.get(key) in STARTS | STOPS and rec.time_created is not None and rec.record is not None:
                     seen = starts_seen if WINDOW_EVENTS[key] in STARTS else stops_seen
                     seen.setdefault(row["path"], []).append((rec.record, ns(rec.time_created)))
+                    if seen is starts_seen:
+                        marked.setdefault(row["path"], []).append((rec.record, ns(rec.time_created), WINDOW_EVENTS[key]))
                     own = {"event log started": services, "system start": kernels}.get(WINDOW_EVENTS[key])
                     if own is not None:
                         own.setdefault(row["path"], []).append((rec.record, ns(rec.time_created)))
@@ -1233,7 +1344,20 @@ def run_clock_changes(session, opts, log) -> Result:
                             "clock_moved_seconds": round((new - old) / 1e9), "change_logged": c["logged"],
                             "change": f"{c['source']} (record {c['record']})"})
         result.summary["affected_windows"] = windows
-        sessions = _clock_sessions(sorted(set(boots)), bigs)
+        # what each clock a change set went on to, for a time after it: a session table that said "then corrected"
+        # and a check of a time that said "not known" were one output's (the MCP server's rounds)
+        known: dict = {}
+        for path, found_records in ordered.items():
+            if path in unread or not marked.get(path):      # a boot not read, or none: where a stretch ends is not known
+                continue
+            stretches, said = _clock_runs(found_records, numbers[path], [m for m in marked[path] if m[1] is not None], [
+                (c["record"], old, new, c) for c, old, new in changes
+                if c["log"] == path and c["large"] and c["record"] is not None])
+            for stretch in stretches:
+                stretch["change"]["_set"] = {**stretch, "change": None}
+            for at, (floor, last) in said.items():
+                known.setdefault(at, []).append((path, floor, last))
+        sessions = _clock_sessions(sorted(set(boots)), bigs, known)
         if sessions:
             result.summary["sessions"] = sessions
             estimated = sum(1 for s in sessions if s.get("estimate"))
@@ -1450,10 +1574,11 @@ def run_clock_changes(session, opts, log) -> Result:
             except (Exception, SystemExit) as exc:      # the rows are read: kept, whatever the check meets
                 why = cli._printable(str(exc))[:200] or type(exc).__name__
                 checked = [{"time": given, "utc": _ns_text(at), "verdict": "not_checked", "corrected": None,
-                            "note": f"the check failed: {why}"} for given, at in asked]
+                            "estimated": None, "note": f"the check failed: {why}"} for given, at in asked]
             result.summary["checked_times"] = checked
             result.notes[:0] = [f"checked: {cli._printable(c['time'])}: {c['verdict']}"
-                                + (f", {c['corrected']}" if c["corrected"] else "") + f" ({c['note']})"
+                                + (f", {c['corrected']}" if c["corrected"] else "")
+                                + (f", {c['estimated']} by an estimate" if c["estimated"] else "") + f" ({c['note']})"
                                 for c in checked]
             yield from kept
         result.rows = then_checked()

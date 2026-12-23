@@ -1525,28 +1525,208 @@ def clock_windows(session, log=lambda message: None, sessions_out: list | None =
     return sorted(windows.values(), key=lambda w: (bool(w.get("inferred")), bool(w.get("doubt")), w["since"]))
 
 
+def slow_stretches(changes) -> list[tuple[int, int, dict]]:
+    """(from, to, change) of each clock that ran slow from a boot until a logged change set it forward."""
+    return [(low, high, c) for c in changes if _logged_unsized(c) and c.get("slow_since")
+            and (low := _printed_ns(c["slow_since"])) is not None and (high := _printed_ns(c["old_time"])) is not None]
+
+
+def slow_note(slow: list, ns) -> str | None:
+    """For a time in slow_stretches: the clock it may be on, and the time then."""
+    late = next((c for low, high, c in slow if low <= ns <= high), None) if ns is not None else None
+    return late and (f"may be on a clock {late['jump_seconds']:.0f} s slow, then "
+                     f"{_ns_text(ns + round(late['jump_seconds'] * 1e9))}: from the boot at {late['slow_since']} until "
+                     f"{late['source']} (record {late['record']}) set it forward; an earlier session on the right clock "
+                     f"can have written the same time, so not corrected")
+
+
+AFTER_LOG_END_NS = 24 * 3600 * 10**9        # a time this long after a log's last record is still its last session's
+
+
+class SetClocks:
+    """The stretches a logged change's clock ran on (clock-changes' `_set`): from the time it was set to, to the next
+    boot or change. A time there needs no correction, where a session before it did: said, else a table that calls the
+    session corrected and a check that calls its time "not known" were one output's. The one that reaches furthest
+    of those that begin at or before a time is looked at: found by bisection, whatever number a log holds."""
+
+    def __init__(self, changes):
+        found = []
+        for change in changes:
+            at = change.get("_set")
+            if at:
+                until = at["until"] + (AFTER_LOG_END_NS if at["ended"] == "log end" else 0)
+                # of the same stretch in two logs, one that ends at a boot before one that ends at a change
+                found.append((at["from"], until, at["ended"] != "change", change, at))
+        found.sort(key=lambda f: f[:3])
+        self.starts, self.reach = [f[0] for f in found], []
+        for f in found:
+            best = self.reach[-1] if self.reach else None
+            self.reach.append(f if best is None or f[1:3] >= best[1:3] else best)
+
+    def of(self, ns) -> tuple | None:
+        """(the change, its stretch) for a time in one, or None."""
+        i = bisect.bisect_right(self.starts, ns) if ns is not None else 0
+        return self.reach[i - 1][3:] if i and ns <= self.reach[i - 1][1] else None
+
+    def note(self, ns) -> tuple[str, str] | None:
+        """("after_correction" or "not_known", why) for a time in one, or None."""
+        found = self.of(ns)
+        if found is None:
+            return None
+        change, at = found
+        jump = change["jump_seconds"]
+        said = (f"{change['source']} (record {change['record']}) set {'back' if jump < 0 else 'forward'} "
+                f"{abs(jump):.0f} s to {_ns_text(at['from'])}")
+        since = _printed_ns(change["wrong_since"]) if change.get("wrong_since") else None
+        if jump < 0 and (since is None or since <= ns) and ns <= at["from"] + round(-jump * 1e9):
+            # what clock_windows answers for where it can place the change; where it cannot, never "no correction"
+            return "not_known", (f"the clock here is not known: {said}, and the clock before it can have run this time "
+                                 f"too; not corrected")
+        if at["ended"] == "change":
+            other = at["by"]
+            return "not_known", (f"the clock here is not known: on the clock {said}, which {other['source']} (record "
+                                 f"{other['record']}) then moved {other['jump_seconds']:+.0f} s with no boot between; "
+                                 f"not corrected")
+        last = f"to its last record, {_ns_text(at['last'])}" if at["last"] is not None else None
+        ran = (f"{last or ''}, the log's end" if at["ended"] == "log end" else
+               f"{last}, then the next boot" if last else "until the next boot")
+        return "after_correction", (f"after its session's correction, on the clock {said}; it ran from there {ran}: no "
+                                    f"correction applies, if that change set the clock right")
+
+
+def clock_known(session, log=lambda message: None, changes=None, notes: list | None = None):
+    """All that judges a time against the clock changes, from one reading of the logs: clock_windows (its `notes`), what
+    is said outside them, the session measured, the sessions estimated, the slow stretches and the clocks a change
+    set. For clock_checked and check_times, which have to agree."""
+    from types import SimpleNamespace
+
+    if session is not None and session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+    changes = changes or run_clock_changes(session, None, log)
+    changes.rows = list(changes.rows)
+    estimates: list = []
+    windows = clock_windows(session, log, estimates, changes=changes, notes=notes)
+    return SimpleNamespace(windows=windows, unknown=clock_unknown(windows), estimates=Estimates(estimates),
+                           measured=measured_session(session, log, changes=changes),
+                           slow=slow_stretches(changes.rows), after=SetClocks(changes.rows))
+
+
+def outside_windows(clock, ns) -> tuple[str | None, str | None, int | None]:
+    """A time no stretch of clock_windows holds: (the verdict, why, the time less an offset offered for its session in
+    ns, never applied), all None where the volume shows no wrong clock."""
+    if note := slow_note(clock.slow, ns):
+        return "slow", note, None
+    if note := measured_note(clock.measured, ns):
+        return "measured", note, ns - clock.measured["offset_ns"]
+    after = clock.after.note(ns)
+    row = clock.estimates.of(ns)
+    if row and not row.get("estimate"):
+        return (*after, None) if after and after[0] == "after_correction" else ("not_known", _bound_said(row), None)
+    if row:
+        last = _printed_ns(row.get("last_logged"))
+        if after and after[0] == "after_correction":
+            if last is not None and ns > last:
+                return *after, None             # the uncorrected session had ended by then
+            return "ambiguous", (f"either {after[1]}; or {_estimate_said(row)}: the clock ran this "
+                                 f"time in both sessions"), None
+        return "estimated", _estimate_said(row), ns - row.get("estimate_seconds", 0) * 10**9
+    if after:
+        return *after, None
+    row = clock.estimates.corrected(ns)
+    if row:         # what the session table says of it, and why this time is not judged so
+        first = row["corrections"][0]
+        at = _printed_ns(first["at"])
+        if at is not None and ns <= at and first["clock_was"] == "slow":
+            return "not_known", (f"the clock here is not known: its session, from the boot at {row['boot']}, had its clock "
+                                 f"set forward {first['seconds']} s at {first['at']} by {first['by']}: "
+                                 f"{_ns_text(ns + first['seconds'] * 10**9)}, if it had been slow since that boot; as "
+                                 f"written, if it stopped after this time (sleep, a paused virtual machine), which nothing "
+                                 f"logs; not corrected"), None
+        return "not_known", (f"the clock here is not known: by its time it is in the session from the boot at "
+                             f"{row['boot']}, whose clock {first['by']} set "
+                             f"{'forward' if first['clock_was'] == 'slow' else 'back'} {first['seconds']} s at {first['at']}, but it is not a time the logs show that session's "
+                             f"clock reading; not corrected"), None
+    return ("not_known", clock.unknown, None) if clock.unknown else (None, None, None)
+
+
+def clock_judged(clock, ns) -> tuple[str | None, int | None, int | None, str | None]:
+    """A time against everything clock_known has: (the verdict check_times gives, the corrected time, the time an
+    estimate gives, why), the times in ns. One place for it: --clock-corrected's rows and check_times each had their
+    own rules, and disagreed on a slow clock. All None for a volume that shows no wrong clock."""
+    if ns is None:
+        return None, None, None, None
+    fixed, said = clock_fix(clock.windows, ns)
+    if said and fixed is not None:
+        return "corrected", fixed, None, said
+    if said:
+        # the window clock_fix answered by: the first that holds the time
+        first = next(w for w in clock.windows if w["since"] <= ns <= w["old"])
+        # a logged change before what a log's record order only suggests; and one of two readings of a step, that the
+        # session before ran fast, is wrong for a time that session's clock wrote after a change set it, no boot since
+        if first.get("inferred") and slow_note(clock.slow, ns):
+            pass
+        elif first.get("doubt") and (after := clock.after.note(ns)) and after[0] == "after_correction":
+            return "after_correction", None, None, after[1]
+        else:
+            verdict = ("ambiguous" if not first.get("inferred") else "not_known" if first.get("doubt") else
+                       "slow" if first["error"] < 0 else "inferred")
+            return verdict, None, None, said
+    verdict, note, offered = outside_windows(clock, ns)
+    return verdict, None, offered, note
+
+
 def estimated_note(sessions: list, ns) -> str | None:
     """For a time in a session with no correction logged whose offset the other sessions agree on (clock-changes'
     summary.sessions estimate): that estimate, offered and labelled as one, never applied (the MCP server's round
     r1219: prefetch and browser-history left such sessions "not known" while summary.sessions estimated them)."""
     row = estimated_session(sessions, ns)
-    return row and (f"in the session from its boot at {row['boot']}, which logged no correction: {row['estimate']} "
-                    f"(clock-changes' summary.sessions); offered, not applied")
+    return _estimate_said(row) if row and row.get("estimate") else None
+
+
+def _bound_said(row: dict) -> str:
+    """Of a session with no correction whose clock a set clock before it bounds (clock-changes' most_fast_seconds)."""
+    most = row["most_fast_seconds"]
+    return (f"the clock here is not known, but "
+            + (f"at most {most} s fast" if most >= 0 else f"at least {-most} s slow")
+            + f": the session from its boot at {row['boot']} logged no correction, and a clock a logged change had set "
+              f"already read {row['set_clock_read']} before that boot (clock-changes' summary.sessions); not corrected")
+
+
+def _estimate_said(row: dict) -> str:
+    return (f"in the session from its boot at {row['boot']}, which logged no correction: {row['estimate']} "
+            f"(clock-changes' summary.sessions); offered, not applied")
 
 
 def estimated_session(sessions: list, ns) -> dict | None:
-    """The clock-changes session a time lies in, where that session has an estimate and no correction."""
-    if ns is None:
-        return None
-    for row in sessions:
-        start = _printed_ns(row["boot"]) if row.get("boot") else None
-        end = _printed_ns(row["until"]) if row.get("until") else None
-        if start is None or ns < start or (ns >= end if end is not None else row.get("until")):
-            continue
-        if row.get("corrections") or not row.get("estimate"):
+    """The clock-changes session a time lies in, where that session has no correction, and an estimate or a bound
+    (`most_fast_seconds`)."""
+    return Estimates(sessions).of(ns)
+
+
+class Estimates:
+    """clock-changes' summary.sessions, their times read once: a timeline asks for each time of each file."""
+
+    def __init__(self, sessions: list):
+        self.rows = sorted(((start, row) for row in sessions if row.get("boot")
+                            and (start := _printed_ns(row["boot"])) is not None), key=lambda r: r[0])
+        self.starts = [start for start, _ in self.rows]
+        self.ends = [_printed_ns(row["until"]) if row.get("until") else None for _, row in self.rows]
+
+    def corrected(self, ns) -> dict | None:
+        """The corrected session a time lies in, by its time."""
+        i = bisect.bisect_right(self.starts, ns) - 1
+        row, end = (self.rows[i][1], self.ends[i]) if i >= 0 else (None, None)
+        return row if row and row.get("corrections") and not (ns >= end if end is not None else row.get("until")) else None
+
+    def of(self, ns) -> dict | None:
+        i = bisect.bisect_right(self.starts, ns) - 1 if ns is not None else -1
+        if i < 0:
             return None
-        return row
-    return None
+        row, end = self.rows[i][1], self.ends[i]
+        # a session whose end cannot be read is not taken as one that never ended
+        if (ns >= end if end is not None else row.get("until")) or row.get("corrections"):
+            return None
+        return row if row.get("estimate") or row.get("set_clock_read") else None
 
 
 def clock_fix(windows: list, ns):
@@ -1591,44 +1771,18 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
     """Each of `times` (as given, with its UTC ns) against the clock changes in `result` (a clock-changes Result
     whose rows were read), by the rules --clock-corrected follows: {time, utc, verdict, corrected, note}. For a time
     no command corrects: a registry key's, a file's, a mail's (the MCP server's round r1224). `corrected` only for the
-    verdict `corrected`: what is measured or estimated is offered in the note, never applied."""
-    estimates: list = []
-    windows = clock_windows(session, log, estimates, changes=result)
-    unknown = clock_unknown(windows)
-    measured = measured_session(session, log, changes=result)
-    # what clock_windows leaves out, as it corrects nothing: clocks that ran slow until set forward, and every other
-    # large change, whose times before it can be wrong (the commit security review of bc64b126)
+    verdict `corrected`: what is measured or estimated is offered in `estimated` and the note, never applied."""
+    clock = clock_known(session, log, changes=result)
+    # what clock_windows leaves out, as it corrects nothing: every other large change, whose times before it can be
+    # wrong (the commit security review of bc64b126)
     changes = [c for c in result.rows if _logged_unsized(c)]
-    slow = [(low, high, c) for c in changes if c.get("slow_since")
-            and (low := _printed_ns(c["slow_since"])) is not None and (high := _printed_ns(c["old_time"])) is not None]
     unread = result.summary.get("logs_not_read_whole") or []
     unlogged = result.summary.get("unlogged_steps") or 0
     out = []
     for given, ns in times:
-        fixed, said = clock_fix(windows, ns)
-        corrected = None
-        late = next((c for low, high, c in slow if low <= ns <= high), None)
-        if late and said and fixed is None and next(w for w in windows if w["since"] <= ns <= w["old"]).get("inferred"):
-            said = None             # a logged change before what a log's record order only suggests
-        if said and fixed is not None:
-            verdict, note, corrected = "corrected", said, _ns_text(fixed)
-        elif said:
-            # the window clock_fix answered by: the first that holds the time
-            first = next(w for w in windows if w["since"] <= ns <= w["old"])
-            verdict = "ambiguous" if not first.get("inferred") else "not_known" if first.get("doubt") else "slow" if first["error"] < 0 else "inferred"
-            note = said
-        elif late:
-            verdict = "slow"
-            note = (f"may be on a clock {late['jump_seconds']:.0f} s slow, then "
-                    f"{_ns_text(ns + round(late['jump_seconds'] * 1e9))}: from the boot at {late['slow_since']} until "
-                    f"{late['source']} (record {late['record']}) set it forward; an earlier session on the right clock "
-                    f"can have written the same time, so not corrected")
-        elif note := measured_note(measured, ns):
-            verdict = "measured"
-        elif note := estimated_note(estimates, ns):
-            verdict = "estimated"
-        elif unknown:
-            verdict, note = "not_known", unknown
+        verdict, corrected, offered, note = clock_judged(clock, ns)
+        if verdict:
+            pass
         elif changes:
             verdict = "not_known"
             note = (f"the clock here is not known: the logs have {len(changes)} clock change record(s), large or of a size not "
@@ -1647,7 +1801,8 @@ def check_times(session, times: list, result, log=lambda message: None) -> list[
             verdict = "no_wrong_clock_shown"
             note = ("no change logged or inferred shows this volume's clock off by more than "
                     f"{CLOCK_JUMP} s: not proof that it was right")
-        out.append({"time": given, "utc": _ns_text(ns), "verdict": verdict, "corrected": corrected, "note": note})
+        out.append({"time": given, "utc": _ns_text(ns), "verdict": verdict, "corrected": _ns_text(corrected),
+                    "estimated": _offered_text(offered), "note": note})
     return out
 
 
@@ -1681,14 +1836,25 @@ def row_time(value) -> int | None:
     return _printed_ns(value) if isinstance(value, str) and value else None
 
 
-def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, tally) \
+def _offered_text(ns) -> str | None:
+    """A time an estimate gives, in whole seconds (it holds to about a minute); None in a year no calendar holds."""
+    return _ns_text(ns)[:19] + "Z" if ns is not None and row_time(_ns_text(ns)) is not None else None
+
+
+# summary.clock_corrected's name for each verdict: every time that may be right or wrong is "ambiguous"
+JUDGED_TALLY = {"corrected": "corrected", "slow": "ambiguous", "ambiguous": "ambiguous", "inferred": "ambiguous",
+                "measured": "measured session", "estimated": "estimated session",
+                "after_correction": "after a correction", "not_known": "not known"}
+
+
+def clock_checked(r: dict, keys: tuple, clock, tally) \
         -> tuple[int | None, str | None, str | None]:
     """One row's times against the clock changes: (the first key's time corrected, else None; the note; the first
     key's time less an offset measured or estimated for its session, where the note offers one, in whole seconds: an
     estimate holds to about a minute, and was only words in the note (the MCP server's round r1225)). The first
     key's time gets its own verdict whatever the others hold: a second time that evidence made unreadable, or one that
     is corrected, never takes its warning away (the commit security review of 19915f8a)."""
-    notes, corrected, first = [], None, False
+    notes, corrected, offered = [], None, None
     for key in keys:
         values = r.get(key)
         for value in values if isinstance(values, list) else [values]:
@@ -1697,27 +1863,33 @@ def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, t
                 notes.append(f"{key}{f' {value}' if isinstance(values, list) else ''}: {UNREAD_TIME}")
                 tally["not checked"] += 1
                 continue
-            fixed, said = clock_fix(windows, ns)
+            verdict, fixed, at, said = clock_judged(clock, ns)
+            if key == keys[0]:
+                corrected, offered = fixed, _offered_text(at)
+            elif verdict == "after_correction" or said == clock.unknown:
+                continue                # said of the row's own time only: neither moves this one
             if said:
-                notes.append(f"{key} {value}: {said}" if isinstance(values, list) else f"{key} {said}")
-                tally["ambiguous" if fixed is None else "corrected"] += 1
-                if key == keys[0]:
-                    first = True
-                    corrected = fixed
-    main, offered = row_time(r.get(keys[0])), None
-    if not first and main is not None:
-        for said, kind in ((measured_note(measured, main), "measured session"),
-                           (estimated_note(estimates, main), "estimated session"), (unknown, "not known")):
-            if said:
-                notes.insert(0, f"{keys[0]}: {said}")
-                tally[kind] += 1
-                off = (measured["offset_ns"] if kind == "measured session" else
-                       estimated_session(estimates, main).get("estimate_seconds", 0) * 10**9
-                       if kind == "estimated session" else 0)
-                if off and row_time(_ns_text(main - off)) is not None:      # a year no calendar holds: the note alone
-                    offered = _ns_text(main - off)[:19] + "Z"
-                break
+                named = f"{key} {value}:" if isinstance(values, list) else key if said.startswith("may be") \
+                    or verdict == "corrected" else f"{key}:"
+                notes.append(f"{named} {said}")
+                tally[JUDGED_TALLY[verdict]] += 1
     return corrected, "; ".join(notes) or None, offered
+
+
+def said_of(tally) -> str:
+    """A tally in words, for an output with no analysis' own note."""
+    return (", ".join(f"{n} time(s) {kind}" for kind, n in sorted(tally.items())) or "no time to judge") + (
+        "; an estimated time is an offer, never a corrected one: do not compare the two as if both were known"
+        if tally.get("estimated session") or tally.get("measured session") else "")
+
+
+def outside_said(tally) -> str:
+    """For --clock-corrected's note: the times with no correction that are not simply right, and those a set clock wrote."""
+    return ((f", {n} in a session only estimated or measured (time_estimated: an offer, never a corrected time, so do not "
+             f"compare it with one as if both were known)"
+             if (n := tally["estimated session"] + tally["measured session"]) else "")
+            + (f", {tally['after a correction']} written after their session's correction, which need none"
+               if tally["after a correction"] else ""))
 
 
 def clock_corrected(session, rows, keys: tuple, result, log, what: str):
@@ -1725,15 +1897,11 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     Windows wrote on a wrong clock), as browser-history and timeline --clock-corrected give them (the MCP server's
     rounds r1204 and r1215: agents wrote each window's caveat by hand for Prefetch and evtx times). A key whose value
     is a list (Prefetch's run_times) is checked time by time. The recorded times are never changed."""
-    if session.volume.fs_type != "ntfs":
-        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
-    estimates: list = []
-    windows = clock_windows(session, log, estimates, notes=result.notes)
-    unknown = clock_unknown(windows)
-    measured = measured_session(session, log)
+    clock = clock_known(session, log, notes=result.notes)
+    windows = clock.windows
     tally = collections.Counter()
     for r in rows:
-        fixed, note, offered = clock_checked(r, keys, windows, unknown, measured, estimates, tally)
+        fixed, note, offered = clock_checked(r, keys, clock, tally)
         r["time_corrected"], r["clock_note"], r["time_estimated"] = _ns_text(fixed), note, offered
         yield r
     result.summary["clock_corrected"] = dict(tally)
@@ -1742,8 +1910,29 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
         f"{sum(1 for w in windows if w.get('inferred'))} of them inferred from a log's record order (no change logged: "
         f"flagged, never corrected); "
         f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran the same "
-        f"stretch twice, {tally['not known']} outside every such stretch said to be on a clock not known; {keys[0]} keeps what {what} recorded, time_corrected the corrected time, clock_note each "
+        f"stretch twice, {tally['not known']} outside every such stretch said to be on a clock not known"
+        f"{outside_said(tally)}; "
+        f"{keys[0]} keeps what {what} recorded, time_corrected the corrected time, clock_note each "
         f"correction (" + ", ".join(keys) + ")")
+
+
+REGISTRY_ELSEWHERE = ("a hive made elsewhere (Windows' installation image, a profile copied here) keeps the times another "
+                      "computer wrote, which this correction does not fit")
+
+
+def clock_key(clock, key: dict) -> None:
+    """A registry key as key_json gives it: written_corrected (ns, as written), clock_note and written_estimated on it
+    and each of its subkeys, and clock_corrected, the counts."""
+    tally = collections.Counter()
+    for item in [key, *key["subkeys"]]:
+        row = {"written": cli._time_full(item["written"]) if item["written"] is not None else None}
+        fixed, item["clock_note"], item["written_estimated"] = clock_checked(row, ("written",), clock, tally)
+        # evidence can hold any time: one corrected to outside the years Python reads never ends the command (the
+        # commit security review of f3a56e49)
+        item["written_corrected"] = row_time(_ns_text(fixed))
+        if fixed is not None and item["written_corrected"] is None:
+            item["clock_note"] += "; the corrected time is outside the years that can be read"
+    key["clock_corrected"] = dict(tally)
 
 
 def seconds_with_fraction(ns) -> int | str:
