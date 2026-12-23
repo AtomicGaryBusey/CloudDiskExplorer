@@ -131,8 +131,11 @@ def xfs_deleted(root, remount):
 def btrfs(root, remount):
     times(root, [-(1 << 40), *EDGES, 1 << 40])
     links(root, 60, 700)
-    # inline data, and the file made longer after it
-    write(root + "/inline-then-hole", text("inline", 100))
+    # a sector of inline data (compressed, so it fits), and the file made longer after it
+    path = root + "/inline-then-hole"
+    write(path, b"")
+    subprocess.run(["btrfs", "property", "set", path, "compression", "zlib"], check=True)
+    write(path, text("inline", 4096))
     remount()
     os.truncate(root + "/inline-then-hole", 12_288)
     sub = lambda *a: subprocess.run(["btrfs", "subvolume", *a], check=True, stdout=subprocess.DEVNULL)  # noqa: E731

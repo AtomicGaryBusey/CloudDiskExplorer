@@ -523,7 +523,8 @@ def xfs_deleted(session, report, result):
             if kind != "file":
                 continue
             size = gone["size"]
-            if row["size_up_to"] < size and state != "holes only" and row["blocks_state"] == "free":
+            if row["size_up_to"] < size and state != "holes only" and row["blocks_state"] == "free" \
+                    and not row["note"]:
                 report.add("SILENT xfs-deleted: extents end before the size", path, f"{row['size_up_to']} of {size}")
             if size:
                 right |= judge_content(report, gone, _xfs_bytes(fh, block, row["extents"], size),
