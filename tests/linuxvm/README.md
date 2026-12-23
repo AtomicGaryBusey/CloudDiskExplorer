@@ -61,3 +61,13 @@ options that mount it without replaying its log. Then:
   `release()` undoes it;
 - deleted files: nothing to do where the reader lists them in the index (`indexed_deleted` hashes each). A file
   system with an analysis of its own needs a function in `compare.py`'s `DELETED`, as `ext_deleted` is.
+
+## Small images for the test suite
+
+`recipes.py` holds file systems made step by step, each showing one kind of fault, and `fixtures.py` makes them:
+
+    python tests/linuxvm/fixtures.py BUILD WORK [NAME ...]
+
+writes `tests/fixtures/kernel-NAME.img.xz` and `kernel-NAME.json.xz` (what Linux saw, with the image's SHA-256).
+`tests/test_linux_kernel.py` reads those without the VM. When a random case shows a fault, find the few operations that
+make it, add them to a recipe, and check that the comparison shows it before the reader is changed.
