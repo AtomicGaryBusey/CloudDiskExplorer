@@ -130,3 +130,26 @@ def test_numbers_past_64_bits_a_lone_surrogate_and_a_folder_live_and_deleted(tmp
     assert index.lookup("/bad\udcff") is None
     assert [r["path"] for r in index.walk("/")].count("/d/f") == 1
     index.db.close()
+
+
+def test_times_and_refs_past_64_bits_are_read_back_exactly(tmp_path):
+    """A time outside 1677-2262 or a ref of 2^63 or more was meant to be kept as decimal text, but the INTEGER
+    column's affinity turned the text into a float: on a Windows 11 volume, `stat` showed 9999-12-31T23:59:59 (set by
+    SetFileTime) as 23:59:58.999986176 and 1601-01-01T00:00:00.0000001 as a whole second, and two refs past 2^63 that
+    round to one float named one file. The exact values are kept in `exact` and given back by every lookup."""
+    from cdexp.index import Index
+
+    index = Index(tmp_path / "i.sqlite")
+    y9999, first_tick = 253_402_300_799_000_000_000, -11_644_473_599_999_999_900   # ns since 1970
+    a, b = (1 << 70) + 1, (1 << 70) + 3                                            # one float, two files
+    blank = (None,) * 4
+    index._insert([("/", None, "", "dir", 0, 5, 0, None, None, None, None, *blank),
+                   ("/a", "/", "a", "file", 1, a, 0, y9999, first_tick, 1_000, None, *blank),
+                   ("/b", "/", "b", "file", 1, b, 0, None, None, None, None, *blank)])
+    index._finish({"fs_type": "ntfs"})
+    row = index.lookup("/a")
+    assert (row["btime"], row["mtime"], row["ctime"], row["ref"]) == (y9999, first_tick, 1_000, a)
+    assert [r["btime"] for r in index.children("/") if r["name"] == "a"] == [y9999]
+    assert index.lookup_ref(a)["path"] == "/a" and index.lookup_ref(b)["path"] == "/b"
+    assert index.lookup_ref((1 << 70) + 2) is None
+    index.db.close()
