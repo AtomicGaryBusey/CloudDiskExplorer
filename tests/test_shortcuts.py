@@ -678,6 +678,8 @@ def test_a_custom_list_says_when_it_holds_fewer_shortcuts_than_it_counts():
     assert len(shortcuts.read_custom(data, problems)) == 3 and problems == []
     cut = data[:data.rindex(struct.pack("<2I", 2, 1))]           # before the last category: the footer is in place
     assert len(shortcuts.read_custom(cut, problems)) == 2 and "cannot be followed" in problems[0]
+    problems = []                                                # bytes after its last category
+    assert len(shortcuts.read_custom(data + data[-4:], problems)) == 3 and "cannot be followed" in problems[0]
     problems = []
     broken = data.replace(b"\x4c\0\0\0" + shortcuts.LINK_CLSID, b"\x4d\0\0\0" + shortcuts.LINK_CLSID, 1)
     assert len(shortcuts.read_custom(broken, problems)) == 2
@@ -988,6 +990,8 @@ def test_an_item_that_only_resembles_a_zips_file_is_not_one():
     for item in (_zip_file_item("a.txt", when="05-06-2019  07:08:10"), _zip_file_item("a.txt", ends=b"xx")):
         assert next(shellitems.parse_shell_item_list(item)).kind == "UNKNOWN"
     whole = _zip_file_item("a.txt", "b/")
+    for at in (0x5C + 10, 0x5C + 10 + 2 + 4):                 # the NUL of the name alone, then of the path alone
+        assert next(shellitems.parse_shell_item_list(whole[:at] + b"xx" + whole[at + 2:])).kind == "UNKNOWN"
     for size in range(3, len(whole)):                         # cut anywhere: never raises
         assert isinstance(next(shellitems.parse_shell_item_list(struct.pack("<H", size) + whole[2:size])).name, str)
 
