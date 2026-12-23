@@ -729,7 +729,7 @@ def test_a_row_in_use_is_its_own_tables_and_none_is_lost(tmp_path):
     assert [r.values["a"] for r in grown] == ["old0", "old1", "old2", "old3", "old4", "new"]
     assert grown[0].values["b"] is None and "written before the column was added" in grown[0].notes[0]
     assert grown[-1].values["b"] == "x" and not grown[-1].notes
-    assert any("'sqlite_sequence'" in n for n in notes)             # not read, and not given to another table
+    assert rows("sqlite_sequence") == [("received", 400)]            # SQLite's own, as any other table
 
 
 def test_a_row_on_no_tables_page_says_its_table_is_a_guess(tmp_path):
@@ -1249,5 +1249,52 @@ def test_a_statement_that_calls_itself_sqlites_own_hides_nothing(tmp_path):
     for forged, called in ((both, "sqlite_other"), (statement, "secrets_of_x")):
         notes: list = []
         _, records = sqlitecarve.read(forged, None, "a.db", notes)
-        assert [(r.table, r.values) for r in records if r.state == "live"] == [(called, {"id": 1, "who": "here"})]
+        assert [(r.table, r.values) for r in records if r.state == "live" and r.table != "sqlite_sequence"] == [
+            (called, {"id": 1, "who": "here"})]
     assert any("'secrets_of_x' is 'sqlite_stat1' in its CREATE TABLE" in n for n in notes)
+
+
+def test_no_name_keeps_a_tables_rows_out(tmp_path):
+    """The commit security review of 245a6e8b: SQLite's own tables were passed by, by name, so a table given such a name
+    in both places, and one dropped after it, were too."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE secretsinuse (id INTEGER PRIMARY KEY, who TEXT, body TEXT)")
+    con.execute("CREATE TABLE wasthe_other (id INTEGER PRIMARY KEY, who TEXT, body TEXT, more TEXT)")
+    con.executemany("INSERT INTO secretsinuse (who, body) VALUES (?, 'in use')", [(f"u{n}",) for n in range(5)])
+    con.executemany("INSERT INTO wasthe_other (who, body, more) VALUES (?, ?, 'x')", [(f"g{n}", "words " * 30) for n in range(200)])
+    con.commit()
+    con.close()
+    data = path.read_bytes().replace(b"secretsinuse", b"sqlite_stat1").replace(b"wasthe_other", b"sqlite_other")
+    path.write_bytes(data)
+    _, records = sqlitecarve.read(data, None, "a.db", [])
+    assert Counter((r.table, r.state) for r in records) == {("sqlite_stat1", "live"): 5, ("sqlite_other", "live"): 200}
+    # and with the second one's pages reached by no table: its schema record's root page is set to none
+    record = data.find(b"tablesqlite_othersqlite_other")
+    root = record + len(b"tablesqlite_othersqlite_other")
+    dropped = data[:root] + b"\x7f" + data[root + 1:]
+    _, records = sqlitecarve.read(dropped, None, "a.db", [])
+    assert sum(1 for r in records if r.table == "sqlite_other" and r.state == "deleted") == 200
+
+
+def test_pages_no_schema_reaches_do_not_choose_the_encoding(tmp_path):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA encoding = 'UTF-16le'")
+    con.execute("CREATE TABLE t (a TEXT)")
+    con.execute("INSERT INTO t VALUES ('words')")
+    con.commit()
+    con.close()
+    other = tmp_path / "b.db"
+    con = sqlite3.connect(other)
+    for n in range(20):
+        con.execute(f"CREATE TABLE junk{n} (a TEXT)")
+    con.commit()
+    con.close()
+    junk = other.read_bytes()[:4096]
+    stray = junk[100:108] + junk[108:]                      # a leaf full of UTF-8 schema records, reached by nothing
+    page = bytearray(4096)
+    page[:len(stray)] = stray
+    data = path.read_bytes() + bytes(page)
+    assert sqlitecarve._schema_fits(data, None, "utf-16-le") == 1 and sqlitecarve._schema_fits(data, None, "utf-8") == 0

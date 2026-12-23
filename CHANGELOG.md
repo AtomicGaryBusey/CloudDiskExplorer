@@ -20,6 +20,8 @@
 
 - **Added:** the rows of `WITHOUT ROWID` tables, in use and in older copies in the `-wal`. Deleted ones are not looked
   for, which a note says.
+- **Added:** the rows in use of SQLite's own tables. `sqlite_sequence` gives the highest rowid each `AUTOINCREMENT` table
+  has had, so it can show that rows are gone. No name keeps a table's rows out.
 - **Fixed: columns of a table with a computed (`GENERATED ... VIRTUAL`) column.** Between b63cdeb0 and this change its
   values were given under the wrong columns; before that its rows were not listed. No stable build has the wrong columns.
 - **Fixed:** the key's value was null where it is declared `INTEGER NOT NULL PRIMARY KEY`, by a named constraint, or in

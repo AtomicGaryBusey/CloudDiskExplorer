@@ -3519,6 +3519,9 @@ column's default. A deleted row on a table's page is tried as that table's first
 more (or in an earlier copy of a page, which may have been another table's) is told by its columns alone, and when
 several tables have the same, its note names the others it may be of.
 
+SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
+looked for on their own pages only.
+
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that
 is **not read**: a `WITHOUT ROWID` table dropped since, or whose key this reader does not parse (open an exported copy

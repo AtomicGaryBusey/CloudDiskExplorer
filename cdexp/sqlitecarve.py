@@ -44,7 +44,10 @@ MAX_TABLES = 64                 # tables a schema gives that are carved for (the
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
 MAX_HEADER_TRIES = 4_000_000    # tables tried on freeblock headers, per database (DECODE_COST for a full decode)
 DECODE_COST = 16
-INTERNAL = {"sqlite_sequence", "sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"}
+INTERNAL = {"sqlite_sequence": ["name", "seq"], "sqlite_stat1": ["tbl", "idx", "stat"],         # SQLite's own tables
+            "sqlite_stat2": ["tbl", "idx", "sampleno", "sample"],
+            "sqlite_stat3": ["tbl", "idx", "neq", "nlt", "ndlt", "sample"],
+            "sqlite_stat4": ["tbl", "idx", "neq", "nlt", "ndlt", "sample"]}
 MAX_UNREAD_NAMES = 50            # tables not read, named in a note
 WITHOUT_ROWID = ("a WITHOUT ROWID table, whose rows SQLite keeps in an index: dropped since, or its key is in a form "
                  "this reader does not parse (a copy opened with SQLite has the rows in use)")
@@ -935,6 +938,13 @@ def database_pages(data: bytes):
         yield number, data[(number - 1) * size:number * size]
 
 
+def _sqlites_own(table: Table) -> bool:
+    """Whether a table is one SQLite keeps for itself, by its name and its columns. Its rows in use are given as any
+    table's; it is only not looked for in free space, as two columns of any type fit most bytes. A name alone is the
+    evidence's to forge (the commit security reviews of 2e97980d and 245a6e8b)."""
+    return INTERNAL.get(table.name) == [c.lower() for c in table.columns]
+
+
 def _without_rowid(sql: str) -> bool:
     """Whether a CREATE TABLE statement ends in WITHOUT ROWID."""
     shape = _sql_shape((sql or "")[:MAX_SQL])[1]
@@ -1045,14 +1055,15 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
 
 
 def _schema_fits(data: bytes | None, wal: bytes | None, encoding: str) -> int:
-    """How many records of the newest pages read as sqlite_master's in `encoding`, their type one SQLite writes. (A
+    """How many of sqlite_master's records in use, on the pages its b-tree reaches, read as a schema's in `encoding`. (A
     search for "CREATE TABLE" cannot tell: each UTF-16 byte order's bytes hold the other's.)"""
     pages = dict(database_pages(data)) if data and data.startswith(HEADER) else {}
     pages.update((number, page) for _, number, _, page in wal_frames(wal or b""))
     token, left = TEXT_ENCODING.set(encoding), [MAX_SCHEMA_BYTES >> 2]
     try:
-        return sum(values.get("type") in ("table", "index", "view", "trigger")
-                   for number in sorted(pages) for values in _schema_rows(pages, number, [MAX_TREE_STEPS], left))
+        return sum(values.get("type") in ("table", "index", "view", "trigger") and isinstance(values.get("rootpage"), int)
+                   and str(values.get("sql") or "").startswith("CREATE ")
+                   for number in sorted(_leaves(pages, [1])) for values in _schema_rows(pages, number, [MAX_TREE_STEPS], left))
     finally:
         TEXT_ENCODING.reset(token)
 
@@ -1099,10 +1110,11 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         number, page = versions[i][1], versions[i][2]
         for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0,
                                                   budget=schema_budget):
-            if values.get("type") == "table" and values.get("name") and not values["name"].startswith("sqlite_") \
-                    and values["name"] not in tables \
+            if values.get("type") == "table" and values.get("name") and values["name"] not in tables \
                     and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
                 parsed = parse(values.get("sql") or "", parsing)
+                if parsed and _sqlites_own(parsed):
+                    continue
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
                 elif parsed is None and len(unread) < MAX_UNREAD_NAMES and parsing[0] > 0:
@@ -1114,7 +1126,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
         for text in _create_texts(versions[i][2], schema_budget):
             parsed = parse(text, parsing)
-            if parsed and parsed.name not in tables and not parsed.name.startswith("sqlite_"):
+            if parsed and parsed.name not in tables and not _sqlites_own(parsed):
                 tables[parsed.name] = parsed
     # Which pages are live: the leaves reached from page 1 (sqlite_master) and each table's root page, in the newest
     # copy of every page. A newest page no b-tree reaches (on the freelist, or a dropped table's) holds deleted rows.
@@ -1127,12 +1139,13 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
 
     def named_as(table: Table, called: str) -> Table:
         """A table in use under the name SQLite calls it, sqlite_master's, and its statement's told where it differs
-        (never in what SQLite writes). Only a table both call one of INTERNAL is taken for SQLite's own."""
+        (never in what SQLite writes)."""
         if not called or called == table.name:
             return table
         differing.add(f"{called[:80]!r} is {table.name[:80]!r} in its CREATE TABLE")
         return replace(table, name=called)
     live_schema = [MAX_SCHEMA_BYTES]
+    internal: dict[str, Table] = {}                     # SQLite's own, in use: read, not carved for
     indexed: dict[str, Table] = {}                      # the WITHOUT ROWID tables in use, by name
     index_owners: dict[int, Table] = {}                 # a page in one's b-tree -> the table
     owners: dict[int, tuple] = {}                       # a page in a table's b-tree -> (its name, the Table or None)
@@ -1155,11 +1168,11 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 if own is None and live_parsing[0] <= 0:
                     late.add(str(values.get("name") or "")[:80])
                 name_of = str(values.get("name") or "")
-                if own is not None and not (own.name in INTERNAL and name_of == own.name):
-                    own = named_as(own, name_of)
-                elif own is not None:
-                    own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
                 if own is not None:
+                    own = named_as(own, name_of)
+                if own is not None and _sqlites_own(own):
+                    internal[own.name] = own
+                elif own is not None:
                     tables[own.name] = own              # as it is now, not as an earlier or carved schema had it
                 leaves = _leaves(current, [values["rootpage"]], walked, steps)
                 for leaf in leaves:
@@ -1188,7 +1201,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                      f"{differing.said('; ')}")
     if late:
         notes.append(f"{name}: too much schema text: not read, though in use: {late.said(show=repr)}")
-    if not tables and not indexed:
+    if not tables and not indexed and not internal:
         notes.append(_why_no_tables(data, versions, name))
     ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
     if len(ordered) > MAX_TABLES:
@@ -1230,7 +1243,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             cells -= len(values)
             if len(records) >= MAX_RECORDS or cells < 0:
                 notes.append(f"more than {MAX_RECORDS} records, or {MAX_VALUES} values: the rest are not read")
-                return list(tables.values()) + list(indexed.values()), records
+                return [*tables.values(), *indexed.values(), *internal.values()], records
             seen[key] = (rank, len(records))
             records.append(Record(table.name, values, rowid, state, where, offset, cut))
     if missed[0]:
@@ -1249,4 +1262,4 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if budget[0] <= 0:
         notes.append(f"{name}: more than {MAX_CARVED >> 20} MiB of free space; the rest was not searched for deleted "
                      f"records")
-    return list(tables.values()) + list(indexed.values()), records
+    return [*tables.values(), *indexed.values(), *internal.values()], records
