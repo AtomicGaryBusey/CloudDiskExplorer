@@ -16,6 +16,18 @@
 - **Added:** `hashset` rows of deleted files have `clusters` and `clusters_in_use`, and their note says what they mean.
 - **Fixed:** the entry's `ntfs_recovery` counted clusters it could not look up as free. It says so now.
 
+### sqlite: rows given to the right table, and none in use lost (2026-12-23)
+
+- **Fixed: rows of one table were listed as another's.** A row in use was given to the first table whose columns it
+  fitted, so with two tables of the same columns (messages sent and received, say) all came back under one name. The
+  page's own table is used now. **Results of `cdexp sqlite` from earlier builds: check the `table` of any row relied on
+  where the database has tables with the same columns.** `google-drive` and `packages` use the same reader.
+- **Fixed: rows in use that were not listed:** those written before a column was added to their table, and those with a
+  value of a type the column does not declare.
+- **Added:** a deleted row on no table's page says when its table is a guess, and names the others it may be of.
+- Checked against SQLite itself on databases of two real images: 105 tables, 1,567 rows in use. The row count of 8
+  tables was wrong before; none is now.
+
 ### sqlite: tables not read are said, and no schema text among the deleted rows (r1225, 2026-12-23)
 
 - **Fixed:** a `WITHOUT ROWID` table was listed among the tables read, with none of its rows and no word of it. It is

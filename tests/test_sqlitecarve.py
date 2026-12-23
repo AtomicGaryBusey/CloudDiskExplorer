@@ -148,7 +148,7 @@ def test_carving_is_bounded(tmp_path, monkeypatch):
     monkeypatch.setattr(sqlitecarve, "MAX_TABLES", 0)
     notes = []
     sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", notes)
-    assert any("tables: the 0 with the most columns" in n for n in notes)
+    assert any("rows of the 0 with the most columns" in n for n in notes)
 
 
 def test_a_deleted_cell_with_a_small_rowid_is_read_from_its_freeblock(tmp_path):
@@ -641,7 +641,7 @@ def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
         page, 5, [notes], passed_by=told)]
     row = {"a": "deleted text", "b": "second value"}
     told: list = []
-    assert carved(_leaf({3000: cell}, 3000), told) == [] and told == [(5, len(cell))]       # in use: said, not given
+    assert carved(_leaf({3000: cell}, 3000), told) == [] and told == [(5, len(cell), None)]       # in use: said, not given
     told = []
     assert carved(_leaf({3000: cell}, 3500), told) == [row] and not told           # outside the content area
     inner = 3000 + cell.index(gone)
@@ -689,3 +689,57 @@ def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
     list(sqlitecarve.page_records(bytes(page), 5, [notes], passed_by=[]))
     assert time.monotonic() - begun < 20
     assert checks and checks[-1] - checks[0] <= len(page) + 200, (len(checks), checks[-1] - checks[0])
+
+
+def test_a_row_in_use_is_its_own_tables_and_none_is_lost(tmp_path):
+    """Found 2026-12-23: rows in use were given to the first table they fitted. With two tables of the same columns the
+    rows of `received` came back as rows of `sent`, and rows written before ALTER TABLE ADD COLUMN, or with a type the
+    column does not declare, were not given at all. Against SQLite's own answer."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE sent (id INTEGER PRIMARY KEY, who TEXT, body TEXT)")
+    con.execute("CREATE TABLE received (id INTEGER PRIMARY KEY AUTOINCREMENT, who TEXT, body TEXT)")
+    con.execute("CREATE TABLE grown (id INTEGER PRIMARY KEY, a TEXT)")
+    con.execute("CREATE TABLE odd (id INTEGER PRIMARY KEY, n INTEGER, t TEXT)")
+    con.executemany("INSERT INTO sent (who, body) VALUES (?, ?)", [(f"s{n}", "out" * 50) for n in range(300)])
+    con.executemany("INSERT INTO received (who, body) VALUES (?, ?)", [(f"r{n}", "in" * 70) for n in range(400)])
+    con.executemany("INSERT INTO grown (a) VALUES (?)", [(f"old{n}",) for n in range(5)])
+    con.execute("ALTER TABLE grown ADD COLUMN b TEXT DEFAULT 'later'")
+    con.execute("INSERT INTO grown (a, b) VALUES ('new', 'x')")
+    con.executemany("INSERT INTO odd (n, t) VALUES (?, ?)", [("words", b"\x01\xff"), (1, "a\x02b"), (2, "plain")])
+    con.commit()
+    truth = {t: con.execute(f"SELECT * FROM {t} ORDER BY id").fetchall() for t in ("sent", "received", "odd")}
+    con.execute("DELETE FROM received WHERE id = 200")
+    con.commit()
+    con.close()
+    notes: list = []
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+
+    def rows(table, state="live"):
+        return sorted(tuple(r.values.values()) for r in records if r.table == table and r.state == state)
+    assert rows("sent") == truth["sent"] and rows("odd") == truth["odd"]
+    assert rows("received") == [r for r in truth["received"] if r[0] != 200]
+    gone = [r for r in records if r.state == "deleted" and r.values.get("who") == "r199"]
+    assert [r.table for r in gone] == ["received"]                  # a deleted row on a table's page: that table first
+    grown = [r for r in records if r.table == "grown"]
+    assert [r.values["a"] for r in grown] == ["old0", "old1", "old2", "old3", "old4", "new"]
+    assert grown[0].values["b"] is None and "written before the column was added" in grown[0].notes[0]
+    assert grown[-1].values["b"] == "x" and not grown[-1].notes
+    assert any("'sqlite_sequence'" in n for n in notes)             # not read, and not given to another table
+
+
+def test_a_row_on_no_tables_page_says_its_table_is_a_guess(tmp_path):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE sent (id INTEGER PRIMARY KEY, who TEXT, body TEXT)")
+    con.execute("CREATE TABLE received (id INTEGER PRIMARY KEY, who TEXT, body TEXT)")
+    con.executemany("INSERT INTO received (who, body) VALUES (?, ?)", [(f"r{n}", "in" * 70) for n in range(400)])
+    con.commit()
+    con.execute("DELETE FROM received")
+    con.commit()
+    con.close()
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+    freed = [r for r in records if r.state == "deleted" and any("told by its columns alone" in n for n in r.notes)]
+    assert len(freed) > 300 and all("'received'" in r.notes[-1] or "'sent'" in r.notes[-1] for r in freed)

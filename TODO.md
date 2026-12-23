@@ -338,6 +338,9 @@ text) had these already. Left:
   examiner who did not ask; `--search-once` does it); (done 2026-12-23: `url_kind`) file: and outlook: hosts apart from
   web sites.
 - [x] sqlite gave 0 rows with no reason: done 2026-12-23 (notes; `WITHOUT ROWID` tables named as not read).
+- [x] sqlite: rows in use given to the first table they fitted, and those written before `ADD COLUMN` lost: done
+  2026-12-23.
+- [ ] sqlite: a deleted row written before `ADD COLUMN` (fewer values than its table has columns) is not found.
 - [ ] sqlite: read `WITHOUT ROWID` tables (index b-trees, pages 0x02 and 0x0A; the key's columns come first).
 - [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23
   (`X-Cdexp-Recovery`).

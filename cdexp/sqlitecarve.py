@@ -259,9 +259,12 @@ MASTER = Table("sqlite_master", ["type", "name", "tbl_name", "rootpage", "sql"],
                                                                                     "text"])
 
 
-def _decode(page: bytes, at: int, table: Table, end: int, overflow: bool = False) -> tuple[dict, int, list] | None:
+def _decode(page: bytes, at: int, table: Table, end: int, overflow: bool = False, short: bool = False,
+            own: bool = False) -> tuple[dict, int, list] | None:
     """The record whose header starts at `at` read as a row of `table`: (values, the offset after it, notes), or None
-    when it is not one."""
+    when it is not one. `short`: the page is known to be the table's, so a row may have fewer values than the table
+    has columns (one written before ALTER TABLE ADD COLUMN: SQLite does not rewrite it). `own`: nor are the types a
+    guide to whose row it is, as SQLite keeps any type in any column."""
     try:
         length, after = varint(page, at)
     except IndexError:
@@ -275,9 +278,15 @@ def _decode(page: bytes, at: int, table: Table, end: int, overflow: bool = False
         except IndexError:
             return None
         serials.append(serial)
-    if cursor != at + length or len(serials) != len(table.columns):
+    if cursor != at + length or len(serials) > len(table.columns) or (len(serials) < len(table.columns) and not short):
         return None
-    return _decode_body(page, serials, at + length, table, end, overflow)
+    decoded = _decode_body(page, serials, at + length, table, end, overflow, own=own)
+    if decoded is not None and len(serials) < len(table.columns):
+        later = table.columns[len(serials):]
+        decoded[0].update(dict.fromkeys(later))
+        decoded[2].append(f"{', '.join(later)} not in the row: written before the column was added, so SQLite shows "
+                          f"the column's default")
+    return decoded
 
 
 def _local_size(payload: int, usable: int) -> int:
@@ -293,7 +302,7 @@ def _local_size(payload: int, usable: int) -> int:
 
 
 def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
-                 overflow: bool = False, freed: bool = False) -> tuple[dict, int, list] | None:
+                 overflow: bool = False, freed: bool = False, own: bool = False) -> tuple[dict, int, list] | None:
     """The values a record's serial types give, read from `body` on: (values, the offset after them, notes), or None
     when they are not a row of `table`. A value that runs past `end` (onto an overflow page, not followed) is cut
     there and said to be; the columns after it are not on the page: None, and said to be, the row kept (the
@@ -303,7 +312,7 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
     cut = False
     for name, kind, serial, index in zip(table.columns, table.kinds, serials, range(len(serials))):
         size = _size(serial)
-        if size is None or not _allowed(kind, serial):
+        if size is None or not (own or _allowed(kind, serial)):
             return None
         if index == table.alias and serial != 0:
             return None
@@ -335,7 +344,14 @@ def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
         try:
             value = _value(serial, raw)
         except UnicodeDecodeError:
-            return None
+            if not own:
+                return None
+            value = raw.decode(TEXT_ENCODING.get(), "replace")
+            notes.append(f"{name} is not valid text in the database's encoding")
+        if own:
+            values[name] = value
+            body += size
+            continue
         if isinstance(value, str) and any(ord(c) < 32 and c not in "\t\r\n" for c in value):
             return None
         if isinstance(value, float) and not (value == 0 or 1e-6 <= abs(value) <= 1e18):
@@ -525,12 +541,20 @@ def _whole_record(page: bytes, at: int, payload: int, end: int, left: list | Non
 
 
 def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
-                 tries: list | None = None, passed_by: list | None = None, schema_page: bool = False):
+                 tries: list | None = None, passed_by: list | None = None, schema_page: bool = False,
+                 owner: tuple | None = None, current: bool = True):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
     cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
     other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
     first byte. `passed_by` gets (page, bytes) of each cell in use of no table known, not searched for deleted rows;
-    `schema_page`: a leaf of sqlite_master, whose own records are not told of."""
+    `schema_page`: a leaf of sqlite_master, whose own records are not told of. `owner`: (name, Table or None) of the
+    table whose b-tree the page is in, by its root page. Its cells in use are that table's rows and no other's: they
+    were given to the first table they fitted, so the rows of a table `received` came back as those of a table `sent`
+    with the same columns (2026-12-23). In an earlier copy of the page (not `current`), and for deleted rows, that
+    table is tried first."""
+    name, own = owner or (None, None)
+    if own is not None:
+        tables = [own] + [t for t in tables if t is not own]
     base = header_offset
     if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
         return
@@ -548,8 +572,9 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
             continue
         local = _local_size(payload, len(page))
         cell_end = min(len(page), at + local + (4 if local < payload else 0))     # the overflow page's number
-        for table in tables:
-            decoded = _decode(page, at, table, min(len(page), at + local), local < payload)
+        for table in (tables if owner is None or not current else [own] if own is not None else []):
+            decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=table is own,
+                              own=table is own and current)
             if decoded is not None:
                 values, end, notes = decoded
                 if table.alias is not None:
@@ -599,7 +624,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
             live_spans.append((pointer, cell_end))
             if passed_by is not None and not (schema_page and _plain_schema(_decode(
                     page, at_record, MASTER, min(len(page), at_record + local), local < payload))):
-                passed_by.append((number, cell_end - pointer))
+                passed_by.append((number, cell_end - pointer, name))
     live_spans.sort()
     span = 0                                    # `at` only grows: each span is looked at once
     while at < len(page) - 2:
@@ -858,13 +883,21 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     current = {versions[i][1]: versions[i][2] for i in newest.values()}
     walked, steps = set(), [MAX_TREE_STEPS]
     reached = _leaves(current, [1], walked, steps) if 1 in current else set()
-    roots, schema_leaves = [], frozenset(reached)
+    schema_leaves = frozenset(reached)
+    owners: dict[int, tuple] = {}                       # a page in a table's b-tree -> (its name, the Table or None)
     for number in sorted(reached):                      # sqlite_master's live leaves: their records' only, no carving
         for values, _, _, live, _, _ in page_records(current[number], number, [MASTER],
                                                      header_offset=100 if number == 1 else 0, budget=[0]):
             if live and isinstance(values.get("rootpage"), int) and values.get("type") == "table":
-                roots.append(values["rootpage"])
-    reached |= _leaves(current, roots, walked, steps)
+                own = parse_create(str(values.get("sql") or ""))
+                name_of = str(values.get("name") or "")
+                if own is not None and own.name.startswith("sqlite_"):
+                    own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
+                elif own is not None:
+                    tables[own.name] = own              # as it is now, not as an earlier or carved schema had it
+                leaves = _leaves(current, [values["rootpage"]], walked, steps)
+                owners.update((leaf, (name_of, own)) for leaf in leaves - owners.keys())
+                reached |= leaves
     if schema_budget[0] <= 0 or steps[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
@@ -872,8 +905,12 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         notes.append(_why_no_tables(data, versions, name))
     ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
     if len(ordered) > MAX_TABLES:
-        notes.append(f"{len(ordered)} tables: the {MAX_TABLES} with the most columns are read")
+        notes.append(f"{len(ordered)} tables: in pages no table owns now, rows of the {MAX_TABLES} with the most columns "
+                     f"are looked for")
         ordered = ordered[:MAX_TABLES]
+    alike: dict = {}                    # tables whose rows look the same: which one a stray row is of is a guess
+    for table in ordered:
+        alike.setdefault((tuple(table.kinds), table.alias), []).append(table.name)
     budget, tries = [MAX_CARVED], [MAX_HEADER_TRIES]
     passed_by: list = []
     records: list[Record] = []
@@ -882,7 +919,13 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
         for values, table, rowid, live, offset, cut in page_records(page, number, ordered,
                                                                     header_offset=100 if number == 1 else 0,
                                                                     budget=budget, tries=tries, passed_by=passed_by,
-                                                                    schema_page=number in schema_leaves):
+                                                                    schema_page=number in schema_leaves,
+                                                                    owner=owners.get(number),
+                                                                    current=newest[number] == i):
+            twins = [t for t in alike.get((tuple(table.kinds), table.alias), ()) if t != table.name]
+            if twins and (number not in owners or owners[number][1] is not table):
+                cut = cut + [f"its table is told by its columns alone: it may be of "
+                             f"{', '.join(repr(t[:80]) for t in twins[:5])}{' or others' if len(twins) > 5 else ''}"]
             if not live or (newest[number] == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
@@ -900,8 +943,11 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             seen[key] = (rank, len(records))
             records.append(Record(table.name, values, rowid, state, where, offset, cut))
     if passed_by:
-        pages = list(dict.fromkeys(n for n, _ in passed_by))
-        notes.append(f"{name}: {len(passed_by)} record(s) in use of no table read here ({sum(b for _, b in passed_by)} "
+        pages = list(dict.fromkeys(n for n, _, _ in passed_by))
+        whose = [repr(t[:80]) for t in dict.fromkeys(t for _, _, t in passed_by) if t]
+        notes.append(f"{name}: {len(passed_by)} record(s) in use of no table read here "
+                     f"{'(' + ', '.join(whose[:10]) + (' and more' if len(whose) > 10 else '') + ') ' if whose else ''}"
+                     f"({sum(b for _, b, _ in passed_by)} "
                      f"bytes, on page(s) {', '.join(map(str, pages[:20]))}{' and more' if len(pages) > 20 else ''}): not "
                      f"given, and not searched for deleted rows inside them")
     if tries[0] <= 0:
