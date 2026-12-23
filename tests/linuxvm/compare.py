@@ -163,6 +163,11 @@ def compare_entry(session, report, entry, row, path, strict=True):
     if row["kind"] != kind:
         report.add("SILENT kind", path, f"{row['kind']}, Linux {kind}")
         return
+    if session.volume.fs_type == "btrfs" and entry["ino"] == 2:
+        report.live["empty folders where a snapshot's source had a subvolume"] += 1
+        if any(row[t] is not None for t in ("btime", "mtime", "ctime", "atime")):
+            report.add("SILENT times of a folder that Linux makes up", path)
+        return
     if kind in ("file", "symlink") and row["size"] != entry["size"]:
         report.add("SILENT size", path, f"{row['size']}, Linux {entry['size']}")
     if row["attributes"] is not None and row["attributes"] != entry["mode"]:
@@ -637,9 +642,9 @@ def compare_btrfs(session, report, result):
         # the top level is listed aside; the default is one of its folders, which cdexp lists once, at /
         report.live["another default subvolume"] += 1
         inside = {e["path"] for e in default}
-        at_default = _default_path(result)
+        at_default = _default_path(result, session)
         rest = [e for e in result["top_view"] if at_default is None or not (
-            e["path"] == at_default or e["path"].startswith(at_default + "2f"))]
+            e["path"].startswith(at_default + "2f"))]
         _compare_part(session, report, default, "", aside)
         _compare_part(session, report, rest, top, set())
         del inside
@@ -648,14 +653,17 @@ def compare_btrfs(session, report, result):
     del rows
 
 
-def _default_path(result):
+def _default_path(result, session):
     """The default subvolume's path from the top level, as hex: the folder whose root has the default view's own
     times and inode (256), found by its birth time and change time."""
     root = result["view"][0]
-    for e in result["top_view"]:
-        if e.get("ino") == 256 and all(e.get(k) == root.get(k) for k in ("btime", "ctime", "mtime", "mode")) and e["path"]:
-            return e["path"]
-    return None
+    found = [e["path"] for e in result["top_view"] if e.get("ino") == 256 and e["path"] and
+             all(e.get(k) == root.get(k) for k in ("btime", "ctime", "mtime", "mode"))]
+    if len(found) > 1:              # snapshots of one moment: the one cdexp says it is, if it is among them
+        fs = session.volume.fs
+        said = true_path(fs.subvolume_path(fs.fs.default_subvolume.objectid).encode("utf-8", "surrogateescape").hex())
+        return next((p for p in found if true_path(p) == "/" + said.lstrip("/")), found[0])
+    return found[0] if found else None
 
 
 def _compare_part(session, report, entries, top, aside):
