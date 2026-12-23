@@ -48,7 +48,7 @@ KINDS = {
     "check-times": (("ntfs", "apfs", "fat", "exfat"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                                    "under": None, "exclude": None, "keep_unresolved": False, "closes_only": False, "lifecycles": False,
-                                   "lifecycle_reason": None,
+                                   "lifecycle_reason": None, "clock_corrected": False,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
@@ -76,7 +76,7 @@ KINDS = {
                                "visits_once": False, "clock_corrected": False, "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
-    "lnk": (None, {"path": None, "all": False, "format": "csv", "output": None}),
+    "lnk": (None, {"path": None, "all": False, "clock_corrected": False, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "ps-history": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
@@ -426,6 +426,12 @@ class Analyses:
                         under=text("under"), exclude=strings("exclude"),
                         keep_unresolved=bool(body.get("keep_unresolved")), closes_only=body.get("closes_only") is True,
                         lifecycles=body.get("lifecycles") is True, lifecycle_reason=strings("lifecycle_reason"))
+            if not isinstance(body.get("clock_corrected", False), bool):
+                raise ApiError(400, "clock_corrected must be true or false", "bad_request")
+            opts["clock_corrected"] = body.get("clock_corrected") is True
+            if opts["clock_corrected"] and (opts["summary"] or opts["lifecycles"]):
+                raise ApiError(400, "clock_corrected corrects each record's time: not with summary or lifecycles",
+                               "bad_request")
             if opts["lifecycle_reason"]:
                 if not opts["lifecycles"]:
                     raise ApiError(400, "lifecycle_reason keeps whole lifecycles: give lifecycles true",
@@ -608,6 +614,9 @@ class Analyses:
                 if body.get("all") not in (None, True, False):
                     raise ApiError(400, "all must be true or false", "bad_request")
                 opts["all"] = body.get("all") is True
+                if not isinstance(body.get("clock_corrected", False), bool):
+                    raise ApiError(400, "clock_corrected must be true or false", "bad_request")
+                opts["clock_corrected"] = body.get("clock_corrected") is True
                 if opts["all"] and opts["path"]:
                     raise ApiError(400, "give path or all, not both", "bad_request")
             if kind == "recycle-bin":

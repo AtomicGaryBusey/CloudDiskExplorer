@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import ops as _ops
 from .. import bounded
 from .. import cli
 from .. import private
@@ -13,7 +14,7 @@ import io
 import json
 import functools
 import struct
-from ..ops import (DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons, WIPE_RENAMES, WIPE_SECONDS)
+from ..ops import (CORRECTED_COLUMNS, DEDUP_COLUMNS, DOWNLOAD_SUFFIXES, JOURNAL_COLUMNS, LIFECYCLE_COLUMNS, LOGFILE_COLUMNS, MAX_LIFECYCLES, MAX_NAMED_FILES, MAX_OTHER_NAMES, MAX_PENDING_RENAMES, MAX_REPLACEMENTS, MLOG_COLUMNS, NAMESPACES, RECYCLE_BIN, REFS_SLACK_COLUMNS, REPLACE_SECONDS, Result, SLACK_COLUMNS, _body_name, _csv_line, _directories_under, _jsonl, _require_ntfs, lifecycle_reasons, WIPE_RENAMES, WIPE_SECONDS)
 
 
 def _replacement(record, left: dict, pairs: dict, show) -> None:
@@ -56,6 +57,11 @@ def run_journal(session, opts, log) -> Result:
     refs = session.volume.fs_type == "refs"
     if not refs:
         _require_ntfs(session, "journal")
+    corrected = getattr(opts, "clock_corrected", False)
+    if corrected and refs:
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
+    if corrected and (opts.summary or getattr(opts, "lifecycles", False)):
+        raise SystemExit("--clock-corrected corrects each record's time: not with --summary or --lifecycles")
     try:
         rules = journal.load_rules(opts.rules) if opts.rules else []
         segment, sequence = journal.parse_ref(opts.ref) if opts.ref not in (None, "") else (None, None)
@@ -325,13 +331,14 @@ def run_journal(session, opts, log) -> Result:
                                     "USNs (--closes-only, API closes_only, keeps one row per change)")
 
     def as_csv(rows, _summary):
-        yield _csv_line(JOURNAL_COLUMNS + (["rules"] if rules else []))
+        yield _csv_line(JOURNAL_COLUMNS + (["rules"] if rules else []) + (CORRECTED_COLUMNS if corrected else []))
         for row in rows:
             yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
                              row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
                              row["security_id"], row["version"], row["renamed_from"], row["file_now"],
                              row["took_name_of"], row["name_taken_by"], row["path_before_delete"], row["path_now"]]
-                            + (["|".join(row["rules"])] if rules else []))
+                            + (["|".join(row["rules"])] if rules else [])
+                            + ([row[c] or "" for c in CORRECTED_COLUMNS] if corrected else []))
 
     def as_bodyfile(rows, _summary):
         for row in rows:
@@ -378,6 +385,13 @@ def run_journal(session, opts, log) -> Result:
     else:
         result.columns = [(c, c.replace("_", " ")) for c in JOURNAL_COLUMNS] + ([("rules", "rules")] if rules else [])
         result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+        if corrected:
+            result.rows = _ops.clock_corrected(session, result.rows, ("time",), result, log, "the journal")
+            result.columns += [(c, c.replace("_", " ")) for c in CORRECTED_COLUMNS]
+            del result.renderers["bodyfile"]        # its one time is the recorded one
+            result.notes.append("--clock-corrected: --since and --until go by the recorded times. The journal's records "
+                                "are in the order they were made: where the clock ran a stretch twice, a record's place "
+                                "(usn) against the step back shows which time round it is from")
     return result
 
 

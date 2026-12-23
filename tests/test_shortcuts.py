@@ -390,6 +390,35 @@ def _session(tmp_path, monkeypatch, contents):
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
+def test_a_shortcuts_own_times_are_clock_corrected(tmp_path, monkeypatch):
+    """The MCP server's round r1225: lnk had no --clock-corrected. The .lnk file's own times are checked against the
+    clock changes; the target's, which another computer can have written, stay as they are, with no note."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    session = _session(tmp_path, monkeypatch, {"/Users/x/AppData/Roaming/Microsoft/Windows/Recent/a.lnk": make_lnk()})
+    noon = 1_709_294_400 * 10**9                    # 2024-03-01T12:00:00Z
+    session.index.db.execute("UPDATE entries SET mtime = ?, btime = ?, atime = ?", (noon, noon, noon + 86400 * 10**9))
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    plain = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)[0]
+    result = ops.run_lnk(session, types.SimpleNamespace(path=None, clock_corrected=True), lambda m: None)
+    (row,) = result.rows
+    assert {k: v for k, v in row.items() if k not in ops.CORRECTED_COLUMNS} == plain
+    assert row["time_corrected"].startswith("2024-03-01T11:00:00")
+    assert row["clock_note"].count("-3600 s") == 2 and "lnk_created -3600 s" in row["clock_note"]
+    assert "lnk_accessed" not in row["clock_note"] and "target" not in row["clock_note"]
+    assert "time_corrected,clock_note" in next(iter(result.renderers["csv"](iter(()), {})))
+    assert any("target_* times are left" in n for n in result.notes)
+    session.volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        ops.run_lnk(session, types.SimpleNamespace(path=None, clock_corrected=True), lambda m: None)
+    assert analysis.Analyses._options("lnk", {"clock_corrected": True}).clock_corrected is True
+    with pytest.raises(ApiError, match="true or false"):
+        analysis.Analyses._options("lnk", {"clock_corrected": "yes"})
+
+
 def test_the_commands_over_an_index(tmp_path, monkeypatch):
     recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
     contents = {f"{recent}/secret.docx.lnk": make_lnk(), f"{recent}/bad.lnk": b"junk",

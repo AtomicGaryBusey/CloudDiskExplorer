@@ -6025,6 +6025,8 @@ def cmd_journal(args):
             ops.lifecycle_reasons(args.lifecycle_reason)
         except ValueError as exc:
             raise SystemExit(f"--lifecycle-reason: {exc}")
+    if args.clock_corrected and args.format == "bodyfile":
+        raise SystemExit("a bodyfile has the recorded times only: --clock-corrected takes --format csv or json")
     session = Session(args)
     result = ops.run_journal(session, args, log)
     fmt = ("json" if args.format == "json" else "txt") if args.summary else args.format
@@ -8343,6 +8345,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                            "every user's Recent and Office\\Recent, XP's too)")
     p.add_argument("--all", action="store_true", help="every .lnk on the volume, live and deleted (Desktop, Start "
                                                       "Menu, NetHood, ...), instead of the Recent folders")
+    p.add_argument("--clock-corrected", action="store_true",
+                   help="NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set "
+                        "right, the corrected time (time_corrected) and by how much (clock_note), as timeline "
+                        "--clock-corrected does: lnk_modified, with a note on lnk_created and lnk_accessed too")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -8533,6 +8539,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--summary", action="store_true",
                    help="totals instead of records: changes by reason, deletions and renames by directory, "
                         "the busiest minutes for deletion, rule matches")
+    p.add_argument("--clock-corrected", action="store_true",
+                   help="NTFS: beside each time Windows wrote on a wrong clock that a large clock change later set "
+                        "right, the corrected time (time_corrected) and by how much (clock_note), as timeline "
+                        "--clock-corrected does; not with --summary, --lifecycles or bodyfile")
 
     p = disk_command("check-archive", cmd_check_archive,
                      "archives: read every member and check it against its stored CRC-32 (zip, 7z, RAR), the "

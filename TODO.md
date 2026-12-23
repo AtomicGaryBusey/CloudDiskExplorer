@@ -326,8 +326,8 @@ text) had these already. Left:
 ## The MCP server's round r1225 (2026-12-22: 25.5 of 26, 0 invented)
 
 - [x] A hashed diff ended with an error: fixed, see CHANGELOG 2026-12-22.
-- [ ] Clock: an estimated corrected time for each row of browser-history and timeline; clock correction for lnk, registry
-  and journal times.
+- [ ] Clock: an estimated corrected time for each row of browser-history and timeline; clock correction for registry times
+  (done 2026-12-23: `lnk` and `journal --clock-corrected`).
 - [ ] Linux: ext-deleted by generation, not only by inode; persistence's web scripts by newest change.
 - [x] The NTFS journal: (done 2026-12-22: `path_now`, `path_before_delete`) a file's current path; the path before a
   POSIX delete; (done 2026-12-22: a note) why prefetch_first can be later than last_run.

@@ -8,7 +8,7 @@ from .. import cli
 from .. import registry
 from collections import Counter
 import json
-from ..ops import (JUMPLIST_COLUMNS, LINK_COLUMNS, LNK_ANYWHERE, LNK_COLUMNS, LNK_FOLDERS_SHOWN, RECENT_COLUMNS, Result, SHELLBAG_COLUMNS, _ns_text, _simple_result)
+from ..ops import (CORRECTED_COLUMNS, JUMPLIST_COLUMNS, LINK_COLUMNS, LNK_ANYWHERE, LNK_COLUMNS, LNK_FOLDERS_SHOWN, RECENT_COLUMNS, Result, SHELLBAG_COLUMNS, _ns_text, _simple_result)
 
 
 def run_recent(session, opts, log) -> Result:
@@ -214,6 +214,9 @@ def run_lnk(session, opts, log) -> Result:
     every = bool(getattr(opts, "all", False))
     if every and opts.path:
         raise SystemExit("lnk: give PATHs or --all, not both")
+    corrected = getattr(opts, "clock_corrected", False)
+    if corrected and session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     found, missing = _ops._artifact_files(session, opts, LNK_ANYWHERE if every else shortcuts.USER_SHORTCUTS, is_lnk)
     # What was covered, and with the default how many shortcuts lie elsewhere (Desktop, Start Menu, NetHood, ...),
     # by folder, so a reader knows what was left out (the MCP server's round r1110: the Hacking Case's 13 elsewhere)
@@ -275,7 +278,16 @@ def run_lnk(session, opts, log) -> Result:
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
-    return _simple_result("lnk", LNK_COLUMNS, rows)
+    if not corrected:
+        return _simple_result("lnk", LNK_COLUMNS, rows)
+
+    def corrected_rows(result):
+        yield from _ops.clock_corrected(session, rows(result), ("lnk_modified", "lnk_created", "lnk_accessed"), result,
+                                        log, "the volume")
+        result.notes.append("--clock-corrected: a file copied to this volume can keep a time another computer wrote, "
+                            "which this correction does not fit; target_* times are left as the shortcut holds them, "
+                            "with no note: they are the target's, which another computer can have written")
+    return _simple_result("lnk", LNK_COLUMNS + CORRECTED_COLUMNS, corrected_rows)
 
 
 def run_jumplists(session, opts, log) -> Result:

@@ -904,6 +904,49 @@ def test_lifecycles_under_a_folder_follow_its_files_out_of_it(monkeypatch):
     assert not any("followed from then on" in n for n in result.notes)
 
 
+def test_the_journals_times_are_clock_corrected(env, image, monkeypatch, capsys):
+    """The MCP server's round r1225: journal had no --clock-corrected. A record written on a clock an hour fast keeps
+    its time, with the corrected one beside it, in the rows and in the CSV; every other column stays as it was."""
+    from cdexp import ops
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    session = cli.Session(types.SimpleNamespace(disk=str(image), volume="0"))
+    base = dict(rules=None, ref=None, name=None, reason=None, since=None, until=None, summary=False)
+
+    def run(**given):
+        result = ops.run_journal(session, types.SimpleNamespace(**{**base, **given}), lambda m: None)
+        rows = list(result.rows)
+        return rows, result
+    plain, _ = run()
+    # by the image's own times: the first record's second is inside the wrong clock's stretch, the last's is not
+    first, last = plain[0]["time"], plain[-1]["time"]
+    assert first[:19] < last[:19]
+    change = {"large": True, "wrong_since": first[:19] + "Z", "old_time": first, "jump_seconds": -3600.0,
+              "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    rows, result = run(clock_corrected=True)
+    assert [{k: v for k, v in r.items() if k not in ops.CORRECTED_COLUMNS} for r in rows] == plain
+    assert cli._when(rows[0]["time"]) - cli._when(rows[0]["time_corrected"]) == 3600 * 10**9
+    assert rows[0]["clock_note"].startswith("time -3600 s (clock change, record 7)")
+    assert rows[-1]["time_corrected"] is None and "clock here is not known" in rows[-1]["clock_note"]
+    table = list(csv.DictReader(io.StringIO("".join(result.renderers["csv"](iter(rows), {})))))
+    assert table[0]["time_corrected"] == rows[0]["time_corrected"] and table[0]["clock_note"] == rows[0]["clock_note"]
+    assert [c for c, _ in result.columns][-2:] == ops.CORRECTED_COLUMNS and "bodyfile" not in result.renderers
+    assert result.summary["clock_corrected"]["corrected"] >= 1
+    for with_it in ("summary", "lifecycles"):
+        with pytest.raises(SystemExit, match="not with --summary or --lifecycles"):
+            run(clock_corrected=True, **{with_it: True})
+        with pytest.raises(ApiError, match="not with summary or lifecycles"):
+            analysis.Analyses._options("journal", {"clock_corrected": True, with_it: True})
+    with pytest.raises(ApiError, match="true or false"):
+        analysis.Analyses._options("journal", {"clock_corrected": 1})
+    assert analysis.Analyses._options("journal", {"clock_corrected": True}).clock_corrected is True
+    with pytest.raises(SystemExit, match="bodyfile"):
+        cli.main(["journal", str(image), "-v", "0", "--clock-corrected", "--format", "bodyfile"])
+    session.close()
+
+
 def test_a_posix_delete_says_where_the_file_was_and_a_record_where_its_file_is(monkeypatch):
     """The MCP server's round r1225: Windows 10 deletes a file by renaming it into $Extend\\$Deleted under a name of
     digits, so its last records named no file an examiner would know, --under its folder lost them, and deleted_as

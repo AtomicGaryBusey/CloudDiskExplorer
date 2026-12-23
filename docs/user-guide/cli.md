@@ -4386,7 +4386,7 @@ side could not read is said first: its messages are missing from the comparison.
 List what shortcut (`.lnk`) files say about their targets.
 
 ```
-cdexp lnk [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp lnk [-v LABEL] [--all] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is a `.lnk` file, or a folder for every `.lnk` under it. With no PATH it reads every `.lnk` in the users'
@@ -4397,6 +4397,12 @@ user's Desktop with its subfolders and network shortcuts (`...\Microsoft\Windows
 volume instead (the Start Menu, program folders and the rest). The summary's `covered` says which was read; with the
 default, `elsewhere` counts the other `.lnk` files on the volume and `elsewhere_by_folder` gives the 20 folders with
 the most (a note names them too), so what was left out is known. The GUI and API take `all: true`.
+
+`--clock-corrected` (NTFS) adds `time_corrected` (`lnk_modified`, corrected) and `clock_note` (the correction of each of
+the three `lnk_*` times) where Windows wrote them on a wrong clock that a large clock change later set right, as `evtx
+--clock-corrected` does. It reads `clock-changes` first. A file copied to the volume can keep a time another computer
+wrote, which the correction does not fit. The `target_*` times are left alone, with no note: another computer can have
+written them.
 
 One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_created`, `lnk_modified` and `lnk_accessed`
 (the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and
@@ -5309,7 +5315,7 @@ in a deleted directory.
 cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]
               [--since TIME] [--until TIME] [--name GLOB ...] [--ref SEGMENT[-SEQUENCE]] [--under PATH]
               [--keep-unresolved] [--exclude PATTERN ...] [--closes-only] [--lifecycles [--lifecycle-reason NAME ...]]
-              [--rules FILE|default] [--summary] DISK
+              [--rules FILE|default] [--summary] [--clock-corrected] DISK
 ```
 
 | Option | Meaning |
@@ -5328,6 +5334,12 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 | `--exclude PATTERN` | Leave out records whose reconstructed path matches (`*` and `?`, any case; repeatable): `--exclude '*/~$*'` drops Office's lock files |
 | `--rules FILE` | Only records that match a rule (format below); `default` uses the built-in set |
 | `--summary` | Totals instead of records: changes by reason, deletions and renames by directory, the busiest minutes for deletion, and rule matches |
+| `--clock-corrected` | Adds `time_corrected` and `clock_note` to each record Windows wrote on a wrong clock that a large clock change later set right, as `evtx --clock-corrected` does (it reads `clock-changes` first); `time` stays as recorded, and `--since` and `--until` go by it. Not with `--summary`, `--lifecycles` or `--format bodyfile`; NTFS only |
+
+The journal's records are in the order they were made, so they can check a correction: on the Africa DFIR 2021 Windows
+10 desktop, the last record before the clock was set back reads 16:19:12.8, corrected 14:19:14.36, and the next one,
+on the right clock, 14:19:14.45. Where the clock ran a stretch twice nothing is corrected, but a record's `usn` against
+the step back shows which time round it is from.
 
 The summary's `listed` and `journal_records` count the records listed and those the journal holds (`N of M records
 listed` in the note).

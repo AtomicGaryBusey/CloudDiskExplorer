@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### lnk and journal: times written on a wrong clock (r1225, 2026-12-23)
+
+- **Added:** `lnk` and `journal` take `--clock-corrected` (API `clock_corrected`), as `evtx`, `prefetch`,
+  `browser-history` and `timeline` do: `time_corrected` beside the recorded time, and `clock_note` with the correction or
+  why there is none. NTFS only. Feature `clock-corrected-journal-lnk`.
+
 ### The page cache of a remote disk, shared by cdexp processes (2026-12-22)
 
 - **Fixed, can affect results:** two cdexp processes (or two opens in one, such as the GUI's) reading one remote

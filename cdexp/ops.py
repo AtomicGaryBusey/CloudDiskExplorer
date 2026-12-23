@@ -115,6 +115,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 
 # -- journal ----------------------------------------------------------------------------------------
 
+CORRECTED_COLUMNS = ["time_corrected", "clock_note"]      # what --clock-corrected adds (clock_corrected)
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
                    "path_before_delete", "path_now"]
