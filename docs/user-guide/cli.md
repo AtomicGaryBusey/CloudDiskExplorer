@@ -2378,7 +2378,10 @@ $FILE_NAME created   2024-03-04T17:44:08.1416823Z
 $FILE_NAME modified  2024-03-04T17:44:08.1416823Z
 $FILE_NAME changed   2024-03-04T17:44:08.1416823Z
 $FILE_NAME accessed  2024-03-04T17:44:08.1416823Z
+zone                 none: local times are not shown; set one with `cdexp zone web01 -v 1 ZONE`
 time pattern         $FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.A = $SI.C = $SI.M
+file type            PDF document
+attributes           0x20 (archive)
 stream :Zone.Identifier  26
 ```
 
