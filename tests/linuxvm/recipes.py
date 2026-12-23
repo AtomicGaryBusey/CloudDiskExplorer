@@ -95,6 +95,7 @@ def ext4_reused(root, remount):
     write(root + "/kept/grows.bin", text("grows", 1024))
     os.symlink("the/target", root + "/kept/link")
     os.mkdir(root + "/kept/folder")
+    write(root + "/kept/folder/x", b"")
     os.symlink(text("long", 200), root + "/kept/long-link")
     later()
     for n in range(1, 8):                                       # its list of blocks no longer fits in the inode
@@ -107,7 +108,7 @@ def ext4_reused(root, remount):
     os.mkdir(root + "/two")                                     # the inode and block of /one
     write(root + "/two/in-two.txt", text("in-two", 3000))
     later()
-    write(root + "/kept/folder/x", b"")                         # its own block logged after the one that names it
+    os.rename(root + "/kept/folder/x", root + "/kept/folder/y") # its own block logged after the one that names it
     later()
     path = root + "/kept/never-logged.txt"                      # an inode used again, made and deleted in one commit
     with open(path, "wb") as f:
@@ -117,7 +118,7 @@ def ext4_reused(root, remount):
     os.unlink(root + "/kept/link")
     os.unlink(root + "/kept/long-link")
     os.unlink(root + "/kept/grows.bin")
-    os.unlink(root + "/kept/folder/x")
+    os.unlink(root + "/kept/folder/y")
     os.rmdir(root + "/kept/folder")
     later()
     fd = os.open(root + "/kept/taker.bin", os.O_CREAT | os.O_WRONLY)    # every free block, "lost"'s too
