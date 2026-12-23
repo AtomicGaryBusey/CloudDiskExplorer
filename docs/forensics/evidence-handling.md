@@ -140,10 +140,10 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 
 | Analysis | Columns | Derived from |
 |---|---|---|
-| `usb` | `device_serial` and `paired_by` (unless the EMDMgmt key names the device), `candidates`, `volume_guid`, `mounted_by`, `drive_letter`, `disk_signature`, `mount_paired_by` | a volume label matched to one Portable Devices entry, or writes within 5 seconds of each other |
+| `usb` | `device_serial` and `paired_by` (unless the EMDMgmt key names the device), `candidates`, `volume_guid`, `mounted_by`, `drive_letter`, `disk_signature`, `mount_paired_by`; `tied_by` with its `device_serial` and `candidates`, unless it begins `recorded` | a volume label matched to one Portable Devices entry, writes within 5 seconds of each other, one disk signature taken as one disk, or elimination |
 | `burns` | every column | staging file names grouped by a 120-second gap, with cdrom events near them |
 | `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
-| `timeline --clock-corrected` | the corrected times (`clock-corrected estimate` in the name) | `wrong_since`, on the inference that each change set the clock right |
+| `timeline --clock-corrected` | the corrected times (`clock-corrected` in the name); a time with only an estimate stays as recorded, the estimate in the name | `wrong_since`, on the inference that each change set the clock right |
 | `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
 | `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
 | `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |
@@ -154,11 +154,13 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `owner` | `mft_record`, `mft_record_is` | the offset in `$MFT` divided by the record size |
 | `tasks` | `hidden`, `xml_changed`, `stored` | no SD value; the stored hash compared (checked on Windows 11 only); DynamicInfo's first time |
 | `explorer`, `shellbags` | `key_written` read as the date of position 0 | the key's last write, which any of its values can cause |
+| `explorer` (`RecentDocs`) | `used_estimate`, `used_not_before`, `used_not_after` | the last writes of the lists an entry is first in, the lists' order, and the last modification of the shortcut it names; `used_basis` says which |
 | `jumplists` | `application` | a table of known AppIDs |
 | `check-disk` | region kinds | the shape of the sectors: "most likely" where the shape alone decides it |
 | analyses that type files | `file_type`, `type_mismatch` | the file's signature compared with its extension |
 | `packages` | install commands run outside the installer (`installs_by_hand`) | apt's command line with no installer progress pipe: typed by hand, or run by a script |
 | `exif` | `edit_signs` ("likely saved again after it was taken", "no GPS time") | DateTime more than 60 s after DateTimeOriginal; a GPS position with no GPS time |
+| `exif` | `copied`, `copied_basis` | a file created later than it was modified, and modified at a whole second within 3 s of the camera's time, or a multiple of 15 minutes from that |
 | `sqlite`, `google-drive` | `deleted` rows | a cell in free space: a deleted row, or an old one an update left |
 | `spotlight` | `deleted`, `renamed` | the store's file ID matched against the live files: deleted, or moved off the volume |
 | `persistence` | `last_used` read as the job's last run | BTM's own last-used time, whose meaning Apple does not document |

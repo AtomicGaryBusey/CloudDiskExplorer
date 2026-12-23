@@ -62,17 +62,19 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
             if start is not None:
                 add(start, base + size - start)
             continue
-        unknown += max(0, size - len(bitmap) * 8)          # a bitmap cut short: taken as in use, and said
+        per = layout.per_bit                    # blocks a bit stands for (more than one with bigalloc)
+        bits = -(-size // per)
+        unknown += max(0, size - len(bitmap) * 8 * per)          # a bitmap cut short: taken as in use, and said
         bit = 0
-        while bit < size:
+        while bit < bits:
             byte = bitmap[bit >> 3] if bit >> 3 < len(bitmap) else 0xFF
-            if bit & 7 == 0 and bit + 8 <= size and byte in (0x00, 0xFF):
+            if bit & 7 == 0 and bit + 8 <= bits and byte in (0x00, 0xFF):
                 if byte == 0:
-                    add(base + bit, 8)
+                    add(base + bit * per, min(8 * per, size - bit * per))
                 bit += 8
                 continue
             if not byte >> (bit & 7) & 1:
-                add(base + bit, 1)
+                add(base + bit * per, min(per, size - bit * per))
             bit += 1
     if unknown:
         notes.append(f"block bitmaps cut short: {unknown} blocks are not searched, as whether they are free is not known")

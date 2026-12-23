@@ -116,6 +116,19 @@ def deleted_inode(raw: bytes, geo: Geometry) -> dict | None:
             **_times(raw, version == 3, bool(flags2 & 0x8))}
 
 
+def parse_extents(text: str, geo: Geometry) -> list[tuple[int, int, int, bool]]:
+    """xfs-log's FILE_BLOCK+COUNT@VOLUME_BYTE list as (file block, file system block number, count, unwritten).
+    ValueError where it is not one."""
+    out = []
+    for part in text.split("; "):
+        place, _, flag = part.partition(" ")
+        first, _, rest = place.partition("+")
+        count, _, at = rest.partition("@")
+        ag, block = divmod(int(at) // geo.block_size, geo.agblocks)
+        out.append((int(first), ag << geo.agblklog | block, int(count), flag == "unwritten"))
+    return out
+
+
 def scan(fs, geo: Geometry, notes: list, log=None):
     """Each deleted inode of the volume: (inode number, deleted_inode(...))."""
     fh = fs.fh
@@ -273,6 +286,8 @@ def _remnant(block: bytes, q: int, region: int, geo: Geometry) -> dict | None:
     if b"\0" in name or b"/" in name:
         return None
     low = struct.unpack_from(">I", block, q + 4)[0]
-    whole = None if q == region else struct.unpack_from(">Q", block, q)[0]
+    # The first 4 bytes are a free region's mark and length where one began here, also one merged since into the region
+    # before it: then only the low 32 bits are left
+    whole = None if q == region or block[q:q + 2] == b"\xff\xff" else struct.unpack_from(">Q", block, q)[0]
     return {"offset": q, "inode": whole, "inode_low32": low, "name": name,
             "ftype": block[q + 9 + namelen] if geo.ftype else None, "size": size}
