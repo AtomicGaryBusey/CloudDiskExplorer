@@ -13,6 +13,7 @@ import re
 import struct
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -384,6 +385,9 @@ def test_files_linux_deleted_from_a_jffs2():
         data = fs.open(deleted[path]).read()
         assert (len(data), hashlib.sha256(data).hexdigest()) == (w["size"], w["sha256"]), path
         assert deleted[path].ino and "read from its" in deleted[path].note, path
+        # its own bytes (the kernel's hash): not said to be a later file's, or unknown
+        row = {"deleted": 1, "kind": "file", "ref": deleted[path].ref, "size": len(data), "ntfs": None}
+        assert files.deleted_clusters(SimpleNamespace(fs_type="jffs2", fs=fs), row) is None, path
     assert deleted["/gone-dir"].kind == "dir"
     assert "the name is inode" in deleted["/etc/reused.txt"].note
     for path, now in (("/etc/link.txt", "/keep/linked.txt"), ("/etc/old-name.txt", "/keep/new-name.txt")):
@@ -536,6 +540,7 @@ def test_a_deleted_file_garbage_collection_partly_erased():
     assert deleted[gone["path"]].note.endswith("the name only") and not deleted[gone["path"]].ino
     entry = deleted[f"/(inode {gone['inode']})"]
     data = fs.open(entry).read()
+    assert fs.in_use_again(entry) == "unknown"              # not whole: bytes the flash has lost
     assert len(data) == gone["size"] and len(fs.data[gone["inode"]]) == want["nodes_left"]
     m = re.search(r"(\d+) of its (\d+) bytes are in no node left .* bytes 0-(\d+)$", entry.note)
     assert m and int(m[1]) == int(m[3]) + 1 and int(m[2]) == gone["size"]

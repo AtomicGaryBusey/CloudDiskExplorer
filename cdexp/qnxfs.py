@@ -364,6 +364,7 @@ class QnxFS:
         self._entries: list[Entry] | None = None
         self._slots: dict[int, list] = {}        # QNX4: a folder's slots that hold a name but are not in use
         self._deleted_from: dict[int, tuple] = {}  # a deleted entry's ref: (the reader to read it with, its inode)
+        self._bitmap: bytes | None = None        # the current snapshot's, once in_use_again has read it
         self._view = False                       # a reader of the earlier QNX6 snapshot (no deleted pass of its own)
 
     def describe(self) -> str:
@@ -690,6 +691,23 @@ class QnxFS:
         if found is None:
             raise QnxError(f"no inode {ref} in the QNX tree")
         return found
+
+    def in_use_again(self, entry: Entry) -> tuple[int, int] | str:
+        """files.deleted_clusters for a deleted file: (its blocks, how many the current snapshot's bitmap has in use),
+        or "unknown" (QNX4: its bitmap is not read)."""
+        from .files import MAX_CLUSTERS_CHECKED
+
+        reader, node = self._deleted_from.get(entry.ref) or (None, None)
+        if reader is None or self.version != 6:
+            return "unknown"
+        runs, base = reader._runs(node), self.fs._blocks_offset
+        total = sum(count for _start, count in runs)
+        if self._bitmap is None:
+            self._bitmap = _qnx6_bitmap(self.fs)
+        if not 0 < total <= MAX_CLUSTERS_CHECKED or total < -(-node.size // self.fs.block_size) or any(
+                start < base or start - base + count > len(self._bitmap) * 8 for start, count in runs):
+            return "unknown"
+        return total, sum(_bits_set(self._bitmap, start - base, count) for start, count in runs)
 
     def open(self, entry: Entry):
         if entry.kind == "dir":

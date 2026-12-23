@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 
 from .names import escape_component, escape_lone_surrogates
 
-TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD = 2, 5, 6, 8
+TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD, TAG_LVID = 2, 5, 6, 8, 9
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_SBD, TAG_EFE = 256, 257, 258, 261, 264, 266
 DESCRIPTOR_NAMES = {1: "the primary volume descriptor", 2: "the anchor volume descriptor pointer",
                     3: "a volume descriptor pointer", 4: "the implementation use volume descriptor",
@@ -54,6 +54,7 @@ MAX_VOLUME_STREAMS = 1 << 20  # named streams listed over the volume: bounds the
 SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xFFFFFFFF) or defective packets
 SYSTEM_AREA = 32768           # the first 16 sectors of 2 KiB: not used by UDF (ECMA-167 2/8.3.1)
 NEARBY_SECTORS = 16           # how far `owner` looks each way for a descriptor beside an unowned sector
+MAX_INTEGRITY = 1024          # logical volume integrity descriptors followed to the last one
 MAX_BITMAP = 64 << 20         # a space bitmap larger than this is not read (a partition of 512 Gi blocks)
 
 
@@ -256,6 +257,7 @@ class UdfFS:
         self.label = _dstring_name(lvd[84:84 + lvd[84 + 127]] if lvd[84 + 127] else b"").strip()
         integrity = struct.unpack_from("<II", lvd, 432)
         self.layout.append((integrity[1] * self.block, integrity[0], "the logical volume integrity sequence"))
+        self._integrity_at = (integrity[1], integrity[0])
         block_size, = struct.unpack_from("<I", lvd, 212)
         if block_size != self.block:
             raise UdfError(f"logical block size {block_size} differs from the sector size {self.block}")
@@ -510,6 +512,51 @@ class UdfFS:
                 except (UdfError, OSError, struct.error) as exc:
                     self._bitmaps[number] = f"its space bitmap is unreadable ({exc})"
         return self._bitmaps[number]
+
+    def _closed(self) -> bool:
+        """Whether the volume was closed as it was last written (3/10.10: the last integrity descriptor's type is 1).
+        One left open, by a disc pulled out, can have a space bitmap older than its files."""
+        at, length = self._integrity_at
+        kind = None
+        for _ in range(MAX_INTEGRITY):
+            if length < self.block:
+                break
+            raw = self._sector(at)
+            if _tag(raw) != TAG_LVID:
+                break
+            kind, following, sector = struct.unpack_from("<III", raw, 28)
+            at, length = (sector, following & 0x3FFFFFFF) if following & 0x3FFFFFFF else (at + 1, length - self.block)
+        else:
+            return False                        # more of them than are followed: the last is not known
+        return kind == 1
+
+    def in_use_again(self, entry: Entry) -> tuple[int, int] | str | None:
+        """files.deleted_clusters for a deleted file: (its blocks, how many the space bitmap has in use now), None
+        for contents in its file entry, or "unknown": no bitmap to tell by (a write-once disc keeps none), a volume
+        not closed, or packets moved by a sparing table."""
+        from .files import MAX_CLUSTERS_CHECKED
+
+        if entry.embedded is not None:
+            return None
+        runs = [(offset // self.block, -(-length // self.block)) for offset, length in entry.runs or ()
+                if offset is not None and length]
+        total = sum(count for _first, count in runs)
+        if not 0 < total <= MAX_CLUSTERS_CHECKED or not self._closed():
+            return "unknown"
+        used = 0
+        for sector, count in runs:
+            for number, first in self.partition_starts.items():
+                block = sector - first
+                if 0 <= block and block + count <= self.partition_lengths.get(number, 0):
+                    break
+            else:
+                return "unknown"
+            bitmap, sparing = self._bitmap(number), self._sparing.get(number)
+            if isinstance(bitmap, str) or block + count > len(bitmap) * 8 or sparing and sparing[1]:
+                return "unknown"
+            bits = int.from_bytes(bitmap[block // 8:(block + count - 1) // 8 + 1], "little") >> block % 8
+            used += count - (bits & (1 << count) - 1).bit_count()       # a set bit is a free block
+        return total, used
 
     def space_at(self, offset: int) -> str:
         """What volume byte `offset` is, when no entry's file entry or data covers it: a volume structure, or a

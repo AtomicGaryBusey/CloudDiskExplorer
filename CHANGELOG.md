@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted files on UDF, QNX6 and JFFS2: blocks in use again (2026-12-23)
+
+- **Added:** how many of a deleted file's blocks are in use again (`X-Cdexp-Recovery`, `clusters` and `clusters_in_use`,
+  the notes of `cat` and the viewer) is given on UDF, from its space bitmap, and on QNX6. It was always `unknown`.
+- **Changed:** a deleted JFFS2 file read whole is no longer said to be perhaps a later file's: each piece read names its
+  file. One with bytes the flash has lost still is `unknown`.
+
 ### journal: `--exclude` finds a deleted file's folder (2026-12-23)
 
 - **Fixed:** `--exclude` leaves out the records of a file Windows 10 or later deleted from the excluded folder (their

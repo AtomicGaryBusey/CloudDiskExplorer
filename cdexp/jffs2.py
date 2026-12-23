@@ -795,6 +795,13 @@ class JFFS2:
             raise Jffs2Error(f"a node gives {len(data)} bytes, not {node.dsize}")
         return data
 
+    def in_use_again(self, entry: Entry) -> str | None:
+        """files.deleted_clusters for a deleted file. None: its contents are its own, as each node read names its
+        inode, and an inode number is not given again; "unknown" where bytes no node has left are read as zeros."""
+        if not entry.ino or self._missing(entry, entry.ino):
+            return "unknown"
+        return None
+
     def open(self, entry: Entry):
         if entry.kind in ("dir", "other") or not entry.ino:
             return io.BytesIO(b"")

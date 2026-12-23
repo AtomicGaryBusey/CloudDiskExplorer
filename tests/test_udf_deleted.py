@@ -3,8 +3,13 @@ another file, is listed by name alone. Reading the entry it points to gave it th
 Leakage rm#3 disc, ten deleted folders all showed the root directory's (docs/research-log.md)."""
 
 import gzip
+import io
+import lzma
 import struct
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from cdexp import cli
 from test_gui import env  # noqa: F401 (fixture)
@@ -83,3 +88,60 @@ def test_a_deleted_name_listed_alone_says_where_its_times_are(env, tmp_path, cap
     out = capsys.readouterr().out
     recovered = next(line for line in out.splitlines() if line.strip().startswith("recovered"))
     assert "deleted, its address cleared: listed by name alone" in recovered and "udf-history" in recovered, out
+
+
+def test_a_deleted_files_blocks_in_use_again_are_counted(tmp_path):
+    """Whether a deleted file's bytes may be a later file's was "unknown" on UDF, though its space bitmap tells."""
+    from cdexp import files
+    from cdexp.udf import UdfFS
+
+    img = bytearray(gzip.decompress((FIXTURES / "optical-udf.img.gz").read_bytes()))
+
+    def said(raw):
+        fs = UdfFS(io.BytesIO(bytes(raw)))
+        entry = next(e for e in fs.entries() if e.path == "/random.bin")
+        row = {"deleted": 1, "kind": "file", "ref": fs.entries().index(entry) + 1, "size": entry.size, "ntfs": None}
+        return fs, entry, files.deleted_clusters(SimpleNamespace(fs_type="udf", fs=fs), row)
+    fs, entry, live = said(img)
+    blocks = [(at // 2048 - 257 + n) for at, size in entry.runs for n in range(-(-size // 2048))]
+    assert len(blocks) > 50 and live == (len(blocks), len(blocks))         # every block of a file in use is in use
+    small = next(e for e in fs.entries() if e.path == "/hello.txt")
+    assert fs.in_use_again(small) is None                                  # kept in its file entry
+    gone = bytearray(img)
+    gone[_fid(img, b"random.bin") + 18] |= CHAR_DELETED
+    length, at = fs._bitmap_at[0]
+    bits = (257 + at) * 2048 + 24
+    for block in blocks[3:]:                                               # freed, but for three given to another file
+        gone[bits + block // 8] |= 1 << block % 8
+    _, entry, answer = said(gone)
+    assert entry.deleted and answer == (len(blocks), 3)
+    # left open as it was last written: the bitmap may be older than the files
+    start, size = fs._integrity_at
+    last = max(n for n in range(start, start + size // 2048) if struct.unpack_from("<H", gone, n * 2048)[0] == 9)
+    still_open = bytearray(gone)
+    struct.pack_into("<I", still_open, last * 2048 + 28, 0)
+    assert said(still_open)[2] == "unknown"
+    # no bitmap that can be read
+    broken = bytearray(gone)
+    broken[bits - 24:bits - 22] = b"\0\0"
+    assert said(broken)[2] == "unknown"
+
+
+@pytest.mark.parametrize("name", ["udf-streams-win11-201", "udf-streams-win11-250"])
+def test_windows_marks_every_live_files_blocks_in_use(name, tmp_path):
+    from cdexp.blob import LocalDisk
+    from cdexp.disk import volumes
+
+    path = tmp_path / f"{name}.vhd"
+    path.write_bytes(lzma.decompress((FIXTURES / f"{name}.vhd.xz").read_bytes()))
+    fs = next(v.fs for v in volumes(LocalDisk(str(path))) if v.fs_type == "udf")
+    counted = [fs.in_use_again(e) for e in fs.entries() if e.kind == "file" and e.runs and not e.deleted]
+    assert counted and all(c[0] == c[1] > 0 for c in counted), counted
+
+
+def test_a_disc_with_moved_packets_or_no_bitmap_is_unknown():
+    from cdexp.udf import UdfFS
+
+    for name in ("optical-sparable.img", "optical-mac.iso"):
+        fs = UdfFS(io.BytesIO(gzip.decompress((FIXTURES / f"{name}.gz").read_bytes())))
+        assert {fs.in_use_again(e) for e in fs.entries() if e.kind == "file" and e.runs} == {"unknown"}, name

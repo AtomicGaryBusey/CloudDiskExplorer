@@ -347,7 +347,8 @@ text) had these already. Left:
   (`X-Cdexp-Recovery`).
 - [x] The same in the export manifest: done 2026-12-23.
 - [x] The same in `cdexp cat`, the GUI's viewer and Properties: done 2026-12-23.
-- [ ] The same numbers for ext, XFS and other file systems (`unknown` now).
+- [x] The same numbers on other file systems: UDF, QNX6 and JFFS2 done 2026-12-23. ext and XFS list no deleted file in
+  the tree (`ext-deleted` has `held_now_by`). `unknown` left: QNX4.
 - [ ] USB and mail: noise categories for Internet Explorer's cache and Windows' own upkeep; whether a sent message had
   MIME parts removed or never had any.
 - [ ] FAT and UDF: fat-orphans lists directory-shaped clusters that fit no known geometry; an end-of-file check for each

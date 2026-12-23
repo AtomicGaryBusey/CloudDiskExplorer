@@ -7,10 +7,11 @@ import io
 import struct
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, files
 from cdexp.disk import volumes
 from cdexp.qnxfs import QnxError, QnxFS, is_qnxfs
 
@@ -322,6 +323,8 @@ def test_files_only_in_the_earlier_qnx6_snapshot_are_listed_as_deleted(name):
         assert e.ref >= DELETED_REF and fs.open(fs.entry(e.ref)).read() == body, path
         assert e.note.startswith("in the earlier snapshot (superblock serial 2), not in the current one (3): deleted")
         assert "block(s) are free in the current snapshot" in e.note
+        blocks, again = fs.in_use_again(e)
+        assert again == 0 and blocks == -(-len(body) // fs.fs.block_size), path
     assert got[("/directory", True)].kind == "dir" and got[("/dir", True)].link == "directory"
     # an earlier snapshot whose checksum fails is not read
     struct.pack_into(endian + "I", data, second + 4, 0)
@@ -365,6 +368,12 @@ def test_a_qnx6_inode_marked_deleted_that_no_name_reaches(name):
     e = next(e for e in fs.entries() if e.deleted)
     assert e.path == f"/(inode {inum})" and fs.open(fs.entry(e.ref)).read() == FILES["/file.txt"]
     assert "status is deleted (QNX6_FILE_DELETED)" in e.note and "in use in the current snapshot" in e.note
+    blocks, again = fs.in_use_again(fs.entry(e.ref))
+    assert blocks == again > 0                                          # nothing freed them
+    row = {"deleted": 1, "kind": "file", "ref": e.ref, "size": e.size, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) == (blocks, again)
+    fs._bitmap = b""                                                    # blocks past its end are not counted as free
+    assert fs.in_use_again(e) == "unknown"
 
 
 def _qnx4_slot(data: bytes, wanted: bytes) -> int:
@@ -387,6 +396,7 @@ def test_qnx4_entries_not_in_use_that_keep_their_names():
     assert ("/file.txt", False) not in got and ("/directory", False) not in got
     gone = got[("/file.txt", True)]
     assert fs.open(fs.entry(gone.ref)).read() == FILES["/file.txt"] and "status 0x00" in gone.note
+    assert fs.in_use_again(gone) == "unknown"                           # its bitmap is not read
     assert got[("/directory", True)].kind == "dir"
     inner = got[("/directory/another.txt", True)]
     assert fs.open(inner).read() == FILES["/directory/another.txt"] and "in a deleted folder" in inner.note

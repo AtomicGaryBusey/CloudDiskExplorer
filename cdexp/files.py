@@ -543,7 +543,7 @@ def target_shown(path: str, stream: str) -> str:
     return path + (stream if stream in EXTRA_TARGETS else f":{stream}" if stream else "")
 
 
-MAX_CLUSTERS_CHECKED = 1 << 24    # clusters of a deleted file looked up in $Bitmap at most
+MAX_CLUSTERS_CHECKED = 1 << 24    # clusters of a deleted file looked up in $Bitmap at most (UDF's and QNX6's too)
 
 
 def ntfs_clusters_in_use(fs, record) -> dict | None:
@@ -614,6 +614,8 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
             contents = (state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}).get("contents")
             if contents == fatdeleted.READABLE:
                 return -(-entry["size"] // volume.fs.cluster_size), 0
+        if volume.fs_type in ("udf", "qnx", "jffs2") and not stream:
+            return volume.fs.in_use_again(volume.fs.entry(entry["ref"]))
     except Exception:
         pass
     return RECOVERY_UNKNOWN
