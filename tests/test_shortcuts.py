@@ -606,6 +606,9 @@ def test_a_compound_files_lost_streams_are_said():
     problems = []
     assert shortcuts.read_automatic(good[:1024] + bytes(512) + good[1536:], problems) == (None, [])
     assert "OLE root entry is damaged" in problems[0]
+    problems = []                                                 # the first stream's entry alone, and so its siblings
+    assert shortcuts.read_automatic(good[:1152] + bytes(128) + good[1280:], problems) == (None, [])
+    assert problems[0].startswith("OLE directory entry 1 is damaged (type 0,")
     cut = bytearray(good)
     struct.pack_into("<I", cut, 512 + 4 * 2, END)                 # stream 1's first sector (2) is its last
     problems = []
@@ -963,7 +966,9 @@ def test_an_installed_app_is_named_by_its_appusermodelid():
     """SHGetNameFromIDList's parsing name for the item; it was <UNKNOWN0 0x53f>, in target_path too."""
     applications = root_item(uuid.UUID("4234d49b-0245-4df3-b780-3893943456e1"))
     app = "Example.App_8wekyb3d8bbwe!App"
-    for store, name in ((_store(shellitems.FMTID_APP_USER_MODEL, 5, app), app), (b"", "<APPLICATION>")):
+    # System.AppUserModel.ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
+    fmtid = uuid.UUID("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3").bytes_le
+    for store, name in ((_store(fmtid, 5, app), app), (b"", "<APPLICATION>")):
         data = b"\0\0" + struct.pack("<H4sH", len(store) + 8, b"APPS", len(store)) + bytes(8) + store + bytes(4)
         link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(applications + _item(data)) + 2) + applications
                                              + _item(data) + b"\0\0", 0x1 | 0x80))

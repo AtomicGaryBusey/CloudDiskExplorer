@@ -558,6 +558,9 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
         if entry.is_storage:
             stack.append(entry.entry._sidChild)
         if not entry.is_stream:
+            if not entry.is_storage:
+                problems.append(f"OLE directory entry {sid} is damaged (type {int(entry.entry._mse)}, neither a stream nor "
+                                f"a folder of them): a stream, and those after it, may be missing")
             continue
         if entry.size > len(data):
             problems.append(f"stream {entry.name!r}: its size ({entry.size}) is larger than the file; not read")
