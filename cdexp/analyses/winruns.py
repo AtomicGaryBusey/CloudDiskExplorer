@@ -522,7 +522,7 @@ def run_ps_history(session, opts, log) -> Result:
             "times ran no program Prefetch has (a cmdlet, an alias, a program that never started, or Prefetch off)")
         if prefetch_note:
             result.notes.append(prefetch_note)
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     from ..shortcuts import user_of as shortcuts_user

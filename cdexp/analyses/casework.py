@@ -929,7 +929,7 @@ def run_hashset(session, opts, log) -> Result:
     max_size = getattr(opts, "max_size", None)
     found, missing = _ops._artifact_files(session, opts, _re.compile(r".*"), lambda name: True)
     if missing:
-        raise SystemExit("not found: " + ", ".join(_cli._printable(p) for p in missing))
+        raise SystemExit("; ".join(_ops.not_read_paths(session, missing)))
     deleted = bool(getattr(opts, "deleted", False))
     entries = [row for (_, gone), row in found.items() if deleted or not gone]
     total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)

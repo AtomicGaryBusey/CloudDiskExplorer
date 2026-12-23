@@ -536,6 +536,9 @@ def run_text_logs(session, opts, log) -> Result:
                 missing.append(path)
                 continue
             entry = entries[0]
+            if entry["kind"] not in ("dir", "file") or entry["kind"] == "file" and entry["deleted"]:
+                missing.append(path)
+                continue
             rows_in = index.walk(entry["path"]) if entry["kind"] == "dir" else [entry]
             for row in rows_in:
                 if row["kind"] == "file" and not row["deleted"] and (entry["kind"] == "file" or
@@ -872,7 +875,7 @@ def run_text_logs(session, opts, log) -> Result:
             result.notes.append(f"mIRC logs: the first {_ops.MAX_MIRC_LOGS} found were read and the rest were not: give a "
                                 f"mIRC/logs folder as PATH to read its logs")
         result.notes.extend(sorted(notes_set))
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     if wanted is not None and (getattr(opts, "collapse", False) or getattr(opts, "group", False)):
@@ -1226,6 +1229,8 @@ def run_logins(session, opts, log) -> Result:
             elif entry["kind"] == "file":
                 name = entry["name"][:-3] if entry["name"].lower().endswith(".gz") else entry["name"]
                 found.setdefault(entry["path"], (entry, linuxlogs.kind_of(name) or "utmp"))
+            else:
+                missing.append(path)
     else:
         for folder in LOGIN_FOLDERS:
             for row in index.children(folder, include_deleted=False):
@@ -1359,7 +1364,7 @@ def run_logins(session, opts, log) -> Result:
                             f"sshd's are LOGIN_PROCESS, login's USER_PROCESS); lastlog's record number is the uid, and its user the name "
                             f"/etc/passwd gives that uid now; for utmp, wtmp and btmp records, which hold no uid, uid "
                             f"is the one /etc/passwd gives the user name now")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):

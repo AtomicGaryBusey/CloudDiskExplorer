@@ -275,7 +275,7 @@ def run_lnk(session, opts, log) -> Result:
                             f"VolumeID), as Windows saw it when it wrote the shortcut: a USB drive that does not "
                             f"report itself as removable is \"fixed\"; "
                             f"usb lists the volume serials and labels Windows recorded (EMDMgmt), to match them against")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     if not corrected:
@@ -355,7 +355,7 @@ def run_jumplists(session, opts, log) -> Result:
         result.notes.append(f"{len(found)} jump list file(s); times are UTC; mru_position is the entry's place in "
                             f"DestList (0 first); access_count is recorded from DestList version 2 (Windows 10) on; "
                             f"application is from a short table of common AppIDs")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     return _simple_result("jumplists", JUMPLIST_COLUMNS, rows)
@@ -417,7 +417,7 @@ def run_shellbags(session, opts, log) -> Result:
                             f"seconds. On a FAT or exFAT volume, which records its writer's local clock, Windows "
                             f"converted that to UTC by the machine's zone when it read it. A modified time before the "
                             f"created time is a copy's: a copy keeps the modified time and gets a new created time")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)

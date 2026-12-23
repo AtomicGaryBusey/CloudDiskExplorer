@@ -751,7 +751,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                                 f"\"folder\", not hashed; contents_type_mismatch says when the original name's "
                                 f"extension does not fit what the contents are")
         result.notes.extend(f"not read: {p}" for p in problems)
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(journal_notes)
 
     def as_csv(rows, _summary):

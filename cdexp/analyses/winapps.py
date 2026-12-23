@@ -95,6 +95,8 @@ def run_search_index(session, opts, log) -> Result:
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+        else:
+            missing.append(path)
     if not opts.path and found:
         missing = []                # one of the two is expected: Windows.edb to Windows 10, Windows.db on 11
     stores = {s.lower() for s in getattr(opts, "stores", None) or []}
@@ -193,7 +195,7 @@ def run_search_index(session, opts, log) -> Result:
                             f"the index keeps items deleted from the volume or a mail store until it is updated; "
                             f"store says where an item is from (file, mapi15 for Outlook, iehistory, StickyNotes, csc "
                             f"for offline files)")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(notes)
 
     return _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
@@ -287,6 +289,8 @@ def run_srum(session, opts, log) -> Result:
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+        else:
+            missing.append(path)
     wanted = [t for t in srum.TABLES if t in (getattr(opts, "tables", None) or srum.TABLES)]
     log(f"reading {len(found)} SRUM database(s)")
     notes: list = []
@@ -316,7 +320,7 @@ def run_srum(session, opts, log) -> Result:
                             "SRUM's ID table has no name for it; a user is a SID (cdexp accounts names local ones); "
                             "profile_id is a Wi-Fi profile's number (0: none); the connectivity table's app and user "
                             "are not a program's")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(notes)
 
     return _simple_result("srum", SRUM_COLUMNS, rows)
@@ -563,7 +567,7 @@ def run_google_drive(session, opts, log) -> Result:
                             f"doc_id is the item's ID in its drive.google.com link"
                             + ("; ino is the NTFS file reference: mft_entry and mft_sequence, and file_now says "
                                "whether that MFT record holds the file now" if ntfs else ""))
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
         drivefs = [r["path"] for r in session.index.db.execute(
             "SELECT path FROM entries WHERE kind = 'dir' AND name = 'DriveFS' COLLATE NOCASE ORDER BY deleted, path "
@@ -604,7 +608,7 @@ def run_sticky_notes(session, opts, log) -> Result:
                             f"storage's, id_time the note ID's own (a version 1 UUID: when Sticky Notes made the ID); "
                             f"source storage is a live note; Metafile is a deleted note's ID, free space the text "
                             f"of a deleted note or an older copy of a live one")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     return _simple_result("sticky-notes", STICKY_COLUMNS, rows)

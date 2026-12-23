@@ -107,7 +107,7 @@ def run_explorer(session, opts, log) -> Result:
                             f"0 is each list's most recent, and key_written (UTC) is the key's last write: probably "
                             f"when it was added or moved to the front; target is the shell items' path where a value holds them; opened (UTC) is when Office "
                             f"last opened the item, as its File MRU or Place MRU value records it")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     return _simple_result("explorer", EXPLORER_COLUMNS, rows)

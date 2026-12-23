@@ -44,6 +44,8 @@ def run_prefetch(session, opts, log) -> Result:
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+        else:
+            missing.append(path)
     wanted = [n.lower() for n in getattr(opts, "names", None) or []]
     skipped = 0
     if wanted:          # by the executable's name in the file's (NAME.EXE-HASH.pf): nothing else is read
@@ -110,7 +112,7 @@ def run_prefetch(session, opts, log) -> Result:
                 f"when it is last run (as a rule: copying or restoring the file changes them). Run counts and "
                 f"the last run are read with --run-counts (API run_counts); all run times and loaded files with "
                 f"--name (API name), without --list")
-            result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+            result.notes.extend(_ops.not_read_paths(session, missing))
         return _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed)
     log(f"reading {len(found)} prefetch file(s)")
     problems = []
@@ -249,7 +251,7 @@ def run_prefetch(session, opts, log) -> Result:
         if wanted:
             result.notes.append(f"only executables named {', '.join(cli._printable(n) for n in wanted)} (by the "
                                 f"prefetch file's name, before reading it): {skipped} other file(s) not read")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):

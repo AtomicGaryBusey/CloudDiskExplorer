@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A path given to an analysis that is a symbolic link (2026-12-23)
+
+- **Fixed:** the analyses that take PATHs (`lnk`, `jumplists`, `shellbags`, `mail`, `ps-history`, `doc-meta`, `exif`,
+  `recycle-bin`, `sticky-notes`, `google-drive`, `explorer`, `evtx`, `pcap`, `browser-history`, `prefetch`, `srum`,
+  `search-index`, `text-logs`, `logins`) passed by one that is itself a symbolic link, a device or a socket with no word.
+  A note names it now, with where the link leads; it is still not followed. `text-logs` says so of a deleted file too.
+  `hashset` ends with that message, as it does for a path not found.
+
 ### lnk and journal: times written on a wrong clock (r1225, 2026-12-23)
 
 - **Added:** `lnk` and `journal` take `--clock-corrected` (API `clock_corrected`), as `evtx`, `prefetch`,

@@ -153,7 +153,7 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
     result.summary["written_out_of_order"] = backwards
     if default and found:
         missing = []
-    result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+    result.notes.extend(_ops.not_read_paths(session, missing))
 
     def as_csv(rows, _summary):
         yield _csv_line(EVTX_RANGE_COLUMNS)
@@ -189,6 +189,8 @@ def run_evtx(session, opts, log) -> Result:
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+        else:
+            missing.append(path)
     if getattr(opts, "ranges", False):
         if getattr(opts, "clock_corrected", False):
             raise SystemExit("--ranges gives one row per log, from its headers: it takes no --clock-corrected")
@@ -342,7 +344,7 @@ def run_evtx(session, opts, log) -> Result:
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")
         if default and found:      # one of the two places is expected to be missing: XP has no winevt, 10 no .evt
             missing.clear()
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):
@@ -389,6 +391,8 @@ def run_pcap(session, opts, log) -> Result:
                 add(row)
         elif entries[0]["kind"] == "file":
             found.setdefault(entries[0]["path"], entries[0])
+        else:
+            missing.append(path)
     sniffed = []
     if not opts.path:
         clause = " OR ".join("lower(name) LIKE ?" for _ in PCAP_SUFFIXES)
@@ -715,7 +719,7 @@ def run_pcap(session, opts, log) -> Result:
         if any(sniffed):
             result.notes.append("found by their contents, with no extension: " + ", ".join(
                 cli._printable(p) for p in sniffed if p))
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):
@@ -868,6 +872,8 @@ def run_browser_history(session, opts, log) -> Result:
                         found.setdefault(row["path"], row)
             elif entry["kind"] == "file":
                 found.setdefault(entry["path"], entry)
+            else:
+                missing.append(path)
     else:
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
                                     "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat')"):
@@ -1156,7 +1162,7 @@ def run_browser_history(session, opts, log) -> Result:
         if other_index:
             result.notes.append(f"{other_index} other index.dat file(s) not read: Internet Explorer's cache "
                                 f"(Content.IE5), cookies and the like, which are not history")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
     columns = BROWSER_COLUMNS

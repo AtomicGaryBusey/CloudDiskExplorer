@@ -53,6 +53,7 @@ def run_exif(session, opts, log) -> Result:
             found.setdefault((entry["path"], entry["deleted"], entry["ref"]), entry)
             continue
         if entry["kind"] != "dir":
+            missing.append(path)
             continue
         for row in index.walk(entry["path"]):
             walked += 1
@@ -144,7 +145,7 @@ def run_exif(session, opts, log) -> Result:
             result.notes.append(f"only {exif.MAX_EXIF_TYPE_CHECKS} files without an image extension were read for "
                                 f"their type; the rest were taken by extension only")
         result.notes.extend(capped)
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
 
     def as_csv(rows, _summary):
         yield _csv_line(EXIF_COLUMNS)
@@ -423,7 +424,7 @@ def run_doc_meta(session, opts, log) -> Result:
                             f"most, cut at a word and ended with \u2026 where the text goes on: preview (--preview) "
                             f"asks for up to {docmeta.MAX_PREVIEW} characters, a PDF's pages and a Word document's "
                             f"body read that far")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
 
     return _simple_result("doc-meta", DOC_META_COLUMNS, rows)
 

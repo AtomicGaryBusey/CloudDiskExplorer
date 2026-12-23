@@ -519,7 +519,7 @@ def run_mail(session, opts, log) -> Result:
                             f"else the message's own sender and recipients (sent and draft mail have no headers); "
                             f"orphan items are messages libpff found outside every folder (deleted), or messages "
                             f"an mbox file marks deleted (Thunderbird's X-Mozilla-Status) but still holds")
-        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(_ops.not_read_paths(session, missing))
         if empty:
             result.notes.append(f"{len(empty)} mail store(s) read that hold no message: "
                                 + ", ".join(cli._printable(p) for p in empty[:50])

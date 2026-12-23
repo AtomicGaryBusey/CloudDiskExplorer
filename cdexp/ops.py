@@ -645,7 +645,30 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
                     found.setdefault((row["path"], row["deleted"]), row)
         elif entry["kind"] == "file":
             found.setdefault((entry["path"], entry["deleted"]), entry)
+        else:
+            missing.append(path)
     return found, missing
+
+
+def not_read_paths(session, missing: list) -> list[str]:
+    """A note for each path given that gave nothing to read: not on the volume, or a symbolic link (or a device, a
+    socket), which is not followed. Such a path was passed by with no word, and the other paths' rows hid it (the MCP
+    server's session, 2026-12-23)."""
+    notes = []
+    for path in missing:
+        found = session.index.lookup_all(path, case_insensitive=session.case_insensitive)
+        shown = cli._printable(path)
+        if not found:
+            notes.append(f"not found: {shown}")
+        elif found[0]["kind"] == "symlink":
+            link = found[0]["link"]
+            notes.append(f"not read: {shown} is a symbolic link" + (f" to {cli._printable(link)}" if link else "")
+                         + ", which is not followed: give the path it leads to")
+        elif found[0]["kind"] == "file":
+            notes.append(f"not read: {shown} is a deleted file: only live ones are read here")
+        else:
+            notes.append(f"not read: {shown} is neither a file nor a folder")
+    return notes
 
 
 FORTE_COLUMNS = ["folder", "kind", "group", "subscribed", "store", "articles", "name", "address", "server",
