@@ -344,3 +344,45 @@ def test_a_replay_says_when_windows_would_do_otherwise():
     assert any("no log applied here completes it" in n for n in report.notes)
     _, report = registry.open_hive(dirty, [_logged(5, primary)])
     assert any("Windows itself does apply such entries" in n for n in report.notes)
+
+
+def _with_cells(raw: bytes, *cells: bytes) -> tuple[bytearray, list[int]]:
+    """(a hive with one more bin for each of these cells, each cell's offset)."""
+    raw, offsets = bytearray(raw), []
+    for data in cells:
+        start, size = len(raw) - 4096, -(-(len(data) + 36) // 4096) * 4096
+        raw += struct.pack("<4sII20x", b"hbin", start, size) + struct.pack("<i", 32 - size) + data.ljust(size - 36, b"\0")
+        offsets.append(start + 32)
+    struct.pack_into("<I", raw, 40, len(raw) - 4096)
+    return raw, offsets
+
+
+def test_a_crafted_list_costs_no_more_than_the_hive_is_large():
+    """A list of lists names 65,535 x 65,535 cells in half a megabyte. Each that could not be read was skipped and never
+    counted, so opening the key ran for hours and kept a reason for each (this branch's review)."""
+    raw = _family()
+    root = raw.index(b"nk")
+    alpha, = struct.unpack_from("<I", raw, raw.index(b"li\3\0") + 4)
+    for entry in (8, alpha):                    # no cell, and a key named again and again
+        leaf = b"li" + struct.pack("<H", 400) + struct.pack("<I", entry) * 400
+        made, (at,) = _with_cells(raw, leaf)
+        made, (top,) = _with_cells(made, b"ri" + struct.pack("<H", 400) + struct.pack("<I", at) * 400)
+        struct.pack_into("<I", made, root + 28, top)
+        hive, _ = registry.open_hive(bytes(made))
+        read, cell = [], hive.cell
+        hive.cell = lambda offset: read.append(offset) or cell(offset)
+        found = registry.key_json(hive, "")
+        assert len(read) <= len(made) // 80 and any("more subkeys than the hive has room for" in n for n in found["notes"])
+    made, (at,) = _with_cells(raw, struct.pack("<I", 8) * 3000)
+    struct.pack_into("<II", made, root + 36, 3000, at)
+    hive, _ = registry.open_hive(bytes(made))
+    notes = registry.key_json(hive, "")["notes"]
+    assert any("its list names 3000 values, more than" in n for n in notes)
+    # each cut name is one note: they are not kept without end
+    record = struct.pack("<2sHIIIHH", b"vk", 60000, 0x80000004, 7, 4, 1, 0)
+    made, offsets = _with_cells(raw, *[record + b"%d" % i for i in range(150)])
+    made, (at,) = _with_cells(made, struct.pack("<150I", *offsets))
+    struct.pack_into("<II", made, root + 36, 150, at)
+    hive, _ = registry.open_hive(bytes(made))
+    found = registry.key_json(hive, "")
+    assert len(found["values"]) == 150 and len(found["notes"]) == 101 and "more of it is damaged" in found["notes"][-1]

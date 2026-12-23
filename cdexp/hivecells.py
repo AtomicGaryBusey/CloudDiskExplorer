@@ -29,6 +29,10 @@ from .names import decode_utf16
 BIG_SEGMENT = 16344                 # bytes of a big value in each of its segments
 NUMBERS = {4: ("<I", 4), 5: (">I", 4), 11: ("<Q", 8)}       # REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_QWORD
 MAX_REASONS = 3                     # reasons given in one note
+MAX_PROBLEMS = 100                  # notes kept of one key
+MAX_UNREAD = 100_000                # records of one key that cannot be read before the rest of its list is left
+KEY_CELL, VALUE_CELL = 80, 24       # the least bytes of a key's cell and of a value's: a hive has room for no more
+RECORD = 76 + 65535                 # the most bytes of a key's record, its name with it (a value's is shorter)
 
 
 def _reason(exc: Exception) -> str:
@@ -39,6 +43,21 @@ def _reason(exc: Exception) -> str:
 
 def _name(blob: bytes, eight_bit: bool) -> str:
     return blob.decode("latin-1") if eight_bit else decode_utf16(blob[:len(blob) // 2 * 2])
+
+
+class _Unread:
+    """Records that could not be read: how many, and the first reasons."""
+
+    def __init__(self):
+        self.count, self.reasons = 0, []
+
+    def add(self, exc: Exception) -> None:
+        self.count += 1
+        if len(self.reasons) < MAX_REASONS:
+            self.reasons.append(_reason(exc))
+
+    def text(self, what: str) -> str:
+        return f"{self.count} of its {what} cannot be read ({'; '.join(self.reasons)})"
 
 
 def _terminator(data: bytes) -> int:
@@ -104,11 +123,12 @@ class KeyValue(regf.KeyValue):
         if not size:
             return b""
         if not self.is_big_value:
-            allocated, data = self.hive._cell_data(self.cell.Data)
+            allocated, length = self.hive._cell_at(self.cell.Data)
+            data = self.hive.fh.read(min(length, size))
             self.doubt = ("its data's cell has a size no cell has: damaged, or no cell at all"
-                          if (len(data) + 4) % 8 else
+                          if (length + 4) % 8 else
                           None if allocated else "its data is in a cell marked free, so it may be another's")
-            return data[:size]
+            return data
         record = self.hive.cell_data(self.cell.Data)
         if record[:2] != b"db" or len(record) < 8:
             raise regf.Error("its big-data record is damaged")
@@ -118,7 +138,7 @@ class KeyValue(regf.KeyValue):
             if held >= size:
                 break
             try:
-                part = self.hive.cell_data(segment)[:BIG_SEGMENT]
+                part = self.hive._cell_data(segment, BIG_SEGMENT)[1]
             except Exception:
                 break                       # what follows a lost segment has no known place: the data ends here
             parts.append(part)
@@ -175,16 +195,21 @@ class _Subkeys:
                 yield entry
 
     def __iter__(self):
-        key, lost, listed, unread, free, strays, unsorted, last = self.key, [], 0, [], 0, 0, 0, b""
+        key, lost, unread, listed, free, strays, unsorted, last = self.key, [], _Unread(), 0, 0, 0, 0, b""
+        room = self.hive.length // KEY_CELL
         try:
             for offset in self._entries(key.cell.SubKeyLists[regf.STABLE], lost):
+                if listed >= room or unread.count >= MAX_UNREAD:      # crafted: lists naming the same cells again and again
+                    lost.append(f"its lists name more subkeys than {'the hive has room for' if listed >= room else 'can be read'}"
+                                f": those after the first {listed} are not looked at")
+                    break
                 listed += 1
                 try:
                     sub = self.hive.cell(offset)
                     if not isinstance(sub, KeyNode):
                         raise regf.Error(f"no key at {offset:#x}")
                 except Exception as exc:
-                    unread.append(_reason(exc))
+                    unread.add(exc)
                     continue
                 free += not sub.allocated
                 strays += sub.cell.Parent != key.offset
@@ -193,11 +218,12 @@ class _Subkeys:
                 else:
                     last = sub.order
                 yield sub
-            if listed != self.count:
-                lost.append(f"its record counts {self.count} subkeys, its list names {listed}")
+            else:
+                if listed != self.count:
+                    lost.append(f"its record counts {self.count} subkeys, its list names {listed}")
         finally:                            # also when the caller stops early
-            if unread:
-                lost.append(f"{len(unread)} of its subkeys cannot be read ({'; '.join(unread[:MAX_REASONS])})")
+            if unread.count:
+                lost.append(unread.text("subkeys"))
             if free:
                 lost.append(f"{free} of its subkeys are in cells marked free")
             if strays:
@@ -231,6 +257,8 @@ class KeyNode(regf.KeyNode):
 
     def lost(self, text: str) -> None:
         """Something of this key that cannot be read: kept on it, and among the hive's notes."""
+        if text not in self.problems and len(self.problems) >= MAX_PROBLEMS:
+            text = f"more of it is damaged than these {MAX_PROBLEMS} notes say"
         if text not in self.problems:
             self.problems[text] = None
             registry._note(self, None, f"key {self.name!r}: {text}")
@@ -262,22 +290,26 @@ class KeyNode(regf.KeyNode):
         room = len(data) // 4
         if count > room:
             self.lost(f"its record counts {count} values, its list has room for {room}")
-        unread, free = [], 0
+        unread, free, listed = _Unread(), 0, min(count, room)
         try:
-            for (offset,) in struct.iter_unpack("<I", data[:4 * min(count, room)]):
+            for i, (offset,) in enumerate(struct.iter_unpack("<I", data[:4 * listed])):
+                if i >= self.hive.length // VALUE_CELL or unread.count >= MAX_UNREAD:       # crafted, as in _Subkeys
+                    self.lost(f"its list names {listed} values, more than the hive has room for or than can be read: "
+                              f"those after the first {i} are not looked at")
+                    break
                 try:
-                    allocated, record = self.hive._cell_data(offset)
+                    allocated, record = self.hive._cell_data(offset, RECORD)
                     value = KeyValue(self.hive, record)
                 except Exception as exc:
-                    unread.append(_reason(exc))
+                    unread.add(exc)
                     continue
                 free += not allocated
                 if value.cut_name:
-                    self.lost(f"the name of its value {value.name!r} is cut short")
+                    self.lost(f"the name of its value {value.name[:100]!r} is cut short")
                 yield value
         finally:
-            if unread:
-                self.lost(f"{len(unread)} of its values cannot be read ({'; '.join(unread[:MAX_REASONS])})")
+            if unread.count:
+                self.lost(unread.text("values"))
             if free:
                 self.lost(f"{free} of its values are in cells marked free")
 
@@ -290,7 +322,8 @@ class Hive(regf.RegistryHive):
         if not isinstance(self._root, KeyNode):
             raise regf.Error("its root cell is not a key")
 
-    def _cell_data(self, offset: int) -> tuple[bool, bytes]:
+    def _cell_at(self, offset: int) -> tuple[bool, int]:
+        """(whether the cell at `offset` is allocated, the length of its data), with `fh` where its data starts."""
         at = self._hbin_offset + offset
         if offset < 0 or at + 4 > self.length:
             raise regf.Error(f"cell {offset:#x} is outside the hive")
@@ -302,10 +335,15 @@ class Hive(regf.RegistryHive):
         size = int.from_bytes(self.fh.read(4), "little", signed=True)
         if abs(size) < 8:
             raise regf.Error(f"cell {offset:#x} has a bad size, {size}")
-        return size < 0, self.fh.read(min(abs(size), end - at) - 4)       # a cell never runs past its bin
+        return size < 0, min(abs(size), end - at) - 4       # a cell never runs past its bin
+
+    def _cell_data(self, offset: int, most: int = registry.MAX_HIVE) -> tuple[bool, bytes]:
+        """(whether a cell is allocated, its data: at most `most` bytes, as a crafted one can be the whole hive)."""
+        allocated, length = self._cell_at(offset)
+        return allocated, self.fh.read(min(length, most))
 
     def cell(self, offset: int):
-        allocated, data = self._cell_data(offset)
+        allocated, data = self._cell_data(offset, RECORD)
         if data[:2] != KeyNode.__signature__:
             if data[:2] not in regf._CELL_CLASSES:
                 raise regf.Error(f"no record at {offset:#x}")
