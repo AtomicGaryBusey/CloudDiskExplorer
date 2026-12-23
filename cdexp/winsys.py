@@ -806,7 +806,7 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
                     None)
         finding = {"system": "file-transfer", "client": "FileZilla", "artifact": folder, "location": None,
                    "user": parts[home + 1] if home is not None and home + 1 < len(parts) else None,
-                   "servers": [], "tabs": [], "notes": []}
+                   "servers": [], "tabs": [], "queue": None, "notes": []}
         for name, source in (("recentservers.xml", "recent"), ("sitemanager.xml", "saved")):
             row = rows.get(name)
             if row is None:
@@ -819,6 +819,18 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
         if row is not None:
             try:
                 finding["tabs"] = filezilla.last_tabs(timezone._read(volume, disk, row, filezilla.MAX_XML))
+            except Exception as exc:
+                finding["notes"].append(f"{row['path']}: not read: {str(exc)[:200]}")
+        row = rows.get(filezilla.QUEUE)
+        if row is None:
+            finding["notes"].append(f"no {filezilla.QUEUE} here: whether transfers were waiting is not known")
+        else:
+            try:
+                wal = next((r for r in index.find(filezilla.QUEUE + "-wal") if r["kind"] == "file" and not r["deleted"]
+                            and r["path"].rsplit("/", 1)[0] == folder), None)
+                queue = filezilla.queue(timezone._read(volume, disk, row, filezilla.MAX_QUEUE),
+                                        timezone._read(volume, disk, wal, filezilla.MAX_QUEUE) if wal else None)
+                finding["queue"] = {"path": row["path"], "said": filezilla.queue_said(queue), **queue}
             except Exception as exc:
                 finding["notes"].append(f"{row['path']}: not read: {str(exc)[:200]}")
         found.append(finding)

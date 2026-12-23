@@ -135,7 +135,8 @@ def browser_of(path: str) -> str | None:
     if name == "history":
         return next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
     if name == "places.sqlite":
-        return "Thunderbird" if "/thunderbird/" in lower else "Firefox"
+        return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower
+                else "Firefox")
     if name == "history.db" and "/library/safari/" in lower:
         return "Safari"
     if name == "webcachev01.dat":
@@ -143,6 +144,60 @@ def browser_of(path: str) -> str | None:
     if name == "index.dat" and "/history.ie5/" in lower:   # not Content.IE5's cache or Cookies: those are not history
         return "Internet Explorer"
     return None
+
+
+# What Firefox writes in a profile, and Tor in its data folder, as they start: none is in Tor Browser's installer, whose
+# profile has only bookmarks.html and an extension (seen on a Windows 10 image, installed and never started)
+TOR_STARTED = {"places.sqlite", "prefs.js", "times.json", "compatibility.ini", "cookies.sqlite", "state", "lock",
+               "cached-certs", "cached-microdesc-consensus"}
+MAX_TOR = 20                    # Tor Browser folders looked at on one volume
+MAX_TOR_ENTRIES = 5000          # entries looked at under one's TorBrowser/Data
+
+
+def tor_browsers(index, under=None) -> tuple[list[dict], bool]:
+    """Each Tor Browser folder of the index (its Browser/TorBrowser/Data), and whether its profile was ever started:
+    history lists nothing for one that was not, and that was not said (the MCP server's round r1224). `under`: only
+    those the function takes. Also whether there were more than MAX_TOR."""
+    found = []
+    for row in index.db.execute("SELECT * FROM entries WHERE kind = 'dir' AND name = 'TorBrowser' COLLATE NOCASE "
+                                "ORDER BY path, deleted"):
+        path = row["path"]
+        if (under is not None and not under(path)) or any(f["path"] == path for f in found):
+            continue
+        data = next((c for c in index.children(path) if c["kind"] == "dir" and c["name"].lower() == "data"), None)
+        if data is None:
+            continue
+        if len(found) >= MAX_TOR:
+            return found, True
+        started, gone, looked = set(), set(), 0
+        for entry in index.walk(data["path"]):
+            looked += 1
+            if looked > MAX_TOR_ENTRIES:
+                break
+            if entry["kind"] == "file" and entry["name"].lower() in TOR_STARTED:
+                (gone if entry["deleted"] else started).add(entry["name"].lower())
+        found.append({"path": path, "deleted": bool(row["deleted"]), "user": user_of(path), "created": iso_ns(row["btime"]),
+                      "started": True if started else None if gone or looked > MAX_TOR_ENTRIES else False,
+                      "written_at_start": sorted(started), "written_at_start_deleted": sorted(gone),
+                      "history": "places.sqlite" in started})
+    return found, False
+
+
+def tor_said(tor: dict) -> str:
+    """One tor_browsers entry in words."""
+    where = f"Tor Browser at {tor['path']}" + (" (deleted)" if tor["deleted"] else "") \
+        + (f", created {tor['created']}" if tor["created"] else "")
+    if tor["started"]:
+        return (f"{where}: started at least once ({', '.join(tor['written_at_start'])} written). It keeps no history "
+                f"unless set to, so " + ("few visits in its database say" if tor["history"] else "having no history database says")
+                + " nothing of how it was used")
+    if tor["started"] is None:
+        return (f"{where}: " + (f"only deleted files show it was started ({', '.join(tor['written_at_start_deleted'])})"
+                                if tor["written_at_start_deleted"] else
+                                f"more than {MAX_TOR_ENTRIES} entries, and none of the first shows whether it was started"))
+    return (f"{where}: its profile was not used. It has none of the files Firefox and Tor write as they start "
+            f"(places.sqlite, prefs.js, state and the like), so there is no history to read; `launched` has what Windows "
+            f"recorded of its runs. A copy deleted and unpacked again looks the same")
 
 
 def user_of(path: str) -> str | None:

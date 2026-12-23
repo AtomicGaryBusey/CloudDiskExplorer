@@ -4117,6 +4117,17 @@ def file_transfer_lines(finding: dict) -> list[str]:
         lines.append(f"  last tab {_printable(tab['host'] or '?')}" + (" (connected)" if tab["connected"] else "")
                      + (f"  remote {_printable(tab['remote_path'])}" if tab.get("remote_path") else "")
                      + (f"  local {_printable(tab['local_path'])}" if tab.get("local_path") else ""))
+    queue = finding.get("queue")
+    if queue:
+        lines.append(f"  queue ({_printable(queue['path'].rsplit('/', 1)[-1])}): {_printable(queue['said'])}")
+        for t in queue["transfers"]:
+            names = " -> ".join(_printable(n) for n in (t["source_file"], t["target_file"]) if n)
+            lines.append(f"    {names or '?'}  server {_printable(t['host'] or '?')}"
+                         + (f"  remote {_printable(t['remote_path'] or t['remote_path_raw'])}" if t["remote_path_raw"] else "")
+                         + (f"  local {_printable(t['local_path'])}" if t["local_path"] else "")
+                         + (f"  {t['size']} bytes" if isinstance(t["size"], int) and t["size"] >= 0 else "")
+                         + (f"  {t['errors']} error(s)" if t["errors"] else ""))
+        lines += [f"  note: {_printable(n)}" for n in queue["notes"]]
     lines += [f"  note: {_printable(n)}" for n in finding.get("notes") or []]
     return lines
 

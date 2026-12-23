@@ -884,6 +884,9 @@ def run_browser_history(session, opts, log) -> Result:
                 deleted += 1
                 continue
             found.setdefault(row["path"], row)
+    named = [p.strip("/").casefold() for p in opts.path or ()]
+    tors, more_tors = browsers.tor_browsers(index, None if not named else lambda path: any(
+        not n or (path.strip("/").casefold() + "/").startswith(n + "/") for n in named))
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
 
@@ -1172,6 +1175,11 @@ def run_browser_history(session, opts, log) -> Result:
                                 f"names that file or container. Keep the rows with no same_as to count each visit once"
                                 + (f"; visits_once: {merged['copies_out']} of them left out" if visits_once else
                                    " (visits_once leaves them out)"))
+        if tors:
+            result.summary["tor_browsers"] = tors
+            result.notes.extend(cli._printable(browsers.tor_said(t)) for t in tors)
+            if more_tors:
+                result.notes.append(f"more than {browsers.MAX_TOR} Tor Browser folders: the rest not looked at")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
         if other_index:

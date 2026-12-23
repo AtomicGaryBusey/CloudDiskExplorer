@@ -1903,6 +1903,12 @@ with `host`, `port`, `protocol` (FTP, SFTP, FTPS...), `user`, `logon_type` in wo
 `remote_path_raw` too) and `local_path`. A stored password's value is never given. On the Windows 10 image: John Doe's
 recent server 192.168.1.20:21 (FTP, user kali, the password asked for), and a connected tab in /home/kali/Documents.
 
+Its `queue` is what still waited to be transferred (queue.sqlite3): `transfers`, each with `host`, `port`, `protocol`,
+`user`, `password_stored`, `source_file`, `target_file`, `local_path`, `remote_path`, `size`, `errors` and `flags` (as
+written: which way a file goes is in them, not decoded), `count`, and `said`, the same in words. An empty queue is said
+too, with whether it ever held one: `ever` is SQLite's own count of the rows its table was given. It says nothing of the
+transfers done. On the Windows 10 image the queue is empty and never held any.
+
 From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
 for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
 lease (address, mask, gateway, DNS servers, DHCP server, when the lease was obtained and when it ends, in UTC) or its
@@ -4322,6 +4328,12 @@ like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Librar
 `index.dat` under a `History.IE5` folder (Internet Explorer 4 to 9's, in `Local Settings/History/History.IE5/` on
 Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
 a note counts them. Each PATH is a database, or a folder for every one of these under it.
+A Tor Browser folder (`Tor Browser/Browser/TorBrowser/Data`) is said in a note and in `summary.tor_browsers` whether or
+not it has a history: `started` is true where its profile or Tor's data folder has a file they write as they start
+(`written_at_start`), false where none is there, live or deleted, and null where only deleted ones are. Tor Browser
+keeps no history unless set to, so an empty one says nothing of its use. On the Africa DFIR 2021 Windows 10 desktop it was
+installed and its profile never used, which agrees with `launched`: Windows recorded no run of its `firefox.exe`. macOS'
+`TorBrowser-Data` folder is not looked for.
 `--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
 are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
 unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,

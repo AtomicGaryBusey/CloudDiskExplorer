@@ -1274,3 +1274,42 @@ def test_a_webcache_local_time_takes_the_zone_the_system_log_names_for_then():
     jumped = event()
     ops._state_in_utc(jumped, utc_zone, [dict(pacific, out_of_order=5)])
     assert jumped.modified_ns == local
+
+
+TOR = "/Users/alice/Desktop/Tor Browser/Browser/TorBrowser"
+
+
+def _tor(tmp_path, monkeypatch, extra, name, **kw):
+    contents = {f"{TOR}/Data/Browser/profile.default/bookmarks.html": b"x", f"{TOR}/Data/Tor/torrc": b""} | extra
+    folder = tmp_path / name
+    folder.mkdir()
+    session = _session(folder, monkeypatch, contents)
+    if kw.pop("deleted", None):
+        session.index.db.execute("UPDATE entries SET deleted = 1 WHERE name = 'prefs.js'")
+    result = ops.run_browser_history(session, _opts(**kw), lambda m: None)
+    rows = list(result.rows)
+    return rows, result.summary.get("tor_browsers"), [n for n in result.notes if "Tor Browser at" in n]
+
+
+def test_a_tor_browser_that_was_never_started_is_said(tmp_path, monkeypatch):
+    """The MCP server's round r1224: Tor Browser was installed on the Windows 10 image and never started, and
+    browser-history said nothing of it."""
+    rows, (tor,), (note,) = _tor(tmp_path, monkeypatch, {}, "unused")
+    assert rows == [] and (tor["path"], tor["user"], tor["started"], tor["history"]) == (TOR, "alice", False, False)
+    assert "its profile was not used" in note
+    prefs = {f"{TOR}/Data/Browser/profile.default/prefs.js": b"x", f"{TOR}/Data/Tor/state": b"x"}
+    _, (tor,), (note,) = _tor(tmp_path, monkeypatch, prefs, "started")
+    assert tor["started"] is True and tor["written_at_start"] == ["prefs.js", "state"]
+    assert "started at least once (prefs.js, state written)" in note and "no history database says" in note
+    del prefs[f"{TOR}/Data/Tor/state"]
+    _, (tor,), (note,) = _tor(tmp_path, monkeypatch, prefs, "gone", deleted=True)
+    assert tor["started"] is None and "only deleted files show it was started (prefs.js)" in note
+    make_firefox(tmp_path / "places.sqlite")
+    history = {f"{TOR}/Data/Browser/profile.default/places.sqlite": (tmp_path / "places.sqlite").read_bytes()}
+    rows, (tor,), (note,) = _tor(tmp_path, monkeypatch, history, "history")
+    assert {r["browser"] for r in rows} == {"Tor Browser"} and tor["history"] and "few visits in its database" in note
+    # a folder named: only those under it; a TorBrowser folder with no Data is not one
+    assert _tor(tmp_path, monkeypatch, {}, "under", path=["/users/ALICE/Desktop"])[1]
+    assert _tor(tmp_path, monkeypatch, {"/Users/bob/x": b""}, "elsewhere", path=["/Users/bob"])[1] is None
+    monkeypatch.setattr(browsers, "MAX_TOR_ENTRIES", 1)
+    assert _tor(tmp_path, monkeypatch, {}, "many")[1][0]["started"] is None
