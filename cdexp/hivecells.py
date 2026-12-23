@@ -30,6 +30,7 @@ from .names import decode_utf16
 
 BIG_SEGMENT = 16344                 # bytes of a big value in each of its segments
 NUMBERS = {4: ("<I", 4), 5: (">I", 4), 11: ("<Q", 8)}       # REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_QWORD
+NO_CELL = (0, 0xFFFFFFFF)           # where a record names no cell
 MAX_REASONS = 3                     # reasons given in one note
 MAX_PROBLEMS = 100                  # notes kept of one key
 MAX_UNREAD = 100_000                # records of one key that cannot be read before the rest of its list is left
@@ -190,7 +191,7 @@ class KeyValue(regf.KeyValue):
             return f"only {len(self.data)} of its {self.size} bytes are in the hive"
         if self.doubt:
             return self.doubt
-        if not self.cell.DataLength and self.cell.Data not in (0, 0xFFFFFFFF):
+        if not self.cell.DataLength and self.cell.Data not in NO_CELL:
             return "its length is 0, but it names a data cell: damaged or altered"
         return None
 
@@ -227,13 +228,15 @@ class _Subkeys:
     def _entries(self, offset: int, lost: list, root: bool = True):
         """The cell offsets a list names. A list that is damaged is said in `lost`."""
         try:
-            data = self.hive.cell_data(offset)
+            allocated, data = self.hive._cell_data(offset)
             step = {b"li": 4, b"lf": 8, b"lh": 8, **({b"ri": 4} if root else {})}.get(data[:2])
             if step is None:
                 raise regf.Error(f"no subkey list at {offset:#x}")
         except Exception as exc:
             lost.append(f"a subkey list cannot be read ({_reason(exc)})")
             return
+        if not allocated:
+            lost.append("a list of its subkeys is in a cell marked free, so it may be another's")
         count = int.from_bytes(data[2:4], "little")
         room = (len(data) - 4) // step
         if count > room:
@@ -280,8 +283,8 @@ class _Subkeys:
             if strays:
                 lost.append(f"{strays} of its subkeys name another key as their parent (a loop, or damage)")
             if unsorted:
-                lost.append(f"{unsorted} of its subkeys are out of order in its list (their names damaged or altered): "
-                            f"Windows drops such keys as it loads a hive")
+                lost.append(f"{unsorted} of its subkeys are out of order in its list (their names damaged or altered, or "
+                            f"written by other software than Windows): Windows 11 drops such keys as it loads a hive")
             for text in lost:
                 key.lost(text)
 
@@ -327,17 +330,27 @@ class KeyNode(regf.KeyNode):
 
     @cached_property
     def _subkey_list(self) -> _Subkeys | None:
-        return _Subkeys(self) if self.cell.SubKeyCounts[regf.STABLE] else None
+        if not self.cell.SubKeyCounts[regf.STABLE]:
+            if self.cell.SubKeyLists[regf.STABLE] not in NO_CELL:
+                self.lost("its record counts no subkeys, but names a list of them: damaged or altered, and subkeys may be "
+                          "missing here")
+            return None
+        return _Subkeys(self)
 
     def values(self):
         count = self.cell.ValueList.Count
         if not count:
+            if self.cell.ValueList.List not in NO_CELL:
+                self.lost("its record counts no values, but names a list of them: damaged or altered, and values may be "
+                          "missing here")
             return
         try:
-            data = self.hive.cell_data(self.cell.ValueList.List)
+            allocated, data = self.hive._cell_data(self.cell.ValueList.List)
         except Exception as exc:
             self.lost(f"its {count} values cannot be read ({_reason(exc)})")
             return
+        if not allocated:
+            self.lost("its list of values is in a cell marked free, so it may be another's")
         room = len(data) // 4
         if count > room:
             self.lost(f"its record counts {count} values, its list has room for {room}")

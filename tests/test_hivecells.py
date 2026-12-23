@@ -3,6 +3,7 @@ for hives of the same shapes on Windows 11 (docs/research-log.md 89); the hives 
 
 from __future__ import annotations
 
+import json
 import random
 import struct
 
@@ -478,3 +479,70 @@ def _xor(block: bytes) -> int:
     for (word,) in struct.iter_unpack("<I", bytes(block)):
         out ^= word
     return out
+
+
+def test_a_count_of_none_beside_a_list_and_a_list_in_a_free_cell_are_said():
+    """A key whose count was set to 0 hid its subkeys or values with nothing said. Windows writes no list where it
+    counts none (63,000 keys, those emptied through the API too)."""
+    root = _record(b"nk", b"ROOT")
+    for at, what in ((20, "subkeys"), (36, "values")):
+        found, hive = _damaged(root, root[:at] + bytes(4) + root[at + 4:])
+        assert found[what] == [] and any(f"counts no {what}, but names a list" in n for n in found["notes"])
+    raw = bytearray(_family())
+    for at, kind in ((28, "subkeys"), (40, "values")):
+        cell, = struct.unpack_from("<I", root, at)
+        size, = struct.unpack_from("<i", raw, 4096 + cell)
+        struct.pack_into("<i", raw, 4096 + cell, -size)
+    notes = registry.key_json(registry.open_hive(bytes(raw))[0], "")["notes"]
+    assert any("a list of its subkeys is in a cell marked free" in n for n in notes)
+    assert any("its list of values is in a cell marked free" in n for n in notes)
+
+
+def test_a_hive_with_more_notes_than_are_kept_says_so(monkeypatch):
+    monkeypatch.setattr(registry, "MAX_LOOKUP_NOTES", 2)
+    root = hw.Key("ROOT")
+    root.values += [(f"v{i}", 4, b"") for i in range(5)]
+    hive, _ = registry.open_hive(hw.hive(root))
+    registry.values(hive.root())
+    notes = registry.lookup_notes(hive)
+    assert len(notes) == 3 and notes[2].startswith("more than 2 notes on this hive")
+
+
+def test_a_value_named_default_does_not_stand_for_the_default_value():
+    """An account's RID is its Names key's default value's type: a value named "(Default)" beside it gave another."""
+    from cdexp import winsys
+
+    root = hw.Key("ROOT")
+    users = root.key("SAM").key("Domains").key("Account").key("Users")
+    users.key("000003E9")
+    name = users.key("Names").key("alice")
+    name.values += [("(Default)", 500, b""), ("", 1001, b"")]
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert winsys.accounts(hive)["users"][0]["names_key"] == "alice"
+
+
+def test_the_api_says_what_was_lost_beside_a_key_it_does_not_find():
+    import threading
+    import weakref
+    from types import SimpleNamespace
+
+    from cdexp.gui import server
+
+    raw, beta = _family(), _record(b"nk", b"Beta")
+    disk_state = type("DiskState", (), {})()
+    row = {"path": "/SYSTEM", "kind": "file", "size": len(raw), "ref": 5, "deleted": 0}
+    state = SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), disk_state=disk_state,
+                            require_index=lambda: SimpleNamespace(lookup=lambda path: row, lookup_all=lambda *a, **k: [row],
+                                                                  meta=lambda: {}))
+    app = server.App.__new__(server.App)
+    app.volume, app._hives, app.lock = lambda name, label: state, {}, threading.Lock()
+    for hive_bytes, key, said in (
+            (raw, "Alpha/None", "no key 'Alpha\\\\None' in /SYSTEM"),
+            (raw.replace(beta, b"XX" + beta[2:]), "Beta",
+             "no key 'Beta' in /SYSTEM (key 'ROOT': 1 of its subkeys cannot be read (")):
+        app._hives[("d", "0", "/SYSTEM", 5, False)] = (weakref.ref(disk_state), *registry.open_hive(hive_bytes))
+        for asked in ({"key": key}, {"segments": json.dumps(key.split("/"))}):
+            with pytest.raises(server.ApiError) as missing:
+                app.registry_key("d", "0", {"hive": "/SYSTEM", **asked})
+            text = str(missing.value)
+            assert missing.value.code == "no_key" and (text == said if said[-1] != "(" else text.startswith(said))

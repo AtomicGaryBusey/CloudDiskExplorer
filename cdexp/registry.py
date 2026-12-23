@@ -460,6 +460,8 @@ def _note(key, notes: list | None, text: str) -> None:
             return
     if len(kept) < MAX_LOOKUP_NOTES:
         kept[text] = None
+    elif text not in kept:
+        kept[f"more than {MAX_LOOKUP_NOTES} notes on this hive: the rest are not given (reg gives a key's own)"] = None
 
 
 def lookup_notes(*hives) -> list[str]:
