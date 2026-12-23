@@ -4586,9 +4586,10 @@ serial`. A file that is not a shortcut at all says what it holds instead: empty,
 (as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
 the bytes may not be the shortcut's own. Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
 
-The header and string data are read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
-(with its Unicode fields), the extra data blocks and the shell items are read by cdexp, which keeps reading a damaged or
-truncated shortcut as far as it goes.
+The header is read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
+(with its Unicode fields), the string data, the extra data blocks and the shell items are read by cdexp, which keeps
+reading a damaged or truncated shortcut as far as it goes, and says in `note` what the file ends in. Half of a UTF-16
+surrogate pair, which Windows allows in names, is written `\uD83D`, as in the index's paths.
 
 Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial `1A3A-D55E`; the share
 `\\4.12.220.254\TEMP`; the machine `n-1a9odn6zxk4lq`) and the Data Leakage Case PC's 24 (Windows 7).

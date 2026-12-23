@@ -5,9 +5,10 @@
   the local path, or the network share), string data (description, relative path, working folder, arguments, icon),
   and extra data blocks, of which the TrackerDataBlock gives the NetBIOS name of the machine the target was on and
   its distributed link tracking IDs ("droids"; a version 1 GUID's node is a MAC address of that machine). Windows
-  writes one to Recent each time a user opens a file (Office to Office\\Recent). The header and string data are read
-  by dissect.shellitem (Fox-IT, AGPL-3.0); LinkInfo and the extra data blocks are read here, as dissect.shellitem
-  3.13 reads neither LinkInfo's Unicode fields nor a truncated block list.
+  writes one to Recent each time a user opens a file (Office to Office\\Recent). The header is read by
+  dissect.shellitem (Fox-IT, AGPL-3.0); the rest is read here, as dissect.shellitem 3.13 reads neither LinkInfo's
+  Unicode fields nor a truncated block list, and its string data stops at a lone surrogate and takes a string's first
+  character for a byte order mark.
 - **Jump lists** (Windows 7 on), per application (its AppID is the file name): automaticDestinations-ms is an OLE
   compound file (read by dissect.ole, Fox-IT, AGPL-3.0) holding one shortcut per stream, named by its entry number in
   hex, and a DestList stream: per entry, its number, the NetBIOS name, droids, the last access FILETIME, the pin
@@ -29,13 +30,14 @@ Nothing here writes.
 
 from __future__ import annotations
 
-import io
 import re
 import struct
 import uuid
 from dataclasses import dataclass, field
+from io import BytesIO
 
 from . import registry, shellitems
+from .names import decode_utf16
 
 MAX_LNK = 1 << 20            # a shortcut larger than this is not read (real ones are a few KB)
 MAX_JUMPLIST = 16 << 20      # a jump list larger than this is not read
@@ -103,7 +105,7 @@ def _wide(raw: bytes) -> str:
     end = 0
     while end + 1 < len(raw) and raw[end:end + 2] != b"\0\0":
         end += 2
-    return raw[:end].decode("utf-16-le", "replace")
+    return decode_utf16(raw[:end])
 
 
 # An AppID is a CRC-64 of the program's path (or of an explicit AppUserModelID), its folder written as a KNOWNFOLDERID
@@ -269,6 +271,34 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
     return size if size >= 28 else len(data) - at
 
 
+STRING_DATA = ((0x04, "description"), (0x08, "relative_path"), (0x10, "working_dir"), (0x20, "arguments"),
+               (0x40, "icon"))
+
+
+def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int:
+    """The string data at `at` (MS-SHLLINK 2.4: a character count, then the characters, for each of the header's flags)
+    into `link`; returns where it ends. What the file ends in is kept as far as it goes, and said."""
+    width = 2 if flags & 0x80 else 1
+    for flag, attr in STRING_DATA:
+        if not flags & flag:
+            continue
+        name = attr.replace("_", " ")
+        if at + 2 > len(data):
+            link.problems.append(f"the file ends before its {name}")
+            return len(data)
+        chars = struct.unpack_from("<H", data, at)[0]
+        end = at + 2 + chars * width
+        raw = bytes(data[at + 2:end])
+        if end > len(data):
+            link.problems.append(f"the file ends in its {name} ({len(raw) // width} of {chars} characters)")
+        # UTF-16LE whatever its first character is: the format has no byte order mark
+        setattr(link, attr, decode_utf16(raw[:len(raw) & ~1]) if width == 2 else raw.decode(CODE_PAGE, "replace"))
+        if end > len(data):
+            return len(data)
+        at = end
+    return at
+
+
 def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
     """The extra data blocks from `at`: only the TrackerDataBlock is decoded."""
     for _ in range(MAX_EXTRA_BLOCKS):
@@ -294,7 +324,6 @@ def parse_lnk(data: bytes) -> Shortcut:
     """A shortcut from its bytes (trailing bytes are ignored). Raises ValueError when it is not one; damage after the
     header is reported in `problems`."""
     from dissect.shellitem.lnk.c_lnk import c_lnk
-    from dissect.shellitem.lnk.lnk import LnkStringData
 
     data = bytes(data[:MAX_LNK])
     if len(data) < HEADER_SIZE or struct.unpack_from("<I", data, 0)[0] != HEADER_SIZE or data[4:20] != LINK_CLSID:
@@ -320,20 +349,7 @@ def parse_lnk(data: bytes) -> Shortcut:
     if flags & 0x2:     # LinkInfo
         at += _link_info(data, at, link)
     if flags & 0x7C:    # string data (description, relative path, working folder, arguments, icon)
-        fh = io.BytesIO(data)
-        fh.seek(at)
-        try:
-            strings = LnkStringData(fh, header.link_flags).string_data
-            at = fh.tell()
-        except Exception as exc:
-            link.problems.append(f"its string data could not be read ({type(exc).__name__})")
-            strings, at = {}, len(data)
-        for key, attr in (("name_string", "description"), ("relative_path", "relative_path"),
-                          ("working_dir", "working_dir"), ("command_line_arguments", "arguments"),
-                          ("icon_location", "icon")):
-            if key in strings:
-                text = strings[key].string
-                setattr(link, attr, text.decode(CODE_PAGE, "replace") if isinstance(text, bytes) else text)
+        at = _string_data(data, at, flags, link)
     _extra_data(data, at, link)
     if link.target_path is None:
         link.target_path = link.id_list_path
@@ -379,7 +395,7 @@ def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[D
             problems.append(f"DestList entry {number} (offset {at}): its path of {chars} characters runs past the "
                             f"stream; the stream ends there")
             break
-        path = data[at + fixed:end].decode("utf-16-le", "replace")
+        path = decode_utf16(data[at + fixed:end])
         entries.append(DestEntry(number, len(entries), netbios, filetime_ns(filetime), pin if pin >= 0 else None,
                                  access, path, str(uuid.UUID(bytes_le=data[at + 24:at + 40]))))
         at = end + (4 if modern else 0)
@@ -415,7 +431,7 @@ def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
     if header._uSectorShift not in (9, 12) or header._csectFat * (1 << header._uSectorShift) > len(data) * 128:
         raise ValueError("its OLE header is damaged (sector size or FAT size)")
     try:
-        ole = _bounded_ole(io.BytesIO(data), len(data))
+        ole = _bounded_ole(BytesIO(data), len(data))
     except Exception as exc:
         raise ValueError(f"its OLE structure cannot be read ({type(exc).__name__})") from None
     streams, seen = {}, set()

@@ -195,6 +195,41 @@ def test_a_block_list_that_never_ends_stops():
     assert link.target_path == "C:\\Users\\x\\secret.docx"
 
 
+def _raw_string(raw: bytes) -> bytes:
+    return struct.pack("<H", len(raw) // 2) + raw
+
+
+def _lnk_with(strings: bytes, flags: int, extra: bytes = b"\0\0\0\0") -> bytes:
+    """A shortcut with string data and extra data only."""
+    return struct.pack("<I16sIIQQQIiIHHII", 0x4C, shortcuts.LINK_CLSID, flags, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0) \
+        + strings + extra
+
+
+def test_string_data_is_utf16_whatever_it_holds():
+    """Against the Shell's own IShellLinkW on Windows 11 (2026-12-23): half a surrogate pair in one string lost every
+    string and the tracker block after them; a first character U+FEFF was dropped, and U+FFFE read the string with its
+    bytes swapped, each as if it were a byte order mark."""
+    strings = b"".join((_raw_string("a\ud83db".encode("utf-16-le", "surrogatepass")), _wstring("\ufeffC:\\x"),
+                        _wstring("\ufffe/c calc")))
+    link = shortcuts.parse_lnk(_lnk_with(strings, 0x4 | 0x10 | 0x20 | 0x80, _tracker() + b"\0\0\0\0"))
+    assert link.problems == []
+    assert link.description == "a\\uD83Db"                 # as the index writes such a name
+    assert (link.working_dir, link.arguments) == ("\ufeffC:\\x", "\ufffe/c calc")
+    assert link.machine_id == "desktop-7"
+
+
+def test_a_shortcut_cut_in_its_strings_keeps_what_it_has_and_says_so():
+    whole = _lnk_with(_wstring("described") + _wstring("C:\\work") + _wstring("/q now"), 0x4 | 0x10 | 0x20 | 0x80)
+    link = shortcuts.parse_lnk(whole[:-10])                      # 4 of the end mark's bytes, 3 of the 6 characters
+    assert (link.description, link.working_dir, link.arguments) == ("described", "C:\\work", "/q ")
+    assert link.problems == ["the file ends in its arguments (3 of 6 characters)"]
+    link = shortcuts.parse_lnk(whole[:-17])                      # inside the arguments' count
+    assert link.working_dir == "C:\\work" and link.arguments is None
+    assert link.problems == ["the file ends before its arguments"]
+    ansi = _lnk_with(struct.pack("<H", 4) + b"caf\xe9", 0x4)
+    assert shortcuts.parse_lnk(ansi).description == "café"
+
+
 # -- jump lists -------------------------------------------------------------------------------------------------
 
 def _dest_entry(version, number, path, filetime, pin=-1, count=3, host=b"desktop-7"):
