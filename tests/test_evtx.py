@@ -1065,3 +1065,80 @@ def test_sids_booleans_and_floats_as_windows_reads_them():
         "Sids": ["S-1-5-18", "S-1-300-1-2"], "Yes": 1, "High": 256, "Bools": [1, 0, 1], "Nan": "nan", "Inf": "-inf",
         "Half": 0.5}
     json.dumps(record.data, allow_nan=False)
+
+
+def _numbered(count, log=None):
+    """A log (or `count` more records in `log`) of records that each hold their own number, and where each starts."""
+    log, starts = log or made.Log(), []
+    for _ in range(count):
+        if not log.chunks:
+            log.new_chunk()
+        starts.append(len(log.chunks[-1]))
+        _event_data(("N", *made.u32(log.next)), log=log)
+    return log, starts
+
+
+def test_a_record_that_cannot_be_decoded_loses_no_other():
+    """dissect.eventlog stops a chunk at the first record it cannot decode: the later ones were lost, and the note
+    did not say how many."""
+    log, starts = _numbered(9)
+    for n in (3, 5):
+        log.chunks[0][starts[n - 1] + 24 + 4] = 0x1F          # no such token, where the template's would be
+    records, problems = _read(log.bytes())
+    assert [(r.record, r.number, r.data) for r in records] == [(n, n, {"N": n}) for n in (1, 2, 4, 6, 7, 8, 9)]
+    assert len(problems) == 1 and evtx.UNDECODED_MARK in problems[0] and \
+        "2 not decoded in this one 64 KiB chunk (record header number 3, 5)" in problems[0]
+
+
+@pytest.mark.parametrize("field", [0, 4, -4], ids=["signature", "size", "closing size"])
+def test_a_damaged_record_header_loses_no_other(field):
+    log, starts = _numbered(9)
+    at = starts[4] if field >= 0 else starts[5]
+    log.chunks[0][at + field] ^= 0xFF
+    records, problems = _read(log.bytes())
+    assert [r.record for r in records] == [1, 2, 3, 4, 6, 7, 8, 9]
+    assert problems == [f"chunk 0 (offset 4096): no whole record in bytes {starts[4]} to {starts[5]} of it, inside its "
+                        f"records: what was there is lost",
+                        "chunk 0 (offset 4096): its header counts records 1 to 9, and 1 of them are not read: 5"]
+
+
+def test_a_record_whose_header_is_damaged_does_not_take_the_ones_after_it():
+    """Nor are those read that use its template or names, as with a record that cannot be decoded."""
+    good = WINDOWS_LOG.read_bytes()
+    truth, _ = _read(good)
+    given = []
+    for n, (at, _size) in enumerate(_record_places(good), 1):
+        data = bytearray(good)
+        data[at + 5] ^= 0xFF                # its size
+        records, problems = _read(bytes(data))
+        assert {(r.record, repr(r.data)) for r in records} <= {(t.record, repr(t.data)) for t in truth}
+        assert any(f"{20 - len(records)} of them are not read: " in p for p in problems)
+        given.append(len(records))
+    assert given == [0, 19, 19, 15] + [19] * 16
+
+
+def test_what_a_cut_or_overwritten_chunk_lost_is_counted():
+    log, starts = _numbered(9)
+    whole = log.bytes()
+    records, problems = _read(whole[:4096 + starts[6] + 50])
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 6]
+    assert "its header counts records 1 to 9, and 3 of them are not read: 7, 8, 9" in problems[-1]
+    log.chunks[0][starts[2]:starts[7]] = bytes(starts[7] - starts[2])
+    records, problems = _read(log.bytes())
+    assert [r.record for r in records] == [1, 2, 8, 9]
+    assert "and 5 of them are not read: 3, 4, 5, 6, 7" in problems[-1]
+
+
+def test_a_chunk_of_any_bytes_does_not_raise():
+    import random
+
+    rng = random.Random(1223)
+    whole = _numbered(12, _event_data(*GUIDS, ("S", made.ARRAY | made.ANSI, b"a\0b\0")))[0].bytes()
+    used = 4096 + 512 + sum(len(c) - 512 for c in _numbered(12)[0].chunks)
+    for _ in range(300):
+        bad = bytearray(whole)
+        for _ in range(rng.choice((1, 3, 40))):
+            bad[rng.randrange(4096 + 512, used)] = rng.randrange(256)
+        records, problems = _read(bytes(bad))
+        assert len(records) == 13 or problems
+        json.dumps([r.data for r in records])

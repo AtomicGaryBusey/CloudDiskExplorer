@@ -4235,9 +4235,10 @@ read, whatever the file header says, and each chunk's header and records are che
   event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
   `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's other records are still
-  read, except those that use a template or a name the bad record holds, which may be its damaged part), or fewer records decoded than the chunk's record headers chain through,
-  is named in the notes, by chunk number and file offset, and reading carries on;
+- a chunk that fails a checksum, a record that cannot be decoded (the chunk's other records are still read, except
+  those that use a template or a name the bad record holds, which may be its damaged part) and a stretch with no whole
+  record in it (treated the same way) are named in the notes, by chunk number and file offset, and reading carries on.
+  Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
 **Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the

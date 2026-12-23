@@ -7,11 +7,12 @@ last record numbers, where its free space starts, a CRC32 of its records and a C
 binary XML, with templates and names kept in the chunk. Windows writes a chunk's records before the file header, so
 a log that was not closed cleanly (the dirty flag set) can hold chunks and records the file header does not count yet.
 
-Records are decoded by dissect.eventlog (Fox-IT, AGPL-3.0-or-later). It reads every whole chunk, whatever the header
-says, but checks no checksum, skips a torn record silently and stops at the end of the last whole chunk, so this
-module reads the chunks one at a time itself: it checks both checksums of each, counts the record headers it sees
-against the records decoded, marks records the file header does not account for, and reads a trailing partial
-chunk (a truncated copy) as far as its records go. A damaged chunk or record is reported, never raised.
+A record's binary XML is decoded by dissect.eventlog (Fox-IT, AGPL-3.0-or-later), most value types by this module's
+own readers. dissect's reader of whole logs checks no checksum, skips a torn record silently, loses the rest of a chunk
+at the first record it cannot decode, and stops at the end of the last whole chunk, so this module goes through the
+chunks and their records itself: it checks both checksums of each chunk, says which of the records its header counts
+were not read, marks records the file header does not account for, and reads a trailing partial chunk (a truncated
+copy) as far as its records go. A damaged chunk or record is reported, never raised.
 
 Read from the evidence as bytes; nothing here writes.
 """
@@ -19,10 +20,12 @@ Read from the evidence as bytes; nothing here writes.
 from __future__ import annotations
 
 import datetime
+import io
 import itertools
 import math
 import re
 import struct
+import types
 import uuid
 import zlib
 from dataclasses import dataclass, field
@@ -32,6 +35,7 @@ CHUNK_MAGIC = b"ElfChnk\x00"
 CHUNK_SIZE = 0x10000
 CHUNK_HEADER = 512
 RECORD_MAGIC = 0x2A2A
+RECORD_SIGNATURE = b"\x2a\x2a\x00\x00"
 MAX_EVTX = 1 << 30          # a log larger than this is not read (Windows' own default maximum is 20 MB to 1 GB)
 DIRTY, FULL = 1, 2
 LEVELS = {0: "LogAlways", 1: "Critical", 2: "Error", 3: "Warning", 4: "Information", 5: "Verbose"}
@@ -133,30 +137,40 @@ def read_header(data: bytes) -> Header:
     return header
 
 
-def _record_headers(chunk: bytes, end: int) -> int:
-    """How many records a chunk's record headers chain through, from its header to `end` (its free space)."""
-    count, offset = 0, CHUNK_HEADER
-    while offset + 28 <= min(end, len(chunk)):
-        magic, size = struct.unpack_from("<II", chunk, offset)
-        if magic != RECORD_MAGIC or size < 28 or offset + size > len(chunk):
-            break
-        count += 1
-        offset += size
-    return count
+def _record_at(chunk: bytes, offset: int) -> tuple[int, int] | None:
+    """(size, record header number) of the record at `offset`, None where there is none whole: its closing size copy
+    must be its size."""
+    if offset + 28 > len(chunk):
+        return None
+    magic, size, number = struct.unpack_from("<IIQ", chunk, offset)
+    if magic != RECORD_MAGIC or size < 28 or offset + size > len(chunk) or \
+            struct.unpack_from("<I", chunk, offset + size - 4)[0] != size:
+        return None
+    return size, number
 
 
-def _header_numbers(chunk: bytes) -> list[int]:
-    """The record headers' own numbers, in the order dissect.eventlog reads the records: chained from the chunk
-    header by size, a record whose size and closing size copy differ passed by, as dissect passes it."""
-    numbers, offset = [], CHUNK_HEADER
-    while offset + 28 <= len(chunk) and len(numbers) < 10_000:
-        magic, size, number = struct.unpack_from("<IIQ", chunk, offset)
-        if magic != RECORD_MAGIC or size < 28 or offset + size > len(chunk):
-            break
-        if struct.unpack_from("<I", chunk, offset + size - 4)[0] == size:
-            numbers.append(number)
-        offset += size
-    return numbers
+def _records(chunk: bytes, end: int, gaps: list):
+    """(offset, size, record header number) of each whole record of a chunk, chained from its header by size. Where
+    the chain breaks before `end` (its free space), the next whole record is looked for, and the bytes passed over go
+    in `gaps`, (from, to)."""
+    offset = CHUNK_HEADER
+    while offset + 28 <= len(chunk):
+        found = _record_at(chunk, offset)
+        if found is None:
+            if offset >= end:
+                return
+            after = offset
+            while found is None:
+                after = chunk.find(RECORD_SIGNATURE, after + 1, end)
+                if after < 0:
+                    if chunk[offset:end].strip(b"\0"):
+                        gaps.append((offset, end))
+                    return
+                found = _record_at(chunk, after)
+            gaps.append((offset, after))
+            offset = after
+        yield offset, *found
+        offset += found[0]
 
 
 class FileTime(datetime.datetime):
@@ -243,12 +257,8 @@ def _use_own_readers() -> None:
 
 
 def read(data: bytes, problems: list[str]):
-    """Every record dissect.eventlog can decode, chunk by chunk, as Records. What is damaged or not accounted for
-    goes in `problems`, one line each, and reading carries on."""
-    from dissect.eventlog.evtx import ElfChnk
-
-    _use_own_readers()
-
+    """Every record that can be decoded, chunk by chunk, as Records. What is damaged or not accounted for goes in
+    `problems`, one line each, and reading carries on."""
     header = read_header(data)
     problems.extend(header.problems)
     if data[:8] != FILE_MAGIC and data[4096:4104] != CHUNK_MAGIC:
@@ -406,6 +416,13 @@ def header_sound(chunk: bytes) -> bool:
         zlib.crc32(chunk[:120] + chunk[128:CHUNK_HEADER]) == struct.unpack_from("<I", chunk, 124)[0]
 
 
+def _distrust(reader, at: int, end: int) -> None:
+    """Let nothing be read of the chunk's bytes from `at` to `end`, for the records that use what they hold."""
+    reader.templates = {offset: t for offset, t in reader.templates.items() if not at <= offset < end}
+    reader.stream.seek(at)
+    reader.stream.write(b"\xff" * (end - at))    # a name read from here is longer than the chunk, which is an error
+
+
 def _after_failed(reader, chunk: bytes, checked: int) -> bool:
     """Set dissect's chunk `reader` to go on after the record it could not decode; False where it cannot.
 
@@ -422,9 +439,7 @@ def _after_failed(reader, chunk: bytes, checked: int) -> bool:
     if magic != RECORD_MAGIC or size < 28 or end > len(chunk):
         return False
     if end > checked:
-        reader.templates = {offset: t for offset, t in reader.templates.items() if not at <= offset < end}
-        reader.stream.seek(at)
-        reader.stream.write(b"\xff" * size)      # a name read from here is longer than the chunk, which is an error
+        _distrust(reader, at, end)
     for template in reader.templates.values():      # its values are the last record's: not left to show in another's
         for sub in template.subs.values():
             sub.set(None)
@@ -432,52 +447,73 @@ def _after_failed(reader, chunk: bytes, checked: int) -> bool:
     return True
 
 
-def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False):
-    """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`."""
-    from dissect.eventlog.evtx import ElfChnk
+def _decoded(chunk: bytes, reader, offset: int, size: int) -> dict:
+    """The names and values of the record at `offset`, as dissect.eventlog reads its binary XML; `reader` has the
+    whole chunk's stream and templates, for those the record uses. Raises for one it cannot read."""
+    from dissect.eventlog import bxml
 
+    record = bxml.Bxml(io.BytesIO(chunk[offset + 24:offset + size - 4]), reader.stream)
+    reader.data_offset = offset + 24
+    record.data_offset, record.templates, record.template = offset + 24, reader.templates, None
+    record.set_name_reader(bxml.EvtxNameReader(record))
+    return bxml.parse_bxml(record)
+
+
+def _first_of(numbers) -> str:
+    numbers = list(numbers)
+    return ", ".join(map(str, numbers[:10])) + (f" and {len(numbers) - 10} more" if len(numbers) > 10 else "")
+
+
+def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False):
+    """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`. A record
+    that cannot be decoded, or whose header is written over, loses no other record but those that need what it holds
+    (see _after_failed)."""
     _use_own_readers()
 
+    first, last = struct.unpack_from("<QQ", chunk, 8)
     free, records_crc = struct.unpack_from("<II", chunk, 48)
-    if not header_sound(chunk):
+    sound = header_sound(chunk)
+    if not sound:
         problems.append(f"{where}: its header fails its checksum")
     checked = free if CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) == records_crc else 0
     if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and not checked:
         problems.append(f"{where}: its records fail their checksum")
-    seen = _record_headers(chunk, free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE)
-    decoded, out, failed, why, done = 0, [], 0, None, 0
-    try:
-        reader = ElfChnk(chunk)
-        going = True
-        while going:
-            going = False
-            try:
-                for raw in reader.read():
-                    decoded += 1
-                    out.append(_record(raw, number))
-                    done = reader.data_offset
-            except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
-                failed, why = failed + 1, why or type(exc).__name__
-                # only ever forward: where not even a record's header can be read, the reader is still at the last one
-                going = reader.data_offset > done and _after_failed(reader, chunk, checked)
-                done = max(done, reader.data_offset)
-    except Exception as exc:
-        failed, why = failed + 1, why or type(exc).__name__
+    end = free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE
+    reader = types.SimpleNamespace(stream=io.BytesIO(chunk), templates={}, data_offset=0)
+    gaps, failed, why, read, told = [], [], None, set(), 0
+    for offset, size, header_number in _records(chunk, end, gaps):
+        for gap in gaps[told:]:
+            if gap[1] > checked:            # as a record that cannot be decoded: its template may be the damaged part
+                _distrust(reader, *gap)
+        told = len(gaps)
+        try:
+            rec = _record(_decoded(chunk, reader, offset, size), number)
+        except Exception as exc:
+            if offset < end:
+                failed.append(header_number)
+                why = why or type(exc).__name__
+            _after_failed(reader, chunk, checked)
+            continue
+        # an exported log (wevtutil epl) numbers its record headers from 1 and keeps the live log's EventRecordID in
+        # the data (seen on Windows 11), and the file header counts the headers
+        rec.number = header_number
+        read.add(header_number)
+        yield rec
     if failed:
         # (said of this chunk alone: "the chunk's later records are not read" was taken for the rest of the log)
-        problems.append(f"{where}: {UNDECODED_MARK} ({why}); {failed} not decoded in this one 64 KiB chunk: that one, "
-                        f"and any after it that use its template or names or are damaged too. The chunk's other records "
-                        f"are read, and the log's other chunks are")
-    # Each record's own header number: an exported log (wevtutil epl) numbers its headers from 1 and keeps the live
-    # log's EventRecordID in the data (seen on Windows 11), and the file header counts the headers. Paired only when
-    # dissect read every record whose header chains, so the order is the same (a chunk is at most 64 KiB)
-    numbers = _header_numbers(chunk)
-    if len(numbers) == len(out):
-        for rec, header_number in zip(out, numbers):
-            rec.number = header_number
-    yield from out
-    if decoded < seen:
-        problems.append(f"{where}: {seen} record header(s), {decoded} record(s) decoded")
+        problems.append(f"{where}: {UNDECODED_MARK} ({why}); {len(failed)} not decoded in this one 64 KiB chunk (record "
+                        f"header number {_first_of(failed)}): that one, and any after it that use its template or names "
+                        f"or are damaged too. The chunk's other records are read, and the log's other chunks are")
+    if gaps:
+        problems.append(f"{where}: no whole record in " + _first_of(f"bytes {a} to {b}" for a, b in gaps) +
+                        " of it, inside its records: what was there is lost")
+    # The chunk header's own count, which holds when a record's header is gone too (a chunk of 65,024 bytes of records
+    # holds 2,322 of the smallest). A header behind its records names fewer than were read, which is no loss
+    if sound and first <= last < first + CHUNK_SIZE // 28:
+        lost = [n for n in range(first, last + 1) if n not in read]
+        if len(lost) > len(failed):
+            problems.append(f"{where}: its header counts records {first} to {last}, and {len(lost)} of them are not "
+                            f"read: {_first_of(lost)}")
 
 
 def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
