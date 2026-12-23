@@ -1013,7 +1013,9 @@ def test_an_ansi_string_is_text_and_binary_data_is_hex():
         ("Utf8", made.ANSI, "caf\u00e9".encode()), ("Cp1252", made.ANSI, b"caf\xe9 \x80 \x81"),
         ("Several", made.ARRAY | made.ANSI, b"a\0bc\0"),
         ("Raw", made.BINARY, b"cafe"), ("None", made.BINARY, b""), ("Bytes", made.BINARY, b"\x00\xAB")).bytes())
-    assert problems == [] and records[0].data == {
+    assert len(problems) == 1 and problems[0].startswith(f"1 {evtx.CODE_PAGE_NOTE}")
+    assert not evtx.read_in_part(problems)              # nothing is missing
+    assert records[0].data == {
         "Text": "services.exe", "Hex": "cafe", "Empty": "", "Utf8": "caf\u00e9", "Cp1252": "caf\u00e9 \u20ac \x81",
         "Several": ["a", "bc"], "Raw": "63616665", "None": "", "Bytes": "00ab"}
 

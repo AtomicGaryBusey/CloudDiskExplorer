@@ -48,6 +48,7 @@ BEYOND_NOTE = "record(s) the file header does not account for"       # more was 
 LEFT_NOTE = "record(s) found past the end of a chunk's records"      # an earlier use's, not the log's own
 
 
+CODE_PAGE_NOTE = "ANSI string(s) are not UTF-8 and are read as Windows-1252"     # read, if not surely right
 EARLIER_USE = ("left from an earlier use of the chunk; its time and record number may be another's, which Windows began "
                "to write over it")
 NEWER = "its number is after every other record's of the log, so the chunk's header may be behind"
@@ -56,8 +57,9 @@ NEWER = "its number is after every other record's of the log, so the chunk's hea
 def read_in_part(notes: list[str]) -> bool:
     """Whether read()'s notes say something of the log was not read, or not soundly. A header behind its chunks (the
     log of a machine imaged while it ran) is no such thing: the records past it were read. Nor is what an earlier use
-    of a chunk left in it."""
-    return any(note != DIRTY_NOTE and BEYOND_NOTE not in note and LEFT_NOTE not in note for note in notes)
+    of a chunk left in it, nor a text's code page."""
+    return any(note != DIRTY_NOTE and not any(said in note for said in (BEYOND_NOTE, LEFT_NOTE, CODE_PAGE_NOTE))
+               for note in notes)
 
 
 @dataclass
@@ -91,9 +93,7 @@ class Header:
 UNDECODED_MARK = "a record could not be decoded"
 
 def _value(value):
-    """A decoded value as plain JSON: binary data as hex, times as ISO text."""
-    if isinstance(value, (bytes, bytearray)):   # an ANSI string: binary data is hex text already (_binary)
-        return _ansi(bytes(value))
+    """A decoded value as plain JSON: times as ISO text (binary data is hex text already, see _binary)."""
     if isinstance(value, FileTime):           # every 100 ns of a FILETIME, as Windows shows it
         return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.ns // 100 % 10_000_000:07d}Z"
     if isinstance(value, datetime.datetime):
@@ -212,15 +212,6 @@ def _binary(stream) -> str:
     """Binary data as hex text: dissect.eventlog gives it as bytes, as it does an ANSI string, and the two could then
     not be told apart (the string "Verb" was shown as 56657262)."""
     return stream.read().hex()
-
-
-def _ansi(raw: bytes) -> str:
-    """An ANSI string's text. The code page is the writing program's and is not recorded: UTF-8 where the bytes are
-    valid UTF-8 (ASCII is), or else Windows-1252, a byte it has no character for kept as that control character."""
-    try:
-        return raw.decode()
-    except UnicodeDecodeError:
-        return "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in raw)
 
 
 def _systemtime(stream) -> str:
@@ -467,8 +458,8 @@ class _Names(dict):
     event's own "a_1" beside two values named "a" would otherwise replace one of them."""
 
     def put(self, name: str, value) -> None:
-        size = len(value) + sum(len(v) for v in value if isinstance(v, (str, bytes))) if isinstance(value, list) else \
-            len(value) if isinstance(value, (str, bytes)) else 0
+        size = len(value) + sum(len(v) for v in value if isinstance(v, str)) if isinstance(value, list) else \
+            len(value) if isinstance(value, str) else 0
         self.text += len(name) + size
         if self.text > 10_000:
             self.count()
@@ -593,6 +584,7 @@ class Left:
     def __init__(self, log: bytes = b"") -> None:
         self._log, self._own = log, None
         self.copies = self.given = self.mixed = 0
+        self.guessed = 0                    # ANSI strings of the log that are not UTF-8
         self.lost: list = []                # the record header numbers of those that could not be decoded
         self.highest = -1                   # the log's own highest record header number
         # each chunk's first record header number: a chunk's records go on only with one that starts no other
@@ -626,6 +618,9 @@ class Left:
         return (offset, hashlib.sha256(record).digest()) in self._own
 
     def tell(self, problems: list[str]) -> None:
+        if self.guessed:
+            problems.append(f"{self.guessed} {CODE_PAGE_NOTE}: a log does not record their code page, so where the "
+                            f"program that wrote one used another, its letters past plain ASCII are others")
         newer = [n for n in self.lost if n > self.highest]
         if newer:
             problems.append(f"{len(newer)} record(s) past the end of a chunk's records, numbered after every other "
@@ -671,13 +666,13 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
             if left.is_copy(offset, chunk[offset:offset + size]):
                 left.copies += 1
                 continue
-            unread = reader.unread
+            unread, guessed = reader.unread, reader.guessed
             follows = newest is not None and header_number == newest + 1 and header_number not in left.starts
             newest = header_number if follows else None
             try:
                 rec = _record(reader.record(offset, size, checked=True), number, reader)
             except Exception as exc:
-                reader.unread = unread
+                reader.unread, reader.guessed = unread, guessed
                 if follows:                 # a record of the log's own, so its loss is said as one
                     left.highest = max(left.highest, header_number)
                     failed.append(header_number)
@@ -733,6 +728,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
         if len(lost) > len(failed):
             problems.append(f"{where}: its header counts records {first} to {last}, and {len(lost)} of them are not "
                             f"read: {_first_of(lost)}")
+    left.guessed += reader.guessed
     if own_left:
         left.tell(problems)
 

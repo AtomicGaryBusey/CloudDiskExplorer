@@ -4329,7 +4329,7 @@ is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A va
 - a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
   order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
 - an ANSI string as text (earlier versions gave most as hex). The log does not record its code page: it is read as
-  UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252; Windows reads it in the code page of the
+  UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252, and a note counts those; Windows reads it in the code page of the
   machine it is opened on. Binary data is hex, in small letters (Windows writes capitals).
 - a SYSTEMTIME as its own year to millisecond, with a `Z` as Windows writes it, though the type itself does not say
   UTC or local. Earlier versions took it for the examining machine's local time and moved it to UTC. Fields that are

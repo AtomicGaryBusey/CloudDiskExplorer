@@ -81,6 +81,7 @@ class Reader(bxml.Bxml):
         self.name_bytes = 0
         self.checked = False
         self.unread = 0
+        self.guessed = 0                        # ANSI strings that are not UTF-8 (see _ansi)
         self.tokens_left = MAX_TOKENS
         self.nodes_left, self.text_left = MAX_CHUNK_NODES, MAX_CHUNK_TEXT       # of the chunk, and of the record:
         self.record_nodes, self.record_text = MAX_NODES, MAX_TEXT
@@ -269,20 +270,28 @@ class Reader(bxml.Bxml):
             self.unread += 1
             return f"<not read: type {kind:#04x}, bytes {raw.hex()}>"
 
-    @staticmethod
-    def _one(kind: int, raw: bytes):
+    def _ansi(self, raw: bytes) -> str:
+        """An ANSI string's text. The code page is the writing program's and is not recorded: UTF-8 where the bytes
+        are valid UTF-8 (ASCII is), or else Windows-1252, a byte it has no character for kept as that control
+        character: one byte, one character, so another code page's text can be had from it. Those are counted."""
+        try:
+            return raw.decode()
+        except UnicodeDecodeError:
+            self.guessed += 1
+            return "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in raw)
+
+    def _one(self, kind: int, raw: bytes):
         if kind in (BxmlType.STRING, EVENT_XML):
             return text_of(raw).rstrip("\0")
         if kind == BxmlType.ANSITRING:
-            return raw.rstrip(b"\0")
+            return self._ansi(raw.rstrip(b"\0"))
         return bxml.TYPE_READERS[kind](io.BytesIO(raw))
 
-    @staticmethod
-    def _array(kind: int, raw: bytes) -> list:
+    def _array(self, kind: int, raw: bytes) -> list:
         if kind in (BxmlType.STRING, BxmlType.ANSITRING):       # each ends with a NUL
             parts = raw.decode("utf-16-le", "surrogatepass").split("\0") if kind == BxmlType.STRING else raw.split(b"\0")
             parts = parts if parts[-1] else parts[:-1]
-            return [escape_lone_surrogates(p) for p in parts] if kind == BxmlType.STRING else parts
+            return [escape_lone_surrogates(p) if kind == BxmlType.STRING else self._ansi(p) for p in parts]
         if kind in (BxmlType.NULL, BxmlType.BINARY):
             raise ValueError("no array of these: an item has no size")
         read, stream, out = bxml.TYPE_READERS[kind], io.BytesIO(raw), []
