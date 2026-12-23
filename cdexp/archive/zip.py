@@ -98,8 +98,8 @@ def find_end(fh) -> tuple[int, bytes] | None:
             if cd_offset == 0xFFFFFFFF or entries == 0xFFFF or cd_size == 0xFFFFFFFF:
                 if _zip64_directory_found(fh, start + at, signature_at, probes):
                     return start + at, tail[at:]
-                if cd_offset == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:
-                    continue                # else 65,535 members exactly, and no Zip64 record
+                if cd_size == 0xFFFFFFFF:
+                    continue                # else 65,535 members exactly, or an offset not known (see ZipFS)
             if signature_at(start + at - cd_size, b"PK\x01\x02"):
                 return start + at, tail[at:]
             # a Zip64 record in between although the values fit here (bsdtar's zip:zip64 option)
@@ -159,7 +159,9 @@ class ZipFS(ArchiveFS):
         locator = fh.read(20)
         located = self.end_offset >= 20 and locator[:4] == b"PK\x06\x07"
         if full and not located:
-            raise ArchiveError("Zip64 values without a Zip64 locator")
+            if self.cd_size == 0xFFFFFFFF:
+                raise ArchiveError("Zip64 values without a Zip64 locator")
+            cd_offset = self.end_offset - self.cd_size      # `zip -fz` to a pipe: no Zip64 record, yet this offset
         if located and not full and self.count != 0xFFFF:
             # values that fit, and a locator all the same: a Zip64 record, or a member's comment that reads like one
             fh.seek(max(0, self.end_offset - self.cd_size))
