@@ -22,8 +22,8 @@ MUTANTS = [
      'ref, 1 if deleted else 0,\n                _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), '
      '_time(child, "atime"),', "SILENT mtime"),
     ("ext4", "cdexp/extfix.py", "add(pointer, 1)", "add(pointer + 1, 1)", "SILENT contents"),
-    ("ext4", "cdexp/analyses/linuxfs.py", "                    runs.append((block * bs, length))\n",
-     "                    runs.append((block * bs + bs, length))\n", "SILENT deleted: content"),
+    ("ext4", "cdexp/analyses/linuxfs.py", "pieces = [(block * bs, length)] if not places",
+     "pieces = [(block * bs + bs, length)] if not places", "SILENT deleted: content"),
     ("xfs", "cdexp/xfsfix.py", "            if unwritten:\n", "            if False:\n", "SILENT contents"),
     ("xfs", "cdexp/xfsdeleted.py", "    if free_count == total:\n", "    if True:\n", "SILENT xfs-deleted: content"),
     ("btrfs", "cdexp/btrfs.py", "attributes=child.mode, uid=child.uid", "attributes=child.mode, uid=child.gid",
