@@ -2112,11 +2112,18 @@ A key of a registry hive file on the volume: its last-write time, subkeys and va
 logs replayed as above.
 
 ```
-cdexp reg [-v LABEL] [--json] [--segment NAME ...] [--apply-unordered-logs] DISK HIVE [KEY]
+cdexp reg [-v LABEL] [--json] [--clock-corrected] [--segment NAME ...] [--apply-unordered-logs] DISK HIVE [KEY]
 ```
 
 `--apply-unordered-logs` also applies transaction log entries that do not follow the hive's sequence number, shown
 flagged as unverified (see [Transaction logs](#transaction-logs)); nothing is written to the evidence.
+
+`--clock-corrected` (NTFS) says beside each key's time whether Windows wrote it on a wrong clock, by the rules `evtx
+--clock-corrected` follows: `(corrected TIME: ...)` where a logged change set the clock right, else `(clock note N)`,
+the notes listed below. In `--json`, `written_corrected` (as `written`, in ns) and `clock_note` on the key and each
+subkey, and `clock_corrected`, the counts. It reads `clock-changes` first, which takes up to some minutes. A hive made
+elsewhere (Windows' installation image, a copied profile) keeps the key times another computer wrote. The API's registry
+route does not have it: `clock-changes`' `check_times` judges the times given to it.
 
 `HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
 backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key

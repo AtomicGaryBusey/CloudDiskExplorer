@@ -13,6 +13,13 @@
   A note names it now, with where the link leads; it is still not followed. `text-logs` says so of a deleted file too.
   `hashset` ends with that message, as it does for a path not found.
 
+### reg: key times written on a wrong clock (r1225, 2026-12-23)
+
+- **Added:** `reg --clock-corrected`: beside each key's time, the corrected one or a numbered note on why there is none;
+  `written_corrected` and `clock_note` in `--json`. Command line only: over the API, `clock-changes`' `check_times`.
+- **Fixed:** a corrected time lost its seventh decimal (up to 0.9 microseconds), as did a time given to `--since` and
+  the like with more than six.
+
 ### lnk and journal: times written on a wrong clock (r1225, 2026-12-23)
 
 - **Added:** `lnk` and `journal` take `--clock-corrected` (API `clock_corrected`), as `evtx`, `prefetch`,

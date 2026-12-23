@@ -5,6 +5,7 @@ does not only agree with the writer. The time zone values were taken from real W
 Case, Windows XP, and Digital Corpora's NPS 2011 Drug Traffic image, Windows 7); see docs/research-log.md.
 """
 
+import json
 import struct
 
 import pytest
@@ -794,3 +795,51 @@ def test_a_deleted_hives_logs_are_its_own_deleted_ones_and_named(monkeypatch, ca
     rows, notes = registry.log_entries(SimpleNamespace(lookup_all=lambda p, case_insensitive=True:
                                                        [big] if p.endswith(".LOG") else []), primary, True, 2 << 30)
     assert rows == [] and notes and "not replayed: larger than" in notes[0]       # left out, and said
+
+
+def test_a_keys_times_are_clock_corrected(monkeypatch, capsys):
+    """The MCP server's round r1225: registry times had no clock correction. Each key's time is judged by the clock
+    changes; nothing else of the key changes; and the correction keeps the time's 100 ns."""
+    from types import SimpleNamespace
+
+    from cdexp import cli, ops
+
+    # 2024-03-01T12:00:00.1234567Z, and two days later
+    noon = cli._when("2024-03-01T12:00:00.1234567Z")
+    assert noon % 10**9 == 123_456_700
+    key = {"path": "A", "written": noon + 2 * 86400 * 10**9, "notes": [], "values": [], "subkeys": [
+        {"name": "one", "written": noon}, {"name": "two", "written": noon + 2 * 86400 * 10**9},
+        {"name": "none", "written": None}]}
+    monkeypatch.setattr(registry, "open_hive", lambda *a: (None, registry.Replay(dirty=False)))
+    monkeypatch.setattr(registry, "key_json", lambda *a, **k: json.loads(json.dumps(key)))
+    monkeypatch.setattr(registry, "log_entries", lambda *a: ([], []))
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z",
+              "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: SimpleNamespace(rows=[change], summary={}))
+    volume = SimpleNamespace(fs_type="ntfs")
+    monkeypatch.setattr(cli, "Session", lambda args: SimpleNamespace(
+        volume=volume, disk=None, index=None, case_insensitive=True, close=lambda: None,
+        entry=lambda path: {"kind": "file", "size": 0, "path": path}))
+    monkeypatch.setattr(cli.files, "stream", lambda *a: iter([b""]))
+
+    def run(*options):
+        args = cli.build_parser().parse_args(["reg", "disk", "/SOFTWARE", "A", *options])
+        args.func(args)
+        return capsys.readouterr()
+    plain, given = json.loads(run("--json").out), json.loads(run("--json", "--clock-corrected").out)
+    assert given.pop("clock_corrected") == {"corrected": 1, "not known": 2}
+    one, two, none = given["subkeys"]
+    assert one["written_corrected"] == noon - 3600 * 10**9 and one["clock_note"].startswith("written -3600 s")
+    assert two["written_corrected"] is None and "clock here is not known" in two["clock_note"]
+    assert none["written_corrected"] is None and none["clock_note"] is None
+    for item in (given, *given["subkeys"]):
+        del item["written_corrected"], item["clock_note"]
+    assert given == plain
+    shown = run("--clock-corrected")
+    assert "one\\  (corrected 2024-03-01T11:00:00.1234567Z: -3600 s (clock change, record 7))" in shown.out
+    assert "two\\  (clock note 1)" in shown.out and "clock note 1: written: the clock here is not known" in shown.err
+    assert "clock note 2" not in shown.err and "none\\\n" in shown.out
+    assert "corrected" not in run().out
+    volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        run("--clock-corrected")

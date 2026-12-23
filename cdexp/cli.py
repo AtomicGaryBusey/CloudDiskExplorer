@@ -5003,6 +5003,9 @@ def cmd_reg(args):
     from . import registry
 
     session = Session(args)
+    corrected = getattr(args, "clock_corrected", False)
+    if corrected and session.volume.fs_type != "ntfs":
+        raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     row = session.entry(args.hive)
     if row["kind"] != "file":
         raise SystemExit(f"{_printable(args.hive)} is a {row['kind']}, not a hive file")
@@ -5030,12 +5033,24 @@ def cmd_reg(args):
                                                         f"{', deleted' if u['deleted'] else ''})" for u in used))
     key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
                      "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes, "logs": used}
+    clock_notes: dict = {}
+
+    def clock(item) -> str:
+        """What --clock-corrected says of a key, in short: its corrected time, or the number of its note below."""
+        if not item.get("clock_note"):
+            return ""
+        if item["written_corrected"] is not None:
+            return f"  (corrected {_time_full(item['written_corrected'])}: {item['clock_note'].removeprefix('written ')})"
+        return f"  (clock note {clock_notes.setdefault(item['clock_note'], len(clock_notes) + 1)})"
+
+    if corrected:
+        _reg_clock(session, key)
     if args.json:
         print(json.dumps(key, indent=2, default=str))
     else:
-        print(f"key {_printable(key['path'] or '(root)')}  written {_time(key['written'])}")
+        print(f"key {_printable(key['path'] or '(root)')}  written {_time(key['written'])}{clock(key)}")
         for sub in key["subkeys"]:
-            print(f"  {_time(sub['written'])}  {_printable(sub['name'])}\\"
+            print(f"  {_time(sub['written'])}  {_printable(sub['name'])}\\{clock(sub)}"
                   + (f"  (Java name: {_printable(sub['java_name'])})" if "java_name" in sub else "")
                   + ("  (case duplicate)" if sub.get("case_duplicate") else ""))
         for value in key["values"]:
@@ -5047,7 +5062,27 @@ def cmd_reg(args):
                   + ("  (case duplicate)" if value.get("case_duplicate") else ""))
         for note in [*key["notes"], *replayed.notes]:
             log(f"note: {_printable(note)}")
+        for note, number in clock_notes.items():
+            log(f"clock note {number}: {_printable(note)}")
     session.close()
+
+
+def _reg_clock(session, key: dict) -> None:
+    """reg --clock-corrected: the key and its subkeys get written_corrected (ns, as written) and clock_note."""
+    from types import SimpleNamespace
+
+    from . import ops
+
+    told = SimpleNamespace(summary={}, notes=[])
+    items = [key, *key["subkeys"]]
+    rows = [{"written": _time_full(item["written"]) if item["written"] is not None else None} for item in items]
+    # listed first: the summary is written when the last row has been asked for
+    for item, row in zip(items, list(ops.clock_corrected(session, rows, ("written",), told, log, "the hive"))):
+        item["written_corrected"], item["clock_note"] = _when(row["time_corrected"]), row["clock_note"]
+    key["clock_corrected"] = told.summary["clock_corrected"]
+    for note in [*told.notes, "--clock-corrected: a hive made elsewhere (Windows' installation image, a profile copied "
+                              "here) keeps the key times another computer wrote, which this correction does not fit"]:
+        log(f"note: {note}")
 
 
 def cmd_cat(args):
@@ -5904,6 +5939,7 @@ def _when(text: str | None) -> int | None:
 
     # Python 3.10's fromisoformat takes neither "Z" nor more than 6 fractional digits (NTFS gives 7).
     normal = re.sub(r"[zZ]$", "+00:00", text.strip())
+    finer = re.search(r"\.\d{6}(\d{1,3})", normal)          # the digits past microseconds, which datetime does not hold
     normal = re.sub(r"(\.\d{6})\d+", r"\1", normal)
     try:
         moment = datetime.fromisoformat(normal)
@@ -5912,7 +5948,8 @@ def _when(text: str | None) -> int | None:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     delta = moment - _EPOCH
-    return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
+    return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000 + (
+        int(finer[1].ljust(3, "0")) if finer else 0)
 
 
 def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
@@ -7612,6 +7649,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("key", nargs="?", default="", help=r"key path, e.g. 'Select' or 'ControlSet001\Control' (default: "
                                                       "the root key)")
     p.add_argument("--json", action="store_true", help="print the key as JSON")
+    p.add_argument("--clock-corrected", action="store_true",
+                   help="NTFS: beside each key time Windows wrote on a wrong clock that a large clock change later set "
+                        "right, the corrected time and by how much, as timeline --clock-corrected does")
     p.add_argument("--apply-unordered-logs", action="store_true",
                    help="also apply transaction log entries that do not follow the hive's sequence number (Windows "
                         "may have rewritten the hive since): shown flagged as unverified, as they can be older than "

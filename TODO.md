@@ -326,8 +326,8 @@ text) had these already. Left:
 ## The MCP server's round r1225 (2026-12-22: 25.5 of 26, 0 invented)
 
 - [x] A hashed diff ended with an error: fixed, see CHANGELOG 2026-12-22.
-- [ ] Clock: an estimated corrected time for each row of browser-history and timeline; clock correction for registry times
-  (done 2026-12-23: `lnk` and `journal --clock-corrected`).
+- [ ] Clock: an estimated corrected time for each row of browser-history and timeline (clock
+  correction for lnk, journal and registry times: done 2026-12-23, `--clock-corrected`).
 - [x] A path given to lnk, jumplists and the like that is itself a symbolic link was passed by with no note (read in the
   code by the MCP server's session): done 2026-12-23, in 20 analyses.
 - [ ] Linux: ext-deleted by generation, not only by inode; persistence's web scripts by newest change.
