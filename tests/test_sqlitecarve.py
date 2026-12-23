@@ -2,10 +2,12 @@
 SQLite itself writes here. The real check was Google Drive's snapshot.db on the Data Leakage PC: deleted at sign-out
 and written over, its -wal still held the deleted cloud_entry, local_entry and mapping rows."""
 
+import contextlib
 import random
 import shutil
 import sqlite3
 import struct
+from collections import Counter
 
 import pytest
 
@@ -536,14 +538,15 @@ def test_a_freed_row_partly_written_over_is_not_said_to_go_on_elsewhere(tmp_path
 
 def test_a_table_not_read_is_named_not_listed_as_read(tmp_path):
     """The MCP server's round r1225: 0 rows and no reason. A WITHOUT ROWID table was listed among the tables read, as a
-    search of the page found its CREATE TABLE with the ending cut off, and none of its rows was given or missed."""
+    search of the page found its CREATE TABLE with the ending cut off, and none of its rows was given or missed. Such
+    tables are read since; one whose key is in a form not parsed (here a column twice, by two collations) is named."""
     import sqlite3
 
     for encoding in ("UTF-8", "UTF-16le"):
         path = tmp_path / f"{encoding}.db"
         con = sqlite3.connect(path)
         con.execute(f"PRAGMA encoding = '{encoding}'")
-        con.execute("CREATE TABLE kept (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID")
+        con.execute("CREATE TABLE kept (a TEXT, b TEXT, PRIMARY KEY (a, a COLLATE NOCASE)) WITHOUT ROWID")
         con.execute("INSERT INTO kept VALUES ('one', 'two')")
         con.execute("CREATE TABLE plain (note TEXT DEFAULT 'x) WITHOUT ROWID')")
         con.execute("INSERT INTO plain VALUES ('three')")
@@ -909,3 +912,173 @@ def test_google_drives_cloud_rows_hold_no_bytes(tmp_path):
     from cdexp.analyses import winapps
 
     winapps._ns_text(row["modified"])                               # a time out of range ends nothing
+
+
+def _agrees(path, wal=False, tables=None):
+    """The rows in use this reader gives of each table, against SQLite's own answer (of the file as it is now)."""
+    data = path.read_bytes()
+    log = path.with_name(path.name + "-wal")
+    notes: list = []
+    _, records = sqlitecarve.read(data, log.read_bytes() if wal else None, "a.db", notes)
+    with contextlib.closing(sqlite3.connect(path)) as con:
+        return _compared(con, records, notes, tables)
+
+
+def _shown(values) -> str:
+    """A row to compare: SQLite keeps a whole REAL as an integer, and this reader gives what is kept."""
+    return repr(tuple(int(v) if isinstance(v, float) and v.is_integer() else v for v in values))
+
+
+def _compared(con, records, notes, tables):
+    for table in tables or [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]:
+        cursor = con.execute(f'SELECT * FROM "{table}"')
+        names = [d[0] for d in cursor.description]
+        truth = Counter(_shown(row) for row in cursor)
+        got = Counter()
+        for r in records:
+            if r.table == table and r.state == "live":
+                cut = [n for n in r.notes if "cut at" in n or "on overflow pages" in n]
+                got[_shown(r.values[n] for n in names) if not cut else f"cut {r.values[names[0]]!r}"[:40]] += 1
+        whole = Counter({k: v for k, v in got.items() if not k.startswith("cut ")})
+        assert not whole - truth, (table, list((whole - truth))[:3], notes)
+        assert sum(got.values()) == sum(truth.values()), (table, sum(got.values()), sum(truth.values()), notes)
+    return records, notes
+
+
+def test_without_rowid_tables_are_read_as_sqlite_reads_them(tmp_path):
+    """Keys of every shape, page sizes, encodings, rows on interior pages, values past their page, and a -wal."""
+    rng = random.Random(1225)
+    interior = cut = 0
+    new_in_log = 0                                          # databases whose encoding is named in the -wal alone
+    for case in range(60):
+        path = tmp_path / f"{case}.db"
+        con = sqlite3.connect(path)
+        con.execute(f"PRAGMA page_size = {rng.choice((512, 1024, 4096))}")
+        con.execute(f"PRAGMA encoding = '{rng.choice(('UTF-8', 'UTF-16le', 'UTF-16be'))}'")
+        wal = case % 3 == 0
+        if wal:
+            con.execute("PRAGMA journal_mode = WAL")
+            con.execute("PRAGMA wal_autocheckpoint = 0")
+        columns = [f"c{n}" for n in range(rng.randint(2, 7))]
+        kinds = [rng.choice(("TEXT", "INTEGER", "BLOB", "REAL", "")) for _ in columns]
+        key = rng.sample(columns, rng.randint(1, len(columns)))
+        spelt = [rng.choice((k, k.upper(), f'"{k}"', f"[{k}]")) + rng.choice(("", " DESC", " ASC", " COLLATE BINARY"))
+                 for k in key]
+        if len(key) == 1 and rng.random() < 0.5:
+            body = ", ".join(f"{c} {k}" + (" NOT NULL PRIMARY KEY" if c == key[0] else "") for c, k in zip(columns, kinds))
+        else:
+            body = ", ".join(f"{c} {k}" for c, k in zip(columns, kinds)) + rng.choice((", ", ", CONSTRAINT pk ")) \
+                + f"PRIMARY KEY ({', '.join(spelt)})"
+        con.execute(f"CREATE TABLE t ({body}) WITHOUT ROWID")
+        con.execute("CREATE INDEX i ON t (c1)")             # its pages have the same types, and are no rows
+        con.execute("CREATE TABLE plain (id INTEGER PRIMARY KEY, x TEXT)")
+
+        def value(rng=rng):
+            return rng.choice((rng.randint(-2**40, 2**40), rng.random(), "w" * rng.choice((3, 30, 900)) + str(rng.random()),
+                               rng.randbytes(9), rng.choice((None, 0, 1))))
+        for n in range(rng.choice((3, 60, 400))):
+            row = [value() if c not in key else f"{n}-{rng.random()}" if c == key[0] else n for c in columns]
+            con.execute(f"INSERT INTO t VALUES ({', '.join('?' * len(row))})", row)
+            con.execute("INSERT INTO plain (x) VALUES (?)", (str(n),))
+        con.commit()
+        con.execute(f"DELETE FROM t WHERE {columns[0]} LIKE '%7'")
+        con.execute("ALTER TABLE t ADD COLUMN later TEXT")
+        con.commit()
+        keep = path.with_name("copy.db")
+        keep.write_bytes(path.read_bytes())
+        if wal:
+            keep.with_name("copy.db-wal").write_bytes(path.with_name(path.name + "-wal").read_bytes())
+        con.close()
+        before = keep.read_bytes()
+        new_in_log += wal and before[56:60] == bytes(4)
+        records, notes = _agrees(keep, wal, ["t", "plain"])
+        assert not any("could not be read" in n for n in notes)
+        rows = [r for r in records if r.table == "t" and r.state == "live"]
+        assert all(list(r.values) == columns + ["later"] for r in rows)         # in the order declared
+        assert all(r.rowid is None for r in rows)
+        cut += sum(1 for r in rows if any("cut at" in n for n in r.notes))
+        interior += len(rows) == 0 or len({r.where for r in rows}) > 3
+        for old in keep.parent.glob("copy.db*"):
+            old.unlink()
+    assert interior > 10 and cut > 10 and new_in_log > 3                       # the cases meant were met
+
+
+def test_an_earlier_copy_of_a_without_rowid_page_is_read_as_a_guess(tmp_path):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute("CREATE TABLE t (b INTEGER, a TEXT PRIMARY KEY) WITHOUT ROWID")
+    con.execute("INSERT INTO t VALUES (1, 'gone')")
+    con.commit()
+    con.execute("DELETE FROM t")
+    con.execute("INSERT INTO t VALUES (2, 'here')")
+    con.commit()
+    data, wal = path.read_bytes(), (tmp_path / "a.db-wal").read_bytes()
+    con.close()
+    notes: list = []
+    _, records = sqlitecarve.read(data, wal, "a.db", notes)
+    assert [(r.state, r.values) for r in records] == [("older copy", {"b": 1, "a": "gone"}), ("live", {"b": 2, "a": "here"})]
+    assert "may be another's" in records[0].notes[0] and not records[1].notes
+    assert any("deleted rows are not looked for in WITHOUT ROWID tables: 't'" in n for n in notes)
+
+
+def test_a_without_rowid_cell_that_cannot_be_read_is_counted(tmp_path):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE t (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID")
+    con.executemany("INSERT INTO t VALUES (?, 'x')", [("one",), ("two",)])
+    con.commit()
+    page, size = con.execute("SELECT rootpage FROM sqlite_master").fetchone()[0], con.execute("PRAGMA page_size").fetchone()[0]
+    con.close()
+    data = bytearray(path.read_bytes())
+    base = (page - 1) * size
+    cell = struct.unpack_from(">H", data, base + 8)[0]
+    data[base + cell + 1] = 0x7F                            # a header longer than its table's could be
+    notes: list = []
+    _, records = sqlitecarve.read(bytes(data), None, "a.db", notes)
+    assert [r.values["a"] for r in records] == ["two"]
+    assert any("1 row(s) in use of WITHOUT ROWID tables could not be read" in n for n in notes)
+
+
+def test_every_way_to_declare_a_table_is_read_as_sqlite_reads_it(tmp_path):
+    """Found 2026-12-23: a column SQLite works out (VIRTUAL) is not in the row, and the columns after it got each
+    other's values; `INTEGER PRIMARY KEY DESC` is not the rowid; a key with NOT NULL before it, a constraint's name or
+    another case is, and its value was null."""
+    body = "a TEXT, b TEXT"
+    for n, declared in enumerate((
+            "id INTEGER PRIMARY KEY, a TEXT, up TEXT GENERATED ALWAYS AS (upper(a)) VIRTUAL, b TEXT",
+            "id INTEGER PRIMARY KEY, a TEXT, up TEXT AS (upper(a)), b TEXT",
+            "id INTEGER PRIMARY KEY, a TEXT, up TEXT AS (upper(a)) STORED, b TEXT",
+            "id INTEGER PRIMARY KEY, a TEXT DEFAULT ' AS (x) ', b TEXT DEFAULT 'PRIMARY KEY'",
+            f"id INTEGER PRIMARY KEY DESC, {body}", f"id INTEGER NOT NULL PRIMARY KEY, {body}",
+            f"id INTEGER, {body}, CONSTRAINT pk PRIMARY KEY (id)", f"id INTEGER, {body}, PRIMARY KEY (ID)",
+            f'"id" INTEGER, {body}, CONSTRAINT "the key" PRIMARY KEY ([id] DESC)', f"id INT PRIMARY KEY, {body}",
+            f"id INTEGER, {body}, PRIMARY KEY (id, a)", f"id INTEGER(8) PRIMARY KEY, {body}")):
+        path = tmp_path / f"{n}.db"
+        con = sqlite3.connect(path)
+        con.execute(f"CREATE TABLE t ({declared})")
+        con.executemany("INSERT INTO t (id, a, b) VALUES (?, ?, ?)", [(5, "x", "y"), (9, "p", "q")])
+        con.commit()
+        con.close()
+        _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", [])
+        got = [(r.values["id"], r.values["a"], r.values["b"]) for r in records if r.state == "live"]
+        assert sorted(got) == [(5, "x", "y"), (9, "p", "q")], declared
+        assert ("up" in records[0].values) == ("STORED" in declared) and not records[0].notes, declared
+
+
+def test_a_table_whose_statement_goes_on_past_its_page_is_read(tmp_path):
+    for rowid in ("", " WITHOUT ROWID"):
+        path = tmp_path / f"long{len(rowid)}.db"
+        con = sqlite3.connect(path)
+        con.execute("PRAGMA page_size = 512")
+        columns = ", ".join(f"a_long_column_name_{n} TEXT" for n in range(60))
+        con.execute(f"CREATE TABLE t (id TEXT PRIMARY KEY, {columns}){rowid}")
+        con.execute("INSERT INTO t (id, a_long_column_name_59) VALUES ('one', 'last')")
+        con.commit()
+        con.close()
+        notes: list = []
+        _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+        row, = [r for r in records if r.table == "t" and r.state == "live"]
+        assert row.values["id"] == "one" and row.values["a_long_column_name_59"] == "last" and len(row.values) == 61
+        assert not any("not read" in n for n in notes), notes

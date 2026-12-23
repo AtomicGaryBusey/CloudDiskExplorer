@@ -3509,6 +3509,10 @@ One row per record: `file`, `table`, `rowid`, `state` (`live`: in the newest cop
 no table reaches any more), `where` (the page or the `-wal` frame), `values` (a JSON object, blobs in hex) and
 `note` (a value cut where its page ends: overflow pages are not followed).
 
+The rows of a `WITHOUT ROWID` table are read from its index: those in use, and older copies in the `-wal`, each noted as
+perhaps another table's. **Deleted rows are not looked for in such a table**, and a note says so. They have no `rowid`. A
+column SQLite works out when asked (`GENERATED ... VIRTUAL`) is not stored, so it is not among the `values`.
+
 A row in use is told to be a table's by the page it is in, as SQLite tells it, with whatever types it holds. A row
 written before a column was added has no value for it: the value is null and the note says so, where SQLite shows the
 column's default. A deleted row on a table's page is tried as that table's first. One on a page no table reaches any
@@ -3517,8 +3521,8 @@ several tables have the same, its note names the others it may be of.
 
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that
-is **not read**: a `WITHOUT ROWID` table (SQLite keeps its rows in an index: open an exported copy with SQLite), a
-virtual table (what it stores is in the tables named after it), or a `CREATE TABLE` this reader does not parse.
+is **not read**: a `WITHOUT ROWID` table dropped since, or whose key this reader does not parse (open an exported copy
+with SQLite), a virtual table (what it stores is in the tables named after it), or a `CREATE TABLE` this reader does not parse.
 
 Text is read in the encoding the database's header names: UTF-8, UTF-16LE or UTF-16BE (FileZilla's `queue.sqlite3`
 is UTF-16LE), and a note says which when it is not UTF-8. A `-wal` with no database file left is read as UTF-8, and

@@ -341,7 +341,8 @@ text) had these already. Left:
 - [x] sqlite: rows in use given to the first table they fitted, and those written before `ADD COLUMN` lost: done
   2026-12-23.
 - [ ] sqlite: a deleted row written before `ADD COLUMN` (fewer values than its table has columns) is not found.
-- [ ] sqlite: read `WITHOUT ROWID` tables (index b-trees, pages 0x02 and 0x0A; the key's columns come first).
+- [x] sqlite: read `WITHOUT ROWID` tables: done 2026-12-23, their rows in use and older copies.
+- [ ] sqlite: deleted rows of `WITHOUT ROWID` tables, in free space and on pages no table reaches now.
 - [x] Downloads and `hashset` rows of a deleted file say how many of its clusters are in use again: done 2026-12-23
   (`X-Cdexp-Recovery`).
 - [x] The same in the export manifest: done 2026-12-23.

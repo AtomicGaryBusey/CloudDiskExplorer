@@ -16,6 +16,18 @@
 - **Added:** `hashset` rows of deleted files have `clusters` and `clusters_in_use`, and their note says what they mean.
 - **Fixed:** the entry's `ntfs_recovery` counted clusters it could not look up as free. It says so now.
 
+### sqlite: `WITHOUT ROWID` tables, and every way to declare a table (2026-12-23)
+
+- **Added:** the rows of `WITHOUT ROWID` tables, in use and in older copies in the `-wal`. Deleted ones are not looked
+  for, which a note says.
+- **Fixed: columns of a table with a computed (`GENERATED ... VIRTUAL`) column.** Between b63cdeb0 and this change its
+  values were given under the wrong columns; before that its rows were not listed. No stable build has the wrong columns.
+- **Fixed:** the key's value was null where it is declared `INTEGER NOT NULL PRIMARY KEY`, by a named constraint, or in
+  another case; the rows of a table with `INTEGER PRIMARY KEY DESC` were not listed.
+- **Fixed:** a table whose `CREATE TABLE` is too long for its page was not known. A new UTF-16 database whose encoding is
+  still only in its `-wal` was read as UTF-8, so none of its text was.
+- Checked against SQLite itself: 2,520 databases made at random, and the real ones below.
+
 ### sqlite: rows given to the right table, and none in use lost (2026-12-23)
 
 - **Fixed: rows of one table were listed as another's.** A row in use was given to the first table whose columns it
