@@ -376,8 +376,27 @@ def _audit(event, args):
 sys.addaudithook(_audit)
 
 
+# Where the Azure, AWS and Google Cloud tools and libraries look for who is signed in: empty places for every example, so
+# one that asks cannot find the account of whoever runs the tests
+SIGNED_IN = ("AZURE_CONFIG_DIR", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "CLOUDSDK_CONFIG")
+
+
 @pytest.fixture
-def offline(monkeypatch):
+def offline(monkeypatch, tmp_path):
+    for name in [n for n in os.environ if n.startswith(("AWS_", "AZURE_", "CLOUDSDK_", "GOOGLE_", "GCLOUD_"))]:
+        monkeypatch.delenv(name)
+    nobody = tmp_path / "nobody-signed-in"
+    nobody.mkdir()
+    for name in SIGNED_IN:
+        monkeypatch.setenv(name, str(nobody / name.lower()))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # the examiner's own cdexp settings; set first, so that what cli.main sets for an option is undone too
+    for name in ("CDEXP_DEBUG", "CDEXP_STRICT_SOURCE", "CDEXP_URL"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("COLUMNS", "80")     # help text as on any machine, and argparse does not ask the console
+    monkeypatch.setenv("LINES", "24")
+
     def refused(*args, **kwargs):
         raise AssertionError(f"reached for the network or a program: {args[:2]}")
 
@@ -532,6 +551,10 @@ def test_the_guards_refuse(offline, tmp_path):
             open(ROOT / "never-made", "w")
         with pytest.raises(AssertionError, match="network"):
             socket.create_connection(("example.com", 80), timeout=1)
+        with pytest.raises(AssertionError, match="program"):
+            subprocess.run([sys.executable, "-c", ""])
+        for name in SIGNED_IN:          # nobody is signed in there
+            assert Path(os.environ[name]).is_relative_to(tmp_path) and not Path(os.environ[name]).exists()
     finally:
         _allowed.clear()
     assert not (ROOT / "never-made").exists()
