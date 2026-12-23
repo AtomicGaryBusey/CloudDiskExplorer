@@ -26,10 +26,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from dissect.squashfs import SquashFS
+from dissect.squashfs.c_squashfs import c_squashfs
 from dissect.squashfs.exceptions import Error as _DissectSquashError
 
 from .names import escape_component
-from . import zstdframe
+from . import lzodata, zstdframe
 
 ZSTD_COMPRESSION = 6
 
@@ -41,8 +42,18 @@ class _Zstd:
         return zstdframe.decompress(data, expected)
 
 
+class _Lzo:
+    """The same over cdexp's LZO wrapper (lzodata): damaged data is an error of that file. dissect.squashfs takes
+    dissect.util's Python decoder, which gave wrong bytes for some damaged blocks the native one refuses."""
+
+    def decompress(self, data: bytes, expected: int) -> bytes:
+        return lzodata.decompress(data, expected)
+
+
 def _with_zstd(initialize):
     def initialize_or_zstd(id: int, options):
+        if id == c_squashfs.LZO_COMPRESSION:
+            return _Lzo()
         try:
             return initialize(id, options)
         except ValueError:          # "Compression ID 6 requested but module ... is not available"
@@ -55,7 +66,8 @@ def _with_zstd(initialize):
 
 def _install_zstd() -> None:
     """dissect.squashfs looks its decompressor up through `compression.initialize` as each image opens: a fallback
-    for the one it cannot serve on Python 3.13 (found 2026-12-03: every Zstandard SquashFS image was not read)."""
+    for the one it cannot serve on Python 3.13 (found 2026-12-03: every Zstandard SquashFS image was not read), and
+    cdexp's own for LZO."""
     from dissect.squashfs import compression
 
     if not getattr(compression.initialize, "cdexp", False):
@@ -70,9 +82,26 @@ if TYPE_CHECKING:
     from dissect.squashfs.squashfs import INode
 
 MAGIC = b"hsqs"
+METADATA = c_squashfs.SQUASHFS_METADATA_SIZE      # 8 KiB: what a metadata block holds, whatever the data block size
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256               # directories deeper than this are listed but not descended (a safety cap)
 MAX_LINK = 4096               # a symlink target longer than this (a crafted image) is not read into memory
+
+
+class _SquashFS(SquashFS):
+    """dissect.squashfs decompresses a metadata block to no more than the image's data block size. With blocks of 4 KiB
+    (mksquashfs -b 4096) that is half of it: LZ4 refused the volume, and cdexp's Zstandard decoder gave the first half."""
+
+    def _read_block(self, block: int, length: int | None = None) -> tuple[int, bytes]:
+        if length is not None:
+            return super()._read_block(block, length)
+        self.fh.seek(block)
+        header, = struct.unpack("<H", self.fh.read(2))
+        size = header & ~c_squashfs.SQUASHFS_COMPRESSED_BIT
+        data = self.fh.read(size)
+        if not header & c_squashfs.SQUASHFS_COMPRESSED_BIT:
+            data = self._compression.decompress(data, METADATA)
+        return block + 2 + size, data
 
 
 def _loc(inode: INode) -> int:
@@ -86,9 +115,9 @@ def _has_loc(inode) -> bool:
 
 # A damaged image may fail inside dissect.squashfs in ways beyond its own Error (including a decompressor's error, as
 # directory metadata and file data are compressed); a partial failure lists what it can rather than crashing.
-# NotImplementedError: dissect.squashfs raises it for an unsupported compression id or a pre-4.0 big-endian image.
+# TypeError, AttributeError: an inode of a type it does not know, or not its directory entry's. NotImplementedError: dissect.squashfs raises it for an unsupported compression id or a pre-4.0 big-endian image.
 _READ_ERRORS = (_DissectSquashError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
-                KeyError, zlib.error, lzma.LZMAError, zstdframe.ZstdUnavailable)
+                KeyError, TypeError, AttributeError, zlib.error, lzma.LZMAError, zstdframe.ZstdUnavailable)
 
 
 class SquashfsError(Exception):
@@ -137,7 +166,7 @@ class SquashFsFS:
         self.unreadable: dict[str, str] = {}
         try:
             fh.seek(0)   # dissect.squashfs reads the superblock from the current position; is_squashfs left it at 4
-            self.fs = SquashFS(fh)
+            self.fs = _SquashFS(fh)
             root = self.fs.get("/")
             # reading the root inode's fields forces its (compressed) metadata, which can fail on a damaged image
             self.root_entry = Entry("/", "", "dir", 0, _loc(root), mtime=_ns(root.mtime),
@@ -192,8 +221,9 @@ class SquashFsFS:
                     continue
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
-                kind = self._kind(child)
+                kind = "other"
                 try:
+                    kind = self._kind(child)
                     # ref is the inode's physical location (metadata block, offset): the reader assigns it, the image
                     # cannot make two different inodes collide, and the same location always reads the same bytes, so
                     # a shared ref (a hard link) is not a misattribution. inode_number is a label the image chooses.
@@ -203,7 +233,8 @@ class SquashFsFS:
                                   attributes=child.mode, uid=child.uid, gid=child.gid)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
-                    entry = Entry(path, text, "other", 0, _loc(child) if _has_loc(child) else len(out))
+                    kind = "other"
+                    entry = Entry(path, text, kind, 0, _loc(child) if _has_loc(child) else len(out))
                 out.append(entry)
                 self._by_ref.setdefault(entry.ref, entry)     # first wins: a shared location is the same inode
                 self._inodes.setdefault(entry.ref, child)
