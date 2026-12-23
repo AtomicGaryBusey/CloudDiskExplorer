@@ -10,7 +10,8 @@
 LVM, md RAID and LUKS were compared with Linux 6.8 on some 400 sets of small disks made by Linux's own tools. Several
 kinds of volume gave wrong bytes and nothing said so. **If you reported files from one of the volumes below, read them
 again.** Most of the faults were in the library that read them, dissect.volume (3.18 was tried, no other release),
-and the RAID6 rebuild's were cdexp's own.
+and the RAID6 rebuild's were cdexp's own. cdexp still takes the RAID layouts from the library,
+so it now asks for dissect.volume 3.18 or later.
 
 - **Fixed, can affect results: LVM.** Wrong in every version that opens them, v0.1.0 and stable-20261223b included:
   - a snapshot (`lvcreate -s`) gave its raw store, and an origin being merged with its snapshot gave the old data:
