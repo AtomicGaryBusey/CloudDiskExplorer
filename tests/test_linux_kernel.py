@@ -423,3 +423,17 @@ def test_btrfs_subvolume_that_does_not_open_is_said(monkeypatch):
     paths = {e.path for e in fs.entries()}
     assert {"/outer/o.txt", "/outer/nested", "/snap/nested", "/keeps/gone"} <= paths
     assert "/outer/nested" in fs.unreadable and not {"/outer", "/snap/nested", "/keeps/gone"} & set(fs.unreadable)
+
+
+@pytest.mark.parametrize("blocks, clusters", [(0, 1), (0, 20), (0, 21), (0, 0xFFFFFFFF), (2, 1), (50, 60)])
+def test_ext4_bigalloc_sizes_that_do_not_agree_are_refused(blocks, clusters):
+    """The clusters of a group are its blocks divided by the ratio of the two sizes, or Linux does not mount it."""
+    from cdexp import extfix
+    from dissect.extfs import ExtFS
+
+    extfix.patch()
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-ext4-bigalloc.img.xz").read_bytes()))
+    ExtFS(io.BytesIO(data))
+    struct.pack_into("<II", data, 1024 + 0x18, blocks, clusters)
+    with pytest.raises(NotImplementedError):
+        ExtFS(io.BytesIO(data))

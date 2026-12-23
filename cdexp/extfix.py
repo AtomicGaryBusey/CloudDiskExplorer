@@ -200,9 +200,11 @@ def patch() -> None:
         count in clusters: every block number read here is a block's. It is shown the two sizes alike."""
         fh.seek(1024)
         head = fh.read(1024)
-        blocks, clusters = struct.unpack_from("<II", head, 0x18) if len(head) == 1024 else (0, 0)
-        if blocks == clusters or not struct.unpack_from("<I", head, 0x64)[0] & BIGALLOC or not blocks <= clusters <= 20:
-            original_init(self, fh)
+        blocks, clusters, per_group, clusters_per_group = \
+            struct.unpack_from("<4I", head, 0x18) if len(head) == 1024 else (0, 0, 0, 0)
+        if blocks == clusters or not struct.unpack_from("<I", head, 0x64)[0] & BIGALLOC or \
+                not blocks <= clusters <= 20 or per_group != clusters_per_group << clusters - blocks:
+            original_init(self, fh)     # which refuses it, as Linux does where the sizes do not agree
             return
         original_init(self, _Alike(fh, head[:0x1C] + head[0x18:0x1C] + head[0x20:]))
         self.fh = fh
