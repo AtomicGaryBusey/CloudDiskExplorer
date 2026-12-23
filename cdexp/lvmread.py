@@ -261,9 +261,16 @@ class Group:
         if name not in self.lvs:
             raise LvmError(f"logical volume not found: {name}")
         if not raw and name in self.snapshots:
-            raise LvmError("a classic snapshot is not read")
+            origin, chunk = self.snapshots[name]
+            if origin not in self.lvs:
+                raise LvmError(f"the snapshot's origin {origin} is not in the group")
+            return SnapshotStream(self._open(origin, depth + 1, said, raw=True),
+                                  self._open(name, depth + 1, said, raw=True), chunk)
         if not raw and name in self.merging:
-            raise LvmError("a snapshot is being merged into it: this is not read")
+            store, chunk = self.merging[name]
+            said.append(f"the snapshot {store} was being merged into it: read as Linux reads it, merged")
+            return SnapshotStream(self._open(name, depth + 1, said, raw=True),
+                                  self._open(store, depth + 1, said, raw=True), chunk, merging=True)
         stream, end = MappingStream(), 0
         for segment in self.segments(name):
             if segment["start_extent"] * self.extent != end:
@@ -561,6 +568,58 @@ class StripeStream(_BlockStream):
     def _from(self, number: int):
         row, area = divmod(number, len(self.areas))
         return self.areas[area], row * self.block
+
+
+class SnapshotStream(_BlockStream):
+    """dm-snapshot with the persistent store (dm-snap-persistent.c): the origin, except for the chunks the store holds.
+    The store: a header chunk, then areas of one chunk of (old chunk, new chunk) pairs and the chunks they name; the
+    list ends at the first pair whose new chunk is 0."""
+
+    MAGIC = 0x70416E53                  # "SnAp"
+
+    def __init__(self, origin, store, chunk_sectors, merging: bool = False):
+        self.origin, self.store = origin, store
+        head = _read_at(store, 0, 16)
+        magic, valid, version, chunk = struct.unpack("<4I", head) if len(head) == 16 else (0, 0, 0, 0)
+        if magic == 0 and valid == 0:   # never activated: nothing was written to it
+            chunk, self._map = chunk_sectors, {}
+        elif magic != self.MAGIC or version != 1:
+            raise LvmError("the snapshot's store has no header")
+        elif not valid:
+            raise LvmError("Linux marked the snapshot as invalid: its store ran out of space or failed, so it is no "
+                           "copy of the volume any more")
+        else:
+            self._map = None
+        if type(chunk) is not int or not 8 <= chunk <= 1 << 20 or chunk & (chunk - 1):
+            raise LvmError(f"the snapshot's store has chunks of {chunk} sectors")
+        self.block, self.merging = chunk * SECTOR, merging
+        super().__init__(origin.size)
+
+    @property
+    def where(self) -> dict[int, int]:
+        """{chunk of the volume: chunk of the store}, read when first needed."""
+        if self._map is None:
+            found, each, area = {}, self.block // 16, 0
+            while True:
+                table = _read_at(self.store, (1 + area * (each + 1)) * self.block, self.block)
+                if len(table) < self.block:
+                    break               # the store is full
+                pairs = struct.unpack(f"<{each * 2}Q", table)
+                ended = False
+                for old, new in zip(pairs[::2], pairs[1::2], strict=True):
+                    if not new:
+                        ended = True
+                        break
+                    found[old] = new
+                if ended:
+                    break
+                area += 1
+            self._map = found
+        return self._map
+
+    def _from(self, number: int):
+        new = self.where.get(number)
+        return (self.origin, number * self.block) if new is None else (self.store, new * self.block)
 
 
 # -- persistent-data (drivers/md/persistent-data): B-trees and arrays in 4 KiB metadata blocks

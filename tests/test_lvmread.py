@@ -9,7 +9,7 @@ from test_volume_layers import LINUX, digest, env, linux, members, opened  # noq
 
 from cdexp import cli
 from cdexp.disk import volumes
-from cdexp.lvmread import LvmError, Pv, _crc, groups_of, parse_text
+from cdexp.lvmread import LvmError, Pv, SnapshotStream, _crc, groups_of, parse_text
 
 PV = 1 << 20                # each fixture's physical volume is a partition from 1 MiB on
 MDA = PV + 4096
@@ -229,3 +229,27 @@ def test_a_raid_volume_is_read_from_its_current_images(env):  # noqa: F811
     paths = members(env, "lvm-small-raid1-stale")
     assert "image 0 is stale" in every_volume(paths, "lvm-small-raid1-stale")[0]
     assert "which may be older" in listed(paths[0])["lvm:vg0/r"][1]
+
+
+# ---------------------------------------------------------------- classic snapshots
+
+def test_a_snapshot_shows_the_volume_as_it_was(env):  # noqa: F811
+    """The snapshot's store itself (it begins with "SnAp") was given as the volume."""
+    path, = members(env, "lvm-small-snapshot")
+    every_volume([path], "lvm-small-snapshot")
+    got, said = listed(path)["lvm:vg0/full"]        # its store ran out: Linux gives no byte of it
+    assert got is None and "marked the snapshot as invalid" in said
+
+
+def test_a_snapshot_store_that_is_damaged_is_refused_and_a_full_one_ends():
+    origin = io.BytesIO(bytes(8 * 4096))
+    origin.size = 8 * 4096
+    for head in (struct.pack("<4I", 0x70416E53, 1, 2, 8), struct.pack("<4I", 0x70416E53, 1, 1, 7), b"x" * 16,
+                 struct.pack("<4I", 0x70416E53, 1, 1, 0), b"abc"):
+        with pytest.raises(LvmError):
+            SnapshotStream(origin, io.BytesIO(head.ljust(4096, b"\1")), 8)
+    store = struct.pack("<4I", 0x70416E53, 1, 1, 8).ljust(4096, b"\0")
+    store += struct.pack("<2Q", 3, 2).ljust(4096, b"\1")            # an area of pairs with no end, then the store's
+    data = SnapshotStream(origin, io.BytesIO(store + b"n" * 4096), 8)
+    assert data.read() == bytes(3 * 4096) + b"n" * 4096 + bytes(4 * 4096)
+    assert SnapshotStream(origin, io.BytesIO(bytes(8192)), 8).read() == bytes(8 * 4096)     # never activated
