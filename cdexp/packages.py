@@ -33,9 +33,11 @@ MAX_APT_FIELD = 64 << 10        # characters of an apt history field read (a lon
 DPKG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (install|upgrade|remove|purge|disappear) ([^\s:]+)(?::([^\s:]+))? "
                        r"(\S+) (\S+)\s*$")
 DPKG_FORM = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (?!(?:install|upgrade|remove|purge|disappear) )[a-z]")
-APT_FIELD = re.compile(r"^(Start-Date|End-Date|Commandline|Requested-By|Install|Upgrade|Remove|Purge|Downgrade|"
-                       r"Reinstall): ?(.*)$")
+APT_FIELD = re.compile(r"^(Start-Date|End-Date|Commandline|Requested-By|Error|Install|Upgrade|Remove|Purge|Downgrade|"
+                       r"Reinstall|Disappeared): ?(.*)$")
 APT_PACKAGE = re.compile(r"([^\s:(),]{1,256})(?::([^\s:(),]{1,64}))? \(([^)]{0,512})\)")   # one piece, anchored
+# "Disappeared: a (1.0), b": a version only where apt still knew one
+APT_GONE = re.compile(r"([^\s:(),]{1,256})(?::([^\s:(),]{1,64}))?(?: \(([^),]{0,512})\))?")
 
 
 def decompress(data: bytes, name: str) -> bytes:
@@ -181,46 +183,70 @@ def dpkg_log(text: str, zone, notes: set, told: list | None = None):
         told.append(f"{unread} line(s) not in dpkg's form, not read (the first is line {first})")
 
 
-def apt_history(text: str, zone, notes: set):
-    """Each package of each apt run, with the run's start time, command line and who asked (Requested-By)."""
-    run: dict = {}
-    for line in text.splitlines() + [""]:
-        if not line.strip():
-            run = {}
-            continue
-        if len(line) > MAX_APT_FIELD:
-            # said, as a row of its own: it was skipped without a word, its packages missing from the listing (the
-            # engineering review's D-433)
-            key = APT_FIELD.match(line[:64])
-            yield {"time": None, "time_local": None, "action": "not read", "package": None, "arch": None,
-                   "version": None, "old_version": None, "commandline": run.get("Commandline"),
-                   "requested_by": run.get("Requested-By"),
-                   "note": f"an apt history line of {len(line)} characters"
-                           + (f" ({key.group(1)}:)" if key else "")
-                           + f", longer than the {MAX_APT_FIELD} read: the packages it names are not listed"}
-            continue
-        found = APT_FIELD.match(line[:64])
-        if not found:
-            continue
-        found = APT_FIELD.match(line)
-        key, value = found.groups()
-        if key in ("Start-Date", "End-Date", "Commandline", "Requested-By"):
-            run[key] = value.strip()
-            continue
-        when, local = _local(*(run.get("Start-Date", " ").split(None, 1) + [""])[:2], zone, notes) \
+def _apt_runs(text: str):
+    """The lines of each run in apt's history: apt puts an empty line before each Start-Date; where a crash left
+    none, the Start-Date alone begins the next run, which took the earlier one's Requested-By."""
+    run: list = []
+    for line in text.split("\n"):
+        if not line.strip() or line.startswith("Start-Date:"):
+            if run:
+                yield run
+            run = []
+        if line.strip():
+            run.append(line)
+    if run:
+        yield run
+
+
+def apt_history(text: str, zone, notes: set, told: list | None = None):
+    """Each package of each apt run, with the run's start time, command line and who asked (Requested-By). A run apt
+    ended with an Error says so on its rows; names not in apt's form are counted in told."""
+    unread = 0
+    for lines in _apt_runs(text):
+        run, lists = {}, []
+        for line in lines:
+            found = APT_FIELD.match(line if len(line) <= MAX_APT_FIELD else line[:64])
+            key = found.group(1) if found else None
+            if len(line) > MAX_APT_FIELD:
+                lists.append((key, None, len(line)))
+            elif key in ("Start-Date", "End-Date", "Commandline", "Requested-By", "Error"):
+                run[key] = found.group(2).strip()
+            elif key:
+                lists.append((key, found.group(2), len(line)))
+        failed = f"apt ended this run with an error: {run['Error'][:200]}" if run.get("Error") else None
+        when, local = _local(*(run["Start-Date"].split(None, 1) + [""])[:2], zone, notes) \
             if run.get("Start-Date") else (None, None)
-        # "a:i386 (1.0), b:all (2.0, automatic)": split into pieces, each matched whole: no search across the field
-        pieces = [p if p.endswith(")") else p + ")" for p in value.split("), ")]
-        for package, arch, versions in (m.groups() for m in map(APT_PACKAGE.fullmatch, pieces) if m):
-            parts = [v.strip() for v in versions.split(",")]
-            automatic = "automatic" in parts
-            parts = [v for v in parts if v != "automatic"]
-            old, new = (parts + [None, None])[:2] if key in ("Upgrade", "Downgrade") else (None, parts[0] if parts
-                                                                                         else None)
-            yield {"time": when, "time_local": local, "action": key.lower(), "package": package, "arch": arch,
-                   "version": new, "old_version": old, "commandline": run.get("Commandline"),
-                   "requested_by": run.get("Requested-By"),
-                   "note": "installed as a dependency (automatic)" if automatic else None}
+        for key, value, length in lists:
+            if value is None:
+                # said, as a row of its own: it was skipped without a word, its packages missing from the listing (the
+                # engineering review's D-433)
+                yield {"time": None, "time_local": None, "action": "not read", "package": None, "arch": None,
+                       "version": None, "old_version": None, "commandline": run.get("Commandline"),
+                       "requested_by": run.get("Requested-By"),
+                       "note": f"an apt history line of {length} characters" + (f" ({key}:)" if key else "")
+                               + f", longer than the {MAX_APT_FIELD} read: the packages it names are not listed"}
+                continue
+            # "a:i386 (1.0), b:all (2.0, automatic)": split into pieces, each matched whole: no search across the field
+            gone = key == "Disappeared"
+            for piece in value.strip(", ").split(", " if gone else "), ") if value.strip() else ():
+                found = APT_GONE.fullmatch(piece) if gone else \
+                    APT_PACKAGE.fullmatch(piece if piece.endswith(")") else piece + ")")
+                if not found:
+                    unread += 1
+                    continue
+                package, arch, versions = found.groups()
+                parts = [v.strip() for v in (versions or "").split(",")]
+                automatic = "automatic" in parts
+                parts = [v for v in parts if v and v != "automatic"]
+                old, new = (parts + [None, None])[:2] if key in ("Upgrade", "Downgrade") else (None, parts[0] if parts
+                                                                                             else None)
+                yield {"time": when, "time_local": local, "action": key.lower(), "package": package, "arch": arch,
+                       "version": new, "old_version": old, "commandline": run.get("Commandline"),
+                       "requested_by": run.get("Requested-By"),
+                       "note": "; ".join(filter(None, ["installed as a dependency (automatic)" if automatic else None,
+                                                       failed])) or None}
+    if unread and told is not None:
+        told.append(f"{unread} package name(s) not in apt's form, not read")
 
 
 def rpm_header(blob: bytes) -> dict:

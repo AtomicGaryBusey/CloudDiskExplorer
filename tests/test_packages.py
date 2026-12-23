@@ -354,3 +354,22 @@ def test_dpkgs_log_its_disappearances_and_what_is_not_read(tmp_path, monkeypatch
                     ("disappear", "a", "1", None, "2026-12-23T12:44:52Z")]
     assert "/var/log/dpkg.log: 4 line(s) not in dpkg's form, not read (the first is line 5)" in result.notes
     assert result.summary["problems"] == 1
+
+
+def test_apts_failed_cut_short_and_disappeared_runs():
+    """An apt run that ended with an Error listed its packages as any other; a run a crash cut short, with no empty
+    line after it, gave the next one its Requested-By; a name not in apt's form was skipped without a word."""
+    text = ("\nStart-Date: 2026-01-02  03:04:05\nCommandline: apt install a\x0cInstall: forged:all (1)\n"
+            "Requested-By: alice (1000)\nInstall: a:all (1), b:amd64 (2, automatic)\n"
+            "Error: Sub-process /usr/bin/dpkg returned an error code (1)\nEnd-Date: 2026-01-02  03:04:06\n"
+            "\nStart-Date: 2026-01-02  04:00:00\nRequested-By: bob (1001)\nInstall: c:all (1), d:al\n"
+            "Start-Date: 2026-01-02  05:00:00\nDisappeared: e, f:all (3), g h\nUpgrade: i:all (1, 2)\n")
+    rows = list(packages.apt_history(text, None, set(), told := []))
+    failed = "apt ended this run with an error: Sub-process /usr/bin/dpkg returned an error code (1)"
+    assert [(r["action"], r["package"], r["old_version"], r["version"], r["requested_by"], r["note"]) for r in rows] == [
+        ("install", "a", None, "1", "alice (1000)", failed),
+        ("install", "b", None, "2", "alice (1000)", "installed as a dependency (automatic); " + failed),
+        ("install", "c", None, "1", "bob (1001)", None), ("disappeared", "e", None, None, None, None),
+        ("disappeared", "f", None, "3", None, None), ("upgrade", "i", "1", "2", None, None)]
+    assert told == ["2 package name(s) not in apt's form, not read"]
+    assert rows[-1]["time_local"] == "2026-01-02T05:00:00"

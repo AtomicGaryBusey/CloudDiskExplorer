@@ -133,7 +133,7 @@ def run_packages(session, opts, log) -> Result:
                                               times_seen, told)
                 else:
                     found = packages.apt_history(packages.decompress(data, name).decode("utf-8", "replace"), zone,
-                                                 times_seen)
+                                                 times_seen, told)
                 for item in found:
                     commandline, when = item.get("commandline"), item.get("time")
                     if name == "status" and item.get("package"):

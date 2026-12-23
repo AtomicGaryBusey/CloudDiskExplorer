@@ -3389,7 +3389,8 @@ now`, a package with triggers still to run too, or `listed (deinstall ok config-
 in `/var/lib/dpkg/updates` read over it, as dpkg does (`source` names the file, `note` what status says); from `/var/log/dpkg.log` and its rotated and `.gz`
 copies, each `install`, `upgrade`, `remove`, `purge` and `disappear` (a package dpkg dropped as another took over
 all its files), its lines not in dpkg's form counted in a note; from `/var/log/apt/history.log` and its copies, each package
-of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic`; from
+of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic` and a run apt ended with an
+`Error` noted on its rows; from
 `/var/lib/rpm/rpmdb.sqlite` (RHEL 9, Fedora 33 and later), each package's header: name, version and release,
 architecture and `INSTALLTIME`. dpkg's and apt's logs record local time: it is converted with the volume's zone, as
 `timezone` finds it. rpm's older Berkeley DB `Packages` file is not read (a note says so). On the OSDFCon 2019
