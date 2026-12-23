@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Partition tables with odd or damaged entries (2026-12-23)
+
+- **Fixed, can hide evidence:** one partition entry that cannot be followed no longer hides the others. What was not listed
+  before is numbered after the volumes that were, so saved indexes and volume numbers keep their meaning.
+- **Fixed, can affect results:** BSD partitions are placed where they are on the disk. They were placed as if their slice began
+  at byte 0. The slice itself is listed too.
+- **Added:** a second extended partition's partitions, unused MBR entries that still name a place, and GPT entries at LBA 0
+  are listed and marked.
+- **Added:** descriptions say when a partition overlaps another, runs past the disk's end or ends before it starts, and when a
+  table counts in 4096-byte sectors.
+
 ### Indexes made by an earlier version (2026-12-23)
 
 - **Fixed:** in the development version since commit 68bb7822 of this day, a volume indexed by an earlier version did not
