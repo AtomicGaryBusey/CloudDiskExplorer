@@ -90,6 +90,9 @@ Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes,
 **The examples' shell syntax.** They are written for a POSIX shell (macOS, Linux) and quote with double quotes, which
 PowerShell and `cmd.exe` read the same way. On Windows:
 
+- **In Git Bash, set `MSYS_NO_PATHCONV=1` first** (`export MSYS_NO_PATHCONV=1`). Git Bash rewrites an argument that
+  starts with `/` into a Windows path, so `cdexp ls web01 /Users` asks for `C:/Program Files/Git/Users` and says it is
+  not found. With the setting, give files of this computer as `C:/...`, not `/c/...`.
 - **Keep the quotes around `@...` in PowerShell** (`"@115912"`, `"@web01.sas"`). Bare, `@disk.sas` is a parse error,
   and `@115912` or `@at:104861696` is **dropped without a message**: `cp ... /a.txt @115912` then copies `/a.txt`
   alone and reports success.
