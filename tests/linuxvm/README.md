@@ -74,7 +74,10 @@ options that mount it without replaying its log. Then:
 - one on flash (JFFS2): `device()` makes the MTD device over the case's disk (`block2mtd`) and gives what to mount,
   `release()` undoes it;
 - deleted files: nothing to do where the reader lists them in the index (`indexed_deleted` hashes each). A file
-  system with an analysis of its own needs a function in `compare.py`'s `DELETED`, as `ext_deleted` is.
+  system with an analysis of its own needs a function in `compare.py`'s `DELETED`, as `ext_deleted` is, or rows for
+  `deleted_more.py` (F2FS, ReiserFS and JFFS2), which finds each row's file by its creation time or name;
+- `hidden`: the folders Linux keeps to itself; `raw_source()`: a copy to mount instead, where no option stops the replay;
+- an image no tool here makes: a class from `Given`, and a function in `given.py`.
 
 ## Small images for the test suite
 
@@ -85,8 +88,3 @@ options that mount it without replaying its log. Then:
 writes `tests/fixtures/kernel-NAME.img.xz` and `kernel-NAME.json.xz` (what Linux saw, with the image's SHA-256).
 `tests/test_linux_kernel.py` reads those without the VM. When a random case shows a fault, find the few operations that
 make it, add them to a recipe, and check that the comparison shows it before the reader is changed.
-
-  system with an analysis of its own needs a function in `compare.py`'s `DELETED`, as `ext_deleted` is, or rows for
-  `deleted_more.py` (F2FS, ReiserFS and JFFS2), which finds each row's file by its creation time or name;
-- `hidden`: the folders Linux keeps to itself; `raw_source()`: a copy to mount instead, where no option stops the replay;
-- an image no tool here makes: a class from `Given`, and a function in `given.py`.
