@@ -235,8 +235,8 @@ def patch() -> None:
     def _in_inode(node) -> bool:
         """Whether an inode's contents are in the inode itself: its i_block then holds no block numbers."""
         flags = node.inode.i_flags
-        return bool(flags & c_ext.EXT4_INLINE_DATA_FL) or (stat.S_ISLNK(node.inode.i_mode) and node.size < 60
-                                                           and not flags & c_ext.EXT4_EXTENTS_FL)
+        return bool(flags & c_ext.EXT4_INLINE_DATA_FL) or (node.size < 60 and not flags & c_ext.EXT4_EXTENTS_FL
+                                                           and stat.S_ISLNK(node.inode.i_mode))
 
     def _directory_blocks(node):
         """Each block of a directory that is on the disk, or, for one kept in its inode, its one or two parts."""
