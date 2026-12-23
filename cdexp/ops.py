@@ -1622,6 +1622,38 @@ def row_time(value) -> int | None:
     return _printed_ns(value) if isinstance(value, str) and value else None
 
 
+def clock_checked(r: dict, keys: tuple, windows, unknown, measured, estimates, tally) -> tuple[int | None, str | None]:
+    """One row's times against the clock changes: (the first key's time corrected, else None; the note). The first
+    key's time gets its own verdict whatever the others hold: a second time that evidence made unreadable, or one that
+    is corrected, never takes its warning away (the commit security review of 19915f8a)."""
+    notes, corrected, first = [], None, False
+    for key in keys:
+        values = r.get(key)
+        for value in values if isinstance(values, list) else [values]:
+            ns = row_time(value)
+            if ns is None and value:
+                notes.append(f"{key}{f' {value}' if isinstance(values, list) else ''}: {UNREAD_TIME}")
+                tally["not checked"] += 1
+                first = first or key == keys[0]
+                continue
+            fixed, said = clock_fix(windows, ns)
+            if said:
+                notes.append(f"{key} {value}: {said}" if isinstance(values, list) else f"{key} {said}")
+                tally["ambiguous" if fixed is None else "corrected"] += 1
+                if key == keys[0]:
+                    first = True
+                    corrected = fixed
+    main = row_time(r.get(keys[0]))
+    if not first and main is not None:
+        for said, kind in ((measured_note(measured, main), "measured session"),
+                           (estimated_note(estimates, main), "estimated session"), (unknown, "not known")):
+            if said:
+                notes.insert(0, f"{keys[0]}: {said}")
+                tally[kind] += 1
+                break
+    return corrected, "; ".join(notes) or None
+
+
 def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     """`rows` with time_corrected (the first of `keys`, corrected) and clock_note (each of `keys` inside a stretch
     Windows wrote on a wrong clock), as browser-history and timeline --clock-corrected give them (the MCP server's
@@ -1635,33 +1667,8 @@ def clock_corrected(session, rows, keys: tuple, result, log, what: str):
     measured = measured_session(session, log)
     tally = collections.Counter()
     for r in rows:
-        notes = []
-        r["time_corrected"] = None
-        for key in keys:
-            values = r.get(key)
-            for value in values if isinstance(values, list) else [values]:
-                ns = row_time(value)
-                if ns is None and value:
-                    notes.append(f"{key}{f' {value}' if isinstance(values, list) else ''}: {UNREAD_TIME}")
-                    tally["not checked"] += 1
-                fixed, said = clock_fix(windows, ns)
-                if said:
-                    notes.append(f"{key} {value}: {said}" if isinstance(values, list) else f"{key} {said}")
-                    tally["ambiguous" if fixed is None else "corrected"] += 1
-                if key == keys[0] and not isinstance(values, list) and fixed is not None and said:
-                    r["time_corrected"] = cli._time_full(fixed)
-        offered = measured_note(measured, row_time(r.get(keys[0]))) if not notes else None
-        estimated = estimated_note(estimates, row_time(r.get(keys[0]))) if not notes and not offered else None
-        if offered:
-            notes.append(f"{keys[0]}: {offered}")
-            tally["measured session"] += 1
-        elif estimated:
-            notes.append(f"{keys[0]}: {estimated}")
-            tally["estimated session"] += 1
-        elif not notes and unknown and r.get(keys[0]):
-            notes.append(f"{keys[0]}: {unknown}")
-            tally["not known"] += 1
-        r["clock_note"] = "; ".join(notes) or None
+        fixed, note = clock_checked(r, keys, windows, unknown, measured, estimates, tally)
+        r["time_corrected"], r["clock_note"] = _ns_text(fixed), note
         yield r
     result.summary["clock_corrected"] = dict(tally)
     result.notes.append(

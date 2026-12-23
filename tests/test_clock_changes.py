@@ -614,6 +614,16 @@ def test_a_time_outside_the_years_that_can_be_read_does_not_end_a_corrected_run(
     assert out[4]["time_corrected"].startswith("2024-03-01T11:00:00")
     assert f"runs {late}: {ops.UNREAD_TIME}" in out[5]["clock_note"] and f"runs {noon}: -3600 s" in out[5]["clock_note"]
     assert result.summary["clock_corrected"]["not checked"] == 3
+    # the first time's own warning stays, whatever a second time holds (the commit security review of 19915f8a)
+    after = "2024-03-05T00:00:00.0000000Z"
+    rows = [{"time": after, "end": late}, {"time": after, "end": noon}, {"time": late, "end": after}]
+    second = types.SimpleNamespace(summary={}, notes=[])
+    out = list(ops.clock_corrected(session, rows, ("time", "end"), second, lambda m: None, "the log"))
+    for row, end in zip(out, (f"end: {ops.UNREAD_TIME}", "end -3600 s")):
+        assert row["clock_note"].startswith("time: the clock here is not known") and end in row["clock_note"]
+        assert row["time_corrected"] is None
+    assert out[2]["clock_note"] == f"time: {ops.UNREAD_TIME}"
+    assert second.summary["clock_corrected"] == {"not checked": 2, "corrected": 1, "not known": 2}
     # a session whose end cannot be read is not taken as one that never ended
     session_row = {"boot": "2024-03-01T00:00:00Z", "until": late, "corrections": None, "estimate": "about 60 s fast"}
     assert ops.estimated_note([session_row], cli._when(noon)) is None

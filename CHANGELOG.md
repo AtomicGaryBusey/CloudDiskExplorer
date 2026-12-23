@@ -14,6 +14,9 @@
   evidence held one time outside the years 1 to 9999. Such a row is listed now, its `clock_note` saying that its time
   was not checked, and `summary.clock_corrected` counts it (`not checked`). `browser-history` printed such a time with
   its end cut off.
+- **Fixed:** with `--clock-corrected`, a row whose second time had a note (one of Prefetch's `run_times`, a download's
+  end) lacked the warning on its first time, that the clock is not known there or was estimated to be off: 56 of 232
+  Prefetch rows on a Windows 10 image.
 
 ### The page cache of a remote disk, shared by cdexp processes (2026-12-22)
 

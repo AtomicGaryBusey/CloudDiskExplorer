@@ -13,7 +13,7 @@ import json
 import re
 import struct
 import time
-from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, clock_fix, clock_unknown, clock_windows, estimated_note, evtx_pairs, measured_note)
+from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, clock_unknown, clock_windows, evtx_pairs, measured_note)
 
 
 def _dhcp_adapter(adapters: list, ns: int) -> str:
@@ -1176,31 +1176,9 @@ def run_browser_history(session, opts, log) -> Result:
 
         def source():
             for r in rows():
-                notes = []
-                r["time_corrected"] = None
-                for key in ("time", "end_time", "last_time"):
-                    ns = _ops.row_time(r[key])
-                    if ns is None and r[key]:
-                        notes.append(f"{key}: {_ops.UNREAD_TIME}")
-                        tally["not checked"] += 1
-                    fixed, said = clock_fix(windows, ns)
-                    if said:
-                        notes.append(f"{key} {said}")
-                        tally["ambiguous" if fixed is None else "corrected"] += 1
-                    if key == "time" and fixed is not None and said:
-                        r["time_corrected"] = _microseconds(fixed)
-                offered = measured_note(measured, _ops.row_time(r["time"])) if not notes else None
-                estimated = estimated_note(estimates, _ops.row_time(r["time"])) if not notes and not offered else None
-                if offered:
-                    notes.append(f"time: {offered}")
-                    tally["measured session"] += 1
-                elif estimated:
-                    notes.append(f"time: {estimated}")
-                    tally["estimated session"] += 1
-                elif not notes and unknown and r["time"]:
-                    notes.append(f"time: {unknown}")
-                    tally["not known"] += 1
-                r["clock_note"] = "; ".join(notes) or None
+                fixed, note = _ops.clock_checked(r, ("time", "end_time", "last_time"), windows, unknown, measured,
+                                                 estimates, tally)
+                r["time_corrected"], r["clock_note"] = _microseconds(fixed), note
                 yield r
             result.summary["clock_corrected"] = dict(tally)
             result.notes.extend(clock_notes)
