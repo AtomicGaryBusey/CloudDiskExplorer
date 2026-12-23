@@ -309,6 +309,28 @@ def test_a_shortcut_cut_in_its_strings_keeps_what_it_has_and_says_so():
     assert shortcuts.parse_lnk(ansi).description == "café"
 
 
+def _environment(named: str) -> bytes:
+    return struct.pack("<II", 0x314, shortcuts.ENVIRONMENT_SIGNATURE) + named.encode("cp1252", "replace").ljust(
+        260, b"\0") + named.encode("utf-16-le").ljust(520, b"\0")
+
+
+def test_a_target_named_only_by_the_environment_block_is_given():
+    """IShellLinkW gives %windir%\\a.exe for this shortcut; target_path was empty, with no note."""
+    link = shortcuts.parse_lnk(_lnk_with(b"", 0x280, _environment("%windir%\\é漢.exe") + b"\0\0\0\0"))
+    assert (link.target_path, link.problems) == ("%windir%\\é漢.exe", [])
+
+
+@pytest.mark.parametrize("named, note", [
+    ("%USERPROFILE%\\Secret.docx", None), ("C:\\users\\x\\secret.docx", None), ("%ProgramFiles%\\evil.exe", "another"),
+    ("D:\\users\\x\\secret.docx", "another")])
+def test_an_environment_block_that_names_another_target_is_said(named, note):
+    data = make_lnk(tracker=False)[:-4] + _environment(named) + _tracker() + b"\0\0\0\0"
+    link = shortcuts.parse_lnk(data)
+    assert link.target_path == "C:\\Users\\x\\secret.docx" and link.machine_id == "desktop-7"
+    assert link.problems == ([] if note is None else [
+        f"its environment variable block names another target: {named} (the header's flag for that block is not set)"])
+
+
 # -- jump lists -------------------------------------------------------------------------------------------------
 
 def _dest_entry(version, number, path, filetime, pin=-1, count=3, host=b"desktop-7"):

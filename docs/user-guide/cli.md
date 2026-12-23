@@ -4567,7 +4567,8 @@ written them.
 
 One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_created`, `lnk_modified` and `lnk_accessed`
 (the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and
-the rest of the path; else the shell items' path), `arguments`, `working_dir`, `target_created`, `target_modified` and
+the rest of the path; else the shell items' path; else the path in its environment variable block, as typed:
+`%windir%\notepad.exe`), `arguments`, `working_dir`, `target_created`, `target_modified` and
 `target_accessed` (the target's times, as the shortcut's header recorded them when it was last written), `target_size`,
 `drive_type` (`fixed`, `removable`, `CD-ROM`, `remote`, ...), `volume_serial` (`XXXX-XXXX`), `volume_label` (the
 shortcut's own record of the target's volume, as Windows saw it when it wrote the shortcut: a USB drive that does
@@ -4575,7 +4576,8 @@ not report itself as removable is `fixed`, as the Data Leakage PC's "Authorized 
 shortcuts; `usb` lists the volume serials and labels Windows recorded), `network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
 `droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
 `id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`), `usb_volume` and `note` (what is
-damaged). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBoost's EMDMgmt recorded (as `usb`
+damaged, and an environment variable block that names another target than the rest of the shortcut does: Windows
+gives that one as the shortcut's target). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBoost's EMDMgmt recorded (as `usb`
 gives it), that volume's label and the USB device `usb` pairs it with, and how (`paired by ...`: recorded, likely or
 not proven), or why none is; EMDMgmt lists fixed volumes too, so the examined volume's own serial is said to be that
 and not counted in `summary.usb_volume`. On the Data Leakage PC the four shortcuts to `E:\RM#1\...` name the SanDisk

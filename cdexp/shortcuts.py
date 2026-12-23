@@ -4,7 +4,8 @@
   size), the target as shell items (LinkTargetIDList), LinkInfo (the volume's drive type, serial number and label,
   the local path, or the network share), string data (description, relative path, working folder, arguments, icon),
   and extra data blocks, of which the TrackerDataBlock gives the NetBIOS name of the machine the target was on and
-  its distributed link tracking IDs ("droids"; a version 1 GUID's node is a MAC address of that machine). Windows
+  its distributed link tracking IDs ("droids"; a version 1 GUID's node is a MAC address of that machine), and the
+  EnvironmentVariableDataBlock the target as it was typed (%windir%\\notepad.exe), which the Shell opens. Windows
   writes one to Recent each time a user opens a file (Office to Office\\Recent). The header is read by
   dissect.shellitem (Fox-IT, AGPL-3.0); the rest is read here, as dissect.shellitem 3.13 reads neither LinkInfo's
   Unicode fields nor a truncated block list, and its string data stops at a lone surrogate and takes a string's first
@@ -50,6 +51,7 @@ FILETIME_EPOCH = 116_444_736_000_000_000
 HEADER_SIZE = 0x4C
 LINK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 TRACKER_SIGNATURE = 0xA0000003
+ENVIRONMENT_SIGNATURE = 0xA0000001
 DRIVE_TYPES = {0: "unknown", 1: "no root directory", 2: "removable", 3: "fixed", 4: "remote", 5: "CD-ROM",
                6: "RAM disk"}
 CODE_PAGE = shellitems.CODE_PAGE
@@ -206,6 +208,7 @@ class Shortcut:
     local_path: str | None = None
     network_share: str | None = None
     device: str | None = None
+    environment_path: str | None = None
     id_list_path: str | None = None
     machine_id: str | None = None
     droid_volume: str | None = None
@@ -300,7 +303,7 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int:
 
 
 def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
-    """The extra data blocks from `at`: only the TrackerDataBlock is decoded."""
+    """The extra data blocks from `at`: the TrackerDataBlock and the EnvironmentVariableDataBlock are decoded."""
     for _ in range(MAX_EXTRA_BLOCKS):
         if at + 4 > len(data):
             return
@@ -317,6 +320,9 @@ def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
             volume, file = uuid.UUID(bytes_le=block[24:40]), uuid.UUID(bytes_le=block[40:56])
             link.droid_volume, link.droid_file = str(volume), str(file)
             link.droid_mac = droid_mac(file)
+        elif signature == ENVIRONMENT_SIGNATURE and size >= 0x314:
+            block = data[at + 8:at + size]                      # 260 ANSI characters, then 260 in UTF-16
+            link.environment_path = _wide(block[260:780]) or _ansi(bytes(block[:260])) or None
         at += size
 
 
@@ -353,7 +359,20 @@ def parse_lnk(data: bytes) -> Shortcut:
     _extra_data(data, at, link)
     if link.target_path is None:
         link.target_path = link.id_list_path
+    named = link.environment_path
+    if named and link.target_path is None:
+        link.target_path = named
+    elif named and not any(_same_target(named, path) for path in (link.target_path, link.id_list_path) if path):
+        link.problems.append(f"its environment variable block names another target: {named}"
+                             + ("" if flags & 0x200 else " (the header's flag for that block is not set)"))
     return link
+
+
+def _same_target(named: str, path: str) -> bool:
+    """Whether a path that may start with an environment variable (%windir%\\notepad.exe) can be `path`: the machine's
+    values are not in the shortcut, so what follows the variable is compared, without case."""
+    rest = re.sub(r"^%[^%]*%", "", named)
+    return path.lower() == named.lower() if rest == named else path.lower().endswith(rest.lower())
 
 
 # -- jump lists ----------------------------------------------------------------------------------------------------
