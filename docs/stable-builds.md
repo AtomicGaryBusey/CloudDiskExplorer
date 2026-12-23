@@ -105,7 +105,9 @@ tool of it is called and its process is gone. So the deployed pair reaches every
 the owner (the platform sessions, after more than eight deploys; written down at the owner's request, 2026-12-15):
 
 1. **Stop the old processes** by the full path of their executables: every process running from the stable
-   checkouts' environments (the MCP server's executable, its Python, and any `cdexp` there). This also ends the
+   checkouts' environments (the MCP server's executable, its Python, and any `cdexp` there). On Windows, match the
+   command line too: an environment's real interpreter runs as the base `python.exe`, outside the environment's folder
+   (found on Windows x64, 2026-12-22). Check that none is left. This also ends the
    servers of other sessions using that path, so the deploying session says so in its report. They start again on
    their own at their next call.
 2. **Install both builds completely** (step 4 here, and the MCP repository's install from its lock), with **no MCP
@@ -174,7 +176,13 @@ and the changed tests passed at this commit (1,680 passed, 29 skipped, 0 failed)
 
 **Its pair** is the MCP server's `a009571`, whose tier 1 passed against this build on macOS (8,165 passed, 39 skipped, 0
 failed) and the Azure VM's Windows x64 (8,117 passed, 87 skipped, 0
-failed).
+failed): named `mcp-stable-20261222e` (tag object `0ff0e18d`). Mind the letters: the MCP server's e goes with this d.
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-22): both tags verified with the
+release key, `server_info` at both commits, not dirty, `doctor` 23 ok, 2 missing and 0 warnings, as that session
+reported. No cdexp process of the older build was left. Six MCP servers of other sessions still ran the older MCP code;
+they cannot blank a page: the cache is read and written by the `cdexp gui` a server starts, none had one, and a new one
+starts from the new build.
 
 ### stable-20261222c: 07931d30 (named 2026-12-22, tag object `13c97ab9`)
 
