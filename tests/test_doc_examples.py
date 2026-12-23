@@ -343,6 +343,8 @@ def desk(tmp_path_factory):
         (desk / f"{name}.sas").write_text(f"{name}.vhdx\n", encoding="utf-8")
     (desk / "images").mkdir()
     put(desk / "meta.img", "images/lab.vhd")
+    for name in ("before.vhd", "after.vhd"):         # diff --hash-estimate's pair
+        put(desk / "history.vhd", name)
     yield desk
     fixturecopy.remove(desk, "the docs' example files")
     fixturecopy.remove(work, "the fixtures unpacked for the docs' examples")
