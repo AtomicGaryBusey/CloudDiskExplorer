@@ -116,7 +116,8 @@ def run_sqlite(session, opts, log) -> Result:
         else:
             result.notes.extend(unfound)
         result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
-                            f"copy (an earlier version of its page, in the -wal), deleted (not necessarily by a "
+                            f"copy (an earlier version of its page, in the -wal: its note says where that is from before the log was "
+                            f"started again, or never committed), deleted (not necessarily by a "
                             f"DELETE: an update leaves old cells too; carved from free space, "
                             f"or in a page no table reaches); values as JSON, blobs in hex; read without SQLite, "
                             f"so a database deleted or written over is read from what is left")

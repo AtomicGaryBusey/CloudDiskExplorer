@@ -3771,9 +3771,20 @@ found too, where the lengths in the row or its freed space confirm how many valu
 SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
 looked for on their own pages only.
 
+**What a `-wal` keeps from before.** When all of a `-wal` is in the database, SQLite starts the log again from its
+front and writes over it little by little: the frames after the new ones are pages of the database as it was. They are
+read as older rows, never as live: `state` is `older copy` or `deleted`, `where` names the frame, and the note says how
+many times the log was started again since (SQLite counts that in the log's marks). So is a transaction's part that SQLite
+does not use, with the note saying so: rolled back, not finished, or after a frame whose checksum does not hold; its
+rows may never have been in the database. The frames in use are told as SQLite tells them: the log's marks, checksums that
+run on from the header's, up to the last commit. A frame's checksum runs on from the one before it, so the first frame left
+after the new ones cannot be checked, and its rows' notes say that. A row that is live, or found in what the database
+holds now, is given once, as that. A note counts these frames, and says when part of a `-wal` was not read, whether or not
+there are rows.
+
 0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
-database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, as where frames of an
-earlier checkpoint are left in it, which is usual; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
+database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, or a frame it
+kept from before that is not shown to be empty; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
 for), `not found` (one of several files is not on the volume; when none is, the command fails) and `empty` (the
 list of tables and every table's pages were reached and hold no record; pages that still hold bytes of what was deleted
 are counted). With several files the first of these that any
