@@ -129,6 +129,8 @@ def _refuse_long_record(block: bytes) -> None:
 
 
 GNU_MAGIC = b"ustar  \0"
+NUMBERS = (("mode", 100, 8), ("uid", 108, 8), ("gid", 116, 8), ("mtime", 136, 12), ("device major", 329, 8),
+           ("device minor", 337, 8))      # a header's number fields the reading of its member does not depend on
 
 
 class _Info(tarfile.TarInfo):
@@ -136,19 +138,38 @@ class _Info(tarfile.TarInfo):
     them only loses what is put right here."""
 
     header = b""        # the member's own header block (not that of a long name or pax record in front of it)
+    unread = ()         # header fields that hold no number
     holds_data = False  # a hard link with the file's contents in it
     fields = {}         # what that block says, under the names pax records have
 
     @classmethod
     def frombuf(cls, buf, encoding, errors):
-        return cls._named(super().frombuf(buf, encoding, errors), buf, encoding, errors)
+        return cls._read(super().frombuf, buf, encoding, errors)
 
     @classmethod
     def _frombuf(cls, buf, encoding, errors, **options):    # what newer Pythons call for each header
-        return cls._named(super()._frombuf(buf, encoding, errors, **options), buf, encoding, errors)
+        return cls._read(super()._frombuf, buf, encoding, errors, **options)
 
     @classmethod
-    def _named(cls, info, buf, encoding, errors):
+    def _read(cls, parse, buf, encoding, errors, **options):
+        unread = []
+        try:
+            info = parse(buf, encoding, errors, **options)
+        except tarfile.InvalidHeaderError:
+            # A number that is none in a header whose checksum holds: tarfile refuses the member for it. Only the
+            # size matters to reading it.
+            if not is_tar(buf):
+                raise
+            mended = bytearray(buf)
+            for name, at, length in NUMBERS:
+                try:
+                    tarfile.nti(buf[at:at + length])
+                except tarfile.HeaderError:
+                    unread.append(name)
+                    mended[at:at + length] = bytes(length)
+            mended[148:156] = b"%06o\0 " % (sum(mended[:148]) + 8 * 32 + sum(mended[156:512]))
+            info = parse(bytes(mended), encoding, errors, **options)
+        info.unread = unread
         info.header = bytes(buf)
         if buf[257:265] == GNU_MAGIC and buf[345]:
             # GNU's own header has no name prefix: its incremental archives keep the access and change times there,
@@ -226,12 +247,12 @@ class TarFS(ArchiveFS):
         return text
 
     def _member(self, info: tarfile.TarInfo) -> Member:
+        pax = info.pax_headers or {}
         # a type tar does not know is an ordinary file, as POSIX has it and the tar programs extract it
         kind = KINDS.get(info.type, "other" if info.type in SPECIAL_MODES or info.type == VOLUME else "file")
         m = Member(stored=info.name.rstrip("/") + "/" if kind == "dir" else info.name, kind=kind,
                    size=info.size if kind == "file" and not info.islnk() else 0, ref=info.offset)
-        pax = info.pax_headers or {}
-        m.mtime = _ns(pax.get("mtime", info.mtime))
+        m.mtime = _ns(pax.get("mtime", None if "mtime" in info.unread else info.mtime))
         m.atime = _ns(pax.get("atime")) if "atime" in pax else _header_time(info, 345)
         m.ctime = _ns(pax.get("ctime")) if "ctime" in pax else _header_time(info, 357)
         m.btime = _ns(pax.get("LIBARCHIVE.creationtime"))
@@ -242,6 +263,9 @@ class TarFS(ArchiveFS):
         group = info.gname or str(info.gid)
         m.info["owner"] = f"{owner} ({info.uid}):{group} ({info.gid})"
         m.info["stream_offset" if self.wrapper else "offset"] = info.offset_data
+        unread = [name for name in info.unread if name not in pax and (m.kind == "other" or "device" not in name)]
+        if unread:
+            m.info["caution"] = f"its header holds no number for its {', '.join(unread)}"
         if info.issym():
             m.link = info.linkname
         elif info.islnk():

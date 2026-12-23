@@ -210,3 +210,17 @@ def test_tar_archives_joined_together_are_all_listed():
     assert (tree["/f"].mtime, tree["/g"].mtime) == (77 * 10**9, 1000 * 10**9)
     assert len(fs.problems) == 1 and "more members follow, from 12288" in fs.problems[0]
     assert _open(first).members() and not _open(first).problems     # an archive's own padding is no news
+
+
+def test_tar_header_field_that_holds_no_number():
+    """A time, owner or device field with something else than a number made the member one that is not listed."""
+    fs = _open(_tar(b"a", b"kept", at_136=b"last tuesday") + _tar(b"b", b"too", at_108=b"root\0\0\0\0", at_329=b"junk")
+               + _tar(b"c", b"C") + END)
+    tree = _tree(fs)
+    assert list(tree) == ["/a", "/b", "/c"] and not fs.problems
+    assert _read(fs, tree["/a"]) == b"kept" and tree["/a"].mtime is None
+    assert tree["/a"].info["caution"].endswith("for its mtime") and tree["/b"].info["caution"].endswith("for its uid")
+    assert tree["/b"].mtime == 1000 * 10**9 and "caution" not in tree["/c"].info
+    # a size that is none is a damaged header
+    fs = _open(_tar(b"a", b"") + _tar(b"b", b"", at_124=b"many\0") + _tar(b"c", b"C") + END)
+    assert [m.stored for m in fs.members()] == ["a", "c"] and len(fs.problems) == 1
