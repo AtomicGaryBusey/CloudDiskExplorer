@@ -118,7 +118,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 CORRECTED_COLUMNS = ["time_corrected", "clock_note", "time_estimated"]      # what --clock-corrected adds (clock_corrected)
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
-                   "path_before_delete", "path_now"]
+                   "path_before_delete", "path_now", "recycled"]
 MAX_NAMED_FILES = 1_000_000     # files a journal name filter follows through their other names
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass

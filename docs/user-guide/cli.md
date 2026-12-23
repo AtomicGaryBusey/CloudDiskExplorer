@@ -5554,7 +5554,8 @@ CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-seq
 `attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
 the change for a service such as replication), `security_id`, `version`, `renamed_from` (on a RENAME_NEW_NAME record,
 the path its RENAME_OLD_NAME record gave the same file), `file_now` (on NTFS: whether the record's own file, its MFT
-segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file), and
+segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file),
+`took_name_of`, `name_taken_by`, `path_before_delete` and `path_now` (as under `--lifecycles`), `recycled` (below), and
 `rules` with `--rules`. `path` is the one the journal gives the file then, not today's, so two files can have one
 path: on the Africa DFIR 2021 Windows 10 desktop, Chrome made and deleted a placeholder `SDelete.zip` (1307-14) as the
 download started, then renamed the download (1179-10) to that name; `file_now` shows the first deleted, its record now
@@ -5564,6 +5565,35 @@ its new one in the same run.
 A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see
 [Output conventions](#output-conventions)); in a bodyfile, `%` and `|` in names are written as `%25` and
 `%7C`, as for [`timeline`](#timeline).
+
+**Where the file is now.** `file_now` and `path_now` are about the record's own file, by MFT segment and sequence
+number, so a file that reused the segment is never taken for it. `path_now` is empty for a file that is gone.
+Junctions and symbolic links have it too.
+
+**The Recycle Bin.** Explorer deletes a file by renaming it into the bin, which writes no `FILE_DELETE`. That comes
+only when the bin is emptied, under the bin's name for the file (`$RABCDEF.txt`). So a list of `FILE_DELETE` records
+does not show when the user deleted the file, and a namesake's delete (a download's placeholder, an earlier copy) is
+easily taken for it. `recycled` says what a record has to do with a bin, and on what basis:
+
+- on a rename into a bin: `moved into the Recycle Bin from PATH`, by the journal's rename.
+- on a delete inside a bin: `deleted from the Recycle Bin, not from where it was kept`, with where it, or the recycled
+  folder it lay in, was moved from and when. The basis is the journal's rename or, where the journal no longer has it, the
+  bin's own record of the item (`$I...` or `INFO2`, a deleted one too, which is then said). With neither, it says that
+  nothing tells where the file was before.
+- on a delete outside a bin: `perhaps a move into the Recycle Bin, not certain`, when a record of the bin names the same
+  path (its drive letter is not compared) within 60 s of the delete, and the journal has no rename to that item's name
+  in the bin. The file may have been copied into the bin and the original deleted; a file made under the item's name is
+  named where the journal has one. It can also be another file of the same path. No real image tested has such a row.
+- empty: neither the journal nor the bin's records tie the record to a bin. That does not say the user did not recycle
+  the file.
+
+`summary.moved_to_bin` counts the moves in the whole journal, before any filter, and a note says when a
+`--reason FILE_DELETE` list leaves them out. On the CFReDS Data Leakage PC, 33 deletes were from the bin, all of
+them with the rename, about 19 hours before. On the DFIR CTF 2021 Windows 10 image, the one file recycled is a rename
+at 18:22:17, and the only `FILE_DELETE` of its path, at 18:19:55, is another file's.
+
+`took_name_of` and `name_taken_by` need no option. They cost little: about a second of processor time in ten on the
+Data Leakage PC's 317,137 records.
 
 One change to a file is written as several records, each repeating the reasons so far; the last one
 adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
