@@ -85,6 +85,10 @@ which runs only with `CDEXP_NETWORK_TESTS=1`; and `test_extract_never_writes_out
 `test_refs_reader.py` for two of its three volumes (one is enough). `ppmd.7z` in `test_archives.py` is
 also skipped when neither bsdtar nor 7-Zip is installed.
 
+`test_linux_tools.py` compares cdexp's readers of login records and dpkg's database with `utmpdump`, `last`, `lastlog`
+and `dpkg-query` on files it makes from fixed seeds; each of its four parts is skipped where its tool is missing (all
+of them off Linux). `CDEXP_LINUX_TOOLS_SEEDS=2000` runs 2,000 seeds of each part, in under a minute.
+
 On Windows 11 (x64, 2026-12-03: 34 skips in a whole run, ARM64 alike), every skip is one of these, and none is a
 check that could be written to run there:
 
