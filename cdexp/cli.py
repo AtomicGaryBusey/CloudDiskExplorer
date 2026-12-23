@@ -3056,7 +3056,10 @@ def cmd_stat(args):
         fields.append(("name from", f"{recovered['name_from']}; long name entries: {recovered.get('long_name', '?')}"))
         if recovered.get("read_in"):
             fields.append(("entry read in", recovered["read_in"]))
-        if "cluster_candidates" in recovered:
+        if "recorded_cluster" in recovered:
+            fields.append(("first cluster", f"{recovered['recorded_cluster']} as recorded, under a geometry that is not "
+                                            f"this volume's"))
+        elif "cluster_candidates" in recovered:
             shown = ", ".join(map(str, recovered["cluster_candidates"]))
             fields.append(("first cluster", f"{recovered['cluster'] if recovered['cluster'] is not None else '?'} "
                                             f"(from {recovered['cluster_from']}; candidates {shown})"))
@@ -3067,7 +3070,8 @@ def cmd_stat(args):
                  fatdeleted.IN_USE: "not readable: some of those clusters belong to other files now",
                  fatdeleted.AMBIGUOUS: "not readable: the first cluster is one of the candidates (read them with "
                                        "`cdexp read`)",
-                 fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area"}
+                 fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area",
+                 fatdeleted.UNPLACED: f"not readable: {fatdeleted.UNPLACED}"}
         if recovered["contents"] in notes:
             fields.append(("contents", notes[recovered["contents"]]))
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None

@@ -5770,6 +5770,17 @@ none were found, not that nothing was read. When nothing is found and the root n
 recovery by directory is unlikely, with why (and how many FAT entries are overwritten), and points to `carve`;
 `summary.recovery_unlikely` is true.
 
+A free cluster can also begin with a `.` entry that names **another** cluster: the directory was written under another
+geometry (an earlier format with another cluster size or data start), or a directory's cluster was copied there. Both
+`.` and `..` must be directory entries of size 0. Such a directory fits no known FAT geometry, so it is listed apart
+(`directory` is `unplaced@BYTE`, the volume byte it is at): one row for it (`first_cluster` is the number its `.`
+entry records), then one for each entry after `.` and `..`, up to the end mark or the first slot that is no entry,
+within one of this volume's clusters. Names, sizes and times are shown; **nothing is read by the cluster numbers they
+record**, so there is no hash, `data_runs` or `data_offset`, and `stat` and `cat` by `@entry_offset` say so.
+`summary.unplaced_directories` counts them; the first 4,096 are listed and the rest counted in a note. Only the start
+of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found. No boot
+sector of an earlier file system is applied to them ([`check-disk`](#check-disk) names those).
+
 FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
 by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes
 also set the free count against FSInfo's, and say when the second FAT differs from the first. On rm#2's earlier FAT32
