@@ -190,13 +190,15 @@ def xfs(root, remount):
     links(root, 60, 500, 1023)
 
 
-def xfs_deleted(root, remount):
+def xfs_deleted(root, remount, grown=False):
     """Free inodes whose list of extents is not their last file's, or whose blocks held another file's data since."""
     os.mkdir(root + "/d")
     for name in ("spare", "first", "kept", "old"):
         write(f"{root}/d/{name}", text(name, 9000))
     for n in range(30):                             # a folder with blocks: it keeps names that were deleted
         write(f"{root}/d/more{n}", b"")
+    if grown:
+        write(root + "/d/grown", text("grown", 5000))
     remount()                                       # written in place
     os.unlink(root + "/d/spare")
     os.unlink(root + "/d/old")
@@ -215,6 +217,10 @@ def xfs_deleted(root, remount):
     write(root + "/d/second", text("second", 5000))     # the inode of "first" or "spare", other blocks
     os.sync()
     os.unlink(root + "/d/second")
+    if grown:
+        os.truncate(root + "/d/grown", 50_000)          # longer than its blocks
+        os.sync()
+        os.unlink(root + "/d/grown")
 
 
 def btrfs(root, remount):
@@ -265,5 +271,7 @@ RECIPES = {
                            "-d", "agcount=1"], xfs),
     "xfs-deleted": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                                 "-d", "agcount=1"], xfs_deleted),
+    "xfs-grown": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                              "-d", "agcount=1"], lambda root, remount: xfs_deleted(root, remount, grown=True)),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }
