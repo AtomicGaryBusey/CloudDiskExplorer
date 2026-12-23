@@ -116,6 +116,19 @@ def deleted_inode(raw: bytes, geo: Geometry) -> dict | None:
             **_times(raw, version == 3, bool(flags2 & 0x8))}
 
 
+def parse_extents(text: str, geo: Geometry) -> list[tuple[int, int, int, bool]]:
+    """xfs-log's FILE_BLOCK+COUNT@VOLUME_BYTE list as (file block, file system block number, count, unwritten).
+    ValueError where it is not one."""
+    out = []
+    for part in text.split("; "):
+        place, _, flag = part.partition(" ")
+        first, _, rest = place.partition("+")
+        count, _, at = rest.partition("@")
+        ag, block = divmod(int(at) // geo.block_size, geo.agblocks)
+        out.append((int(first), ag << geo.agblklog | block, int(count), flag == "unwritten"))
+    return out
+
+
 def scan(fs, geo: Geometry, notes: list, log=None):
     """Each deleted inode of the volume: (inode number, deleted_inode(...))."""
     fh = fs.fh

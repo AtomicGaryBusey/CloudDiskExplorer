@@ -38,7 +38,11 @@ def run_xfs_deleted(session, opts, log) -> Result:
         if len(found) >= X.MAX_DELETED:
             notes.append(f"more than {X.MAX_DELETED} deleted inodes: the rest not read")
             break
-    log(f"{len(found)} deleted inode(s) with extents; reading the free space and directories")
+    # freeing an inode adds one to its generation
+    log(f"{len(found)} deleted inode(s) with extents; checking them against the log")
+    logged = _xfs_last_logged(session, {(n, (i["generation"] - 1) & 0xFFFFFFFF) for n, i in found.items()}, notes,
+                              log) if found else None
+    log("reading the free space and directories")
     free = X.FreeMap(X.free_extents(fs, geo, notes))
     names: dict = {}            # inode -> [path]; low 32 bits -> [path] where the high bits were overwritten
     low_names: dict = {}
@@ -70,6 +74,9 @@ def run_xfs_deleted(session, opts, log) -> Result:
             notes.append(f"more than {X.MAX_NAMES} freed names: the rest of the directories not read")
             break
 
+    def text_of(extents):
+        return "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}" for fb, fsb, c, u in extents)
+
     def data_reader(extents):
         return lambda offset, length: xfs_file_bytes(fs.fh, geo, extents, offset, length)
 
@@ -78,10 +85,34 @@ def run_xfs_deleted(session, opts, log) -> Result:
         matched = set()
         found_low = {n & 0xFFFFFFFF for n in found}
         for number, info in sorted(found.items()):
+            # Freeing an inode leaves its list of extents as it was last written in place, which may be before the
+            # file's last changes, or an earlier file's of the same number: the log has the last list, where it
+            # still holds the file.
+            said, reused = [], None
+            last = (logged or {}).get((number, (info["generation"] - 1) & 0xFFFFFFFF))
+            if last is not None and last["extents"]:
+                reused = last["reused"]
+                if last["extents"] != text_of(info["extents"]):
+                    try:
+                        info = {**info, "extents": X.parse_extents(last["extents"], geo)}
+                        said.append("the extents are the log's last list for it: the one left in the inode is older, "
+                                    "or an earlier file's")
+                    except ValueError:
+                        last = None
+            if last is None or not last["extents"]:
+                said.append("the log does not hold its list of extents: this one is as last written in the inode, "
+                            "which may be older than the file's end, or an earlier file's with this inode number")
             blocks = sum(c for _, _, c, _ in info["extents"])
             span = max((fb + c for fb, _, c, _ in info["extents"]), default=0)    # to its last block, holes in it
             state = X.block_state(info["extents"], geo, free)
+            if state != "free":
+                said.append("some or all of its blocks were reused: what is there now may be another file's")
+            elif reused:
+                state = "free, but reused before"
+                said.append(f"its blocks are free now, but were {reused}: what is there may be that file's")
             these = names.get(number, []) + low_names.get(number & 0xFFFFFFFF, [])
+            if len(set(these)) > 1:
+                said.append(f"{len(set(these))} names for this inode number: some may be of earlier files that had it")
             matched.add(number)
             file_type = digest = None
             if state == "free":
@@ -98,11 +129,9 @@ def run_xfs_deleted(session, opts, log) -> Result:
             yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
                    "modified": _ns_text(info["modified"]), "accessed": _ns_text(info["accessed"]),
                    "created": _ns_text(info["created"]), "blocks": blocks, "size_up_to": span * geo.block_size,
-                   "extents": "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
-                                        for fb, fsb, c, u in info["extents"]),
+                   "extents": text_of(info["extents"]),
                    "blocks_state": state, "file_type": file_type, "blocks_sha256": digest,
-                   "note": None if state == "free" else "some or all of its blocks were reused: what is there now "
-                                                        "may be another file's"}
+                   "note": "; ".join(said) or None}
         for entry, path in loose:
             number = entry["inode"]
             if number in matched or (number is None and entry["inode_low32"] in found_low):
@@ -117,13 +146,38 @@ def run_xfs_deleted(session, opts, log) -> Result:
             "near the removal of its last name or the inode's free; which of them is not checked here); the size is gone "
             "(size_up_to is its blocks'); extents are FILE_BLOCK+COUNT@VOLUME_BYTE: read a free one with "
             "export_range or `cdexp read`; blocks_state is the free space B+tree's: free blocks were not reused "
-            "since (or were, and freed again); blocks_sha256 is of the file's bytes up to its last block (size_up_to), "
+            "since (or were, and freed again: said where the log shows it); blocks_sha256 is of the file's bytes up to its last block (size_up_to), "
             "its blocks at their own offsets and holes and unwritten extents as zeros, as the file read (the size, and "
             "so the file's own hash, is gone); names come from the entries left in block, leaf and node "
             "directories (a short-form directory keeps none), matched to the inode by number")
         result.notes.extend(notes)
 
     return _simple_result("xfs-deleted", XFS_DELETED_COLUMNS, rows)
+
+
+def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
+    """What the log says of the deleted files `wanted` ((inode, generation)): {(inode, generation): {"extents": the
+    list in its last committed copy that has one, as xfs-log writes it, or None; "reused": who used those blocks
+    later, or None}}. None when the log could not be read."""
+    from types import SimpleNamespace
+
+    try:
+        result = run_xfs_log(session, SimpleNamespace(no_hash=True, log_volume=None), log)
+        out: dict = {}
+        for row in result.rows:
+            who = (row["inode"], row["generation"])
+            if row["item"] != "inode" or who not in wanted or row["mode"] == "0" or \
+                    not row["state"].startswith("committed") or not row["links"]:   # none left: its blocks are being freed
+                continue
+            seen = out.setdefault(who, {"extents": None, "reused": None})
+            if row["extents"]:
+                seen["extents"] = row["extents"]
+                state = row["blocks_state"] or ""
+                seen["reused"] = state if state.startswith("used again later") else None
+        return out
+    except (SystemExit, Exception) as exc:      # noqa: BLE001 - an external or damaged log: said, not fatal
+        notes.append(f"the log was not read, so the extents were not checked against it ({str(exc)[:200]})")
+        return None
 
 
 def run_xfs_log(session, opts, log) -> Result:

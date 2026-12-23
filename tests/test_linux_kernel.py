@@ -36,6 +36,23 @@ def differences(tmp_path, monkeypatch):
         sys.modules.pop(module, None)
 
 
+@pytest.fixture
+def analysis(tmp_path, monkeypatch):
+    """run(NAME, analysis) -> (its rows, the image's bytes)."""
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+
+    def run(name, kind):
+        data = lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes())
+        image, out = tmp_path / f"{name}.img", tmp_path / "out.json"
+        image.write_bytes(data)
+        cli.main([kind, str(image), "--format", "json", "-o", str(out)])
+        return [json.loads(line) for line in out.read_text().splitlines()], data
+    return run
+
+
 def ext_folder(block, **options):
     from cdexp.extfix import dir_entries
 
@@ -114,3 +131,46 @@ def test_an_ext_folder_with_a_wiped_block_is_said_to_be_read_in_part(tmp_path, m
     finally:
         session.close()
         sys.modules.pop("compare", None)
+
+
+def test_xfs_deleted_checks_what_the_inode_kept_against_the_log(analysis):
+    """Freeing an inode leaves the list of extents last written in place. "second" had the inode number of "spare" and
+    never got its own list written there: the row gave the blocks of "spare" as its data, free. The blocks of "old" held
+    "fill" for a while and are free again: it was called free too."""
+    rows, data = analysis("xfs-deleted", "xfs-deleted")
+    by_name = {name: r for r in rows for name in (r.get("names") or "").split(" | ") if r.get("extents")}
+    second = by_name["/d/second"]
+    at = int(second["extents"].split("@")[1])
+    assert second["extents"].startswith("0+5@") and data[at:at + 14] == b"second second "
+    assert second["blocks_state"] == "free" and "the log's last list" in second["note"]
+    assert second is by_name["/d/spare"] and "2 names for this inode number" in second["note"]
+    old = by_name["/d/old"]
+    at = int(old["extents"].split("@")[1])
+    assert b"old old" not in data[at:at + 9000]
+    assert old["blocks_state"] == "free, but reused before" and "used again later in the log" in old["note"]
+    assert old["blocks_sha256"] is None
+    first = [r for r in rows if r.get("extents") and r is not second and r is not old]
+    assert len(first) == 1 and first[0]["blocks_state"] == "free" and first[0]["note"] is None
+
+
+def test_xfs_deleted_says_when_the_log_cannot_be_read(analysis, monkeypatch):
+    from cdexp.analyses import linuxfs
+
+    def refuse(*_):
+        raise SystemExit("this XFS volume's log is on another device")
+    monkeypatch.setattr(linuxfs, "run_xfs_log", refuse)
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    listed = [r for r in rows if r.get("extents")]
+    assert len(listed) == 3 and all("may be older than the file's end" in r["note"] for r in listed)
+
+
+def test_xfs_extents_text_read_back():
+    from types import SimpleNamespace
+
+    from cdexp.xfsdeleted import parse_extents
+
+    geo = SimpleNamespace(block_size=1024, agblocks=1000, agblklog=10)
+    assert parse_extents("0+5@1024; 7+1@1026048 unwritten", geo) == [(0, 1, 5, False), (7, 1024 | 2, 1, True)]
+    for text in ("(a B+tree of extents: not read)", "", "0+5", "x+1@0"):
+        with pytest.raises(ValueError):
+            parse_extents(text, geo)

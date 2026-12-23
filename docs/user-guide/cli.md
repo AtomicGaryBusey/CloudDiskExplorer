@@ -5884,7 +5884,8 @@ XFS records no deletion time, and this is the last change it recorded, near the 
 the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
 `export_range`), and `blocks_state`, from the free space B+tree: `free` (not reused since, or reused and freed
-again), `partly free` or `reused`. For a free one, `file_type` and `blocks_sha256` (of its whole blocks; the
+again), `free, but reused before` (the log shows another file on them since: they are free now, and may hold its
+data), `partly free` or `reused`. For a `free` one, `file_type` and `blocks_sha256` (of its whole blocks; the
 file's own hash needs its size) are read from its data, unless `--no-hash`.
 
 `names` comes from the entries XFS leaves in block, leaf and node directories: a freed entry keeps its name and the
@@ -5899,7 +5900,13 @@ every deleted file that outlived a remount was found, with the extents `xfs_bmap
 data's SHA-256 as before; the names deleted from block and leaf directories came back with their inode numbers; a
 file made and deleted within one mount left nothing.
 
-Columns not named above: `note`.
+The list left in the inode is the one last written in place. It can be older than the file's last changes, or
+an earlier file's that had the inode number, when the file was made and deleted between two writes of its inode. So
+each is checked against the log (`xfs-log`): where the log still holds a later list for the same file, `extents` is that
+one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. `note`
+also says when several names were left for the inode number, as some may be of earlier files. In 60 random file systems
+made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files called `free` had another file's data
+before this check; after it, none without a note.
 
 ### xfs-log
 
