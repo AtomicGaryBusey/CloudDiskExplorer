@@ -272,6 +272,8 @@ class Store:
         self.by_nid: dict = {}         # nid (32 bits) -> bidData
         self.inflated = 0
         self.values = 0                # bytes read through subnodes, against MAX_TOTAL_VALUES
+        self.failed: set = set()       # the BIDs of values that could not be read: never tried twice
+        self.refused = 0               # blocks and values not read because a budget was spent
         self.version = _u16(data, 10) if len(data) >= 12 else 0
         self.crypt = data[0x201] if self.version == 23 and len(data) > 0x201 else 0
         self.encoded = self.crypt == 1
@@ -356,11 +358,13 @@ class Store:
                 # decoded byte by byte: counted against the bytes inflated, so a crafted store's thousands of
                 # blocks cannot make it work without end (the commit security review of e6af7dc4)
                 if self.inflated + len(raw) > MAX_TOTAL_INFLATED:
+                    self.refused += 1
                     return None
                 self.inflated += len(raw)
                 return decode_cyclic(raw, bid)
             return raw.translate(DECODE_COMPRESSIBLE) if self.crypt == 1 else raw
         if self.inflated > MAX_TOTAL_INFLATED:
+            self.refused += 1
             return None
         engine = zlib.decompressobj()
         try:
@@ -373,18 +377,31 @@ class Store:
         return out if engine.eof and len(out) == inflated else None
 
     def value(self, bid: int) -> bytes | None:
-        """A data block, or the blocks an XBLOCK lists, joined (one level; [MS-PST] 2.2.2.8.3.2)."""
+        """A data block, or the blocks an XBLOCK lists, joined (one level; [MS-PST] 2.2.2.8.3.2). All that is read
+        for it is counted, a value that then turns out not to be whole too."""
+        if bid in self.failed:
+            return None
         if self.values >= MAX_TOTAL_VALUES:
+            self.refused += 1
             return None
         block = self.block(bid)
         if block is None or not bid & 2 or len(block) < 8 or block[0] != 0x01:
             self.values += len(block or b"")
             return block
         count, total = _u16(block, 2), _u32(block, 4)
+        bids = struct.unpack_from(f"<{min(count, (len(block) - 8) // 8)}Q", block, 8)
+        if not self.blocks.keys() >= set(bids):     # one is not in the file: none is read, as the value is not whole
+            self.values += len(block)
+            self.failed.add(bid)
+            return None
         out = bytearray()
-        for i in range(min(count, (len(block) - 8) // 8)):
-            part = self.block(struct.unpack_from("<Q", block, 8 + 8 * i)[0])
-            if part is None or len(out) >= MAX_VALUE or self.values + len(out) >= MAX_TOTAL_VALUES:
+        for each in bids:
+            part = self.block(each)
+            spent = self.values + len(out) >= MAX_TOTAL_VALUES
+            if part is None or len(out) >= MAX_VALUE or spent:
+                self.refused += spent
+                self.values += len(block) + len(out)
+                self.failed.add(bid)
                 return None
             out += part
         self.values += len(out)
@@ -637,6 +654,10 @@ def read(data: bytes, notes: list) -> list[dict]:
             value = props.get(ident, (None, None, None))[1]
             row[name] = _subject(value) if name == "subject" else value
         found.append(row)
+    if store.refused:
+        notes.append(f"{store.refused} block(s) of recovered messages' bodies, recipients and attachments not read: past "
+                     f"the most read of a store ({MAX_TOTAL_VALUES >> 20} MiB of values, {MAX_TOTAL_INFLATED >> 20} MiB "
+                     f"decompressed). What a message then says was not recovered may be in the file")
     if hidden:
         notes.append(f"{hidden} property block(s) of Outlook's hidden items (configuration, navigation links, rules) "
                      f"in the store's bytes are not listed")

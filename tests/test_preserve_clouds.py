@@ -308,6 +308,26 @@ def test_gcp_preserve_hashes_through_a_reader_and_closes_it(gcp_env, monkeypatch
     assert labels["cdexp-sha256-1"] + labels["cdexp-sha256-2"] == record["verification"]["sha256"]
 
 
+def test_gcp_preserve_keeps_its_record_when_the_check_reader_cannot_be_closed(gcp_env, monkeypatch, image):
+    """Another command has the project's readers when the check's own is to be closed: the copy and its hash are
+    recorded, and the name of the reader still to close is said."""
+    said = []
+
+    class Disk(io.BytesIO):
+        size, allocated = len(image), None
+
+    def busy(name, delete, log):
+        raise gcp.ReadersBusy("another cdexp command is still at it")
+
+    monkeypatch.setattr(cli, "gcp_open", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "gcp_close", busy)
+    monkeypatch.setattr(cli, "resolve_source", lambda name: name)
+    monkeypatch.setattr(gcp, "open_reader", lambda source: Disk(image))
+    record = cli.gcp_preserve("ev", "case42-evidence", said.append, snapshot_name="ev-copy", sha256=True)
+    assert record["verification"]["sha256"] == hashlib.sha256(image).hexdigest()
+    assert any("costs until `cdexp gcp close ev-preserve-check-" in line for line in said)
+
+
 def test_gcp_preserve_checks_its_arguments(gcp_env):
     with pytest.raises(SystemExit, match="not opened with"):
         cli.gcp_preserve("nope", "case42-evidence", lambda *_: None)

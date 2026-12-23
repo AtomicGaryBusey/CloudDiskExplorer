@@ -167,6 +167,7 @@ def test_the_gui_lists_and_reads_an_l01(server, env):
     server.json("POST", "/api/disks", {"name": "ph", "url": str(path)}, expect=201)
     info = server.json("GET", "/api/disks/ph")
     assert "L01" in info["image"] and info["volumes"][0]["label"] == "0"
+    assert info["volumes"][0]["fs_type"] == "archive"       # as its index records it (index.other_kind compares them)
     job = server.json("POST", vol_url("ph", "0", "index"), {}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"
     rows = {r["name"]: r for r in server.json("GET", vol_url("ph", "0", "ls", path="/Docs"))}

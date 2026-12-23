@@ -168,3 +168,29 @@ def test_an_mp4_or_quicktime_movie_that_does_not_begin_with_ftyp():
     assert kind_of(box(b"mdat", bytes(64))) is None                 # a bare mdat first: too weak a mark alone
     assert kind_of(struct.pack(">I", 4000) + b"skip" + bytes(64)) is None         # runs past the end
     assert kind_of(box(b"skip") * 9 + box(b"ftyp", b"isom" + bytes(4))) is None    # more than 8 boxes before it
+
+
+def _ends(data: bytes) -> str:
+    return filetype.end_check(lambda o, n: data[o:o + n], len(data))
+
+
+def test_end_checks_by_type():
+    """Whether a file's bytes end as its type ends: JPEG, PNG, GIF, PDF and ZIP; "not checked" for the rest."""
+    import io
+    import zipfile
+
+    jpeg = b"\xff\xd8\xff\xe0" + b"j" * 20 + b"\xff\xd9"
+    png = b"\x89PNG\r\n\x1a\n" + bytes(30) + filetype.PNG_END
+    pdf = b"%PDF-1.4\n1 0 obj\n%%EOF\r\n"
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr("a.txt", "text")
+    archive = packed.getvalue()
+    for data, word in ((jpeg, "JPEG"), (png, "PNG"), (pdf, "PDF"), (b"GIF89a....;", "GIF"), (archive, "ZIP")):
+        assert _ends(data).startswith(f"ends as a {word} should"), _ends(data)
+        assert _ends(data[:-1] + b"!").startswith(f"does not end as a {word} should") or word == "PDF"
+    assert _ends(jpeg + b"trailer").endswith("ends 7 bytes before it")
+    assert _ends(pdf + b"more").startswith("does not end as a PDF should")
+    assert _ends(archive + b"slack") == "does not end as a ZIP should: 5 bytes follow its end record and comment"
+    assert _ends(b"plain words") == "not checked: no end mark is checked for this type"
+    assert filetype.end_check(lambda o, n: jpeg[o:o + n], len(jpeg) + 100) == "not checked: its end could not be read"

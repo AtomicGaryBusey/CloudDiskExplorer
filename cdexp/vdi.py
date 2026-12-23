@@ -123,6 +123,9 @@ class VdiDisk(io.RawIOBase):
             raise VdiError(f"blocks of {block} bytes: not a power of two VirtualBox uses")
         if blocks > MAX_BLOCKS or blocks * block < size or blocks > -(-size // block):
             raise VdiError(f"{blocks} blocks of {block} bytes for a disk of {size} bytes: not the number it needs")
+        if map_at % 512 or data_at % 512:       # whole sectors in every image; QEMU refuses these too
+            raise VdiError(f"the block map at byte {map_at} and the data at byte {data_at}: not both at a whole sector, "
+                           f"so the header is damaged")
         if map_at + 4 * blocks > self.file_size:
             raise VdiError("the block map runs past the image")
         self.kind, self.size, self.block, self.extra, self.data_at = TYPES[kind], size, block, extra, data_at

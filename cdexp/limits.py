@@ -85,6 +85,12 @@ KNOWN: list[Limit] = [
           "refused, naming the feature: \"...: not read\"",
           "tests/test_limits_reported.py::test_qcow2_external_data_and_subclusters_are_refused_by_name"),
     # Where reading rests on something it cannot check
+    Limit("systemd-journal-unchecked", "systemd-journal", "the hashes of a journal's values and the seals of a sealed "
+          "journal are not checked", "a note on every run: \"The entries' hashes and a sealed journal's seals are not "
+          "checked (journalctl --verify does)\"", "tests/test_systemdjournal.py::test_the_rows"),
+    Limit("systemd-journal-damaged-walk", "systemd-journal", "an entry past a damaged object, which no list in the file "
+          "leads to, is not found", "a note: \"the walk over its objects stops at ...\"",
+          "tests/test_systemdjournal.py::test_loops_and_repeats_in_the_lists_end"),
     Limit("spaces-mirror-copy", "Storage Spaces", "a mirror is read from its lowest-numbered copy; one imaged during a "
           "repair may be stale there", "only by check-disk: \"mirror copies differ (Storage Spaces; reads use the "
           "lowest-numbered copy)\"; reads themselves say nothing",

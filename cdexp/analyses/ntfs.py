@@ -811,12 +811,17 @@ def run_logfile(session, opts, log) -> Result:
         listed = 0
         for op in ops:
             counts[op.redo] += 1
-            if op.record is not None and op.name and op.parent is not None:
+            if op.record is not None and op.name and op.parent is not None and (
+                    op.namespace != logfile.DOS_NAMESPACE or op.record not in names):
+                # Windows logs a file's 8.3 index entry after its long one: the long name stays the folder's in
+                # the paths below it (they were /COMPRE~1/... for /compressed/...)
                 names[op.record] = (op.parent, op.name)
             path = ""
             if op.record is not None and op.record in names:
                 parent, name = names[op.record]
                 above = directory(parent)
+                if op.namespace == logfile.DOS_NAMESPACE and op.name and op.parent is not None:
+                    parent, name, above = op.parent, op.name, directory(op.parent)   # this row's own 8.3 entry
                 path = f"{above}/{name}" if above is not None else f"@{parent}/{name}"
             if op.redo == "DeallocateFileRecordSegment" and op.record is not None:
                 names.pop(op.record, None)

@@ -96,7 +96,8 @@ function timeColumn(id: "mtime" | "btime", name: string, clock: Clock): Column {
   return {
     id,
     label: clock === "mixed" ? `${name} (UTC or local)` : `${name} (${clock})`,
-    width: clock === "mixed" ? 190 : 160,
+    // whole under wider text spacing too (WCAG 1.4.12): a cut date reads as another one
+    width: clock === "mixed" ? 232 : 184,
     render: (e) => {
       const { iso, utc } = listedTime(e, id);
       if (!iso || utc) return formatTime(iso);
@@ -182,11 +183,11 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       },
       timeColumn("mtime", "Modified", clocks.mtime),
       timeColumn("btime", "Created", clocks.btime),
-      { id: "kind", label: "Kind", width: 100, render: (e) => kindLabel(e) },
+      { id: "kind", label: "Kind", width: 120, render: (e) => kindLabel(e) },
       {
         id: "deleted",
         label: "Deleted",
-        width: 90,
+        width: 100,
         render: (e) =>
           e.deleted ? (
             <span className="deleted-flag">

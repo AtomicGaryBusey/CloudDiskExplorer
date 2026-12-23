@@ -58,6 +58,7 @@ FAST_PAGES = 32                     # LFS 2.0: the copies of log pages between t
 _LFS_CLIENT = struct.Struct("<QQQIHHIIH")      # LFS_RECORD_HEADER (0x30 bytes, flags at 0x28)
 NTFS_LOG_HEADER = struct.Struct("<HHHHHHHHHHHHQ")  # NTFS_LOG_RECORD_HEADER (0x20 bytes, then the LCN list)
 _FILE_NAME = struct.Struct("<QQQQQQQIIBB")     # $FILE_NAME through the name's length and namespace
+DOS_NAMESPACE = 2                               # an 8.3 name kept beside the long name (Win32 1, both 3, POSIX 0)
 _ATTR = struct.Struct("<IIBBHHH")              # attribute header: type, length, non-resident, name ...
 _SI_FIELDS = ((0, "created"), (8, "modified"), (16, "changed"), (24, "accessed"))
 
@@ -273,6 +274,7 @@ class Operation:
     attribute: str = ""                # the attribute acted on, where the log itself shows which it is
     parent: int | None = None          # for an index entry or a new record: the directory
     name: str = ""
+    namespace: int | None = None       # the name's $FILE_NAME namespace: 2 is an 8.3 name (DOS) beside a long one
     details: list[str] = field(default_factory=list)
     times: dict[str, int] = field(default_factory=dict)     # field -> ns since 1970, as the redo writes it
     file_attributes: int | None = None                      # $SI file attributes, as the redo writes them
@@ -301,17 +303,17 @@ def _attributes(image: bytes) -> dict[int, tuple[int, int, int]]:
     return out
 
 
-def _file_name(key: bytes) -> tuple[int, str, dict[str, int]] | None:
-    """(parent segment, name, times) of a $FILE_NAME value."""
+def _file_name(key: bytes) -> tuple[int, str, dict[str, int], int] | None:
+    """(parent segment, name, times, namespace) of a $FILE_NAME value."""
     if len(key) < _FILE_NAME.size:
         return None
-    parent, b, m, c, a, *_rest, length, _namespace = _FILE_NAME.unpack_from(key)
+    parent, b, m, c, a, *_rest, length, namespace = _FILE_NAME.unpack_from(key)
     if _FILE_NAME.size + 2 * length > len(key):
         return None
     name = key[_FILE_NAME.size : _FILE_NAME.size + 2 * length].decode("utf-16-le", "replace")
     times = {k: t for k, v in (("created", b), ("modified", m), ("changed", c), ("accessed", a))
              if (t := filetime_ns(v)) is not None}
-    return split_ref(parent)[0], name, times
+    return split_ref(parent)[0], name, times, namespace
 
 
 def operations(log: Log, cluster_size: int, record_size: int) -> list[Operation]:
@@ -357,7 +359,7 @@ def operations(log: Log, cluster_size: int, record_size: int) -> list[Operation]
                 if parsed:
                     in_index = op.record
                     op.record = split_ref(file_ref)[0]
-                    op.parent, op.name, op.times = parsed
+                    op.parent, op.name, op.times, op.namespace = parsed
                     if in_index is not None and in_index != op.parent:
                         op.details.append(f"in the index of MFT record {in_index}")
                     break
@@ -373,7 +375,7 @@ def operations(log: Log, cluster_size: int, record_size: int) -> list[Operation]
                 if attr_type == 0x30 and value >= 0:
                     parsed = _file_name(redo_data[offset + value :])
                     if parsed and not op.name:
-                        op.parent, op.name, _ = parsed
+                        op.parent, op.name, _, op.namespace = parsed
             continue
         if redo == CREATE_ATTRIBUTE and len(redo_data) >= 24:
             attr_type, length, non_resident = _ATTR.unpack_from(redo_data, 0)[:3]
@@ -385,7 +387,7 @@ def operations(log: Log, cluster_size: int, record_size: int) -> list[Operation]
             if attr_type == 0x30 and value >= 0:
                 parsed = _file_name(redo_data[value:])
                 if parsed:
-                    op.parent, op.name, op.times = parsed
+                    op.parent, op.name, op.times, op.namespace = parsed
             continue
         known = layout.get(rec_off)
         if known:

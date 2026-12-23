@@ -878,24 +878,18 @@ def find_system(volume, disk, index) -> list[dict]:
     return found + _macos("system", volume, disk, index)
 
 
-def setupapi_note(index, windows: str, log_row) -> str:
-    """Why a finding's setupapi is null (the MCP server's round r1219: "setupapi: null" with no reason on XP): XP keeps
-    Windows/setupapi.log, another format, not read; else the Vista-on log is missing, or could not be read."""
-    from . import timezone
-
-    xp_row = timezone._lookup(index, windows + "/setupapi.log")
-    if xp_row is not None and xp_row["kind"] == "file":
-        return (f"no setupapi.dev.log (Windows Vista and later keep it in Windows/inf): this Windows keeps Windows XP's "
-                f"{xp_row['path']}, whose format is not read, so a device's first install time comes from the "
-                f"registry alone")
-    if log_row is not None and log_row["kind"] == "file":
-        return f"{log_row['path']} could not be read"
-    return f"no setupapi.dev.log found at {windows}/inf/setupapi.dev.log"
+def setupapi_note(windows: str, log_row, xp_row) -> str:
+    """Why a finding's setupapi is null (the MCP server's round r1219: "setupapi: null" with no reason on XP): the
+    Vista-on log, or with none Windows XP's Windows/setupapi.log, could not be read; else neither is there."""
+    for row in (log_row, xp_row):
+        if row is not None and row["kind"] == "file":
+            return f"{row['path']} could not be read"
+    return f"no setupapi.dev.log found at {windows}/inf/setupapi.dev.log, nor Windows XP's {windows}/setupapi.log"
 
 
 def find_usb(volume, disk, index) -> list[dict]:
     """The USB storage devices from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, every user's
-    NTUSER.DAT and the installation's setupapi.dev.log (usb.py)."""
+    NTUSER.DAT and the installation's setupapi.dev.log, or Windows XP's setupapi.log (usb.py)."""
     from . import execution, usb
 
     users = []
@@ -924,17 +918,25 @@ def find_usb(volume, disk, index) -> list[dict]:
                     finding["software_error"] = _hive_error(software_row["path"], exc)
             windows = folder.rsplit("/", 2)[0]          # .../System32/config -> the Windows folder
             log_row = timezone._lookup(index, windows + "/inf/setupapi.dev.log")
+            xp_row, log_name = None, "setupapi.dev.log"
+            if log_row is None or log_row["kind"] != "file":     # XP's log only where there is no Vista-on one
+                xp_row = timezone._lookup(index, windows + "/setupapi.log")
+                if xp_row is not None and xp_row["kind"] == "file":
+                    log_name = "setupapi.log"
+            read_row = xp_row if log_name == "setupapi.log" else log_row
             text = None
-            if log_row is not None and log_row["kind"] == "file":
+            if read_row is not None and read_row["kind"] == "file":
                 try:
-                    text = timezone._read(volume, disk, log_row, usb.MAX_SETUPAPI).decode("utf-8", "replace")
-                    finding["setupapi"] = log_row["path"]
+                    data = timezone._read(volume, disk, read_row, usb.MAX_SETUPAPI)
+                    text = (usb.setupapi_xp_text(data) if log_name == "setupapi.log"
+                            else data.decode("utf-8", "replace"))
+                    finding["setupapi"] = read_row["path"]
                 except Exception:
                     pass
             if text is None:
-                finding["setupapi_note"] = setupapi_note(index, windows, log_row)
+                finding["setupapi_note"] = setupapi_note(windows, log_row, xp_row)
             finding.update(logs=logs, replay=timezone.replay_json(replayed),
-                           **usb.summary(system, software, users, text))
+                           **usb.summary(system, software, users, text, log_name))
             registry.add_lookup_notes(finding["notes"], system, software, *(hive for _, hive in users))
             if more_users:
                 finding["notes"].append("more NTUSER.DAT files than are read: some users' mount points are missing")

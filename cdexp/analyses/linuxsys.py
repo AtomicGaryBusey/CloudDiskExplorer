@@ -1,4 +1,4 @@
-"""Linux system analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): text-logs, logins, installs and persistence. ops re-exports their names."""
+"""Linux system analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): text-logs, logins, installs and persistence; systemd-journal was added here. ops re-exports their names."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ import collections
 import datetime
 import fnmatch
 import io
+import json
 import types
 import uuid
-from ..ops import (COLLAPSE_NUMBER, INSTALLS_COLUMNS, INSTALL_FILES_COLUMNS, LOGIN_COLUMNS, LOGIN_DEFAULT, LOGIN_EVENTS, LOGIN_FOLDERS, MAX_FAILED_PAIRS, MAX_GREP, MAX_MIRC_SESSIONS, MIRC_TOP_SPEAKERS, PERSISTENCE_COLUMNS, Result, TEXT_LOG_COLUMNS, TEXT_LOG_FOLDERS, TEXT_LOG_NAMES, _csv_line, _jsonl, _ns_text, _simple_result)
+from ..ops import (COLLAPSE_NUMBER, INSTALLS_COLUMNS, INSTALL_FILES_COLUMNS, LOGIN_COLUMNS, LOGIN_DEFAULT, LOGIN_EVENTS, LOGIN_FOLDERS, MAX_FAILED_PAIRS, MAX_GREP, MAX_MIRC_SESSIONS, MIRC_TOP_SPEAKERS, PERSISTENCE_COLUMNS, Result, SYSTEMD_JOURNAL_COLUMNS, TEXT_LOG_COLUMNS, TEXT_LOG_FOLDERS, TEXT_LOG_NAMES, _csv_line, _jsonl, _ns_text, _simple_result)
 
 
 def run_installs(session, opts, log) -> Result:
@@ -580,8 +581,9 @@ def run_text_logs(session, opts, log) -> Result:
                 continue
             for rec in linuxlogs.read("utmp", data, []):
                 if rec.type == "BOOT_TIME" and rec.time_ns is not None and zone is not None:
-                    utc = bounded.utc(rec.time_ns / 1e9)
-                    boots.append((utc.astimezone(zone).replace(tzinfo=None), cli._time_full(rec.time_ns)))
+                    at, _why = bounded.local_time(rec.time_ns, zone)    # None: a 64-bit time past year 9999
+                    if at is not None:
+                        boots.append((at.replace(tzinfo=None), cli._time_full(rec.time_ns)))
     log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
     problems = []
@@ -1333,7 +1335,9 @@ def run_logins(session, opts, log) -> Result:
                        "uid": uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
                        "pid": rec.pid, "session": rec.session, "exit": rec.exit, "service": rec.service,
                        "note": rec.note}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            for t in told:          # which record size a file has is no problem of it
+                (result.notes if t.endswith(linuxlogs.WIDE_RECORDS) else problems).append(
+                    f"{cli._printable(path)}: {cli._printable(t)}")
         result.summary.update(counts, problems=len(problems))
         if remote:
             result.notes.append(f"--remote: {counts.get('local_left_out', 0)} record(s) with no remote host or address "
@@ -1376,3 +1380,149 @@ def run_logins(session, opts, log) -> Result:
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
+
+
+def run_systemd_journal(session, opts, log) -> Result:
+    """systemd's journal files (systemdjournal.py): one row per entry, file by file, each file's entries as journald
+    listed them and then those no list leads to."""
+    from .. import files, systemdjournal
+
+    index = session.index
+    after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
+    pattern = getattr(opts, "grep", None)
+    if pattern and len(pattern) > MAX_GREP:
+        raise SystemExit(f"--grep: at most {MAX_GREP} characters")
+    try:
+        grep = _re.compile(pattern, _re.IGNORECASE) if pattern else None
+    except _re.error as exc:
+        raise SystemExit(f"--grep: {exc}")
+    limit = getattr(opts, "limit", None)
+    if limit is not None and limit < 1:
+        raise SystemExit("--limit: a number of entries, 1 or more")
+    # a name with no type is a service's, as journalctl -u takes it
+    units = [bounded.wildcard(u if "." in u or "*" in u or "?" in u else u + ".service")
+             for u in getattr(opts, "units", None) or []]
+    every = bool(getattr(opts, "fields", False))
+    chosen, missing = _ops._artifact_files(session, opts, _ops.SYSTEMD_JOURNAL_FILES,
+                                           lambda name: name.endswith((".journal", ".journal~")))
+    deleted = sum(1 for _, gone in chosen if gone)
+    found = {path: row for (path, gone), row in chosen.items() if not gone}
+    log(f"reading {len(found)} systemd journal file(s)")
+
+    def text(value):
+        return value.decode("utf-8", "backslashreplace") if value is not None else None
+
+    def number(value):
+        """A field journald writes as a number, as one; anything else as the text it is."""
+        shown = text(value)
+        return int(shown) if shown and len(shown) <= 20 and shown.isascii() and shown.isdigit() else shown
+
+    def rows(result):
+        counts = {"files": len(found), "entries": 0, "shown": 0, "unlisted": 0, "entries_with_problems": 0}
+        told, problems, open_notes = bounded.Capped(_ops.MAX_JOURNAL_FILES_TOLD), [], []
+        stopped, unsure = False, 0
+        for path, row in sorted(found.items()):
+            if stopped:
+                break
+            fh, seen, first, last = None, 0, None, None
+            shown_path = cli._printable(path)
+            try:
+                files.prefetch_entries(session.volume, session.disk, [row])
+                fh = files.open_entry(session.volume, row)[0]
+                journal = systemdjournal.JournalFile(fh, row["size"] or 0)
+                for entry in journal.entries():
+                    seen += 1
+                    counts["entries"] += 1
+                    counts["unlisted"] += not entry.listed
+                    ns = entry.realtime * 1000
+                    first = ns if first is None else min(first, ns)
+                    last = ns if last is None else max(last, ns)
+                    if after is not None and ns < after or before is not None and ns >= before:
+                        continue
+                    pairs = journal.fields(entry)
+                    counts["entries_with_problems"] += bool(entry.problems)
+                    values: dict = {}
+                    for name, value in pairs:
+                        values.setdefault(name, []).append(value)
+
+                    def one(*names):
+                        return next((values[n][0] for n in names if n in values), None)
+
+                    message = text(one("MESSAGE"))
+                    if units and not any(u.fullmatch(text(v)) for name in _ops.SYSTEMD_UNIT_FIELDS
+                                         for v in values.get(name, ()) for u in units) \
+                            or grep is not None and not grep.search(message or ""):
+                        unsure += bool(entry.problems)
+                        continue
+                    if limit is not None and counts["shown"] >= limit:
+                        stopped = True
+                        break
+                    counts["shown"] += 1
+                    priority = number(one("PRIORITY"))
+                    source = number(one("_SOURCE_REALTIME_TIMESTAMP"))
+                    notes = [] if entry.listed else [
+                        "in the file, but no list of its entries leads here (not linked yet when writing stopped, or the "
+                        "list is damaged)"]
+                    if len(values.get("MESSAGE", ())) > 1:
+                        notes.append(f"{len(values['MESSAGE'])} MESSAGE fields: the first shown (--fields gives all)")
+                    yield {"file": path, "offset": entry.offset, "sequence": entry.sequence,
+                           "time": cli._time_full(ns),
+                           "monotonic": f"{entry.monotonic // 1_000_000}.{entry.monotonic % 1_000_000:06d}",
+                           "boot_id": entry.boot_id,
+                           "source_time": cli._time_full(source * 1000) if isinstance(source, int) else None,
+                           "host": text(one("_HOSTNAME")), "unit": text(one("_SYSTEMD_UNIT")),
+                           "user_unit": text(one("_SYSTEMD_USER_UNIT")),
+                           "about_unit": text(one(*_ops.SYSTEMD_ABOUT_UNIT)),
+                           "transport": text(one("_TRANSPORT")), "identifier": text(one("SYSLOG_IDENTIFIER")),
+                           "command": text(one("_COMM")), "pid": number(one("_PID")), "uid": number(one("_UID")),
+                           "priority": priority,
+                           "level": _ops.SYSLOG_LEVELS[priority] if isinstance(priority, int) and priority < 8 else None,
+                           "message": message, "listed": entry.listed,
+                           "fields": json.dumps({n: text(v[0]) if len(v) == 1 else [text(x) for x in v]
+                                                 for n, v in values.items()}) if every else None,
+                           "note": "; ".join(notes + entry.problems) or None}
+                state = journal.state
+                notes, unclosed = list(journal.notes), []
+                if stopped:
+                    notes.append("not read to its end: --limit")
+                if state != "offline" and state != "archived":      # said, and no problem: any running system's
+                    unclosed.append(f"its state is {state}: not closed (the system stopped, or this copy was taken, while "
+                                 f"journald had it open), so its last entries may be missing")
+                told.add({"file": path, "state": state, "flags": journal.flags, "file_id": journal.file_id,
+                          "machine_id": journal.machine_id, "sequence_id": journal.sequence_id, "entries": seen,
+                          "header_entries": journal.n_entries,
+                          "first": cli._time_full(first) if first is not None else None,
+                          "last": cli._time_full(last) if last is not None else None, "notes": notes + unclosed})
+                problems.extend(f"{shown_path}: {n}" for n in notes)
+                open_notes.extend(f"{shown_path}: {n}" for n in unclosed)
+            except Exception as exc:
+                problems.append(f"{shown_path}: not read" + (f" past {seen} entr(ies)" if seen else "")
+                                + f": {cli._printable(str(exc))[:200]}")
+            finally:
+                if fh is not None and getattr(session.volume, "fs_type", None) == "archive":
+                    fh.close()
+        result.summary.update(counts, problems=len(problems), journal_files=list(told))
+        result.notes.extend(open_notes)
+        result.notes.append(
+            f"{counts['files']} systemd journal file(s), {counts['entries']} entr(ies) read, {counts['shown']} shown; "
+            f"time is UTC by the system's clock when journald received the entry, monotonic the seconds since that "
+            f"boot (boot_id) started, which a change of the clock does not move; file by file, so not one list in time "
+            f"order; unit, user_unit, command, pid, uid, host and transport are journald's own record of the sender, "
+            f"message, identifier, priority and about_unit what the sender wrote (any program can write any of those). "
+            f"The entries' hashes and a sealed journal's seals are not checked (journalctl --verify does)")
+        if stopped:
+            result.notes.append(f"--limit: stopped at {limit} entr(ies); more match, and the rest was not read")
+        if counts["unlisted"]:
+            result.notes.append(f"{counts['unlisted']} entr(ies) that no list in their file leads to (listed false): "
+                                f"journalctl does not show them; that is all that is known of why")
+        if unsure:
+            result.notes.append(f"{unsure} entr(ies) left out by --unit or --grep have a field that could not be read, "
+                                f"which might have matched: run without them to see these")
+        if deleted:
+            result.notes.append(f"{deleted} deleted journal file(s) not read: only live ones are")
+        if told.dropped:
+            result.notes.append(f"summary.journal_files: the first {told.limit} files, and {told.dropped} more not in it")
+        result.notes.extend(_ops.not_read_paths(session, missing))
+        result.notes.extend(problems)
+
+    return _simple_result("systemd-journal", SYSTEMD_JOURNAL_COLUMNS, rows)

@@ -80,6 +80,7 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
           <Button
             size="small"
             appearance="subtle"
+            className="activities-toggle"
             icon={open ? <ChevronDown20Regular /> : <ChevronUp20Regular />}
             onClick={onToggle}
           />

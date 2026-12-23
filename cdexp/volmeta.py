@@ -39,6 +39,13 @@ def read(volume, disk=None) -> dict:
     if disk is not None and str(volume.label).startswith("at:"):
         _covered_by_partitions(volume, disk, result)
     reader = READERS.get(volume.fs_type)
+    if not volume.fs_type and (getattr(volume, "holds", None) or getattr(volume, "trouble", None)):
+        # an APFS container or a ZFS pool: what it is, and the labels of the volumes in it
+        from .disk import holds_note
+
+        result["fields"]["content"] = volume.description
+        result["notes"].append("no file system of its own here" + holds_note(volume))
+        return result
     if not volume.fs_type:
         from .disk import describe_swap
 

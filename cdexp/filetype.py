@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import struct
 
+from . import seeking
+
 HEAD = 8192                 # bytes read from the start of a file
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 
@@ -280,6 +282,73 @@ def describe(name: str, read, size: int | None = None) -> dict:
     except (OSError, ValueError, struct.error):
         found = None
     return {"file_type": found["type"] if found else None, "type_mismatch": mismatch(name, found)}
+
+
+END_TAIL = 1 << 16          # bytes at a file's end looked at for where its type's end mark last is
+PNG_END = bytes(4) + b"IEND\xaeB`\x82"      # the IEND chunk, whole: its length 0, its name and its CRC
+
+
+class _ReadFile:
+    """seek, tell and read over read(offset, length), for a reader that takes a file (archive.find_end)."""
+
+    def __init__(self, read, size: int):
+        self._read, self._size, self._at = read, size, 0
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self._at = seeking.position(self._at, self._size, offset, whence)
+        return self._at
+
+    def tell(self) -> int:
+        return self._at
+
+    def read(self, length: int = -1) -> bytes:
+        length = self._size - self._at if length < 0 else min(length, self._size - self._at)
+        data = self._read(self._at, length) if length > 0 else b""
+        self._at += len(data)
+        return data
+
+
+def end_check(read, size: int) -> str:
+    """Whether a recovered file's content ends at its recorded size as its type ends, in words: the types with an end of
+    their own are JPEG, PNG, GIF, PDF and ZIP (with the formats made of one). An end that fits does not show the middle
+    is the file's; one that does not may also be the writer's own doing (bytes added after the end)."""
+    try:
+        head = read(0, min(8, size))
+        start = max(0, size - END_TAIL)
+        tail = read(start, size - start)
+        if len(tail) < size - start:
+            return "not checked: its end could not be read"
+        if head.startswith(b"\xff\xd8\xff"):
+            kind, mark, what = "JPEG", b"\xff\xd9", "FF D9 end marker"
+        elif head.startswith(b"\x89PNG\r\n\x1a\n"):
+            kind, mark, what = "PNG", PNG_END, "IEND chunk"
+        elif head.startswith((b"GIF87a", b"GIF89a")):
+            kind, mark, what = "GIF", b";", "trailer byte 3B (one byte, so weak evidence)"
+        elif head.startswith(b"%PDF-"):
+            kind, what = "PDF", "%%EOF"
+            at = tail.rfind(b"%%EOF")
+            mark = tail[at:] if at >= 0 and not tail[at + 5:].strip(b"\0\t\n\f\r ") else b"%%EOF"
+        elif head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+            from .archive.zip import find_end
+
+            found = find_end(_ReadFile(read, size))
+            if found is None:
+                return "does not end as a ZIP should: no end record whose directory checks out near its end"
+            at, record = found
+            after = size - at - 22 - struct.unpack_from("<H", record, 20)[0]
+            if after == 0:
+                return "ends as a ZIP should: its end record and comment stop at its end"
+            return f"does not end as a ZIP should: {after} bytes follow its end record and comment"
+        else:
+            return "not checked: no end mark is checked for this type"
+    except (OSError, ValueError, struct.error):
+        return "not checked: its end could not be read"
+    if tail.endswith(mark):
+        return f"ends as a {kind} should: its {what} is at its end"
+    last = tail.rfind(mark)
+    return f"does not end as a {kind} should: no {what} at its end" + (
+        f"; the last one in its last {len(tail)} bytes ends {len(tail) - last - len(mark)} bytes before it"
+        if last >= 0 else f", nor anywhere in its last {len(tail)} bytes")
 
 
 def runs_reader(fh, runs, size: int):

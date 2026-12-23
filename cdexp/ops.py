@@ -162,7 +162,7 @@ MLOG_COLUMNS = ["lsn", "action", "path", "old_path", "file", "kind", "size", "cr
 
 # -- fat-orphans ------------------------------------------------------------------------------------
 
-ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256",
+ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256", "end_check",
                   "first_cluster", "data_offset", "data_runs", "unread_bytes", "contents", "name_from", "created", "modified", "accessed",
                   "entry_offset"]
 
@@ -513,6 +513,18 @@ MAX_MIRC_LOGS = 10_000          # mIRC log files read with no PATH, at most
 
 
 MAX_GREP = 500
+
+
+SYSTEMD_JOURNAL_COLUMNS = ["file", "offset", "sequence", "time", "monotonic", "boot_id", "source_time", "host", "unit",
+                           "user_unit", "about_unit", "transport", "identifier", "command", "pid", "uid", "priority",
+                           "level", "message", "listed", "fields", "note"]
+# journald's folders: a machine's (or MACHINE.NAMESPACE, or remote), and the file names it gives
+SYSTEMD_JOURNAL_FILES = __import__("re").compile(r"^/(?:var|run)/log/journal/(?:[^/]+/)?[^/]+\.journal~?$")
+SYSTEMD_ABOUT_UNIT = ("UNIT", "USER_UNIT", "OBJECT_SYSTEMD_UNIT", "OBJECT_SYSTEMD_USER_UNIT", "COREDUMP_UNIT",
+                      "COREDUMP_USER_UNIT")         # the unit a message is about, by systemd or another sender
+SYSTEMD_UNIT_FIELDS = ("_SYSTEMD_UNIT", "_SYSTEMD_USER_UNIT", *SYSTEMD_ABOUT_UNIT)
+SYSLOG_LEVELS = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
+MAX_JOURNAL_FILES_TOLD = 1000       # journal files described one by one in the summary
 
 
 MAX_MIRC_SESSIONS = 2000      # mIRC sessions summed up in a logs result's summary
@@ -875,9 +887,10 @@ SHARED_CLAUSE_LEAD_WORDS = 6    # a shared clause's first words, kept in each ro
 
 
 def shared_clauses(notes: list) -> tuple[list, list]:
-    """Each note with its long clauses that recur across rows replaced by [N], and the legend [(text, rows)]. A note's
-    clauses are its "; " parts; a clause "WHERE: TEXT" whose WHERE differs row to row (a block number) shares its
-    TEXT. Nothing is dropped: every row's note with the legend's texts put back is the note it had."""
+    """Each note with its long clauses that recur across rows said once, and the legend [(text, rows)]. The first note
+    holding a clause keeps it whole, followed by its number [N]; each later one has "same as [N]" and the clause's first
+    words. A note's clauses are its "; " parts; a clause "WHERE: TEXT" whose WHERE differs row to row (a block number)
+    shares its TEXT. Nothing is dropped: every row's note with the legend's texts put back is the note it had."""
     def parts(note):
         out = []
         for clause in (note or "").split("; ") if note else []:
@@ -893,12 +906,17 @@ def shared_clauses(notes: list) -> tuple[list, list]:
     order = sorted(shared, key=lambda t: min(i for i, row in enumerate(split) if any(x == t for _, x in row)))
     number = {t: n for n, t in enumerate(order, 1)}
 
+    said: set = set()
+
     def ref(text: str) -> str:
-        # its number and its first words, so a row reads on its own (the MCP server's round r1221: "block 33 of
-        # partition 8192: [2]; [1]" was unclear until the summary was read)
+        # whole where it is first met, then pointed to in words: "[2]", and "[2: first words …]", read as a note cut
+        # short, its text only in the summary (the MCP server's rounds r1221, r1224 and r1225)
+        if text not in said:
+            said.add(text)
+            return f"{text} [{number[text]}]"
         words = text.split()
         lead = " ".join(words[:SHARED_CLAUSE_LEAD_WORDS])
-        return f"[{number[text]}: {lead}" + (" …]" if len(words) > SHARED_CLAUSE_LEAD_WORDS else "]")
+        return f"(same as [{number[text]}] above: {lead}" + (" …)" if len(words) > SHARED_CLAUSE_LEAD_WORDS else ")")
     out = []
     for note, row in zip(notes, split):
         if note is None:
@@ -1895,7 +1913,7 @@ from .analyses.winshell import (run_jumplists, run_lnk, run_recent, run_shellbag
 from .analyses.linuxfs import (_XfsLogBlocks, _XfsLogClaims, _earlier_name, _ext_time, _live_overlap, _read_pieces, run_ext_deleted, run_ext_journal, run_f2fs_deleted, run_reiserfs_deleted, run_xfs_deleted, run_xfs_log)  # noqa: E402,F401
 from .analyses.mail import (_cross_reference_search_index, _indexed_messages, _indexed_only, _indexed_only_row, run_mail, run_mail_diff)  # noqa: E402,F401
 from .analyses.winapps import (_OnVolume, run_forte_agent, run_google_drive, run_search_index, run_srum, run_sticky_notes, run_tasks)  # noqa: E402,F401
-from .analyses.linuxsys import (_collapsed, run_installs, run_logins, run_persistence, run_text_logs)  # noqa: E402,F401
+from .analyses.linuxsys import (_collapsed, run_installs, run_logins, run_persistence, run_systemd_journal, run_text_logs)  # noqa: E402,F401
 from .analyses.records import (_dhcp_adapter, _state_in_utc, run_browser_history, run_evtx, run_pcap)  # noqa: E402,F401
 from .analyses.recovery import (_udf_removal, run_burns, run_fat_orphans, run_recycle_bin, run_udf_history)  # noqa: E402,F401
 from .analyses.content import (_selected_files, run_doc_meta, run_exif, run_grep, run_yara, run_zipscan)  # noqa: E402,F401

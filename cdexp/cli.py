@@ -22,9 +22,10 @@ from pathlib import Path
 from . import bounded
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
-from .disk import (UnlockError, describe_swap, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
-                   open_source, read_footer, resolve_key, unlock, volumes)
-from .index import build_index, open_index
+from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
+                   find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
+                   resolve_key, unlock, volumes, volumes_at, volumes_for)
+from .index import build_index, open_index, other_kind
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -240,7 +241,7 @@ def resolve_source(name: str) -> str:
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return private.read_text(value[1:]).strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
-                        "parents:")) \
+                        "parents:", "raw:")) \
             or winpath.exists(name):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
@@ -306,6 +307,11 @@ def _open_any(source: str, keys: dict | None = None):
     differencing VHD or VHDX chain, child first) or "inner:SOURCE#[VOLUME:]PATH" (a file inside another source,
     such as a VHD in a zip). VHDX, dynamic VHD and DMG files are opened as the disk inside. `keys` are the disk's
     saved keys (load_keys): an encrypted Apple disk image needs its password there, under "image"."""
+    if source.startswith("raw:"):       # raw:PATH: the file's own bytes as the disk, whatever container they look like
+        path = resolve_source(source[len("raw:"):])
+        if not os.path.isfile(path):
+            raise SystemExit("raw:PATH: a local image file (or a saved name for one), read as it is")
+        return open_source(path, cache_dir=CACHE)
     password = _image_password(keys)
     private_key = _image_private_key(keys)
     search: list[str] = []
@@ -419,10 +425,15 @@ def _open_any(source: str, keys: dict | None = None):
     elif _is_afd(source):           # an AFD: a folder of AFF files, file_000.aff, file_001.aff, ...
         return _open_afd(source)
     else:
-        from .parts import discover
+        from .parts import discover, missing
 
-        found = discover(source, cache_dir=CACHE) if not source.startswith(("ebs://", "gcp://")) else None
+        cloud = source.startswith(("ebs://", "gcp://"))
+        found = discover(source, cache_dir=CACHE) if not cloud else None
         disk = _open_parts(found) if found else open_source(source, cache_dir=CACHE)
+        lacking = missing(source, found) if not cloud else None
+        if lacking:
+            log(f"warning: {lacking}")
+            disk.cdexp_incomplete = lacking
         try:
             # tracked from here: a probe below that fails (a remote source's error on its first read) left this disk
             # open until garbage collection, its audit log and page store with it (the Windows x86 session,
@@ -928,7 +939,17 @@ MAX_ERROR_RANGES = 20     # an E01's unread ranges listed by `info`
 
 
 def image_format(disk) -> str | None:
-    """What a container image (VHDX, DMG) or an archive says about itself; None for raw images and fixed VHDs."""
+    """What a container image (VHDX, DMG) or an archive says about itself, and a split set's missing part; None for raw
+    images and fixed VHDs. With a ZIP, a DMG or a VHD that is a file at the end of the disk, that is said too."""
+    from .archive.tail import foreign_trailer
+
+    said, trailer = _format_of(disk), foreign_trailer(disk)
+    said = [f"{said or 'disk image'}; {trailer}" if trailer else said, getattr(disk, "cdexp_incomplete", None)]
+    return "; ".join(text for text in said if text) or None
+
+
+def _format_of(disk) -> str | None:
+    """image_format, but for a disk image's trailer at the end and a split set's missing part."""
     describe = getattr(disk, "describe", None)
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
@@ -937,6 +958,16 @@ def image_format(disk) -> str | None:
     if found is None:
         return container
     kind, at = found
+    if kind == "zip":
+        from .archive.tail import tail_zip
+
+        zipped = tail_zip(disk)     # found from its end only: the image's format when its volumes say so
+        if zipped:
+            vols = volumes(disk, detect=False)
+            if any(zipped.said in v.description for v in vols):
+                return container
+            if not any(v.tree == "archive:zip" for v in vols):
+                return f"{container or 'disk image'}; {zipped.said}: {zipped.copy_out}"
     what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else \
         FORMAT_NAMES[kind] if kind in ("adf", "d64") else f"{FORMAT_NAMES[kind]} archive"
     what += f", self-extracting ({at} bytes of program before it)" if at else ""
@@ -952,6 +983,8 @@ def _local_identity(source: str) -> str:
 
         outer, selector = split_outer(source)
         return f"inner:{_local_identity(outer)}#{selector}"
+    if source.startswith("raw:"):       # not the identity of the disk inside the same file
+        return f"raw:{_local_identity(source[len('raw:'):])}"
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
         return f"parents:{folders}#{_local_identity(child)}"
@@ -1294,8 +1327,11 @@ class Session:
             try:
                 try:
                     self.volume = get_volume(self.disk, args.volume, keys=self.keys)
-                except (UnlockError, KeyError) as exc:
-                    raise SystemExit(str(exc).strip("'\""))
+                except VolumeLocked as exc:         # at an offset: said as a listed volume's lock is, below
+                    raise SystemExit(f"volume {args.volume} is {exc.encryption}-encrypted; unlock it first with "
+                                     f"`cdexp unlock {args.disk} -v {exc.label} ...`") from None
+                except (UnlockError, KeyError) as exc:      # (a pool's or volume's name in it is evidence)
+                    raise SystemExit(_printable(str(exc).strip("'\"")))
                 if self.volume.encryption and not self.volume.unlocked:
                     raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
                                      f"unlock it first with `cdexp unlock {args.disk} -v {self.volume.label} ...`")
@@ -1334,7 +1370,8 @@ class Session:
                 place = getattr(self.volume, "place", getattr(self.volume, "offset", None))
                 # An earlier reading of the partition table put it elsewhere:
                 moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
-                if index.complete and meta.get("volume") == self.volume.label and not moved:  # built for this volume
+                if index.complete and meta.get("volume") == self.volume.label and not moved \
+                        and not other_kind(meta, self.volume):      # built for this volume
                     self._index = index
                     if meta.get("unreadable_dirs") not in (None, "0"):
                         log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
@@ -1343,7 +1380,8 @@ class Session:
                     return index
                 index.db.close()
             if not self.volume.fs_type:
-                raise SystemExit(f"volume {self.volume.label} has no recognized filesystem")
+                raise SystemExit(f"volume {self.volume.label} has no recognized filesystem"
+                                 + _printable(holds_note(self.volume)))
             log(f"building index for volume {self.volume.label} ({self.volume.fs_type}); this is a one-time cost")
             start = time.perf_counter()
             self._index = build_index(self.volume, self.disk, path, log=log)
@@ -1478,6 +1516,8 @@ class Session:
                         try:
                             if not index.complete:
                                 raise ValueError("an index being built")
+                            if other_kind(index.meta(), vol):
+                                raise ValueError("an index of what an earlier build took the volume for")
                             return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
                         except BaseException:   # resolve closes the index it is given; this one it never got
                             index.db.close()
@@ -1503,7 +1543,8 @@ class Session:
                 def run(fn, vol=vol, path=path):
                     index = open_index(path)
                     try:
-                        if not index.complete or index.meta().get("volume") != vol.label:
+                        if not index.complete or index.meta().get("volume") != vol.label \
+                                or other_kind(index.meta(), vol):
                             raise ValueError("its index is incomplete or of another volume: index it again")
                         return fn(get_volume(self.disk, vol.label, keys=self.keys), index)
                     finally:
@@ -2246,8 +2287,10 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
+    elif url.startswith("raw:") and Path(url[len("raw:"):]).expanduser().is_file():
+        url = f"raw:{Path(url[len('raw:'):]).expanduser().resolve()}"
     elif not url.startswith(("http://", "https://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
-                             "parents:")):
+                             "parents:", "raw:")):
         url = str(Path(url).expanduser().resolve())
     with private.changing(_sources_file()) as sources:
         sources[args.name] = url
@@ -2477,6 +2520,14 @@ def cmd_place(args):
         + (f" (VM {p['vm']})" if p.get("vm") else ""))
 
 
+def _place_at(text: str) -> str:
+    """`info -v`: a place on the disk, at:OFFSET[:SIZE]; its listed volumes are shown without being named."""
+    if not AT_LABEL.fullmatch(text):
+        raise argparse.ArgumentTypeError("info lists every volume of the partition table; -v adds a place it does not "
+                                         "list, at:OFFSET or at:OFFSET:SIZE, in bytes, decimal")
+    return text
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2509,6 +2560,11 @@ def cmd_info(args):
     _out("volumes:")
     keys = load_keys(args.disk)
     all_vols = volumes(disk)
+    for place in dict.fromkeys(getattr(args, "at", None) or ()):     # what the table does not list there
+        try:
+            all_vols += volumes_at(disk, place, detect=True)
+        except KeyError as exc:
+            raise SystemExit(exc.args[0]) from None
     detached = ...  # looked up at most once, only if needed
     for vol in all_vols:
         where = f"@{vol.offset}" if vol.offset is not None else ""
@@ -3000,7 +3056,10 @@ def cmd_stat(args):
         fields.append(("name from", f"{recovered['name_from']}; long name entries: {recovered.get('long_name', '?')}"))
         if recovered.get("read_in"):
             fields.append(("entry read in", recovered["read_in"]))
-        if "cluster_candidates" in recovered:
+        if "recorded_cluster" in recovered:
+            fields.append(("first cluster", f"{recovered['recorded_cluster']} as recorded, under a geometry that is not "
+                                            f"this volume's"))
+        elif "cluster_candidates" in recovered:
             shown = ", ".join(map(str, recovered["cluster_candidates"]))
             fields.append(("first cluster", f"{recovered['cluster'] if recovered['cluster'] is not None else '?'} "
                                             f"(from {recovered['cluster_from']}; candidates {shown})"))
@@ -3011,7 +3070,8 @@ def cmd_stat(args):
                  fatdeleted.IN_USE: "not readable: some of those clusters belong to other files now",
                  fatdeleted.AMBIGUOUS: "not readable: the first cluster is one of the candidates (read them with "
                                        "`cdexp read`)",
-                 fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area"}
+                 fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area",
+                 fatdeleted.UNPLACED: f"not readable: {fatdeleted.UNPLACED}"}
         if recovered["contents"] in notes:
             fields.append(("contents", notes[recovered["contents"]]))
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
@@ -4368,7 +4428,12 @@ def usb_lines(finding: dict) -> list[str]:
             if d[field] is not None:
                 lines.append(f"    {label + ':':<17}{_time(d[field])}")
         if d["setupapi_first_install_local"]:
-            lines.append(f"    setupapi:        {d['setupapi_first_install_local']} (local time, first install)")
+            what = ("first finished install setupapi.log still holds" if d.get("setupapi_log") == "setupapi.log"
+                    else "first install")
+            lines.append(f"    setupapi:        {d['setupapi_first_install_local']} (local time, {what})")
+        if d.get("setupapi_unfinished_local"):
+            lines.append(f"    setupapi:        {d['setupapi_unfinished_local']} (local time, an install of it in "
+                         f"setupapi.log not shown to have finished: {d['setupapi_unfinished']})")
         lines.append(f"    key:             {_printable(d['key'])} (written {_time(d['key_written'])})")
     for m in finding["mounted"]:
         what = {"mbr": lambda: f"MBR disk signature {m['disk_signature']}, partition at byte {m['partition_offset']}",
@@ -4995,6 +5060,15 @@ def cmd_text_logs(args):
 
     session = Session(args)
     _emit(ops.run_text_logs(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_systemd_journal(args):
+    """systemd's journal files (see ops.run_systemd_journal)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_systemd_journal(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -5674,15 +5748,18 @@ def cmd_unlock(args):
         shown = _describe(args.disk)   # never a SAS token
         raise SystemExit(f"{shown} is an encrypted Apple disk image; unlock it first with "
                          f"`cdexp unlock {shown} -v {IMAGE_LABEL}`")
+    args.volume = merged_data_label(args.volume) or args.volume     # a merged Mac volume opens with its Data volume's
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
     if vol is None and args.volume.startswith("at:"):     # an encrypted volume found at an offset (at:OFFSET[:SIZE])
-        from .disk import volume_at
-
         try:
-            vol = vols[args.volume] = volume_at(disk, args.volume)
+            found = volumes_for(disk, args.volume)
         except KeyError as exc:
             raise SystemExit(exc.args[0])
+        vols.update((v.label, v) for v in found)
+        vol = vols.get(args.volume)
+        if vol is None:
+            raise SystemExit(_printable(no_volume_at(args.volume, found)))
     if vol is None:
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(map(_printable, vols))}")
     if (vol.tree or "").startswith("archive:"):
@@ -5711,10 +5788,7 @@ def cmd_unlock(args):
         if header_ref:
             log(f"volume {args.volume} has no LUKS header of its own; using the detached header {header_ref}")
     if not vol.encryption:
-        from .disk import AT_UNLOCK_NOTE
-
-        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted"
-                         + (AT_UNLOCK_NOTE if args.volume.startswith("at:") else ""))
+        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted" + _printable(holds_note(vol)))
 
     # The recovery password or passphrase from a file, standard input or a hidden prompt too: on the command line
     # it is in the process list, which other users of the machine can read (the engineering review's D-310)
@@ -5751,15 +5825,8 @@ def cmd_unlock(args):
                 log(f"this snapshot has no ADE settings (a data disk added after encryption); "
                     f"trying the keys in vault {args.vault}")
         if key is None:
-            from .disk import volumes as list_volumes
-
             for secret, tags, candidate in vault_candidates(args.vault, vol.encryption):
-                if args.volume.startswith("at:"):
-                    from .disk import volume_at
-
-                    trial = volume_at(disk, args.volume)
-                else:
-                    trial = {v.label: v for v in list_volumes(disk, detect=False)}[args.volume]
+                trial = next(v for v in volumes_for(disk, args.volume) if v.label == args.volume)
                 trial.encryption = vol.encryption
                 try:
                     unlock(trial, resolve_key(list(vols.values()), {**candidate, **({"detached_header": header_ref} if header_ref else {})}))
@@ -6330,15 +6397,39 @@ def cmd_check_volume(args):
     session.close()
 
 
+def _share_argument(text: str) -> str:
+    from .imagesample import parse_share
+
+    try:
+        return parse_share(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _seed_argument(text: str) -> int:
+    from .imagesample import MAX_SEED
+
+    if not text.isascii() or not text.isdigit() or len(text) > 19 or int(text) >= MAX_SEED:
+        raise argparse.ArgumentTypeError(f"a whole number from 0 to {MAX_SEED - 1}")
+    return int(text)
+
+
 def cmd_check_image(args):
     """Check an EnCase (E01) image whole: every chunk's checksum, and its MD5 and SHA-1 against the stored ones."""
     from . import ops
 
     session = Session(args, need_volume=False)
+    if args.sample is not None:
+        from . import imagesample
+
+        args.progress = imagesample.progress_path(CACHE, session.source)
     result = ops.run_check_image(session.disk, args, log, session.indexed_volumes())
     _emit(result, "json" if args.json else "txt")
     session.close()
-    if not result.summary["verified"]:
+    if args.sample is not None:
+        if result.summary["damage found"]:
+            raise SystemExit("check-image: the sample found damage (see above)")
+    elif not result.summary["verified"]:
         raise SystemExit("check-image: the image did not verify (see above)")
 
 
@@ -6418,7 +6509,8 @@ _AZURE_LOCK = __import__("threading").RLock()
 
 
 def _azure_locked(func):
-    """One cloud open, renew or close at a time in this process (the GUI runs them on several threads)."""
+    """One Azure or AWS open, renew or close at a time in this process (the GUI runs them on several threads). Google
+    Cloud's hold gcp.readers_held, which other processes see too."""
     import functools
 
     @functools.wraps(func)
@@ -6789,7 +6881,8 @@ def cmd_aws_disks(args):
 
     region = aws.session_region(args.region, args.profile)
     _out(f"# region {region}")
-    for r in aws.resources(region, args.profile):
+    found = aws.resources(region, args.profile)
+    for r in found:
         where = f"instance={r['instance']}" + (f" ({r['instance_name']})" if r["instance_name"] else "") \
             if r["instance"] else ""
         if r["kind"] == "snapshot" and r["volume"]:
@@ -6798,6 +6891,11 @@ def cmd_aws_disks(args):
             where = f"shared-by={r.get('owner') or '?'} " + where
         _out(f"{r['kind']:8} {r['id']:<24} {(r['name'] or '-'):<28} {r['sizeGb']:>5}G {r['state']:<10} "
               f"{'encrypted ' if r['encrypted'] else ''}{where}".rstrip())
+        if r["encrypted"] and r.get("shared"):
+            _out(f"         ! {aws.SHARED_KEY}")
+    if any(r["encrypted"] for r in found):      # once: with encryption by default on, every row is encrypted
+        _out(f"# encrypted: at rest, with a KMS key. {aws.AT_REST}.")
+        _out(f"# {aws.IN_GUEST}.")
 
 
 @_aws
@@ -6817,6 +6915,9 @@ def aws_open(target_name: str, name: str, snapshot: bool, region: str | None, pr
     if not region:
         raise SystemExit("no AWS region: pass --region, or set one for the profile")
     target = aws.find(target_name, region, profile)
+    warning = aws.readability_warning(target)
+    if warning:
+        log(f"note: {target['id']} is {warning}")
     created = False
     if target["kind"] == "volume":
         if not snapshot:
@@ -7028,6 +7129,8 @@ def cmd_gcp_disks(args):
             where = f"from={r['source']} " + where
         _out(f"{r['kind']:8} {r['name']:<44} {(r['zone'] or '-'):<16} {r['sizeGb']:>5}G {(r['state'] or '-'):<9} "
               f"{where}".rstrip())
+        if r["warning"]:
+            _out(f"         ! {r['warning']}")
 
 
 @_gcp
@@ -7040,8 +7143,11 @@ def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
     """A reader this machine started that is still running in the zone (the newest), to attach another disk to."""
     from . import gcp
 
-    candidates = sorted((e for e in _gcp_state().values()
+    entries = _gcp_state().values()
+    closing = {e["vm"] for e in entries if e.get("closing")}    # its close was cut short: it may be on its way out
+    candidates = sorted((e for e in entries
                          if e["project"] == project and e["zone"] == zone and bool(e.get("spot")) == spot
+                         and e["vm"] not in closing
                          and e.get("expires", 0) > time.time() + 600),
                         key=lambda e: e.get("started", 0), reverse=True)
     for entry in candidates:
@@ -7050,7 +7156,6 @@ def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
     return None
 
 
-@_azure_locked
 def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, zone: str | None, log,
              hours: float | None = None, spot: bool = False, new_reader: bool = False) -> dict:
     """Serve a snapshot through a reader VM (snapshotting a disk first if asked) and save it under `name`.
@@ -7071,6 +7176,12 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
         raise SystemExit("--hours must be between 0.17 (10 minutes) and 168 (7 days)")
     project = _gcp_project(project)
     target = gcp.find(target_name, project)
+    warning = gcp.readability_warning(target)
+    if target.get("customer_key") == "supplied":    # before anything is made: a disk from it needs the key
+        raise SystemExit(f"{target['name']} is {warning}. Nothing was created. Someone who has the key can make a disk "
+                         f"from it, and a snapshot of that disk under Google's keys or a Cloud KMS key, to open instead")
+    if warning:
+        log(f"warning: {target['name']}: {warning}")
     created = False
     if target["kind"] == "disk":
         if not snapshot:
@@ -7094,26 +7205,30 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
     if not zone:
         raise SystemExit("cannot tell which zone to read the snapshot in; pass --zone (for example us-central1-a)")
 
-    reuse = None if new_reader else _reusable_reader(project, zone, spot)
-    if reuse is not None:
-        vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
-        used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
-        device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
-        disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log)
-        expires, spot = reuse["expires"], bool(reuse.get("spot"))
-    else:
-        token = _secrets.token_urlsafe(32)
-        _warn_leftovers(project, log)
-        reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot)
-        vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
-        write_secret(gcp.token_file(vm), token)
-    source = gcp.make_source(project, zone, vm, device, snap_id)
-    with private.changing(_sources_file()) as sources:
-        sources[name] = source
-    with private.changing(_gcp_state_file()) as state:
-        state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
-                       "device": device, "created_by_cdexp": created, "started": int(time.time()),
-                       "expires": expires, "spot": spot}
+    with gcp.readers_held(project, log):    # until gcp.json says who uses the reader: a close decides from it
+        if name in _load_sources():         # saved while this one snapshotted or waited
+            raise SystemExit(f"{name!r} was saved by another cdexp command meanwhile; choose another name"
+                             + (f" (the snapshot {snapshot_name} was made: open that)" if created else ""))
+        reuse = None if new_reader else _reusable_reader(project, zone, spot)
+        if reuse is not None:
+            vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
+            used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
+            device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
+            disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log)
+            expires, spot = reuse["expires"], bool(reuse.get("spot"))
+        else:
+            token = _secrets.token_urlsafe(32)
+            _warn_leftovers(project, log)
+            reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot)
+            vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
+            write_secret(gcp.token_file(vm), token)
+        source = gcp.make_source(project, zone, vm, device, snap_id)
+        with private.changing(_sources_file()) as sources:
+            sources[name] = source
+        with private.changing(_gcp_state_file()) as state:
+            state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
+                           "device": device, "created_by_cdexp": created, "started": int(time.time()),
+                           "expires": expires, "spot": spot}
     placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
     tunnel = gcp.Tunnel(vm, zone, project, log=log)
     try:
@@ -7148,7 +7263,8 @@ def cmd_gcp_cleanup(args):
     if not left:
         _out("no leftover reader disks")
         if args.yes:
-            gcp.drop_firewall_if_unused(project, log)
+            with gcp.readers_held(project, log):
+                gcp.drop_firewall_if_unused(project, log)
         return
     for d in left:
         _out(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")
@@ -7158,15 +7274,15 @@ def cmd_gcp_cleanup(args):
     gcp_cleanup(project, log)
 
 
-@_azure_locked
-def gcp_cleanup(project: str, log) -> list[str]:
+def gcp_cleanup(project: str, log, wait: float | None = None) -> list[str]:
     """Delete reader disks whose reader is gone, and forget the names that read them (`gcp cleanup --yes`)."""
     from . import gcp
 
-    gone = set(gcp.delete_leftovers(project, log))
-    for name in [n for n, e in _gcp_state().items() if e["project"] == project and e["disk"] in gone]:
-        log(f"{name}: its reader and disk are gone; forgetting it")
-        _forget_gcp(name)
+    with gcp.readers_held(project, log, wait):
+        gone = set(gcp.delete_leftovers(project, log))
+        for name in [n for n, e in _gcp_state().items() if e["project"] == project and e["disk"] in gone]:
+            log(f"{name}: its reader and disk are gone; forgetting it")
+            _forget_gcp(name)
     return sorted(gone)
 
 
@@ -7187,21 +7303,37 @@ def cmd_gcp_close(args):
     gcp_close(args.name, args.delete_snapshot, log)
 
 
-@_azure_locked
 def gcp_close(name: str, delete_snapshot: bool, log) -> None:
-    from . import gcp, placement
+    from . import gcp
 
-    state = _gcp_state()
-    entry = state.get(name)
+    entry = _gcp_state().get(name)
     if entry is None:
         raise SystemExit(f"{name!r} was not opened with `cdexp gcp open`")
     if delete_snapshot and not entry.get("created_by_cdexp"):
         raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
+    with gcp.readers_held(entry["project"], log):       # from deciding who uses the reader until it is gone
+        state = _gcp_state()
+        now = state.get(name)
+        if now is None:
+            raise SystemExit(f"{name!r} was closed by another cdexp command meanwhile")
+        if any(now[key] != entry[key] for key in ("project", "zone", "vm", "disk", "snapshot")):
+            raise SystemExit(f"{name!r} was closed and opened again by another cdexp command meanwhile: nothing was "
+                             f"closed; run this again to close it as it is now")
+        _gcp_close_held(name, now, state, delete_snapshot, log)
+    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
+
+
+def _gcp_close_held(name: str, entry: dict, state: dict, delete_snapshot: bool, log) -> None:
+    """The work of `gcp close`, with gcp.readers_held."""
+    from . import gcp, placement
+
     sharing = [n for n, e in state.items() if n != name and e["vm"] == entry["vm"]]
     if sharing:
         gcp.release_disk(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
         log(f"the reader {entry['vm']} keeps serving {', '.join(sharing)}")
     else:
+        with private.changing(_gcp_state_file()) as saved:      # cut short from here on, no open shares this reader
+            saved[name]["closing"] = True
         gcp.stop_reader(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
         gcp.token_file(entry["vm"]).unlink(missing_ok=True)
     if delete_snapshot:
@@ -7212,7 +7344,6 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
     with private.changing(_gcp_state_file()) as state:
         state.pop(name, None)
     placement.forget(name)
-    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
 @_gcp
@@ -7326,7 +7457,10 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
                 log("hashing the copy")
                 content = dict(preserve.digests_by_reading(copy_disk, log, "copy"), ok=True)
         finally:
-            gcp_close(reader_name, False, log)
+            try:
+                gcp_close(reader_name, False, log)
+            except gcp.ReadersBusy as exc:      # the copy and what was read of it stand: the record is still written
+                log(f"{reader_name}'s reader still runs, and costs until `cdexp gcp close {reader_name}`: {exc}")
         verification.update({k: v for k, v in content.items() if k != "ok"})
         verification["ok"] = verification["ok"] and content["ok"]
     record["verification"] = verification
@@ -7508,7 +7642,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("resource_id", help="/subscriptions/.../resourceGroups/.../providers/Microsoft.Compute/snapshots/NAME")
     p.set_defaults(func=_azure(cmd_place))
 
-    disk_command("info", cmd_info, "show disk layout, volumes and filesystems", volume=False)
+    p = disk_command("info", cmd_info, "show disk layout, volumes and filesystems", volume=False)
+    p.add_argument("-v", "--volume", dest="at", action="append", metavar="at:OFFSET[:SIZE]", type=_place_at,
+                   help="also list the file system at this byte offset, which the partition table does not list, with "
+                        "the volumes of an APFS container or ZFS pool there (repeatable)")
     disk_command("index", cmd_index, "(re)build the file index for a volume")
     disk_command("pageranges", cmd_pageranges, "list the ranges of the disk that were ever written", volume=False)
 
@@ -8333,6 +8470,23 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
+    p = disk_command("systemd-journal", cmd_systemd_journal,
+                     "systemd's journal files (/var/log/journal, /run/log/journal; .journal and .journal~): one row per "
+                     "entry, its time in UTC, monotonic time and boot, unit, sender and message, with the entries no "
+                     "list in the file leads to")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a journal file, or a folder for every one under it (default "
+                                                           "/var/log/journal and /run/log/journal)")
+    p.add_argument("--unit", dest="units", action="append", metavar="NAME",
+                   help="only entries from or about this systemd unit, * and ? as wildcards; a name with no type is a "
+                        ".service (repeatable)")
+    p.add_argument("--grep", metavar="REGEX", help="only entries whose message matches this (any case)")
+    p.add_argument("--after", metavar="TIME", help="only entries at or after this ISO 8601 time (UTC unless it says)")
+    p.add_argument("--before", metavar="TIME", help="only entries before this ISO 8601 time")
+    p.add_argument("--limit", type=int, metavar="N", help="stop after N entries")
+    p.add_argument("--fields", action="store_true", help="every field of each entry too, as JSON in a fields column")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
     p = disk_command("evtx", cmd_evtx, "Windows event logs (.evtx, and Windows NT to XP's .evt): one row per record "
                                        "(time created, event ID, level, provider, channel, computer, user SID, event "
                                        "data as JSON), filtered as read; reports damaged chunks and records the file "
@@ -8634,8 +8788,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("check-image", cmd_check_image,
                      "EnCase (E01) images: read every chunk, check its checksum, and compare the media's MD5 and "
-                     "SHA-1 with the ones stored when the image was made (reads the whole image)", volume=False)
+                     "SHA-1 with the ones stored when the image was made (reads the whole image; --sample reads a "
+                     "share of the chunks and verifies nothing as a whole)", volume=False)
     p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--sample", metavar="PERCENT", type=_share_argument,
+                   help="check only the checksums of this share of the chunks, spread over the image (E01, Ex01, and AFF4 "
+                        "with block hashes); no whole-image hash is computed, and the image is not verified")
+    p.add_argument("--seed", type=_seed_argument, help="with --sample: choose the same chunks as an earlier run that "
+                                                        "reported this seed")
+    p.add_argument("--resume", action="store_true",
+                   help="with --sample: continue an interrupted run of the same share on the same, unchanged image")
 
     p = disk_command("check-times", cmd_check_times,
                      "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "

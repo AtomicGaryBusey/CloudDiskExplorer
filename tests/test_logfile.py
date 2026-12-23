@@ -270,3 +270,21 @@ def test_a_missing_restart_page_is_named_in_plain_words(raw_log):
         with pytest.raises(ValueError, match="no LFS restart page") as raised:
             logfile.read(data)
         assert words in str(raised.value), words
+
+
+def test_a_folder_keeps_its_long_name_after_its_8dot3_entry(tmp_path, monkeypatch, capsys):
+    """Windows logs a file's 8.3 index entry (DOS namespace) after its long one. The long name stays the folder's in
+    the paths of the files below it, and the 8.3 entry's own row still shows the 8.3 name: on a Windows 11 volume
+    with 8.3 names on, 423 of the 5,366 rows with a path named a folder above by its 8.3 name (/COMPRE~1/...)."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = tmp_path / "ntfs-logfile.vhd"
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
+    add = dict(redo="AddIndexEntryRoot", undo="DeleteIndexEntryRoot")
+    ops = [logfile.Operation(1, 1, record=900, parent=ROOT, name="compressed", namespace=1, **add),
+           logfile.Operation(2, 1, record=900, parent=ROOT, name="COMPRE~1", namespace=2, **add),
+           logfile.Operation(3, 2, record=901, parent=900, name="text.txt", namespace=3, **add)]
+    monkeypatch.setattr(logfile, "operations", lambda log, cluster_size, record_size: ops)
+    cli.main(["logfile", str(path)])
+    rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
+    assert [r["path"] for r in rows] == ["/compressed", "/COMPRE~1", "/compressed/text.txt"]

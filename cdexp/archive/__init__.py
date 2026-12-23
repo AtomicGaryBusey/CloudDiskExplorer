@@ -35,6 +35,8 @@ FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "x
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
+# why an encrypted member is refused whose compression only bsdtar or 7-Zip decompresses: they get no password
+UNDER_ENCRYPTION = "under encryption is not decompressed by cdexp: extract it with 7-Zip and its password"
 
 
 @dataclass
@@ -129,6 +131,7 @@ class ArchiveFS:
         self._members: list[Member] | None = None
         self._entries: list[Member] | None = None
         self._by_ref: dict[int, Member] = {}
+        self._targets: dict[int, Member] | None = None     # link_targets
         self.problems: list[str] = []   # what stopped the listing early, and similar
         self.comment: str | None = None
         self.label = ""
@@ -234,7 +237,8 @@ class ArchiveFS:
             out.append(Member(stored="", kind="dir", size=0, ref=None, path=path, name=name,
                               info={"note": "no entry of its own in the archive (implied by the paths below it)"}))
         for path in order:
-            ms = placed[path]
+            # a member after the archive's end mark (tar) is no copy an extraction would keep: before the others
+            ms = sorted(placed[path], key=lambda m: "_beyond" not in m.info)
             directories = [m for m in ms if m.kind == "dir"]
             others = [m for m in ms if m.kind != "dir"]
             if directories:
@@ -278,9 +282,8 @@ class ArchiveFS:
     def open(self, member: Member):
         if member.kind == "dir":
             return io.BytesIO(b"")
-        if member.hardlink and member.link is not None:
-            target = next((m for m in self.members() if m.stored.rstrip("/") == member.link.rstrip("/")
-                           and not m.hardlink and m.ref != member.ref), None)
+        if member.hardlink and member.link is not None and "_holds_data" not in member.info:
+            target = self.link_targets().get(member.ref)
             if target is None:
                 raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
             return self.open(target)
@@ -291,6 +294,31 @@ class ArchiveFS:
                                f"(cdexp unlock -v VOLUME --password-file FILE)")
         with damage():
             return self._open(member)
+
+    def link_targets(self, members: list[Member] | None = None) -> dict[int, Member]:
+        """The member each hard link stands for, by the link's ref: the last one of that name before the link (an
+        extraction links to what is there when it comes to the link), through other links; when there is none, the
+        first after it. Names are compared as paths: "./a" is "a". `members`: the list, while _scan makes it."""
+        if self._targets is None:
+            targets: dict[int, Member] = {}
+            last: dict[tuple, Member] = {}
+            waiting: dict[tuple, list[int]] = {}
+            for m in self.members() if members is None else members:
+                if m.kind == "dir":
+                    continue
+                own = tuple(split_name(m.stored, m.backslash)[0])
+                if m.hardlink and m.link is not None:
+                    named = tuple(split_name(m.link, m.backslash)[0])
+                    if named not in last:
+                        waiting.setdefault(named, []).append(m.ref)
+                        continue
+                    targets[m.ref] = last[own] = last[named]
+                else:
+                    last[own] = m
+                    for ref in waiting.pop(own, ()):
+                        targets[ref] = m
+            self._targets = targets
+        return self._targets
 
     def volume_runs(self, member: Member) -> list[tuple[int, int]]:
         """(offset, length) ranges of the volume holding the member's bytes, after `open`: the data itself when
@@ -368,16 +396,18 @@ def recognize(fh) -> str | None:
         return "tar"
     from .zip import find_end
 
-    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) or find_end(fh) is not None:
+    zipped = head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+    if not zipped:      # asked before a ZIP is looked for from the end, where one can be a file on the disk
+        from .retro import is_adf, is_d64   # no magic at the start: their exact sizes and structures decide
+
+        if is_adf(fh):
+            return "adf"
+        if is_d64(fh):
+            return "d64"
+    if zipped or find_end(fh) is not None:
         from ..aff4 import is_logical
 
         return "aff4l" if is_logical(fh) else "zip"
-    from .retro import is_adf, is_d64   # no magic at the start: their exact sizes and structures decide
-
-    if is_adf(fh):
-        return "adf"
-    if is_d64(fh):
-        return "d64"
     return None
 
 

@@ -157,7 +157,7 @@ def test_a_cleared_qnx6_directory_entry_does_not_end_the_listing(name):
     data = bytearray(_image(name))
     at = _root_slot(bytes(data), name, b"file.txt")
     struct.pack_into(("<" if name.endswith("le") else ">") + "I", data, at, 0)
-    got = {e.path for e in QnxFS(io.BytesIO(bytes(data))).entries()}
+    got = {e.path for e in QnxFS(io.BytesIO(bytes(data))).entries() if not e.deleted}
     assert "/file.txt" not in got and "/symlink.txt" in got and "/directory/another.txt" in got
     theirs = set(QNX6(io.BytesIO(bytes(data))).get("/").listdir())
     assert "symlink.txt" not in theirs                                  # canary: dissect.qnxfs still stops there
@@ -376,6 +376,94 @@ def test_a_qnx6_inode_marked_deleted_that_no_name_reaches(name):
     assert fs.in_use_again(e) == "unknown"
 
 
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+@pytest.mark.parametrize("cleared", ["inode", "length"])
+def test_a_cleared_qnx6_slot_that_keeps_a_name_is_listed_by_name_alone(name, cleared):
+    """file.txt's slot with its inode number (as Linux's qnx6 takes a slot to be cleared) or its length cleared, the
+    name left: listed as a deleted name, with nothing claimed about what it named."""
+    endian = "<" if name.endswith("le") else ">"
+    data = bytearray(_image(name))
+    at = _root_slot(bytes(data), name, b"file.txt")
+    if cleared == "inode":
+        struct.pack_into(endian + "I", data, at, 0)
+    else:
+        data[at + 4] = 0
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    e, = [e for e in fs.entries() if e.deleted]
+    assert (e.path, e.kind, e.size, e.mtime, e.link) == ("/file.txt", "other", 0, None, None)
+    assert e.note.startswith("the name only: a cleared slot of this folder still holds it") and "not known" in e.note
+    assert ("length cleared" in e.note) == (cleared == "length")
+    assert e.ref >= DELETED_REF and fs.entry(e.ref) is e
+    with pytest.raises(QnxError, match="only its name was found"):
+        fs.open(e)
+    row = {"deleted": 1, "kind": e.kind, "ref": e.ref, "size": 0, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) is None
+
+
+def test_a_cleared_qnx6_slot_with_no_usable_name_is_not_listed():
+    """A length past a short name's 27 (a long name's slot holds no name), a zero byte inside the length, a slash,
+    "..", and nothing: none of them is listed, and a live name beside a cleared slot of the same name says so."""
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    struct.pack_into("<I", data, at, 0)
+    for length, held in ((0xFF, b"file.txt"), (28, b"x" * 27), (8, b"fi\0e.txt"), (3, b"a/b"), (2, b".."), (0, b"")):
+        bad = bytearray(data)
+        bad[at + 4] = length
+        bad[at + 5:at + 32] = held.ljust(27, b"\0")
+        fs = QnxFS(io.BytesIO(bytes(bad)))
+        assert not any(e.deleted for e in fs.entries()), (length, held)
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    (block, count), = QnxFS(io.BytesIO(bytes(data)))._runs(QnxFS(io.BytesIO(bytes(data)))._root_inode)
+    free = next(p for p in range(block * 1024, (block + count) * 1024, 32) if not any(data[p:p + 32]))
+    data[free + 4:free + 13] = b"\x08file.txt"
+    entries = [e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt"]
+    assert [e.deleted for e in entries] == [False, True] or [e.deleted for e in entries] == [True, False]
+    assert "a live entry of this folder has this name too" in next(e for e in entries if e.deleted).note
+
+
+def test_a_qnx6_name_the_earlier_snapshot_has_whole_is_not_listed_twice():
+    """Serials swapped (everything deleted since the snapshot) and a slot of the current root left holding
+    "file.txt": one deleted /file.txt, the one with its contents."""
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    (block, count), = fs._runs(fs._root_inode)
+    free = next(p for p in range(block * 1024, (block + count) * 1024, 32) if not any(data[p:p + 32]))
+    assert free != at
+    data[free + 4:free + 13] = b"\x08file.txt"
+    data[free + 36:free + 45] = b"\x08gone.txt"
+    got = [e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path in ("/file.txt", "/gone.txt")]
+    assert sorted((e.path, e.kind) for e in got) == [("/file.txt", "file"), ("/gone.txt", "other")]
+
+
+def test_a_qnx6_name_cleared_in_the_earlier_snapshot_is_listed():
+    data = bytearray(_image("qnx6-le"))
+    at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
+    struct.pack_into("<I", data, at, 0)
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")                # that root is the earlier snapshot's now
+    e, = [e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt"]
+    assert e.kind == "other" and "in the earlier snapshot (superblock serial 2)" in e.note
+
+
+def test_a_qnx6_name_only_entry_through_the_index_and_commands(env, capsys):
+    from cdexp.gui.state import entry_json
+
+    data = bytearray(_image("qnx6-le"))
+    struct.pack_into("<I", data, _root_slot(bytes(data), "qnx6-le", b"file.txt"), 0)
+    path = env / "cleared.img"
+    path.write_bytes(bytes(data))
+    session = cli.Session(__import__("argparse").Namespace(disk=str(path), volume="auto"))
+    row, = session.index.lookup_all("/file.txt")
+    assert row["deleted"] and row["kind"] == "other"
+    assert entry_json(row, "qnx")["recovery_note"].startswith("the name only")
+    session.close()
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["cat", str(path), "/file.txt"])
+    assert stopped.value.code and capsys.readouterr().out == ""
+
+
 def _qnx4_slot(data: bytes, wanted: bytes) -> int:
     fs = QnxFS(io.BytesIO(data))
     for block, count in fs._runs(fs._root_inode):
@@ -396,12 +484,84 @@ def test_qnx4_entries_not_in_use_that_keep_their_names():
     assert ("/file.txt", False) not in got and ("/directory", False) not in got
     gone = got[("/file.txt", True)]
     assert fs.open(fs.entry(gone.ref)).read() == FILES["/file.txt"] and "status 0x00" in gone.note
-    assert fs.in_use_again(gone) == "unknown"                           # its bitmap is not read
     assert got[("/directory", True)].kind == "dir"
     inner = got[("/directory/another.txt", True)]
     assert fs.open(inner).read() == FILES["/directory/another.txt"] and "in a deleted folder" in inner.note
     refs = [e.ref for e in fs.entries()]
     assert len(refs) == len(set(refs))
+
+
+def _qnx4_deleted(edit=None) -> tuple[QnxFS, object]:
+    """The QNX4 image with /file.txt's entry not in use, `edit(data, its slot, /.bitmap's first byte)` applied."""
+    data = bytearray(_image("qnx4"))
+    at = _qnx4_slot(bytes(data), b"file.txt")
+    data[at + 63] = 0                                                    # di_status
+    if edit:
+        edit(data, at, 2 * 512)                                          # /.bitmap: block 3, counted from 1
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    return fs, next(e for e in fs.entries() if e.path == "/file.txt" and e.deleted)
+
+
+def test_qnx4_bitmap_marks_every_live_block_of_the_image_qnx_made():
+    """What the check rests on: bit b of /.bitmap (least significant first) is block b from 0. On QNX's own image
+    every live file's blocks are set, and the highest set bit is the highest of them."""
+    fs = QnxFS(io.BytesIO(_image("qnx4")))
+    entries = fs.entries()
+    bitmap = fs.open(next(e for e in entries if e.path == "/.bitmap")).read()
+    used = {b for e in entries for start, count in fs._runs(fs._inodes[e.ref]) for b in range(start, start + count)}
+    assert all(bitmap[b >> 3] >> (b & 7) & 1 for b in used)
+    assert max(b for b in range(len(bitmap) * 8) if bitmap[b >> 3] >> (b & 7) & 1) == max(used) == 52
+
+
+def test_qnx4_a_deleted_files_blocks_are_looked_up_in_the_bitmap():
+    """The image's /file.txt is block 43 (from 0), still set as the edit frees only its entry; with the bit cleared,
+    as a delete leaves it, the block is free."""
+    fs, gone = _qnx4_deleted()
+    assert fs.in_use_again(gone) == (1, 1) and "1 of its 1 block(s) are in use by /.bitmap" in gone.note
+    row = {"deleted": 1, "kind": "file", "ref": gone.ref, "size": gone.size, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) == (1, 1)
+
+    def freed(data, _slot, bitmap):
+        data[bitmap + 43 // 8] &= ~(1 << 43 % 8) & 0xFF
+
+    fs, gone = _qnx4_deleted(freed)
+    assert fs.in_use_again(gone) == (1, 0) and "its 1 block(s) are free by /.bitmap" in gone.note
+    assert not fs.problems
+
+
+@pytest.mark.parametrize("what", ["no bitmap", "short", "own block free", "outside", "no extents", "short of size",
+                                  "chain"])
+def test_qnx4_a_bitmap_that_cannot_tell_gives_unknown(what):
+    def edit(data, slot, bitmap):
+        entry = _qnx4_slot(bytes(data), b".bitmap")
+        if what == "no bitmap":
+            data[entry] = ord(",")                                       # renamed
+        elif what == "short":
+            struct.pack_into("<I", data, entry + 16, 5)                  # di_size: blocks 0 to 39, not 43
+        elif what == "own block free":
+            data[bitmap] &= ~(1 << 2) & 0xFF
+        elif what == "outside":
+            struct.pack_into("<I", data, entry + 20, 5000)               # its extent, past the 1024 blocks
+        elif what == "no extents":
+            struct.pack_into("<H", data, slot + 48, 0)                   # the deleted file: a size and no extents
+        elif what == "short of size":
+            struct.pack_into("<I", data, slot + 16, 4096)                # eight blocks' size, one block's extent
+        else:
+            struct.pack_into("<H", data, slot + 48, 3)                   # an extent chain that is not there
+
+    fs, gone = _qnx4_deleted(edit)
+    row = {"deleted": 1, "kind": "file", "ref": gone.ref, "size": gone.size, "ntfs": None}
+    assert files.deleted_clusters(SimpleNamespace(fs_type="qnx", fs=fs), row) == "unknown"
+    assert " free by" not in gone.note and "in use by" not in gone.note
+
+
+def test_qnx4_a_crafted_bitmap_size_is_read_only_as_far_as_the_blocks_need():
+    def edit(data, _slot, _bitmap):
+        struct.pack_into("<I", data, _qnx4_slot(bytes(data), b".bitmap") + 16, 0xFFFFFFFF)
+        struct.pack_into("<I", data, _qnx4_slot(bytes(data), b".bitmap") + 24, 500)    # an extent of 500 blocks
+
+    fs, gone = _qnx4_deleted(edit)
+    assert len(fs._bitmap) == 1024 // 8 and fs.in_use_again(gone) == (1, 1)
 
 
 @pytest.mark.parametrize("name", IMAGES)
@@ -451,6 +611,17 @@ def test_a_crafted_bitmap_size_is_read_only_as_far_as_the_blocks_need(name):
         struct.pack_into(endian + "Q", data, bitmap_node, 1 << 40)       # its size
     fs = QnxFS(io.BytesIO(bytes(data)))
     assert len(_qnx6_bitmap(fs.fs)) == -(-fs.fs.num_blocks // 8)
+
+
+def test_a_deleted_files_note_says_free_only_where_the_bitmap_covers_its_blocks():
+    """A superblock giving a bitmap of no bytes: the note said the blocks were free. It says it is not known."""
+    data = bytearray(_image("qnx6-le"))
+    for copy in _superblocks(data, "<"):
+        struct.pack_into("<Q", data, copy + 72 + 80, 0)                  # the Bitmap root node's size
+    for copy, serial in zip(_superblocks(data, "<"), (3, 2)):            # everything deleted since the snapshot
+        _set_serial(data, copy, serial, "<")
+    e = next(e for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.deleted and e.path == "/file.txt")
+    assert "not known (the block bitmap does not cover them)" in e.note and "are free" not in e.note
 
 
 def test_deleted_entries_count_toward_the_entry_limit(monkeypatch):
