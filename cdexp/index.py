@@ -84,12 +84,12 @@ UDF_READER = "3"
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
 # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
-# inodes were said to have no name left)
-JFFS2_READER = "4"
+# inodes were said to have no name left); 5: a folder that a deleted one names too is not listed as deleted
+JFFS2_READER = "5"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
-# are listed (they were left out).
-QNX_READER = "2"
+# are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted.
+QNX_READER = "3"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
