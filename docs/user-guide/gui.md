@@ -285,6 +285,9 @@ prints them and accepts them typed back, so a name with a line break, an escape 
 cannot turn into something else where it is pasted. When the escaped text differs from the real one, a
 **raw** button next to it copies the exact characters; paste them only where they cannot run as a command.
 
+A warning beside a value has a triangle, which a screen reader reads as "Warning", so its colour is not all that says
+so.
+
 On a disk tab, the pane shows the disk's source, size, VHD type, written size and volumes.
 
 ## Adding a disk

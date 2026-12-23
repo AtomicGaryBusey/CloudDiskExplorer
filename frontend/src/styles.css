@@ -516,6 +516,11 @@ body {
   word-break: normal;   /* a sentence, inside a value that breaks anywhere */
   overflow-wrap: anywhere;
 }
+/* Beside each warning, so that its colour is not all that says it is one */
+.warn-icon {
+  margin-right: 4px;
+  vertical-align: text-bottom;
+}
 
 /* -- activities pane ---------------------------------------------------------------------------- */
 .activities {

@@ -306,12 +306,17 @@ class Sweep:
         warned = dialog.get_by_test_id("viewer-recovery")
         self.record("viewer", "a deleted file's clusters in use again are said",
                     warned.count() == 1 and "2 of its 2 clusters are in use again" in warned.inner_text())
+        self.record("viewer", "that warning has an icon named Warning, not its colour alone",
+                    warned.get_by_role("img", name="Warning", exact=True).count() == 1)
         self.shot(page, "viewer-reused")
         dialog.get_by_role("button", name="Close").click()
         page.get_by_text("slack.bin", exact=True).first.click()
         page.wait_for_timeout(1200)
         self.record("viewer", "Properties says it too",
                     page.get_by_text("2 of 2 clusters in use again").count() == 1)
+        warnings = page.locator(".prop .warn")
+        self.record("viewer", "every warning in Properties has an icon named Warning",
+                    0 < warnings.count() == warnings.get_by_role("img", name="Warning", exact=True).count())
         self.shot(page, "properties-reused")
         dialog = view("invoice.pdf")
         self.record("viewer", "a live file has no such warning",
@@ -867,6 +872,9 @@ class Sweep:
                     page.get_by_text(re.compile("UTC unknown")).count() > 0)
         self.record("exfat-times", "the reference is named as the directory entry's offset, not an inode",
                     page.get_by_text("Directory entry (byte offset)", exact=True).count() > 0)
+        flags = page.locator(".prop .time-flag")        # its accessed time, by the offsets, is before its created one
+        self.record("exfat-times", "a time before the created one is flagged with an icon named Warning",
+                    0 < flags.count() == flags.get_by_role("img", name="Warning", exact=True).count())
         note = page.get_by_text(re.compile(r"\(recorded by the volume\)")).first
         self.record("exfat-times", "the offset note fits the pane (wrapped, not cut off)",
                     note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
