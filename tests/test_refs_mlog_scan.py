@@ -79,3 +79,27 @@ def test_a_file_whose_data_is_not_in_its_record_has_its_logged_size(monkeypatch)
                                                checkpoint=SimpleNamespace(log_lsn=5)))
     [event] = mlog.timeline(fs, {0x737: "/after"})
     assert (event.path, event.size, event.in_checkpoint) == ("/after/reuse01.bin", 30000, False)
+
+
+def test_a_log_only_file_has_the_times_it_was_last_logged_with(monkeypatch):
+    """A file written after it was created has newer times in its table's later root (0x04: created, modified,
+    changed, accessed at +0x00), and /$LogOnly shows those, as Windows does, not the ones of the insert that named
+    it: on the Dev Drive, 7 of the 14 log-only files had a modified time up to 18 ms older than Windows'."""
+    from cdexp import index as index_mod
+
+    written = 0x01DD93209FB198DC                                 # the four times in DEVDRIVE_ROOT_UPDATE
+    created = mlog.Event(lsn=7, action="create", path="/after/reuse01.bin", old_path=None, file_id=None,
+                         is_dir=False, times=(written - 5000,) * 4)
+    monkeypatch.setattr(mlog, "_records", lambda store: [(7, b"")])
+    monkeypatch.setattr(mlog, "_entries", lambda rec: [DEVDRIVE_ROOT_UPDATE])
+    monkeypatch.setattr(mlog, "_classify", lambda fs, lsn, ops, paths, known: [created])
+    fs = SimpleNamespace(store=SimpleNamespace(boot=SimpleNamespace(major=3, minor=14),
+                                               checkpoint=SimpleNamespace(log_lsn=5)))
+    [event] = mlog.timeline(fs, {0x737: "/after"})
+    assert event.latest_times == (written,) * 4 and event.times == (written - 5000,) * 4
+    monkeypatch.setattr(mlog, "timeline", lambda fs, paths: [event])
+    rows = [("/", None, "", "dir")]
+    ns = lambda ft: (ft - 116444736000000000) * 100 if ft else None   # noqa: E731
+    assert index_mod._refs_log_only(object(), {}, rows, ns, lambda m: None) == 1
+    row = next(r for r in rows if r[0] == "/$LogOnly/after/reuse01.bin")
+    assert (row[4], row[7:11]) == (30000, (ns(written),) * 4)

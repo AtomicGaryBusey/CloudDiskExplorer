@@ -1311,7 +1311,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
 def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
     """ReFS: names only in the metadata log (logged after the checkpoint the tree is read from: Windows would replay
     them at its next mount), listed under LOG_ONLY_DIR at the paths the log gives, with the times and (3.14) size it
-    logs. The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
+    logs (on 3.14 the latest it logs: a file written after its creation has its new times, as Windows shows them). The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
     from .refs.minstore import RefsError
     from .refs.mlog import timeline
 
@@ -1355,7 +1355,7 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
             made.add(folder)
         if here in made:
             continue
-        times = [ns(t) for t in (e.times or (None, None, None, None))]
+        times = [ns(t) for t in (e.latest_times or e.times or (None, None, None, None))]
         rows.append((here, here.rsplit("/", 1)[0], here.rsplit("/", 1)[1], "dir" if e.is_dir else "file",
                      0 if e.is_dir else (e.size or 0), None, 0, times[0], times[1], times[2], times[3], None, None,
                      None))
