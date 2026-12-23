@@ -3792,7 +3792,8 @@ server (`server`, `network`, and `server_line` as written) from its `host` line,
 `none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-chat-identities`. Its
 `nicks_in_logs` lists the nicks speaking in its logs that are likely the user's (`nick`, `lines`, `logs`, `why`): the
 one or the alternate set, one that begins as they do, or one speaking in more than one log. mIRC never writes which nick
-is its user's, so `why` says what each rests on. There: `mrevilrulez` (the alternate, in 3 logs) and `mrevil` (alike).
+is its user's, so `why` says what each rests on, and says too where a log is named for a nick (a query's other party,
+as a rule) or is not under that `mirc.ini`'s folder. There: `mrevilrulez` (the alternate, in 3 logs) and `mrevil` (alike).
 Feature `text-logs-chat-nicks`.
 Each mIRC session is summed up in `summary.mirc_sessions`: its `file`, `start` and `close` (UTC, as the lines'
 times) and `start_line`, `ident` (the channel or query), `lines` and their `first` and `last` times, `speakers`

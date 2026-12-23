@@ -62,36 +62,46 @@ MAX_MIRC_INI = 1 << 20          # bytes of a mirc.ini read
 MAX_MIRC_VALUE = 500
 
 
-def nicks_in_logs(ident: dict, folder: str, by_log: dict, alone: bool, most: int = 10) -> list[dict]:
-    """The nicks speaking in an mIRC's logs that are likely its user's: {"nick", "lines", "logs", "why"}, most lines
-    first. mIRC never writes which nick is its user's, so each says why it is taken for one: it is mirc.ini's nick or
+def nicks_in_logs(ident: dict, folder: str, by_log: dict, alone: bool, most: int = 10) -> tuple[list[dict], int]:
+    """The nicks speaking in an mIRC's logs that are likely its user's: ({"nick", "lines", "logs", "why"}, the
+    surest first; how many more past `most`). mIRC never writes which nick is its user's, so each says why it is taken for one: it is mirc.ini's nick or
     alternate, one of those begins with it or it with one (five characters or more: mrevil and mrevilrulez), or it
     speaks in more than one log. `folder` is mirc.ini's: only the logs under it are its own, or where it is the
-    volume's only mirc.ini (`alone`), all. The other party of a query is in its log's own name, and is none."""
+    volume's only mirc.ini (`alone`), all, said where one is elsewhere. A nick a log is named for is likely the other
+    party of a query: said, and never left out, as anyone can name a file (the commit security review of e9726f68)."""
     counted: dict = {}
     for path, speakers in by_log.items():
-        if not alone and not path.lower().startswith(folder.rstrip("/").lower() + "/"):
+        own = path.lower().startswith(folder.rstrip("/").lower() + "/")
+        if not alone and not own:
             continue
         party = path.rsplit("/", 1)[-1].lower()
         for nick, lines in speakers.items():
-            if party.startswith(nick.lower() + "."):
-                continue
-            got = counted.setdefault(nick.lower(), [nick, 0, 0])
+            got = counted.setdefault(nick.lower(), [nick, 0, 0, False, 0])
             got[1] += lines
             got[2] += 1
+            got[3] |= party.startswith(nick.lower() + ".")
+            got[4] += not own
     said = [(ident.get(key), what) for key, what in (("nick", "nick"), ("alternate_nick", "alternate nick"))]
     found = []
-    for plain, (nick, lines, logs) in counted.items():
+    for plain, (nick, lines, logs, party, elsewhere) in counted.items():
         why = [f"mirc.ini's {what}" for name, what in said if name and name.lower() == plain]
+        rank = 0 if why else 1
         if not why:
             why = [f"alike mirc.ini's {what} {name} (one begins with the other: an inference)" for name, what in said
                    if name and min(len(name), len(plain)) >= 5 and
                    (name.lower().startswith(plain) or plain.startswith(name.lower()))]
+        rank = 2 if not why else rank
         if logs > 1:
             why.append(f"speaks in {logs} logs (an inference: two people can share channels)")
+        if why and party:
+            why.append("a log is named for it, as a query's is for its other party: it may be theirs")
+            rank += 3 if rank else 0
+        if why and elsewhere:
+            why.append(f"{elsewhere} of its logs not under this mirc.ini's folder, taken as its own as the volume has no other")
         if why:
-            found.append({"nick": nick, "lines": lines, "logs": logs, "why": "; ".join(why)})
-    return sorted(found, key=lambda n: (not n["why"].startswith("mirc.ini's"), -n["lines"], n["nick"]))[:most]
+            found.append((rank, {"nick": nick, "lines": lines, "logs": logs, "why": "; ".join(why)}))
+    found.sort(key=lambda n: (n[0], -n[1]["lines"], n[1]["nick"]))
+    return [n for _, n in found[:most]], len(found[most:])
 
 
 def mirc_ini(text: str) -> dict:

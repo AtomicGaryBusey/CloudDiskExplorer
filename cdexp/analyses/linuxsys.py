@@ -839,9 +839,10 @@ def run_text_logs(session, opts, log) -> Result:
         # The identity mIRC was set up with, from each mirc.ini on the volume, when mIRC's logs were read (the MCP
         # server's round r1212: the agent rebuilt the nicknames from the logs' free text)
         if any(_mirc_log(p) for p in found):
-            identities = []
+            identities, settings = [], 0        # every mirc.ini met, one not read or empty too
             for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
                                         "lower(name) = 'mirc.ini' ORDER BY path LIMIT 20"):
+                settings += 1
                 try:
                     ident = textlogs.mirc_ini(_ops._read_capped(session, row, textlogs.MAX_MIRC_INI).decode("cp1252",
                                                                                                        "replace"))
@@ -854,8 +855,8 @@ def run_text_logs(session, opts, log) -> Result:
             for ident in identities:
                 # the nicks its logs show, beside the one it is set to (the MCP server's round r1224: "Mr" set, while
                 # mrevilrulez and mrevil speak, was read from another part of the summary)
-                ident["nicks_in_logs"] = textlogs.nicks_in_logs(ident, ident["file"].rsplit("/", 1)[0], by_log,
-                                                                len(identities) == 1, MIRC_TOP_SPEAKERS)
+                ident["nicks_in_logs"], more = textlogs.nicks_in_logs(
+                    ident, ident["file"].rsplit("/", 1)[0], by_log, settings == 1, MIRC_TOP_SPEAKERS)
                 result.notes.append(
                     f"mIRC set up in {cli._printable(ident['file'])}: nick {cli._printable(ident.get('nick') or '-')}"
                     f", alternate {cli._printable(ident.get('alternate_nick') or '-')}, full name "
@@ -864,7 +865,8 @@ def run_text_logs(session, opts, log) -> Result:
                     + (f" ({cli._printable(ident['network'])})" if ident.get("network") else "")
                     + "; likely its user's in its logs: " + (", ".join(
                         f"{cli._printable(n['nick'])} ({n['lines']} line(s); {cli._printable(n['why'])})"
-                        for n in ident["nicks_in_logs"]) or "none seen speaking")
+                        for n in ident["nicks_in_logs"]) + (f" and {more} more" if more else "")
+                        or "none told by its settings or by speaking in two logs (mirc_nicks_by_log lists every one)")
                     + " (summary.chat_identities; mIRC's logs never say which nick is its user's)")
         if mirc_capped[0]:
             result.notes.append(f"mIRC logs: the first {_ops.MAX_MIRC_LOGS} found were read and the rest were not: give a "

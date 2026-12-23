@@ -557,13 +557,59 @@ def test_the_nicks_that_are_likely_the_mirc_users_say_why():
     logs = {"/P/mIRC/logs/#a.Under.log": {"mrevilrulez": 2, "bob": 30, "Mrs": 1}, "/P/mIRC/logs/#b.Under.log": {"MrEvilRulez": 1},
             "/P/mIRC/logs/#c.EFnet.log": {"mrevil": 1}, "/P/mIRC/logs/m5tar.Under.log": {"m5tar": 9},
             "/P/mIRC/logs/#d.Under.log": {"m5tar": 1}, "/Other/mIRC/logs/#a.log": {"mrevilrulez": 50, "bob": 1}}
-    found = textlogs.nicks_in_logs(ident, "/P/mIRC", logs, False)
-    assert [(n["nick"], n["lines"], n["logs"]) for n in found] == [("mrevilrulez", 3, 2), ("mrevil", 1, 1)]
+    found, more = textlogs.nicks_in_logs(ident, "/P/mIRC", logs, False)
+    assert [(n["nick"], n["lines"], n["logs"]) for n in found] == [("mrevilrulez", 3, 2), ("mrevil", 1, 1), ("m5tar", 10, 2)]
+    assert more == 0 and "a log is named for it, as a query's" in found[2]["why"]        # said, never left out
     assert found[0]["why"].startswith("mirc.ini's alternate nick; speaks in 2 logs (an inference")
     assert found[1]["why"] == "alike mirc.ini's alternate nick mrevilrulez (one begins with the other: an inference)"
-    alone = textlogs.nicks_in_logs(ident, "/P/mIRC", logs, True)        # the only mirc.ini: every log is its own
-    assert [(n["nick"], n["logs"]) for n in alone] == [("mrevilrulez", 3), ("bob", 2), ("mrevil", 1)]
-    assert textlogs.nicks_in_logs({}, "/P", {}, True) == []
+    assert "not under this mirc.ini's folder" not in str(found)
+    alone, _ = textlogs.nicks_in_logs(ident, "/P/mIRC", logs, True)     # the only mirc.ini: every log is its own
+    assert [(n["nick"], n["logs"]) for n in alone] == [("mrevilrulez", 3), ("mrevil", 1), ("bob", 2), ("m5tar", 2)]
+    assert "1 of its logs not under this mirc.ini's folder" in alone[0]["why"]
+    assert textlogs.nicks_in_logs({}, "/P", {}, True) == ([], 0)
+    # a log named for the user's own nick hides nothing (the commit security review of e9726f68)
+    planted = {"/P/mIRC/logs/mrevilrulez.x.log": {"mrevilrulez": 4}, "/P/mIRC/logs/mrevil.log": {"mrevil": 1}}
+    (first, second), _ = textlogs.nicks_in_logs(ident, "/P/mIRC", planted, False)
+    assert (first["nick"], second["nick"]) == ("mrevilrulez", "mrevil") and first["why"].startswith("mirc.ini's alternate")
+    # nor do many nicks in two logs each push the likelier ones out; how many more there are is given
+    crowd = {f"/P/mIRC/logs/#{n}.log": {**{f"u{i}": 9 for i in range(40)}, "mrevil": 1} for n in "ab"}
+    kept, more = textlogs.nicks_in_logs(ident, "/P/mIRC", crowd, False)
+    assert kept[0]["nick"] == "mrevil" and len(kept) == 10 and more == 31
+
+
+def test_an_unread_mirc_ini_is_still_another_mircs(tmp_path, monkeypatch):
+    """The commit security review of e9726f68: a second mirc.ini that could not be read, or was empty, was not counted,
+    so its user's logs were given to the first's."""
+    base = "/Documents and Settings"
+    ini = b"[mirc]\r\nnick=Mr\r\nanick=mrevilrulez\r\n"
+    log = (b"\r\nSession Start: Fri Aug 20 10:42:03 2004\r\nSession Ident: #a\r\n[10:42] <victim> hi\r\n"
+           b"Session Close: Fri Aug 20 10:43:21 2004\r\n")
+    for second, nicks in ((b"", []), (None, []), ("none", ["victim"])):
+        contents = {f"{base}/a/mIRC/mirc.ini": ini, f"{base}/b/mIRC/logs/#a.log": log, f"{base}/b/mIRC/logs/#b.log": log}
+        if second != "none":
+            contents[f"{base}/b/mIRC/mirc.ini"] = second
+        folders = sorted({"/".join(p.split("/")[:n]) for p in contents for n in range(2, p.count("/") + 1)})
+        rows = [("/", None, "", "dir", 0, 1, 0)] + [
+            (p, p.rsplit("/", 1)[0] or "/", p.rsplit("/", 1)[1], "dir", 0, 2 + i, 0) for i, p in enumerate(folders)]
+        rows += [(p, p.rsplit("/", 1)[0], p.rsplit("/", 1)[1], "file", len(d or b"x"), 50 + i, 0)
+                 for i, (p, d) in enumerate(contents.items())]
+        ix = Index(tmp_path / f"i{len(nicks)}{second is None}")
+        ix._reset()
+        ix._insert(rows)
+        ix._finish({})
+
+        def stream(volume, disk, row, held=contents, **_):
+            if held[row["path"]] is None:
+                raise OSError("a bad sector")
+            return iter([held[row["path"]]])
+        monkeypatch.setattr(files, "stream", stream)
+        session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda: None,
+                                        volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+        result = ops.run_text_logs(session, types.SimpleNamespace(path=[base]), lambda m: None)
+        list(result.rows)
+        assert result.summary["mirc_nicks_across_logs"] == ["victim (2 logs)"]
+        (ident,) = result.summary["chat_identities"]
+        assert [n["nick"] for n in ident["nicks_in_logs"]] == nicks, second
 
 
 def test_group_folds_alike_lines_wherever_they_are_in_a_file(tmp_path, monkeypatch):
