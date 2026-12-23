@@ -332,3 +332,36 @@ def test_a_reiserfs_folder_under_two_names_is_walked_once_at_its_own():
     paths = [e.path for e in fs.entries()]
     assert "/docs/big.bin" in paths and "/\\x2E\\x2E/big.bin" not in paths
     assert any(p.startswith("/\\x2E\\x2E: the same folder as /docs") for p in fs.problems)
+
+
+def test_an_item_outside_its_leafs_keys_is_used_only_where_nothing_else_is_of_its_object():
+    """Linux finds an item by the keys of the nodes above. In a tree half written (tests/linuxvm, reiserfs:9: a volume
+    taken while in use) an older copy of a file's items was in the next leaf too, and which of the two was given was
+    their order in the tree."""
+    names, count = rw.directory([(b".", 1, 2), (b"..", 0, 1), (b"a", 2, 4), (b"b", 2, 5)])
+
+    def stat(objectid, size):
+        return rw.key(2, objectid, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, size, 1_600_000_000), 0xFFFF
+    root = [(rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+            (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, names, count)]
+    old = [stat(4, 3), (rw.key(2, 4, 1, rw.DIRECT), 1, b"old", 0xFFFF)]
+    new = [stat(4, 5), (rw.key(2, 4, 1, rw.DIRECT), 1, b"newer", 0xFFFF)]
+    last = [stat(5, 1), (rw.key(2, 5, 1, rw.DIRECT), 1, b"b", 0xFFFF)]
+    nodes = {100: rw.internal(3, [rw.key(2, 9, 0, rw.STAT)], [101, 105]),
+             101: rw.internal(2, [rw.key(2, 4, 0, rw.STAT), rw.key(2, 5, 0, rw.STAT)], [102, 103, 104]),
+             102: rw.leaf(root + old), 103: rw.leaf(new),
+             104: rw.leaf([(rw.key(2, 8, 0, rw.STAT), 1, bytes(44), 0xFFFF)]),
+             105: rw.leaf(last)}                # below (2, 9): only the node above the last leaf's says so
+    fs = ReiserFS(io.BytesIO(rw.image(nodes, 100, 4)))
+    got = {e.path: fs.open(e).read() for e in fs.entries()}
+    assert got == {"/a": b"newer", "/b": b"b"}
+    said, = fs.problems
+    assert said.startswith("4 item(s) lie in leaves where") and "2 used" in said
+
+
+def test_an_internal_nodes_keys_of_both_forms():
+    from cdexp.reiserfs import _node_key
+
+    for kind in (rw.STAT, rw.INDIRECT, rw.DIRECT, rw.DIRECTORY):
+        for v2 in (True, False):
+            assert _node_key(b"head" + rw.key(2, 9, 4097, kind, v2), 4) == (2, 9, 4097, kind), (kind, v2)

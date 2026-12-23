@@ -143,6 +143,11 @@ def _first_of(spans: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
     return out
 
 
+def _node_key(node: bytes, at: int) -> tuple[int, int, int, int]:
+    """An internal node's key: of the 3.6 form where its top 4 bits are one of that form's types."""
+    return _key(node, at, node[at + 15] >> 4 in (TYPE_INDIRECT, TYPE_DIRECT, TYPE_DIRECTORY))
+
+
 class ReiserFS:
     def __init__(self, fh):
         self.fh = fh
@@ -183,14 +188,16 @@ class ReiserFS:
     # -- the tree ----------------------------------------------------------------------------------------------
 
     def items(self):
-        """(key, item version, entry count, body) of every item in every leaf the tree reaches."""
+        """(key, item version, entry count, body, volume offset of the body, whether its key is between those the nodes
+        above give its leaf) of every item in every leaf the tree reaches. Linux finds an item by those keys, so one
+        outside them is there no more to it: a tree half written, as on a volume taken while in use, has some."""
         root = self.sb["root_block"]
         if self._replayed and self.sb["offset"] % self.block_size == 0:
             root, = struct.unpack_from("<I", self.block(self.sb["offset"] // self.block_size), 8)
-        stack, seen, nodes, count = [(root, 0)], set(), 0, 0
+        stack, seen, nodes, count = [(root, 0, None, None)], set(), 0, 0
         bs = self.block_size
         while stack:
-            number, depth = stack.pop()
+            number, depth, low, high = stack.pop()
             if number in seen or depth > MAX_DEPTH:
                 continue
             seen.add(number)
@@ -211,7 +218,11 @@ class ReiserFS:
                     continue
                 at = 24 + 16 * nr
                 children = [struct.unpack_from("<I", node, at + 8 * i)[0] for i in range(nr + 1)]
-                stack.extend((child, depth + 1) for child in reversed(children))
+                keys = [low, *(_node_key(node, 24 + 16 * i) for i in range(nr)), high]
+                for i in range(1, nr + 1):          # never wider than the node itself is given
+                    if low and keys[i] < low or high and keys[i] > high:
+                        keys[i] = low if low and keys[i] < low else high
+                stack.extend((children[i], depth + 1, keys[i], keys[i + 1]) for i in reversed(range(nr + 1)))
                 continue
             if level != 1:
                 self.problems.append(f"tree node {number}: level {level} is not a node's")
@@ -221,7 +232,7 @@ class ReiserFS:
                 if count > MAX_ITEMS:
                     self.problems.append(f"more than {MAX_ITEMS} items: the rest are not read")
                     return
-                yield item
+                yield *item, not (low and item[0] < low or high and item[0] >= high)
 
     def _is_node(self, raw: bytes) -> bool:
         """Whether `raw` is a whole tree node: a leaf whose every item is inside it, or an internal node whose every child
@@ -258,9 +269,12 @@ class ReiserFS:
 
     def _gather(self):
         stats, dirs, data = {}, {}, {}
-        for (dir_id, objectid, offset, kind), v2, count, body, where in self.items():
+        astray = []
+        for (dir_id, objectid, offset, kind), v2, count, body, where, placed in self.items():
             obj = (dir_id, objectid)
-            if kind == TYPE_STAT:
+            if not placed:
+                astray.append((obj, offset, kind, v2, count, body, where))
+            elif kind == TYPE_STAT:
                 stats.setdefault(obj, (v2, body))
             elif kind == TYPE_DIRECTORY:
                 dirs.setdefault(obj, []).extend(
@@ -269,6 +283,22 @@ class ReiserFS:
                 pieces = data.setdefault(obj, [])
                 if len(pieces) < MAX_FILE_RUNS:
                     pieces.append((offset, kind, body, where))
+        # items out of place: only what the tree has nothing else of
+        had = {TYPE_STAT: set(stats), TYPE_DIRECTORY: set(dirs), TYPE_DIRECT: set(data)}
+        used = 0
+        for obj, offset, kind, v2, count, body, where in astray:
+            if obj in had.get(TYPE_DIRECT if kind == TYPE_INDIRECT else kind, (obj,)):
+                continue
+            used += 1
+            if kind == TYPE_STAT:
+                stats.setdefault(obj, (v2, body))
+            elif kind == TYPE_DIRECTORY:
+                dirs.setdefault(obj, []).extend(self._entries_of(body, count, f"directory {obj[0]}/{obj[1]}"))
+            elif len(pieces := data.setdefault(obj, [])) < MAX_FILE_RUNS:
+                pieces.append((offset, kind, body, where))
+        if astray:
+            self.problems.append(f"{len(astray)} item(s) lie in leaves where the tree's keys do not lead to them (a tree "
+                                 f"half written, or damaged): {used} used, as nothing else is there of their objects")
         return stats, dirs, data
 
     def _entries_of(self, body: bytes, count: int, where: str | None = None):
