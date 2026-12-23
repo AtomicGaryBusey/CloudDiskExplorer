@@ -553,8 +553,10 @@ def xfs_deleted(session, report, result):
                                        row["blocks_state"] == "free" and not row["note"],
                                        path, "xfs-deleted: " + row["blocks_state"] + " " + row["extents"], state)
         report.tool = "xfs-log"
-        mine = [r for r in copies[gone["ino"]] if not v5 or ns_of(r["created"]) == gone["btime"]]
-        if mine and (v5 or last[gone["ino"]] is gone):
+        known = gone.get("generation") is not None      # else by the creation time, or on version 4 the last file's
+        mine = [r for r in copies[gone["ino"]] if (r["generation"] == gone["generation"] if known else
+                                                   not v5 or ns_of(r["created"]) == gone["btime"])]
+        if mine and (known or v5 or last[gone["ino"]] is gone):
             row = mine[-1]
             for said in (row["names"] or "").split(" | "):
                 if said:

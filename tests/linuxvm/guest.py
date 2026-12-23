@@ -122,12 +122,26 @@ def digest(fd, blocks=None):
     return sha.hexdigest()
 
 
+def generation(path):
+    """The generation number of a file or folder (FS_IOC_GETVERSION), or None where the file system gives none."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOATIME)
+        try:
+            return struct.unpack("<I", fcntl.ioctl(fd, 0x80087601, bytes(8))[:4])[0]
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+
+
 def describe(path, st=None, sync=False, blocks=None):
     """Everything Linux says of one path, its contents' SHA-256 and place included."""
     st = st or os.lstat(path)
     out = {"mode": st.st_mode, "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "nlink": st.st_nlink,
            "ino": st.st_ino, "dev": st.st_dev, "atime": st.st_atime_ns, "mtime": st.st_mtime_ns,
            "ctime": st.st_ctime_ns, "btime": birth(path), "blocks": st.st_blocks}
+    if stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode):
+        out["generation"] = generation(path)
     if stat.S_ISLNK(st.st_mode):
         out["link"] = os.readlink(path).hex()
     if stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
