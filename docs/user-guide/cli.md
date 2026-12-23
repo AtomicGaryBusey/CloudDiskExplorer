@@ -98,7 +98,8 @@ PowerShell and `cmd.exe` read the same way. On Windows:
 - A name holding `$`, such as `$Recycle.Bin` or `$MFT`, goes in single quotes in a POSIX shell and PowerShell (inside
   double quotes both replace `$...`), and in double quotes or none in `cmd.exe`.
 - PowerShell has no `< FILE`: write `Get-Content pw.txt | cdexp unlock ... --password-stdin`, or use
-  `--password-file pw.txt`. The programs some examples pipe into (`less`, `plutil`, `mactime`) are not Windows'
+  `--password-file pw.txt`. A line ending in `\` goes on in the next one: PowerShell ends such a line with a
+  backtick, `cmd.exe` with `^`. The programs some examples pipe into (`less`, `plutil`, `mactime`) are not Windows'
   own, and `rm -r` there is `Remove-Item -Recurse` (PowerShell) or `rmdir /s` (cmd).
 
 ## Command summary
