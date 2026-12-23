@@ -561,3 +561,31 @@ def test_a_reiserfs_journal_copy_counts_as_a_node_only_when_it_is_one():
     assert not fs._is_node(b"A" * 4096) and not fs._is_node(bytes(4096))
     assert not fs._is_node(struct.pack("<3H", 2, 3, 0) + bytes(4090))       # children of block 0
     assert not fs._is_node(struct.pack("<3H", 1, 100, 0) + b"\xff" * 4090)  # items outside it
+
+
+def test_a_large_compressed_f2fs_file_is_read_as_linux_reads_it(differences):
+    """A compressed file's nodes keep whole clusters of addresses (1016 of 1018, by fours): past the inode's own every
+    cluster was put together from its neighbours' blocks too, and the wrong bytes were given with no warning."""
+    assert of(differences("f2fs-compressed"), "contents", "contents not read") == []
+
+
+def test_f2fs_addresses_of_a_compressed_file_by_cluster_size():
+    """Those of an indirect node are node numbers, all 1018 of them used; an inode of fewer than a cluster has none."""
+    _, fs = f2fs("f2fs-compressed")
+    entry = next(e for e in fs.entries() if e.name == "big.txt")
+    raw = bytearray(fs.node(entry.ref))
+    here = {}
+    for log_cluster in (2, 4, 8, 1, 9, 255):        # the last three: not a cluster F2FS has
+        struct.pack_into("<B", raw, 360 + 33, log_cluster)
+        ino = fs.parse_inode(entry.ref, bytes(raw))
+        here[log_cluster] = ino["addrs"], ino["addrs_per_block"]
+        assert ino["inline_size"] == fs.inode(entry.ref)["inline_size"]
+    whole = here[1][0]
+    assert here == {2: (whole // 4 * 4, 1016), 4: (whole // 16 * 16, 1008), 8: (whole // 256 * 256, 768),
+                    1: (whole, 1018), 9: (whole, 1018), 255: (whole, 1018)}
+    struct.pack_into("<B", raw, 360 + 33, 2)
+    nodes = []
+    fs._node_addresses = lambda nid, depth, count, owner, seen, per_block: nodes.append((depth, count, per_block)) or []
+    ino = fs.parse_inode(entry.ref, bytes(raw))
+    list(fs._addresses(ino, ino["addrs"] + 2 * 1016 + 2 * 1016 * 1018 + 8))
+    assert nodes == [(0, 1016, 1016)] * 2 + [(1, 1016 * 1018, 1016)] * 2 + [(2, 8, 1016)]

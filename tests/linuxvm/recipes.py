@@ -5,8 +5,11 @@ mount options if any); the steps get the mounted root and `remount()`."""
 from __future__ import annotations
 
 import os
+import random
 import subprocess
 import time
+
+import filesystems
 
 S = 1_000_000_000
 # the seconds at the edges of the 32-bit field and of its two epoch bits, and of XFS's bigtime
@@ -287,6 +290,54 @@ def f2fs_copies(root, remount):
     remove(root, *"abcdefgh")
 
 
+def lines(size):
+    return b"".join(b"line %07d\n" % n for n in range(size // 13 + 1))[:size]
+
+
+def f2fs_compressed(root, remount):
+    write(root + "/big.txt", lines(20 << 20))       # through both direct nodes into an indirect one
+
+
+def f2fs(root, remount):
+    times(root, EDGES)
+    links(root, 60, 700)
+    write(root + "/half", b"x")
+    os.utime(root + "/half", ns=(S // 2, S // 2))
+
+
+def reiserfs(root, remount):
+    links(root, 60, 700)
+
+
+def erofs(root, remount):
+    times(root, EDGES)
+    links(root, 60, 700)
+
+
+def erofs_compressed(root, remount):
+    write(root + "/a", lines(180_000))
+
+
+def jffs2(root, remount):
+    chance = random.Random(1)
+    os.mkdir(root + "/d")
+    write(root + "/d/a", b"a")
+    write(root + "/gone", text("gone", 9000))
+    write(root + "/twice", text("first", 5000))
+    os.symlink("there", root + "/gonelink")
+    os.setxattr(root + "/twice", "user.kept", b"kept")
+    os.setxattr(root + "/twice", "user.gone", b"gone")
+    os.sync()
+    time.sleep(3)
+    remove(root, "d/a", "gone", "gonelink")
+    os.removexattr(root + "/twice", "user.gone")
+    write(root + "/twice", text("again", 5000))
+    write(root + "/d/b", b"b")
+    write(root + "/filler", chance.randbytes(140_000))      # so the first block is full: its marker is obsolete
+    remount()
+
+
+JFFS2 = ["python3", "-c", filesystems.ERASE]
 INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
 RECIPES = {
     "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
@@ -314,5 +365,18 @@ RECIPES = {
     "f2fs-reused": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_reused, "nodiscard"),
     "f2fs-copies": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_copies, "nodiscard"),
     "reiserfs-reused": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_reused),
+    "f2fs-compressed": ("f2fs", 64, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,compression"], f2fs_compressed,
+                        "compress_algorithm=lz4,compress_log_size=2,compress_extension=*"),
+    "f2fs": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs),
+    "f2fs-large-nat": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-i"], lambda root, remount: write(root + "/a", b"hi")),
+    "reiserfs": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs),
+    "erofs": ("erofs", 1, ["mkfs.erofs", "--quiet", "-E", "force-inode-extended"], erofs),
+    "erofs-1k-lz4": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "1024", "-z", "lz4", "-E", "legacy-compress"],
+                     erofs_compressed),
+    "erofs-2k-lz4": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "2048", "-z", "lz4", "-E", "legacy-compress"],
+                     erofs_compressed),
+    "erofs-512-deflate": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "512", "-z", "deflate", "-E", "legacy-compress"],
+                          erofs_compressed),
+    "jffs2": ("jffs2", 2, JFFS2, jffs2),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }

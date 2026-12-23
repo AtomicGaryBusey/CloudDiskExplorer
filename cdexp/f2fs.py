@@ -9,9 +9,10 @@ node block, found by its node ID (nid) through the node address table (NAT): two
 checkpoint's NAT version bitmap saying which is current, and the newest entries kept in the checkpoint's own NAT
 journal (in its first data summary block), which win over the table. An inode holds its first data block addresses
 (923, fewer with extra attributes and inline extended attributes), then two direct nodes (1018 addresses each), two
-indirect nodes and one double-indirect node. A small file's data, and a small folder's entries, can be held in the
-inode itself (inline). A folder's data blocks are dentry blocks: a bitmap of 214 slots, then 11-byte entries (hash,
-ino, name length, type), then 8-byte name slots; a long name takes several slots.
+indirect nodes and one double-indirect node; a compressed file's nodes keep whole clusters
+of addresses only. A small file's data, and a small folder's entries, can be held in the inode itself (inline). A
+folder's data blocks are dentry blocks: a bitmap of 214 slots, then 11-byte entries (hash, ino, name length, type),
+then 8-byte name slots; a long name takes several slots.
 
 A compressed file (F2FS_COMPR_FL, on a volume with the compression feature) is kept in clusters of 2^n blocks (n from
 its extra attributes, with the algorithm and a checksum flag). A cluster that compressed starts with COMPRESS_ADDR in
@@ -337,12 +338,18 @@ class F2fsFS:
         if not 0 < addrs <= DEF_ADDRS_PER_INODE:
             raise F2fsError(f"inode {nid}: {addrs} data addresses (extra attributes {extra}, inline xattrs "
                             f"{xattr_words} words)")
+        inline_size, per_block = 4 * (addrs - 1), ADDRS_PER_BLOCK
+        if compression is not None and 2 <= compression["log_cluster"] <= MAX_LOG_CLUSTER:
+            # a node keeps whole clusters only: the addresses left over at its end are not used
+            addrs -= addrs % (1 << compression["log_cluster"])
+            per_block -= per_block % (1 << compression["log_cluster"])
         return {"nid": nid, "raw": raw, "mode": mode, "uid": uid, "gid": gid, "links": links, "size": size,
                 "atime": _ns(atime, atime_ns), "ctime": _ns(ctime, ctime_ns), "mtime": _ns(mtime, mtime_ns),
                 "btime": btime, "inline": inline, "flags": flags, "encrypted": bool(advise & FADVISE_ENCRYPT),
-                "first": I_ADDR + 4 * extra_words, "addrs": addrs, "generation": generation, "parent": parent,
+                "first": I_ADDR + 4 * extra_words, "addrs": addrs, "addrs_per_block": per_block,
+                "generation": generation, "parent": parent,
                 "name": raw[92:92 + min(name_length, 255)],
-                "inline_size": 4 * (addrs - 1), "compression": compression}
+                "inline_size": inline_size, "compression": compression}
 
     def _inline(self, ino: dict) -> bytes:
         start = ino["first"] + 4                # the first address slot is reserved
@@ -351,7 +358,7 @@ class F2fsFS:
     def _addresses(self, ino: dict, count: int):
         """(block address, block count) for the first `count` blocks of the inode's data, in order: a count above 1
         only for a hole (address 0), so a missing node is one step however much of the file it would have held."""
-        raw = ino["raw"]
+        raw, per_block = ino["raw"], ino["addrs_per_block"]
         here = min(count, ino["addrs"])
         own = struct.unpack_from(f"<{here}I", raw, ino["first"])
         if self._places is not None:
@@ -363,11 +370,11 @@ class F2fsFS:
         for i, depth in enumerate((0, 0, 1, 1, 2)):
             if left <= 0:
                 return
-            take = min(left, ADDRS_PER_BLOCK ** (depth + 1))
-            yield from self._node_addresses(nids[i], depth, take, ino["nid"], seen)
+            take = min(left, per_block * ADDRS_PER_BLOCK ** depth)
+            yield from self._node_addresses(nids[i], depth, take, ino["nid"], seen, per_block)
             left -= take
 
-    def _node_addresses(self, nid: int, depth: int, count: int, owner: int, seen: set):
+    def _node_addresses(self, nid: int, depth: int, count: int, owner: int, seen: set, per_block: int):
         if nid == 0:
             yield 0, count
             return
@@ -388,12 +395,12 @@ class F2fsFS:
                 self._places.append((nid, entries[:count]))
             yield from ((a, 1) for a in entries[:count])
             return
-        span = ADDRS_PER_BLOCK ** depth
+        span = per_block * ADDRS_PER_BLOCK ** (depth - 1)
         for child in entries:
             if count <= 0:
                 return
             take = min(count, span)
-            yield from self._node_addresses(child, depth - 1, take, owner, seen)
+            yield from self._node_addresses(child, depth - 1, take, owner, seen, per_block)
             count -= take
 
     def _pieces(self, nid: int, size: int, ino: dict | None = None):
