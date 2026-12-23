@@ -139,3 +139,29 @@ def test_a_vhdx_parent_locator_that_counts_more_than_it_holds_is_refused_in_word
     struct.pack_into("<H", image, image.index(vhdx.VHDX_LOCATOR_TYPE, MB) + 18, 900)
     with pytest.raises(vhdx.VhdxError, match="with 900 entries: damaged"):
         vhdx.VhdxDisk(io.BytesIO(bytes(image)))
+
+
+# -- qcow2 and VDI ------------------------------------------------------------------------------------------------
+
+def _qcow2() -> bytearray:
+    """1 MB in 64 KiB clusters, version 3: L1 at cluster 1, its L2 table at 2, one stored cluster at 3."""
+    image = bytearray(4 << 16)
+    struct.pack_into(">4sIQIIQIIQQIIQ", image, 0, b"QFI\xfb", 3, 0, 0, 16, MB, 0, 1, 1 << 16, 0, 0, 0, 0)
+    struct.pack_into(">II", image, 96, 4, 104)
+    struct.pack_into(">Q", image, 1 << 16, 1 << 63 | 2 << 16)
+    struct.pack_into(">Q", image, 2 << 16, 1 << 63 | 3 << 16)
+    image[3 << 16:] = b"\x33" * (1 << 16)
+    return image
+
+
+def test_a_qcow2_table_or_cluster_not_at_a_whole_cluster_is_an_error():
+    """One flipped bit in an L1 entry gave zeros for all the table maps. QEMU marks such an image corrupt."""
+    assert qcow.QcowDisk(io.BytesIO(bytes(_qcow2()))).read(1 << 16) == b"\x33" * (1 << 16)
+    for table, what in ((1 << 16, "an L2 table"), (2 << 16, "cluster 0")):
+        image = _qcow2()
+        image[table + 6] ^= 0x10                    # 4096 bytes on
+        image += bytes(1 << 16)                     # so nothing lies past the end
+        disk = qcow.QcowDisk(io.BytesIO(bytes(image)))
+        with pytest.raises(qcow.QcowReadError, match=f"{what} at byte .* not at a whole cluster"):
+            disk.read(512)
+        assert disk.data_ranges(0, MB) == [(0, MB)]
