@@ -819,3 +819,31 @@ def test_google_drives_rows_of_another_type_are_listed_and_said(tmp_path):
     assert odd["name"] == odd["path"] == "a\ufffd.txt" and odd["size"] is None and odd["modified"] is None
     assert "filename is not text here (a bytes)" in odd["note"] and "size is not a whole number here" in odd["note"]
     assert plain["name"] == "b.txt" and plain["size"] == 9 and plain["note"] is None
+
+
+def test_an_earlier_copy_whose_present_owner_has_the_same_columns_is_said_to_be_a_guess(tmp_path):
+    """The page of a dropped table, used again by a table of the same columns: the earlier copy's row fits the present
+    owner, but may be the dropped table's, or that of any other table with those columns."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE twin (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("CREATE TABLE before (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("INSERT INTO before (who) VALUES ('the dropped row')")
+    con.commit()
+    page = con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'before'").fetchone()[0]
+    con.execute("DROP TABLE before")
+    con.commit()
+    con.execute("CREATE TABLE after (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("INSERT INTO after (who) VALUES ('new')")
+    con.commit()
+    assert con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'after'").fetchone()[0] == page   # used again
+    data, wal = path.read_bytes(), (tmp_path / "a.db-wal").read_bytes()
+    con.close()
+    _, records = sqlitecarve.read(data, wal, "a.db", [])
+    old, = [r for r in records if r.values.get("who") == "the dropped row"]
+    assert old.state == "older copy" and any("told by its columns alone" in n and "'twin'" in n for n in old.notes)
+    new, = [r for r in records if r.values.get("who") == "new"]
+    assert new.table == "after" and not new.notes                   # the page as it is now: no guess
