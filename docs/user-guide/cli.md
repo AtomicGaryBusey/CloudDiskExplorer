@@ -297,8 +297,9 @@ one.
 
 Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
 A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
-list comes after the others: the partitions of a second extended partition. Where the table could not be
-followed whole (an extended partition past the disk's end),
+list comes after the others: the partitions of a second extended partition, a BSD slice itself (the volumes before it
+are its own partitions). Where the table could not be
+followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
 volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
 
 The description says what is odd about one:
@@ -306,6 +307,7 @@ The description says what is odd about one:
 | It says | What it means |
 |---|---|
 | `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
+| `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,

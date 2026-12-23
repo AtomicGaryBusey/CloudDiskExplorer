@@ -152,3 +152,136 @@ def test_hostile_tables_raise_nothing_and_lose_no_volume():
         for e in parttable.read(image)["entries"]:
             if e["in"] == "MBR" and e["type"] not in ("0x00", "0xee") and not e["extended"] and e["size"]:
                 assert (e["start"], e["size"]) in have or str(e["start"]) in found[0][3]
+
+
+# --- BSD slices
+
+def _label(*parts, count: int | None = None) -> bytes:
+    """A 32-bit BSD disklabel; `parts`: (sectors, first sector, type)."""
+    raw = bytearray(148)
+    struct.pack_into("<I", raw, 0, 0x82564557)
+    struct.pack_into("<I", raw, 132, 0x82564557)
+    struct.pack_into("<H", raw, 138, len(parts) if count is None else count)
+    raw += b"".join(struct.pack("<IIIBBH", size, first, 0, kind, 0, 0) for size, first, kind in parts)
+    total = 0
+    for word, in struct.iter_unpack("<H", raw):
+        total ^= word
+    struct.pack_into("<H", raw, 136, total)
+    return bytes(raw)
+
+
+def _slice(label: bytes, sectors: dict | None = None) -> list[tuple]:
+    return _volumes(_image({0: _record(P, (0xA5, 2048, 4096)), 2049: label, **(sectors or {})}))
+
+
+@pytest.mark.parametrize("parts,why", [
+    ([(1024, 16, 7), (512, 1040, 1), (4096, 0, 0), (2000, 1600, 7)],                # newer FreeBSD
+     "counted from the slice's start: partition c starts at 0 and fits the slice"),
+    ([(1024, 2064, 7), (512, 3088, 1), (4096, 2048, 0), (2000, 3648, 7)],           # older FreeBSD
+     "counted from the disk's start: partition c starts where the slice does"),
+    ([(1024, 2064, 7), (512, 3088, 1), (8192, 0, 0), (2000, 3648, 7)],              # OpenBSD: c is the disk
+     "counted from the disk's start: partition c is larger than the slice")])
+def test_a_bsd_slices_partitions_are_where_they_are_on_the_disk(parts, why):
+    """They were listed as if the slice began at the disk's first byte, and the slice itself was not listed."""
+    found = _slice(_label(*parts))
+    assert [v[:3] for v in found] == [("0", 64, 64), ("1", 2064, 1024), ("2", 3088, 512), ("3", 3648, 2000),
+                                      ("4", 2048, 4096)]
+    assert found[1][3] == "type=BSD 7 (4.2BSD) (partition a of the BSD slice at byte 1048576)"
+    assert found[4][3] == f"type=0xa5 (MBR: FreeBSD) (holds a BSD disklabel: partitions a, b, d, {why})"
+
+
+# fdisk (util-linux 2.39) wrote this one in a slice of 100,000 sectors at 2048: a and b, c the slice, d the whole disk,
+# and e, whose type was left "unused"
+FDISK = bytes.fromhex(
+    "57455682060000000000000000000000000000000000000000000000000000000000000000000000000200003f000000ff00000008000000"
+    "c13e000008f601000000000000000000100e0100000000000000000000000000200000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000057455682dd7b050000200000002000000150000010080000000000000700000001280000"
+    "307500000000000001000000a086010000080000000000000000000008f601000000000000000000000000000128000060ea000000000000"
+    "00000000")
+
+
+def test_the_label_fdisk_writes_is_read_as_fdisk_lists_it():
+    found = _volumes(_image({0: _record((0xA5, 2048, 100000)), 2049: FDISK}, 128520 * 512))
+    assert [v[1:3] for v in found] == [(2064, 20481), (30000, 10241), (2048, 100000), (60000, 10241)]
+    assert found[2][3].endswith("partitions a, b, e, counted from the disk's start: partition c starts where the slice "
+                                "does)")                                    # and its checksum is right
+
+
+def test_netbsds_partition_d_is_the_whole_disk_and_no_volume():
+    found = _slice(_label((1024, 2064, 7), (512, 3088, 1), (0, 0, 0), (8192, 0, 0)))
+    assert [v[1] for v in found] == [64, 2064, 3088, 2048]
+    assert "partitions a, b, counted from the disk's start: partition d is larger than the slice" in found[3][3]
+
+
+def test_a_file_system_tells_where_a_label_counts_from_when_partition_c_does_not():
+    silent = _label((1024, 2064, 7), (512, 3088, 1))
+    found = _slice(silent, _ext4(2064))
+    assert found[1][1] == 2064 and "disk's start: only so does a known file system start where one is" in found[3][3]
+    found = _slice(silent, _ext4(4112))
+    assert found[1][1] == 4112 and "slice's start: only so does a known file system start where one is" in found[3][3]
+    found = _slice(silent, _ext4(2064) | _ext4(4112))
+    assert "both ways of counting fit: counted from the disk's start, at:1056768" in found[3][3]
+    found = _slice(silent)
+    assert found[1][1] == 4112
+    assert "confirms it (from the disk's start: at:1056768, at:1581056)" in found[3][3]
+
+
+def test_a_file_system_where_partition_c_does_not_put_one_is_said():
+    """The label is the disk's to write: what it says is followed, and what speaks against it is told."""
+    found = _slice(_label((1024, 2064, 7), (512, 3088, 1), (4096, 0, 0)), _ext4(2064))
+    assert found[1][1] == 4112
+    assert "; a known file system is where the other way puts one: counted from the disk's start, at:1056768" in \
+        found[3][3]
+
+
+def test_a_labels_odd_partitions_are_listed_or_named():
+    found = _slice(_label((10, 2064, 7), (20, 3000, 0), (4096, 2048, 0), (30, 100, 7)))
+    assert [v[1:3] for v in found] == [(64, 64), (2064, 10), (2048, 4096), (3000, 20), (100, 30)]
+    assert found[3][3].endswith("partition b of the BSD slice at byte 1048576, whose type marks it unused)")
+    found = _slice(_label((10, 5064, 7), (5, 10, 7), (4096, 5000, 0)))         # b would start before the disk does
+    assert "partition b starts 1506304 bytes before the disk does" in found[-1][3]
+
+
+def test_a_label_that_claims_too_many_partitions_or_has_a_wrong_checksum_is_said():
+    found = _slice(_label((10, 16, 7), (0, 0, 0), (4096, 0, 0), count=65535))
+    assert "it says it has 65535 partitions: the first 64 are read" in found[-1][3]
+    raw = bytearray(_label((10, 16, 7), (0, 0, 0), (4096, 0, 0)))
+    raw[20] ^= 1
+    assert "its checksum does not match" in _slice(bytes(raw))[-1][3]
+
+
+def test_dragonflys_64_bit_label_counts_bytes_from_the_slice():
+    raw = bytearray(200)
+    struct.pack_into("<IIII", raw, 0, 0xC4464C59, 0, 0, 2)
+    raw += struct.pack("<QQB47x", 8192, 65536, 22) + struct.pack("<QQB47x", 81920, 4096, 1)
+    found = _volumes(_image({0: _record(P, (0x6C, 2048, 4096)), 2049: bytes(raw)}))
+    assert [v[1:3] for v in found] == [(64, 64), (2064, 128), (2208, 8), (2048, 4096)]
+    assert "BSD 22 (HAMMER)" in found[1][3]
+
+
+def test_check_disk_looks_between_a_slices_partitions():
+    image = _image({0: _record(P, (0xA5, 2048, 4096)), 2049: _label((1024, 16, 7), (0, 0, 0), (4096, 0, 0)),
+                    5000: b"hidden" * 85 + b"!!"})
+    assert (5000 * 512, 5001 * 512) in [(r.start, r.end) for r in diskcheck.survey(image)["unexplained"]]
+
+
+def test_auto_takes_a_slices_partition_not_the_slice_around_it():
+    """Partition a often starts where the slice does, so the same file system is seen at both, the slice the larger."""
+    ext4 = gzip.open(FIXTURES / "linux-ext4.img.gz").read()
+    count = len(ext4) // 512
+    image = _image({0: _record(P, (0xA5, 2048, count + 99)), 2048: ext4,
+                    2049: _label((count, 0, 17), (0, 0, 0), (count + 99, 0, 0))}, (2048 + count + 99) * 512)
+    assert [(v.label, v.offset // 512, v.aside, v.fs_type) for v in disk.volumes(image)] == [
+        ("0", 64, False, None), ("1", 2048, False, "ext"), ("2", 2048, True, "ext")]
+    assert disk.get_volume(image, "auto").label == "1"
+
+
+def test_a_gpts_bsd_partition_is_listed_with_its_label_and_without():
+    """Without one, dissect.volume gave the whole GPT up: the disk was listed as one volume."""
+    entries = [(LINUX, 40, 100, "a"), (FREEBSD, 2048, 6143, "bsd"), (LINUX, 7000, 7100, "z")]
+    found = _volumes(_gpt(entries, {2049: _label((1024, 16, 7), (512, 1040, 1), (4096, 0, 0))}))
+    assert [v[1:3] for v in found] == [(40, 61), (2064, 1024), (3088, 512), (7000, 101), (2048, 4096)]
+    found = _volumes(_gpt(entries))
+    assert [v[1:3] for v in found] == [(0, SECTORS), (40, 61), (2048, 4096), (7000, 101)]
+    assert "partition table not readable: Invalid BSD disklabel magic" in found[0][3]
+    assert found[2][3] == f"type={FREEBSD} bsd (no BSD disklabel in its second sector)"

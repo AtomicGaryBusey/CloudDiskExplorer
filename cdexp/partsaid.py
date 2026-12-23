@@ -15,13 +15,16 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+from uuid import UUID
 
-from . import parttable
-from .bounded import Capped
+from . import disklabel, gptcheck, parttable
+from .bounded import Capped, Distinct
 
 SECTOR = 512
 MAX_ADDED = 128             # volumes added to a list; what is past them is counted
 MAX_NOTES = 8
+MAX_SLICES = 64             # BSD slices whose disklabel is read
+MAX_SEEK = (1 << 63) - 1
 PROTECTIVE = 0xEE
 
 
@@ -55,7 +58,7 @@ def complete(disk, partitions: list, copies, sector: int, usable: int, first: in
     parts = _given(partitions)
     notes = Capped(MAX_NOTES)
     try:
-        added = _read(disk, parts, copies, sector, usable, notes)
+        added = _read(disk, partitions, parts, copies, sector, usable, notes)
     except Exception as exc:                    # the list as it was, and why there is no more to say
         parts = _given(partitions)
         return _done(parts, [f"the rest of the partition table was not looked at: {type(exc).__name__}"])
@@ -71,16 +74,20 @@ def _done(parts: list, notes: list[str]) -> Rest:
     return Rest(parts, notes)
 
 
-def _read(disk, parts, copies, sector, usable, notes) -> list:
+def _read(disk, partitions, parts, copies, sector, usable, notes) -> list:
     """The partitions to add; what is odd about those in `parts` is noted on them."""
     if copies is None:
         return []
     disk.seek(0)
     head = disk.read(SECTOR)
     table = copies.backup or copies.primary
-    if table is not None and copies.sector0 != "mbr" or head[510:512] != b"\x55\xaa" or _boot_sector(head):
-        return []
-    return _mbr(disk, head, parts, sector, usable, notes)
+    if table is not None and (copies.sector0 == "protective" or (copies.sector0 is None and parts)):
+        wanted = _gpt(disk, table, parts)
+    elif head[510:512] == b"\x55\xaa" and not _boot_sector(head):
+        wanted = _mbr(disk, head, parts, sector, usable, notes)
+    else:
+        wanted = []
+    return _slices(disk, partitions, parts, wanted, sector, usable)
 
 
 def _boot_sector(head: bytes) -> bool:
@@ -89,6 +96,29 @@ def _boot_sector(head: bytes) -> bool:
 
     return any(mark in head[3:11] for mark in _VBR_MARKS) or head[18:38] == b"Hit Esc for .altboot" \
         or head[168:174] == b"\r\nQNX "
+
+
+def _gpt(disk, table, parts: list) -> list:
+    """What of a GPT is not in `parts`: every partition, where the table was given up; a BSD slice."""
+    from .disk import _from_gpt
+
+    wanted = [] if parts else [_part(p.offset, p.size, p.type, p.name) for p in _from_gpt(disk, table)]
+    used = [p for p in reversed(parts or wanted) if isinstance(p.type, UUID)]       # the next one last
+    for at in range(0, len(table.entries), table.entry_size or 1):
+        raw = table.entries[at:at + 128]
+        begin, last = struct.unpack_from("<QQ", raw, 32)
+        if gptcheck.used(raw):
+            offset, kind = begin * table.sector, UUID(bytes_le=raw[:16])
+            if used and (used[-1].offset, used[-1].type) == (offset, kind):
+                part = used.pop()
+            else:                               # a BSD slice, whose own partitions are listed in its place
+                part = _part(offset, max(0, last - begin + 1) * table.sector, kind, _name(raw))
+                wanted.append(part)
+    return wanted
+
+
+def _name(raw: bytes) -> str:
+    return raw[56:128].decode("utf-16-le", "ignore").split("\0")[0].strip("\uffff")
 
 
 def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped) -> list:
@@ -134,6 +164,75 @@ def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped
     for part in left:                           # dissect.volume counts a second extended partition from the first
         part.notes.append("no entry of the table gives this place: read from what is not an extended boot record")
     return wanted
+
+
+def _slices(disk, partitions, parts, wanted, sector, usable) -> list:
+    """`wanted` with each BSD slice's own partitions after it; those in `parts` already, where dissect.volume read the
+    disklabel, are put where they are on the disk."""
+    from dissect.volume.disk.schemes.bsd import BSD, FS_NAMES
+    from dissect.volume.disk.partition import RangeStream
+
+    def known(at: int) -> str | None:
+        return known_at(disk, at, usable)
+
+    def named(letter: str, kind: int, start: int) -> tuple[str, str]:
+        return f"BSD {kind} ({FS_NAMES.get(kind, 'a type with no usual meaning here')})", \
+            f"partition {letter} of the BSD slice at byte {start}"
+
+    listed: dict[int, set] = {}                 # a slice's start: the numbers of its partitions listed already
+    told: dict[int, tuple] = {}
+    looked = Distinct(MAX_SLICES)
+
+    def label_at(start: int, size: int) -> tuple:
+        if not looked.add(start):
+            return None, start, f"not looked into: one of more than {MAX_SLICES} BSD slices"
+        if start not in told:
+            label = disklabel.read_bsd(disk, start + sector, sector) if start <= MAX_SEEK - sector else None
+            told[start] = (label, *disklabel.shift(label, start, size, known)) if label else \
+                (None, start, "no BSD disklabel in its second sector")
+        return told[start]
+
+    for given, part in zip(partitions, parts):
+        if part.inner:
+            fh = given.disk.fh
+            start, size = (fh.offset, fh.size) if isinstance(fh, RangeStream) else (0, usable)
+            label, way, _ = label_at(start, size)
+            raw = given.raw
+            written = raw.p_offset * sector if hasattr(raw, "p_offset") else raw.p_boffset
+            part.offset = way + written if label else start + given.offset
+            letter = chr(96 + given.number) if given.number <= 26 else str(given.number)
+            part.type, note = named(letter, given.type, start)
+            part.notes.append(note)
+            listed.setdefault(start, set()).add(given.number - 1)
+    out = []
+    for part, new in [(p, False) for p in parts if p.type in BSD.TYPES] + [(p, True) for p in wanted]:
+        if new:
+            out.append(part)
+        if part.type not in BSD.TYPES or not part.size:
+            continue
+        label, way, how = label_at(part.offset, part.size)
+        if label is None:
+            part.notes.append(how)
+            continue
+        held, lost = [], []
+        for p in label.parts:
+            if p.number == disklabel.RAW or not p.size or p.number in listed.get(part.offset, ()):
+                if p.number in listed.get(part.offset, ()):
+                    held.append(p.letter)
+                continue
+            if not p.kind and p.number == disklabel.WHOLE and p.size >= part.size:
+                continue                        # NetBSD's d: the whole disk, which is no partition
+            if p.start + way < 0:
+                lost.append(f"partition {p.letter} starts {-(p.start + way)} bytes before the disk does")
+                continue
+            kind, note = named(p.letter, p.kind, part.offset)
+            out.append(_part(p.start + way, p.size, kind, None, note + ("" if p.kind else ", whose type marks it "
+                                                                         "unused"), aside=not p.kind))
+            held.append(p.letter)
+        part.notes.append("; ".join([f"holds a BSD disklabel: partitions {', '.join(held)}, " + how if held else
+                                     "holds a BSD disklabel that lists no partitions", *label.problems, *lost]))
+        part.aside = bool(held)                 # what lies between its partitions is in none
+    return out
 
 
 # (offset, bytes) of what marks a known file system or container

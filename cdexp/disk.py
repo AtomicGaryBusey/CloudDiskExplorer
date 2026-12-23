@@ -1575,6 +1575,8 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             kind = known.get(v.label)
             return kind and (not kind.endswith(":locked") or v.label in keys)
         candidates = [v for v in vols if usable(v)] or [v for v in vols if known.get(v.label)]
+        # an entry marked unused, or a BSD slice around its partitions, only where nothing else is there
+        candidates = [v for v in candidates if not v.aside or v is vols[0]] or candidates
         if not candidates:
             failed = FAILED_REQUESTS.count - failed_before
             if failed:
