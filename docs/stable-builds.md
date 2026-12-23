@@ -145,7 +145,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261223b: e5db1399 (named 2026-12-23, tag object `TAGOBJ`)
+### stable-20261223b: e5db1399 (named 2026-12-23, tag object `a2431845`)
 
 The twenty-fifth named build, the second of its day, named on my own judgment under the owner's standing word of
 2026-12-19: every build since 2026-10-23 can list `sqlite` rows under the wrong table. 42 commits after
