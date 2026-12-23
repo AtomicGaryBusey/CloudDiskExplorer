@@ -3723,7 +3723,8 @@ cdexp explorer [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 
 With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
 folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
-recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, under
+recent), `value`, `text`, `target`, `key_written`, `opened`, `note`, and for `RecentDocs` `used_estimate`,
+`used_not_before`, `used_not_after`, `used_basis`. The lists, under
 `Software\Microsoft\Windows\CurrentVersion\Explorer` unless named:
 
 - `WordWheelQuery`: what was typed in Explorer's search box (Windows 7 and later).
@@ -3746,7 +3747,26 @@ recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, 
   2007 kept the path alone, with no time. `opened` is empty for the other lists.
 
 Each list is ordered by its `MRUListEx` or `MRUList` value. `key_written` is the key's last-written time (UTC): for
-a list, when its position 0 entry was added or moved to the front; the other positions are not dated. On the Data
+a list, when its position 0 entry was added or moved to the front; the registry keeps no time for the other positions.
+
+For `RecentDocs`, cdexp works out when each entry was last used, as an estimate and bounds, never as a recorded time
+(UTC). `used_basis` says how:
+
+- An entry at position 0 has its key's last write. Windows puts a document in two lists, the one of everything and its
+  extension's (a folder in `Folder`), so an extension's list also dates its first entry further down the list of
+  everything.
+- The list of everything is in the order of last use, so an entry lies between the dated ones on each side of it:
+  `used_not_after` and `used_not_before`. The first holds whatever wrote the key; the second is likely only, as
+  removing an entry writes a key too. Where the times do not follow the order, there is no lower bound and `note` says so.
+- Another entry has the last modification of the shortcut it names in the user's `Recent` folder, which Windows writes
+  again at each use, where that lies within the bounds. A shortcut outside them was written for something else, and
+  `note` says so. Only NTFS volumes' shortcuts are used, as FAT keeps local times.
+
+An entry with none of these has its bounds alone. On four Windows XP, 7 and 10 images, 112 of 113 entries have an
+estimate; where a list and a shortcut both date an entry, they agree within 11 milliseconds. A clock that was wrong
+moves them all (`clock-changes`).
+
+On the Data
 Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`
 holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.
 

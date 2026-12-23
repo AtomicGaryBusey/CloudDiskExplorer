@@ -169,3 +169,99 @@ def test_windows_xps_last_visited_folder_is_a_string():
     rows = [r for r in explorermru.entries(hive) if r["list"] == "LastVisitedMRU"]
     assert [(r["text"], r["target"]) for r in rows] == [("notepad.exe", rows[0]["target"]), ("Explorer.EXE", folder)]
     assert rows[0]["target"].endswith("secret") and "UNKNOWN" not in rows[0]["target"]
+
+
+T0 = 130_716_000_000_000_000                # 2015-03-23, as a FILETIME
+
+
+def _docs_hive(lists: dict) -> bytes:
+    """An NTUSER.DAT whose RecentDocs lists ("" the one of everything) hold these: {list: (seconds after T0 its key was
+    written, [names, the most recent first])}; each name's shortcut is NAME.lnk."""
+    root = hw.Key("NTUSER")
+    docs = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RecentDocs")
+    for name, (written, entries) in lists.items():
+        key = docs.key(name) if name else docs
+        key.written = T0 + written * 10_000_000
+        key.value("MRUListEx", hw.REG_BINARY, _mru(*range(len(entries))))
+        for slot, entry in enumerate(entries):
+            link = file_item("X.LNK", f"{entry}.lnk", folder=False) + b"\0\0"
+            key.value(str(slot), hw.REG_BINARY, entry.encode("utf-16-le") + b"\0\0" + link)
+    return hw.hive(root)
+
+
+def _dated(lists: dict, shortcuts: dict | None = None) -> dict:
+    """{(list, position): (estimate, not before, not after, basis, note)}, the times in seconds after T0."""
+    hive, _ = registry.open_hive(_docs_hive(lists))
+    start = (T0 - 116_444_736_000_000_000) * 100
+    after = {f"{name}.lnk": start + int(s * 1e9) for name, s in (shortcuts or {}).items()}
+    seconds = lambda ns: None if ns is None else (ns - start) / 1e9
+    return {(r["key"].rsplit("\\", 1)[-1] if r["key"] != explorermru.RECENT_DOCS else "", r["position"]):
+            (seconds(r["used_estimate"]), seconds(r["used_not_before"]), seconds(r["used_not_after"]), r["used_basis"],
+             r["note"]) for r in explorermru.entries(hive, after.get)}
+
+
+LISTS = {"": (1000, ["a.txt", "b.jpg", "C.txt", "d.jpg", "e.zip"]), ".txt": (1000, ["a.txt", "C.txt"]),
+         ".jpg": (600, ["b.jpg", "d.jpg"]), ".zip": (100, ["e.zip"])}
+
+
+def test_recent_docs_are_dated_by_the_lists_they_are_first_in_and_bounded_between():
+    """The MCP server's round r1224: only position 0 had a time. An extension's list dates its first entry, wherever
+    that is in the list of everything, and the entries between two dated ones were used between them."""
+    found = _dated(LISTS)
+    assert found["", 0][:3] == (1000, 600, 1000) and found["", 0][3].startswith("the key's last write")
+    assert found["", 1][:3] == (600, 100, 600) and found["", 1][3].startswith("the .jpg list's last write")
+    assert found["", 4][:3] == (100, None, 100)
+    for where in (("", 2), ("", 3), (".txt", 1), (".jpg", 1)):      # nothing dates them: bounds, no estimate
+        assert found[where][:3] == (None, 100, 600) and found[where][3].startswith("bounds only"), where
+    hive, _ = registry.open_hive(ntuser())                           # another list's rows are left as they were
+    assert all(r["used_estimate"] is None and r["used_basis"] is None for r in explorermru.entries(hive)
+               if r["list"] != "RecentDocs")
+
+
+def test_a_shortcut_dates_an_entry_only_within_its_bounds():
+    found = _dated(LISTS, {"C.txt": 400, "d.jpg": 5000, "b.jpg": 599})
+    assert found["", 2][0] == found[".txt", 1][0] == 400 and "shortcut" in found["", 2][3]
+    assert found["", 3][0] is None and "outside the bounds" in found["", 3][4]      # written since, for something else
+    assert found["", 1][0] == 600                                                   # a list's own time comes first
+    # A name listed twice (Windows 10's "Z:\\"): the shortcut and the list date the later use, never the earlier
+    twice = {"": (900, ["z", "y.txt", "z"]), "Folder": (900, ["z"])}
+    found = _dated(twice, {"z": 890})
+    assert found["", 0][0] == 900 and found["", 2][0] is None and found["", 2][2] == 900
+    assert found["", 2][3].startswith("bounds only") and found["", 2][4] is None
+    # The list of everything written a little after the first entry's own (Windows XP, a share used): the earlier
+    found = _dated({"": (900, ["share"]), "Folder": (899, ["share"])})
+    assert found["", 0][0] == 899 and found["", 0][3].startswith("the Folder list's last write")
+
+
+def test_lists_written_out_of_order_give_no_lower_bound():
+    """A key written since for another reason (an entry removed): its time is no longer its first entry's use."""
+    found = _dated({"": (1000, ["a.txt", "b.jpg", "c.zip"]), ".jpg": (300, ["b.jpg"]), ".zip": (800, ["c.zip"])})
+    assert found["", 1][:3] == (300, None, 300) and "do not follow the entries' order" in found["", 1][4]
+    assert found["", 2][0] is None and found["", 2][2] == 300          # used before b.jpg, whatever .zip's key says
+    assert found[".zip", 0][0] is None and found[".zip", 0][2] == 300
+
+
+def test_the_command_finds_the_shortcuts_beside_each_hive(tmp_path, monkeypatch):
+    data = _docs_hive(LISTS)
+    start = (T0 - 116_444_736_000_000_000) * 100
+    recent = "/Users/u/AppData/Roaming/Microsoft/Windows/Recent"
+    parts = recent.split("/")[1:]
+    rows = [("/", None, "", "dir", 0, 5, 0)] + [("/" + "/".join(parts[:n + 1]), "/" + "/".join(parts[:n]), part, "dir",
+                                                0, 10 + n, 0) for n, part in enumerate(parts)]
+    rows += [("/Users/u/NTUSER.DAT", "/Users/u", "NTUSER.DAT", "file", len(data), 50, 0),
+             (f"{recent}/C.TXT.lnk", recent, "C.TXT.lnk", "file", 9, 51, 0),
+             (f"{recent}/d.jpg.lnk", recent, "d.jpg.lnk", "file", 9, 52, 1)]          # deleted: not Windows' own now
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    ix.db.execute("UPDATE entries SET mtime = ? WHERE ref IN (51, 52)", (start + 400 * 10**9,))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([data]))
+    for fs_type, estimates in (("ntfs", 8), ("fat", 6)):          # FAT's times are local: not used
+        session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                        volume=types.SimpleNamespace(fs_type=fs_type, label="0"))
+        result = ops.run_explorer(session, types.SimpleNamespace(path=None), lambda m: None)
+        found = list(result.rows)
+        assert result.summary["recent_docs"] == {"entries": 10, "estimated": estimates, "bounds_only": 10 - estimates}
+        assert any("RecentDocs keeps no time" in n and ("local time" in n) == (fs_type == "fat") for n in result.notes)
+    assert found[0]["used_estimate"].endswith("Z")

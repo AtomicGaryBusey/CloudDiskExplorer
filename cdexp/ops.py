@@ -870,7 +870,7 @@ STICKY_FILES = re.compile(r"(?i)^/(?:users|documents and settings)/[^/]+/(?:appd
 
 
 EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "opened",
-                    "note"]
+                    "note", "used_estimate", "used_not_before", "used_not_after", "used_basis"]
 
 
 # -- owner -----------------------------------------------------------------------------------------------

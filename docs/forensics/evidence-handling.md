@@ -154,6 +154,7 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `owner` | `mft_record`, `mft_record_is` | the offset in `$MFT` divided by the record size |
 | `tasks` | `hidden`, `xml_changed`, `stored` | no SD value; the stored hash compared (checked on Windows 11 only); DynamicInfo's first time |
 | `explorer`, `shellbags` | `key_written` read as the date of position 0 | the key's last write, which any of its values can cause |
+| `explorer` (`RecentDocs`) | `used_estimate`, `used_not_before`, `used_not_after` | the last writes of the lists an entry is first in, the lists' order, and the last modification of the shortcut it names; `used_basis` says which |
 | `jumplists` | `application` | a table of known AppIDs |
 | `check-disk` | region kinds | the shape of the sectors: "most likely" where the shape alone decides it |
 | analyses that type files | `file_type`, `type_mismatch` | the file's signature compared with its extension |
