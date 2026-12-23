@@ -185,3 +185,35 @@ def test_a_vdi_whose_map_or_data_is_not_at_a_whole_sector_is_refused():
         image[field] ^= 0x40
         with pytest.raises(vdi.VdiError, match="not both at a whole sector"):
             vdi.VdiDisk(io.BytesIO(bytes(image)))
+
+
+# -- DMG ----------------------------------------------------------------------------------------------------------
+
+def _dmg_with(edit) -> io.BytesIO:
+    """A raw-chunk DMG (test_secreview_containers._dmg) whose chunk table `edit` changes."""
+    data = _dmg(udif.RAW, 1).getvalue()
+    plist = plistlib.loads(data[512:-512])
+    entry = plist["resource-fork"]["blkx"][0]
+    entry["Data"] = edit(bytearray(entry["Data"]))
+    plist["resource-fork"]["blkx"].append({"Name": "y", "Data": bytes(_table(5))})
+    xml, koly = plistlib.dumps(plist), bytearray(data[-512:])
+    struct.pack_into(">Q", koly, 0xE0, len(xml))
+    return io.BytesIO(data[:512] + xml + bytes(koly))
+
+
+def _table(first) -> bytearray:
+    table = bytearray(0xCC + 40)
+    table[:4] = b"mish"
+    struct.pack_into(">QQQ", table, 8, first, 1, 0)
+    struct.pack_into(">I", table, 0xC8, 1)
+    struct.pack_into(">IIQQQQ", table, 0xCC, udif.RAW, 0, 0, 1, 0, 512)
+    return table
+
+
+def test_a_dmg_with_a_damaged_chunk_table_is_refused():
+    """A table without its magic was skipped, and its partition read as zeros."""
+    assert udif.UdifDisk(_dmg_with(bytes)).read(512) == b"A" * 512
+    with pytest.raises(udif.UdifError, match="chunk table 1 .* is damaged"):
+        udif.UdifDisk(_dmg_with(lambda table: b"mosh" + bytes(table[4:])))
+    with pytest.raises(udif.UdifError, match="chunk table 1 .* is damaged"):
+        udif.UdifDisk(_dmg_with(lambda table: bytes(table[:-8])))

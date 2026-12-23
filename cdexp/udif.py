@@ -290,14 +290,16 @@ class UdifDisk(io.RawIOBase):
             raise UdifError(f"unreadable property list: {exc}") from None
         chunks: list[Chunk] = []
         self.partitions = []
-        for entry in plist.get("resource-fork", {}).get("blkx", []):
+        for number, entry in enumerate(plist.get("resource-fork", {}).get("blkx", []), 1):
             mish = entry.get("Data", b"")
             if isinstance(mish, str):
                 mish = base64.b64decode(mish)
-            if mish[:4] != b"mish":
-                continue
+            count = struct.unpack_from(">I", mish, 0xC8)[0] if len(mish) >= 0xCC else 0
+            if mish[:4] != b"mish" or len(mish) < 0xCC + 40 * count:
+                # skipped, its part of the disk read as zeros
+                raise UdifError(f"chunk table {number} ({entry.get('Name') or 'no name'}) is damaged: {len(mish)} "
+                                f"bytes, starting {bytes(mish[:4])!r}, for {count} chunks")
             first, _count, data_offset = struct.unpack_from(">QQQ", mish, 8)
-            count, = struct.unpack_from(">I", mish, 0xC8)
             self.partitions.append(entry.get("Name") or entry.get("CFName") or "")
             for n in range(count):
                 kind, _comment, sector, sectors, offset, length = struct.unpack_from(">IIQQQQ", mish, 0xCC + 40 * n)
