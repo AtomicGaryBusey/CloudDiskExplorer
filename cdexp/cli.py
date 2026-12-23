@@ -22,8 +22,9 @@ from pathlib import Path
 from . import bounded
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
-from .disk import (UnlockError, describe_swap, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
-                   open_source, read_footer, resolve_key, unlock, volumes)
+from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
+                   find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
+                   resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import build_index, open_index
 
 APP_DIR = "clouddiskexplorer"
@@ -1294,8 +1295,11 @@ class Session:
             try:
                 try:
                     self.volume = get_volume(self.disk, args.volume, keys=self.keys)
-                except (UnlockError, KeyError) as exc:
-                    raise SystemExit(str(exc).strip("'\""))
+                except VolumeLocked as exc:         # at an offset: said as a listed volume's lock is, below
+                    raise SystemExit(f"volume {args.volume} is {exc.encryption}-encrypted; unlock it first with "
+                                     f"`cdexp unlock {args.disk} -v {exc.label} ...`") from None
+                except (UnlockError, KeyError) as exc:      # (a pool's or volume's name in it is evidence)
+                    raise SystemExit(_printable(str(exc).strip("'\"")))
                 if self.volume.encryption and not self.volume.unlocked:
                     raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
                                      f"unlock it first with `cdexp unlock {args.disk} -v {self.volume.label} ...`")
@@ -1343,7 +1347,8 @@ class Session:
                     return index
                 index.db.close()
             if not self.volume.fs_type:
-                raise SystemExit(f"volume {self.volume.label} has no recognized filesystem")
+                raise SystemExit(f"volume {self.volume.label} has no recognized filesystem"
+                                 + _printable(holds_note(self.volume)))
             log(f"building index for volume {self.volume.label} ({self.volume.fs_type}); this is a one-time cost")
             start = time.perf_counter()
             self._index = build_index(self.volume, self.disk, path, log=log)
@@ -2477,6 +2482,14 @@ def cmd_place(args):
         + (f" (VM {p['vm']})" if p.get("vm") else ""))
 
 
+def _place_at(text: str) -> str:
+    """`info -v`: a place on the disk, at:OFFSET[:SIZE]; its listed volumes are shown without being named."""
+    if not AT_LABEL.fullmatch(text):
+        raise argparse.ArgumentTypeError("info lists every volume of the partition table; -v adds a place it does not "
+                                         "list, at:OFFSET or at:OFFSET:SIZE, in bytes, decimal")
+    return text
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2509,6 +2522,11 @@ def cmd_info(args):
     _out("volumes:")
     keys = load_keys(args.disk)
     all_vols = volumes(disk)
+    for place in dict.fromkeys(getattr(args, "at", None) or ()):     # what the table does not list there
+        try:
+            all_vols += volumes_at(disk, place, detect=True)
+        except KeyError as exc:
+            raise SystemExit(exc.args[0]) from None
     detached = ...  # looked up at most once, only if needed
     for vol in all_vols:
         where = f"@{vol.offset}" if vol.offset is not None else ""
@@ -5679,15 +5697,18 @@ def cmd_unlock(args):
         shown = _describe(args.disk)   # never a SAS token
         raise SystemExit(f"{shown} is an encrypted Apple disk image; unlock it first with "
                          f"`cdexp unlock {shown} -v {IMAGE_LABEL}`")
+    args.volume = merged_data_label(args.volume) or args.volume     # a merged Mac volume opens with its Data volume's
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
     if vol is None and args.volume.startswith("at:"):     # an encrypted volume found at an offset (at:OFFSET[:SIZE])
-        from .disk import volume_at
-
         try:
-            vol = vols[args.volume] = volume_at(disk, args.volume)
+            found = volumes_for(disk, args.volume)
         except KeyError as exc:
             raise SystemExit(exc.args[0])
+        vols.update((v.label, v) for v in found)
+        vol = vols.get(args.volume)
+        if vol is None:
+            raise SystemExit(_printable(no_volume_at(args.volume, found)))
     if vol is None:
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(map(_printable, vols))}")
     if (vol.tree or "").startswith("archive:"):
@@ -5716,10 +5737,7 @@ def cmd_unlock(args):
         if header_ref:
             log(f"volume {args.volume} has no LUKS header of its own; using the detached header {header_ref}")
     if not vol.encryption:
-        from .disk import AT_UNLOCK_NOTE
-
-        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted"
-                         + (AT_UNLOCK_NOTE if args.volume.startswith("at:") else ""))
+        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted" + _printable(holds_note(vol)))
 
     # The recovery password or passphrase from a file, standard input or a hidden prompt too: on the command line
     # it is in the process list, which other users of the machine can read (the engineering review's D-310)
@@ -5756,15 +5774,8 @@ def cmd_unlock(args):
                 log(f"this snapshot has no ADE settings (a data disk added after encryption); "
                     f"trying the keys in vault {args.vault}")
         if key is None:
-            from .disk import volumes as list_volumes
-
             for secret, tags, candidate in vault_candidates(args.vault, vol.encryption):
-                if args.volume.startswith("at:"):
-                    from .disk import volume_at
-
-                    trial = volume_at(disk, args.volume)
-                else:
-                    trial = {v.label: v for v in list_volumes(disk, detect=False)}[args.volume]
+                trial = next(v for v in volumes_for(disk, args.volume) if v.label == args.volume)
                 trial.encryption = vol.encryption
                 try:
                     unlock(trial, resolve_key(list(vols.values()), {**candidate, **({"detached_header": header_ref} if header_ref else {})}))
@@ -7580,7 +7591,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("resource_id", help="/subscriptions/.../resourceGroups/.../providers/Microsoft.Compute/snapshots/NAME")
     p.set_defaults(func=_azure(cmd_place))
 
-    disk_command("info", cmd_info, "show disk layout, volumes and filesystems", volume=False)
+    p = disk_command("info", cmd_info, "show disk layout, volumes and filesystems", volume=False)
+    p.add_argument("-v", "--volume", dest="at", action="append", metavar="at:OFFSET[:SIZE]", type=_place_at,
+                   help="also list the file system at this byte offset, which the partition table does not list, with "
+                        "the volumes of an APFS container or ZFS pool there (repeatable)")
     disk_command("index", cmd_index, "(re)build the file index for a volume")
     disk_command("pageranges", cmd_pageranges, "list the ranges of the disk that were ever written", volume=False)
 

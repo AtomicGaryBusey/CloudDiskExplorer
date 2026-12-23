@@ -282,6 +282,7 @@ one.
 | `LABEL:md` | The Linux MD RAID1 array partition `LABEL` is a member of, read from that member alone. |
 | `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). |
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
+| `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
@@ -452,9 +453,19 @@ decimal without leading zeros (a partition at sector 63 is `at:32256`), so one p
 index. Every command that takes `-v` accepts it, including `@vssN` after it; the index is built on first use, as for
 any volume. Find the offset with [`read`](#read) (a boot sector, a superblock) or another tool.
 
+An APFS container or a ZFS pool at an offset holds volumes of its own, as one in a partition does:
+`cdexp info DISK -v at:OFFSET` lists them below the disk's, each with its label (`at:1048576:apfs1`,
+`at:1048576:zfs68`), its file system and whether it is locked, and that label is what `-v` takes. `at:OFFSET` alone is
+the container: a command that needs a file system names the volumes in it. One whose checksums fail or that cannot be
+listed says so, with the reason, and so does an APFS container longer than the room it has there.
+
 A label that does not fit the disk, or a place where no file system is recognized, is refused with the reason. An
-encrypted volume (BitLocker or LUKS) found this way is unlocked like a partition: `cdexp unlock DISK -v at:OFFSET`
-with its key (and the API's volume `unlock` route with `at:OFFSET` as the label); the key is saved under that label.
+encrypted volume found this way is unlocked like a partition's: `cdexp unlock DISK -v at:OFFSET` with a BitLocker or
+LUKS volume's key, and `cdexp unlock DISK -v at:OFFSET:apfsN` or `at:OFFSET:zfsID` with an APFS volume's password or
+a ZFS dataset's passphrase or key file (and the API's volume `unlock` route with the same label). The key is saved
+under that label and opens that volume only: not one at another offset, nor the same place given with a `SIZE`.
+Checked on an encrypted APFS container macOS made and two encrypted OpenZFS pools, written at offsets no partition
+table lists: every file identical, and each analysis the same as on the listed volume.
 
 #### Storage Spaces
 
@@ -1353,8 +1364,11 @@ source (a SAS file, an access grant, a reader VM and its token): `azure close NA
 Show the disk layout.
 
 ```
-cdexp info DISK
+cdexp info [-v at:OFFSET[:SIZE]] DISK
 ```
+
+`-v`/`--volume` adds a place the partition table does not list, with the volumes of an APFS container or a ZFS pool
+there (repeatable; see [A file system at an offset](#a-file-system-at-an-offset)).
 
 Example output (stdout):
 

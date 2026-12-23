@@ -36,6 +36,8 @@ class Volume:
     unlocked: bool = False
     tree: str | None = None          # optical images: which directory tree (optical.TREES)
     placed_at: int | None = None     # the partition's own offset, once unlocking has moved `offset` past a header
+    holds: list = field(default_factory=list, repr=False)   # an APFS container's or ZFS pool's own volumes, by label
+    trouble: str | None = None       # why a container's or pool's volumes are not listed
 
     @property
     def is_contiguous(self) -> bool:
@@ -773,21 +775,26 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     if detect:
         for vol in result:
-            vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
-            if vol.fs_type and getattr(vol, "ldm_container", False):
-                # Probed all the same: the type byte and the private header are the image's to write, so a file
-                # system is never hidden on them. Said instead: on a real dynamic disk, what begins here can be a
-                # whole simple volume or only the first part of a spanned, striped or RAID-5 one.
-                vol.description += (" (a file system found where the dynamic disk's partition begins: it may be a "
-                                    "whole simple volume, or only the first part of a spanned, striped or RAID-5 "
-                                    "one; the :ldm volumes are assembled from the disk's database)")
-            reason = getattr(vol.fh, "cdexp_unreadable", None)
-            if reason:
-                vol.description += f" (not readable yet: {reason})"
-            note = getattr(vol.fh, "cdexp_note", None)
-            if note:
-                vol.description += f" ({note})"
+            _detect_listed(vol)
     return result
+
+
+def _detect_listed(vol: Volume) -> None:
+    """Detect a listed volume's file system; what is said of it goes in its description."""
+    vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
+    if vol.fs_type and getattr(vol, "ldm_container", False):
+        # Probed all the same: the type byte and the private header are the image's to write, so a file
+        # system is never hidden on them. Said instead: on a real dynamic disk, what begins here can be a
+        # whole simple volume or only the first part of a spanned, striped or RAID-5 one.
+        vol.description += (" (a file system found where the dynamic disk's partition begins: it may be a "
+                            "whole simple volume, or only the first part of a spanned, striped or RAID-5 "
+                            "one; the :ldm volumes are assembled from the disk's database)")
+    reason = getattr(vol.fh, "cdexp_unreadable", None)
+    if reason:
+        vol.description += f" (not readable yet: {reason})"
+    note = getattr(vol.fh, "cdexp_note", None)
+    if note:
+        vol.description += f" ({note})"
 
 
 LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR's dynamic disk; GPT's LDM data
@@ -852,7 +859,8 @@ def _zfs_volumes(container: "Volume") -> list:
     try:
         found = pool_volumes(container.fh)
     except Exception as exc:                # listing must not stop the disk's other volumes being listed
-        container.description += f" (ZFS, its pool not listed: {exc})"
+        container.trouble = f"ZFS, its pool not listed: {exc}"
+        container.description += f" ({container.trouble})"
         return []
     finally:
         container.fh.seek(0)
@@ -860,6 +868,8 @@ def _zfs_volumes(container: "Volume") -> list:
         return []
     described, datasets = found
     container.description += f" ({described})"
+    if not datasets:
+        container.trouble = described
     out = []
     for obj, _name, description in datasets:
         vol = Volume(f"{container.label}:zfs{obj}", container.offset, container.size, description,
@@ -867,22 +877,31 @@ def _zfs_volumes(container: "Volume") -> list:
                      SubFile(container.fh.parent, container.fh.offset, container.size))
         vol.tree = f"zfs:{obj}"
         out.append(vol)
+    container.holds += [vol.label for vol in out]
     return out
 
 
 def _apfs_volumes(container: "Volume") -> list:
     """The volumes inside an APFS container partition, each its own Volume ("LABEL:apfsN")."""
-    from .apple import apfs_volumes, is_apfs_container
+    from .apple import apfs_declared_size, apfs_volumes, is_apfs_container
 
+    is_container = False
     try:
-        if not is_apfs_container(container.fh):
+        is_container = is_apfs_container(container.fh)
+        if not is_container:
             return []
+        declared = apfs_declared_size(container.fh)
         found = apfs_volumes(container.fh)
-    except Exception:
+    except Exception as exc:                # a damaged container is said, and the disk's other volumes still listed
+        if is_container:
+            container.trouble = f"APFS container, its volumes not listed: {exc or type(exc).__name__}"
+            container.description += f" ({container.trouble})"
         return []
     finally:
         container.fh.seek(0)
-    container.description += " (APFS container)"
+    short = f", {declared} bytes by its own superblock but only {container.size} here: what lies past them is not " \
+            f"read" if declared > container.size else ""
+    container.description += f" (APFS container{short})"
     out = []
     for index, name, why, encrypted, hint in found:
         description = f"APFS volume {name!r}" + (", encrypted (FileVault)" if encrypted else "") + \
@@ -908,6 +927,7 @@ def _apfs_volumes(container: "Volume") -> list:
                         else SubFile(container.fh.parent, container.fh.offset, container.size))
         merged.tree = f"apfsmac:{system}:{data}"
         out.append(merged)
+    container.holds += [vol.label for vol in out]
     return out
 
 
@@ -1015,12 +1035,31 @@ def detect_encryption(fh) -> str | None:
     return None
 
 
-AT_UNLOCK_NOTE = ("; a volume found at an offset (at:OFFSET) is unlocked as BitLocker or LUKS only: an encrypted "
-                  "APFS or ZFS volume there is not opened as one yet")
-
-
 class UnlockError(Exception):
     pass
+
+
+class VolumeLocked(KeyError):
+    """A volume at an offset that is encrypted, with no key saved that opens it. `label`: the volume whose key does."""
+
+    def __init__(self, vol: Volume):
+        self.label, self.encryption = merged_data_label(vol.label) or vol.label, vol.encryption
+        super().__init__(f"volume {vol.label} is {vol.encryption}-encrypted and locked: unlock it with "
+                         f"`cdexp unlock DISK -v {self.label}` and its key")
+
+
+MAX_HOLDS_SAID = 20     # of a container's volumes, how many a message names
+
+
+def holds_note(vol: Volume) -> str:
+    """What to say after "there is no file system on this volume": why what is there is not read, or the volumes of
+    the APFS container or ZFS pool it is, by the labels that open them. "" for nothing recognized."""
+    reason = vol.trouble or getattr(vol.fh, "cdexp_unreadable", None)
+    said = f": {reason}" if reason else ""
+    if vol.holds:
+        more = f" and {len(vol.holds) - MAX_HOLDS_SAID} more" if len(vol.holds) > MAX_HOLDS_SAID else ""
+        said += f"; it holds volumes of its own, each opened by its label: {', '.join(vol.holds[:MAX_HOLDS_SAID])}{more}"
+    return said
 
 
 # What a LUKS header on hostile evidence may ask for before any key is tried. cryptsetup writes LUKS2 headers of
@@ -1267,6 +1306,15 @@ def shadow_copies(fh) -> list:
 # an image's second file system): at:OFFSET, to the end of the disk, or at:OFFSET:SIZE, in bytes, decimal. One
 # spelling per place, so one place never gets two indexes.
 AT_LABEL = re.compile(r"at:(0|[1-9][0-9]{0,18})(?::([1-9][0-9]{0,18}))?")
+# A volume of the APFS container or ZFS pool there: that label, then what a partition's has after its number
+AT_INSIDE = re.compile(rf"({AT_LABEL.pattern}):(?:apfs[0-9]+(?:\+apfs[0-9]+)?|zfs[0-9]+)")
+
+
+def at_place(label: str) -> str | None:
+    """The at:OFFSET[:SIZE] part of a label at an offset (`at:65536` of `at:65536:apfs1@snap2`); None for others."""
+    base = re.split("@(?:vss|snap|txg)", label, maxsplit=1)[0]
+    inside = AT_INSIDE.fullmatch(base)
+    return inside[1] if inside else base if AT_LABEL.fullmatch(base) else None
 
 
 def volume_at(disk, label: str) -> Volume:
@@ -1284,6 +1332,28 @@ def volume_at(disk, label: str) -> Volume:
         raise KeyError(f"no volume {label}: the disk has {usable} bytes, so {what} does not fit")
     return Volume(label, offset, size, f"read at byte offset {offset}, not from the partition table",
                   SubFile(disk, offset, size))
+
+
+def volumes_at(disk, label: str, detect: bool = False) -> list[Volume]:
+    """The volume at the offset `label` names, then those of the APFS container or ZFS pool it is, listed and labelled
+    as a partition's are (at:OFFSET:apfsN, at:OFFSET:zfsID). KeyError when the place does not fit the disk."""
+    found = [volume_at(disk, at_place(label) or label)]
+    found += _apfs_volumes(found[0]) + _zfs_volumes(found[0])
+    if detect:
+        for vol in found:
+            _detect_listed(vol)
+    return found
+
+
+def volumes_for(disk, label: str) -> list[Volume]:
+    """The volumes `label` is looked for among, not yet detected: the disk's, or those at the offset it names."""
+    return volumes_at(disk, label) if label.startswith("at:") else volumes(disk, detect=False)
+
+
+def no_volume_at(label: str, found: list[Volume]) -> str:
+    """Why `label` names none of the volumes `found` at its offset."""
+    return f"no volume {label!r}: {found[0].label} is {found[0].description}" + \
+        (holds_note(found[0]) if found[0].holds else "")
 
 
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
@@ -1310,7 +1380,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         from .zfs.volume import ZfsError, ZfsFS
 
         base_label, _, number = label.partition("@txg")
-        base = next((v for v in volumes(disk, detect=False) if v.label == base_label), None)
+        base = next((v for v in volumes_for(disk, base_label) if v.label == base_label), None)
         if base is None or not (base.tree or "").startswith("zfs:") or not number.isdigit():
             raise KeyError(f"no volume {label!r}: earlier states are of ZFS datasets, as LABEL@txgN")
         saved = keys.get(base_label) or {}
@@ -1327,7 +1397,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         from .apple import AppleError, ApfsFS
 
         base_label, _, number = label.partition("@snap")
-        base = next((v for v in volumes(disk, detect=False) if v.label == base_label), None)
+        base = next((v for v in volumes_for(disk, base_label) if v.label == base_label), None)
         if base is None or not (base.tree or "").startswith("apfs:") or not number.isdigit():
             raise KeyError(f"no volume {label!r}: snapshots are of APFS volumes, as LABEL@snapN")
         # the saved key as the live volume reads it (disk.py's unlock): "passwords" first, so a volume unlocked by
@@ -1366,11 +1436,13 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 
     if label.startswith("at:"):
-        vol = volume_at(disk, label)
+        found = volumes_at(disk, label)
+        vol = next((v for v in found if v.label == label), None)
+        if vol is None:
+            raise KeyError(no_volume_at(label, found))
         kind = probe(vol)
         if kind and kind.endswith(":locked"):
-            raise KeyError(f"volume {label} is {vol.encryption}-encrypted and locked: unlock it with "
-                           f"`cdexp unlock DISK -v {label}` and its key")
+            raise VolumeLocked(vol)
         return vol
 
     if label == "auto":
