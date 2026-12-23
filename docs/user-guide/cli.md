@@ -599,6 +599,9 @@ cdexp info winsrv              # [0] udf ... [0:iso9660] iso9660 ...   (a Window
 cdexp ls ubuntu -v iso:joliet /
 ```
 
+A file that runs past the end of the image (a disc copied only in part) keeps the size its record states, is
+counted when the volume is indexed, and is refused when read.
+
 UDF covers File and Extended File Entries, small files stored inside their entry, fragmented and sparse
 files, deleted file identifiers (listed as deleted), the metadata partition of UDF 2.50+, and the
 virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs, and the sparable partitions of rewritable
@@ -647,7 +650,10 @@ segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) op
 
 **Extended attributes** on HFS+ and APFS (files, directories, symlinks and the root directory) are listed and read as
 streams, under the names macOS's `xattr` shows, the resource fork as `com.apple.ResourceFork` (on HFS+ it is a fork
-of its own; macOS lists it the same way). They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
+of its own; macOS lists it the same way), and HFS+'s Finder information (type and creator codes, the invisible flag, a
+label's colour), which its catalog holds, as `com.apple.FinderInfo` where any is set. An HFS+ attribute stored under
+one of these two names, which macOS never does, or a second one of any name, is listed beside the other as
+`NAME\attributes-file`, with a note when the volume is indexed. They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
 with `cat PATH:NAME`, a name with `:` in it included, and copied by `cp` as `NAME[STREAM]`:
 
 ```sh
@@ -1103,6 +1109,11 @@ FAT; the rest of the entry stays until the slot is reused. The index lists such 
 - **Contents.** The FAT chain is gone, so a deleted file is read as one contiguous run from its first cluster, and
   only while every cluster of that run is still free; a fragmented file read this way is wrong after its first
   fragment, which nothing on the volume can show. Files whose clusters are in use again are listed but not read.
+  Free clusters can also hold a later file's data, when that file was deleted too. Where another deleted entry names
+  some of the same clusters, `stat` says `clusters also claimed by` with its path, and `cat`, `cp` and `hashset` say
+  that the bytes may be another file's. Where the later file's own entry is gone, nothing on the volume can show it.
+  In 45 random volumes written by macOS, with many files written over deleted ones, 128 of 1,339 deleted files were
+  read wrong, and this marked 78 of those (and 189 of the 1,211 read right). exFAT entries are marked the same way.
 - **FAT32.** Windows clears the high 16 bits of the first cluster when it deletes a file (checked on Windows 11). On a
   volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart. When exactly
   one of them has its whole run free in the FAT and a first cluster that is not all zeros (zeros: never written, on
@@ -6485,6 +6496,7 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
   and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
 - Volumes with `meta_bg` (as resize2fs leaves a volume grown past its reserved descriptor blocks) are read with each metadata group's own descriptors, which dissect.extfs does not find (`cdexp/extfix.py`): every command, not only these.
+- Directories are read block by block by our own code (`cdexp/extfix.py`), with folders and files kept in their own inode (`inline_data`). A damaged block costs only what it held, and the folder is named among those not read whole.
 - An external journal (on another device: `mke2fs -O journal_dev`, the volume holding only its UUID) is read from the volume of the same disk named with `--journal-volume LABEL` (API `journal_volume`), on `ext-deleted` and `ext-journal`, after checking that its UUID is the one the file system names. Its jbd2 superblock is in the block after its own ext superblock, and its block numbers are the device's, as the kernel reads them. Without the option, a note says the journal is on another device and gives its UUID.
 
 `state` is `intact` when the commit block was found and no other transaction's block lies between the descriptor and

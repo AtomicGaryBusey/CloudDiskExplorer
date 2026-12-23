@@ -228,6 +228,8 @@ class Deleted:
                 return dostimestamp(value, tenth)
             except (ValueError, OverflowError):
                 return None
+        # When it was made, or last written where that is not kept: the same under each of a file's names (Claims)
+        self.made = (crt_date, crt_time, crt_tenth) if crt_date else ("written", wrt_date, wrt_time, size)
         # As dissect.fat gives a live entry's (index._time reads these the same way).
         self.ctime = stamp((crt_date << 16) | crt_time, crt_tenth) if crt_date and crt_time else datetime(1980, 1, 1)
         self.atime = stamp(acc_date << 16) if acc_date else datetime(1980, 1, 1)
@@ -270,6 +272,19 @@ class Deleted:
             found["cluster_from"] = self.cluster_from or ("unknown: its high 16 bits are 0, as Windows leaves them "
                                                           "when it deletes on FAT32")
         return found
+
+    def claim(self, claims: Claims, path: str, contents: str) -> None:
+        """Add the clusters this entry says were its own, where they are free now: a file's run as it is read, the
+        first cluster of one that is not read, or a folder's, where its "." entry still is."""
+        if not self.placed or self.cluster is None or not 2 <= self.cluster < data_clusters(self.fs):
+            return          # (not placed: its cluster number means nothing on this volume)
+        if self.is_directory():
+            if _dot_names(self.fs, self.cluster):
+                claims.add(self.cluster, 1, self.offset, ("folder",), path, mark=False)
+        elif contents == READABLE:
+            claims.add(self.cluster, -(-self._size // self.fs.cluster_size), self.offset, self.made, path)
+        elif contents == IN_USE and cluster_is_free(self.fs, self.cluster):
+            claims.add(self.cluster, 1, self.offset, self.made, path, mark=False)
 
     def extra(self) -> dict:
         return {"fat_short": self.short_name, "fat_deleted": self.recovery()}
@@ -324,6 +339,55 @@ def contents_state(fs, candidates: list[int], size: int) -> str:
         return OUTSIDE
     needed = -(-size // fs.cluster_size)
     return READABLE if run_is_free(fs, candidates[0], needed) else IN_USE
+
+
+class Claims:
+    """The clusters deleted entries say were theirs, to tell which two entries claim. Deleting a file frees its
+    clusters, the next file is written over them, and deleting that one frees them again: each then reads as
+    "contiguous and free", and only one can be right (of random volumes written by macOS, most of the files read
+    wrong with nothing to say so were such pairs, 2026-12-23). An entry is known by its own place on the volume (`ref`)
+    and counts once, however often the walk meets it. Used for FAT and exFAT."""
+
+    def __init__(self):
+        self.rows: dict = {}        # ref: (first cluster, one past the last, when made, whether to mark it, name)
+
+    def add(self, first: int, count: int, ref, made, name: str, mark: bool = True) -> None:
+        self.rows.setdefault(ref, (first, first + count, made, mark, name))
+
+    def shared(self):
+        """(ref, name of another entry that claims one of its clusters, whether the two may be one file) of each entry
+        to mark that has one. An entry with the same first cluster and time created may be this file under an earlier
+        name (renamed or moved, then deleted), or a copy that kept its time: named only where there is no other."""
+        rows = sorted(((first, end, (first, made), ref, name) for ref, (first, end, made, _, name) in self.rows.items()),
+                      key=lambda row: row[:2])
+        told = set()
+        for who, maybe_same in ((2, False), (3, True)):
+            for ref, name in _overlaps(rows, who):
+                if ref not in told and self.rows[ref][3]:
+                    told.add(ref)
+                    yield ref, name, maybe_same
+
+
+def _overlaps(rows: list[tuple], who: int):
+    """(ref, name of one) of each row (first, end, ..., ref, name), in order of their start, that overlaps a row whose
+    `who` column differs, in one pass each way."""
+    after = [None] * len(rows)          # the next row of another: of those that start later, the first
+    for i in range(len(rows) - 2, -1, -1):
+        after[i] = i + 1 if rows[i + 1][who] != rows[i][who] else after[i + 1]
+    furthest = second = None            # of those that start earlier: the one that ends last, and another's
+    for i, row in enumerate(rows):
+        first, end, me = row[0], row[1], row[who]
+        before = second if furthest is not None and furthest[who] == me else furthest
+        other = before if before is not None and before[1] > first else \
+            rows[after[i]] if after[i] is not None and rows[after[i]][0] < end else None
+        if other is not None:
+            yield row[3], other[4]
+        if furthest is None or end > furthest[1]:
+            if furthest is not None and furthest[who] != me:
+                second = furthest
+            furthest = row
+        elif me != furthest[who] and (second is None or end > second[1]):
+            second = row
 
 
 def scan(fs, data: bytes, offset_of, everything: bool = False, placed: bool = True):

@@ -14,6 +14,8 @@ import io
 import struct
 from typing import TYPE_CHECKING
 
+from .blob import RemoteError
+
 if TYPE_CHECKING:
     from typing import BinaryIO
 
@@ -31,6 +33,8 @@ def is_md(fh: BinaryIO) -> bool:
     try:
         fh.seek(0)
         return mdmod.find_super_block(fh)[0] is not None
+    except RemoteError:
+        raise                               # a failed request says nothing of what is there
     except (OSError, ValueError, struct.error, EOFError):
         return False
 

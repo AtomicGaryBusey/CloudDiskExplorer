@@ -48,6 +48,27 @@ def test_times_are_macos_times_to_the_nanosecond(indexed):
         assert abs(int(row["added"]) / 1e9 - mac["added"]) < 1e-5, path
 
 
+def test_times_before_1970(indexed, tmp_path):
+    """macOS writes a time before 1970 as a negative number (os.utime to 1969 on macOS 27 gave these bytes)."""
+    image, _, idx = indexed
+    was = int(idx.lookup("/t-touch")["mtime"]).to_bytes(8, "little")
+    early = -1_500_000_001
+    data = image.read_bytes()
+    assert was in data
+    edited = tmp_path / "early.dmg"
+    edited.write_bytes(data.replace(was, early.to_bytes(8, "little", signed=True)))
+    disk = cli.open_any(str(edited))
+    try:
+        volume = next(v for v in volumes(disk) if f"'{TIMES['volume']}'" in v.description)
+        built = index.build_index(volume, disk, tmp_path / "i.db", log=lambda *_: None)
+        built.db.row_factory = None
+        found = built.db.execute("SELECT mtime, typeof(mtime) FROM entries WHERE path = '/t-touch'").fetchone()
+        built.db.close()
+        assert found == (early, "integer")
+    finally:
+        disk.close()
+
+
 def test_date_added_keeps_the_real_time_when_times_are_forged(indexed):
     _, _, idx = indexed
     for path in TIMES["forged"]:
