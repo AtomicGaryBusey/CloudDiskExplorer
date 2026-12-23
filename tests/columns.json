@@ -42,7 +42,7 @@
  "ops.MAIL_DIFF_COLUMNS": ["change", "message_id", "matched_by", "subject", "from", "date", "in_a", "in_b", "detail"],
  "ops.MLOG_COLUMNS": ["lsn", "action", "path", "old_path", "file", "kind", "size", "created", "modified", "changed", "accessed", "opcodes", "in_checkpoint"],
  "ops.NONZERO_COLUMNS": ["offset", "length", "end", "disk_offset", "first_bytes_type", "live_bytes", "not_live", "not_live_ranges", "not_live_first_bytes"],
- "ops.ORPHAN_COLUMNS": ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256", "first_cluster", "data_offset", "data_runs", "unread_bytes", "contents", "name_from", "created", "modified", "accessed", "entry_offset"],
+ "ops.ORPHAN_COLUMNS": ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256", "end_check", "first_cluster", "data_offset", "data_runs", "unread_bytes", "contents", "name_from", "created", "modified", "accessed", "entry_offset"],
  "ops.OWNER_COLUMNS": ["offset", "disk_offset", "cluster", "path", "stream", "deleted", "claimed", "offset_in_file", "extent", "mft_record", "mft_record_is", "note"],
  "ops.PACKAGE_COLUMNS": ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status", "installed_now", "commandline", "requested_by", "by_hand", "note"],
  "ops.PCAP_COLUMNS": ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination", "destination_port", "packets", "bytes", "name", "detail", "source_mac", "destination_mac", "user_agents", "http", "request", "status", "local_side", "local_from", "mac_known_as"],

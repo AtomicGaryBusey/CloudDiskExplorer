@@ -5770,6 +5770,16 @@ none were found, not that nothing was read. When nothing is found and the root n
 recovery by directory is unlikely, with why (and how many FAT entries are overwritten), and points to `carve`;
 `summary.recovery_unlikely` is true.
 
+`end_check` says, for each file whose contents are read, whether they end at the recorded size as the file's type
+ends: a JPEG's `FF D9` marker, a PNG's `IEND` chunk, a GIF's trailer byte (one byte: weak), a PDF's `%%EOF` (only
+line ends, spaces or zeros after it), a ZIP's end record with its comment (and so the formats made of ZIP, such as
+.docx). Other types read `not checked: no end mark is checked for this type`, and a file not read `not checked:
+contents not read`. The reading is one contiguous run of clusters, an assumption: a file that does not end as its type
+should may be fragmented, partly overwritten, or have bytes its writer put after the end; one that does is not thereby
+right in the middle. `summary.files_not_ending_as_their_type` counts them. On the live files of the CFReDS Hacking
+Case and Data Leakage PC images (up to 150 of each type: JPEG, PNG, GIF, PDF, ZIP, .docx), all but 2 GIFs ended as
+their type.
+
 A free cluster can also begin with a `.` entry that names **another** cluster: the directory was written under another
 geometry (an earlier format with another cluster size or data start), or a directory's cluster was copied there. Both
 `.` and `..` must be directory entries of size 0. Such a directory fits no known FAT geometry, so it is listed apart

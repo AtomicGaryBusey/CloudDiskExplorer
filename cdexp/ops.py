@@ -162,7 +162,7 @@ MLOG_COLUMNS = ["lsn", "action", "path", "old_path", "file", "kind", "size", "cr
 
 # -- fat-orphans ------------------------------------------------------------------------------------
 
-ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256",
+ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256", "end_check",
                   "first_cluster", "data_offset", "data_runs", "unread_bytes", "contents", "name_from", "created", "modified", "accessed",
                   "entry_offset"]
 

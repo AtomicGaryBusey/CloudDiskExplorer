@@ -798,3 +798,36 @@ def test_a_directory_of_another_geometry_is_capped_and_fat16s_high_word_ignored(
     assert any(r["directory"] == f"orphan@{free[3]}" for r in rows)
     err = out.err.decode()
     assert "3 more free cluster(s)" in err and "the first 2 are listed, 1 are not" in err
+
+
+def test_each_recovered_files_end_is_checked_against_its_type(env, windows, tmp_path, capsysbinary):
+    """The MCP server's round r1225: a recovered file is read as one run of its recorded size, an assumption; whether
+    that run ends as the file's type ends says something of it."""
+    import argparse
+    import shutil
+
+    image = tmp_path / "ends.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 30][:4]
+    places = [fatdeleted.cluster_offset(fs, c) for c in free]
+    session.close()
+    good = b"\xff\xd8\xff\xe0" + b"x" * 90 + b"\xff\xd9"
+    cut = b"\xff\xd8\xff\xe0" + b"x" * 92
+    entries = (_slot(b".          ", free[0]) + _slot(b"..         ", 0)
+               + _slot(b"\xe5OOD    JPG", free[1], 0x20, len(good)) + _slot(b"\xe5UT     JPG", free[2], 0x20, len(cut))
+               + _slot(b"\xe5OTES   TXT", free[3], 0x20, 5))
+    with open(image, "r+b") as f:
+        for at, data in zip(places, (entries, good, cut, b"notes")):
+            f.seek(base + at)
+            f.write(data.ljust(512, b"\0"))
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    out = capsysbinary.readouterr()
+    ends = {r["name"]: r["end_check"] for r in map(json.loads, out.out.decode().splitlines())
+            if r["directory"] == f"orphan@{free[0]}" and r["name"]}
+    assert ends == {"?OOD.JPG": "ends as a JPEG should: its FF D9 end marker is at its end",
+                    "?UT.JPG": "does not end as a JPEG should: no FF D9 end marker at its end, nor anywhere in its "
+                               "last 96 bytes",
+                    "?OTES.TXT": "not checked: no end mark is checked for this type"}, ends
+    assert "end_check: whether a readable file's bytes" in out.err.decode()

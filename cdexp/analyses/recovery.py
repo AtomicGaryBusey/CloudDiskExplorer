@@ -139,7 +139,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                           if entry.cluster and entry.recovery()["contents"] == fatdeleted.READABLE)
         tick = _reading_progress(log, sum(len(entries) for _, _, entries in found), "entries of the directories found",
                                  to_hash)
-        done = 0
+        done, ends_wrong = 0, [0]
         tick(0, force=True)
         sizes = {c: len(entries) for c, _, entries in found}
 
@@ -167,6 +167,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 dot = dot_entry(cluster)
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "path": here,
                        "kind": "dir", "size": None, "file_type": None, "type_mismatch": None, "sha256": None,
+                       "end_check": None,
                        "data_runs": None, "unread_bytes": None, "first_cluster": cluster,
                        "data_offset": fatdeleted.cluster_offset(fs, cluster),
                        # pointing to its rows, as an entry's row does, with its folders counted (the MCP server's
@@ -188,9 +189,12 @@ def run_fat_orphans(session, opts, log) -> Result:
                 start = fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None
                 runs = [(start, entry.size)] if recovery["contents"] == fatdeleted.READABLE and start else []
                 kind, digest = {"file_type": None, "type_mismatch": None}, None
+                ends = None if entry.is_directory() else "not checked: contents not read"
                 if runs:   # read where the entry says, as one contiguous run (an assumption: see contents)
                     read, pieces = filetype.runs_reader(fs.fh, runs, entry.size)
                     kind = filetype.describe(entry.name, read, entry.size)
+                    ends = filetype.end_check(read, entry.size)
+                    ends_wrong[0] += ends.startswith("does not end")
                     if hashing:
                         sha = hashlib.sha256()
                         for data in pieces():
@@ -200,6 +204,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": entry.name,
                        "path": f"{here}/{entry.name}",
                        "kind": "dir" if entry.is_directory() else "file", "size": entry.size, **kind, "sha256": digest,
+                       "end_check": ends,
                        "data_runs": ";".join(f"{o}+{n}" for o, n in runs) or None,
                        "unread_bytes": unread_in_runs(session, runs) if runs else None,
                        "first_cluster": entry.cluster if entry.cluster is not None else
@@ -325,6 +330,11 @@ def run_fat_orphans(session, opts, log) -> Result:
                             f"so; `parent` (from its \"..\" entry) is where it was, `directory` (orphan@CLUSTER) "
                             f"only a label")
         result.notes.append("times are the writer's local time, as FAT records them (no zone)")
+        result.summary["files_not_ending_as_their_type"] = ends_wrong[0]
+        result.notes.append("end_check: whether a readable file's bytes, taken as one contiguous run of its recorded "
+                            "size, end as their type does (JPEG, PNG, GIF, PDF, ZIP and the formats made of one). One "
+                            "that does not may be fragmented, so wrong from some point on, or partly overwritten, or "
+                            "have bytes its writer put after the end; one that does is not thereby whole in the middle")
         result.notes.append("a readable file's sha256 is in its row (unless hashing is off); its data_runs are volume "
                             f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
 
