@@ -5,6 +5,24 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Damaged disk images, partition tables and logs (2026-12-23)
+
+Disk images were compared with qemu, hdiutil and mmls, and parsers were given crafted files.
+
+- **Fixed, can hide evidence:** a disk with a hybrid MBR lists its GPT partitions again. A GPT whose first copy is
+  damaged or wiped is read from its backup, and `info` says so; one entry at an impossible place no longer stops the
+  disk from being listed. Feature `gpt-backup`.
+- **Fixed, can affect results:** damaged VHD, VHDX, qcow2, VDI and DMG images give an error where parts of the disk
+  read as zeros or as older data. A dynamic VHD cut at its end still opens, and a split set with a middle part missing
+  says so.
+- **Added:** `check-disk` reports data in unused GPT entries and after the GPT header, and entries of a damaged copy
+  that differ. `raw:PATH` opens a local image file's own bytes. Feature `raw-source`.
+- **Fixed, can hide evidence:** a cut or damaged macOS unified log gives every event that can still be read (it could
+  give none), and says where the damage is. An event log record that cannot be decoded no longer takes the rest of its
+  64 KiB chunk with it, only the records that need its template or names.
+- **Fixed:** deleted text in an Outlook Express `.dbx` is found however many blocks come before it. Crafted `.dbx`,
+  `.pst`, unified log and XFS log files no longer take minutes, hours or gigabytes of memory.
+
 ### A ZIP near the end of a disk no longer hides its file system (2026-12-23)
 
 - **Fixed, can hide evidence:** when a disk or volume image without a partition table (a USB stick's, a single

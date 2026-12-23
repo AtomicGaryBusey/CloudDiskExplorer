@@ -488,3 +488,38 @@ def test_the_owner_table_of_the_zip_is_not_the_file_systems(env, tmp_path):
     new = made("ext")
     assert owner.ready(new) is None
     new.db.close()
+
+
+def _wiped_gpt_with_a_zip(folder: Path) -> tuple[bytearray, int]:
+    """A disk whose first sectors are zeros, with its backup GPT whole and a ZIP near its end, before that GPT."""
+    import test_gptcheck
+
+    image = test_gptcheck._gpt()
+    image[:34 * 512] = bytes(34 * 512)
+    at = len(image) - 33 * 512 - 4096
+    image[at:at + len(_zip())] = _zip()
+    return image, at
+
+
+def test_a_wiped_disks_backup_gpt_is_not_hidden_by_a_zip(env):
+    """The ZIP is a file of a partition the backup GPT still places: the partitions are listed, not the ZIP alone."""
+    image, _ = _wiped_gpt_with_a_zip(env)
+    path = env / "wiped.img"
+    path.write_bytes(image)
+    rows = _rows(path)
+    assert len(rows) == 3 and "0:zip" not in [r[0] for r in rows], rows
+    assert "sector 0 holds no partition table: " in rows[0][-1] and "backup GPT" in rows[0][-1]
+
+
+def test_a_damaged_file_system_an_old_gpt_and_a_zip_are_all_said(env):
+    """A damaged XFS on the whole disk, with a backup GPT from before and a ZIP: none of the three ends the listing or
+    takes the place of the volume."""
+    image, _ = _wiped_gpt_with_a_zip(env)
+    xfs = _raw(env, "xfs-log-clean.img.xz").read_bytes()[:4096]
+    image[:4096] = xfs[:4] + bytes(4) + xfs[8:]
+    path = env / "xfs-was-gpt.img"
+    path.write_bytes(image)
+    rows = _rows(path)
+    assert [(r[0], r[1]) for r in rows] == [("0", None), ("0:zip", "archive")]
+    assert "a GPT lists 3 partitions, and this is XFS, recognised by its superblock but not read" in rows[0][-1]
+    assert SAID in rows[0][-1]

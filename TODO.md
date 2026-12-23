@@ -19,6 +19,10 @@ and an order.
 - [x] (done 2026-12-23) Date columns wide enough for wider text spacing.
 - [ ] Explorer tree: Enter on a disk or a volume expands it but opens no tab (keyboard users need its menu).
 - [ ] Explorer tree: a volume's "Open in new tab" opens two tabs.
+- [ ] From the image comparison (2026-12-23): `check-image` for a DMG (its CRC-32s are not checked, and a DMG cut short
+  opens as raw, unsaid); a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused; a split
+  set whose last parts are gone says nothing.
+- [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
 - [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
 - [ ] `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
