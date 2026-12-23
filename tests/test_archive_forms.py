@@ -15,6 +15,7 @@ import pytest
 
 from cdexp import archive
 from cdexp.archive import open_archive, tar
+from cdexp.archive import zip as zip_reader
 from cdexp.archive.check import check
 
 
@@ -389,3 +390,36 @@ def test_a_zip_without_its_beginning_lists_and_reads_the_rest():
         fs.open(_tree(fs)["/a"])
     rows = {r["path"]: r["status"] for r in check(_open(data[50:]))}
     assert (rows["/a"], rows["/b"]) == ("bad", "ok")
+
+
+def _warnings(data: bytes) -> list[str]:
+    return [r["detail"] for r in check(_open(data)) if r["status"] == "warning"]
+
+
+def test_check_archive_names_zip_members_the_directory_does_not_list(monkeypatch):
+    """A member with a local header and no entry in the central directory is shown by tools that read a zip from its
+    start (bsdtar from a pipe) and not by those that go by the directory: check-archive said nothing of it."""
+    whole = _zip({"name": b"a", "data": b"A" * 9}, {"name": b"hidden.txt", "data": b"PK\3\4 in its data" + bytes(40)},
+                 {"name": b"c", "data": b"C"})
+    assert _warnings(whole) == []
+    at = whole.index(b"PK\1\2")
+    end = whole.index(b"PK\5\6")
+    entries = [b"PK\1\2" + e for e in whole[at:end].split(b"PK\1\2")[1:]]
+
+    def listing(*kept: int) -> bytes:
+        directory = b"".join(entries[n] for n in kept)
+        return whole[:at] + directory + b"PK\5\6" + struct.pack("<HHHHIIH", 0, 0, len(kept), len(kept), len(directory),
+                                                               at, 0)
+
+    warned, = _warnings(listing(0, 2))
+    assert "at offset 40 for 'hidden.txt'" in warned
+    assert [w.split("for ")[1].split(",")[0] for w in _warnings(listing(2))] == ["'a'", "'hidden.txt'"]
+    assert ["'c'" in w for w in _warnings(listing(0, 1))] == [True]
+    # one zip after another: only the last one's members are listed; and bytes after the end
+    assert len(_warnings(whole + _zip({"name": b"z"}))) == 3
+    assert _warnings(whole + bytes(5000)) == []         # the filled last block of a zip bsdtar writes to a pipe
+    assert _warnings(whole + b"12345") == ["5 bytes after the end of the archive"]
+    # a program in front with the signature as a constant is no member; many members are counted
+    assert _warnings(b"MZ" + b"PK\3\4" + b"\xff" * 100 + whole) == []
+    monkeypatch.setattr(zip_reader, "UNLISTED_NAMED", 1)
+    assert _warnings(listing(2))[1] == "1 more local headers of members the central directory does not list"

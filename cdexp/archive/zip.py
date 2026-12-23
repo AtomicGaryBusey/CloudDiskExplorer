@@ -32,6 +32,7 @@ HOSTS = {0: "MS-DOS (FAT)", 1: "Amiga", 2: "OpenVMS", 3: "Unix", 6: "OS/2 (HPFS)
 
 PROBES = 16   # end-record candidates whose directory is looked for outside the tail already read
 PIECE = 4 << 20   # central directory bytes read at a time
+UNLISTED_NAMED = 20     # members outside the central directory named one by one (check-archive); the others counted
 ENCRYPTED_DIRECTORY_MAX = 1 << 30   # an encrypted central directory is decrypted whole: no larger than this
 
 
@@ -150,6 +151,7 @@ class ZipFS(ArchiveFS):
             raise ArchiveError("no zip central directory (end record not found): a truncated or damaged zip")
         self.end_offset, record = end
         disk, cd_disk, _, self.count, self.cd_size, cd_offset, comment_length = struct.unpack_from("<HHHHIIH", record, 4)
+        self.comment_length = comment_length
         self.comment = _name(record[22:22 + comment_length], 0, None)[0] or None
         self.zip64 = False
         full = cd_offset == 0xFFFFFFFF or self.cd_size == 0xFFFFFFFF
@@ -400,6 +402,69 @@ class ZipFS(ArchiveFS):
         if differences and not getattr(self, "masked_locals", False):
             member.info["local_mismatch"] = "the local header differs from the central directory: " + ", ".join(differences)
         return offset + 30 + nlen + elen
+
+    def unlisted(self) -> list[str]:
+        """Members with a local header that the central directory does not list, in words, and what follows the end
+        record. A tool that reads a zip from its start (bsdtar from a pipe, a streaming unzipper) shows such members;
+        one that goes by the directory, as cdexp and unzip do, does not. Reads each listed member's local header and
+        all of the archive that belongs to none: for check-archive, which reads all of it anyway."""
+        if self.split or self.disk_starts or getattr(self, "masked_locals", False):
+            return []           # offsets go by part, or the local headers are masked
+        taken = []
+        for m in self.members():
+            offset = m.info["offset"]
+            self.fh.seek(max(0, offset))
+            head = self.fh.read(30)
+            if offset >= 0 and len(head) == 30 and head[:4] == b"PK\x03\x04":
+                taken.append((offset, offset + 30 + sum(struct.unpack_from("<HH", head, 26)) + m.info["packed"]))
+        found, more, at = [], 0, 0
+        for start, end in sorted(taken) + [(self.cd_offset, self.cd_offset)]:
+            for name, offset in self._local_headers(at, start):
+                if len(found) < UNLISTED_NAMED:
+                    found.append(f"a local header at offset {offset} for {name!r}, which the central directory does not "
+                                 f"list: tools that read a zip from its start show this member")
+                else:
+                    more += 1
+            at = max(at, end)
+        if more:
+            found.append(f"{more} more local headers of members the central directory does not list")
+        self.fh.seek(self.end_offset + 22 + self.comment_length)
+        after = self.fh.read(0x10000)       # find_end looks no further back than this
+        if after.strip(b"\0"):              # zeros fill up the last block of a zip bsdtar writes to a pipe
+            found.append(f"{len(after)} bytes after the end of the archive")
+        return found
+
+    def _local_headers(self, at: int, end: int):
+        """(name, offset) of each local header in [at, end), passing over the data of those that give its size."""
+        base, data = at, b""
+        while at + 30 <= end:
+            # a whole header with its name, or all there is: read once however many signatures stand in it
+            if at + 30 + 0xFFFF > base + len(data) and base + len(data) < end or at > base + len(data):
+                self.fh.seek(at)
+                base, data = at, self.fh.read(min(PIECE, end - at))
+                if len(data) < min(PIECE, end - at):
+                    end = base + len(data)
+            hit = data.find(b"PK\x03\x04", at - base)
+            if hit < 0:
+                at = max(at + 1, base + len(data) - 3)      # a signature may lie across two pieces
+                continue
+            at = base + hit
+            head = data[hit:hit + 30]
+            if len(head) < 30 or at + 30 + 0xFFFF > base + len(data) < end:
+                if at == base:
+                    return
+                data = b""                                  # too near the piece's end: read again from here
+                continue
+            need, flags, method = struct.unpack_from("<HHH", head, 4)
+            packed, _, length, extra = struct.unpack_from("<IIHH", head, 18)
+            # the signature alone may be a constant in a self-extractor's program
+            if need & 0xFF <= 63 and method in METHODS and length and at + 30 + length + extra <= end:
+                yield _name(data[hit + 30:hit + 30 + length], flags, None)[0], at
+                following = at + 30 + length + extra + (0 if flags & 8 or packed == 0xFFFFFFFF else packed)
+                if following <= end:
+                    at = following
+                    continue
+            at += 4
 
     def _decrypted(self, member: Member, start: int):
         """(plaintext stream, the compression method under the encryption) of an encrypted member."""
