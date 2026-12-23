@@ -171,8 +171,12 @@ Two candidates were dropped, each for one failed test on Windows x64: `33f115b2`
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook) | 1 | `tools/ci.py run --jobs 2` | 5,053 passed, 0 failed, 0 errors, 48 skipped (the same as `stable-20261222d`'s run, by test and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as the runs before it | 666 of 666 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 47 min |
 | Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 5,043 passed, 0 failed, 0 errors, 58 skipped (the same as the runs of `33f115b2` and `1e28dfbd`, by file and reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as the run before it | 666 of 666 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 76 min |
-| Linux ARM64 (the ZGX) | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 5` | 5,050 passed, 0 failed, 0 errors, 51 skipped (the same as `stable-20261222d`'s run, by reason), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261222d`'s | 666 of 666 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 32 min |
 | Windows 11 ARM64 (the RTX Spark laptop) | 2 | (pending) | | | | | |
+
+Known in it, fixed on `main` after it: `--clock-corrected` on `evtx`, `prefetch` and `browser-history` ends with an
+error where the evidence holds a time outside the years 1 to 9999 (`19915f8a`), and a row whose second time has a note
+lacks the warning on its first time.
 
 ### stable-20261222d: ff8e8eb4 (named 2026-12-22, tag object `bd1bfaeb`)
 
