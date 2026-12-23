@@ -306,7 +306,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
               }
               warn={
                 entry.fat_recovery.contents === "contiguous and free"
-                  ? "The FAT chain was freed: a fragmented file is wrong after its first fragment."
+                  ? entry.fat_recovery.shared_with
+                    ? `${printable(entry.fat_recovery.shared_with)}, deleted too, claims some of the same clusters: one was written over the other, so these contents may be that one's.`
+                    : "The FAT chain was freed: a fragmented file is wrong after its first fragment, and so is one written over by a file deleted since."
                   : undefined
               }
             />

@@ -65,14 +65,15 @@ SCHEMA_VERSION = "21"  # 21: damaged NTFS MFT records counted, and what a record
 VSS_READER = "2"
 # exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column;
 # 2: deleted directories entered while their clusters are free; 3: each live directory's clusters and how many of them
-# the allocation bitmap marks free (`exfat_dir`: what an empty listing read, and a live directory the bitmap disowns).
-EXFAT_READER = "3"
+# the allocation bitmap marks free (`exfat_dir`: what an empty listing read, and a live directory the bitmap disowns);
+# 4: a deleted file whose clusters another deleted entry claims too (`shared_with`).
+EXFAT_READER = "4"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
 # is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
-# the same first cluster (what it held had been left out as a loop).
-FAT_READER = "5"
+# the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted entry claims too (`shared_with`).
+FAT_READER = "6"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 UDF_READER = "2"                        # 2: such a name's note (`recovery_note`), pointing to udf-history
@@ -1037,8 +1038,10 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     deleted directory whose first cluster now starts a live one says which (moved, often to the Recycle Bin).
     """
     from .exfat import ExfatError
+    from .fatdeleted import Claims
 
     fs = volume.fs
+    claims = Claims()                   # what each deleted entry says its clusters were
     rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, ATTR_DIR_EXFAT)]
     count = errors = loops = 0
     clean = _Names()
@@ -1070,6 +1073,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
                 details["exfat_dir"] = _exfat_dir_state(fs, child)
             if child.deleted:
                 details["exfat_deleted"] = _exfat_deleted_state(fs, child)
+                _exfat_claim(fs, child, details["exfat_deleted"]["contents"], claims, child_path)
                 if details["exfat_deleted"]["contents"] == "first cluster in use again":
                     reused.append((child_path, child.offset, details, child.first_cluster))
             rows.append((child_path, parent_path, name, kind, 0 if child.is_dir else child.size, child.offset,
@@ -1096,6 +1100,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
+    _mark_shared(index, claims, "exfat_deleted", log)
     errors = unreadable.count
     for path, ref, details, cluster in reused:   # where that cluster went: a live directory begins there
         if cluster in live_dirs:
@@ -1106,6 +1111,21 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
     return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+
+
+def _mark_shared(index: Index, claims, state: str, log) -> None:
+    """Each deleted entry whose clusters another deleted entry claims too, marked `shared_with` that one's path in its
+    `state` (fat_deleted, exfat_deleted): its contents may be the other's."""
+    marked = 0
+    for ref, other in claims.shared():
+        for row, extra in index.db.execute("SELECT id, ntfs FROM entries WHERE ref = ? AND deleted = 1", (ref,)).fetchall():
+            details = json.loads(extra)
+            details[state]["shared_with"] = other
+            index.db.execute("UPDATE entries SET ntfs = ? WHERE id = ?", (json.dumps(details), row))
+            marked += 1
+    if marked:
+        log(f"note: {marked} deleted files name clusters that other deleted entries name too (one was written over the "
+            f"other), so what is read of them may be another file's; stat says which")
 
 
 def _exfat_dir_state(fs, entry) -> dict:
@@ -1135,6 +1155,18 @@ def _exfat_dir_state(fs, entry) -> dict:
 
 READ_UNCHECKED = ("read with no free check: the volume has no allocation bitmap cdexp could read, so its clusters "
                   "may belong to another file now")
+
+
+def _exfat_claim(fs, entry, contents: str, claims, path: str) -> None:
+    """As fatdeleted.Deleted.claim: a contiguous file's run, and of a fragmented file or a folder the clusters its
+    chain still gives, as far as they are free."""
+    from .fatdeleted import READABLE
+
+    who = (entry.first_cluster, entry.btime)
+    if contents == READABLE:
+        claims.add(entry.first_cluster, -(-entry.size // fs.cluster_size), who, entry.offset, path)
+    elif entry.allocated and entry.size and fs.has_bitmap() and fs.is_free(entry.first_cluster):
+        claims.add(entry.first_cluster, 1, who, name=path)
 
 
 def _exfat_deleted_state(fs, entry) -> dict:
@@ -1550,6 +1582,9 @@ def _unix_of(node) -> tuple[int, int, int] | None:
 
 
 def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
+    from . import fatdeleted
+
+    claims = fatdeleted.Claims()    # FAT: what each deleted entry says its clusters were
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
     clean = _Names()
@@ -1580,6 +1615,9 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                 except Exception:
                     pass
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
+            extra = child.extra() if deleted else None
+            if deleted:
+                child.claim(claims, child_path, extra["fat_deleted"]["contents"])
             unix = unix_of(child) if unix_of else None
             rows.append((
                 child_path, parent_path, name, kind,
@@ -1588,7 +1626,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                 _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), _time(child, "mtime"),
                 _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
-                *((None, None, None, json.dumps(child.extra())) if deleted else
+                *((None, None, None, json.dumps(extra)) if deleted else
                   (None, unix[0], None, json.dumps({"uid": unix[1], "gid": unix[2]})) if unix else ()),
             ))
             count += 1
@@ -1616,6 +1654,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
+    _mark_shared(index, claims, "fat_deleted", log)
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")

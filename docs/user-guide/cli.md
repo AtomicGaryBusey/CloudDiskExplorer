@@ -1003,6 +1003,11 @@ FAT; the rest of the entry stays until the slot is reused. The index lists such 
 - **Contents.** The FAT chain is gone, so a deleted file is read as one contiguous run from its first cluster, and
   only while every cluster of that run is still free; a fragmented file read this way is wrong after its first
   fragment, which nothing on the volume can show. Files whose clusters are in use again are listed but not read.
+  Free clusters can also hold a later file's data, when that file was deleted too. Where another deleted entry names
+  some of the same clusters, `stat` says `clusters also claimed by` with its path, and `cat`, `cp` and `hashset` say
+  that the bytes may be another file's. Where the later file's own entry is gone, nothing on the volume can show it.
+  In 45 random volumes written by macOS, with many files written over deleted ones, 128 of 1,339 deleted files were
+  read wrong, and this marked 78 of those (and 189 of the 1,211 read right). exFAT entries are marked the same way.
 - **FAT32.** Windows clears the high 16 bits of the first cluster when it deletes a file (checked on Windows 11). On a
   volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart. When exactly
   one of them has its whole run free in the FAT and a first cluster that is not all zeros (zeros: never written, on

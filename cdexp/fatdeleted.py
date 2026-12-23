@@ -169,6 +169,8 @@ class Deleted:
                 return dostimestamp(value, tenth)
             except (ValueError, OverflowError):
                 return None
+        # Which file it was, whatever its name (Claims): the time it was created, or last written where that is not kept
+        self.made = (crt_date, crt_time, crt_tenth) if crt_date else ("written", wrt_date, wrt_time, size)
         # As dissect.fat gives a live entry's (index._time reads these the same way).
         self.ctime = stamp((crt_date << 16) | crt_time, crt_tenth) if crt_date and crt_time else datetime(1980, 1, 1)
         self.atime = stamp(acc_date << 16) if acc_date else datetime(1980, 1, 1)
@@ -207,6 +209,19 @@ class Deleted:
             found["cluster_from"] = self.cluster_from or ("unknown: its high 16 bits are 0, as Windows leaves them "
                                                           "when it deletes on FAT32")
         return found
+
+    def claim(self, claims: Claims, path: str, contents: str) -> None:
+        """Add the clusters this entry says were its own, where they are free now: a file's run as it is read, the
+        first cluster of one that is not read, or a folder's, where its "." entry still is."""
+        if self.cluster is None or not 2 <= self.cluster < data_clusters(self.fs):
+            return
+        if self.is_directory():
+            if _dot_names(self.fs, self.cluster):
+                claims.add(self.cluster, 1, ("folder", self.cluster), name=path)
+        elif contents == READABLE:
+            claims.add(self.cluster, -(-self._size // self.fs.cluster_size), (self.cluster, self.made), self.offset, path)
+        elif contents == IN_USE and cluster_is_free(self.fs, self.cluster):
+            claims.add(self.cluster, 1, (self.cluster, self.made), name=path)
 
     def extra(self) -> dict:
         return {"fat_short": self.short_name, "fat_deleted": self.recovery()}
@@ -261,6 +276,41 @@ def contents_state(fs, candidates: list[int], size: int) -> str:
         return OUTSIDE
     needed = -(-size // fs.cluster_size)
     return READABLE if run_is_free(fs, candidates[0], needed) else IN_USE
+
+
+class Claims:
+    """The clusters deleted entries say were theirs, to tell which two entries claim. Deleting a file frees its
+    clusters, the next file is written over them, and deleting that one frees them again: each then reads as
+    "contiguous and free", and only one can be right (of random volumes written by macOS, most of the files read
+    wrong with nothing to say so were such pairs, 2026-12-23). One entry's two names (it was renamed or moved, then
+    deleted) are not two claims: they share the first cluster and the time created. Used for FAT and exFAT."""
+
+    def __init__(self):
+        self.rows: list[tuple] = []         # (first cluster, one past the last, who, key; None: a claim only told of)
+
+    def add(self, first: int, count: int, who, key=None, name: str = "") -> None:
+        self.rows.append((first, first + count, who, key, name))
+
+    def shared(self):
+        """(key, name of another entry that claims one of its clusters) of each claim with a key that has one."""
+        rows = sorted(self.rows, key=lambda row: row[:2])
+        after = [None] * len(rows)          # the next claim of another entry: of those that start later, the first
+        for i in range(len(rows) - 2, -1, -1):
+            after[i] = i + 1 if rows[i + 1][2] != rows[i][2] else after[i + 1]
+        furthest = second = None            # of those that start earlier: the one that ends last, and another entry's
+        for i, row in enumerate(rows):
+            first, end, who, key, _ = row
+            before = second if furthest is not None and furthest[2] == who else furthest
+            other = before if before is not None and before[1] > first else \
+                rows[after[i]] if after[i] is not None and rows[after[i]][0] < end else None
+            if key is not None and other is not None:
+                yield key, other[4]
+            if furthest is None or end > furthest[1]:
+                if furthest is not None and furthest[2] != who:
+                    second = furthest
+                furthest = row
+            elif who != furthest[2] and (second is None or end > second[1]):
+                second = row
 
 
 def scan(fs, data: bytes, offset_of, everything: bool = False):

@@ -611,8 +611,9 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
             from . import fatdeleted
 
             state = json.loads(entry["ntfs"] or "{}")
-            contents = (state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}).get("contents")
-            if contents == fatdeleted.READABLE:
+            state = state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}
+            # free, but claimed by another deleted entry too (fatdeleted.Claims): the bytes may be that one's
+            if state.get("contents") == fatdeleted.READABLE and not state.get("shared_with"):
                 return -(-entry["size"] // volume.fs.cluster_size), 0
         if volume.fs_type in ("udf", "qnx", "jffs2") and not stream:
             return volume.fs.in_use_again(volume.fs.entry(entry["ref"]))
@@ -625,8 +626,8 @@ def recovery_said(recovery, what: str = "copy") -> str:
     """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
     if recovery is None or not isinstance(recovery, str) and not recovery[1]:
         return ""
-    if isinstance(recovery, str):
-        return f"deleted: whether its clusters are in use again is not known, so the {what} may hold a later file's bytes"
+    if isinstance(recovery, str):       # not worked out, or another deleted entry claims the same clusters
+        return f"deleted: whether its clusters still hold its own bytes is not known, so the {what} may hold a later file's bytes"
     return (f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so the {what} most likely holds "
             f"a later file's bytes")
 

@@ -1,13 +1,19 @@
 """Deleted FAT entries that name a cluster something else has: a live directory (moved there by a rename, or a new one
-in a removed directory's cluster). Found by comparing cdexp with macOS's own listing of random FAT volumes (2026-12-23).
+in a removed directory's cluster), or another deleted file (one was written over the other). Found by comparing cdexp with macOS's own listing of random FAT volumes (2026-12-23).
 The volumes are written here byte by byte, so what each cluster holds is known."""
 
+import json
+import random
 import struct
 
-from cdexp import files
+import pytest
+
+from cdexp import cli, fatdeleted, files
 from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume
 from cdexp.index import build_index
+import fixturecopy
+from test_gui import env  # noqa: F401 (fixture)
 
 CLUSTER = 2048
 DIRECTORY = 0x10
@@ -85,3 +91,85 @@ def test_a_directory_that_holds_itself_is_still_a_loop(tmp_path):
     disk.close()
     assert ("/A/AGAIN", 0) in rows and ("/A/AGAIN/AGAIN", 0) not in rows
     assert any("1 directory loops skipped" in line for line in said)
+
+
+def _written_over(tmp_path):
+    """FIRST (3 clusters) deleted, then SECOND written over its middle one and deleted; ALONE beside them; BEFORE and
+    AFTER, one file's old name and new one, both deleted."""
+    second = MADE + 0x20
+    return _image(tmp_path / "over.img",
+                  [_entry(b"\xe5IRST   TXT", 10, 6000), _entry(b"\xe5ECOND  TXT", 11, 700, made=second),
+                   _entry(b"\xe5LONE   TXT", 13, 100), _entry(b"\xe5EFORE  TXT", 20, 50, tenths=7),
+                   _entry(b"\xe5FTER   TXT", 20, 90, tenths=7), _entry(b"\xe5NDER   TXT", 30, 4096),
+                   _entry(b"\xe5OLDER     ", 31, 0, DIRECTORY),
+                   _entry(b"\xe5ALF    TXT", 40, 4096), _entry(b"\xe5INY    TXT", 40, 10, made=second),
+                   _entry(b"LIVE    TXT", 41, 10)],
+                  {10: b"1" * 6000, 11: b"2" * 700, 13: b"a" * 100, 20: b"b" * 90, 30: b"u" * 2048, 31: _folder(31, 0), 40: b"t" * 10},
+                  [(41, 1)])
+
+
+def test_deleted_files_that_claim_the_same_clusters_are_marked(tmp_path):
+    disk, volume, rows, said = _index(_written_over(tmp_path), tmp_path)
+    try:
+        def shared(path):
+            row = rows[path, 1]
+            state = json.loads(row["ntfs"])["fat_deleted"]
+            assert state["contents"] == fatdeleted.READABLE and b"".join(files.stream(volume, disk, row))   # still read
+            return state.get("shared_with"), files.deleted_clusters(volume, row)
+        assert shared("/?IRST.TXT") == ("/?ECOND.TXT", "unknown")
+        assert shared("/?ECOND.TXT") == ("/?IRST.TXT", "unknown")
+        assert shared("/?NDER.TXT") == ("/?OLDER", "unknown")           # a deleted folder's "." is in its second cluster
+        assert shared("/?INY.TXT") == ("/?ALF.TXT", "unknown")          # not read itself (a live file has its second)
+        assert shared("/?LONE.TXT") == (None, (1, 0))
+        assert shared("/?EFORE.TXT") == shared("/?FTER.TXT") == (None, (1, 0))      # one file under two names
+        assert any(line.startswith("note: 4 deleted files name clusters that other deleted entries name too") for line in said)
+    finally:
+        disk.close()
+
+
+def test_stat_and_cat_say_which_entry_claims_them_too(env, tmp_path, capsysbinary):  # noqa: F811
+    image = str(_written_over(tmp_path))
+    cli.main(["stat", image, "/?IRST.TXT"])
+    out = capsysbinary.readouterr().out.decode()
+    assert "clusters also claimed by" in out and "/?ECOND.TXT (deleted too: one was written over the other" in out
+    cli.main(["cat", image, "/?IRST.TXT"])
+    assert "still hold its own bytes is not known" in capsysbinary.readouterr().err.decode()
+    cli.main(["cat", image, "/?LONE.TXT"])
+    assert "own bytes" not in capsysbinary.readouterr().err.decode()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_claims_found_shared_are_those_that_overlap(seed):
+    r = random.Random(seed)
+    for _ in range(200):
+        claims = fatdeleted.Claims()
+        rows = [(r.randrange(30), r.randrange(1, 9), r.randrange(6), n if r.random() < .8 else None) for n in range(r.randrange(12))]
+        for first, count, who, key in rows:
+            claims.add(first, count, who, key, f"{first} {count} {who}")
+        found = dict(claims.shared())
+        for first, count, who, key in rows:
+            others = {f"{f} {c} {w}" for f, c, w, _ in rows if w != who and f < first + count and first < f + c}
+            if key is not None:
+                assert (key in found) == bool(others) and (not others or found[key] in others)
+
+
+def test_exfat_entries_are_marked_too(tmp_path):
+    image = tmp_path / "exfat.img"
+    fixturecopy.gunzip("exfat-deleted-dirs.img.gz", image)
+    disk, volume, rows, _ = _index(image, tmp_path)
+    disk.close()
+    first, second = rows["/gone dir/a gone file.txt", 1], rows["/gone dir/inner/deep.txt", 1]
+    assert not any("shared_with" in (r["ntfs"] or "") for r in rows.values())
+    data = bytearray(image.read_bytes())
+    at, other = (r["ref"] + volume.place + 32 + 20 for r in (second, first))     # each stream extension's first cluster
+    data[at:at + 4] = data[other:other + 4]
+    image.write_bytes(data)
+    (tmp_path / "index.sqlite").unlink()
+    disk, volume, rows, _ = _index(image, tmp_path)
+    try:
+        for row, name in ((first, "/gone dir/inner/deep.txt"), (second, "/gone dir/a gone file.txt")):
+            row = rows[row["path"], 1]
+            assert json.loads(row["ntfs"])["exfat_deleted"]["shared_with"] == name
+            assert files.deleted_clusters(volume, row) == "unknown"
+    finally:
+        disk.close()

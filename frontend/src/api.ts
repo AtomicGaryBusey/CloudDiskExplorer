@@ -66,6 +66,8 @@ export interface Entry {
     cluster_candidates?: number[];
     cluster_from?: string;
     contents: string;
+    /** Another deleted entry that claims some of the same clusters: one was written over the other. */
+    shared_with?: string;
   };
   /** NTFS, a deleted file: how many of its clusters are in use again now, and what that says of its contents. */
   ntfs_recovery?: { clusters: number; in_use_now: number; contents: string } | null;

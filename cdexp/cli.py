@@ -2836,6 +2836,13 @@ def reused_note(session, row) -> str | None:
             "its clusters are in use again by data no indexed file holds (an orphaned directory's file, or metadata)")
 
 
+def _shared_said(state: dict) -> list[tuple[str, str]]:
+    """stat's line for a deleted FAT or exFAT file whose clusters another deleted entry claims too (fatdeleted.Claims)."""
+    other = state.get("shared_with")
+    return [("clusters also claimed by", f"{_printable(other)} (deleted too: one was written over the other, so these "
+                                         f"contents may be that one's)")] if other else []
+
+
 def _exif_fields(session, row, file_type: str | None = None, opened=None) -> list[tuple[str, str]]:
     """stat's lines for a photo: where its GPS says it was taken, and when (exif.py); none when it says neither."""
     from . import exif
@@ -2977,6 +2984,7 @@ def cmd_stat(args):
         fields.append(("contents", exfat_state["contents"] + (f"; a live directory starts there now: "
                                                              f"{_printable(exfat_state['now_at'])}"
                                                              if exfat_state.get("now_at") else "")))
+        fields.extend(_shared_said(exfat_state))
         if "in use again" in exfat_state["contents"]:
             held = _held_now(session, row, exfat_state.get("cluster"))
             if held:
@@ -3007,13 +3015,15 @@ def cmd_stat(args):
         else:
             fields.append(("first cluster", recovered["cluster"]))
         notes = {fatdeleted.READABLE: "read as one contiguous run from the first cluster, whose clusters are all free "
-                                      "(the FAT chain was freed: a fragmented file is wrong after its first fragment)",
+                                      "(the FAT chain was freed: a fragmented file is wrong after its first fragment, "
+                                      "and so is one written over by a file deleted since)",
                  fatdeleted.IN_USE: "not readable: some of those clusters belong to other files now",
                  fatdeleted.AMBIGUOUS: "not readable: the first cluster is one of the candidates (read them with "
                                        "`cdexp read`)",
                  fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area"}
         if recovered["contents"] in notes:
             fields.append(("contents", notes[recovered["contents"]]))
+        fields.extend(_shared_said(recovered))
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
