@@ -80,6 +80,7 @@ See [frontend/README.md](frontend/README.md) for details.
 | `tests/azure/` | Scripts that seed Azure test VMs with known files |
 | `tests/aws/` | `make-snapshot.py`: an EBS snapshot written from a local image, for the live AWS test |
 | `tests/gcp/` | `seed-windows.ps1`: seeds a Google Cloud Windows VM and publishes Windows' own hashes |
+| `tests/linuxvm/` | Random file systems made by a real Linux kernel in a throwaway VM, compared with what cdexp reads from them. See [its README](tests/linuxvm/README.md). Not run by `pytest` |
 | `docs/` | Documentation. See [docs/README.md](docs/README.md). |
 | `spike/` | Early experiments. Not part of the package. |
 
