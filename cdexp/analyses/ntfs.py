@@ -118,17 +118,35 @@ def run_journal(session, opts, log) -> Result:
             "SELECT DISTINCT path FROM entries WHERE ref = ? AND deleted = 0 ORDER BY path LIMIT 64", (number,))]
 
     def bin_records():
-        """The Recycle Bin's record files the index has, live and deleted, and how to read one (journalbin)."""
-        def read(row):
-            if (row["size"] or 0) > recyclebin.MAX_INFO2:
-                raise ValueError("larger than any such file")
-            return b"".join(files.stream(session.volume, session.disk, row))
+        """The Recycle Bin's record files the index has, live and deleted (journalbin)."""
         return (row for row in session.index.db.execute(
             "SELECT * FROM entries WHERE kind = 'file' AND (name = 'INFO2' COLLATE NOCASE OR name LIKE '$I%') "
             "ORDER BY deleted, path")
-            if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"])), read
+            if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"]))
 
-    bins = journalbin.Moves(bin_records, _bin_item, show)
+    def bin_folders():
+        """(ID, path, sequence) of each folder the index has that holds a bin's items: a bin, the owners' folders in it,
+        and any folder a record file lies in. The ID is as the journal's records name a parent, (segment,), and the
+        sequence is its number now: None where the folder is deleted, so that only its segment is known. On ReFS the ID
+        is an object's, never used again."""
+        db = session.index.db
+        found = bounded.Distinct(journalbin.MAX_FOLDERS)
+        tops = [p for (p,) in db.execute("SELECT path FROM entries WHERE parent_path = '/' AND kind = 'dir'")
+                if RECYCLE_BIN.match(p + "/")]
+        for top in tops:
+            found.add(top)
+            for (path,) in db.execute("SELECT path FROM entries WHERE parent_path = ? AND kind = 'dir'", (top,)):
+                found.add(path)
+        for row in bin_records():
+            found.add(row["path"].rsplit("/", 1)[0])
+        for path in found:
+            for ref, deleted in db.execute("SELECT ref, deleted FROM entries WHERE path = ? AND kind = 'dir' AND "
+                                           "ref IS NOT NULL LIMIT 64", (path,)):
+                yield ((ref >> 32, ref & 0xFFFFFFFF) if refs else (ref,), path,
+                       None if refs or deleted else paths._live_seq(ref))
+
+    bins = journalbin.Moves(bin_records, bin_folders, recyclebin.Reader(
+        lambda row: files.stream(session.volume, session.disk, row)).read, _bin_item, show)
     moved_in = [0]                 # files and folders renamed into a bin, before any filter
 
     def path_now(record, file_now):

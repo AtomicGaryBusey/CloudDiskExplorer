@@ -22,6 +22,7 @@ from .bounded import Capped, Distinct
 NEAR_SECONDS = 60
 NEAR_ITEMS = 64                 # bin records of one path in one such stretch looked at for a delete
 MAX_RECORD_FILES = 10_000       # $I and INFO2 files read
+MAX_FOLDERS = 10_000            # folders of bins; an item in one past them is said not to be placed
 MAX_ITEMS = 100_000             # and the items they name
 MAX_NAMES = 1_000_000           # names given in a bin (renames into it, files made in it) kept from the first pass
 ITEM = re.compile(r"\$r.+|d[a-z]\d+(?:\..*)?", re.IGNORECASE)       # an item's name in a bin: $RABCDEF.txt, Dc1.txt
@@ -34,13 +35,18 @@ def same_path(windows_path: str | None) -> str:
 
 
 class Moves:
-    """`load`: () -> (the volume's Recycle Bin record files' index rows, a function reading one's bytes); called once,
-    and only when a listed record needs them."""
+    """`load`: () -> the index rows of the volume's Recycle Bin record files; `folders`: () -> (ID, path, sequence or
+    None) of each folder that can hold a bin's items; `read`: a row -> its bytes, within bounds (recyclebin.Reader). The
+    files are read once, and only when a listed record needs them."""
 
-    def __init__(self, load, item_of, show):
-        self._load, self._item_of, self._show = load, item_of, show
-        self._renamed = Distinct(MAX_NAMES)     # names files were given by a rename that are an item's in a bin
-        self._made = Distinct(MAX_NAMES)        # such names of files made under them: .values, name -> the file
+    def __init__(self, load, folders, read, item_of, show):
+        self._load, self._list_folders, self._bytes, self._item_of, self._show = load, folders, read, item_of, show
+        self._folders: dict | None = None       # a bin folder's ID in the journal -> [(its path, sequence or None)]
+        self._placed: set = set()               # the paths in it, any case
+        # By the item's whole path in the bin, never by its name alone: anyone can give a file elsewhere on the volume
+        # the name of one in the bin, which hid a real move (a review of 2026-12-23)
+        self._renamed = Distinct(MAX_NAMES)     # paths in a bin that files were given by a rename
+        self._made = Distinct(MAX_NAMES)        # and those files were made under: .values, path -> the file
         self._items: dict | None = None         # an item's path in the bin, any case -> (record file, Item, live?)
         # (the path it had, when it was recycled in units of NEAR_SECONDS) -> [(record file, Item, its path in the bin,
         # live?)]: in units, so that a bin of one path's records costs a delete of it no more than NEAR_ITEMS looked at
@@ -51,24 +57,65 @@ class Moves:
         """The first pass over the journal, every record."""
         if not record.reason & (0x100 | 0x2000) or not record.name or not ITEM.fullmatch(record.name):
             return
-        name = record.name.casefold()
-        if record.reason & 0x2000:              # RENAME_NEW_NAME
-            self._renamed.add(name)
-        elif self._made.add(name) and self._made.values[name] is None:         # FILE_CREATE, its first
-            self._made.values[name] = self._show(tuple(record.ref))
+        for folder, sequence in self._bin_folders().get(self._id(record.parent), ()):
+            if sequence is not None and sequence != record.parent[1]:       # an earlier folder of the same segment
+                continue
+            path = f"{folder}/{record.name}".casefold()
+            if record.reason & 0x2000:              # RENAME_NEW_NAME
+                self._renamed.add(path)
+            elif self._made.add(path) and self._made.values[path] is None:         # FILE_CREATE, its first
+                self._made.values[path] = self._show(tuple(record.ref))
+
+    def _id(self, ref) -> tuple:
+        ref = tuple(ref)
+        return ref if ref in self._bin_folders() else ref[:1]
+
+    def _bin_folders(self) -> dict:
+        """The folders of the volume's bins: only names given in them are an item's."""
+        if self._folders is None:
+            self._folders = {}
+            try:
+                for at, path, sequence in self._list_folders():
+                    self._folders.setdefault(tuple(at), []).append((path, sequence))
+                    self._placed.add(path.casefold())
+            except Exception as exc:            # each item of an unplaced folder then says so in its row
+                self.notes.append(f"recycled: the Recycle Bin's folders could not be looked up in the index: "
+                                  f"{cli._printable(str(exc))[:200]}")
+        return self._folders
+
+    def _is_placed(self, item: str) -> bool:
+        self._bin_folders()             # not looked up yet where no record of the journal gives an item's name
+        return item.casefold().rsplit("/", 1)[0] in self._placed
+
+    def _no_rename(self, where: str) -> str | None:
+        """What the journal says of a rename to an item's path in the bin: None where it has one."""
+        path = where.casefold()
+        if path in self._renamed.values:
+            return None
+        if self._renamed.dropped:
+            return (f"whether the journal has a rename to its name there, {cli._printable(where)}, cannot be told: it has "
+                    f"more than {self._renamed.limit} names in the bin, and those past them were not kept")
+        if not self._is_placed(path):
+            return (f"whether the journal has a rename to its name there, {cli._printable(where)}, cannot be told: the "
+                    f"index does not have that folder's own record")
+        return f"the journal has no rename to its name there, {cli._printable(where)}"
 
     def _read(self) -> None:
         self._items = {}
         unread = 0
         try:
-            rows, read = self._load()
             files = Capped(MAX_RECORD_FILES)
-            for row in rows:
+            for row in self._load():
                 files.add(row)
             kept = 0
-            for row in files:
+            for number, row in enumerate(files):
                 try:
-                    items, _ = recyclebin.parse_record(row["name"], read(row))
+                    items, _ = recyclebin.parse_record(row["name"], self._bytes(row))
+                except recyclebin.PastBudget:
+                    self.notes.append(f"recycled: {len(files) - number} of the Recycle Bin's record files (INFO2, $I) were "
+                                      f"not read: those before them reached the limit on all of them, "
+                                      f"{recyclebin.MAX_RECORD_BYTES >> 20} MiB")
+                    break
                 except Exception:           # a deleted record's bytes may be another file's; damage
                     unread += 1
                     continue
@@ -127,32 +174,41 @@ class Moves:
                     f"{cli._printable(record_item.original_path)} at {self._when(record_item)}, by the bin's own record "
                     f"{cli._printable(file)}{'' if live else ' (itself deleted)'}"
                     + (f", so it was {cli._printable(record_item.original_path + below.replace('/', chr(92)))}" if below
-                       else "") + "; the journal does not have the move")
-        return ("deleted from inside the Recycle Bin; the journal does not have its move there, and no record of the "
-                "bin's says where it was before")
+                       else "") + "; " + self._no_origin(item))
+        return (f"deleted from inside the Recycle Bin; {self._no_origin(item)}, and no record of the bin's that was read "
+                f"says where it was before")
+
+    def _no_origin(self, item) -> str:
+        if item.casefold() in self._renamed.values:
+            return "the journal has a rename to its name in the bin, but not where from, or that was not kept"
+        if self._renamed.dropped or not self._is_placed(item):
+            return self._no_rename(item) or ""
+        return "the journal does not have the move"
 
     def _near(self, record, path) -> str | None:
-        if record.time is None or self._renamed.dropped:    # with names not kept, "no rename" could not be said
+        if record.time is None:
             return None
         if self._items is None:
             self._read()
         unit = record.time // (NEAR_SECONDS * 10**9)
-        for file, item, where, live in (entry for at in (unit - 1, unit, unit + 1)
-                                        for entry in self._by_original.get((path.casefold(), at), ())):
+        beside = [self._by_original[path.casefold(), at] for at in (unit - 1, unit, unit + 1)
+                  if (path.casefold(), at) in self._by_original]
+        for file, item, where, live in (entry for some in beside for entry in some):
             if abs(item.deleted_ns - record.time) > NEAR_SECONDS * 10**9:
                 continue
-            name = where.rsplit("/", 1)[-1]
-            if name.casefold() in self._renamed.values:        # that item was renamed into the bin: another file than this
+            no_rename = self._no_rename(where)
+            if no_rename is None:           # that item was renamed into the bin: another file than this
                 continue
-            made = self._made.values.get(name.casefold())
+            made = self._made.values.get(where.casefold())
             seconds = (record.time - item.deleted_ns) / 1e9
             return (f"perhaps a move into the Recycle Bin, not certain: the bin's record {cli._printable(file)}"
                     f"{'' if live else ' (itself deleted)'} says this path was recycled at {self._when(item)}, "
-                    f"{abs(seconds):.0f} s {'before' if seconds >= 0 else 'after'} this delete, and the journal has no "
-                    f"rename to its name there, {cli._printable(name)}"
+                    f"{abs(seconds):.0f} s {'before' if seconds >= 0 else 'after'} this delete, and {no_rename}"
                     + (f", but a file made under it ({made}), as a copy into the bin would be" if made else "")
                     + ". Another file of the same path may be the one recycled")
-        return None
+        dropped = sum(some.dropped for some in beside)
+        return (f"not known whether this was a move into the Recycle Bin: {dropped} more of the bin's records name this "
+                f"path within minutes of this delete than the {NEAR_ITEMS} a minute looked at") if dropped else None
 
     @staticmethod
     def _when(item) -> str:

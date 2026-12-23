@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from cdexp import files, journal, journalbin, ops
+from cdexp import files, journal, journalbin, ops, recyclebin
 
 BASE = 1_793_000_000                                    # 2026-10-26T07:33:20Z
 CLOSE = 0x80000000
@@ -24,15 +24,19 @@ def i_file(path, second) -> bytes:
     return struct.pack("<QQQI", 2, 5, filetime, len(path) + 1) + (path + "\0").encode("utf-16-le")
 
 
-def run(monkeypatch, records, bin_files=None, held=None, **given):
+def run(monkeypatch, records, bin_files=None, held=None, folders=((31, 0),), sizes=None, **given):
     """The journal's rows over `records`, in a volume whose bin has these record files {name: bytes, or an exception}."""
     live = [(30, DOCS), (31, BIN), (11, "/$Extend"), (28, "/$Extend/$Deleted")]
-    rows = [{"path": f"{BIN}/{name.lstrip('-')}", "name": name.lstrip("-"), "size": len(data) if data else 0,
+    rows = [{"path": f"{BIN}/{name.lstrip('-')}", "name": name.lstrip("-"), "size": (sizes or {}).get(name, len(data) if data else 0),
              "deleted": name.startswith("-"), "_data": data} for name, data in (bin_files or {}).items()]
 
     def execute(sql, *a):
         if "$I%" in sql:
             return iter(rows)
+        if "ref, deleted" in sql:
+            return iter(folders if a[0][0] == BIN else [])
+        if "parent_path" in sql:
+            return iter([(BIN,)] if a else [("/$Recycle.Bin",), ("/Users",)])
         return [(p,) for p in (held or {}).get(a[0][0], [])] if "ref = ?" in sql else live
 
     def stream(volume, disk, row):
@@ -116,7 +120,7 @@ def test_the_bins_own_record_says_it_where_the_journal_no_longer_has_the_move(mo
     assert said["40-1"] == ("deleted from the Recycle Bin, not from where it was kept: it was moved into the bin from "
                             "C:\\Users\\a\\plan.txt at 2026-10-26T07:25:00.0000000Z, by the bin's own record "
                             f"{BIN}/$IAAAAAA.txt; the journal does not have the move")
-    assert said["41-1"].endswith("no record of the bin's says where it was before")
+    assert said["41-1"].endswith("no record of the bin's that was read says where it was before")
     assert "from D:\\old at" in said["51-1"] and "(itself deleted), so it was D:\\old\\in.txt;" in said["51-1"]
 
 
@@ -155,20 +159,107 @@ def test_what_could_not_be_read_is_said(monkeypatch):
 
     def broken():
         raise OSError("no index")
-    moves = journalbin.Moves(broken, lambda path: None, str)
+    moves = journalbin.Moves(broken, None, None, lambda path: None, str)
     assert moves.said(gone[0], "/a.txt", None, {}) is None and "could not be read" in moves.notes[0]
 
 
-def test_nothing_is_said_of_no_rename_where_not_every_name_was_kept(monkeypatch):
+ELSEWHERE = (32, 1)
+
+
+@pytest.mark.parametrize("parent", [ELSEWHERE, (31, 9)], ids=["another folder", "an earlier folder of the bin's segment"])
+def test_a_namesake_outside_the_bin_hides_nothing(monkeypatch, parent):
+    """Review, 2026-12-23: names were kept without their folder, so a file anywhere given the item's name (which any user
+    can do) took away the row's "perhaps a move into the Recycle Bin"."""
+    decoy = [rec(OLD, (90, 1), docs, "x", 1), rec(NEW | CLOSE, (90, 1), parent, "$RAAAAAA.txt", 1),
+             rec(CREATE | CLOSE, (91, 1), parent, "$RAAAAAA.txt", 2)]
+    rows, _ = run(monkeypatch, [*decoy, rec(DELETE | CLOSE, (40, 1), docs, "plan.txt", 60)],
+                  {"$IAAAAAA.txt": i_file("C:\\Users\\a\\Documents\\plan.txt", 0)})
+    said = next(r for r in rows if r["file"] == "40-1")["recycled"]
+    assert said.startswith("perhaps a move") and f"no rename to its name there, {BIN}/$RAAAAAA.txt" in said
+    assert "a file made under it" not in said
+
+
+def test_names_outside_the_bin_do_not_use_up_the_limit(monkeypatch):
+    monkeypatch.setattr(journalbin, "MAX_NAMES", 1)
+    decoys = [rec(NEW | CLOSE, (90 + n, 1), ELSEWHERE, f"$RDECOY{n}", 1) for n in range(5)]
+    rows, _ = run(monkeypatch, [*decoys, rec(DELETE | CLOSE, (40, 1), docs, "plan.txt", 3)],
+                  {"$IAAAAAA.txt": i_file("C:\\Users\\a\\Documents\\plan.txt", 0)})
+    assert "the journal has no rename to its name there" in next(r for r in rows if r["file"] == "40-1")["recycled"]
+
+
+def test_the_row_says_where_a_limit_leaves_it_untold(monkeypatch):
     monkeypatch.setattr(journalbin, "MAX_NAMES", 0)
-    assert near(monkeypatch)[0]["recycled"]                             # no name in a bin at all in this journal
-    assert near(monkeypatch, renamed=True)[0]["recycled"] is None
+    said = near(monkeypatch, renamed=True)[0]["recycled"]
+    assert said.startswith("perhaps") and "cannot be told: it has more than 0 names in the bin" in said
+    rows, _ = run(monkeypatch, [*recycle((41, 1), "q", "$RQQQQQQ", 1), rec(DELETE | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 90)])
+    assert "cannot be told: it has more than 0 names" in rows[-1]["recycled"]
+    assert "the journal does not have the move" not in rows[-1]["recycled"]
+
+
+def test_a_bin_folder_the_index_cannot_place_is_said(monkeypatch):
+    assert "the index does not have that folder's own record" in near(monkeypatch, folders=())[0]["recycled"]
+    rows, _ = run(monkeypatch, [rec(DELETE | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 90)], folders=())
+    assert "does not have that folder" in rows[0]["recycled"] and "does not have the move" not in rows[0]["recycled"]
+    # a deleted folder's sequence number now is not the one its records have: its segment alone is compared
+    assert near(monkeypatch, renamed=True, folders=((31, 1),))[0]["recycled"] is None
+
+
+def test_records_of_one_path_past_those_looked_at_are_said(monkeypatch):
+    """64 items renamed into the bin (other files), and one past them that was not looked at."""
+    monkeypatch.setattr(journalbin, "NEAR_ITEMS", 2)
+    names = ["$RAAAAAA.txt", "$RBBBBBB.txt", "$RCCCCCC.txt"]
+    records = [r for n, name in enumerate(names[:2]) for r in recycle((70 + n, 1), "plan.txt", name, 1)]
+    for count, expected in ((2, None), (3, "not known whether this was a move into the Recycle Bin: 1 more")):
+        rows, _ = run(monkeypatch, [*records, rec(DELETE | CLOSE, (40, 1), docs, "plan.txt", 3)],
+                      {n.replace("$R", "$I"): i_file("C:\\Users\\a\\Documents\\plan.txt", 0) for n in names[:count]})
+        said = next(r for r in rows if r["file"] == "40-1")["recycled"]
+        assert said is None if expected is None else said.startswith(expected)
+
+
+def test_a_rename_with_no_old_name_is_not_called_missing(monkeypatch):
+    """The journal begins between the rename's two records."""
+    rows, _ = run(monkeypatch, [rec(NEW | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 1),
+                                rec(DELETE | CLOSE, (40, 1), binned, "$RAAAAAA.txt", 90)])
+    assert "the journal has a rename to its name in the bin, but not where from" in rows[-1]["recycled"]
+
+
+def test_record_files_are_read_within_bounds_whatever_size_the_disk_gives(monkeypatch):
+    """Review, 2026-12-23: the size check trusted the size the disk states."""
+    pulled = []
+
+    def endless(row):
+        while True:
+            pulled.append(1)
+            assert len(pulled) < 5000, "read on past the limit"
+            yield b"x" * 1024
+    reader = recyclebin.Reader(endless)
+    with pytest.raises(ValueError, match="more than 65536 bytes, though the disk gives 544"):
+        reader.read({"name": "$IAAAAAA.txt", "size": 544})
+    assert len(pulled) == 65
+    with pytest.raises(ValueError, match="larger than any such file"):
+        reader.read({"name": "$IAAAAAA.txt", "size": 70_000})
+    monkeypatch.setattr(recyclebin, "MAX_INFO2", 200 * 1024)            # INFO2's own limit
+    with pytest.raises(ValueError, match="more than 204800 bytes"):
+        reader.read({"name": "INFO2", "size": 0})
+    assert reader.used == (65 + 201) * 1024                             # what failed was read too
+    with pytest.raises(recyclebin.PastBudget):
+        recyclebin.Reader(endless, 10 * 1024).read({"name": "$IAAAAAA.txt", "size": 0})
+
+
+def test_all_record_files_together_have_a_limit_and_a_note_says_what_it_left(monkeypatch):
+    real = recyclebin.Reader
+    monkeypatch.setattr(recyclebin, "Reader", lambda stream: real(stream, 100))
+    rows, result = run(monkeypatch, [rec(DELETE | CLOSE, (40, 1), binned, f"${'R'}AAAAAA.txt", 90),
+                                     rec(DELETE | CLOSE, (41, 1), binned, "$RCCCCCC.txt", 90)],
+                       {f"$I{c * 6}.txt": i_file(f"C:\\{c}.txt", 0) for c in "ABCD"})
+    assert "C:\\A.txt" in rows[0]["recycled"] and "no record of the bin's that was read" in rows[1]["recycled"]
+    assert any(n.startswith("recycled: 2 of the Recycle Bin's record files (INFO2, $I) were not read") for n in result.notes)
 
 
 def test_the_bins_records_are_read_only_when_needed(monkeypatch):
     def never():
         raise AssertionError("read")
-    moves = journalbin.Moves(never, lambda path: None, str)
+    moves = journalbin.Moves(never, None, None, lambda path: None, str)
     assert moves.said(rec(CREATE, (1, 1), docs, "a", 1), "/a", None, {}) is None and moves._items is None
 
 
@@ -195,4 +286,7 @@ def test_many_records_of_one_path_cost_a_delete_little(monkeypatch):
     began = time.monotonic()
     rows, _ = run(monkeypatch, [rec(DELETE | CLOSE, (100 + n, 1), docs, "plan.txt", n * 3) for n in range(3000)],
                   {f"$I{n:06}.txt": entry for n in range(3000)})
-    assert sum(bool(r["recycled"]) for r in rows) == 21 and time.monotonic() - began < 30
+    said = [r["recycled"] for r in rows if r["recycled"]]
+    assert sum(s.startswith("perhaps") for s in said) == 21 and time.monotonic() - began < 30
+    # a little later than 60 s after those looked at, one not looked at may still be nearer: said, not left out
+    assert all(s.startswith("not known whether") for s in said[21:]) and len(said) < 60

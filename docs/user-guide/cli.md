@@ -5583,7 +5583,9 @@ easily taken for it. `recycled` says what a record has to do with a bin, and on 
 - on a delete outside a bin: `perhaps a move into the Recycle Bin, not certain`, when a record of the bin names the same
   path (its drive letter is not compared) within 60 s of the delete, and the journal has no rename to that item's name
   in the bin. The file may have been copied into the bin and the original deleted; a file made under the item's name is
-  named where the journal has one. It can also be another file of the same path. No real image tested has such a row.
+  named where the journal has one. It can also be another file of the same path. A file elsewhere on the volume that has the item's name does not
+  count as that rename: only its whole path in the bin does. Where a limit or a missing folder leaves something
+  untold, the row says so. No real image tested has such a row.
 - empty: neither the journal nor the bin's records tie the record to a bin. That does not say the user did not recycle
   the file.
 

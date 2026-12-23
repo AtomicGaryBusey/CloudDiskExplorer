@@ -100,6 +100,37 @@ def parse_i(data: bytes) -> Item:
     return Item(f"$I v{version}", path, _ns(filetime), size)
 
 
+MAX_RECORD_BYTES = 256 << 20     # of all record files, in one reading of them
+
+
+class PastBudget(Exception):
+    """The record files read so far reached the limit on all of them."""
+
+
+class Reader:
+    """Reads record files within bounds counted as the bytes come, not by the sizes the disk states: each file by its
+    kind, and all of them together. `stream`: an index row -> its bytes in pieces."""
+
+    def __init__(self, stream, total: int = MAX_RECORD_BYTES):
+        self.stream, self.total, self.used = stream, total, 0
+
+    def read(self, row) -> bytes:
+        limit = MAX_I_FILE if row["name"].upper().startswith("$I") else MAX_INFO2
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes: larger than any such file ({limit})")
+        if self.used >= self.total:
+            raise PastBudget
+        data = bytearray()
+        for piece in self.stream(row):
+            data += piece
+            self.used += len(piece)
+            if len(data) > limit:
+                raise ValueError(f"more than {limit} bytes, though the disk gives {row['size']}: larger than any such file")
+            if self.used > self.total:
+                raise PastBudget
+        return bytes(data)
+
+
 INFO2_NAME = re.compile(r"(?i)^/(?:.*/)?(?:RECYCLER|RECYCLED)/(?:[^/]+/)?INFO2$")
 I_NAME = re.compile(r"(?i)^/(?:.*/)?\$RECYCLE\.BIN/(?:[^/]+/)?\$I[^/]*$")
 
