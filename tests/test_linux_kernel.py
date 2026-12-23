@@ -678,3 +678,41 @@ def test_f2fs_log_after_the_checkpoint_is_followed_only_while_it_is_the_checkpoi
         changed = bytearray(data)
         struct.pack_into("<I", changed, after + 4092, onward)
         assert "after" in [name for name, _ in F2fsFS(io.BytesIO(changed)).synced_after.values()]
+
+
+def test_reiserfs_deleted_does_not_mix_a_files_items_of_different_times(analysis):
+    """40 small files whose items the tree split and joined again as others came and went: for three of them a part of an
+    older split was laid over the newest item, and more bytes were said to be named than the file has."""
+    rows = {r["name"]: r for r in analysis("reiserfs-moved", "reiserfs-deleted")[0]}
+    size = {f"{n:02}": 1000 + 90 * n for n in range(40)}
+    assert {n: (r["size"], r["sha256"]) for n, r in rows.items()} == {
+        n: (z, hashlib.sha256(line(f"small{int(n)}", z)).hexdigest()) for n, z in size.items()}
+    assert {n: r["data"] for n, r in rows.items()} == {
+        n: f"{z} of {z} bytes named by the logged items" for n, z in size.items()}
+
+
+def test_reiserfs_newer_items_come_first_and_older_ones_fill_what_they_leave():
+    import random
+
+    from cdexp.reiserfs import TYPE_DIRECT, TYPE_INDIRECT, ReiserFS, _first_of
+
+    assert _first_of([]) == [] and _first_of([(5, 5), (-3, 4), (9, 2)]) == []
+    assert _first_of([(10, 20), (0, 30), (25, 40)]) == [(1, 0, 10), (0, 10, 20), (1, 20, 30), (2, 30, 40)]
+    chance = random.Random(3)
+    for _ in range(200):
+        spans = [(lo := chance.randrange(40), lo + chance.randrange(1, 20)) for _ in range(chance.randrange(1, 9))]
+        want = {at: min(n for n, (lo, hi) in enumerate(spans) if lo <= at < hi) for at in range(60)
+                if any(lo <= at < hi for lo, hi in spans)}
+        got = _first_of(spans)
+        assert {at: n for n, lo, hi in got for at in range(lo, hi)} == want
+        assert sum(hi - lo for _, lo, hi in got) == len(want) and got == sorted(got, key=lambda p: p[1])
+    fs = object.__new__(ReiserFS)
+    fs.block_size = 4096
+    newer = (4097, TYPE_DIRECT, b"tail" * 25, None)
+    older = (1, TYPE_INDIRECT, struct.pack("<3I", 7, 8, 0), None)
+    assert fs._pieces((2, 9), 12_000, [newer, older]) == [
+        (0, 4096, 7 * 4096, None), (4096, 100, None, b"tail" * 25), (4196, 3996, 8 * 4096 + 100, None),
+        (8192, 3808, None, None)]
+    assert fs._pieces((2, 9), 4, [newer, older]) == [(0, 4, 7 * 4096, None)]
+    assert fs._pieces((2, 9), 9000, [(0, TYPE_DIRECT, b"x", None), (1 << 60, TYPE_DIRECT, b"x", None),
+                                     (1, TYPE_INDIRECT, b"\1\2", None)]) == []

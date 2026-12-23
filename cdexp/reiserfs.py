@@ -21,6 +21,7 @@ files under a hidden .reiserfs_priv folder, which is listed as it is).
 
 from __future__ import annotations
 
+import heapq
 import io
 import stat as statmod
 import struct
@@ -111,6 +112,34 @@ def _key(raw: bytes, at: int, v2: bool) -> tuple[int, int, int, int]:
         return dir_id, objectid, packed & ((1 << 60) - 1), packed >> 60
     offset, uniqueness = struct.unpack_from("<II", raw, at + 8)
     return dir_id, objectid, offset, V1_TYPES.get(uniqueness, -1)
+
+
+def _first_of(spans: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
+    """[(which, from, to)], apart and in order: every place the spans [from, to) hold, each from the first span in the
+    list that holds it."""
+    order = sorted((lo, n) for n, (lo, hi) in enumerate(spans) if 0 <= lo < hi)
+    out: list[tuple[int, int, int]] = []
+    here: list[tuple[int, int]] = []            # a heap of (which, its end) that began at or before `at`
+    at = i = 0
+    while i < len(order) or here:
+        if not here:
+            at = max(at, order[i][0])
+        while i < len(order) and order[i][0] <= at:
+            heapq.heappush(here, (order[i][1], spans[order[i][1]][1]))
+            i += 1
+        while here and here[0][1] <= at:
+            heapq.heappop(here)
+        if not here:
+            continue
+        which, end = here[0]
+        if i < len(order):
+            end = min(end, order[i][0])
+        if out and out[-1][0] == which and out[-1][2] == at:
+            out[-1] = (which, out[-1][1], end)
+        else:
+            out.append((which, at, end))
+        at = end
+    return out
 
 
 class ReiserFS:
@@ -364,11 +393,17 @@ class ReiserFS:
 
     def _pieces(self, obj, size: int, items=None):
         """(file offset, length, volume offset or None for a hole, bytes for a direct item) in file order; `items`:
-        (key offset, type, body, where) of the object's data items, when not the live tree's."""
+        (key offset, type, body, where) of the object's data items, when not the live tree's: these are of several
+        times, the newest first, and an older one gives only what no newer one does."""
         out = []
         bs = self.block_size
-        for offset, kind, body, where in sorted(self._data.get(obj, []) if items is None else items,
-                                                key=lambda p: p[0]):
+        if items is not None:
+            spans = [(i[0] - 1, min(size, i[0] - 1 + (len(i[2]) if i[1] == TYPE_DIRECT else len(i[2]) // 4 * bs)))
+                     for i in items]
+            for n, lo, hi in _first_of(spans):
+                out.extend(self._item_part(items[n], lo, hi))
+            return out
+        for offset, kind, body, where in sorted(self._data.get(obj, []), key=lambda p: p[0]):
             start = offset - 1                  # key offsets start at 1
             if kind == TYPE_DIRECT:
                 out.append((start, min(len(body), max(0, size - start)), None, body))
@@ -380,6 +415,20 @@ class ReiserFS:
                     break
                 out.append((here, min(bs, size - here), number * bs if number else None, None))
         return out
+
+    def _item_part(self, item, lo: int, hi: int):
+        """The pieces, as _pieces gives them, of the part [lo, hi) of the file that one data item holds."""
+        offset, kind, body, _where = item
+        bs, start = self.block_size, offset - 1
+        if kind == TYPE_DIRECT:
+            yield lo, hi - lo, None, body[lo - start:hi - start]
+            return
+        while lo < hi:
+            n, into = divmod(lo - start, bs)
+            number, = struct.unpack_from("<I", body, 4 * n)
+            length = min(bs - into, hi - lo)
+            yield lo, length, number * bs + into if number else None, None
+            lo += length
 
     def _runs(self, obj, size: int) -> list[tuple[int, int]]:
         runs: list[list[int]] = []
@@ -553,7 +602,8 @@ class ReiserFS:
                         "found_in": "journal" if where is not None else "free space",
                         "parent_path": parent_entry.path if parent_entry is not None else None,
                         "blocks": self._blocks_named(items.get(obj, {})),
-                        "items": [(o, k, b, w) for o, (_, k, b, w) in items.get(obj, {}).items()]})
+                        "items": [(o, k, b, w) for o, (_, k, b, w) in
+                                  sorted(items.get(obj, {}).items(), key=lambda i: -i[1][0])]})
         out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -(f["transaction"] or -1)))
         return out
 

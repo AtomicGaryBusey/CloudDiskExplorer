@@ -268,6 +268,14 @@ def reiserfs_reused(root, remount):
     remove(root, "b")
 
 
+def reiserfs_moved(root, remount):
+    for n in range(40):                     # small files, held in the leaves: each new one moves parts of others along
+        write(f"{root}/{n * 7 % 40:02}", text(f"small{n * 7 % 40}", 1000 + 90 * (n * 7 % 40)))
+        os.sync()
+    for start in (1, 0, 2):
+        remove(root, *(f"{n:02}" for n in range(start, 40, 4 if start != 1 else 2)))
+
+
 def f2fs_reused(root, remount):
     for n in range(8):
         write(f"{root}/old{n}", text(f"old{n}", 1 << 20))
@@ -389,5 +397,6 @@ RECIPES = {
     "erofs-512-deflate": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "512", "-z", "deflate", "-E", "legacy-compress"],
                           erofs_compressed),
     "jffs2": ("jffs2", 2, JFFS2, jffs2),
+    "reiserfs-moved": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_moved),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }
