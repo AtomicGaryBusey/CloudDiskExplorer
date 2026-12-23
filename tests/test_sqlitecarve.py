@@ -1525,3 +1525,68 @@ def test_a_cut_copy_of_a_row_in_use_is_not_a_deleted_one(tmp_path):
     found, _ = _without_rowid(tmp_path, "k TEXT PRIMARY KEY, v TEXT", rows[::2] + rows[1::2])
     assert sorted(tuple(r.values.values()) for r in found if r.state == "live") == sorted(rows)
     assert [r for r in found if r.state != "live"] == []
+
+
+def test_a_row_inside_a_long_value_is_not_said_to_be_on_a_free_page(tmp_path):
+    """The commit security review of 22147afd: bytes a person can put in a message (a blob on overflow pages) that look
+    like a row were given as a deleted row "on a page nothing uses now"."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA page_size = 4096")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE t (k TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID")
+    con.execute("CREATE TABLE gone (k TEXT PRIMARY KEY, n INTEGER, z TEXT) WITHOUT ROWID")
+    con.execute("INSERT INTO gone VALUES ('real', 5, 'z')")
+    con.execute("CREATE TABLE messages (body BLOB)")
+    forged = bytes([3 + 6 + 1, 3, 13 + 2 * 6, 1]) + b"forged" + bytes([7])
+    con.execute("INSERT INTO messages VALUES (?)", (b"\xff" * 9000 + forged + b"\xff" * 9000,))
+    con.execute("DROP TABLE gone")
+    con.commit()
+    con.close()
+    notes: list = []
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+    by = {r.values.get("k"): "; ".join(r.notes) for r in records if r.table in ("t", "gone")}
+    assert "perhaps part of a long value in use" in by["forged"] and "SQLite has as free" not in by["forged"], (by, notes)
+    assert "on a page SQLite has as free" in by["real"]
+
+
+def test_a_partly_overwritten_row_is_a_copy_only_when_all_that_is_left_agrees():
+    """The commit security review of 22147afd: a row was left out, with no word, when its first whole columns were as in
+    a row in use, so an edited one's earlier text was hidden."""
+    table = sqlitecarve.parse_create("CREATE TABLE t (chat TEXT, id INTEGER, body TEXT, PRIMARY KEY (chat, id)) WITHOUT ROWID", True)
+    assert table.key == 2
+    now = {"chat": "c", "id": 1, "body": "nothing happened"}
+    def same(whole, **values):
+        return sqlitecarve._same_as_known(dict(now, **values), whole, table, now)
+    assert same(["chat", "id"], body="nothing ha") and same(["chat", "id"], body="nothing\ufffd") and same(["chat"], id=None, body=None)
+    assert not same(["chat", "id"], body="meet me at") and not same(["chat", "id"], id=2, body="nothing ha")
+
+
+def test_without_rowid_tables_past_the_cap_are_told_of(tmp_path, monkeypatch):
+    """The commit security review of 22147afd: many tables, in use or dropped, kept others from being looked for with no
+    word. Each kind has half of the cap, and the rest are counted."""
+    monkeypatch.setattr(sqlitecarve, "MAX_TABLES", 4)
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA page_size = 4096")
+    con.execute("PRAGMA secure_delete = OFF")
+    con.execute("CREATE TABLE secret (k TEXT PRIMARY KEY, a INTEGER, b INTEGER, c TEXT) WITHOUT ROWID")
+    con.execute("INSERT INTO secret VALUES ('found', 5, 6, 'too')")
+    for k in range(7):
+        con.execute(f"CREATE TABLE filler{k} (k TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID")
+    con.commit()
+    con.execute("DROP TABLE secret")
+    con.commit()
+    con.close()
+    notes: list = []
+    _, records = sqlitecarve.read(path.read_bytes(), None, "a.db", notes)
+    assert [r.values["k"] for r in records if r.table == "secret"] == ["found"], notes
+    assert any("4 more WITHOUT ROWID table(s), in use or dropped" in n for n in notes), notes
+
+
+def test_long_column_names_are_not_repeated_in_every_cut_rows_note():
+    long = "c" * 4000
+    table = sqlitecarve.Table("t", [long + str(k) for k in range(40)], ["text"] * 40, declared=[])
+    page = b"abc" + bytes(200)
+    _, _, notes = sqlitecarve._decode_body(page, [13 + 2 * 50] * 40, 0, table, 3, overflow=True, freed=True)
+    assert sum(map(len, notes)) < 3000 and "and 19 more not read" in notes[1]
