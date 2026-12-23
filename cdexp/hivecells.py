@@ -5,9 +5,9 @@ registry API gives for the same hive (compared key by key on Windows 11, docs/re
 
 - a string (REG_SZ, REG_EXPAND_SZ) is UTF-16: dissect.regf reads one whose first character has a high byte as 8-bit
   text, so a Chinese or Japanese value came out as other characters. Some programs do write 8-bit text into one, which
-  Windows then shows as such characters. Where the bytes are long enough ASCII to be sure of it, the value is that text,
-  the one place this differs from Windows, and a note gives Windows' reading (ascii_text); where they only may be, the
-  value is Windows' and the note gives the text (eight_bit);
+  Windows then shows as such characters. Where the bytes are long enough ASCII and do not end as UTF-16 does, the value
+  is that text, the one place this differs from Windows, and a note gives Windows' reading (ascii_text); where they only
+  may be, the value is Windows' and the note gives the text (eight_bit);
 - a name stored as 8-bit characters is Latin-1, never UTF-8 (`Ã©` is not `é`), and one holding half of a surrogate
   pair is still a name (written \\uD83D, see names.py);
 - the default value has no name, and is not a value named "(Default)";
@@ -24,6 +24,7 @@ import io
 import re
 import struct
 from functools import cached_property
+from unicodedata import category
 
 from dissect.regf import regf
 
@@ -75,8 +76,10 @@ def _terminator(data: bytes) -> int:
 
 PRINTABLE = re.compile(rb"[\t\n\r\x20-\x7e\x80-\xff]+")
 ASCII_TEXT = re.compile(rb"[\x20-\x7e]+")
+NOT_TEXT = {"Cc", "Cn", "Co"}       # Unicode categories no ordinary text has (but tabs and line ends): controls, unassigned
+#                                     characters, private use
 LEAST_ASCII = 8                     # bytes of ASCII that are 8-bit text where the value does not end as UTF-16 does
-LEAST_ASCII_FITTING = 16            # and where it does: UTF-16 text can be all ASCII bytes by chance
+LEAST_ASCII_FITTING = 16            # and where it may: UTF-16 text can be all ASCII bytes by chance
 
 
 def _utf16(kind: int, data: bytes) -> tuple[str | list[str], str | None]:
@@ -92,6 +95,8 @@ def _utf16(kind: int, data: bytes) -> tuple[str | list[str], str | None]:
             parts.append("")
         shown = [decode_utf16(p.encode("utf-16-le", "surrogatepass")) for p in parts]
         why = "an odd byte follows the text" if len(data) % 2 and data[-1] else None
+        if nuls > (3 if body else 2):
+            why = "; ".join(filter(None, (why, f"{nuls} NULs end the list: padding, or empty strings at its end")))
     else:
         end = _terminator(data)
         text = data[:end].decode("utf-16-le", "surrogatepass")
@@ -102,24 +107,34 @@ def _utf16(kind: int, data: bytes) -> tuple[str | list[str], str | None]:
     return shown, why
 
 
+def _closed(data: bytes) -> bool:
+    """Whether a UTF-16 NUL is in `data`."""
+    return _terminator(data) < len(data) // 2 * 2
+
+
 def ascii_text(kind: int, data: bytes) -> str | list[str] | None:
     """The ASCII text a program stored in a string value, or None when the value is UTF-16 or may be. A list of strings
     is judged as a whole.
 
-    A quarter of the common Chinese and Japanese characters are two printable ASCII bytes in UTF-16 (25.4% of the 3,755
-    of GB 2312's first level), so bytes alone do not tell. Eight are enough where the end does not fit UTF-16: a NUL
-    but no UTF-16 one, or an odd length with no NUL. Sixteen are needed where it does, or where other bytes follow the
-    text, and only bytes that would be a Chinese character's count: not a unit with a NUL, a Latin letter between
-    Chinese ones, nor one whose high byte is "0" (U+30xx), as three of four hiragana are two ASCII bytes."""
+    It must never take real UTF-16 for ASCII: of 1,063,362 text values in 77 hives of Windows XP and 7 none was 8-bit
+    (docs/research-log.md 89), and a quarter of the common Chinese characters are two printable ASCII bytes. So an even
+    length with a UTF-16 NUL is UTF-16 whatever the bytes, and so is text with other bytes after it. Eight bytes are
+    enough where the end does not fit UTF-16: a NUL but no UTF-16 one, or an odd length. Sixteen are needed where it
+    may: an even length with no NUL (UTF-16 without its terminator), or a UTF-16 NUL and then one odd zero byte. Kana
+    (U+30xx) do not count among the sixteen, as three of four hiragana are two ASCII bytes."""
     if len(data) < LEAST_ASCII or not data[1]:          # UTF-16 of a Latin letter has a NUL there
         return None
-    body = data.rstrip(b"\0") if kind == 7 else data.partition(b"\0")[0]
-    parts = body.split(b"\0")
+    closed = _closed(data)
+    if closed and (kind == 7 or not len(data) % 2):
+        return None
+    if kind == 7 and data[-1] and b"\0" in data:        # a list cut before its end
+        return None
+    body = data.rstrip(b"\0")
+    parts = body.split(b"\0") if kind == 7 else [body]
     if any(len(p) < 2 or not ASCII_TEXT.fullmatch(p) for p in parts):
         return None
-    ends_as_utf16 = _terminator(data) < len(data) // 2 * 2 or data[-1] and not len(data) % 2
-    if ends_as_utf16 or data[len(body):].strip(b"\0"):
-        enough = 2 * sum(low != 0 and high not in b"\x000" for low, high in zip(body[::2], body[1::2])) >= LEAST_ASCII_FITTING
+    if closed or data[-1] and not len(data) % 2:
+        enough = 2 * sum(high != 0x30 for high in body[1::2]) >= LEAST_ASCII_FITTING
     else:
         enough = sum(map(len, parts)) >= LEAST_ASCII
     if not enough:
@@ -128,12 +143,33 @@ def ascii_text(kind: int, data: bytes) -> str | list[str] | None:
     return texts if kind == 7 else texts[0]
 
 
-def eight_bit(kind: int, data: bytes) -> str | None:
+def _rids(kind: int, data: bytes) -> str | None:
+    """A note on a key's default value whose bytes are as many account numbers (RIDs) as its type says, or None: SAM's
+    Aliases\\Members keys keep the count of an account's groups where the type goes, so the number of one group says
+    REG_SZ, and as text is one letter (544, the Administrators, is U+0220). Only of default values: one Greek or
+    Russian letter has the same bytes."""
+    if len(data) != 4 * kind:
+        return None
+    numbers = [n for (n,) in struct.iter_unpack("<I", data)]
+    if not all(500 <= n < 0x2000 for n in numbers):
+        return None
+    return f"its bytes may be 32-bit numbers, not text: {', '.join(map(str, numbers))}"
+
+
+def eight_bit(kind: int, data: bytes, default: bool = False) -> str | None:
     """A note on a string whose bytes are 8-bit text where Windows keeps UTF-16 (ascii_text), with what a Windows
     program reads there; or on one whose bytes may be, with that text; or None. Two Chinese characters can be four ASCII
     letters too, so "may be" is only said for text ended by a single NUL, and for four or more ASCII characters with no
-    NUL, or eight with several."""
-    if kind not in (1, 2, 7) or len(data) < 3 or not data[1]:
+    NUL, or eight with several; and of a value that ends as UTF-16 does, only if its UTF-16 text holds what no text
+    does. `default`: it is its key's default value (_rids)."""
+    if kind not in (1, 2, 7) or len(data) < 3:
+        return None
+    if default and (numbers := _rids(kind, data)):
+        return numbers
+    if not data[1]:
+        return None
+    if not len(data) % 2 and _closed(data) and not any(
+            category(c) in NOT_TEXT for c in set("".join(_utf16(kind, data)[0])) - set("\t\r\n")):
         return None
     if ascii_text(kind, data) is not None:
         read = _utf16(kind, data)[0]
@@ -159,7 +195,7 @@ def eight_bit(kind: int, data: bytes) -> str | None:
             + ("" if all(p.isascii() for p in parts) else " (read as Windows-1252)"))
 
 
-def decode(kind: int, data: bytes) -> tuple[int | str | list[str] | bytes, str | None]:
+def decode(kind: int, data: bytes, default: bool = False) -> tuple[int | str | list[str] | bytes, str | None]:
     """(a value's data as its type says, what of its bytes that leaves out or None). ValueError when the bytes are
     not a value of that type."""
     if kind in NUMBERS:
@@ -173,9 +209,8 @@ def decode(kind: int, data: bytes) -> tuple[int | str | list[str] | bytes, str |
     text, why = _utf16(kind, data)
     stored = ascii_text(kind, data)
     if stored is not None:
-        rest = b"" if kind == 7 else data[len(stored):]
-        text, why = stored, f"{len(rest)} bytes follow the text" if rest.strip(b"\0") else None
-    return text, "; ".join(filter(None, (why, eight_bit(kind, data)))) or None
+        text, why = stored, None            # only NULs follow it
+    return text, "; ".join(filter(None, (why, eight_bit(kind, data, default)))) or None
 
 
 class KeyValue(regf.KeyValue):
@@ -250,7 +285,7 @@ class KeyValue(regf.KeyValue):
         except Exception as exc:
             self.note(f"cannot be read ({exc})")
             raise
-        for text in filter(None, (self.problem, eight_bit(self.type, self.data))):
+        for text in filter(None, (self.problem, eight_bit(self.type, self.data, self.default))):
             self.note(text)
         return found
 

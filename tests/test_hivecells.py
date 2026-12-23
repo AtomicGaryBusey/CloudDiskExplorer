@@ -394,7 +394,8 @@ def test_a_crafted_list_costs_no_more_than_the_hive_is_large():
 @pytest.mark.parametrize("kind,data,text", [
     (1, b"path\0", "'path'"), (2, b"abc\0", "'abc'"),
     (1, b"no end", "'no end'"), (1, b"M\xfcller\0", "'Müller' (read as Windows-1252)"),
-    (1, b"in a buffer" + bytes(21), "'in a buffer'"), (7, b"one\0two\0\0", "['one', 'two']")])
+    (1, b"in a buffer\0junk", "'in a buffer'"), (7, b"one\0two\0\0", "['one', 'two']"),
+    (1, b"one notes.\0\0", "'one notes.'")])               # it ends as UTF-16 does, but "e " would be U+2065: no character
 def test_8_bit_text_in_a_string_value_is_given_beside_what_windows_shows(kind, data, text):
     """Programs write 8-bit text as REG_SZ. dissect.regf gave it; read as UTF-16 only, as Windows does, "path" is two
     Chinese characters, and nothing in any analysis said what the bytes are."""
@@ -411,6 +412,14 @@ def test_8_bit_text_in_a_string_value_is_given_beside_what_windows_shows(kind, d
 def test_utf_16_text_is_not_called_8_bit(text):
     for kind, tail in ((1, "\0"), (1, "\0\0"), (7, "\0\0"), (7, f"\0{text}\0\0")):
         assert "8-bit" not in _value(kind, (text + tail).encode(U16)).get("note", "")
+
+
+@pytest.mark.parametrize("raw", [
+    "用户公用打印机用户公用".encode(U16), "用户公用\r\n\t打印机".encode(U16), b"C:\\Tools\\run2.exe\0"])
+def test_a_value_that_ends_as_utf_16_does_has_no_8_bit_note(raw):
+    """An even length and a UTF-16 NUL: UTF-16 whatever its bytes, with nothing to say of an ordinary text."""
+    for kind in (1, 7):
+        assert _value(kind, raw + b"\0\0").keys() == {"name", "type", "data"}
 
 
 def test_a_reader_of_a_keys_own_values_leaves_its_notes_too():
@@ -599,25 +608,27 @@ def test_a_value_whose_data_cell_has_no_size_is_an_error():
 
 
 @pytest.mark.parametrize("kind,data,text", [
-    # 8 bytes where the end does not fit UTF-16
+    # 8 bytes where the end does not fit UTF-16: one NUL, or an odd length
     (1, b"setup.ex\0", "setup.ex"), (1, b"setup.exe\0", "setup.exe"), (2, b"setup.exe", "setup.exe"),
     (1, b"setup.exe\0\0", "setup.exe"), (7, b"one\0two\0six\0", ["one", "two", "six"]),
-    # 16 where it does
+    # 16 where it may: no NUL, or a UTF-16 one and an odd zero byte
     (1, b"C:\\Tools\\run.exe", "C:\\Tools\\run.exe"), (1, b"C:\\Tools\\run.exe\0\0\0", "C:\\Tools\\run.exe"),
-    (1, b"C:\\Tools\\run2.exe\0\0\0", "C:\\Tools\\run2.exe"), (1, b"C:\\Tools\\run.exe\0junk", "C:\\Tools\\run.exe"),
-    (7, b"C:\\Tools1\0run2.exe\0\0\0", ["C:\\Tools1", "run2.exe"])])
+    (7, b"C:\\Tools\\run.exe", ["C:\\Tools\\run.exe"]), (1, b"tcp/10.0.0.100:8080,udp/53", "tcp/10.0.0.100:8080,udp/53")])
 def test_ascii_stored_in_a_string_value_is_the_value(kind, data, text):
     value = _value(kind, data)
     assert value["data"] == text and value["data_hex"] == data.hex()
     windows = data[:len(data) // 2 * 2].decode(U16).split("\0")[0]
     assert f"stored as 8-bit text, not UTF-16: a Windows program reads {windows!r}"[:-1] in value["note"].replace("['", "'")
-    assert ("5 bytes follow the text" in value["note"]) is data.endswith(b"junk")
+    assert "follow the text" not in value["note"]
 
 
 @pytest.mark.parametrize("kind,data", [
     (1, b"setup.e\0"), (1, b"set.exe"), (7, b"one\0two\0s\0"), (7, b"one\0four\0"),        # fewer than 8
     (1, b"setup.exe.bak.1"[:14]), (1, b"C:\\Tools\\run.ex"[:14] + b"\0\0"), (1, b"C:\\Tools\\run.ex\0\0\0"),   # than 16
-    (1, b"setup.ex\0junk"), (7, b"C:\\To\0run.exe\0\0\0"),
+    # whatever the length, where the end is UTF-16's or other bytes follow
+    (1, b"C:\\Tools\\run2.exe\0\0\0"), (1, b"C:\\Tools\\run.exe\0\0"), (1, b"C:\\Tools\\run.exe\0junk"),
+    (1, b"C:\\Tools\\run.exe\0\0\0junk.."), (7, b"C:\\Tools1\0run2.exe\0\0\0"), (7, b"C:\\Tools\\run.exe\0\0\0"),
+    (7, b"C:\\Tools1\0run2.exe"),
     (1, b"setup\texe\0"), (1, b"m\xfcller.exe\0")])                                              # not all printable ASCII
 def test_fewer_ascii_bytes_leave_the_value_as_windows_reads_it(kind, data):
     value = _value(kind, data)
@@ -670,4 +681,56 @@ def test_kana_and_spaces_between_chinese_words_do_not_make_8_bit_text(text):
         assert value["data"] == strings and "stored as 8-bit" not in value.get("note", "")
     value = _value(7, "用abcdefgh\0".encode(U16)[:-1])                     # a list cut in its last NUL
     assert value["data"] == ["用abcdefgh"]
-    assert _value(1, b"tcp/10.0.0.100:8080,udp/53\0\0")["data"] == "tcp/10.0.0.100:8080,udp/53"       # some "0" does no harm
+
+
+def test_the_shapes_of_real_values():
+    """The shapes a rule for 8-bit text met in 77 hives of Windows XP and 7 (docs/research-log.md 89)."""
+    era = "大正_大_Taisho_T"                       # 27 59 63 6b 5f 00: ASCII bytes up to its first zero byte
+    for tail in ("\0", ""):                       # 1,876 REG_SZ had no terminator
+        assert _value(1, (era + tail).encode(U16)) == {"name": "v", "type": "REG_SZ", "data": era}
+        when = "\u200e2011\u200e-\u200e05\u200e-\u200e06"
+        assert _value(1, (when + tail).encode(U16)) == {"name": "v", "type": "REG_SZ", "data": when}
+    assert _value(1, "用户公用\0".encode(U16) + b"\0")["data"] == "用户公用"       # a stray zero: 8 ASCII bytes, 3 NULs
+    raw = "1\0".encode(U16) + b"\x7e"             # Winlogon's ParseAutoexec
+    value = _value(1, raw)
+    assert value["data"] == "1" and value["data_hex"] == raw.hex() and value["note"] == "3 bytes follow the text"
+    for text in (era, "C:\\Windows", "用户公用打印机用户公用"):      # 94 had data after the terminator
+        raw = f"{text}\0left".encode(U16)
+        value = _value(1, raw)
+        assert value["data"] == text and value["data_hex"] == raw.hex() and value["note"] == "10 bytes follow the text"
+
+
+def test_a_group_number_in_a_default_value_that_says_it_is_text():
+    """SAM's Aliases\\Members keys keep the count of the groups as the value's type: one group's number is a REG_SZ."""
+    for kind, numbers in ((1, [544]), (2, [545, 1001]), (7, [544, 545, 546, 551, 555, 1000, 1001])):
+        raw = struct.pack(f"<{kind}I", *numbers)
+        root = hw.Key("ROOT")
+        root.values += [("", kind, raw), ("named", 1, "Я\0".encode(U16))]
+        hive, _ = registry.open_hive(hw.hive(root))
+        value, named = registry.key_json(hive, "")["values"]
+        said = "its bytes may be 32-bit numbers, not text: " + ", ".join(map(str, numbers))
+        assert value["default"] and value["data_hex"] == raw.hex() and said in value["note"]
+        assert set(named) == {"name", "type", "data"}                    # the letter U+042F, not the number 1071
+        registry.values(hive.root())
+        assert [n for n in registry.lookup_notes(hive) if said in n]
+    default, = _root(lambda root: root.values.append(("", 1, "Я\0б\0".encode(U16))))["values"]
+    assert default["note"] == "6 bytes follow the text"                    # two numbers would say REG_EXPAND_SZ
+    for raw in ("中\0", "A\0", "ab", "Яя"):                                # text, or no number of a group
+        default, = _root(lambda root: root.values.append(("", 1, raw.encode(U16))))["values"]
+        assert set(default) == {"name", "type", "data", "default"}
+
+
+def test_file_renames_keep_their_pairs():
+    """PendingFileRenameOperations is pairs, a source and its new name, "" for a deletion: an empty string lost or moved
+    gives every later file another's name."""
+    pairs = [("\\??\\C:\\a.tmp", ""), ("\\??\\C:\\b.tmp", "!\\??\\C:\\b.dll"), ("\\??\\C:\\用户", ""), ("\\??\\C:\\d", "")]
+    listed = [name for pair in pairs for name in pair]
+    raw = ("\0".join(listed) + "\0\0").encode(U16)
+    assert _value(7, raw) == {"name": "v", "type": "REG_MULTI_SZ", "data": listed}
+    for more, said in ((b"\0\0", "4 NULs end the list"), (b"x", "an odd byte follows the text"),
+                       (b"\0\0x", "an odd byte follows the text; 4 NULs end the list")):
+        value = _value(7, raw + more)
+        assert value["data_hex"] == (raw + more).hex() and value["note"].startswith(said)
+        assert value["data"][:7] == listed[:7]
+    assert _value(7, bytes(4)) == {"name": "v", "type": "REG_MULTI_SZ", "data": []}
+    assert "3 NULs end the list" in _value(7, bytes(6))["note"]
