@@ -20,6 +20,7 @@ import struct
 import zlib
 from bisect import bisect_right
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, MappingStream, RangeStream
@@ -299,6 +300,8 @@ class Group:
             return StripeStream(opened, _positive(segment, "stripe_size") * SECTOR, size)
         if kind == "mirror":
             return self._mirror(name, segment, size, depth, said)
+        if kind.startswith("raid"):
+            return self._raid(name, kind, segment, size, depth, said)
         if kind == "thin":
             return self._thin_volume(name, segment, size, depth, said)
         if kind == "integrity":
@@ -334,6 +337,95 @@ class Group:
                 said.append("it was being moved to another disk (pvmove): read from its old place, as Linux does")
             return opened
         raise LvmError(problems[0] if problems else f"mirror {name} has no copies")
+
+    # -- RAID
+
+    _RAID = {"raid0": (0, 0), "raid0_meta": (0, 0), "raid1": (1, 0), "raid4": (5, 4), "raid5": (5, 2),
+             "raid5_ls": (5, 2), "raid5_la": (5, 0), "raid5_rs": (5, 3), "raid5_ra": (5, 1), "raid5_n": (5, 5),
+             "raid6": (6, 8), "raid6_zr": (6, 8), "raid6_nr": (6, 9), "raid6_nc": (6, 10), "raid6_ls_6": (6, 18),
+             "raid6_rs_6": (6, 19), "raid6_la_6": (6, 16), "raid6_ra_6": (6, 17), "raid6_n_6": (6, 5),
+             "raid10": (10, 0x102), "raid10_near": (10, 0x102)}     # dm-raid.c's raid_types
+
+    def _raid(self, name: str, kind: str, segment: dict, size: int, depth: int, said: list[str]):
+        """dm-raid: the kernel's md over the volumes NAME_rimage_N, each with a superblock on NAME_rmeta_N."""
+        from dissect.volume.raid.raid import VirtualDisk
+
+        from . import mdraid
+
+        if kind not in self._RAID:
+            raise LvmError(f"segments of type {kind!r} are not read")
+        level, layout = self._RAID[kind]
+        images = segment.get("raid0_lvs") or segment.get("raids")
+        images = [part for part in _list(images) if isinstance(part, str)]
+        if "raid0_lvs" in segment:
+            pairs = [(None, image) for image in images]
+        else:
+            pairs = list(zip(images[::2], images[1::2], strict=False))
+        count = len(pairs)
+        if count < 1 or count != segment.get("device_count", segment.get("stripe_count", count)):
+            raise LvmError(f"RAID {name} does not name its {segment.get('device_count')} images")
+        copies = segment.get("data_copies", 2)
+        if level == 10:
+            if type(copies) is not int or not 1 <= copies <= count:
+                raise LvmError(f"RAID {name}: {copies} copies over {count} images")
+            layout = 0x100 | copies
+        data = {0: count, 1: 1, 5: count - 1, 6: count - 2}.get(level, 0)
+        each = size * copies // count if level == 10 else size // data if data > 0 else 0
+        members, supers, problems = {}, {}, []
+        for n, (meta, image) in enumerate(pairs):
+            try:
+                opened = self._open(image, depth, said)
+                start = _number(segment, "data_offset", 0) * SECTOR
+                members[n] = SimpleNamespace(fh=RangeStream(opened, start, each), offset=0, size=each)
+                supers[n] = _dm_raid_super(self._open(meta, depth, said)) if meta is not None else None
+            except LvmError as exc:
+                members.pop(n, None)
+                problems.append(str(exc))
+        if level:
+            self._in_step(name, members, supers, count, said)
+        if not members:
+            raise LvmError(problems[0] if problems else f"RAID {name} has no image to read from")
+        chunk = 0 if level == 1 else _positive(segment, "stripe_size") * SECTOR
+        disk = VirtualDisk(name, name, size, level, 2 if level == 0 else layout, chunk, count,
+                           {n: (0, member) for n, member in members.items()})
+        try:
+            stream = mdraid.open_stream(disk)
+            if level == 10:
+                for chunk in range(count):          # a member missing with its copy: found out now, not while reading
+                    if not any(n in members for n, _ in mdraid._raid10_copies(stream, chunk)):
+                        raise LvmError("too many of its images are missing")
+        except Exception as exc:
+            raise LvmError("; ".join([f"RAID {name}: {exc}", *problems])) from exc
+        if problems:
+            said.append(f"RAID {name}: {len(problems)} of its {count} images are not here: read from the others, "
+                        "which may be older if the RAID went on without them")
+        return stream
+
+    @staticmethod
+    def _in_step(name: str, members: dict, supers: dict, count: int, said: list[str]) -> None:
+        """Takes out the images that are not current: dm-raid.c's analyse_superblocks and super_validate."""
+        known = {n: sb for n, sb in supers.items() if n in members and sb is not None}
+        if not known:
+            return                      # never started: every image is as good as the others
+        newest = max(known.values(), key=lambda sb: sb.events)
+        if newest.flags & 1:
+            raise LvmError(f"RAID {name} was stopped while being reshaped: this is not read")
+        for n in list(members):
+            sb = known.get(n)
+            why = None
+            if sb is None:
+                why = "has no superblock: it was not part of the RAID yet"
+            elif sb.events + 1 < newest.events:
+                why = f"is stale, {newest.events - sb.events} events behind"
+            elif newest.failed >> n & 1:
+                why = "failed"
+            elif sb.recovered != 0xFFFFFFFFFFFFFFFF:
+                why = "was still being rebuilt"
+            elif sb.position != n:
+                why = f"says it is image {sb.position}"
+            if why:
+                del members[n]
+                said.append(f"RAID {name}: image {n} {why}: not read")
 
     # -- thin
 
@@ -569,3 +661,13 @@ class _Padded:
         inside = max(0, min(length, self.fh.size - self.at))
         data = _read_at(self.fh, self.at, inside) if inside else b""
         return data + bytes(length - inside) if len(data) == inside else data
+
+
+def _dm_raid_super(fh) -> SimpleNamespace | None:
+    """dm_raid_superblock (dm-raid.c), None when there is none."""
+    head = _read_at(fh, 0, 512)
+    if len(head) < 512 or head[:4] != b"DmRd":
+        return None
+    position, events, failed, recovered = struct.unpack_from("<IQQQ", head, 12)
+    return SimpleNamespace(position=position, events=events, failed=failed, recovered=recovered,
+                           flags=struct.unpack_from("<I", head, 60)[0])

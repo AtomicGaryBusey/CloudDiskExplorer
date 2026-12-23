@@ -184,7 +184,7 @@ raid { s1 { start_extent = 0 extent_count = 1 type = "raid5" device_count = 3 ra
         "pool": "good is no thin pool",
         "many": "the volumes are made of each other without end",
         "far": "an extent far outside physical volume pv0",
-        "raid": "segments of type 'raid5' are not read"}
+        "raid": "RAID raid does not name its 3 images"}
     assert got["lvm:vg0/good"][0][0] == 2 * 512 * 512
 
 
@@ -212,3 +212,20 @@ def test_no_byte_of_the_label_or_the_header_makes_it_stop(env):  # noqa: F811
         with pytest.raises(LvmError):
             pv = Pv(io.BytesIO(whole[:size]))
             raise LvmError("; ".join(pv.problems)) if pv.problems else AssertionError
+
+
+# ---------------------------------------------------------------- RAID
+
+def test_a_group_with_a_raid_volume_is_listed_and_the_raid_read(env):  # noqa: F811
+    """One RAID volume made the whole group vanish from the listing, the volumes beside it too."""
+    paths = members(env, "lvm-small-raid5")
+    every_volume(paths, "lvm-small-raid5")
+    assert listed(paths[0])["lvm:vg0/plain"] == (linux("lvm-small-raid5"), "LVM logical volume")
+    got, said = opened("vg:" + "+".join(paths[:2]) + "#vg0/r")      # a disk missing: rebuilt from parity
+    assert got == linux("lvm-small-raid5", 1) and "1 of its 3 images are not here" in said
+
+
+def test_a_raid_volume_is_read_from_its_current_images(env):  # noqa: F811
+    paths = members(env, "lvm-small-raid1-stale")
+    assert "image 0 is stale" in every_volume(paths, "lvm-small-raid1-stale")[0]
+    assert "which may be older" in listed(paths[0])["lvm:vg0/r"][1]
