@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 
 S = 1_000_000_000
 # the seconds at the edges of the 32-bit field and of its two epoch bits, and of XFS's bigtime
@@ -75,6 +76,62 @@ def ext4_deleted(root, remount):
     remount()
     for n in range(4):
         os.unlink(f"{root}/d/gone{n}.txt")
+
+
+def ext4_reused(root, remount):
+    """Inode numbers and blocks used again: what the journal says of the first file is not the last one's."""
+    def later():                            # a deletion time is in whole seconds: a minute between the steps
+        remount()
+        time.clock_settime_ns(time.CLOCK_REALTIME, time.time_ns() + 60 * S)
+
+    fd = os.open(root + "/fill", os.O_CREAT | os.O_WRONLY)      # little room, so that freed blocks are used again
+    os.posix_fallocate(fd, 0, 5 << 20)
+    os.close(fd)
+    os.mkdir(root + "/one")
+    write(root + "/one/in-one.txt", text("in-one", 3000))
+    os.mkdir(root + "/kept")
+    write(root + "/kept/lost.bin", text("lost", 40_000))
+    write(root + "/kept/old-name.txt", text("old", 2000))
+    write(root + "/kept/grows.bin", text("grows", 1024))
+    os.symlink("the/target", root + "/kept/link")
+    os.mkdir(root + "/kept/folder")
+    os.symlink(text("long", 200), root + "/kept/long-link")
+    later()
+    for n in range(1, 8):                                       # its list of blocks no longer fits in the inode
+        write(root + "/kept/grows.bin", text(f"grows{n}", 1024), n * 2048)
+    later()
+    os.unlink(root + "/one/in-one.txt")
+    os.rmdir(root + "/one")
+    os.unlink(root + "/kept/old-name.txt")
+    later()
+    os.mkdir(root + "/two")                                     # the inode and block of /one
+    write(root + "/two/in-two.txt", text("in-two", 3000))
+    later()
+    write(root + "/kept/folder/x", b"")                         # its own block logged after the one that names it
+    later()
+    path = root + "/kept/never-logged.txt"                      # an inode used again, made and deleted in one commit
+    with open(path, "wb") as f:
+        f.write(b"x")
+    os.unlink(path)
+    os.unlink(root + "/kept/lost.bin")
+    os.unlink(root + "/kept/link")
+    os.unlink(root + "/kept/long-link")
+    os.unlink(root + "/kept/grows.bin")
+    os.unlink(root + "/kept/folder/x")
+    os.rmdir(root + "/kept/folder")
+    later()
+    fd = os.open(root + "/kept/taker.bin", os.O_CREAT | os.O_WRONLY)    # every free block, "lost"'s too
+    try:
+        while True:
+            os.write(fd, text("taker", 1 << 14))
+    except OSError:
+        pass
+    os.fsync(fd)
+    os.close(fd)
+    later()
+    os.unlink(root + "/kept/taker.bin")
+    os.unlink(root + "/two/in-two.txt")
+    os.rmdir(root + "/two")
 
 
 def ext4_last_inode(root, remount):
@@ -153,6 +210,10 @@ RECIPES = {
                          "^resize_inode", "-J", "size=1", "-N", "400"], ext4),
     "ext4-deleted": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
                                  "64"], ext4_deleted),
+    "ext4-reused": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode,^metadata_csum", "-J",
+                                "size=1", "-N", "64"], ext4_reused),
+    "ext4-reused-128": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-I", "128", "-O",
+                                    "^resize_inode,^metadata_csum", "-J", "size=1", "-N", "64"], ext4_reused),
     "ext4-last-inode": ("ext4", 2, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^has_journal,^resize_inode",
                                     "-N", "32"], ext4_last_inode),
     "ext4-bigalloc": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "bigalloc,^resize_inode", "-C",

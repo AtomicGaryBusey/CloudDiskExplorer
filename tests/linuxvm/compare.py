@@ -392,9 +392,13 @@ def ext_deleted(session, report, result):
     for gone in result["deleted"]:
         last[gone["ino"]] = gone            # the inode's last file: its main row
     claimed = set()
+    # a deleted folder is freed only when the last open file that was in it is closed
+    held = [(g["path"], g["when"]) for g in result["deleted"] if g["held"]]
     for gone in result["deleted"]:
         path = printable_path(gone["path"])
         kind = kind_of(gone["mode"])
+        kept = gone["held"] or kind == "dir" and any(p.startswith(gone["path"] + "2f") and w <= gone["when"]
+                                                     for p, w in held)
         report.deleted[f"{report.tool}: {kind}s deleted"] += 1
         mine = [r for r in same_file(rows, gone) if (r["earlier_file"] is not None) == (last[gone["ino"]] is not gone)
                 or gone.get("btime") is not None]
@@ -411,9 +415,12 @@ def ext_deleted(session, report, result):
                 judge_name(report, gone, row["parent_dir"].rstrip("/") + "/" + row["likely_name"],
                            row["likely_basis"] in ("only-name-in-slack-now", "only-name-after-deletion"), path)
             for name, key in (("modified", "mtime"), ("accessed", "atime"), ("created", "btime")):
+                if name == "accessed" and kind == "symlink" and row[name] and \
+                        0 <= gone["when"] - ns_of(row[name]) < SECOND:
+                    continue                # the guest read the link for its record, just before it deleted it
                 judge_time(report, path, name, row[name], gone.get(key), older=row["earlier_file"] is not None or
                            name == "modified" and row["modified_from"] is not None)
-            if row["deleted"] and not gone["held"]:       # one held open is freed when it is closed
+            if row["deleted"] and not kept:               # one held open is freed when it is closed
                 off = abs(ns_of(row["deleted"]) - gone["when"])
                 if off > 2 * SECOND:
                     report.add(f"SILENT {report.tool}: deletion time", path, f"off by {off / SECOND} s")
