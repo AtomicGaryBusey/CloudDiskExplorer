@@ -2,6 +2,7 @@
 (`\\\\?\\`), for files, folders and SQLite databases. Elsewhere, paths as they are. Kept apart from files.py so the
 index, the GUI's state and the hash sets can use it without importing the file readers."""
 
+import ntpath
 import os
 import sys
 from pathlib import Path
@@ -18,6 +19,29 @@ def on_windows() -> bool:
     """Whether this runs on Windows: the platform layer's answer, for code outside it (tests/test_platform_layer.py),
     read when called, so a test that sets sys.platform is followed."""
     return sys.platform == "win32"
+
+
+def _attributes(path: str) -> int:
+    """GetFileAttributesW: 0xFFFFFFFF where there is no such file or stream."""
+    import ctypes
+    from ctypes import wintypes
+
+    ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
+    ask.argtypes, ask.restype = [wintypes.LPCWSTR], wintypes.DWORD
+    return ask(path)
+
+
+def exists(path, windows: bool | None = None, attributes=_attributes) -> bool:
+    """os.path.exists, for a path someone gave that may be a disk and its volume (x.vhd:1@vss2). On Windows that text
+    names a stream of x.vhd, and os.stat (Python 3.12 and later, on Windows 11 24H2 and later) can say that a stream
+    is there that is not, for some files and not others (the Windows x64 session, 2026-12-23): such a path counts
+    only where GetFileAttributesW finds it too. `windows` and `attributes` are for the tests."""
+    if not os.path.exists(path):
+        return False
+    if not (sys.platform == "win32" if windows is None else windows):
+        return True
+    return ":" not in ntpath.splitdrive(str(path))[1] or attributes(str(path)) != 0xFFFFFFFF
+
 
 def _extended(path: str, abspath=os.path.abspath, limit: int = LONG_PATH) -> str:
     r"""`path` as a Windows extended-length path (`\\?\C:\...`, `\\?\UNC\server\share\...`) when it is LONG_PATH

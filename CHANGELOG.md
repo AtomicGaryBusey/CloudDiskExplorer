@@ -37,6 +37,12 @@
 - **Fixed:** where files had only their accessed time changed, `diff` (with or without `--under`) added a false note,
   "nothing at or inside that path on either side", after those files' own names. The rows were right; the note was not.
 
+### Windows: a disk and its volume taken for one path (2026-12-23)
+
+- **Fixed:** on Windows 11 24H2 and later, `check-times --also IMAGE:VOLUME` could take the whole text for the disk's
+  path and fail to open it: Windows can answer that IMAGE has a stream named VOLUME when it has none. A disk name
+  given anywhere with such a colon is checked a second way now.
+
 ### Windows: a list of settings read while another cdexp saves it (2026-12-23)
 
 - **Fixed:** on Windows, a cdexp that read one of its lists at the moment another process saved it could end with

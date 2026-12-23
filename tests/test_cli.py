@@ -554,6 +554,31 @@ def test_a_name_too_long_to_stat_is_not_there_on_every_python(tmp_path, monkeypa
     assert files._name_length(path.name, True) <= 255 and path.suffix == ".docx"
 
 
+def test_a_stream_windows_only_says_is_there_is_no_disk(tmp_path, monkeypatch):
+    """The Windows x64 session's run of 1e28dfbd: os.path.exists said yes for the stream 1@vss2 of an image that has
+    none, so --also IMAGE:1@vss2 was taken whole, as a disk of that name."""
+    from cdexp import ops, winpath
+
+    monkeypatch.setattr(os.path, "exists", lambda p: True)
+    asked = []
+
+    def attributes(path):
+        asked.append(path)
+        return 0x20 if path.endswith("::$DATA") else 0xFFFFFFFF
+    for path, there in (("C:\\d\\x.vhd", True), ("C:\\d\\x.vhd:1@vss2", False), ("C:\\d\\x.vhd::$DATA", True),
+                        ("x.vhd:1", False), ("\\\\?\\C:\\d\\x.vhd", True), ("\\\\?\\C:\\d\\x.vhd:1", False)):
+        assert winpath.exists(path, windows=True, attributes=attributes) is there, path
+    assert "C:\\d\\x.vhd" not in asked                                       # only where there is a stream's name
+    assert winpath.exists("/d/x.vhd:1", windows=False, attributes=attributes)       # a file's name, elsewhere
+    # what chooses by it
+    monkeypatch.setattr(cli, "_load_sources", dict)
+    monkeypatch.setattr(winpath, "exists", lambda p: False)
+    monkeypatch.setattr(ops, "exists", lambda p: p == "x.vhd")
+    assert ops.split_also("x.vhd:1@vss2") == ("x.vhd", "1@vss2")
+    with pytest.raises(SystemExit, match="unknown disk"):
+        cli.resolve_source("x.vhd:1")
+
+
 def test_an_also_item_is_split_at_the_longest_source_it_names(tmp_path, monkeypatch):
     """The engineering review's D-718 (2026-12-15): check-times --also SOURCE[:VOLUME] was split at the last colon, so
     a Windows path (C:\\img.vhd), a saved name or a volume label with a colon was cut in the wrong place. The longest

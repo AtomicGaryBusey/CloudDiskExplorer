@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
 from . import cli, private, rawread, registry
-from .winpath import io_path, sqlite_path
+from .winpath import exists, io_path, sqlite_path
 
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
@@ -1092,7 +1092,7 @@ def split_also(spec: str, allow_paths: bool = True) -> tuple[str, str]:
             return False
         if text in saved:
             return True
-        return allow_paths and not text.startswith(("\\\\", "//")) and os.path.exists(text)
+        return allow_paths and not text.startswith(("\\\\", "//")) and exists(text)
     if names_one(spec):
         return spec, ""
     for at in range(len(spec) - 1, 0, -1):          # the longest prefix first

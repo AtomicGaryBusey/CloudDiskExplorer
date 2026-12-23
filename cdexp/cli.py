@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import bounded
-from . import desktopini, fatdeleted, files, private
+from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
 from .disk import (UnlockError, describe_swap, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
@@ -241,7 +241,7 @@ def resolve_source(name: str) -> str:
         return private.read_text(value[1:]).strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
                         "parents:")) \
-            or Path(name).exists():
+            or winpath.exists(name):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
@@ -965,7 +965,7 @@ def _local_identity(source: str) -> str:
             part = resolve_source(part)
         except SystemExit:
             pass
-        if os.path.exists(part):
+        if winpath.exists(part):
             stat = os.stat(part)
             out.append(f"{os.path.abspath(part)}|{stat.st_size}|{stat.st_mtime_ns}")
         else:
