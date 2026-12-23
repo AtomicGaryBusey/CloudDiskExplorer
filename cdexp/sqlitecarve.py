@@ -1010,15 +1010,20 @@ def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = No
 def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
     """The tables and the records of a database (its file's bytes, or None when it is gone) and its -wal, its text read
     in the encoding its header names; where that names none (a new database, its first transactions in the -wal only),
-    the one page 1 in the -wal names. SQLite never changes it, so a -wal that names another is said, not followed
-    (UTF-8 where no header is left: said so when that is a guess)."""
+    the one page 1 in the -wal names. SQLite never changes it: where the two differ, one is stale or forged, and the one
+    the CREATE TABLE statements are written in is used, and said (UTF-8 where no header is left: said so when that is a
+    guess)."""
     encoding = text_encoding(data)
     in_log = {text_encoding(page) for _, number, _, page in wal_frames(wal or b"") if number == 1} - {None}
     if encoding is None and len(in_log) == 1:
         encoding, = in_log
     elif in_log - {encoding}:
-        notes.append(f"{name}: its -wal's page 1 names another text encoding ({', '.join(sorted(in_log))}), which SQLite "
-                     f"does not write: not followed")
+        named = ([encoding] if encoding else []) + sorted(in_log - {encoding})
+        used = max(named, key=lambda e: sum((held or b"").count("CREATE TABLE".encode(e)) for held in (data, wal)))
+        notes.append(f"{name}: its header names {encoding or 'no'} text encoding, and its -wal's page 1 names another text "
+                     f"encoding ({', '.join(sorted(in_log))}), which SQLite does not write: read as {used}, as most of its "
+                     f"CREATE TABLE statements are")
+        encoding = used
     token = TEXT_ENCODING.set(encoding or "utf-8")
     try:
         found = _read(data, wal, name, notes)
@@ -1100,6 +1105,16 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     reached = _leaves(current, [1], walked, steps) if 1 in current else set()
     schema_leaves = frozenset(reached)
     late: list[str] = []                                # tables in use whose schema the budget did not reach
+    differing: list[str] = []
+
+    def named_as(table: Table, called: str) -> Table:
+        """A table in use under the name SQLite calls it, sqlite_master's, and its statement's told where it differs
+        (never in what SQLite writes). Whether it is SQLite's own is the statement's to say, not that name's."""
+        if not called or called == table.name:
+            return table
+        if len(differing) < MAX_UNREAD_NAMES:
+            differing.append(f"{called[:80]!r} is {table.name[:80]!r} in its CREATE TABLE")
+        return replace(table, name=called)
     live_schema = [MAX_SCHEMA_BYTES]
     indexed: dict[str, Table] = {}                      # the WITHOUT ROWID tables in use, by name
     index_owners: dict[int, Table] = {}                 # a page in one's b-tree -> the table
@@ -1114,7 +1129,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                     if table is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
                         late.append(str(values.get("name") or "")[:80])
                     if table is not None:
-                        table = replace(table, name=str(values.get("name") or table.name))  # as SQLite calls it
+                        table = named_as(table, str(values.get("name") or ""))
                         indexed[table.name] = table
                         for leaf in _index_pages(current, values["rootpage"], walked, steps):
                             index_owners[leaf] = table
@@ -1123,11 +1138,11 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 if own is None and live_parsing[0] <= 0 and len(late) < MAX_UNREAD_NAMES:
                     late.append(str(values.get("name") or "")[:80])
                 name_of = str(values.get("name") or "")
-                if own is not None and name_of and own.name != name_of:
-                    own = replace(own, name=name_of)    # as SQLite calls it, whatever its statement says
-                if own is not None and own.name.startswith("sqlite_"):
-                    own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
+                if own is not None and not own.name.startswith("sqlite_"):
+                    own = named_as(own, name_of)
                 elif own is not None:
+                    own = None                          # SQLite's own (sqlite_sequence): named in a note, not read
+                if own is not None:
                     tables[own.name] = own              # as it is now, not as an earlier or carved schema had it
                 leaves = _leaves(current, [values["rootpage"]], walked, steps)
                 for leaf in leaves:
@@ -1151,6 +1166,9 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if schema_budget[0] <= 0 or steps[0] <= 0 or parsing[0] <= 0 or live_schema[0] <= 0:
         notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
                      f"may be missed")
+    if differing:
+        notes.append(f"{name}: a table's name differs from its statement's, which SQLite does not write: "
+                     f"{'; '.join(differing)}")
     if late:
         notes.append(f"{name}: too much schema text: not read, though in use: {', '.join(map(repr, late))}")
     if not tables and not indexed:
@@ -1184,12 +1202,13 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
                 state = "live" if newest[number] == i else "older copy"
-            key = (table.name, tuple(sorted((k, repr(v)) for k, v in values.items())))
+            key = (table.name, table.declared is None, tuple(sorted((k, repr(v)) for k, v in values.items())))
             rank = {"live": 0, "older copy": 1, "deleted": 2}[state]
             if key in seen:
                 if rank < seen[key][0]:
                     record = records[seen[key][1]]
                     record.state, record.where, record.offset, seen[key] = state, where, offset, (rank, seen[key][1])
+                    record.rowid, record.notes = rowid, cut         # what is said is of the copy now described
                 continue
             cells -= len(values)
             if len(records) >= MAX_RECORDS or cells < 0:

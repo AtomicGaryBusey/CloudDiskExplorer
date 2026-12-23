@@ -1172,3 +1172,62 @@ def test_google_drives_times_with_a_fraction_are_read(tmp_path):
     assert rows[1]["modified"] == 1422636560 * 10**9 and rows[1]["note"] is None
     assert [r["modified"] for r in rows[2:]] == [None] * 3 and rows[4]["note"] is None
     assert all("modified is not a time here" in r["note"] for r in rows[2:4])
+
+
+def test_the_same_row_in_two_tables_of_one_name_is_given_twice(tmp_path):
+    """The commit security review of ade15d17: a deleted row of an earlier table merged with the same row in use now."""
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute("CREATE TABLE t (a TEXT PRIMARY KEY, b TEXT)")
+    con.execute("INSERT INTO t VALUES ('same', 'row')")
+    con.commit()
+    con.execute("DROP TABLE t")
+    con.execute("CREATE TABLE t (a TEXT PRIMARY KEY, b TEXT) WITHOUT ROWID")
+    con.execute("INSERT INTO t VALUES ('same', 'row')")
+    con.commit()
+    data, wal = path.read_bytes(), (tmp_path / "a.db-wal").read_bytes()
+    con.close()
+    _, records = sqlitecarve.read(data, wal, "a.db", [])
+    rows = sorted((r for r in records if r.values == {"a": "same", "b": "row"}), key=lambda r: r.state)
+    assert [r.state for r in rows] == ["live", "older copy"] and rows[1].rowid == 1 and rows[0].rowid is None
+    assert not rows[0].notes and "of an earlier table of this name" in "; ".join(rows[1].notes)
+
+
+def test_a_tables_name_changed_by_hand_hides_nothing(tmp_path):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE secrets (id INTEGER PRIMARY KEY, who TEXT)")
+    con.execute("CREATE TABLE listed (a TEXT PRIMARY KEY) WITHOUT ROWID")
+    con.execute("INSERT INTO secrets (who) VALUES ('here')")
+    con.execute("INSERT INTO listed VALUES ('too')")
+    con.commit()
+    con.close()
+    data = path.read_bytes()
+    for old, new in ((b"tablesecretssecrets", b"tablesqlite_secrets"), (b"tablelistedlisted", b"tableothers" + b"listed")):
+        assert data.count(old) == 1 and len(old) == len(new)
+        data = data.replace(old, new)
+    notes: list = []
+    _, records = sqlitecarve.read(data, None, "a.db", notes)
+    assert sorted(str(r.values) for r in records) == ["{'a': 'too'}", "{'id': 1, 'who': 'here'}"]
+    said = next(n for n in notes if "differs from its statement's" in n)
+    assert "'sqlite_' is 'secrets'" in said and "'others' is 'listed'" in said
+
+
+def test_a_stale_header_is_not_followed_over_the_schemas_own_encoding(tmp_path):
+    path = tmp_path / "a.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA encoding = 'UTF-16le'")
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    con.execute("CREATE TABLE t (a TEXT)")
+    con.execute("INSERT INTO t VALUES ('words')")
+    con.commit()
+    data, wal = bytearray(path.read_bytes()), (tmp_path / "a.db-wal").read_bytes()
+    con.close()
+    data[56:60] = struct.pack(">I", 1)                      # another database's page 1, say
+    notes: list = []
+    _, records = sqlitecarve.read(bytes(data), wal, "a.db", notes)
+    assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
+    assert any("read as utf-16-le" in n for n in notes)
