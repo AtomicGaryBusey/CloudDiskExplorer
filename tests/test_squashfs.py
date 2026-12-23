@@ -7,6 +7,8 @@ import functools
 import gzip
 import hashlib
 import io
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -139,6 +141,40 @@ def test_damaged_images_do_not_crash(seed, env):
             pass
 
 
+def _with_inodes(change) -> bytes:
+    """The gzip image with a second inode table at its end, stored as it is, that `change` has altered (its one
+    metadata block, and the root's offset in it)."""
+    image = bytearray(_image("gzip"))
+    root, = struct.unpack_from("<Q", image, 32)
+    at, = struct.unpack_from("<Q", image, 64)
+    size = struct.unpack_from("<H", image, at)[0]
+    inodes = bytearray(zlib.decompress(image[at + 2:at + 2 + size]))
+    assert root < 1 << 16 and len(inodes) < 8192
+    change(inodes, root)
+    struct.pack_into("<Q", image, 64, len(image))
+    return bytes(image + struct.pack("<H", 0x8000 | len(inodes)) + inodes)
+
+
+def test_an_inode_of_an_unknown_type_is_refused_not_a_crash(env):
+    path = env / "bad.img"
+    path.write_bytes(_with_inodes(lambda inodes, root: struct.pack_into("<H", inodes, root, 99)))
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type is None and "SquashFS, recognised by its superblock but not read" in vol.description
+
+
+@pytest.mark.parametrize("kind", [99, 4])                 # a type there is none of; a block device's
+def test_the_other_files_are_listed_where_one_inode_s_type_is_damaged(kind):
+    def change(inodes, root):
+        at = next(i for i in range(0, len(inodes) - 32, 4)      # /hello.txt: a file (2) of 15 bytes, at its file_size
+                  if inodes[i] == 2 and struct.unpack_from("<I", inodes, i + 28)[0] == 15)
+        struct.pack_into("<H", inodes, at, kind)
+    fs = SquashFsFS(io.BytesIO(_with_inodes(change)))
+    got = {e.path: e.kind for e in fs.entries()}
+    whole = {e.path: e.kind for e in SquashFsFS(io.BytesIO(_with_inodes(lambda inodes, root: None))).entries()}
+    assert whole["/hello.txt"] == "file" and got == {**whole, "/hello.txt": "other"}
+    assert len(fs.problems) == 1 and fs.problems[0].startswith("/hello.txt: not read (")
+
+
 # -- hardening for untrusted/crafted images (security review 2026-10-29) ------------------------------------------
 
 class _FakeNode:
@@ -201,6 +237,17 @@ def test_directory_cycle_is_listed_once_not_followed():
     assert any("cycle in the image" in p for p in fs.problems)
     # the root re-appears as /loop/ (name "") but is not descended again: finite, no MAX_ENTRIES blow-up
     assert len(entries) < 10
+
+
+def test_a_directory_entry_of_a_type_there_is_none_of_is_listed_as_other():
+    class Odd(_FakeNode):
+        def is_dir(self):
+            raise IndexError("list index out of range")          # what dissect.squashfs's type table raises
+    odd, whole = Odd(1, 0, 2), _FakeNode(2, 0, 3)
+    odd.name, whole.name = "odd", "whole"
+    fs = _fs_over(_FakeNode(0, 0, 1, kind="dir", children=[odd, whole]))
+    assert [(e.path, e.kind) for e in fs.entries()] == [("/odd", "other"), ("/whole", "file")]
+    assert fs.problems == ["/odd: not read (list index out of range)"]
 
 
 def test_same_inode_number_different_location_not_collapsed():
