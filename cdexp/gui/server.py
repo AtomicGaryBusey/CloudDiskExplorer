@@ -1419,7 +1419,10 @@ class App:
             if row["kind"] != "file":
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
-                sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                try:
+                    sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                except files.CutShort as exc:
+                    raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
         item = case.bookmark_item(name, label, fs_type, row, sha256)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 
@@ -2516,6 +2519,15 @@ def _with_zone(rows: list, zone) -> list:
     return rows
 
 
+def _up_to_the_cut(chunks):
+    from .. import files
+
+    try:
+        yield from chunks
+    except files.CutShort:
+        return
+
+
 def _read_under(lock, chunks):
     """`chunks`, each read with `lock` held and handed on with it released: the caller writes it to a client
     without holding the volume's parser (the engineering review's D-814)."""
@@ -3118,7 +3130,8 @@ class Handler(BaseHTTPRequestHandler):
         bytes up to the viewer's cap (the setting viewer_max_bytes, 1 to 100 MiB), recorded in an open case as "GET
         view". A file over 100 MiB is refused (413 too_large_to_view): it is downloaded instead. The bytes go as a
         download's do, with what the viewer needs to say beside them: X-Cdexp-Size, X-Cdexp-View-Cap and
-        X-Cdexp-View-Cut ("1" when the file is longer than the cap). The browser shows them; nothing in them runs."""
+        X-Cdexp-View-Cut ("1" when the file is longer than the cap). The browser shows them; nothing in them runs.
+        A file whose archive is cut short inside it is shown as far as it goes, with X-Cdexp-Cut-Short."""
         from . import settings
 
         if query.get("variant") or "ticket" in query:
@@ -3193,6 +3206,11 @@ class Handler(BaseHTTPRequestHandler):
             recovery = files.deleted_clusters(volume, entry, stream, variant)
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
+            cut = files.cut_short(entry)
+            if cut:                 # an archive's member that the archive ends inside
+                told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
+                if getattr(self, "_view_headers", None):
+                    chunks = _up_to_the_cut(chunks)     # the viewer says so; a download is broken off there instead
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)

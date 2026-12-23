@@ -677,6 +677,15 @@ taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Inf
 UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
 description counts the members with only an MS-DOS time.
 
+A `.gz`, `.bz2`, `.xz` or `.zst` that is cut short (a copy that stopped, an image that ends inside it) is read as far
+as it goes, and marked as cut short, since what is there is not the whole file: its size in the listing is that of what
+is there (`ls -l` adds `[cut short]`, `tree` `(cut short)`), and `stat` has a `cut short` line. `cat` writes what there
+is and ends with an error, so a hash of its output is not taken for the file's; `cp` and the GUI's export keep the copy,
+with `CUT SHORT, not the whole file` in the manifest's notes beside its size and hashes; `hashset`, `bookmark --hash`
+and the other commands that hash give no hash; `check-archive` calls it `bad`. So with a member of a tar, plain or
+compressed, that is cut inside it, whose size is the one the tar records. A file cut exactly between two joined
+streams cannot be told from a whole one, by cdexp or by gzip.
+
 A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
 as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
 header's name field holds. Up to 16 MiB of the archive are looked through for such headers. A member found that way,
@@ -5165,7 +5174,8 @@ Behavior:
 - **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
-  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`. A copy that
+  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`; a member of an archive that is cut
+  short is not: its copy is kept, and the manifest says `CUT SHORT` (see [Archives](#archives)). A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
   left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
   and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
@@ -5328,7 +5338,8 @@ name, method, CRC-32 or size that differs is a `warning`. Archive tools read one
 archive can show one name in a listing and extract another. A local header whose member the central directory does not
 list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
 the archive (a 7z's too) are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
-stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
+stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member the archive is cut short inside is
+`bad` too, whatever it holds: no checksum is said to match. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
 The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by

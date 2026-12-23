@@ -227,10 +227,10 @@ def test_hostile_counts_and_damage():
     # a zip cut short: the end record is gone
     with pytest.raises(ArchiveError, match="central directory"):
         open_archive(io.BytesIO((HERE / "basic.zip").read_bytes()[:-30]), "zip")
-    # a gzip stream cut short: reading says so
+    # a gzip stream cut short: read as far as it goes, and marked
     fs = open_archive(io.BytesIO((HERE / "notes.txt.gz").read_bytes()[:-500]))
-    with pytest.raises(ArchiveError):
-        fs.entries()
+    member, = fs.entries()
+    assert "ends before its end mark" in member.info["cut"] and "cut short" in fs.problems[0]
 
 
 def test_decompressed_keeps_zlib_states(tmp_path):

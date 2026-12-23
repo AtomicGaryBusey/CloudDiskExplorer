@@ -5,7 +5,9 @@ no tool is needed."""
 
 from __future__ import annotations
 
+import bz2
 import gzip
+import http.client
 import io
 import lzma
 import struct
@@ -13,10 +15,12 @@ import zlib
 
 import pytest
 
-from cdexp import archive
+from cdexp import archive, case, cli
 from cdexp.archive import open_archive, tar
 from cdexp.archive import zip as zip_reader
 from cdexp.archive.check import check
+from cdexp.files import CutShort
+from test_gui import env, server  # noqa: F401  (fixtures)
 
 
 def _read(fs, member) -> bytes:
@@ -467,3 +471,151 @@ def test_encrypted_members_in_other_methods_are_unchecked_not_bad():
             fs.open(_tree(fs)["/a"])
         row, = check(fs)
         assert row["status"] == "unchecked" and "damaged" not in row["detail"]
+
+
+# -- archives cut short ---------------------------------------------------------------------------------------------
+
+def _lines(count: int) -> bytes:
+    return b"".join(b"line %d of %d\n" % (n, n * n) for n in range(count))
+
+
+CUT = {"gz": gzip.compress, "bz2": bz2.compress, "xz": lzma.compress}
+
+
+@pytest.mark.parametrize("kind", CUT)
+def test_a_cut_single_file_is_read_as_far_as_it_goes_and_marked(kind):
+    """A .gz, .bz2 or .xz cut short was refused whole ("the archive cannot be listed"), so nothing of it could be
+    read. It is read as far as it goes, and marked wherever it is shown: its size and its checks are not the file's."""
+    data = _lines(150_000)
+    packed = CUT[kind](data)
+    for cut in (len(packed) // 2, len(packed) - 3):
+        fs = _open(packed[:cut])
+        member, = fs.entries()
+        read = fs.open(member).read()
+        assert 0 < len(read) == member.size and data.startswith(read)
+        assert "ends before its end mark" in member.info["cut"] and "cut short" in fs.problems[0]
+        assert ("cut short", member.info["cut"]) in fs.details(member)
+        rows = list(check(fs))
+        assert [r["status"] for r in rows] == ["bad", "bad"] and "cut short" in rows[1]["detail"]
+    whole = _open(packed)
+    assert "cut" not in whole.entries()[0].info and not whole.problems
+    assert [r["status"] for r in check(whole)] == ["ok"]
+
+
+def test_a_gzip_cut_inside_a_joined_one_and_one_cut_in_its_header():
+    """What a decompressor still holds where the data ends is given too; the first byte of a second stream shows
+    that one was there; and a header alone gives a file of no bytes, marked."""
+    data = _lines(3000)
+    packed = gzip.compress(data)
+    fs = _open(packed + packed[:len(packed) // 2])
+    member, = fs.entries()
+    read = fs.open(member).read()
+    assert len(read) > len(data) and (data + data).startswith(read) and "cut" in member.info
+    fs = _open(packed + b"\x1f")
+    assert "cut" in fs.entries()[0].info and _read(fs, fs.entries()[0]) == data
+    fs = _open(packed[:12])
+    assert fs.entries()[0].size == 0 and "cut" in fs.entries()[0].info
+    with pytest.raises(archive.ArchiveError, match="corrupt compressed data"):      # damaged is not cut
+        _open(packed[:200] + b"\xff" * 300).entries()
+
+
+def test_a_large_cut_gzip_is_not_taken_for_a_whole_one(monkeypatch):
+    """indexed_gzip, which reads the large ones, comes to the end of many a cut file without an error: a .tar.gz of
+    32 MiB or more was listed as if it were whole."""
+    from cdexp.archive import stream
+
+    pytest.importorskip("indexed_gzip")
+    monkeypatch.setattr(stream, "GZIP_INDEX_MIN", 1)
+    data = b"".join(_tar(b"f%d" % n, _lines(9000 + n)) for n in range(12)) + END
+    packed = gzip.compress(data, 1)
+    for cut in range(len(packed) // 2, len(packed) - 1, len(packed) // 40):
+        fs = _open(packed[:cut])
+        assert type(fs.fh).__name__ == "IndexedGzip"
+        members = fs.members()
+        assert any("gzip data is cut short" in p for p in fs.problems), cut
+        for m in members:
+            whole = _lines(9000 + int(m.stored[1:]))
+            read = fs.open(m).read()
+            assert whole.startswith(read) and (read != whole) == ("cut" in m.info), (cut, m.stored)
+        assert "bad" in [r["status"] for r in check(fs) if r["path"] == "(gzip stream)"]
+    for whole in (packed, packed + gzip.compress(b""), packed + bytes(100)):        # its last 4 bytes are no size
+        fs = _open(whole)
+        fs.members()
+        assert not fs.fh.cut and not fs.problems
+
+
+def test_a_member_of_a_cut_tar_is_marked():
+    data = _lines(500)
+    whole = _tar(b"a", b"whole") + _tar(b"b", data) + _tar(b"l", kind=b"1", link=b"b")
+    fs = _open(whole[:512 * 3 + 700])
+    a, b = fs.entries()
+    assert "cut" not in a.info and b.info["cut"] == f"only 700 of its {len(data)} bytes are here: the archive ends inside it"
+    assert b.size == len(data) and _read(fs, b) == data[:700]
+    fresh = _open(whole[:512 * 3 + 700])
+    assert fresh.open(fresh.entry(b.ref)).cut == b.info["cut"]              # by its ref, without the list
+
+
+def _cut_gz(tmp_path):
+    data = _lines(150_000)
+    packed = gzip.compress(data)
+    path = tmp_path / "log.txt.gz"
+    path.write_bytes(packed[:len(packed) // 2])
+    return path, data
+
+
+def test_a_cut_file_never_looks_whole_on_the_command_line(tmp_path, capsysbinary):
+    """ls -l, tree, stat, cat, cp, hashset and the bookmark's hash each say it, or give nothing."""
+    import csv
+    import hashlib
+
+    path, data = _cut_gz(tmp_path)
+
+    def run(*args):
+        try:
+            cli.main([str(a) for a in args])
+            stopped = ""
+        except SystemExit as exc:
+            stopped = str(exc.code or "")
+        except Exception as exc:
+            stopped = f"{type(exc).__name__}: {exc}"
+        out, err = capsysbinary.readouterr()
+        return out, err.decode(), stopped
+
+    assert "note: cut short: the gzip data ends before its end mark" in run("index", path)[1]
+    assert b"[cut short]" in run("ls", "-l", path, "/")[0]
+    assert b"log.txt (cut short)" in run("tree", path)[0]
+    assert b"the gzip data ends before its end mark" in run("stat", path, "/log.txt")[0]
+    out, err, stopped = run("cat", path, "/log.txt")
+    assert data.startswith(out) and len(out) > 100_000 and "cut short after" in err + stopped
+    assert run("cat", path, "/log.txt", "--length", "100")[::2] == (data[:100], "")
+    said = run("info", f"inner:{path}#0:/log.txt")
+    assert b"cut short, not the whole file" in said[0] and "warning: /log.txt is cut short" in said[1]
+    run("cp", path, "/log.txt", "-o", tmp_path / "out")
+    copy, = [p for p in (tmp_path / "out").rglob("log.txt")]
+    assert copy.read_bytes() == out
+    row, = csv.DictReader((tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8").splitlines())
+    assert row["notes"].startswith("CUT SHORT, not the whole file") and row["size"] == str(len(out))
+    assert row["sha256"] == hashlib.sha256(out).hexdigest()
+    assert "check(s) failed" in "".join(run("check-archive", path)[1:]) or b"bad" in run("check-archive", path)[0]
+    fs = _open(path.read_bytes())
+    with pytest.raises(CutShort, match="not hashed"):
+        case.sha256_of(fs.open(fs.entries()[0]))
+
+
+def test_a_cut_file_is_marked_in_the_api(server, tmp_path):  # noqa: F811
+    from urllib.parse import unquote
+
+    from test_gui import vol_url
+
+    path, data = _cut_gz(tmp_path)
+    server.json("POST", "/api/disks", {"name": "cut", "url": str(path)}, expect=201)
+    job = server.json("POST", vol_url("cut", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    entry, = server.json("GET", vol_url("cut", "0", "ls", path="/"))
+    said = entry["cut_short"]
+    assert said.startswith("the gzip data ends before its end mark")
+    response, raw = server.request("GET", vol_url("cut", "0", "view", path="/log.txt"))
+    assert response.status == 200 and len(raw) == entry["size"] and data.startswith(raw)
+    assert unquote(response.getheader("X-Cdexp-Cut-Short")) == said
+    with pytest.raises((http.client.HTTPException, OSError)):       # a download is broken off: never a whole file
+        server.request("GET", vol_url("cut", "0", "download", path="/log.txt"))

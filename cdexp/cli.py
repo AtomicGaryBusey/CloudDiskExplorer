@@ -841,8 +841,13 @@ def _open_inner(source: str):
     if session._index is not None:   # only needed to find the file; the volume and disk stay open
         session._index.db.close()
         session._index = None
-    return inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
+    disk = inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
                            f"{session.volume.label}:{row['path']}", what, close=session.disk.close)
+    cut = files.cut_short(row)
+    if cut:         # the archive around it ends inside the file: said as a split set's missing part is
+        disk.cdexp_incomplete = f"cut short, not the whole file: {cut}"
+        log(f"warning: {_printable(path)} is {disk.cdexp_incomplete}")
+    return disk
 
 
 def evidence_lines(disk) -> list[tuple[str, str]]:
@@ -2724,7 +2729,7 @@ def cmd_tree(args):
         children = session.index.children(path, include_deleted=not args.no_deleted)
         for i, row in enumerate(children):
             last = i == len(children) - 1
-            mark = " (deleted)" if row["deleted"] else ""
+            mark = (" (deleted)" if row["deleted"] else "") + (" (cut short)" if _ntfs_extra(row).get("cut_short") else "")
             streams = json.loads(row["streams"] or "{}")
             extra = f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}]" if streams else ""
             print(f"{prefix}{'└── ' if last else '├── '}{_shown(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}{extra}")
@@ -3296,9 +3301,12 @@ def _truncated(row) -> bool:
 
 
 def _markers(row) -> str:
-    """ls -l markers for NTFS metadata that Explorer never shows."""
+    """ls -l markers: a member of an archive that is cut short inside it, and NTFS metadata that Explorer never
+    shows."""
     extra = _ntfs_extra(row)
     marks = []
+    if extra.get("cut_short"):      # an archive's member that the archive ends inside: `stat` says how much is there
+        marks.append("cut short")
     unusual = _unusual_eas(row)
     if unusual:  # Windows' own code integrity and kernel cache EAs are on thousands of files: not marked
         marks.append(f"EA {', '.join(map(_printable, unusual))}")

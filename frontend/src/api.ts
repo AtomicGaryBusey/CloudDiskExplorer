@@ -52,6 +52,8 @@ export interface Entry {
   /** JFFS2, deleted entries only: what it was read from (the inode whose nodes are still on the flash, the deleting
    * entry's version and time), or that only its name is left. */
   recovery_note?: string;
+  /** A member of an archive that is cut short inside it: how much of the file is there. */
+  cut_short?: string;
   attribute_history?: { name: string | null; value: string | null; state: string }[];
   /** FAT: a deleted entry's recovery and how far to trust it: its 8.3 name ("?" for a lost first character), where
    * its name came from, the long-name checksum result, the first cluster (null when FAT32 cleared its high 16 bits and
@@ -902,6 +904,8 @@ export interface Viewed {
   /** Of a deleted file: how many clusters it was read from and how many are in use again now (a later file's), or
    *  "unknown". Null for a live file, and for one kept in no cluster. */
   recovery: { clusters: number; inUse: number } | "unknown" | null;
+  /** Of a member of an archive that is cut short inside it: how much of the file is there. "" for any other. */
+  cutShort: string;
 }
 
 /** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
@@ -941,6 +945,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       cut: response.headers.get("X-Cdexp-View-Cut") === "1",
       openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
       recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
+      cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
     };
   };
   try {

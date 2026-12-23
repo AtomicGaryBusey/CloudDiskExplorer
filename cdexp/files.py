@@ -32,6 +32,22 @@ class ShortRead(ContentsUnavailable):
     Raised at the end of stream(), so a partial copy is never reported (or hashed) as the whole file."""
 
 
+class CutShort(ShortRead):
+    """The file is in an archive that is cut short inside it: what there is of it was read, and is all there is.
+
+    The handle says so (`cut`, in words): extract() keeps such a copy, with that note; every other reader of stream()
+    gets the exception, as for any short read."""
+
+
+def cut_short(entry) -> str | None:
+    """What the index says of an entry whose archive is cut short inside it (its extra column's `cut_short`)."""
+    try:
+        said = json.loads(entry["ntfs"] or "{}").get("cut_short")
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+    return said if isinstance(said, str) else None
+
+
 _DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
 DEDUP_TAG = _DEDUP
 
@@ -870,6 +886,9 @@ def _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, le
             break
         offset += len(data)
         yield data
+    cut = getattr(fh, "cut", None)
+    if cut:
+        raise CutShort(f"cut short after {offset} bytes: {cut}")
     if offset < size:
         raise ShortRead(f"short read: only {offset} of {size} bytes could be read (the image ends inside this "
                         f"file's data, or its runs point past the end); the copy is incomplete")
@@ -905,6 +924,9 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
             prefetched_to = window_end
         data = fh.read(READ if stop is None else min(READ, stop - offset))
         if not data:
+            cut = getattr(fh, "cut", None) if stop is None or offset < need else None
+            if cut:                     # (a range that ends in what is there is whole)
+                raise CutShort(f"cut short after {offset - start} bytes of the range: {cut}")
             if offset < need:
                 raise ShortRead(f"short read: only {offset - start} of {need - start} bytes could be read (the "
                                 f"image ends inside this file's data, or its runs point past the end)")
@@ -1205,8 +1227,12 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    copy(stream(volume, disk, entry, size=size, ads=ads))
     notes = []
+    try:
+        copy(stream(volume, disk, entry, size=size, ads=ads))
+    except CutShort as exc:
+        notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
+                     f"({exc})")
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
     if attributes and attributes & 0x4000 and not ads and getattr(volume, "fs_type", "ntfs") in ("ntfs", "refs"):
         # EFS encrypts in 512-byte blocks: the last block's ciphertext runs past the file size.

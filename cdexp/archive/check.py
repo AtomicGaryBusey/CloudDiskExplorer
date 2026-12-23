@@ -93,7 +93,11 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             stream.seek(0)
             _, total = _crc_of(stream, stream.size)
             bare = _without_checks(stream, wrapper)
-            if bare:
+            if stream.cut:
+                yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": total,
+                       "stored_crc": "", "read_crc": "",
+                       "detail": f"cut short after {total} bytes of the tar: its last check could not be run"}
+            elif bare:
                 yield {"path": f"({wrapper} stream)", "status": "unchecked", "method": wrapper, "size": total,
                        "stored_crc": "", "read_crc": "",
                        "detail": f"{stream.members} stream(s); {bare} carry no check of their data "
@@ -156,12 +160,18 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             continue
         row["read_crc"] = f"{crc:08x}"
         notes = []
+        cut = member.info.get("cut")
+        if cut:                     # whatever its checksum: what is here is not the member
+            row["status"] = "bad"
+            notes.append(f"cut short: {cut}")
         if member.kind == "other":
             notes.append(f"recorded as {_kind_of_mode(member.mode)}, not a regular file")
-        if total != member.size:
+        if total != member.size and not cut:
             row["status"] = "bad"
             notes.append(f"{total} of {member.size} bytes")
-        if stored is not None and crc != stored:
+        if cut:
+            pass                    # nothing recorded is of the part that is here
+        elif stored is not None and crc != stored:
             row["status"] = "bad"
             notes.append("the CRC-32 does not match" + (" (or the password is wrong)" if member.info.get("encrypted") else ""))
         elif member.info.get("encrypted") and stored is not None:
