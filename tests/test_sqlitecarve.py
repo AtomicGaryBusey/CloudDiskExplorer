@@ -2745,3 +2745,51 @@ def test_the_check_of_how_rows_are_divided_ends(tmp_path, monkeypatch):
     notes: list = []
     sqlitecarve.read(bytes(data), None, "a.db", notes)
     assert any("no longer checked after 10 overflow pages" in n for n in notes)
+
+
+def test_a_row_in_use_that_ends_in_the_kept_bytes_says_so(tmp_path):
+    """Its page is not cut short by the header's byte 20, which is the evidence's: the row is given, and told of."""
+    data = bytearray(_of_512(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+                             *(f"INSERT INTO t VALUES ({n}, 'row {n}')" for n in range(1, 9))))
+    data[20] = 32
+    rows = {r.values["id"]: r.notes for r in sqlitecarve.read(bytes(data), None, "a.db", [])[1] if r.state == "live"}
+    assert set(rows) == set(range(1, 9))
+    said = {n for n, notes in rows.items() if any("in the last 32 bytes of its page" in x for x in notes)}
+    assert said == {1, 2, 3, 4}                                     # cells are laid from the page's end, 9 bytes each
+
+
+def test_a_row_that_fits_another_table_than_its_pages_is_not_given_as_the_others(tmp_path):
+    """The page is t's by its tree: a cell of it that t's statement does not fit is counted, not called a row of u."""
+    data = _edited_schema(tmp_path / "a.db", "UPDATE sqlite_master SET sql = 'CREATE TABLE t (a)' WHERE name = 't'",
+                          tables=("CREATE TABLE u (one, two)", "CREATE TABLE t (id, a TEXT)"))
+    notes: list = []
+    records = sqlitecarve.read(bytes(data), None, "a.db", notes)[1]
+    assert not [r for r in records if r.table == "u"]
+    assert any("12 row(s) in use could not be read" in n for n in notes), notes
+
+
+def test_what_a_long_rows_column_types_look_like_is_no_deleted_row(tmp_path):
+    """The types that a cell keeps on its page are the live row's, whatever they would read as by themselves."""
+    long = ["'" + "v" * 42 + "'", "x'" + "00" * 43 + "'", "'" + "v" * 43 + "'", "x'" + "00" * 44 + "'"]
+    # 14 numbers, then types 3, 17, 17, "abcd", which read as a row of small; just long enough to go on on another page
+    values = [*["7"] * 14, "70000", "'ab'", "'cd'", *long, *["7"] * 22, "'" + "e" * 219 + "'"]
+    data = _of_512(tmp_path / "a.db", "CREATE TABLE small (a TEXT, b TEXT)", "INSERT INTO small VALUES ('ef', 'gh')",
+                   f"CREATE TABLE wide ({', '.join(f'c{n}' for n in range(len(values)))})",
+                   f"INSERT INTO wide VALUES ({', '.join(values)})")
+    assert any(types > local for types, local in _headers_and_local_parts(data))           # they go on on an overflow page
+    records = sqlitecarve.read(data, None, "a.db", [])[1]
+    assert sorted((r.table, r.state) for r in records if r.table != "sqlite_master") == [("small", "live"), ("wide", "live")]
+
+
+def test_an_indexs_cell_that_could_be_a_tables_too_is_the_indexs():
+    """Read as an index's: (0x030000, 'hello'). Read as a table's: row 3, a text of 5 bytes and a number."""
+    def page(cell):
+        head = bytes([0x0A]) + struct.pack(">HHHB", 0, 1, 512 - len(cell), 0) + struct.pack(">H", 512 - len(cell))
+        return head + bytes(512 - len(head) - len(cell)) + cell
+    assert not sqlitecarve._mislabelled(page(bytes([11, 3, 3, 23, 3, 0, 0]) + b"hello" + bytes(4)), 0, range(1, 3))
+    assert sqlitecarve._mislabelled(page(bytes([7, 1, 2, 23]) + b"hello"), 0, range(1, 3))
+
+
+def test_an_overflow_number_past_the_files_pages_leads_nowhere():
+    kept = sqlitecarve.Kept(size=12, data=bytes(3 * 4096), page=4096, count=3)
+    assert [kept.following(n) for n in (3, 4, 24)] == [0, None, None]
