@@ -1032,6 +1032,41 @@ def test_metadata_that_linux_refuses_whole_is_said(env, change, words):
     assert "Linux does not use" not in opened(of(members(env, "lvm-small-snapshot")[0], "base"))[1]
 
 
+# ---------------------------------------------------------------- LVM: sound, and refused before
+
+def test_the_origin_of_a_merge_that_linux_marked_invalid(env):
+    """The kernel, asked in the VM, says "Snapshot is invalid: can't merge" and gives the volume without it."""
+    path = edited(env, "lvm-small-snapshot", ('cow_store = "full"', 'merging_store = "full"'))
+    got, said = opened(of(path, "base"))
+    assert got == linux("lvm-small-snapshot") and "marked full as invalid since: read without it" in said
+
+
+@pytest.mark.parametrize("case", ["lvm-small-cache-unused", "lvm-small-writecache-unused"])
+def test_a_cache_that_was_never_used_is_empty(env, case):
+    """Attached while the volume was not active: its first block is zeros, and the kernel makes a new one then."""
+    path, = members(env, case)
+    got, said = opened(of(path, "slow"))
+    assert got == linux(case) and "it was never used, and is read as empty" in said
+
+
+def test_a_volume_with_a_lost_part_is_read_around_it(env):
+    """An 'error' segment (vgreduce --removemissing leaves them): Linux gives errors there, and the rest."""
+    whole = pieces(of("+".join(members(env, "lvm-small-striped")), "str"), 1 << 18)
+    old = 'extent_count = 4\n\ntype = "striped"\nstripe_count = 2\nstripe_size = 32\n\nstripes = [\n"pv0", 8,\n"pv1", 4\n]'
+    paths = both_edited(env, "lvm-small-striped", (old, 'extent_count = 4\n\ntype = "error"'))
+    size, got = pieces(of("+".join(paths), "str"), 1 << 18)
+    assert size == whole[0] and got == whole[1][:8] + [None] * 4
+    assert "str: 1048576 bytes from byte 2097152 on are said to be lost" in opened_words(of("+".join(paths), "str"))
+
+
+def opened_words(source: str) -> str:
+    disk = cli.open_any(source)
+    try:
+        return disk.describe()
+    finally:
+        disk.close()
+
+
 def blank(data: bytes):
     fh = io.BytesIO(data)
     fh.size = len(data)

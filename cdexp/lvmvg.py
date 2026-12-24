@@ -126,11 +126,12 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         disk = open_disk(resolve(name), cache_dir=cache_dir)
         first_disk = first_disk or disk
         kept.append(disk)
+        here: dict[str, Pv] = {}            # this disk's, by its volume's label
         for vol in volumes(disk, detect=False):
             if vol.beside or vol.label.startswith("lvm:") or ":lvm:" in vol.label:
                 continue        # what is left over the disk's start, the same bytes again; a volume of a group is no disk
             try:
-                pvs.append(Pv(vol.fh, len(kept)))
+                here[vol.label] = Pv(vol.fh, len(kept))
                 if lost := lost_of(vol.fh):
                     unread.append(f"disk {len(kept)}: {lost.said()} could not be read")
             except LvmError:
@@ -139,9 +140,11 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
                 if encryption_left(vol.fh) != "luks":
                     continue
                 try:                        # LVM inside LUKS, as installers make it
-                    pvs.append(Pv(_unlocked(vol, name), len(kept)))
+                    here[vol.label] = Pv(_unlocked(vol, name), len(kept))
                 except (LvmError, UnlockError) as exc:
                     locked.append(f"volume {vol.label} of {name} is LUKS: {exc}")
+        # a member of an md RAID1 whose superblock is at its end begins as the array does: the same physical volume
+        pvs += [pv for label, pv in here.items() if f"{label}:md" not in here or here[f"{label}:md"].id != pv.id]
     if not pvs:
         raise LvmError("; ".join(["no LVM physical volume found in the given disks", *locked]))
     groups, alone = groups_of(pvs)

@@ -183,6 +183,26 @@ def test_what_is_left_over_a_members_start_hides_none_of_its_volumes(env, kind, 
 
 # ---------------------------------------------------------------- LVM on the members of a mirror, and vg: without a name
 
+def test_a_physical_volume_on_a_mirror_with_its_superblock_at_the_end(tmp_path):
+    """Metadata 1.0: each member begins as the array does, so the disk shows the physical volume twice, as itself and as
+    the array. That was "two of the disks are the same physical volume", with one disk named."""
+    content = pv({"root": bytes(range(256)) * 256})
+    sectors = len(content) // 512
+    sb = bytearray(raid1(content)[4096:8192])
+    struct.pack_into("<QQQ", sb, 128, 0, sectors, sectors)              # data_offset, data_size, super_offset
+    struct.pack_into("<I", sb, 216, 0)
+    struct.pack_into("<I", sb, 216, _sum(bytes(sb[:256 + 16]), 1))
+    path = tmp_path / "member"
+    path.write_bytes(content + bytes(sb) + bytes(4096))
+    disk = cli.open_any(str(path))
+    assert {"0", "0:md"} <= {vol.label for vol in volumes(disk)}
+    disk.close()
+    for source in (f"vg:{path}#vg/root", f"vg:{path}"):
+        disk = cli.open_any(source)
+        assert disk.read(65536) == bytes(range(256)) * 256
+        disk.close()
+
+
 def test_the_only_volume_that_opens_is_chosen_and_the_others_named(tmp_path):
     path = tmp_path / "disk"
     path.write_bytes(retyped(pv({"root": b"r" * 65536, "home": b"h" * 65536}), "home"))

@@ -48,6 +48,10 @@ class LvmError(Exception):
     pass
 
 
+class Invalid(LvmError):
+    """A classic snapshot whose store Linux marked so."""
+
+
 class LvmDamage(LvmError, OSError):
     """A read of a volume that cannot be answered. An OSError, as every failed read of a volume is: a file system's
     reader takes it for a damaged place, and what else the volume holds is still read."""
@@ -418,9 +422,15 @@ class Group:
                                   self._store(name, depth + 1, said), chunk)
         if not raw and name in self.merging:
             store, chunk = self.merging[name]
+            base = self._open(name, depth + 1, said, raw=True)
+            try:
+                merged = SnapshotStream(base, self._store(store, depth + 1, said), chunk, merging=True)
+            except Invalid:
+                said.append(f"the snapshot {store} was being merged into it, and Linux has marked {store} as invalid "
+                            "since: read without it, as Linux does")
+                return base
             said.append(f"the snapshot {store} was being merged into it: read as Linux reads it, merged")
-            return SnapshotStream(self._open(name, depth + 1, said, raw=True),
-                                  self._store(store, depth + 1, said), chunk, merging=True)
+            return merged
         parts, end, extents = [], 0, 0
         segments = self.segments(name)
         self._parts += len(segments)
@@ -433,6 +443,9 @@ class Group:
                 raise LvmError(f"{name}: its segments do not follow each other")
             extents += segment["extent_count"]
             size = _extents(segment) * self.extent
+            if _kind(segment) == "error":
+                said.append(f"{name}: {size} bytes from byte {end} on are said to be lost (an 'error' segment): Linux "
+                            "gives errors there, and so does cdexp")
             if size:
                 parts.append((end, self._segment(name, segment, size, depth + 1, said)))
             end += size
@@ -497,7 +510,9 @@ class Group:
         if kind == "writecache":
             origin = self._open(_text(segment, "origin"), depth, said)
             stream = WriteCacheStream(origin, self._store(_text(segment, "writecache"), depth, said), size)
-            said.append(f"what its write cache {segment['writecache']} holds is read from there")
+            cache = segment["writecache"]
+            said.append(_UNUSED.format(cache) if stream.unused else
+                        f"what its write cache {cache} holds is read from there")
             return stream
         if kind == "integrity":
             if "meta_dev" not in segment:
@@ -508,6 +523,8 @@ class Group:
             return self._open(_text(segment, "origin"), depth, said)
         if kind == "zero":
             return AlignedZeros(size)
+        if kind == "error":
+            return AlignedErrors(size)
         if kind == "thin-pool":
             raise LvmError("a thin pool holds its volumes' data and is no volume itself")
         if kind == "cache-pool":
@@ -752,8 +769,12 @@ class Group:
             meta = self._store(_text(inner, "metadata"), depth, said)
             data = self._open(_text(inner, "data"), depth, said)
         stream = CacheStream(origin, meta, data, size, said)
-        said.append(f"what its cache {pool} holds is read from there")
+        said.append(_UNUSED.format(pool) if stream.unused else f"what its cache {pool} holds is read from there")
         return stream
+
+
+_UNUSED = ("its cache {} has only zeros where its superblock belongs: it was never used, and is read as empty, as Linux "
+           "does (were it erased, what was written last would be missing)")
 
 
 def _kind(segment: dict) -> str:
@@ -852,6 +873,11 @@ class AlignedZeros(AlignedStream):
         return bytes(length)
 
 
+class AlignedErrors(AlignedStream):
+    def _read(self, offset: int, length: int) -> bytes:
+        raise LvmDamage("this part of the volume is lost: it is an 'error' segment")
+
+
 def _read_at(fh, offset: int, length: int) -> bytes:
     if offset > MAX_BYTE:
         raise LvmError("a place far outside any disk")
@@ -941,8 +967,8 @@ class SnapshotStream(_BlockStream):
         elif magic != self.MAGIC or version != 1:
             raise LvmError("the snapshot's store has no header")
         elif not valid:
-            raise LvmError("Linux marked the snapshot as invalid: its store ran out of space or failed, so it is no "
-                           "copy of the volume any more")
+            raise Invalid("Linux marked the snapshot as invalid: its store ran out of space or failed, so it is no "
+                          "copy of the volume any more")
         else:
             self._map = None
         if type(chunk) is not int or not 8 <= chunk <= 1 << 20 or chunk & (chunk - 1):
@@ -1143,14 +1169,19 @@ class CacheStream(_BlockStream):
     MAGIC = 0o6142003                   # written as an octal number in dm-cache-metadata.c
 
     def __init__(self, origin, meta, data, size: int, said: list[str]):
-        self.blocks = _Blocks(meta)
+        self.blocks, self.origin, self.data = _Blocks(meta), origin, data
+        self.lost: list[str] = []       # why some of the mappings are not known
+        self.unused = not any(self.blocks._raw(0))      # attached and never started: the kernel makes one then
+        if self.unused:
+            self.where = {}
+            super().__init__(size)
+            return
         head = self.blocks.superblock(_Blocks.CACHE, self.MAGIC, "the cache", said)
         self.root = struct.unpack_from("<Q", head, 192)[0]
         sectors, meta_sectors, self.count = struct.unpack_from("<III", head, 232)
         if not 64 <= sectors <= 1 << 21 or sectors % 64 or meta_sectors != 8:
             raise LvmError(f"the cache has blocks of {sectors} sectors")
-        self.block, self.origin, self.data = sectors * SECTOR, origin, data
-        self.lost: list[str] = []       # why some of the mappings are not known
+        self.block = sectors * SECTOR
         super().__init__(size)
 
     @cached_property
@@ -1195,8 +1226,11 @@ class WriteCacheStream(_BlockStream):
     PIECE = 1 << 20                     # of the table, read at once
 
     def __init__(self, origin, cache, size: int):
-        magic, version, block, _, count, sequence = struct.unpack("<IIIIQQ", _read_at(cache, 0, 32).ljust(32, b"\0"))
-        if magic != self.MAGIC or version != 1:
+        magic, version, block, _, count, sequence = struct.unpack("<IIIIQQ", _read_at(cache, 0, 32).ljust(32, b"\1"))
+        self.unused = magic == version == 0             # as in CacheStream
+        if self.unused:
+            block, count, sequence = 4096, 0, 0
+        elif magic != self.MAGIC or version != 1:
             raise LvmError("the write cache has no superblock")
         if block not in (512, 1024, 2048, 4096) or count > self.MOST or 64 + count * (16 + block) > cache.size:
             raise LvmError(f"the write cache has {count} blocks of {block} bytes")
